@@ -1,0 +1,47 @@
+# Speak Path Plan — Voice Stream cycle 001
+
+Branch: `fleet/voice-stream/pipeline`  
+Base: `main@a53ed1b` (`a53ed1b1129729f6e3370cbe7e4a6eb6f68d8cdd`)  
+Owner: Voice Stream (fleet contract `02_VOICE_STREAM.md`)  
+Date: 2026-11-05 (America/Denver)
+
+## Audit summary (main@a53ed1b)
+
+| Finding | Evidence |
+| --- | --- |
+| Live duplex path is **xAI Realtime** in the browser | `src/lib/mind/voice-live/*` (e.g. `live-session.ts`, `use-live-voice-session.ts`, `barge-in.ts`, `mic-stream.ts`, `playback.ts`) |
+| **No Pipecat** in the repo | Code search / tree: no `server/pipecat`, no `pipecat` dependency on main |
+| **No Whisper loop** as a speak-path pipeline | No whisper-loop server under speak path; Whisper Flow elsewhere is dictation, not V2V |
+| **No phone** width / telephony path | No Twilio/Telnyx/etc. speak transport on main for this lane |
+| ~**844 ms** first-audio | Cited only from handoff notes — measurement file not present on the Voice Stream box; treat as **unconfirmed** until re-measured |
+| `XAI_VOICE_API_KEY` | **Not configured** on the Voice Stream box (probes exit SKIPPED) |
+
+Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mode = xai_realtime` on live session start. Voice Stream confirmed that union addition (`xai_realtime | pipecat | whisper_loop`).
+
+## Goals (contract)
+
+- Audio in → speech out (no write-then-speak step)
+- Instant barge-in (**target &lt; 150 ms** cancel-to-mute)
+- Sub-1-second voice-to-voice
+- Pipecat primary; whisper-loop low-latency alternative
+- Phone last
+
+## Plan
+
+1. **Keep `xai_realtime` as the fast path** unless Jeff says otherwise. Measure real STT/TTS/barge/network timings with probes once `XAI_VOICE_API_KEY` is on the box.
+2. **Pipecat primary in front** — Python skeleton under `server/pipecat/` (transport → STT → LLM → TTS, interruptions enabled). Wire later to Speak State bus events (`mic.*`, `vad.*`, `bargein`, `session.*`, `tts.*`, `stt.*`, `pipeline.mode`).
+3. **Whisper-loop fallback** — low-latency STT loop for when Realtime/Pipecat path is unavailable; publish `pipeline.mode = whisper_loop`.
+4. **Barge-in &lt; 150 ms** — harden cancel path; Speak State VAD barge gated on TTS + 400 ms echo guard (consume their contract).
+5. **Phone last** — network-latency / phone-width probe first; telephony transport after browser path is green.
+
+## Non-goals this cycle
+
+- No merge to `main`, no PR, no deploy, no prod credentials
+- No cloud agents (orch-003 consolidate)
+- No simulated latency numbers claimed as measured
+
+## Cycle 001 deliverables
+
+- This plan doc
+- `server/pipecat/` importable skeleton pinned to `pipecat-ai==1.15.0`
+- `scripts/voice/probes/{stt,tts,barge_in,network_latency}.py` — real timings or clear SKIPPED

@@ -1,0 +1,11 @@
+{
+  "probe": "network_latency",
+  "status": "PARTIAL",
+  "reason": "XAI_VOICE_API_KEY absent \u2014 authenticated API RTT SKIPPED; TLS handshake measured",
+  "timings_ms": {
+    "tls_handshake_ms": 28.39
+  },
+  "target": "https://api.x.ai",
+  "phone": "not_wired",
+  "ts_unix_ms": 1793867783127
+}

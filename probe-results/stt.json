@@ -1,0 +1,8 @@
+{
+  "probe": "stt",
+  "status": "SKIPPED",
+  "reason": "XAI_VOICE_API_KEY absent on box \u2014 cannot measure real STT latency",
+  "ts_unix_ms": 1793867782968,
+  "target": "xai_realtime_stt",
+  "would_call": "https://api.x.ai/v1 (STT/realtime)"
+}

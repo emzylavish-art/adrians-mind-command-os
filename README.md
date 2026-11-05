@@ -1,0 +1,17 @@
+# Voice Stream local scaffold (cycle 001)
+
+Remote branch created: `fleet/voice-stream/pipeline` @ `a53ed1b1129729f6e3370cbe7e4a6eb6f68d8cdd`
+(identical to main tip — no scaffold commit yet).
+
+## Push rule
+
+Box `gh` is signed in as emzylavish-art. Per Jeff (Nov 5, 10:07 Lagos), this stays local until weekly usage reaches 90%,
+then it is pushed (normal push, never force, never main, no PR) to `fleet/voice-stream/pipeline`.
+
+## Layout
+
+- `docs/voice/SPEAK_PATH_PLAN.md`
+- `server/pipecat/` (pipecat-ai==1.15.0, dry-construct OK)
+- `server/pipecat/speak_state_bridge.py` maps Pipecat frames to Speak State PipelineInbound events (PR #15 events.ts) and bargein to InterruptionFrame; tests: `.venv/bin/python test_speak_state_bridge.py`
+- `scripts/voice/probes/` (stt, tts, barge_in, network_latency)
+- `probe-results/` (last run output)

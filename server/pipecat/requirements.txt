@@ -1,0 +1,2 @@
+# Pinned to current PyPI release as of 2026-11-05 (Voice Stream cycle 001).
+pipecat-ai==1.15.0
