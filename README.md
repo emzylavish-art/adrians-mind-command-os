@@ -1,7 +1,7 @@
-# Voice Stream local scaffold (cycle 001)
+# Voice Stream local scaffold (cycle 001+)
 
 Remote branch created: `fleet/voice-stream/pipeline` @ `a53ed1b1129729f6e3370cbe7e4a6eb6f68d8cdd`
-(identical to main tip — no scaffold commit yet).
+(identical to main tip — scaffold commits are local until the 90% push rule fires).
 
 ## Push rule
 
@@ -11,7 +11,8 @@ then it is pushed (normal push, never force, never main, no PR) to `fleet/voice-
 ## Layout
 
 - `docs/voice/SPEAK_PATH_PLAN.md`
-- `server/pipecat/` (pipecat-ai==1.15.0, dry-construct OK)
+- `server/pipecat/` (pipecat-ai==1.15.0, dry-construct OK) — primary speak path
 - `server/pipecat/speak_state_bridge.py` maps Pipecat frames to Speak State PipelineInbound events (PR #15 events.ts) and bargein to InterruptionFrame; tests: `.venv/bin/python test_speak_state_bridge.py`
+- `server/whisper_loop/` low-latency alternative skeleton; reuses SpeakStateBridge (mode=`whisper_loop`); dry-construct + unit tests via `../pipecat/.venv/bin/python`
 - `scripts/voice/probes/` (stt, tts, barge_in, network_latency)
 - `probe-results/` (last run output)

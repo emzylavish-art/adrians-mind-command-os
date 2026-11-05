@@ -45,3 +45,11 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 - This plan doc
 - `server/pipecat/` importable skeleton pinned to `pipecat-ai==1.15.0`
 - `scripts/voice/probes/{stt,tts,barge_in,network_latency}.py` — real timings or clear SKIPPED
+
+## Cycle 005 — whisper_loop skeleton
+
+- Added `server/whisper_loop/` low-latency alternative (sibling to `server/pipecat/`).
+- Reuses `SpeakStateBridge` from `server/pipecat/speak_state_bridge.py` via sys.path (no install); announces `pipeline.mode = whisper_loop`.
+- Shape: audio frames → StubWhisperSTT → StubLLM → StubTTS → Speak State tap → out; barge-in via InterruptionFrame; no disk speak step.
+- `--dry-construct` JSON ok; unit tests cover mode announce + bargein→InterruptionFrame.
+- Live Whisper STT/TTS still blocked on `XAI_VOICE_API_KEY` (absent on box). Pipecat scaffold unchanged and still dry-constructs.
