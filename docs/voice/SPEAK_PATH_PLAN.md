@@ -133,3 +133,23 @@ In-process figures from `probe-results/barge_in.json` (cycle 021 run, stub pipel
 | `mode_switch_router` post-switch bargein to incoming TTS stop | 20/20, p50 1.382 ms, max 1.553 ms |
 
 Not measured (all need `XAI_VOICE_API_KEY` on the box plus xAI credit): live barge-in cancel-to-mute (target under 150 ms), STT latency, TTS time-to-first-audio, voice-to-voice (target under 1 s). `stt.json`, `tts.json`, `barge_in.json` and `v2v_budget.json` are SKIPPED; `network_latency.json` is PARTIAL (TLS handshake measured, authenticated RTT skipped). The ~844 ms first-audio figure stays unconfirmed.
+
+## Cycles 023 to 029 (2026-11-09): live xAI harness and a fully local whisper_loop
+- 023: `scripts/voice/probes/live_xai_realtime_probe.py` drives the real xAI realtime socket through `XaiRealtimeAdapter` (v2v, bargein to `response.cancel`, cancel to done, audio after cancel). SKIPPED without `XAI_VOICE_API_KEY`.
+- 024: `fixtures/audio/probe_clip_24k.pcm`, a 4.5 s PCM16 24 kHz clip (JFK 1961 address, US public domain; provenance in `fixtures/audio/README.md`).
+- 025 and 026: real faster-whisper STT (tiny.en, int8, CPU) standalone and inside the whisper_loop pipeline (`VS_WHISPER_STT=faster`).
+- 027: real Piper TTS (en_US-lessac-low) in whisper_loop (`VS_WHISPER_TTS=piper`), paced at playback rate in probes.
+- 028: real local LLM, llama.cpp with Qwen2.5-0.5B-Instruct q4_k_m (`VS_WHISPER_LLM=llama`); first clause goes to TTS as soon as it completes.
+- 029: the v2v probe also runs with llama.cpp's cache cleared before every reply, so the LLM number is not flattered by reusing an identical earlier prompt.
+
+### Local whisper_loop numbers (box CPU, recorded clip, no network, not live mic or speaker)
+From `probe-results/whisper_loop_local_v2v.json` (cycle 029 run, 5 runs each). End of speech to first audio = STT + LLM first clause + Piper first audio, each measured in its processor.
+
+| Field | Cache reused | Cache cleared |
+| --- | --- | --- |
+| End of speech to first audio p50 / max | 572.7 / 630.9 ms | 654.0 / 695.5 ms |
+| LLM time to first token p50 | 39.5 ms | 116.5 ms |
+| LLM first clause p50 | 150.2 ms | 239.9 ms |
+| Bargein to TTS stop p50 | 0.6 ms, 0 chunks after | 0.6 ms, 0 chunks after |
+
+STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run-to-run spread is large on this shared box: cycle 028 measured 430.2 ms p50 for the cache-reused case.

@@ -59,9 +59,9 @@ def main() -> int:
     pcm = open(os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm"), "rb").read()
     step = 24000 * 2 * 20 // 1000
 
-    async def one():
+    async def one(cold=False):
         stt, tts = FasterWhisperSTT(), PiperTTS(pace=True)
-        llm = LocalLLM() if real_llm else StubLLM()
+        llm = LocalLLM(cold=cold) if real_llm else StubLLM()
         bridge = SpeakStateBridge(emit=lambda e: None, mode="whisper_loop")
         feeder = SpeakStateBusFeeder(bridge)
         mark: dict = {}
@@ -113,6 +113,7 @@ def main() -> int:
         if real_llm:
             load_llm()
         out = [asyncio.run(one()) for _ in range(RUNS + 1)][1:]
+        cold = [asyncio.run(one(cold=True)) for _ in range(RUNS)] if real_llm else []
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     v2v = [r["v2v_ms"] for r in out if "v2v_ms" in r]
@@ -128,6 +129,15 @@ def main() -> int:
         "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in out if r.get("llm_ttft_ms")]),
         "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms")]),
         "reply": out[-1].get("reply"),
+        "cold_cache_runs": {
+            "note": "same pipeline, llama.cpp KV/prompt cache cleared before each reply (system + user prompt fully re-evaluated)",
+            "runs": len(cold),
+            "end_of_speech_to_first_audio_ms": _stats([r["v2v_ms"] for r in cold if "v2v_ms" in r]),
+            "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in cold if r.get("llm_ttft_ms")]),
+            "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in cold if r.get("llm_first_clause_ms")]),
+            "bargein_to_tts_stop_ms": _stats([r["bargein_ms"] for r in cold if "bargein_ms" in r]),
+            "audio_chunks_after_bargein": [r.get("chunks_after") for r in cold],
+        } if cold else None,
         "runs": len(out), "warmup_runs": 1,
         "stt_ms": _stats([r["stt_ms"] for r in out if r.get("stt_ms")]),
         "tts_first_audio_ms": _stats([r["tts_first_audio_ms"] for r in out if r.get("tts_first_audio_ms")]),

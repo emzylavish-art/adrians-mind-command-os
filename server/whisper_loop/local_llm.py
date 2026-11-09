@@ -51,8 +51,11 @@ def _clause_done(text: str) -> bool:
 
 
 class LocalLLM(FrameProcessor):
-    def __init__(self, model_path: Path | None = None, max_tokens: int = 48, **kwargs):
+    def __init__(self, model_path: Path | None = None, max_tokens: int = 48, cold: bool = False, **kwargs):
+        """cold=True clears llama.cpp's KV/prompt cache before each reply (probe use: measures
+        without reuse of an earlier identical prompt)."""
         super().__init__(**kwargs)
+        self.cold = cold
         self.model_path = Path(model_path or os.environ.get("VS_LLM_GGUF", MODEL))
         self.max_tokens = max_tokens
         self.cut_below_id = 0
@@ -77,6 +80,9 @@ class LocalLLM(FrameProcessor):
         def worker():
             try:
                 llm = load_llm(self.model_path)
+                if self.cold:
+                    llm.reset()
+                    llm.set_cache(None)
                 msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user_text}]
                 for ch in llm.create_chat_completion(messages=msgs, max_tokens=self.max_tokens, stream=True, temperature=0):
                     if stop.is_set():
