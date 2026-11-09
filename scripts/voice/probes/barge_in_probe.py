@@ -294,9 +294,9 @@ def main() -> int:
                 "scripted_xai_realtime": scripted,
                 "bus_feeder_pipecat": bus,
                 "bus_feeder_whisper_loop": bus_wl,
-            "bus_xai_realtime": bus_xai,
-            "mode_switch_router": router_switch,
-                "note": "local_cancel_flag_ms, scripted_xai_realtime, bus_feeder_pipecat and bus_feeder_whisper_loop are in-process only; NOT voice-to-mute latency",
+                "bus_xai_realtime": bus_xai,
+                "mode_switch_router": router_switch,
+                "note": "local_cancel_flag_ms, scripted_xai_realtime, bus_feeder_pipecat, bus_feeder_whisper_loop, bus_xai_realtime and mode_switch_router are in-process only; NOT voice-to-mute latency",
             },
         )
 

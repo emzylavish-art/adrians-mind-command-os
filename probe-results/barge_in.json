@@ -2,7 +2,7 @@
   "probe": "barge_in",
   "status": "SKIPPED",
   "reason": "XAI_VOICE_API_KEY absent on box \u2014 cannot measure end-to-end barge-in against live duplex",
-  "ts_unix_ms": 1794256814108,
+  "ts_unix_ms": 1794258421891,
   "target_ms": 150.0,
   "local_cancel_flag_ms": 0.0001,
   "scripted_xai_realtime": {
@@ -28,23 +28,23 @@
     ],
     "guard_correct": true,
     "handle_ms_p50": 0.0005,
-    "handle_ms_p99": 0.0019
+    "handle_ms_p99": 0.002
   },
   "bus_feeder_pipecat": {
     "kind": "IN-PROCESS (stub pipecat pipeline, no network, no audio, 0.5 ms poll)",
     "runs": 20,
     "stopped": 20,
-    "bus_to_tts_stop_ms_p50": 1.39,
-    "bus_to_tts_stop_ms_p95": 1.653,
-    "bus_to_tts_stop_ms_max": 1.653
+    "bus_to_tts_stop_ms_p50": 1.429,
+    "bus_to_tts_stop_ms_p95": 5.955,
+    "bus_to_tts_stop_ms_max": 5.955
   },
   "bus_feeder_whisper_loop": {
     "kind": "IN-PROCESS (stub whisper_loop pipeline, no network, no audio, 0.5 ms poll)",
     "runs": 20,
     "stopped": 20,
-    "bus_to_tts_stop_ms_p50": 1.393,
-    "bus_to_tts_stop_ms_p95": 1.652,
-    "bus_to_tts_stop_ms_max": 1.652
+    "bus_to_tts_stop_ms_p50": 1.381,
+    "bus_to_tts_stop_ms_p95": 1.603,
+    "bus_to_tts_stop_ms_max": 1.603
   },
   "bus_xai_realtime": {
     "kind": "SCRIPTED (adapter only, no socket, no audio)",
@@ -58,15 +58,15 @@
     "runs": 20,
     "switch_to_outgoing_tts_stop": {
       "stopped": 20,
-      "p50_ms": 1.456,
-      "p95_ms": 1.613,
-      "max_ms": 1.613
+      "p50_ms": 1.534,
+      "p95_ms": 1.749,
+      "max_ms": 1.749
     },
     "bargein_to_incoming_tts_stop": {
       "stopped": 20,
-      "p50_ms": 1.382,
-      "p95_ms": 1.553,
-      "max_ms": 1.553
+      "p50_ms": 1.472,
+      "p95_ms": 1.783,
+      "max_ms": 1.783
     },
     "incoming_kept_speaking_through_switch": 20,
     "routed_last_run": {
@@ -74,5 +74,5 @@
       "whisper_loop": 1
     }
   },
-  "note": "local_cancel_flag_ms, scripted_xai_realtime, bus_feeder_pipecat and bus_feeder_whisper_loop are in-process only; NOT voice-to-mute latency"
+  "note": "local_cancel_flag_ms, scripted_xai_realtime, bus_feeder_pipecat, bus_feeder_whisper_loop, bus_xai_realtime and mode_switch_router are in-process only; NOT voice-to-mute latency"
 }
