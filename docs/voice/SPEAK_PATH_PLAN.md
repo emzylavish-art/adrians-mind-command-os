@@ -87,3 +87,8 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 
 ### Cycle 013 (2026-11-09)
 - pipecat StubTTS cancels by turn: StubLLM stamps each reply with the id of the transcript it answers (metadata vs_turn_src_id); on InterruptionFrame StubTTS records the interruption frame id and drops any reply whose source transcript id is lower (pipecat obj_id is a global increasing counter). A same-instant interruption now drops the queued stale reply; a new turn after the interruption still speaks. pipecat tests 5 passed on 5 repeat runs. whisper_loop still uses arrival order (next).
+
+### Cycle 014 (2026-11-09)
+- whisper_loop cancels by turn too. StubTTS drops replies whose source transcript predates the last InterruptionFrame (same rule as pipecat). StubLLM tracks the interruption id as well: an early-start reply only counts if its partial is newer than the last interruption, and it will not early-start from a stale partial.
+- Race found and fixed while testing: the interruption could reset StubLLM before a queued partial, the partial then marked the turn as answered, and the next real final got no reply. Now covered by test_new_turn_after_interrupt_speaks (only the new reply plays).
+- whisper_loop 7 passed on 5 repeat runs; pipecat 5, speak_state 4, xai_realtime 5; gate ok.

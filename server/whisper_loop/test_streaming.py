@@ -15,9 +15,11 @@ for p in (_HERE, _HERE.parent / "speak_state"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from pipecat.frames.frames import InterimTranscriptionFrame, TextFrame, TranscriptionFrame  # noqa: E402
+from pipecat.frames.frames import (  # noqa: E402
+    InterimTranscriptionFrame, InterruptionFrame, TextFrame, TranscriptionFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.tests.utils import run_test  # noqa: E402
+from pipecat.tests.utils import SleepFrame, run_test  # noqa: E402
 
 from loop import StubLLM, StubTTS  # noqa: E402
 from speak_state_bridge import SpeakStateBridge  # noqa: E402
@@ -27,11 +29,12 @@ def _ts():
     return "2026-11-09T00:00:00Z"
 
 
-def _run(frames):
+def _run(frames, with_tts=False):
     events: list[dict] = []
-    pipe = Pipeline([StubLLM(), StubTTS(), SpeakStateBridge(emit=events.append, mode="whisper_loop")])
+    tts = StubTTS()
+    pipe = Pipeline([StubLLM(), tts, SpeakStateBridge(emit=events.append, mode="whisper_loop")])
     down, _ = asyncio.run(run_test(pipe, frames_to_send=frames))
-    return events, list(down)
+    return (events, list(down), tts) if with_tts else (events, list(down))
 
 
 def _is_reply(f):
@@ -58,6 +61,28 @@ def test_short_utterance_replies_on_final_once():
     ])
     replies = [f for f in down if _is_reply(f)]
     assert len(replies) == 1 and replies[0].text == "[whisper-llm] stop"
+
+
+def test_interrupt_during_early_start_drops_stale_reply():
+    # Early-start reply is queued from a partial; a same-instant barge-in must drop it.
+    _, down, tts = _run([
+        InterimTranscriptionFrame(text="tell me a long story", user_id="u", timestamp=_ts()),
+        InterruptionFrame(),
+    ], with_tts=True)
+    # The stale reply is dropped at StubLLM (never generated) or at StubTTS; either way none plays.
+    assert tts.speaking is False
+    assert not any(_is_reply(f) for f in down)
+
+
+def test_new_turn_after_interrupt_speaks():
+    _, down, tts = _run([
+        InterimTranscriptionFrame(text="tell me a long story", user_id="u", timestamp=_ts()),
+        InterruptionFrame(),
+        SleepFrame(sleep=0.05),
+        TranscriptionFrame(text="no stop", user_id="u", timestamp=_ts()),
+    ], with_tts=True)
+    replies = [f.text for f in down if _is_reply(f)]
+    assert tts.speaking is True and replies == ["[whisper-llm] no stop"]
 
 
 if __name__ == "__main__":

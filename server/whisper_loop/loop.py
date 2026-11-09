@@ -50,7 +50,16 @@ class StubWhisperSTT(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+TURN_SRC_KEY = "vs_turn_src_id"
 EARLY_START_WORDS = 3  # start replying on a stable-enough partial, before stt.final
+
+
+
+def _reply(src: Frame) -> TextFrame:
+    """Reply tagged with the id of the transcript frame it answers (cancel-by-turn)."""
+    reply = TextFrame(text=f"[whisper-llm] {src.text}")
+    reply.metadata[TURN_SRC_KEY] = src.id
+    return reply
 
 
 class StubLLM(FrameProcessor):
@@ -63,24 +72,31 @@ class StubLLM(FrameProcessor):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.replied_this_turn = False
+        self.early_src_id: int | None = None  # transcript id the early reply answered
+        self.cut_below_id = 0
+
+    def _early_reply_live(self) -> bool:
+        # An early reply counts only if it answered a transcript newer than the last
+        # interruption (InterruptionFrame can overtake queued partials; ids increase globally).
+        return self.early_src_id is not None and self.early_src_id >= self.cut_below_id
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterimTranscriptionFrame):
             await self.push_frame(frame, direction)
-            if not self.replied_this_turn and len(frame.text.split()) >= EARLY_START_WORDS:
-                self.replied_this_turn = True
-                await self.push_frame(TextFrame(text=f"[whisper-llm] {frame.text}"), direction)
+            if (not self._early_reply_live() and frame.id >= self.cut_below_id
+                    and len(frame.text.split()) >= EARLY_START_WORDS):
+                self.early_src_id = frame.id
+                await self.push_frame(_reply(frame), direction)
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
-            if not self.replied_this_turn:
-                await self.push_frame(TextFrame(text=f"[whisper-llm] {frame.text}"), direction)
-            self.replied_this_turn = False  # turn ends at final
+            if not self._early_reply_live():
+                await self.push_frame(_reply(frame), direction)
+            self.early_src_id = None  # turn ends at final
             return
         if isinstance(frame, InterruptionFrame):
-            self.replied_this_turn = False
+            self.cut_below_id = max(self.cut_below_id, frame.id)
         if isinstance(frame, TextFrame):
             await self.push_frame(TextFrame(text=f"[whisper-llm] {frame.text}"), direction)
             return
@@ -93,16 +109,25 @@ class StubTTS(FrameProcessor):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.speaking = False
+        self.cut_below_id = 0
+        self.dropped_replies = 0
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
             self.speaking = False
+            # Cancel by turn (same rule as server/pipecat): drop replies answering a
+            # transcript created before this interruption; frame ids increase globally.
+            self.cut_below_id = max(self.cut_below_id, frame.id)
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, TextFrame) and not isinstance(
             frame, (InterimTranscriptionFrame, TranscriptionFrame)
         ):
+            src = frame.metadata.get(TURN_SRC_KEY)
+            if src is not None and src < self.cut_below_id:
+                self.dropped_replies += 1
+                return
             self.speaking = True
         await self.push_frame(frame, direction)
 
