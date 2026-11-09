@@ -73,3 +73,8 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 ### Cycle 010 (2026-11-09)
 - XaiRealtimeAdapter now records v2v_ms per turn (speech_stopped to first reply audio delta); new test (5 passed).
 - New `scripts/voice/probes/v2v_budget_probe.py` (target < 1000 ms, p95 verdict). Live SKIPPED without XAI_VOICE_API_KEY; scripted fixture self-check confirms the adapter measures the fixture gaps exactly and the verdict fails a set whose p95 is 1200 ms. Fixture values are not measurements. Result in probe-results/v2v_budget.json.
+
+### Cycle 011 (2026-11-09)
+- Fixed defect in both StubLLMs: InterimTranscriptionFrame and TranscriptionFrame subclass TextFrame, so the stubs replaced every transcript with a reply. Speak State never got stt.partial/stt.final from pipecat or whisper_loop, and every partial triggered a reply. Transcripts now pass through; StubTTS only speaks on reply text.
+- whisper_loop early start: reply begins once per turn on the first partial with >= 3 words (EARLY_START_WORDS), else on the final.
+- New server/whisper_loop/test_streaming.py using pipecat.tests.utils.run_test: reply emitted after the 3-word partial and before the final; short utterance replies once on final. Both fail on the old loop.py, pass now (whisper_loop 5 passed).

@@ -12,7 +12,13 @@ import sys
 from pathlib import Path
 from typing import Any, List
 
-from pipecat.frames.frames import Frame, InterruptionFrame, TextFrame
+from pipecat.frames.frames import (
+    Frame,
+    InterimTranscriptionFrame,
+    InterruptionFrame,
+    TextFrame,
+    TranscriptionFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
@@ -46,6 +52,13 @@ class StubLLM(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, InterimTranscriptionFrame):
+            await self.push_frame(frame, direction)  # pass through for stt.partial
+            return
+        if isinstance(frame, TranscriptionFrame):
+            await self.push_frame(frame, direction)  # pass through for stt.final
+            await self.push_frame(TextFrame(text=f"[stub-llm] {frame.text}"), direction)
+            return
         if isinstance(frame, TextFrame):
             await self.push_frame(TextFrame(text=f"[stub-llm] {frame.text}"), direction)
             return

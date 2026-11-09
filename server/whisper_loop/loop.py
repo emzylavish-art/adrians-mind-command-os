@@ -18,7 +18,13 @@ _SPEAK_STATE_DIR = Path(__file__).resolve().parent.parent / "speak_state"
 if str(_SPEAK_STATE_DIR) not in sys.path:
     sys.path.insert(0, str(_SPEAK_STATE_DIR))
 
-from pipecat.frames.frames import Frame, InterruptionFrame, TextFrame  # noqa: E402
+from pipecat.frames.frames import (  # noqa: E402
+    Frame,
+    InterimTranscriptionFrame,
+    InterruptionFrame,
+    TextFrame,
+    TranscriptionFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
@@ -44,11 +50,37 @@ class StubWhisperSTT(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+EARLY_START_WORDS = 3  # start replying on a stable-enough partial, before stt.final
+
+
 class StubLLM(FrameProcessor):
-    """Placeholder LLM — low-latency stub; swap for real model later."""
+    """Placeholder LLM — low-latency stub; swap for real model later.
+
+    Transcription frames always pass through (Speak State needs stt.partial/stt.final).
+    Early start: the reply begins once per turn on the first partial with
+    >= EARLY_START_WORDS words, or on the final if no partial qualified.
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.replied_this_turn = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, InterimTranscriptionFrame):
+            await self.push_frame(frame, direction)
+            if not self.replied_this_turn and len(frame.text.split()) >= EARLY_START_WORDS:
+                self.replied_this_turn = True
+                await self.push_frame(TextFrame(text=f"[whisper-llm] {frame.text}"), direction)
+            return
+        if isinstance(frame, TranscriptionFrame):
+            await self.push_frame(frame, direction)
+            if not self.replied_this_turn:
+                await self.push_frame(TextFrame(text=f"[whisper-llm] {frame.text}"), direction)
+            self.replied_this_turn = False  # turn ends at final
+            return
+        if isinstance(frame, InterruptionFrame):
+            self.replied_this_turn = False
         if isinstance(frame, TextFrame):
             await self.push_frame(TextFrame(text=f"[whisper-llm] {frame.text}"), direction)
             return
@@ -68,7 +100,9 @@ class StubTTS(FrameProcessor):
             self.speaking = False
             await self.push_frame(frame, direction)
             return
-        if isinstance(frame, TextFrame):
+        if isinstance(frame, TextFrame) and not isinstance(
+            frame, (InterimTranscriptionFrame, TranscriptionFrame)
+        ):
             self.speaking = True
         await self.push_frame(frame, direction)
 
