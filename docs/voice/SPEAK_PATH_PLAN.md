@@ -65,3 +65,7 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 
 ### Cycle 008 (2026-11-09)
 - Added `scripts/voice/dry_construct_all.py`, a single push gate that dry-constructs pipecat, whisper_loop, xai_realtime by file path (kept outside server/ to avoid the pipecat shadow). Exit 0 only if every mode reports ok and the right mode name.
+
+### Cycle 009 (2026-11-09)
+- barge_in_probe now drives XaiRealtimeAdapter with a scripted timeline (injected clock). Echo guard verified: speech at +50/+399 ms ignored, +400/+600 ms cancels. In-process handling p50 0.0005 ms, p99 0.0019 ms (scripted, not voice-to-mute). Status still SKIPPED for live (no XAI_VOICE_API_KEY).
+- Open design point: the 400 ms echo guard from main means barge-in during the first 400 ms of each reply is ignored; with echo cancellation on the mic this could be lowered toward the instant-barge-in goal. Needs a live measurement before changing.
