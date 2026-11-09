@@ -1,4 +1,4 @@
-# Speak Path Plan — Voice Stream cycle 001
+# Speak Path Plan — Voice Stream (cycles 001 to 022)
 
 Branch: `fleet/voice-stream/pipeline`  
 Base: `main@a53ed1b` (`a53ed1b1129729f6e3370cbe7e4a6eb6f68d8cdd`)  
@@ -104,3 +104,32 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 
 ## Cycle 017 (2026-11-09): bus feeder timing in the barge-in probe
 - `scripts/voice/probes/barge_in_probe.py` adds `bus_feeder_pipecat`: 20 runs publishing a bargein from outside a running stub pipecat pipeline and timing until StubTTS stops. It is labelled IN-PROCESS and reports UNAVAILABLE if pipecat can't be imported. Run it with `server/pipecat/.venv/bin/python`. Overall probe status stays SKIPPED (no XAI_VOICE_API_KEY).
+
+## Cycle 018 (2026-11-09): whisper-loop bus feeder timing
+- `bus_feeder_pipeline_timing(mode=...)` now covers `pipecat` and `whisper_loop`; the probe reports `bus_feeder_whisper_loop` next to `bus_feeder_pipecat`.
+
+## Cycle 019 (2026-11-09): bus barge-in into xai_realtime
+- `XaiRealtimeAdapter.on_speak_event(event)`: a Speak State `bargein` while a reply plays ends the utterance (`tts.end`) and returns `response.cancel` to send upstream. The 400 ms server-VAD echo guard does not apply (Speak State already decided it is a barge-in). Same stale `tts_utterance_id` guard as the bridge. `vad.speech_end` starts the v2v clock.
+- Probe field `bus_xai_realtime` (scripted adapter only, no socket).
+
+## Cycle 020 (2026-11-09): one bus subscription, any mode
+- `server/speak_state/mode_router.py` `SpeakModeRouter`: routes each Speak State event to the active `pipeline.mode` target. A `pipeline.mode` event switches mode: the outgoing mode gets a synthetic `bargein` (`source: mode_switch`) so no reply keeps playing, then the new mode is announced. Duck-typed, so it has no pipecat import. `test_mode_router.py` covers it.
+
+## Cycle 021 (2026-11-09): mode switch timing
+- The router exposes `handle_speak_event`, so `SpeakStateBusFeeder` feeds it directly. Probe field `mode_switch_router` runs stub pipecat and whisper_loop pipelines side by side and times the switch and the next barge-in.
+
+## Current seam (cycle 022)
+Speak State bus, then `SpeakStateBusFeeder.publish()`, then `SpeakModeRouter`, then the active target: `SpeakStateBridge.handle_speak_event()` for pipecat or whisper_loop (InterruptionFrame broadcast, cancel-by-turn), or `XaiRealtimeAdapter.on_speak_event()` for xai_realtime (`response.cancel` upstream).
+
+## Numbers: measured in-process vs. not yet measured live
+In-process figures from `probe-results/barge_in.json` (cycle 021 run, stub pipelines, no network, no audio, 0.5 ms poll). These are NOT voice-to-mute latency.
+
+| Field | Result |
+| --- | --- |
+| `bus_feeder_pipecat` bus to TTS stop | 20/20, p50 1.39 ms |
+| `bus_feeder_whisper_loop` bus to TTS stop | 20/20, p50 1.393 ms |
+| `bus_xai_realtime` bus to `response.cancel` returned | 500/500, p50 0.0005 ms (cycle 019) |
+| `mode_switch_router` switch to outgoing TTS stop | 20/20, p50 1.456 ms, max 1.613 ms |
+| `mode_switch_router` post-switch bargein to incoming TTS stop | 20/20, p50 1.382 ms, max 1.553 ms |
+
+Not measured (all need `XAI_VOICE_API_KEY` on the box plus xAI credit): live barge-in cancel-to-mute (target under 150 ms), STT latency, TTS time-to-first-audio, voice-to-voice (target under 1 s). `stt.json`, `tts.json`, `barge_in.json` and `v2v_budget.json` are SKIPPED; `network_latency.json` is PARTIAL (TLS handshake measured, authenticated RTT skipped). The ~844 ms first-audio figure stays unconfirmed.
