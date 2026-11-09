@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from typing import Any, List
 
 from pipecat.frames.frames import Frame, InterruptionFrame, TextFrame
@@ -16,7 +17,12 @@ from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge
+# Shared bridge lives in server/speak_state/ (flat dir, no install).
+_SPEAK_STATE_DIR = Path(__file__).resolve().parent.parent / "speak_state"
+if str(_SPEAK_STATE_DIR) not in sys.path:
+    sys.path.insert(0, str(_SPEAK_STATE_DIR))
+
+from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge  # noqa: E402
 
 
 class StubTransportInput(FrameProcessor):

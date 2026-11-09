@@ -1,7 +1,7 @@
 # server/whisper_loop — low-latency alternative skeleton
 
 Sibling to `server/pipecat/`. Publishes `pipeline.mode = whisper_loop` via the shared
-`SpeakStateBridge` (imported from `../pipecat/speak_state_bridge.py` over sys.path).
+`SpeakStateBridge` (imported from `../speak_state/speak_state_bridge.py` over sys.path).
 
 - Shape: audio in → StubWhisperSTT → StubLLM → StubTTS → Speak State tap → out
 - No intermediate write-to-disk speak step

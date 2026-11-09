@@ -12,7 +12,7 @@ then it is pushed (normal push, never force, never main, no PR) to `fleet/voice-
 
 - `docs/voice/SPEAK_PATH_PLAN.md`
 - `server/pipecat/` (pipecat-ai==1.15.0, dry-construct OK) — primary speak path
-- `server/pipecat/speak_state_bridge.py` maps Pipecat frames to Speak State PipelineInbound events (PR #15 events.ts) and bargein to InterruptionFrame; tests: `.venv/bin/python test_speak_state_bridge.py`
+- `server/speak_state/speak_state_bridge.py` (shared by all pipelines) maps Pipecat frames to Speak State PipelineInbound events (PR #15 events.ts) and bargein to InterruptionFrame; tests: `../pipecat/.venv/bin/python -m pytest test_speak_state_bridge.py`
 - `server/whisper_loop/` low-latency alternative skeleton; reuses SpeakStateBridge (mode=`whisper_loop`); dry-construct + unit tests via `../pipecat/.venv/bin/python`
 - `scripts/voice/probes/` (stt, tts, barge_in, network_latency)
 - `probe-results/` (last run output)

@@ -2,7 +2,7 @@
 
 Shape: audio frames → StubWhisperSTT → StubLLM → StubTTS → Speak State tap → out.
 No intermediate write-to-disk speak step. Barge-in via InterruptionFrame.
-Reuses SpeakStateBridge from server/pipecat (sys.path sibling import; no install).
+Reuses SpeakStateBridge from server/speak_state (shared flat dir; no install).
 Announces mode=whisper_loop. Dry-construct verifies wiring without API keys.
 """
 
@@ -13,10 +13,10 @@ import sys
 from pathlib import Path
 from typing import Any, List
 
-# Shared bridge lives under server/pipecat/; import without packaging/install.
-_PIPECAT_DIR = Path(__file__).resolve().parent.parent / "pipecat"
-if str(_PIPECAT_DIR) not in sys.path:
-    sys.path.insert(0, str(_PIPECAT_DIR))
+# Shared bridge lives in server/speak_state/; import without packaging/install.
+_SPEAK_STATE_DIR = Path(__file__).resolve().parent.parent / "speak_state"
+if str(_SPEAK_STATE_DIR) not in sys.path:
+    sys.path.insert(0, str(_SPEAK_STATE_DIR))
 
 from pipecat.frames.frames import Frame, InterruptionFrame, TextFrame  # noqa: E402
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402

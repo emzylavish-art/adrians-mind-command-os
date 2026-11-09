@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-_PIPECAT = _HERE.parent / "pipecat"
-for p in (_HERE, _PIPECAT):
+_SPEAK_STATE = _HERE.parent / "speak_state"
+for p in (_HERE, _SPEAK_STATE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 

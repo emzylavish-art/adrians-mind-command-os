@@ -53,3 +53,9 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 - Shape: audio frames → StubWhisperSTT → StubLLM → StubTTS → Speak State tap → out; barge-in via InterruptionFrame; no disk speak step.
 - `--dry-construct` JSON ok; unit tests cover mode announce + bargein→InterruptionFrame.
 - Live Whisper STT/TTS still blocked on `XAI_VOICE_API_KEY` (absent on box). Pipecat scaffold unchanged and still dry-constructs.
+
+### Cycle 006 (2026-11-09)
+- Extracted `SpeakStateBridge` to shared `server/speak_state/` (bridge + its tests). `server/pipecat/pipeline.py` and `server/whisper_loop/loop.py` both import it from there; whisper_loop no longer reaches into `server/pipecat/`.
+- Guard: never put `server/` itself on sys.path, since `server/pipecat/` would shadow the real `pipecat` package.
+- `.pytest_cache/` gitignored.
+- pytest now runs under `--import-mode=importlib` (repo `pytest.ini`): default rootdir insertion put `server/` on sys.path and `server/pipecat/` shadowed the real package (pytest collection error, fixed).
