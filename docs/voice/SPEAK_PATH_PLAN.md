@@ -97,3 +97,7 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 - `SpeakStateBridge.handle_speak_event(event)`: a live `bargein` calls pipecat `broadcast_interruption()`, so the InterruptionFrame reaches StubTTS upstream of the bridge tap and cancel-by-turn drops the interrupted reply.
 - Stale guard: a `bargein` whose `tts_utterance_id` doesn't match the current utterance is ignored (counted in `BridgeState.stale_bargeins`) so it can't cut a newer reply.
 - Tests: `server/pipecat/test_bus_bargein.py`, `server/whisper_loop/test_bus_bargein.py` (in-process run_test, no audio), plus a stale-id unit test. Test note: a transcript must be created after the interruption to survive cancel-by-turn, which matches live behaviour.
+
+## Cycle 016 (2026-11-09): bus feeder seam
+- `server/speak_state/bus_feeder.py` `SpeakStateBusFeeder`: the outside bus calls `publish(event)` (stamps `t_enq`), and `run()` hands each event to `SpeakStateBridge.handle_speak_event()` while the pipeline runs; `close()` stops it.
+- `test_bus_feeder.py`: a barge-in published from outside a running pipecat pipeline stops StubTTS. In-process timing over 3 runs: bus to TTS-stop 1.39 to 1.43 ms (0.5 ms poll granularity), enqueue to handled 0.12 to 0.14 ms. Stub pipeline only, no network or audio, so not a voice-to-voice number.
