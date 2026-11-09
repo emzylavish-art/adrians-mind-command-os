@@ -183,12 +183,107 @@ def bus_feeder_pipeline_timing(runs: int = 20, mode: str = "pipecat") -> dict:
     }
 
 
+def mode_switch_router_timing(runs: int = 20) -> dict:
+    """Real stub pipecat + whisper_loop pipelines running side by side, one
+    SpeakStateBusFeeder feeding a SpeakModeRouter. Times (a) pipeline.mode switch
+    publish -> outgoing pipecat StubTTS stopped and (b) the next bargein publish ->
+    incoming whisper_loop StubTTS stopped. IN-PROCESS: no network, no audio, 0.5 ms poll.
+    """
+    import importlib.util
+
+    for d in ("server/speak_state", "server/pipecat"):
+        p = os.path.join(_REPO, d)
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    try:
+        import asyncio
+
+        from pipecat.frames.frames import TranscriptionFrame
+        from pipecat.pipeline.pipeline import Pipeline
+        from pipecat.tests.utils import SleepFrame, run_test
+
+        from bus_feeder import SpeakStateBusFeeder
+        from mode_router import SpeakModeRouter
+        from speak_state_bridge import SpeakStateBridge
+
+        def _load(name, rel):
+            spec = importlib.util.spec_from_file_location(name, os.path.join(_REPO, rel))
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            return m
+
+        pc = _load("vs_probe_pipecat", "server/pipecat/pipeline.py")
+        wl = _load("vs_probe_whisper", "server/whisper_loop/loop.py")
+    except Exception as e:  # pragma: no cover - environment dependent
+        return {"kind": "UNAVAILABLE", "reason": f"import failed: {e!r}"}
+
+    async def wait(pred, steps, dt):
+        for _ in range(steps):
+            if pred():
+                return True
+            await asyncio.sleep(dt)
+        return pred()
+
+    async def one():
+        tts_pc, tts_wl = pc.StubTTS(), wl.StubTTS()
+        br_pc = SpeakStateBridge(emit=lambda e: None, mode="pipecat")
+        br_wl = SpeakStateBridge(emit=lambda e: None, mode="whisper_loop")
+        router = SpeakModeRouter({"pipecat": br_pc, "whisper_loop": br_wl}, "pipecat")
+        feeder = SpeakStateBusFeeder(router)
+        out: dict = {}
+
+        async def scenario():
+            if await wait(lambda: tts_pc.speaking and tts_wl.speaking, 500, 0.001):
+                t0 = time.perf_counter()
+                feeder.publish({"type": "pipeline.mode", "mode": "whisper_loop"})
+                if await wait(lambda: not tts_pc.speaking, 1000, 0.0005):
+                    out["switch"] = (time.perf_counter() - t0) * 1000.0
+                out["wl_still_speaking"] = tts_wl.speaking
+                t1 = time.perf_counter()
+                feeder.publish({"type": "bargein", "source": "vad"})
+                if await wait(lambda: not tts_wl.speaking, 1000, 0.0005):
+                    out["bargein"] = (time.perf_counter() - t1) * 1000.0
+            feeder.close()
+
+        def frames():
+            return [TranscriptionFrame(text="probe", user_id="probe", timestamp="2026-11-09T00:00:00Z"),
+                    SleepFrame(sleep=0.2)]
+
+        await asyncio.gather(
+            run_test(Pipeline([pc.StubLLM(), tts_pc, br_pc]), frames_to_send=frames()),
+            run_test(Pipeline([wl.StubLLM(), tts_wl, br_wl]), frames_to_send=frames()),
+            feeder.run(),
+            scenario(),
+        )
+        out["routed"] = dict(router.routed)
+        return out
+
+    res = [asyncio.run(one()) for _ in range(runs)]
+
+    def stats(key):
+        v = sorted(r[key] for r in res if key in r)
+        if not v:
+            return {"stopped": 0}
+        return {"stopped": len(v), "p50_ms": round(v[len(v) // 2], 3),
+                "p95_ms": round(v[min(len(v) - 1, int(len(v) * 0.95))], 3), "max_ms": round(v[-1], 3)}
+
+    return {
+        "kind": "IN-PROCESS (stub pipecat + whisper_loop pipelines, router + feeder, no network, no audio, 0.5 ms poll)",
+        "runs": runs,
+        "switch_to_outgoing_tts_stop": stats("switch"),
+        "bargein_to_incoming_tts_stop": stats("bargein"),
+        "incoming_kept_speaking_through_switch": sum(1 for r in res if r.get("wl_still_speaking")),
+        "routed_last_run": res[-1].get("routed") if res else None,
+    }
+
+
 def main() -> int:
     local_ms = round(local_cancel_loop_ms(), 4)
     scripted = scripted_adapter_timeline()
     bus = bus_feeder_pipeline_timing(mode="pipecat")
     bus_wl = bus_feeder_pipeline_timing(mode="whisper_loop")
     bus_xai = bus_xai_realtime_timing()
+    router_switch = mode_switch_router_timing()
     if not key_present():
         return skip(
             PROBE,
@@ -200,6 +295,7 @@ def main() -> int:
                 "bus_feeder_pipecat": bus,
                 "bus_feeder_whisper_loop": bus_wl,
             "bus_xai_realtime": bus_xai,
+            "mode_switch_router": router_switch,
                 "note": "local_cancel_flag_ms, scripted_xai_realtime, bus_feeder_pipecat and bus_feeder_whisper_loop are in-process only; NOT voice-to-mute latency",
             },
         )
@@ -215,6 +311,7 @@ def main() -> int:
             "bus_feeder_pipecat": bus,
             "bus_feeder_whisper_loop": bus_wl,
             "bus_xai_realtime": bus_xai,
+            "mode_switch_router": router_switch,
             "note": "Wire Speak State session + TTS playing before claiming <150ms",
         },
     )

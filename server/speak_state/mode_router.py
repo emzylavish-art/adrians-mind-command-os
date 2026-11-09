@@ -54,6 +54,9 @@ class SpeakModeRouter:
             return False
         return await self._deliver(self.mode, event)
 
+    # SpeakStateBusFeeder calls bridge.handle_speak_event(); the router can stand in.
+    handle_speak_event = handle
+
     async def set_mode(self, mode: str) -> Optional[bool]:
         if mode not in self.targets:
             raise ValueError(f"no target for mode {mode!r}")
