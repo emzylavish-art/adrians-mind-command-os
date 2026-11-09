@@ -9,6 +9,7 @@ is pushed. last_latency_ms = end-of-speech frame seen -> TranscriptionFrame push
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import time
 from datetime import datetime, timezone
@@ -51,8 +52,11 @@ class FasterWhisperSTT(FrameProcessor):
         super().__init__(**kwargs)
         self.model_name = model or os.environ.get("VS_WHISPER_MODEL", "tiny.en")
         self.user_id = user_id
-        # Encoder window in seconds (opt-in, VS_WHISPER_CHUNK, e.g. 10); unset keeps Whisper's 30 s.
-        self.chunk_s = int(os.environ["VS_WHISPER_CHUNK"]) if os.environ.get("VS_WHISPER_CHUNK") else None
+        # Encoder window in seconds (opt-in, VS_WHISPER_CHUNK): a number (e.g. 10), or "auto" for the
+        # smallest whole-second window that fits the audio plus 1 s (5 to 30 s). Unset keeps 30 s.
+        c = os.environ.get("VS_WHISPER_CHUNK", "")
+        self.chunk_auto = c == "auto"
+        self.chunk_s = int(c) if c.isdigit() else None
         self._buf = bytearray()
         self._rate = 16000
         self.last_latency_ms: float | None = None
@@ -72,8 +76,13 @@ class FasterWhisperSTT(FrameProcessor):
     def _transcribe(self, audio: np.ndarray) -> str:
         segs, _ = load_model(self.model_name).transcribe(
             audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
-            **({"chunk_length": self.chunk_s} if self.chunk_s else {}))
+            **({"chunk_length": w} if (w := self.window_for(audio)) else {}))
         return " ".join(s.text.strip() for s in segs).strip()
+
+    def window_for(self, audio: np.ndarray) -> int | None:
+        if self.chunk_auto:
+            return int(min(30, max(5, math.ceil(len(audio) / 16000.0) + 1)))
+        return self.chunk_s
 
     def _has_speech(self, pcm: bytes) -> bool:
         x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)

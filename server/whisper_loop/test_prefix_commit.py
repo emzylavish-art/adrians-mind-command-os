@@ -30,3 +30,13 @@ def test_off_by_default_never_commits(monkeypatch):
     monkeypatch.delenv("VS_WHISPER_PREFIX", raising=False)
     stt = FasterWhisperSTT()
     assert stt.prefix is False
+
+
+def test_auto_window_fits_audio(monkeypatch):
+    monkeypatch.setenv("VS_WHISPER_CHUNK", "auto")
+    stt = FasterWhisperSTT()
+    assert stt.window_for(np.zeros(16000 * 2)) == 5
+    assert stt.window_for(np.zeros(int(16000 * 8.2))) == 10
+    assert stt.window_for(np.zeros(16000 * 40)) == 30
+    monkeypatch.setenv("VS_WHISPER_CHUNK", "")
+    assert FasterWhisperSTT().window_for(np.zeros(16000)) is None

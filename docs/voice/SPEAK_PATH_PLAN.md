@@ -162,3 +162,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 031: Whisper encoder window (opt-in, VS_WHISPER_CHUNK)
 - probe-results/whisper_window_stt.json, MEASURED LOCAL (faster-whisper tiny.en int8, box CPU, whole 4.5 s clip per call, 5 runs each): p50 254.8 ms at the default 30 s window, 214.2 ms at 10 s, 222.3 ms at 6 s, 215.0 ms at 5 s. The 10, 6 and 5 s windows all transcribed "And so my fellow Americans ask not"; the 30 s setting's last run returned "Ask, not." and had one 1377.5 ms outlier, cause not yet checked.
 - Finding: a shorter window saves about 40 ms per call (about 16%), less than hoped, so the decoder and fixed overhead are a large share. FasterWhisperSTT now takes VS_WHISPER_CHUNK (seconds) to use it; default unchanged. A 10 s window would cut off longer utterances, so pair it with prefix commit or pick the window from buffer length.
+
+## Cycle 032: auto encoder window (VS_WHISPER_CHUNK=auto) end to end
+- FasterWhisperSTT picks the smallest whole-second window that fits the utterance plus 1 s (5 to 30 s), so long utterances are not cut off.
+- Full local v2v probe (real faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper, box CPU, recorded clip, unpaced input, 5 runs), run back to back:
+  - Default 30 s window (probe-results/whisper_loop_local_v2v.json): end of speech to first audio p50 518.4 ms, max 642.9; STT p50 302.2 ms. Cache-cleared runs p50 622.1 ms.
+  - Auto window (probe-results/whisper_loop_local_v2v_chunk_auto.json): p50 464.0 ms, max 525.1; STT p50 270.2 ms. Cache-cleared runs p50 629.9 ms.
+  - Barge-in to TTS stop p50 0.6 ms in both. One cache-cleared default run pushed 1 audio chunk after barge-in; all other runs 0.
+  - Both files record reply "" for the last run although LLM first-clause times were measured; not yet checked.
+- Finding: the warm-cache p50 dropped 54 ms, but the cache-cleared p50 did not improve (622.1 vs 629.9 ms), so the gain is within noise on this shared box when the LLM must re-read its prompt. Kept opt-in.
