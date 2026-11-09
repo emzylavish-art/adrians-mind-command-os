@@ -1,0 +1,25 @@
+{
+  "probe": "v2v_budget",
+  "status": "SKIPPED",
+  "reason": "XAI_VOICE_API_KEY absent on box; live v2v not measured",
+  "ts_unix_ms": 1794246666615,
+  "target_ms": 1000,
+  "scripted": {
+    "kind": "SCRIPTED fixture, not a measurement",
+    "adapter_measured_equals_fixture": true,
+    "verdict_logic": {
+      "n": 4,
+      "p50_ms": 980,
+      "p95_ms": 1200,
+      "pass": false
+    },
+    "verdict_logic_expected_fail": true
+  },
+  "last_network_probe": {
+    "status": "PARTIAL",
+    "timings_ms": {
+      "tls_handshake_ms": 28.39
+    },
+    "ts_unix_ms": 1793867783127
+  }
+}

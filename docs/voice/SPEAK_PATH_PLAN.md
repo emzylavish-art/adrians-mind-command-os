@@ -69,3 +69,7 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 ### Cycle 009 (2026-11-09)
 - barge_in_probe now drives XaiRealtimeAdapter with a scripted timeline (injected clock). Echo guard verified: speech at +50/+399 ms ignored, +400/+600 ms cancels. In-process handling p50 0.0005 ms, p99 0.0019 ms (scripted, not voice-to-mute). Status still SKIPPED for live (no XAI_VOICE_API_KEY).
 - Open design point: the 400 ms echo guard from main means barge-in during the first 400 ms of each reply is ignored; with echo cancellation on the mic this could be lowered toward the instant-barge-in goal. Needs a live measurement before changing.
+
+### Cycle 010 (2026-11-09)
+- XaiRealtimeAdapter now records v2v_ms per turn (speech_stopped to first reply audio delta); new test (5 passed).
+- New `scripts/voice/probes/v2v_budget_probe.py` (target < 1000 ms, p95 verdict). Live SKIPPED without XAI_VOICE_API_KEY; scripted fixture self-check confirms the adapter measures the fixture gaps exactly and the verdict fails a set whose p95 is 1200 ms. Fixture values are not measurements. Result in probe-results/v2v_budget.json.

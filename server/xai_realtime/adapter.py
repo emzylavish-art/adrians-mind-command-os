@@ -64,6 +64,8 @@ class XaiRealtimeAdapter:
         self.speaking_started_at_ms: Optional[float] = None
         self.speech_end_ms: Optional[float] = None
         self.announced = False
+        self.v2v_ms: list[int] = []  # speech_stopped -> first reply audio, per turn
+        self._await_first_audio = False
 
     def announce_mode(self) -> None:
         self.emit(mode_event(MODE))
@@ -94,6 +96,7 @@ class XaiRealtimeAdapter:
                     out.append({"type": "response.cancel"})
         elif t == "input_audio_buffer.speech_stopped":
             self.speech_end_ms = self.clock_ms()
+            self._await_first_audio = True
         elif t in STT_PARTIAL:
             text = msg.get("delta") or msg.get("transcript") or ""
             if text:
@@ -107,6 +110,9 @@ class XaiRealtimeAdapter:
                 self.utterance_id = msg.get("response_id") or f"utt-{self.utterance_seq}"
                 self.speaking_started_at_ms = self.clock_ms()
                 self.emit({"type": "tts.start", "utterance_id": self.utterance_id})
+                if self._await_first_audio and self.speech_end_ms is not None:
+                    self.v2v_ms.append(max(0, int(self.clock_ms() - self.speech_end_ms)))
+                    self._await_first_audio = False
             self.emit({"type": "tts.chunk_played", "utterance_id": self.utterance_id})
         elif t == "response.done":
             self._end_utterance()

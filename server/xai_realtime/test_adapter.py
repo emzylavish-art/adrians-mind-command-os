@@ -65,6 +65,18 @@ def test_bargein_cancels_after_echo_guard_only():
     assert ev[-1]["type"] == "tts.end" and a.utterance_id is None
 
 
+def test_v2v_measured_from_speech_stopped_to_first_audio():
+    a, ev, c = _mk()
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    c.t += 620
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA="})
+    c.t += 50
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA="})
+    a.on_server_message({"type": "response.done"})
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA="})  # no new speech_stopped
+    assert a.v2v_ms == [620]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
