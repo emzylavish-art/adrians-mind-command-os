@@ -2,7 +2,8 @@
   "probe": "live_xai_realtime",
   "status": "SKIPPED",
   "reason": "XAI_VOICE_API_KEY absent on box \u2014 live xai_realtime session not opened",
-  "ts_unix_ms": 1794258411031,
+  "ts_unix_ms": 1794259395630,
+  "clip": "fixtures/audio/probe_clip_24k.pcm",
   "endpoint": "wss://api.x.ai/v1/realtime?model=grok-voice-latest",
   "targets_ms": {
     "v2v": 1000,

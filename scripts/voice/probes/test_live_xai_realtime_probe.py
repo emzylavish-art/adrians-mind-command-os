@@ -62,3 +62,8 @@ def test_flow_against_fake_server():
 def test_skips_without_key(monkeypatch=None):
     os.environ.pop("XAI_VOICE_API_KEY", None)
     assert probe.main() == 0
+
+
+def test_default_clip_is_pcm16_24k_speech_length():
+    size = os.path.getsize(probe.DEFAULT_CLIP)
+    assert size % 2 == 0 and 3.0 <= size / (2 * probe.RATE) <= 6.0

@@ -40,6 +40,8 @@ CHUNK_MS = 20
 TAIL_SILENCE_MS = 1200
 BARGE_AFTER_AUDIO_MS = 300  # let the reply play this long before barging in
 TIMEOUT_S = 20.0
+DEFAULT_CLIP = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..",
+                                            "fixtures", "audio", "probe_clip_24k.pcm"))
 
 SESSION_UPDATE = {
     "type": "session.update",
@@ -144,8 +146,9 @@ async def _live(pcm: bytes) -> dict:
 
 
 def main() -> int:
-    clip = os.environ.get("VS_PROBE_PCM", "").strip()
-    base = {"endpoint": ENDPOINT, "targets_ms": {"v2v": 1000, "bargein_cancel_to_mute": 150}}
+    clip = os.environ.get("VS_PROBE_PCM", "").strip() or DEFAULT_CLIP
+    base = {"clip": os.path.relpath(clip, os.getcwd()) if os.path.isfile(clip) else None,
+            "endpoint": ENDPOINT, "targets_ms": {"v2v": 1000, "bargein_cancel_to_mute": 150}}
     if not key_present():
         return skip(PROBE, f"{KEY_ENV} absent on box — live xai_realtime session not opened", base)
     if not clip or not os.path.isfile(clip):
