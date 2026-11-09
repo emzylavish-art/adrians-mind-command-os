@@ -101,6 +101,7 @@ def main() -> int:
             res["llm_ttft_ms"] = (llm.ttft_ms or [None])[0]
             res["llm_first_clause_ms"] = (llm.first_clause_ms or [None])[0]
             res["reply"] = (llm.replies or [""])[-1]
+            res["reply_cut_by_bargein"] = (llm.interrupted_replies or [None])[-1]
             llm_ms = res["llm_first_clause_ms"]
         if stt.last_latency_ms is not None and tts.first_audio_ms and llm_ms is not None:
             res["v2v_ms"] = stt.last_latency_ms + llm_ms + tts.first_audio_ms[0]
@@ -129,6 +130,8 @@ def main() -> int:
         "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in out if r.get("llm_ttft_ms")]),
         "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms")]),
         "reply": out[-1].get("reply"),
+        "reply_cut_by_bargein": out[-1].get("reply_cut_by_bargein"),
+        "reply_note": "the probe barges in while Piper speaks, which cancels the LLM reply, so reply is empty when the cut lands before generation ends; reply_cut_by_bargein is the text generated up to the cut",
         "cold_cache_runs": {
             "note": "same pipeline, llama.cpp KV/prompt cache cleared before each reply (system + user prompt fully re-evaluated)",
             "runs": len(cold),

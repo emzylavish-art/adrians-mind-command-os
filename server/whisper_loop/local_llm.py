@@ -63,6 +63,7 @@ class LocalLLM(FrameProcessor):
         self.ttft_ms: list[float] = []
         self.first_clause_ms: list[float] = []
         self.replies: list[str] = []
+        self.interrupted_replies: list[str] = []  # text generated before a barge-in cut the reply
         self.cancelled = 0
         self._task: asyncio.Task | None = None
 
@@ -100,6 +101,7 @@ class LocalLLM(FrameProcessor):
             if gen != self._gen:
                 stop.set()
                 self.cancelled += 1
+                self.interrupted_replies.append(full.strip())
                 return
             if tok is None:
                 break

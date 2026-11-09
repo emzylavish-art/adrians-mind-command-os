@@ -171,3 +171,8 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Barge-in to TTS stop p50 0.6 ms in both. One cache-cleared default run pushed 1 audio chunk after barge-in; all other runs 0.
   - Both files record reply "" for the last run although LLM first-clause times were measured; not yet checked.
 - Finding: the warm-cache p50 dropped 54 ms, but the cache-cleared p50 did not improve (622.1 vs 629.9 ms), so the gain is within noise on this shared box when the LLM must re-read its prompt. Kept opt-in.
+
+## Cycle 033: empty reply in the v2v probe explained
+- Cause: the probe barges in while Piper speaks; LocalLLM's barge-in handling cancels the reply mid-generation and returned before recording it, so replies stayed empty. Not a pipeline fault: the cut is the intended barge-in behavior.
+- Fix: LocalLLM now keeps interrupted_replies (text generated up to the cut) and the probe reports it as reply_cut_by_bargein.
+- Rerun (probe-results/whisper_loop_local_v2v.json, MEASURED LOCAL, default 30 s window, 5 runs): reply_cut_by_bargein "Do you believe in a strong, stable, and"; end of speech to first audio p50 527.7 ms, max 546.8; STT p50 254.5 ms; cache-cleared p50 594.2 ms; barge-in to TTS stop p50 0.7 ms, 0 chunks after in all 5 runs.
