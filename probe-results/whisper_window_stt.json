@@ -1,0 +1,38 @@
+{
+  "probe": "whisper_window_stt",
+  "status": "OK",
+  "timings_ms": {
+    "chunk_30s": 254.8,
+    "chunk_10s": 214.2,
+    "chunk_6s": 222.3,
+    "chunk_5s": 215.0
+  },
+  "ts_unix_ms": 1794265943531,
+  "kind": "MEASURED LOCAL (real faster-whisper tiny.en int8 on box CPU, recorded 4.5 s clip, whole-clip calls, no network)",
+  "settings": {
+    "chunk_30s": {
+      "n": 5,
+      "p50_ms": 254.8,
+      "max_ms": 1377.5,
+      "transcript": "Ask, not."
+    },
+    "chunk_10s": {
+      "n": 5,
+      "p50_ms": 214.2,
+      "max_ms": 236.8,
+      "transcript": "And so my fellow Americans ask not"
+    },
+    "chunk_6s": {
+      "n": 5,
+      "p50_ms": 222.3,
+      "max_ms": 226.9,
+      "transcript": "And so my fellow Americans ask not"
+    },
+    "chunk_5s": {
+      "n": 5,
+      "p50_ms": 215.0,
+      "max_ms": 232.6,
+      "transcript": "And so my fellow Americans ask not"
+    }
+  }
+}

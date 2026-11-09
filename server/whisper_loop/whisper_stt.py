@@ -51,6 +51,8 @@ class FasterWhisperSTT(FrameProcessor):
         super().__init__(**kwargs)
         self.model_name = model or os.environ.get("VS_WHISPER_MODEL", "tiny.en")
         self.user_id = user_id
+        # Encoder window in seconds (opt-in, VS_WHISPER_CHUNK, e.g. 10); unset keeps Whisper's 30 s.
+        self.chunk_s = int(os.environ["VS_WHISPER_CHUNK"]) if os.environ.get("VS_WHISPER_CHUNK") else None
         self._buf = bytearray()
         self._rate = 16000
         self.last_latency_ms: float | None = None
@@ -69,7 +71,8 @@ class FasterWhisperSTT(FrameProcessor):
 
     def _transcribe(self, audio: np.ndarray) -> str:
         segs, _ = load_model(self.model_name).transcribe(
-            audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False)
+            audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
+            **({"chunk_length": self.chunk_s} if self.chunk_s else {}))
         return " ".join(s.text.strip() for s in segs).strip()
 
     def _has_speech(self, pcm: bytes) -> bool:

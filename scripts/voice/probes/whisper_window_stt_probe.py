@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""faster-whisper tiny.en per-call cost vs encoder window (chunk_length), no key, no network.
+
+Transcribes fixtures/audio/probe_clip_24k.pcm (4.5 s, resampled to 16 kHz in memory) with
+the same settings as FasterWhisperSTT (int8, CPU, beam 1, no VAD) at chunk_length 30 (default
+Whisper window), 10, 6 and 5 s. Model preloaded, 1 warm-up per setting, VS_WINDOW_RUNS runs
+each. Reports wall time per call and the transcript so quality loss is visible.
+Run with server/pipecat/.venv/bin/python.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(__file__))
+from _common import fail, ok, skip  # noqa: E402
+
+PROBE = "whisper_window_stt"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "server/whisper_loop"))
+RUNS = int(os.environ.get("VS_WINDOW_RUNS", "5"))
+
+
+def main() -> int:
+    try:
+        from whisper_stt import load_model, to_16k
+    except Exception as e:
+        return skip(PROBE, f"faster-whisper not importable ({e!r})")
+    audio = to_16k(open(os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm"), "rb").read(), 24000)
+    out = {}
+    try:
+        m = load_model()
+        for cl in (30, 10, 6, 5):
+            ts, text = [], ""
+            for i in range(RUNS + 1):
+                t0 = time.perf_counter()
+                segs, _ = m.transcribe(audio, language="en", beam_size=1, vad_filter=False,
+                                       condition_on_previous_text=False, chunk_length=cl)
+                text = " ".join(s.text.strip() for s in segs).strip()
+                if i:
+                    ts.append((time.perf_counter() - t0) * 1000.0)
+            ts.sort()
+            out[f"chunk_{cl}s"] = {"n": len(ts), "p50_ms": round(ts[len(ts) // 2], 1),
+                                   "max_ms": round(ts[-1], 1), "transcript": text}
+    except Exception as e:
+        return fail(PROBE, f"{type(e).__name__}: {e}")
+    return ok(PROBE, {k: v["p50_ms"] for k, v in out.items()}, {
+        "kind": "MEASURED LOCAL (real faster-whisper tiny.en int8 on box CPU, recorded 4.5 s clip, whole-clip calls, no network)",
+        "settings": out,
+    })
+
+
+if __name__ == "__main__":
+    sys.exit(main())
