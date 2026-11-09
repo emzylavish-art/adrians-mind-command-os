@@ -62,16 +62,26 @@ def test_interruption_stops_tts():
     assert tts.speaking is False
 
 
-def test_interruption_before_reply_lands_is_overtaken():
-    # Documents real pipecat ordering: a same-instant interruption is processed before the
-    # queued reply, so the reply still starts. A real barge-in handler must cancel by turn,
-    # not rely on arrival order.
-    _, _, tts = _run([
+def test_same_instant_interruption_drops_stale_reply():
+    # InterruptionFrame jumps the queue; StubTTS cancels by turn so the queued reply
+    # for the interrupted transcript is dropped instead of starting late.
+    _, down, tts = _run([
         TranscriptionFrame(text="tell me a story", user_id="u", timestamp=TS),
         InterruptionFrame(),
     ])
-    assert tts.speaking is True
+    assert tts.speaking is False
+    assert tts.dropped_replies == 1
+    assert not any(type(f) is TextFrame for f in down)
 
+
+def test_new_turn_after_interruption_still_speaks():
+    _, _, tts = _run([
+        TranscriptionFrame(text="tell me a story", user_id="u", timestamp=TS),
+        InterruptionFrame(),
+        SleepFrame(sleep=0.05),
+        TranscriptionFrame(text="actually what time is it", user_id="u", timestamp=TS),
+    ])
+    assert tts.speaking is True and tts.dropped_replies == 1
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

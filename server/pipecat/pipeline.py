@@ -31,6 +31,9 @@ if str(_SPEAK_STATE_DIR) not in sys.path:
 from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge  # noqa: E402
 
 
+TURN_SRC_KEY = "vs_turn_src_id"
+
+
 class StubTransportInput(FrameProcessor):
     """Placeholder for transport.input() until a real transport is wired."""
 
@@ -57,7 +60,9 @@ class StubLLM(FrameProcessor):
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)  # pass through for stt.final
-            await self.push_frame(TextFrame(text=f"[stub-llm] {frame.text}"), direction)
+            reply = TextFrame(text=f"[stub-llm] {frame.text}")
+            reply.metadata[TURN_SRC_KEY] = frame.id  # turn = id of the transcript it answers
+            await self.push_frame(reply, direction)
             return
         if isinstance(frame, TextFrame):
             await self.push_frame(TextFrame(text=f"[stub-llm] {frame.text}"), direction)
@@ -71,16 +76,26 @@ class StubTTS(FrameProcessor):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.speaking = False
+        self.cut_below_id = 0
+        self.dropped_replies = 0
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
             self.speaking = False
+            # Cancel by turn, not arrival order: InterruptionFrame is a SystemFrame and can
+            # overtake a queued reply. Any reply answering a transcript created before this
+            # interruption (pipecat frame ids are globally increasing) is dropped.
+            self.cut_below_id = max(self.cut_below_id, frame.id)
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, TextFrame) and not isinstance(
             frame, (InterimTranscriptionFrame, TranscriptionFrame)
         ):
+            src = frame.metadata.get(TURN_SRC_KEY)
+            if src is not None and src < self.cut_below_id:
+                self.dropped_replies += 1
+                return  # stale reply from an interrupted turn
             self.speaking = True
         await self.push_frame(frame, direction)
 

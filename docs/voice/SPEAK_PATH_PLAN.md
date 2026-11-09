@@ -84,3 +84,6 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 - Removed server/pipecat/__init__.py: under pytest importlib mode it made the local folder a package named `pipecat`, shadowing pipecat-ai (collection error). Nothing imported it as a package.
 - New server/pipecat/test_pipecat_streaming.py (run_test, in-process): transcripts reach Speak State, reply only after final, partial alone does not speak, InterruptionFrame stops StubTTS once reply has landed (4 passed, 3 repeat runs).
 - Finding: InterruptionFrame is a SystemFrame and jumps the queue, so a same-instant interruption is processed before a queued reply and the reply still starts. Real barge-in must cancel by turn/utterance id, not by arrival order. Recorded as a test.
+
+### Cycle 013 (2026-11-09)
+- pipecat StubTTS cancels by turn: StubLLM stamps each reply with the id of the transcript it answers (metadata vs_turn_src_id); on InterruptionFrame StubTTS records the interruption frame id and drops any reply whose source transcript id is lower (pipecat obj_id is a global increasing counter). A same-instant interruption now drops the queued stale reply; a new turn after the interruption still speaks. pipecat tests 5 passed on 5 repeat runs. whisper_loop still uses arrival order (next).
