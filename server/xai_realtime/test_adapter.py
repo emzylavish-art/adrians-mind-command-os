@@ -1,0 +1,73 @@
+"""Unit tests for xai_realtime adapter (no network, no secrets)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from adapter import XaiRealtimeAdapter, decide_barge_in_cutoff, dry_construct  # noqa: E402
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def _mk():
+    ev, c = [], Clock()
+    return XaiRealtimeAdapter(emit=ev.append, clock_ms=c), ev, c
+
+
+def test_dry_construct_ok():
+    assert dry_construct()["ok"] is True
+
+
+def test_decide_matches_ts_reasons():
+    assert decide_barge_in_cutoff(False, None, 5000)["reason"] == "idle"
+    assert decide_barge_in_cutoff(True, 4800, 5000)["reason"] == "echo_guard"
+    assert decide_barge_in_cutoff(True, 4000, 5000, cancel_allowed=False)["reason"] == "budget_exhausted"
+    d = decide_barge_in_cutoff(True, 4000, 5000)
+    assert d["cut"] and d["send_cancel"] and d["reason"] == "speech_started"
+
+
+def test_turn_lifecycle_and_stt_latency():
+    a, ev, c = _mk()
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    c.t += 180
+    a.on_server_message({"type": STT_FINAL_T, "transcript": " hi "})
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA="})
+    a.on_server_message({"type": "response.audio.delta", "delta": "AAA="})
+    a.on_server_message({"type": "response.done"})
+    types = [e["type"] for e in ev]
+    assert types == ["pipeline.mode", "stt.final", "tts.start", "tts.chunk_played", "tts.chunk_played", "tts.end"]
+    assert ev[1] == {"type": "stt.final", "text": "hi", "latency_ms": 180}
+    assert all("session_id" not in e and "ts_ms" not in e for e in ev)
+
+
+STT_FINAL_T = "conversation.item.input_audio_transcription.completed"
+
+
+def test_bargein_cancels_after_echo_guard_only():
+    a, ev, c = _mk()
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA="})
+    c.t += 100
+    assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == []  # echo guard
+    assert a.utterance_id is not None
+    c.t += 400
+    assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == [{"type": "response.cancel"}]
+    assert ev[-1]["type"] == "tts.end" and a.utterance_id is None
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t()
+        print("PASS", t.__name__)
+    print(f"{len(tests)} passed")

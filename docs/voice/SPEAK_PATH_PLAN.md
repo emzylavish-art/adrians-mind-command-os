@@ -59,3 +59,6 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 - Guard: never put `server/` itself on sys.path, since `server/pipecat/` would shadow the real `pipecat` package.
 - `.pytest_cache/` gitignored.
 - pytest now runs under `--import-mode=importlib` (repo `pytest.ini`): default rootdir insertion put `server/` on sys.path and `server/pipecat/` shadowed the real package (pytest collection error, fixed).
+
+### Cycle 007 (2026-11-09)
+- Added `server/xai_realtime/adapter.py`: third pipeline.mode (xai_realtime) on the shared bridge contract. Maps input_audio_buffer.speech_started/stopped, input_audio_transcription partial/completed, response.output_audio.delta / response.audio.delta, response.done to pipeline.mode, stt.partial/final (latency from speech_stopped), tts.start/chunk_played/end. Barge-in mirrors barge-in.ts decideBargeInCutoff (idle, echo_guard 400 ms, budget_exhausted, speech_started) and returns response.cancel upstream. Mapping only; no socket until XAI_VOICE_API_KEY exists.

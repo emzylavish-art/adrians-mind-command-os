@@ -16,3 +16,4 @@ then it is pushed (normal push, never force, never main, no PR) to `fleet/voice-
 - `server/whisper_loop/` low-latency alternative skeleton; reuses SpeakStateBridge (mode=`whisper_loop`); dry-construct + unit tests via `../pipecat/.venv/bin/python`
 - `scripts/voice/probes/` (stt, tts, barge_in, network_latency)
 - `probe-results/` (last run output)
+- `server/xai_realtime/` mode adapter: maps xAI realtime server events (per main@a53ed1b voice-live/live-session.ts) to Speak State events, Python port of decideBargeInCutoff (400 ms echo guard, response.cancel); dry-construct + 4 tests

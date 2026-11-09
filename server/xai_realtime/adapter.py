@@ -1,0 +1,140 @@
+"""xai_realtime mode adapter: xAI realtime server events -> Speak State PipelineInbound.
+
+Mirrors main@a53ed1b src/lib/mind/voice-live/live-session.ts onMessage() event names and
+barge-in.ts decideBargeInCutoff() (echo guard 400 ms). Pure mapping, no network, no secrets.
+Uses mode_event/INBOUND_TYPES from the shared server/speak_state bridge contract.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+_SPEAK_STATE_DIR = Path(__file__).resolve().parent.parent / "speak_state"
+if str(_SPEAK_STATE_DIR) not in sys.path:
+    sys.path.insert(0, str(_SPEAK_STATE_DIR))
+
+from speak_state_bridge import INBOUND_TYPES, PIPELINE_MODES, mode_event  # noqa: E402
+
+MODE = "xai_realtime"
+BARGE_IN_ECHO_GUARD_MS = 400  # barge-in.ts @ a53ed1b
+
+AUDIO_DELTA = ("response.output_audio.delta", "response.audio.delta")
+STT_PARTIAL = (
+    "conversation.item.input_audio_transcription.delta",
+    "conversation.item.input_audio_transcription.partial",
+    "conversation.item.input_audio_transcription.updated",
+    "input_audio_transcription.delta",
+)
+STT_FINAL = "conversation.item.input_audio_transcription.completed"
+
+
+def decide_barge_in_cutoff(
+    assistant_playing: bool,
+    speaking_started_at_ms: Optional[float],
+    now_ms: float,
+    cancel_allowed: bool = True,
+    echo_guard_ms: int = BARGE_IN_ECHO_GUARD_MS,
+) -> dict[str, Any]:
+    """Python port of decideBargeInCutoff (same order of checks, same reasons)."""
+    if not assistant_playing:
+        return {"cut": False, "send_cancel": False, "reason": "idle"}
+    started = speaking_started_at_ms or 0
+    if started > 0 and now_ms - started < echo_guard_ms:
+        return {"cut": False, "send_cancel": False, "reason": "echo_guard"}
+    if not cancel_allowed:
+        return {"cut": False, "send_cancel": False, "reason": "budget_exhausted"}
+    return {"cut": True, "send_cancel": True, "reason": "speech_started"}
+
+
+class XaiRealtimeAdapter:
+    """Feed parsed realtime server messages; emits Speak State events and returns client
+    messages to send back upstream (e.g. response.cancel on barge-in)."""
+
+    def __init__(self, emit: Callable[[dict[str, Any]], None],
+                 clock_ms: Callable[[], float] = lambda: time.monotonic() * 1000):
+        self.emit = emit
+        self.clock_ms = clock_ms
+        self.utterance_seq = 0
+        self.utterance_id: Optional[str] = None
+        self.speaking_started_at_ms: Optional[float] = None
+        self.speech_end_ms: Optional[float] = None
+        self.announced = False
+
+    def announce_mode(self) -> None:
+        self.emit(mode_event(MODE))
+        self.announced = True
+
+    def _stt_latency(self) -> int:
+        if self.speech_end_ms is None:
+            return 0
+        return max(0, int(self.clock_ms() - self.speech_end_ms))
+
+    def _end_utterance(self) -> None:
+        if self.utterance_id:
+            self.emit({"type": "tts.end", "utterance_id": self.utterance_id})
+        self.utterance_id = None
+        self.speaking_started_at_ms = None
+
+    def on_server_message(self, msg: dict[str, Any], cancel_allowed: bool = True) -> list[dict[str, Any]]:
+        if not self.announced:
+            self.announce_mode()
+        t = msg.get("type", "")
+        out: list[dict[str, Any]] = []
+        if t == "input_audio_buffer.speech_started":
+            d = decide_barge_in_cutoff(self.utterance_id is not None, self.speaking_started_at_ms,
+                                       self.clock_ms(), cancel_allowed)
+            if d["cut"]:
+                self._end_utterance()
+                if d["send_cancel"]:
+                    out.append({"type": "response.cancel"})
+        elif t == "input_audio_buffer.speech_stopped":
+            self.speech_end_ms = self.clock_ms()
+        elif t in STT_PARTIAL:
+            text = msg.get("delta") or msg.get("transcript") or ""
+            if text:
+                self.emit({"type": "stt.partial", "text": text, "latency_ms": self._stt_latency()})
+        elif t == STT_FINAL:
+            self.emit({"type": "stt.final", "text": (msg.get("transcript") or "").strip(),
+                       "latency_ms": self._stt_latency()})
+        elif t in AUDIO_DELTA and msg.get("delta"):
+            if self.utterance_id is None:
+                self.utterance_seq += 1
+                self.utterance_id = msg.get("response_id") or f"utt-{self.utterance_seq}"
+                self.speaking_started_at_ms = self.clock_ms()
+                self.emit({"type": "tts.start", "utterance_id": self.utterance_id})
+            self.emit({"type": "tts.chunk_played", "utterance_id": self.utterance_id})
+        elif t == "response.done":
+            self._end_utterance()
+        return out
+
+
+def dry_construct() -> dict[str, Any]:
+    events: list[dict[str, Any]] = []
+    a = XaiRealtimeAdapter(emit=events.append)
+    a.announce_mode()
+    return {
+        "ok": events == [mode_event(MODE)] and MODE in PIPELINE_MODES
+        and all(e["type"] in INBOUND_TYPES for e in events),
+        "mode": MODE,
+        "adapter": "XaiRealtimeAdapter",
+        "bridge_mode_announce": events[0],
+        "echo_guard_ms": BARGE_IN_ECHO_GUARD_MS,
+        "source": "main@a53ed1b voice-live/live-session.ts + barge-in.ts",
+        "no_disk_speak_step": True,
+        "note": "mapping only; live socket needs XAI_VOICE_API_KEY",
+    }
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-construct", action="store_true")
+    if ap.parse_args().dry_construct:
+        r = dry_construct()
+        print(json.dumps(r, indent=2))
+        sys.exit(0 if r["ok"] else 1)
+    ap.print_help()
