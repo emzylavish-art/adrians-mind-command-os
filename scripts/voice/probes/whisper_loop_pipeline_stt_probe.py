@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""whisper_loop pipeline STT probe: real faster-whisper inside the running pipecat pipeline.
+
+Feeds fixtures/audio/probe_clip_24k.pcm (real recorded speech) as 20 ms InputAudioRawFrames
+through FasterWhisperSTT -> StubLLM -> StubTTS (run_test, in-process), then a
+VADUserStoppedSpeakingFrame, and times end-of-speech frame -> TranscriptionFrame pushed.
+Frames are sent unpaced (faster than real time), so this is STT compute plus pipeline
+overhead after end of speech, not a live mic measurement. Model preloaded; 1 warm-up run.
+Run with server/pipecat/.venv/bin/python.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from _common import fail, ok, skip  # noqa: E402
+
+PROBE = "whisper_loop_pipeline_stt"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+for d in ("server/speak_state", "server/whisper_loop"):
+    sys.path.insert(0, os.path.join(ROOT, d))
+RUNS = int(os.environ.get("VS_WHISPER_RUNS", "5"))
+
+
+def main() -> int:
+    try:
+        from pipecat.frames.frames import InputAudioRawFrame, VADUserStoppedSpeakingFrame
+        from pipecat.pipeline.pipeline import Pipeline
+        from pipecat.tests.utils import run_test
+
+        from loop import StubLLM, StubTTS
+        from whisper_stt import FasterWhisperSTT, load_model
+    except Exception as e:
+        return skip(PROBE, f"pipecat or faster-whisper not importable ({e!r})")
+    pcm = open(os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm"), "rb").read()
+    step = 24000 * 2 * 20 // 1000
+    try:
+        load_model()
+        lat, texts = [], []
+        for i in range(RUNS + 1):
+            frames = [InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=24000, num_channels=1)
+                      for j in range(0, len(pcm), step)] + [VADUserStoppedSpeakingFrame()]
+            stt = FasterWhisperSTT()
+            asyncio.run(run_test(Pipeline([stt, StubLLM(), StubTTS()]), frames_to_send=frames))
+            if i and stt.last_latency_ms is not None:
+                lat.append(stt.last_latency_ms)
+                texts.append(stt.transcripts[-1])
+    except Exception as e:
+        return fail(PROBE, f"{type(e).__name__}: {e}")
+    if not lat:
+        return fail(PROBE, "no transcript produced")
+    lat.sort()
+    return ok(PROBE, {
+        "end_of_speech_to_transcript_ms_p50": round(lat[len(lat) // 2], 1),
+        "end_of_speech_to_transcript_ms_max": round(lat[-1], 1),
+    }, {
+        "kind": "MEASURED LOCAL (real faster-whisper tiny.en int8 CPU in running stub pipeline, recorded clip, no network)",
+        "runs": len(lat), "warmup_runs": 1, "frames_per_run": len(range(0, len(pcm), step)),
+        "transcript": texts[-1], "transcripts_identical": len(set(texts)) == 1,
+        "note": "Unpaced frames; STT plus pipeline overhead after end of speech. LLM and TTS are stubs. Box shared with other agents.",
+    })
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

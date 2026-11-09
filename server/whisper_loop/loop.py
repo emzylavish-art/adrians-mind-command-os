@@ -50,6 +50,21 @@ class StubWhisperSTT(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+def make_stt() -> FrameProcessor:
+    """Real local faster-whisper STT when VS_WHISPER_STT=faster and the package imports,
+    else the stub (keeps dry-construct dependency-free)."""
+    import os
+
+    if os.environ.get("VS_WHISPER_STT") == "faster":
+        try:
+            from whisper_stt import FasterWhisperSTT
+
+            return FasterWhisperSTT()
+        except Exception:
+            pass
+    return StubWhisperSTT()
+
+
 TURN_SRC_KEY = "vs_turn_src_id"
 EARLY_START_WORDS = 3  # start replying on a stable-enough partial, before stt.final
 
@@ -147,7 +162,7 @@ def build_processors(emit=None, mode: str = MODE) -> List[FrameProcessor]:
     emit = emit or (lambda ev: None)
     return [
         AudioFrameIn(),
-        StubWhisperSTT(),
+        make_stt(),
         StubLLM(),
         StubTTS(),
         SpeakStateBridge(emit=emit, mode=mode),

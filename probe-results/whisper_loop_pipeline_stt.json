@@ -1,0 +1,16 @@
+{
+  "probe": "whisper_loop_pipeline_stt",
+  "status": "OK",
+  "timings_ms": {
+    "end_of_speech_to_transcript_ms_p50": 252.2,
+    "end_of_speech_to_transcript_ms_max": 282.9
+  },
+  "ts_unix_ms": 1794261126126,
+  "kind": "MEASURED LOCAL (real faster-whisper tiny.en int8 CPU in running stub pipeline, recorded clip, no network)",
+  "runs": 5,
+  "warmup_runs": 1,
+  "frames_per_run": 225,
+  "transcript": "And so my fellow Americans ask not",
+  "transcripts_identical": true,
+  "note": "Unpaced frames; STT plus pipeline overhead after end of speech. LLM and TTS are stubs. Box shared with other agents."
+}
