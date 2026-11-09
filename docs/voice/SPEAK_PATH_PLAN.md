@@ -101,3 +101,6 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 ## Cycle 016 (2026-11-09): bus feeder seam
 - `server/speak_state/bus_feeder.py` `SpeakStateBusFeeder`: the outside bus calls `publish(event)` (stamps `t_enq`), and `run()` hands each event to `SpeakStateBridge.handle_speak_event()` while the pipeline runs; `close()` stops it.
 - `test_bus_feeder.py`: a barge-in published from outside a running pipecat pipeline stops StubTTS. In-process timing over 3 runs: bus to TTS-stop 1.39 to 1.43 ms (0.5 ms poll granularity), enqueue to handled 0.12 to 0.14 ms. Stub pipeline only, no network or audio, so not a voice-to-voice number.
+
+## Cycle 017 (2026-11-09): bus feeder timing in the barge-in probe
+- `scripts/voice/probes/barge_in_probe.py` adds `bus_feeder_pipecat`: 20 runs publishing a bargein from outside a running stub pipecat pipeline and timing until StubTTS stops. It is labelled IN-PROCESS and reports UNAVAILABLE if pipecat can't be imported. Run it with `server/pipecat/.venv/bin/python`. Overall probe status stays SKIPPED (no XAI_VOICE_API_KEY).

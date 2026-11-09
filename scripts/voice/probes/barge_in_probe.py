@@ -77,9 +77,85 @@ def scripted_adapter_timeline(iterations: int = 500) -> dict:
     }
 
 
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+
+
+def bus_feeder_pipeline_timing(runs: int = 20) -> dict:
+    """Publish a Speak State bargein from outside a running stub pipecat pipeline via
+    SpeakStateBusFeeder and time bus-publish -> StubTTS stopped.
+
+    IN-PROCESS: stub pipeline, no network, no audio, 0.5 ms poll granularity.
+    Needs pipecat (server/pipecat/.venv); reports unavailable otherwise.
+    """
+    for d in ("server/speak_state", "server/pipecat"):
+        p = os.path.join(_REPO, d)
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    try:
+        import asyncio
+
+        from pipecat.frames.frames import TranscriptionFrame
+        from pipecat.pipeline.pipeline import Pipeline
+        from pipecat.tests.utils import SleepFrame, run_test
+
+        from bus_feeder import SpeakStateBusFeeder
+        from pipeline import StubLLM, StubTTS
+        from speak_state_bridge import SpeakStateBridge
+    except Exception as e:  # pragma: no cover - environment dependent
+        return {"kind": "UNAVAILABLE", "reason": f"pipecat import failed: {e!r}"}
+
+    async def one() -> float | None:
+        tts = StubTTS()
+        bridge = SpeakStateBridge(emit=lambda e: None, mode="pipecat")
+        feeder = SpeakStateBusFeeder(bridge)
+        out: dict = {}
+
+        async def scenario():
+            for _ in range(500):
+                if tts.speaking:
+                    break
+                await asyncio.sleep(0.001)
+            if not tts.speaking:
+                feeder.close()
+                return
+            t0 = time.perf_counter()
+            feeder.publish({"type": "bargein", "source": "vad"})
+            for _ in range(1000):
+                if not tts.speaking:
+                    out["ms"] = (time.perf_counter() - t0) * 1000.0
+                    break
+                await asyncio.sleep(0.0005)
+            feeder.close()
+
+        frames = [
+            TranscriptionFrame(text="probe", user_id="probe", timestamp="2026-11-09T00:00:00Z"),
+            SleepFrame(sleep=0.15),
+        ]
+        await asyncio.gather(
+            run_test(Pipeline([StubLLM(), tts, bridge]), frames_to_send=frames),
+            feeder.run(),
+            scenario(),
+        )
+        return out.get("ms")
+
+    vals = [asyncio.run(one()) for _ in range(runs)]
+    got = sorted(v for v in vals if v is not None)
+    if not got:
+        return {"kind": "IN-PROCESS", "runs": runs, "stopped": 0}
+    return {
+        "kind": "IN-PROCESS (stub pipecat pipeline, no network, no audio, 0.5 ms poll)",
+        "runs": runs,
+        "stopped": len(got),
+        "bus_to_tts_stop_ms_p50": round(got[len(got) // 2], 3),
+        "bus_to_tts_stop_ms_p95": round(got[min(len(got) - 1, int(len(got) * 0.95))], 3),
+        "bus_to_tts_stop_ms_max": round(got[-1], 3),
+    }
+
+
 def main() -> int:
     local_ms = round(local_cancel_loop_ms(), 4)
     scripted = scripted_adapter_timeline()
+    bus = bus_feeder_pipeline_timing()
     if not key_present():
         return skip(
             PROBE,
@@ -88,7 +164,8 @@ def main() -> int:
                 "target_ms": TARGET_MS,
                 "local_cancel_flag_ms": local_ms,
                 "scripted_xai_realtime": scripted,
-                "note": "local_cancel_flag_ms and scripted_xai_realtime are in-process only; NOT voice-to-mute latency",
+                "bus_feeder_pipecat": bus,
+                "note": "local_cancel_flag_ms, scripted_xai_realtime and bus_feeder_pipecat are in-process only; NOT voice-to-mute latency",
             },
         )
 
