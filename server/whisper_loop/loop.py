@@ -81,6 +81,23 @@ def make_tts() -> FrameProcessor:
     return StubTTS()
 
 
+def make_llm() -> FrameProcessor:
+    """Real local llama.cpp LLM when VS_WHISPER_LLM=llama, the package imports and the GGUF
+    exists, else the stub (keeps dry-construct dependency-free)."""
+    import os
+
+    if os.environ.get("VS_WHISPER_LLM") == "llama":
+        try:
+            import llama_cpp  # noqa: F401
+            from local_llm import LocalLLM, model_available
+
+            if model_available():
+                return LocalLLM()
+        except Exception:
+            pass
+    return StubLLM()
+
+
 TURN_SRC_KEY = "vs_turn_src_id"
 EARLY_START_WORDS = 3  # start replying on a stable-enough partial, before stt.final
 
@@ -179,7 +196,7 @@ def build_processors(emit=None, mode: str = MODE) -> List[FrameProcessor]:
     return [
         AudioFrameIn(),
         make_stt(),
-        StubLLM(),
+        make_llm(),
         make_tts(),
         SpeakStateBridge(emit=emit, mode=mode),
         AudioFrameOut(),

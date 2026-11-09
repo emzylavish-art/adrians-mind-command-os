@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """whisper_loop fully local speech-in -> speech-out probe (no key, no network).
 
-Running pipeline: FasterWhisperSTT (tiny.en, int8, CPU) -> StubLLM (echo, 0 ms) -> PiperTTS
+Running pipeline: FasterWhisperSTT (tiny.en, int8, CPU) -> LocalLLM (llama.cpp, Qwen2.5-0.5B-Instruct
+q4_k_m, CPU; falls back to the echo StubLLM when the GGUF or llama-cpp-python is absent) -> PiperTTS
 (en_US-lessac-low, CPU) -> SpeakStateBridge. Input: fixtures/audio/probe_clip_24k.pcm as 20 ms
 InputAudioRawFrames (unpaced), then VADUserStoppedSpeakingFrame. Measures:
 - end_of_speech_to_first_audio: VAD stop frame -> first TTSAudioRawFrame out of PiperTTS
-  (STT + stub LLM + Piper first sentence). LLM is a stub, so a real LLM adds its own time.
+  (STT + LLM first clause + Piper first audio of that clause).
 - bargein_to_tts_stop: Speak State bargein through SpeakStateBusFeeder while Piper is
   pushing audio -> PiperTTS.speaking False, plus audio chunks pushed after the bargein.
   PiperTTS runs with pace=True (20 ms sleep per 20 ms chunk, standing in for a playback-rate
@@ -43,6 +44,11 @@ def main() -> int:
 
         from bus_feeder import SpeakStateBusFeeder
         from loop import StubLLM
+        try:
+            from local_llm import LocalLLM, load_llm, model_available
+            real_llm = model_available() and os.environ.get("VS_V2V_LLM", "llama") == "llama"
+        except Exception:
+            real_llm = False
         from piper_tts import PiperTTS, load_voice, voice_available
         from speak_state_bridge import SpeakStateBridge
         from whisper_stt import FasterWhisperSTT, load_model
@@ -55,6 +61,7 @@ def main() -> int:
 
     async def one():
         stt, tts = FasterWhisperSTT(), PiperTTS(pace=True)
+        llm = LocalLLM() if real_llm else StubLLM()
         bridge = SpeakStateBridge(emit=lambda e: None, mode="whisper_loop")
         feeder = SpeakStateBusFeeder(bridge)
         mark: dict = {}
@@ -83,20 +90,28 @@ def main() -> int:
 
         stop = VADUserStoppedSpeakingFrame()
         await asyncio.gather(
-            run_test(Pipeline([stt, StubLLM(), tts, bridge]), frames_to_send=frames + [stop, SleepFrame(sleep=2.5)]),
+            run_test(Pipeline([stt, llm, tts, bridge]), frames_to_send=frames + [stop, SleepFrame(sleep=4.0)]),
             feeder.run(),
             scenario(),
         )
         res = {"stt_ms": stt.last_latency_ms, "transcript": (stt.transcripts or [""])[-1],
                "tts_first_audio_ms": (tts.first_audio_ms or [None])[0]}
-        if stt.last_latency_ms is not None and tts.first_audio_ms:
-            res["v2v_ms"] = stt.last_latency_ms + tts.first_audio_ms[0]
+        llm_ms = 0.0
+        if real_llm:
+            res["llm_ttft_ms"] = (llm.ttft_ms or [None])[0]
+            res["llm_first_clause_ms"] = (llm.first_clause_ms or [None])[0]
+            res["reply"] = (llm.replies or [""])[-1]
+            llm_ms = res["llm_first_clause_ms"]
+        if stt.last_latency_ms is not None and tts.first_audio_ms and llm_ms is not None:
+            res["v2v_ms"] = stt.last_latency_ms + llm_ms + tts.first_audio_ms[0]
         res.update(mark)
         return res
 
     try:
         load_model()
         load_voice()
+        if real_llm:
+            load_llm()
         out = [asyncio.run(one()) for _ in range(RUNS + 1)][1:]
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
@@ -107,14 +122,19 @@ def main() -> int:
         "end_of_speech_to_first_audio_ms_p50": _stats(v2v)["p50_ms"],
         "end_of_speech_to_first_audio_ms_max": _stats(v2v)["max_ms"],
     }, {
-        "kind": "MEASURED LOCAL (real faster-whisper STT + real Piper TTS on box CPU, stub LLM, recorded clip, no network)",
+        "kind": ("MEASURED LOCAL (real faster-whisper STT + real llama.cpp Qwen2.5-0.5B LLM + real Piper TTS on box CPU, recorded clip, no network)"
+                 if real_llm else "MEASURED LOCAL (real faster-whisper STT + real Piper TTS on box CPU, stub LLM, recorded clip, no network)"),
+        "llm": "qwen2.5-0.5b-instruct-q4_k_m.gguf (llama-cpp-python, 4 threads)" if real_llm else "echo StubLLM (0 ms)",
+        "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in out if r.get("llm_ttft_ms")]),
+        "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms")]),
+        "reply": out[-1].get("reply"),
         "runs": len(out), "warmup_runs": 1,
         "stt_ms": _stats([r["stt_ms"] for r in out if r.get("stt_ms")]),
         "tts_first_audio_ms": _stats([r["tts_first_audio_ms"] for r in out if r.get("tts_first_audio_ms")]),
         "bargein_to_tts_stop_ms": _stats([r["bargein_ms"] for r in out if "bargein_ms" in r]),
         "audio_chunks_after_bargein": [r.get("chunks_after") for r in out],
         "transcript": out[-1]["transcript"],
-        "note": "v2v here = STT latency + Piper first-audio latency, measured by each processor; the LLM is an echo stub (0 ms) and input frames are unpaced; TTS output paced at playback rate. Not a live mic or speaker measurement. Box shared with other agents.",
+        "note": "v2v here = STT latency + LLM first-clause latency (0 for the stub) + Piper first-audio latency, measured by each processor; the same transcript repeats each run, so llama.cpp may reuse its prompt cache after warm-up; input frames are unpaced; TTS output paced at playback rate. Not a live mic or speaker measurement. Box shared with other agents.",
     })
 
 

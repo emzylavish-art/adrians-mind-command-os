@@ -1,3 +1,6 @@
 # optional real local models for whisper_loop
 faster-whisper==1.2.1  # STT, VS_WHISPER_STT=faster
 piper-tts==1.8.0       # TTS, VS_WHISPER_TTS=piper; voice: rhasspy/piper-voices en_US-lessac-low into .models/piper/
+# Optional real local LLM for whisper_loop (VS_WHISPER_LLM=llama); CPU wheel index:
+# https://abetlen.github.io/llama-cpp-python/whl/cpu  — model: Qwen/Qwen2.5-0.5B-Instruct-GGUF q4_k_m into .models/llm/
+llama-cpp-python==0.3.36
