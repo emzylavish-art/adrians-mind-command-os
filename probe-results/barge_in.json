@@ -2,7 +2,7 @@
   "probe": "barge_in",
   "status": "SKIPPED",
   "reason": "XAI_VOICE_API_KEY absent on box \u2014 cannot measure end-to-end barge-in against live duplex",
-  "ts_unix_ms": 1794253217679,
+  "ts_unix_ms": 1794254196129,
   "target_ms": 150.0,
   "local_cancel_flag_ms": 0.0001,
   "scripted_xai_realtime": {
@@ -34,9 +34,17 @@
     "kind": "IN-PROCESS (stub pipecat pipeline, no network, no audio, 0.5 ms poll)",
     "runs": 20,
     "stopped": 20,
-    "bus_to_tts_stop_ms_p50": 1.359,
-    "bus_to_tts_stop_ms_p95": 1.835,
-    "bus_to_tts_stop_ms_max": 1.835
+    "bus_to_tts_stop_ms_p50": 1.365,
+    "bus_to_tts_stop_ms_p95": 1.655,
+    "bus_to_tts_stop_ms_max": 1.655
   },
-  "note": "local_cancel_flag_ms, scripted_xai_realtime and bus_feeder_pipecat are in-process only; NOT voice-to-mute latency"
+  "bus_feeder_whisper_loop": {
+    "kind": "IN-PROCESS (stub whisper_loop pipeline, no network, no audio, 0.5 ms poll)",
+    "runs": 20,
+    "stopped": 20,
+    "bus_to_tts_stop_ms_p50": 1.411,
+    "bus_to_tts_stop_ms_p95": 1.621,
+    "bus_to_tts_stop_ms_max": 1.621
+  },
+  "note": "local_cancel_flag_ms, scripted_xai_realtime, bus_feeder_pipecat and bus_feeder_whisper_loop are in-process only; NOT voice-to-mute latency"
 }

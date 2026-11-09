@@ -80,14 +80,18 @@ def scripted_adapter_timeline(iterations: int = 500) -> dict:
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 
-def bus_feeder_pipeline_timing(runs: int = 20) -> dict:
-    """Publish a Speak State bargein from outside a running stub pipecat pipeline via
-    SpeakStateBusFeeder and time bus-publish -> StubTTS stopped.
+_MODE_DIRS = {"pipecat": ("server/pipecat", "pipeline"), "whisper_loop": ("server/whisper_loop", "loop")}
+
+
+def bus_feeder_pipeline_timing(runs: int = 20, mode: str = "pipecat") -> dict:
+    """Publish a Speak State bargein from outside a running stub pipeline (pipecat or
+    whisper_loop) via SpeakStateBusFeeder and time bus-publish -> StubTTS stopped.
 
     IN-PROCESS: stub pipeline, no network, no audio, 0.5 ms poll granularity.
     Needs pipecat (server/pipecat/.venv); reports unavailable otherwise.
     """
-    for d in ("server/speak_state", "server/pipecat"):
+    mode_dir, mod_name = _MODE_DIRS[mode]
+    for d in ("server/speak_state", mode_dir):
         p = os.path.join(_REPO, d)
         if p not in sys.path:
             sys.path.insert(0, p)
@@ -99,14 +103,17 @@ def bus_feeder_pipeline_timing(runs: int = 20) -> dict:
         from pipecat.tests.utils import SleepFrame, run_test
 
         from bus_feeder import SpeakStateBusFeeder
-        from pipeline import StubLLM, StubTTS
+        import importlib
+
+        mod = importlib.import_module(mod_name)
+        StubLLM, StubTTS = mod.StubLLM, mod.StubTTS
         from speak_state_bridge import SpeakStateBridge
     except Exception as e:  # pragma: no cover - environment dependent
         return {"kind": "UNAVAILABLE", "reason": f"pipecat import failed: {e!r}"}
 
     async def one() -> float | None:
         tts = StubTTS()
-        bridge = SpeakStateBridge(emit=lambda e: None, mode="pipecat")
+        bridge = SpeakStateBridge(emit=lambda e: None, mode=mode)
         feeder = SpeakStateBusFeeder(bridge)
         out: dict = {}
 
@@ -143,7 +150,7 @@ def bus_feeder_pipeline_timing(runs: int = 20) -> dict:
     if not got:
         return {"kind": "IN-PROCESS", "runs": runs, "stopped": 0}
     return {
-        "kind": "IN-PROCESS (stub pipecat pipeline, no network, no audio, 0.5 ms poll)",
+        "kind": f"IN-PROCESS (stub {mode} pipeline, no network, no audio, 0.5 ms poll)",
         "runs": runs,
         "stopped": len(got),
         "bus_to_tts_stop_ms_p50": round(got[len(got) // 2], 3),
@@ -155,7 +162,8 @@ def bus_feeder_pipeline_timing(runs: int = 20) -> dict:
 def main() -> int:
     local_ms = round(local_cancel_loop_ms(), 4)
     scripted = scripted_adapter_timeline()
-    bus = bus_feeder_pipeline_timing()
+    bus = bus_feeder_pipeline_timing(mode="pipecat")
+    bus_wl = bus_feeder_pipeline_timing(mode="whisper_loop")
     if not key_present():
         return skip(
             PROBE,
@@ -165,7 +173,8 @@ def main() -> int:
                 "local_cancel_flag_ms": local_ms,
                 "scripted_xai_realtime": scripted,
                 "bus_feeder_pipecat": bus,
-                "note": "local_cancel_flag_ms, scripted_xai_realtime and bus_feeder_pipecat are in-process only; NOT voice-to-mute latency",
+                "bus_feeder_whisper_loop": bus_wl,
+                "note": "local_cancel_flag_ms, scripted_xai_realtime, bus_feeder_pipecat and bus_feeder_whisper_loop are in-process only; NOT voice-to-mute latency",
             },
         )
 
@@ -177,6 +186,8 @@ def main() -> int:
             "target_ms": TARGET_MS,
             "local_cancel_flag_ms": local_ms,
             "scripted_xai_realtime": scripted,
+            "bus_feeder_pipecat": bus,
+            "bus_feeder_whisper_loop": bus_wl,
             "note": "Wire Speak State session + TTS playing before claiming <150ms",
         },
     )
