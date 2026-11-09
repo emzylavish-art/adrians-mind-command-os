@@ -176,3 +176,11 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Cause: the probe barges in while Piper speaks; LocalLLM's barge-in handling cancels the reply mid-generation and returned before recording it, so replies stayed empty. Not a pipeline fault: the cut is the intended barge-in behavior.
 - Fix: LocalLLM now keeps interrupted_replies (text generated up to the cut) and the probe reports it as reply_cut_by_bargein.
 - Rerun (probe-results/whisper_loop_local_v2v.json, MEASURED LOCAL, default 30 s window, 5 runs): reply_cut_by_bargein "Do you believe in a strong, stable, and"; end of speech to first audio p50 527.7 ms, max 546.8; STT p50 254.5 ms; cache-cleared p50 594.2 ms; barge-in to TTS stop p50 0.7 ms, 0 chunks after in all 5 runs.
+
+## Cycle 034: paced input, prefix commit + auto window together
+- v2v probe gains VS_V2V_PACED=1 (input fed at real time, 20 ms sleep per 20 ms frame) and records prefix commits and STT env.
+- MEASURED LOCAL (real faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper, box CPU, recorded clip paced at real time, not a live mic, 5 runs each, back to back):
+  - Defaults (probe-results/whisper_loop_local_v2v_paced.json): end of speech to first audio p50 519.0 ms, max 565.5; STT p50 284.7 ms; cache-cleared p50 579.6 ms, max 684.1.
+  - Prefix + auto window (probe-results/whisper_loop_local_v2v_paced_prefix_auto.json): p50 469.5 ms, max 509.4; STT p50 247.9 ms; 1 prefix commit per run; cache-cleared p50 524.8 ms, max 591.8.
+  - Barge-in to TTS stop p50 1.3 ms vs 0.6 ms; 0 chunks after barge-in in all 20 runs.
+- Finding: together they cut about 50 to 55 ms p50, both warm and cache-cleared. Side effect: the prefix transcript splits at the pause ("And so my fellow Americans. Ask not!") and the LLM reply changed with it ("I'm glad you found that helpful..." instead of "Do you believe in a strong, stable, and democratic America"), so prefix commit can change meaning. Kept opt-in.

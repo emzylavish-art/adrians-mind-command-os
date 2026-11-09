@@ -29,6 +29,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")
 for d in ("server/speak_state", "server/whisper_loop"):
     sys.path.insert(0, os.path.join(ROOT, d))
 RUNS = int(os.environ.get("VS_V2V_RUNS", "5"))
+PACED = os.environ.get("VS_V2V_PACED") == "1"  # feed input at real time (20 ms sleep per 20 ms frame)
 
 
 def _stats(v):
@@ -65,11 +66,14 @@ def main() -> int:
         bridge = SpeakStateBridge(emit=lambda e: None, mode="whisper_loop")
         feeder = SpeakStateBusFeeder(bridge)
         mark: dict = {}
-        frames = [InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=24000, num_channels=1)
-                  for j in range(0, len(pcm), step)]
+        frames = []
+        for j in range(0, len(pcm), step):
+            frames.append(InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=24000, num_channels=1))
+            if PACED:
+                frames.append(SleepFrame(sleep=0.02))
 
         async def scenario():
-            for _ in range(4000):
+            for _ in range(12000 if PACED else 4000):
                 if tts.first_audio_t:
                     break
                 await asyncio.sleep(0.001)
@@ -94,7 +98,7 @@ def main() -> int:
             feeder.run(),
             scenario(),
         )
-        res = {"stt_ms": stt.last_latency_ms, "transcript": (stt.transcripts or [""])[-1],
+        res = {"commits": stt.prefix_commits, "stt_ms": stt.last_latency_ms, "transcript": (stt.transcripts or [""])[-1],
                "tts_first_audio_ms": (tts.first_audio_ms or [None])[0]}
         llm_ms = 0.0
         if real_llm:
@@ -129,6 +133,9 @@ def main() -> int:
         "llm": "qwen2.5-0.5b-instruct-q4_k_m.gguf (llama-cpp-python, 4 threads)" if real_llm else "echo StubLLM (0 ms)",
         "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in out if r.get("llm_ttft_ms")]),
         "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms")]),
+        "input_paced": PACED,
+        "stt_env": {k: os.environ.get(k) for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK")},
+        "prefix_commits_per_run": [r.get("commits") for r in out],
         "reply": out[-1].get("reply"),
         "reply_cut_by_bargein": out[-1].get("reply_cut_by_bargein"),
         "reply_note": "the probe barges in while Piper speaks, which cancels the LLM reply, so reply is empty when the cut lands before generation ends; reply_cut_by_bargein is the text generated up to the cut",
