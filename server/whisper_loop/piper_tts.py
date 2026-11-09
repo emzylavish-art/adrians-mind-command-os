@@ -1,0 +1,108 @@
+"""Real local TTS for whisper_loop: Piper (CPU) streaming audio frames, barge-in aware.
+
+Optional: used only when piper-tts imports and the voice file exists (see loop.make_tts).
+For each reply TextFrame it pushes TTSStartedFrame, then TTSAudioRawFrame chunks (20 ms)
+as Piper yields each sentence, then TTSStoppedFrame. Audio goes straight out as frames,
+never to disk. An InterruptionFrame stops it at the next 20 ms chunk and applies the same
+cancel-by-turn rule as StubTTS. first_audio_ms = reply text received -> first audio frame pushed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from pathlib import Path
+
+from piper import PiperVoice
+from pipecat.frames.frames import (
+    Frame,
+    InterimTranscriptionFrame,
+    InterruptionFrame,
+    TextFrame,
+    TranscriptionFrame,
+    TTSAudioRawFrame,
+    TTSStartedFrame,
+    TTSStoppedFrame,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+VOICE = Path(__file__).resolve().parents[2] / ".models" / "piper" / "en_US-lessac-low.onnx"
+_CACHE: dict[str, PiperVoice] = {}
+TURN_SRC_KEY = "vs_turn_src_id"
+PREFIX = "[whisper-llm] "
+
+
+def voice_available(path: Path = VOICE) -> bool:
+    return path.is_file()
+
+
+def load_voice(path: Path = VOICE) -> PiperVoice:
+    if str(path) not in _CACHE:
+        _CACHE[str(path)] = PiperVoice.load(str(path))
+    return _CACHE[str(path)]
+
+
+class PiperTTS(FrameProcessor):
+    def __init__(self, voice_path: Path | None = None, pace: bool = False, **kwargs):
+        """pace=True sleeps 20 ms per chunk (playback-rate sink stand-in, used by probes);
+        live, the output transport does the pacing."""
+        super().__init__(**kwargs)
+        self.pace = pace
+        self.voice_path = Path(voice_path or os.environ.get("VS_PIPER_VOICE", VOICE))
+        self.speaking = False
+        self.cut_below_id = 0
+        self.dropped_replies = 0
+        self._gen = 0
+        self.first_audio_ms: list[float] = []
+        self.first_audio_t: list[float] = []
+        self.chunks_pushed = 0
+
+    async def _speak(self, text: str, gen: int, direction: FrameDirection):
+        t0 = time.perf_counter()
+        voice = load_voice(self.voice_path)
+        loop = asyncio.get_running_loop()
+        it = iter(voice.synthesize(text))
+        first = True
+        await self.push_frame(TTSStartedFrame(), direction)
+        while gen == self._gen:
+            chunk = await loop.run_in_executor(None, next, it, None)
+            if chunk is None:
+                break
+            data, rate = chunk.audio_int16_bytes, chunk.sample_rate
+            step = rate * 2 * 20 // 1000
+            for i in range(0, len(data), step):
+                if gen != self._gen:
+                    return  # barge-in: stop mid-sentence
+                await self.push_frame(TTSAudioRawFrame(audio=data[i:i + step], sample_rate=rate, num_channels=1), direction)
+                self.chunks_pushed += 1
+                if first:
+                    now = time.perf_counter()
+                    self.first_audio_ms.append((now - t0) * 1000.0)
+                    self.first_audio_t.append(now)
+                    first = False
+                await asyncio.sleep(0.02 if self.pace else 0)
+        if gen == self._gen:
+            self.speaking = False
+            await self.push_frame(TTSStoppedFrame(), direction)
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, InterruptionFrame):
+            self.speaking = False
+            self._gen += 1
+            self.cut_below_id = max(self.cut_below_id, frame.id)
+            await self.push_frame(frame, direction)
+            return
+        if isinstance(frame, TextFrame) and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame)):
+            src = frame.metadata.get(TURN_SRC_KEY)
+            if src is not None and src < self.cut_below_id:
+                self.dropped_replies += 1
+                return
+            self.speaking = True
+            self._gen += 1
+            text = frame.text[len(PREFIX):] if frame.text.startswith(PREFIX) else frame.text
+            await self.push_frame(frame, direction)
+            await self._speak(text, self._gen, direction)
+            return
+        await self.push_frame(frame, direction)

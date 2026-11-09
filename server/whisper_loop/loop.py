@@ -65,6 +65,22 @@ def make_stt() -> FrameProcessor:
     return StubWhisperSTT()
 
 
+def make_tts() -> FrameProcessor:
+    """Real local Piper TTS when VS_WHISPER_TTS=piper, the package imports and the voice
+    file exists, else the stub (keeps dry-construct dependency-free)."""
+    import os
+
+    if os.environ.get("VS_WHISPER_TTS") == "piper":
+        try:
+            from piper_tts import PiperTTS, voice_available
+
+            if voice_available():
+                return PiperTTS()
+        except Exception:
+            pass
+    return StubTTS()
+
+
 TURN_SRC_KEY = "vs_turn_src_id"
 EARLY_START_WORDS = 3  # start replying on a stable-enough partial, before stt.final
 
@@ -164,7 +180,7 @@ def build_processors(emit=None, mode: str = MODE) -> List[FrameProcessor]:
         AudioFrameIn(),
         make_stt(),
         StubLLM(),
-        StubTTS(),
+        make_tts(),
         SpeakStateBridge(emit=emit, mode=mode),
         AudioFrameOut(),
     ]

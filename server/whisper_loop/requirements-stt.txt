@@ -1,1 +1,3 @@
-faster-whisper==1.2.1  # optional: real local STT for whisper_loop (VS_WHISPER_STT=faster)
+# optional real local models for whisper_loop
+faster-whisper==1.2.1  # STT, VS_WHISPER_STT=faster
+piper-tts==1.8.0       # TTS, VS_WHISPER_TTS=piper; voice: rhasspy/piper-voices en_US-lessac-low into .models/piper/
