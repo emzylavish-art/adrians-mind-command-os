@@ -78,3 +78,9 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 - Fixed defect in both StubLLMs: InterimTranscriptionFrame and TranscriptionFrame subclass TextFrame, so the stubs replaced every transcript with a reply. Speak State never got stt.partial/stt.final from pipecat or whisper_loop, and every partial triggered a reply. Transcripts now pass through; StubTTS only speaks on reply text.
 - whisper_loop early start: reply begins once per turn on the first partial with >= 3 words (EARLY_START_WORDS), else on the final.
 - New server/whisper_loop/test_streaming.py using pipecat.tests.utils.run_test: reply emitted after the 3-word partial and before the final; short utterance replies once on final. Both fail on the old loop.py, pass now (whisper_loop 5 passed).
+
+### Cycle 012 (2026-11-09)
+- pipecat StubTTS now speaks only on reply text (same transcript fix as whisper_loop).
+- Removed server/pipecat/__init__.py: under pytest importlib mode it made the local folder a package named `pipecat`, shadowing pipecat-ai (collection error). Nothing imported it as a package.
+- New server/pipecat/test_pipecat_streaming.py (run_test, in-process): transcripts reach Speak State, reply only after final, partial alone does not speak, InterruptionFrame stops StubTTS once reply has landed (4 passed, 3 repeat runs).
+- Finding: InterruptionFrame is a SystemFrame and jumps the queue, so a same-instant interruption is processed before a queued reply and the reply still starts. Real barge-in must cancel by turn/utterance id, not by arrival order. Recorded as a test.

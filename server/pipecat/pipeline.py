@@ -78,7 +78,9 @@ class StubTTS(FrameProcessor):
             self.speaking = False
             await self.push_frame(frame, direction)
             return
-        if isinstance(frame, TextFrame):
+        if isinstance(frame, TextFrame) and not isinstance(
+            frame, (InterimTranscriptionFrame, TranscriptionFrame)
+        ):
             self.speaking = True
         await self.push_frame(frame, direction)
 
