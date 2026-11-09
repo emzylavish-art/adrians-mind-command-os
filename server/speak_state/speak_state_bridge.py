@@ -51,6 +51,7 @@ class BridgeState:
         self.utterance_seq = 0
         self.utterance_id: Optional[str] = None
         self.speech_end_t: Optional[float] = None  # set on vad.speech_end
+        self.stale_bargeins = 0
 
     def mark_speech_end(self) -> None:
         self.speech_end_t = self.clock()
@@ -84,8 +85,13 @@ class BridgeState:
             self.mark_speech_end()
             return None
         if t == "bargein":
-            if event.get("tts_utterance_id") in (None, self.utterance_id):
-                self.utterance_id = None
+            target = event.get("tts_utterance_id")
+            if target is not None and target != self.utterance_id:
+                # Stale barge-in for an utterance that already ended or was replaced:
+                # ignore it so it cannot cut a newer reply.
+                self.stale_bargeins += 1
+                return None
+            self.utterance_id = None
             return InterruptionFrame()
         return None
 
@@ -103,6 +109,16 @@ class SpeakStateBridge(FrameProcessor):
     def announce_mode(self) -> None:
         self.emit(mode_event(self.mode))
         self._announced = True
+
+    async def handle_speak_event(self, event: dict[str, Any]) -> bool:
+        """Speak State bus -> running pipeline. A live bargein broadcasts an
+        InterruptionFrame up and down the pipeline (reaches TTS upstream of this tap),
+        where cancel-by-turn drops the interrupted reply. Returns True if it interrupted."""
+        frame = self.state.on_speak_event(event)
+        if isinstance(frame, InterruptionFrame):
+            await self.broadcast_interruption()
+            return True
+        return False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)

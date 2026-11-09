@@ -47,6 +47,16 @@ def test_bargein_yields_interruption_and_clears_utterance():
     assert s.frame_to_inbound(TTSStoppedFrame()) is None
 
 
+def test_stale_bargein_is_ignored():
+    s = BridgeState()
+    s.frame_to_inbound(TTSStartedFrame(context_id="u1"))
+    s.frame_to_inbound(TTSStoppedFrame())
+    s.frame_to_inbound(TTSStartedFrame(context_id="u2"))
+    assert s.on_speak_event({"type": "bargein", "source": "vad", "tts_utterance_id": "u1"}) is None
+    assert s.utterance_id == "u2" and s.stale_bargeins == 1
+    assert isinstance(s.on_speak_event({"type": "bargein", "tts_utterance_id": "u2"}), InterruptionFrame)
+
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

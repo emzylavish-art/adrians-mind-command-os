@@ -92,3 +92,8 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 - whisper_loop cancels by turn too. StubTTS drops replies whose source transcript predates the last InterruptionFrame (same rule as pipecat). StubLLM tracks the interruption id as well: an early-start reply only counts if its partial is newer than the last interruption, and it will not early-start from a stale partial.
 - Race found and fixed while testing: the interruption could reset StubLLM before a queued partial, the partial then marked the turn as answered, and the next real final got no reply. Now covered by test_new_turn_after_interrupt_speaks (only the new reply plays).
 - whisper_loop 7 passed on 5 repeat runs; pipecat 5, speak_state 4, xai_realtime 5; gate ok.
+
+## Cycle 015 (2026-11-09): Speak State bus barge-in reaches the running pipeline
+- `SpeakStateBridge.handle_speak_event(event)`: a live `bargein` calls pipecat `broadcast_interruption()`, so the InterruptionFrame reaches StubTTS upstream of the bridge tap and cancel-by-turn drops the interrupted reply.
+- Stale guard: a `bargein` whose `tts_utterance_id` doesn't match the current utterance is ignored (counted in `BridgeState.stale_bargeins`) so it can't cut a newer reply.
+- Tests: `server/pipecat/test_bus_bargein.py`, `server/whisper_loop/test_bus_bargein.py` (in-process run_test, no audio), plus a stale-id unit test. Test note: a transcript must be created after the interruption to survive cancel-by-turn, which matches live behaviour.
