@@ -66,6 +66,8 @@ class XaiRealtimeAdapter:
         self.announced = False
         self.v2v_ms: list[int] = []  # speech_stopped -> first reply audio, per turn
         self._await_first_audio = False
+        self.stale_bargeins = 0
+        self.bus_cancels = 0
 
     def announce_mode(self) -> None:
         self.emit(mode_event(MODE))
@@ -117,6 +119,30 @@ class XaiRealtimeAdapter:
         elif t == "response.done":
             self._end_utterance()
         return out
+
+
+    def on_speak_event(self, event: dict[str, Any]) -> list[dict[str, Any]]:
+        """Speak State bus -> live session (same rules as the pipecat/whisper_loop bridge).
+
+        A bargein while a reply is playing ends the utterance and returns response.cancel
+        to send upstream. Speak State already decided it is a barge-in, so the server-VAD
+        echo guard does not apply here. A bargein naming a tts_utterance_id other than the
+        playing one is stale and ignored. vad.speech_end starts the STT/v2v clock.
+        """
+        t = event.get("type")
+        if t == "vad.speech_end":
+            self.speech_end_ms = self.clock_ms()
+            self._await_first_audio = True
+            return []
+        if t != "bargein" or self.utterance_id is None:
+            return []
+        target = event.get("tts_utterance_id")
+        if target is not None and target != self.utterance_id:
+            self.stale_bargeins += 1
+            return []
+        self._end_utterance()
+        self.bus_cancels += 1
+        return [{"type": "response.cancel"}]
 
 
 def dry_construct() -> dict[str, Any]:

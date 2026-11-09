@@ -77,6 +77,30 @@ def scripted_adapter_timeline(iterations: int = 500) -> dict:
     }
 
 
+def bus_xai_realtime_timing(iterations: int = 500) -> dict:
+    """Time XaiRealtimeAdapter.on_speak_event(bargein) -> response.cancel returned
+    while a reply is playing. SCRIPTED: in-process, no socket, no audio."""
+    sys.path.insert(0, os.path.abspath(_ADAPTER_DIR))
+    from adapter import XaiRealtimeAdapter  # noqa: E402
+
+    vals, cancelled = [], 0
+    for _ in range(iterations):
+        a = XaiRealtimeAdapter(emit=lambda e: None)
+        a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA="})
+        t0 = time.perf_counter()
+        out = a.on_speak_event({"type": "bargein", "source": "vad"})
+        vals.append((time.perf_counter() - t0) * 1000.0)
+        cancelled += out == [{"type": "response.cancel"}]
+    vals.sort()
+    return {
+        "kind": "SCRIPTED (adapter only, no socket, no audio)",
+        "runs": iterations,
+        "cancel_returned": cancelled,
+        "bus_to_cancel_ms_p50": round(vals[len(vals) // 2], 4),
+        "bus_to_cancel_ms_p99": round(vals[int(len(vals) * 0.99)], 4),
+    }
+
+
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 
@@ -164,6 +188,7 @@ def main() -> int:
     scripted = scripted_adapter_timeline()
     bus = bus_feeder_pipeline_timing(mode="pipecat")
     bus_wl = bus_feeder_pipeline_timing(mode="whisper_loop")
+    bus_xai = bus_xai_realtime_timing()
     if not key_present():
         return skip(
             PROBE,
@@ -174,6 +199,7 @@ def main() -> int:
                 "scripted_xai_realtime": scripted,
                 "bus_feeder_pipecat": bus,
                 "bus_feeder_whisper_loop": bus_wl,
+            "bus_xai_realtime": bus_xai,
                 "note": "local_cancel_flag_ms, scripted_xai_realtime, bus_feeder_pipecat and bus_feeder_whisper_loop are in-process only; NOT voice-to-mute latency",
             },
         )
@@ -188,6 +214,7 @@ def main() -> int:
             "scripted_xai_realtime": scripted,
             "bus_feeder_pipecat": bus,
             "bus_feeder_whisper_loop": bus_wl,
+            "bus_xai_realtime": bus_xai,
             "note": "Wire Speak State session + TTS playing before claiming <150ms",
         },
     )

@@ -83,3 +83,22 @@ if __name__ == "__main__":
         t()
         print("PASS", t.__name__)
     print(f"{len(tests)} passed")
+
+
+def test_bus_bargein_cancels_playing_reply_and_ignores_stale():
+    from adapter import XaiRealtimeAdapter
+    clock = {"t": 1000.0}
+    ev = []
+    a = XaiRealtimeAdapter(emit=ev.append, clock_ms=lambda: clock["t"])
+    assert a.on_speak_event({"type": "bargein", "source": "vad"}) == []  # idle
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r1"})
+    clock["t"] = 1010.0  # inside the 400 ms server echo guard: bus bargein still cuts
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": "old"}) == []
+    assert a.stale_bargeins == 1 and a.utterance_id == "r1"
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": "r1"}) == [{"type": "response.cancel"}]
+    assert a.utterance_id is None and a.bus_cancels == 1
+    assert {"type": "tts.end", "utterance_id": "r1"} in ev
+    a.on_speak_event({"type": "vad.speech_end"})
+    clock["t"] = 1300.0
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r2"})
+    assert a.v2v_ms[-1] == 290
