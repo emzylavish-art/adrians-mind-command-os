@@ -46,7 +46,8 @@ def to_16k(pcm16: bytes, rate: int) -> np.ndarray:
 
 
 class FasterWhisperSTT(FrameProcessor):
-    def __init__(self, model: str | None = None, user_id: str = "user", **kwargs):
+    def __init__(self, model: str | None = None, user_id: str = "user", prefix: bool | None = None,
+                 pause_ms: float = 300.0, silence_rms: float = 400.0, **kwargs):
         super().__init__(**kwargs)
         self.model_name = model or os.environ.get("VS_WHISPER_MODEL", "tiny.en")
         self.user_id = user_id
@@ -54,23 +55,63 @@ class FasterWhisperSTT(FrameProcessor):
         self._rate = 16000
         self.last_latency_ms: float | None = None
         self.transcripts: list[str] = []
+        # Prefix commit (opt-in, VS_WHISPER_PREFIX=1): when the caller pauses mid-utterance
+        # (>= pause_ms below silence_rms), the audio up to the pause is transcribed in the
+        # background while they keep talking, so at end of speech only the tail is left.
+        self.prefix = prefix if prefix is not None else os.environ.get("VS_WHISPER_PREFIX") == "1"
+        self.pause_ms = pause_ms
+        self.silence_rms = silence_rms
+        self._commit = 0          # byte offset already handed to a prefix job
+        self._silent_ms = 0.0
+        self._voiced = False      # speech seen since the last commit
+        self._jobs: list[asyncio.Task] = []
+        self.prefix_commits = 0
 
     def _transcribe(self, audio: np.ndarray) -> str:
         segs, _ = load_model(self.model_name).transcribe(
             audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False)
         return " ".join(s.text.strip() for s in segs).strip()
 
+    def _has_speech(self, pcm: bytes) -> bool:
+        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        f = max(1, self._rate * 20 // 1000)
+        return any(np.sqrt((x[i:i + f] ** 2).mean()) >= self.silence_rms for i in range(0, len(x) - f + 1, f))
+
+    def _track_pause(self, pcm: bytes) -> None:
+        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        if len(x) == 0:
+            return
+        ms = len(x) * 1000.0 / self._rate
+        if np.sqrt((x ** 2).mean()) >= self.silence_rms:
+            self._voiced, self._silent_ms = True, 0.0
+            return
+        self._silent_ms += ms
+        if self._voiced and self._silent_ms >= self.pause_ms:
+            seg = bytes(self._buf[self._commit:])
+            self._commit = len(self._buf)
+            self._voiced = False
+            self.prefix_commits += 1
+            self._jobs.append(asyncio.ensure_future(
+                asyncio.to_thread(self._transcribe, to_16k(seg, self._rate))))
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InputAudioRawFrame):
             self._rate = frame.sample_rate
             self._buf.extend(frame.audio)
+            if self.prefix:
+                self._track_pause(frame.audio)
             return  # audio is consumed here; downstream gets text
         if isinstance(frame, (VADUserStoppedSpeakingFrame, UserStoppedSpeakingFrame)) and self._buf:
             t0 = time.perf_counter()
-            audio = to_16k(bytes(self._buf), self._rate)
+            tail = bytes(self._buf[self._commit:])
+            jobs, self._jobs = self._jobs, []
             self._buf.clear()
-            text = await asyncio.to_thread(self._transcribe, audio)
+            self._commit, self._silent_ms, self._voiced = 0, 0.0, False
+            parts = [t for t in await asyncio.gather(*jobs)] if jobs else []
+            if tail and (not jobs or self._has_speech(tail)):
+                parts.append(await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate)))
+            text = " ".join(p for p in parts if p).strip()
             if text:
                 ts = datetime.now(timezone.utc).isoformat()
                 await self.push_frame(TranscriptionFrame(text=text, user_id=self.user_id, timestamp=ts), direction)

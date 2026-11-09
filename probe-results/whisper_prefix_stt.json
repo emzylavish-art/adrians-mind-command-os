@@ -1,0 +1,29 @@
+{
+  "probe": "whisper_prefix_stt",
+  "status": "OK",
+  "timings_ms": {
+    "full_stt_end_of_speech_ms_p50": 252.4,
+    "prefix_stt_end_of_speech_ms_p50": 232.7
+  },
+  "ts_unix_ms": 1794265294195,
+  "kind": "MEASURED LOCAL (real faster-whisper tiny.en on box CPU, recorded 4.5 s clip paced at real time, no network, not a live mic)",
+  "full": {
+    "n": 5,
+    "p50_ms": 252.4,
+    "max_ms": 270.1
+  },
+  "prefix": {
+    "n": 5,
+    "p50_ms": 232.7,
+    "max_ms": 260.3
+  },
+  "prefix_commits_per_run": [
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "transcript_full": "And so my fellow Americans ask not",
+  "transcript_prefix": "And so my fellow Americans. Ask not!"
+}

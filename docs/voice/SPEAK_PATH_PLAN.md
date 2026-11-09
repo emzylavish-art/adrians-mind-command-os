@@ -153,3 +153,8 @@ From `probe-results/whisper_loop_local_v2v.json` (cycle 029 run, 5 runs each). E
 | Bargein to TTS stop p50 | 0.6 ms, 0 chunks after | 0.6 ms, 0 chunks after |
 
 STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run-to-run spread is large on this shared box: cycle 028 measured 430.2 ms p50 for the cache-reused case.
+
+## Cycle 030: STT prefix commit (opt-in, VS_WHISPER_PREFIX=1)
+- FasterWhisperSTT can now transcribe audio up to each mid-utterance pause (>= 300 ms below RMS 400) in the background while the caller keeps talking, leaving only the tail at end of speech.
+- probe-results/whisper_prefix_stt.json, MEASURED LOCAL (faster-whisper tiny.en, box CPU, 4.5 s clip paced at real time, 5 runs per mode, 1 pause commit per run): end-of-speech STT p50 252.4 ms full vs 232.7 ms prefix (max 270.1 vs 260.3). An earlier run the same cycle gave 258.5 vs 250.6.
+- Finding: only about 8 to 20 ms saved, because Whisper pads every call to a 30 s window, so the encoder cost per call is roughly fixed no matter how short the tail is. Prefix commit stays off by default. The bigger lever is a model or runtime with a cheaper per-call cost on short audio (a streaming STT, or trimming the encoder input), not splitting the utterance.
