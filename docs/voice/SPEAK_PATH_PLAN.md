@@ -62,3 +62,6 @@ Speak State event bus (PR #15, `fleet/speak-state/audio`) publishes `pipeline.mo
 
 ### Cycle 007 (2026-11-09)
 - Added `server/xai_realtime/adapter.py`: third pipeline.mode (xai_realtime) on the shared bridge contract. Maps input_audio_buffer.speech_started/stopped, input_audio_transcription partial/completed, response.output_audio.delta / response.audio.delta, response.done to pipeline.mode, stt.partial/final (latency from speech_stopped), tts.start/chunk_played/end. Barge-in mirrors barge-in.ts decideBargeInCutoff (idle, echo_guard 400 ms, budget_exhausted, speech_started) and returns response.cancel upstream. Mapping only; no socket until XAI_VOICE_API_KEY exists.
+
+### Cycle 008 (2026-11-09)
+- Added `scripts/voice/dry_construct_all.py`, a single push gate that dry-constructs pipecat, whisper_loop, xai_realtime by file path (kept outside server/ to avoid the pipecat shadow). Exit 0 only if every mode reports ok and the right mode name.
