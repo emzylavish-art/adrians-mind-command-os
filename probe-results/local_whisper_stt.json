@@ -1,0 +1,22 @@
+{
+  "probe": "local_whisper_stt",
+  "status": "OK",
+  "timings_ms": {
+    "model_load_ms": 422.2,
+    "end_of_audio_to_final_ms_p50": 267.8,
+    "end_of_audio_to_final_ms_max": 315.1
+  },
+  "ts_unix_ms": 1794260222248,
+  "kind": "MEASURED LOCAL (faster-whisper on box CPU, recorded clip, no network)",
+  "model": "tiny.en",
+  "compute_type": "int8",
+  "cpu_threads": 4,
+  "cpu": "x86_64",
+  "runs": 5,
+  "warmup_runs": 1,
+  "audio_s": 4.5,
+  "rtf_p50": 0.06,
+  "transcript": "And so my fellow Americans ask not",
+  "transcripts_identical": true,
+  "note": "STT only; whole-clip batch after end of audio, not streaming partials. Box was shared with other agents (load not isolated)."
+}
