@@ -1,0 +1,13 @@
+{
+  "probe": "llm_punctuation",
+  "status": "OK",
+  "timings_ms": {},
+  "ts_unix_ms": 1794270333220,
+  "kind": "MEASURED LOCAL (real llama.cpp Qwen2.5-0.5B q4_k_m on box CPU, temperature 0)",
+  "replies": {
+    "And so my fellow Americans ask not": "Do you believe in a strong, stable, and democratic America?",
+    "And so my fellow Americans ask not!": "I'm glad you found that. Let me know if you need anything else.",
+    "And so my fellow Americans ask not.": "I'm glad you found that helpful. If you have any more questions, feel free to ask.",
+    "And so my fellow Americans. Ask not!": "I'm glad you found that helpful. If you have any other questions or need further assistance, feel free to ask."
+  }
+}

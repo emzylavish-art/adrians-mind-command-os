@@ -36,3 +36,10 @@ def test_local_llm_streams_tagged_reply():
     replies = [f for f in down if isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)]
     assert replies and all(f.metadata.get(TURN_SRC_KEY) == t.id for f in replies)
     assert llm.ttft_ms and llm.first_clause_ms and llm.first_clause_ms[0] >= llm.ttft_ms[0]
+
+
+def test_normalize_end_keeps_question_mark():
+    from local_llm import normalize_end
+    assert normalize_end("ask not!") == "ask not"
+    assert normalize_end("ask not. ") == "ask not"
+    assert normalize_end("ask not?") == "ask not?"

@@ -45,6 +45,13 @@ def load_llm(path: Path = MODEL):
     return _CACHE[str(path)]
 
 
+def normalize_end(text: str) -> str:
+    """Strip a trailing '.' or '!' (keep '?'): probe-results/llm_punctuation.json shows the end
+    mark alone flips the Qwen2.5-0.5B reply, and Whisper's end mark differs by how the audio
+    was split, so this makes the reply independent of the split."""
+    return text.rstrip().rstrip(".!…").rstrip()
+
+
 def _clause_done(text: str) -> bool:
     s = text.rstrip()
     return bool(s) and (s[-1] in ".,!?;:" or len(s.split()) >= CLAUSE_WORDS)
@@ -132,7 +139,8 @@ class LocalLLM(FrameProcessor):
             await self.push_frame(frame, direction)
             if frame.id >= self.cut_below_id and frame.text.strip():
                 self._gen += 1
-                self._task = asyncio.create_task(self._generate(frame.text, frame.id, self._gen, direction))
+                text = normalize_end(frame.text) if os.environ.get("VS_LLM_STRIP_END") == "1" else frame.text
+                self._task = asyncio.create_task(self._generate(text, frame.id, self._gen, direction))
             return
         await self.push_frame(frame, direction)
 
