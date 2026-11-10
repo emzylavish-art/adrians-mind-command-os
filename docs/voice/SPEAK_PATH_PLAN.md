@@ -333,3 +333,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 065 (local, not pushed)
 - New opt-in `VS_VAD_START_SECS` (Silero start_secs; pipecat default 0.2).
 - Sweep with revoke 1000 ms, one run per cell: modeled heard fragment of the revoked reply 196-494 ms at 0.2, 0-171 ms at 0.1, 0-150 ms at 0.05 (0.05 added a VAD split and a hallucinated word). 0.1 is the candidate; false-start risk on noise/echo is untested. See `probe-results/whisper_loop_vad_start_sweep.json`.
+
+## Cycle 066 (local, not pushed)
+- New `scripts/voice/probes/vad_false_start_probe.py`: real Silero VAD (pipecat, stop_secs 0.2) on SYNTHETIC non-user audio, counting speech onsets per start_secs 0.2 / 0.1 / 0.05. Results in `probe-results/vad_false_start.json`.
+- MEASURED LOCAL: seeded white and pink noise at RMS 100-3000 for 10 s gave 0 onsets at every start_secs. The bot's own Piper voice attenuated -30 to -6 dB (a model of leftover speaker echo) gave 2 onsets at every start_secs, even at -30 dB; lowering start_secs only moved them earlier (900 to 800 to 780 ms at -30 dB). JFK control: 3 onsets at all settings, first onset 720 / 620 / 580 ms.
+- Reading: start_secs 0.1 adds no noise false starts here, but echo of the bot voice trips the VAD regardless of start_secs or level, so the turn gate would revoke a reply because of its own playback. Not yet tested on a real room or a real echo canceller.
+- Next: a self-speech guard, e.g. ignore VAD starts while reply audio is playing unless the input does not match the outgoing audio (energy/correlation against the playback reference), then rerun this probe with bot echo mixed into playback windows.
