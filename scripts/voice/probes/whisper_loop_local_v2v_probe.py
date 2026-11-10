@@ -45,11 +45,18 @@ def main() -> int:
 
         from bus_feeder import SpeakStateBusFeeder
         from loop import StubLLM
+        llm_fallback = None  # why the stub LLM is used, so a stub run is never mistaken for a real one
         try:
             from local_llm import LocalLLM, load_llm, model_available
-            real_llm = model_available() and os.environ.get("VS_V2V_LLM", "llama") == "llama"
-        except Exception:
+            want = os.environ.get("VS_V2V_LLM", "llama") == "llama"
+            real_llm = want and model_available()
+            if not want:
+                llm_fallback = "stub requested (VS_V2V_LLM != llama)"
+            elif not real_llm:
+                llm_fallback = "GGUF model file not found"
+        except Exception as e:
             real_llm = False
+            llm_fallback = f"{type(e).__name__}: {e}"
         from piper_tts import PiperTTS, load_voice, voice_available
         from speak_state_bridge import SpeakStateBridge
         from whisper_stt import FasterWhisperSTT, load_model
@@ -131,6 +138,8 @@ def main() -> int:
     }, {
         "kind": ("MEASURED LOCAL (real faster-whisper STT + real llama.cpp Qwen2.5-0.5B LLM + real Piper TTS on box CPU, recorded clip, no network)"
                  if real_llm else "MEASURED LOCAL (real faster-whisper STT + real Piper TTS on box CPU, stub LLM, recorded clip, no network)"),
+        "llm_fallback_reason": llm_fallback,
+        "components": {"stt": "FasterWhisperSTT", "llm": "LocalLLM" if real_llm else "StubLLM", "tts": "PiperTTS"},
         "llm": "qwen2.5-0.5b-instruct-q4_k_m.gguf (llama-cpp-python, 4 threads)" if real_llm else "echo StubLLM (0 ms)",
         "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in out if r.get("llm_ttft_ms")]),
         "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms")]),

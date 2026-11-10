@@ -226,3 +226,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 042
 - `server/whisper_loop/loop.py`: make_stt, make_tts and make_llm now record why a requested real component (faster-whisper, Piper, llama.cpp) fell back to its stub, in `FALLBACKS` plus a warning log on `voice_stream.whisper_loop`. dry_construct reports `fallbacks`, so a live run can't quietly drop to a stub.
 - New `server/whisper_loop/test_fallback_reason.py` (3 tests). whisper_loop suite 25 passed, pipecat 6, speak_state 9; dry-construct gate all four modes ok.
+
+## Cycle 043
+- `scripts/voice/probes/whisper_loop_local_v2v_probe.py`: the import guard no longer hides why the stub LLM was used. Results now carry `llm_fallback_reason` and `components` (stt/llm/tts class names), so a stub-LLM latency number can't be read as a real-LLM one.
+- Check run (VS_V2V_RUNS=1, VS_V2V_LLM=stub, 1 warm-up): status OK, end-of-speech to first audio 388.4 ms (STT 329.2 ms + Piper first audio 59.2 ms, stub LLM 0 ms), bargein to TTS stop 2.2 ms, llm_fallback_reason "stub requested". One run only, not a p50 over many; not saved to probe-results.
