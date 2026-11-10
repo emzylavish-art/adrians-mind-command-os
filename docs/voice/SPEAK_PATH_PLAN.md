@@ -406,3 +406,8 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - After the fix, real models with simulated -12 dB echo and the hard correlation gate (`VS_ECHO_GUARD=nlms VS_ECHO_RES_RHO=0.85 VS_ECHO_RES_GAIN=0`): v2v was 450.3, 558.4 and 427.8 ms over 3 runs, with 1 cancel each. That is under 1 second with echo present. Results: `probe-results/whisper_loop_v2v_echo_metric_fix.json`.
 - Correction: the simulated-echo v2v numbers from cycles 071–075 used the polluted end of speech and are not reliable. No-echo v2v figures are unaffected.
 - Next: reverberant simulated echo (decaying impulse response) against the correlation gate.
+
+## Cycle 077 — correlation gate vs reverberant echo (local, not pushed)
+- run_file gains `VS_SIM_ECHO_RT60_MS`: simulated echo = direct path + exponentially decaying noise tail (fixed seed, energy-normalised so `VS_SIM_ECHO_DB` stays the total level). Still simulated, not a room.
+- Real models, -12 dB, 60 ms echo. Guard off at RT60 400 ms: 5 cancels, v2v 5052.5 ms. Gate rho 0.85: only 20–36 frames gated, 2–4 cancels, v2v 1869–4814 ms, and bot-word phantom turns return. Reverb breaks the 0.85 gate, as cycle 075 warned. Gate rho 0.6 at RT60 400: 0 and 1 cancels, v2v 751.6 and 524.5 ms. But run 1 lost the final user turn ("Not!" missing), so 0.6 may gate the user. Results: `probe-results/whisper_loop_reverb_echo_run_file.json`.
+- Next: a double-talk check for rho 0.6 (user speech over reverberant echo must still pass and barge in). Consider correlating against the filter's echo estimate rather than the raw reference, so reverb is modelled before the gate.

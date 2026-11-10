@@ -1,0 +1,150 @@
+{
+ "cycle": "077",
+ "simulated": "speaker echo SIMULATED: -12 dB total, 60 ms delay, plus a reverb tail (direct path + exponentially decaying noise, fixed seed; VS_SIM_ECHO_RT60_MS 200 or 400). Not a real room. Models real on CPU.",
+ "configs": {
+  "off": "no guard",
+  "g85": "VS_ECHO_GUARD=nlms VS_ECHO_RES_GAIN=0 VS_ECHO_RES_RHO=0.85",
+  "g60": "same, VS_ECHO_RES_RHO=0.6"
+ },
+ "runs": {
+  "off400_1": {
+   "v2v_ms": 5052.5,
+   "replies_cancelled": 5,
+   "corr_gated_frames": null,
+   "echo_lag_ms": null,
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 187,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Take ASK!",
+    "Not!",
+    "Thanks.",
+    "I'm...",
+    "I'm so...",
+    "Thanks."
+   ]
+  },
+  "g85r200_1": {
+   "v2v_ms": 4369.8,
+   "replies_cancelled": 3,
+   "corr_gated_frames": 20,
+   "echo_lag_ms": 60.0,
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 200,
+    "frames_with_echo": 131,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Yes",
+    "Not!",
+    "I saw.",
+    "Are you so?"
+   ]
+  },
+  "g85r200_2": {
+   "v2v_ms": 1869.3,
+   "replies_cancelled": 2,
+   "corr_gated_frames": 29,
+   "echo_lag_ms": 60.0,
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 200,
+    "frames_with_echo": 197,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "task",
+    "Not!",
+    "Aye, sir."
+   ]
+  },
+  "g85r400_1": {
+   "v2v_ms": 4771.8,
+   "replies_cancelled": 4,
+   "corr_gated_frames": 23,
+   "echo_lag_ms": 60.0,
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 199,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "ask",
+    "Not!",
+    "Thanks.",
+    "You're welcome.",
+    "Welcome."
+   ]
+  },
+  "g85r400_2": {
+   "v2v_ms": 4813.4,
+   "replies_cancelled": 3,
+   "corr_gated_frames": 36,
+   "echo_lag_ms": 60.0,
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 258,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Yes!",
+    "Not!",
+    "Here we'll come.",
+    "Welcome, let's get it.",
+    "Thank you. Welcome."
+   ]
+  },
+  "g60r400_1": {
+   "v2v_ms": 751.6,
+   "replies_cancelled": 0,
+   "corr_gated_frames": 154,
+   "echo_lag_ms": 60.0,
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 332,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "And shot!"
+   ]
+  },
+  "g60r400_2": {
+   "v2v_ms": 524.5,
+   "replies_cancelled": 1,
+   "corr_gated_frames": 33,
+   "echo_lag_ms": 60.0,
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 111,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you.",
+    "Not!"
+   ]
+  }
+ },
+ "verdict": "Reverb breaks the 0.85 gate: it gates only 20-36 frames and the bot still self-barges (2-4 cancels, v2v 1.9-4.8 s, bot-word phantom turns). At rho 0.6 the bot cancelled 0 and 1 replies, with v2v 751.6 and 524.5 ms, but run 1 lost the final user turn ('Not!' missing; 'And shot!' instead), so 0.6 may gate user speech. A double-talk check is needed. Single runs; numbers vary run to run."
+}

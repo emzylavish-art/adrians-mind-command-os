@@ -366,6 +366,18 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         sim_ref = PlaybackRef()
         sim_gain = 10 ** (float(setting("VS_SIM_ECHO_DB")) / 20.0)
         sim_delay = float(setting("VS_SIM_ECHO_DELAY_MS", "60")) / 1000.0
+        # optional room reverb (VS_SIM_ECHO_RT60_MS): direct path + exponentially decaying noise tail,
+        # fixed seed, energy-normalised so VS_SIM_ECHO_DB stays the total echo level (cycle 077)
+        sim_rt60 = float(setting("VS_SIM_ECHO_RT60_MS", "0") or 0) / 1000.0
+        sim_ir = None
+        if sim_rt60 > 0:
+            import numpy as _np
+            _n = int(16000 * sim_rt60); _t = _np.arange(_n) / 16000.0
+            _tail = _np.random.default_rng(77).normal(0, 1, _n) * 10 ** (-3 * _t / sim_rt60)
+            _tail[0] = 0.0
+            _tail *= 0.7 / _np.sqrt((_tail ** 2).sum())  # tail holds about half the energy
+            sim_ir = _tail; sim_ir[0] = 0.7
+            sim_ir /= _np.sqrt((sim_ir ** 2).sum())
 
     def on_out(frame):
         if sim_ref is not None:
@@ -448,7 +460,11 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             t_cap = t_feed0 + (n + 1) * 0.02 if paced else time.perf_counter() + 0.02
             if sim_ref is not None and sample_rate == 16000:
                 c0 = np.frombuffer(chunk, dtype=np.int16).astype(np.float64)
-                ech = sim_ref.read(t_cap - sim_delay, len(c0)) * sim_gain
+                if sim_ir is None:
+                    ech = sim_ref.read(t_cap - sim_delay, len(c0)) * sim_gain
+                else:
+                    _h = sim_ref.read(t_cap - sim_delay, len(c0) + len(sim_ir) - 1)
+                    ech = np.convolve(_h, sim_ir, mode="valid") * sim_gain
                 if np.any(ech):
                     seen["sim_echo_frames"] = seen.get("sim_echo_frames", 0) + 1
                 chunk = np.clip(c0 + ech, -32768, 32767).astype(np.int16).tobytes()
@@ -538,7 +554,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "gate_events": [(round((t - gate.events[0][0]) * 1000.0), e) for t, e in gate.events] if gate and gate.events else None,
             "replies_cancelled": gate.cancelled_replies if gate else None,
             "sim_echo": None if sim_ref is None else {"db": float(setting("VS_SIM_ECHO_DB")),
-                "delay_ms": round(sim_delay * 1000), "frames_with_echo": seen.get("sim_echo_frames", 0),
+                "delay_ms": round(sim_delay * 1000), "rt60_ms": round(sim_rt60 * 1000), "frames_with_echo": seen.get("sim_echo_frames", 0),
                 "label": "SIMULATED echo of modeled playback, not a real room"},
             "echo_guard": None if echo_proc is None else {"frames": echo_proc.frames,
                 "max_residual_ratio_during_playback": round(echo_proc.max_ratio_during_playback, 3),
