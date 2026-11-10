@@ -233,6 +233,58 @@ def build_worker(pipeline: Pipeline | None = None) -> PipelineWorker:
     return PipelineWorker(pipeline, params=params, enable_rtvi=False)
 
 
+def preload_models(parallel: bool = True) -> dict[str, Any]:
+    """Load the real models the env asks for (VS_WHISPER_STT=faster, VS_WHISPER_TTS=piper,
+    VS_WHISPER_LLM=llama) at session start, so the first turn doesn't pay the load.
+    Each loader caches, so make_stt/make_tts/make_llm reuse them. Returns per-model and
+    wall-clock ms; a model that fails to load is recorded in FALLBACKS, never raised."""
+    import os
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs = {}
+    if os.environ.get("VS_WHISPER_STT") == "faster":
+        def _stt():
+            from whisper_stt import load_model
+            load_model(os.environ.get("VS_WHISPER_MODEL", "tiny.en"))
+        jobs["stt"] = _stt
+    if os.environ.get("VS_WHISPER_TTS") == "piper":
+        def _tts():
+            from piper_tts import load_voice
+            load_voice()
+        jobs["tts"] = _tts
+    if os.environ.get("VS_WHISPER_LLM") == "llama":
+        def _llm():
+            from local_llm import load_llm
+            load_llm()
+        jobs["llm"] = _llm
+
+    def timed(item):
+        name, fn = item
+        t0 = time.perf_counter()
+        try:
+            fn()
+            return name, round((time.perf_counter() - t0) * 1000.0, 1), None
+        except Exception as exc:
+            return name, None, f"{type(exc).__name__}: {exc}"
+
+    t0 = time.perf_counter()
+    if parallel and len(jobs) > 1:
+        with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+            results = list(ex.map(timed, jobs.items()))
+    else:
+        results = [timed(i) for i in jobs.items()]
+    out: dict[str, Any] = {"parallel": parallel, "load_ms": {}, "errors": {}}
+    for name, ms, err in results:
+        if err:
+            out["errors"][name] = err
+            _note_fallback(name, f"preload failed: {err}")
+        else:
+            out["load_ms"][name] = ms
+    out["wall_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
+    return out
+
+
 def dry_construct() -> dict[str, Any]:
     """Import + construct check. No network, no secrets, no live audio."""
     emitted: list[dict[str, Any]] = []
@@ -270,7 +322,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Build pipeline/worker and print JSON; no live audio",
     )
+    parser.add_argument("--preload", action="store_true",
+                        help="Load the env-selected real models at startup and print load timings")
+    parser.add_argument("--sequential", action="store_true", help="With --preload, load one at a time")
     args = parser.parse_args(argv)
+    if args.preload:
+        import json
+
+        print(json.dumps(preload_models(parallel=not args.sequential), indent=2))
+        return 0
     if args.dry_construct:
         import json
 

@@ -1,0 +1,9 @@
+{
+ "probe": "whisper_loop_preload",
+ "kind": "MEASURED LOCAL, box CPU, python server/whisper_loop/loop.py --preload [--sequential], VS_WHISPER_STT=faster VS_WHISPER_TTS=piper VS_WHISPER_LLM=llama, one fresh process per run, module imports inside the timed load",
+ "parallel_wall_ms": [1240.9, 1284.8, 1441.9],
+ "sequential_wall_ms": [2255.3, 2175.3, 2254.9],
+ "parallel_load_ms": [{"stt": 579.2, "tts": 1238.3, "llm": 609.8}, {"stt": 530.2, "tts": 1283.0, "llm": 594.4}, {"stt": 570.5, "tts": 1439.4, "llm": 630.5}],
+ "sequential_load_ms": [{"stt": 479.0, "tts": 1303.7, "llm": 472.6}, {"stt": 490.5, "tts": 1220.2, "llm": 464.5}, {"stt": 489.8, "tts": 1293.0, "llm": 472.1}],
+ "note": "parallel wall time is bounded by Piper's load; box shared with other agents"
+}

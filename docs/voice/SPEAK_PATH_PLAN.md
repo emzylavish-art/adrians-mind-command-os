@@ -242,3 +242,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 046
 - v2v probe now times model load per component (`model_load_ms`) and keeps the warm-up run as `first_turn_after_start` (first reply in a fresh process, models already loaded) instead of discarding it.
 - 3 separate processes (`probe-results/whisper_loop_local_v2v_first_turn.json`), real stack, fast profile, paced input. First turn after start: 619.8, 803.5, 574.6 ms (all under 1 s); the 803.5 ms one had STT 515.9 ms. The second turn in the same process: 486.8, 430.0, 480.1 ms. Barge-in 0.7 ms in all three, 0 chunks after. Model load: STT 486.0 to 621.5 ms, Piper 1158.2 to 1318.9 ms, LLM 485.4 to 705.7 ms (about 2.2 to 2.6 s total, sequential), so models must be loaded at session start, not on the first turn.
+
+## Cycle 047
+- Found: whisper_loop loads models lazily (each loader caches on first use), so the first live turn would pay about 2.2 to 2.6 s of model load (cycle 046).
+- Added `preload_models()` in `server/whisper_loop/loop.py`: loads the env-selected real models at session start, in parallel threads by default; loaders cache, so make_stt/make_tts/make_llm reuse them; a failed load goes to FALLBACKS, never raised. CLI `--preload [--sequential]` prints timings. Tests `test_preload.py` (2); whisper_loop suite 27 passed.
+- Measured (`probe-results/whisper_loop_preload.json`, 3 fresh processes each): parallel wall 1240.9, 1284.8, 1441.9 ms vs sequential 2255.3, 2175.3, 2254.9 ms. Parallel is bounded by Piper's load (about 1.2 to 1.4 s).
+- The live entry point still isn't wired ("Live run not wired yet"); it must call preload_models() before accepting audio.
