@@ -50,6 +50,18 @@ class StubWhisperSTT(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+# Why a requested real component fell back to its stub (role -> reason). Filled by
+# make_stt/make_tts/make_llm so a live run can't quietly drop to a stub unnoticed.
+FALLBACKS: dict[str, str] = {}
+
+
+def _note_fallback(role: str, reason: str) -> None:
+    import logging
+
+    FALLBACKS[role] = reason
+    logging.getLogger("voice_stream.whisper_loop").warning("%s fell back to stub: %s", role, reason)
+
+
 def make_stt() -> FrameProcessor:
     """Real local faster-whisper STT when VS_WHISPER_STT=faster and the package imports,
     else the stub (keeps dry-construct dependency-free)."""
@@ -59,9 +71,10 @@ def make_stt() -> FrameProcessor:
         try:
             from whisper_stt import FasterWhisperSTT
 
+            FALLBACKS.pop("stt", None)
             return FasterWhisperSTT()
-        except Exception:
-            pass
+        except Exception as exc:
+            _note_fallback("stt", f"{type(exc).__name__}: {exc}")
     return StubWhisperSTT()
 
 
@@ -75,9 +88,11 @@ def make_tts() -> FrameProcessor:
             from piper_tts import PiperTTS, voice_available
 
             if voice_available():
+                FALLBACKS.pop("tts", None)
                 return PiperTTS()
-        except Exception:
-            pass
+            _note_fallback("tts", "piper voice file not found")
+        except Exception as exc:
+            _note_fallback("tts", f"{type(exc).__name__}: {exc}")
     return StubTTS()
 
 
@@ -92,9 +107,11 @@ def make_llm() -> FrameProcessor:
             from local_llm import LocalLLM, model_available
 
             if model_available():
+                FALLBACKS.pop("llm", None)
                 return LocalLLM()
-        except Exception:
-            pass
+            _note_fallback("llm", "GGUF model file not found")
+        except Exception as exc:
+            _note_fallback("llm", f"{type(exc).__name__}: {exc}")
     return StubLLM()
 
 
@@ -240,6 +257,7 @@ def dry_construct() -> dict[str, Any]:
         "no_disk_speak_step": True,
         "stt_settings": next(({"prefix": p.prefix, "chunk_auto": p.chunk_auto, "chunk_s": p.chunk_s}
                               for p in processors if hasattr(p, "prefix")), None),
+        "fallbacks": dict(FALLBACKS),
         "pipecat_ai": "1.15.0",
         "note": "skeleton only; live Whisper STT/TTS needs XAI_VOICE_API_KEY (or Whisper stack)",
     }
