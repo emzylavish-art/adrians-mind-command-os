@@ -288,3 +288,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 055 (spec_ms sweep)
 - MEASURED: VS_WHISPER_SPEC_MS 120/160/200, 2 runs each, multipause + original clip: misses unchanged (3 per utterance on multipause, 0 on original); launches shift 40 ms later per step. The multipause fixture's gaps (200 ms + quiet neighbours) cross every tested value, so it cannot separate them. probe-results/whisper_spec_ms_sweep.json.
 - Next: build a gap-length sweep fixture (120-280 ms gaps) and pair it with first-audio latency at each spec_ms before changing the fast profile. SPEC_MS stays opt-in.
+
+## Cycle 056 (gap-length sweep)
+- New scripts/voice/probes/make_gap_fixtures.py (exact zero gaps 120-280 ms between voiced recorded chunks). MEASURED matrix gap x spec_ms in probe-results/whisper_spec_gap_sweep.json: any gap in [spec_ms, 300) is a 100% speculative miss; shorter gaps launch nothing. Stale calls cost 156-1102 ms each; later calls grow because the uncommitted segment keeps growing and calls overlap.
+- Implication: spec_ms alone cannot cut misses without giving up the end-of-speech gain. Next candidate: cap the speculative segment to audio since the last spec/commit plus a short overlap, or require spec_ms close to the VAD stop delay. SPEC_MS stays opt-in.

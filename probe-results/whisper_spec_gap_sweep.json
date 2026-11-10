@@ -1,0 +1,15 @@
+{
+ "label": "MEASURED LOCAL (fixtures from scripts/voice/probes/make_gap_fixtures.py: recorded voiced chunks + exact zero gaps, real-time paced 20 ms frames, real faster-whisper tiny.en, shared 8-core box, load avg 1.34)",
+ "pause_ms": 300,
+ "matrix_launches_misses": {
+  "gap120": {"spec120": [3, 3], "spec160": [0, 0], "spec200": [0, 0]},
+  "gap160": {"spec120": [2, 2], "spec160": [3, 3], "spec200": [0, 0]},
+  "gap200": {"spec120": [3, 3], "spec160": [3, 3], "spec200": [2, 2]},
+  "gap240": {"spec120": [3, 3], "spec160": [3, 3], "spec200": [3, 3]},
+  "gap280": {"spec120": [3, 3], "spec160": [3, 3], "spec200": [3, 3]}
+ },
+ "reruns": {"gap160_spec120": [3, 3, "skipped 0"], "gap200_spec200": [3, 3, "skipped 0"], "gap120_spec120": [3, 3, "skipped 0"]},
+ "stt_call_ms_range": [156.4, 1101.8],
+ "finding": "every mid-utterance gap with spec_ms <= gap < pause_ms (300) launched a speculative STT job that was then wasted (100% miss rate on these fixtures); gaps shorter than spec_ms launched nothing. Raising spec_ms only removes misses for gaps below it, and the cycle 053 gain needs spec_ms below the VAD-stop delay. Stale-call cost was 156-1102 ms per call: the third call in each run often took 400-1100 ms because the uncommitted segment keeps growing and calls overlap. Launch count varied run to run at the boundary cells (2 vs 3 at gap160/spec120 and gap200/spec200).",
+ "caveat": "synthetic gap placement on recorded speech, one run per matrix cell plus 3 reruns; no first-audio latency measured; no live mic"
+}
