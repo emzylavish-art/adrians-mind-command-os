@@ -1,0 +1,237 @@
+{
+  "probe": "whisper_loop_local_v2v",
+  "status": "OK",
+  "timings_ms": {
+    "end_of_speech_to_first_audio_ms_p50": 557.1,
+    "end_of_speech_to_first_audio_ms_max": 632.8
+  },
+  "ts_unix_ms": 1794278721588,
+  "kind": "MEASURED LOCAL (real faster-whisper STT + real llama.cpp Qwen2.5-0.5B LLM + real Piper TTS on box CPU, recorded clip, no network)",
+  "llm_fallback_reason": null,
+  "components": {
+    "stt": "FasterWhisperSTT",
+    "llm": "LocalLLM",
+    "tts": "PiperTTS"
+  },
+  "llm": "qwen2.5-0.5b-instruct-q4_k_m.gguf (llama-cpp-python, 4 threads)",
+  "llm_ttft_ms": {
+    "n": 8,
+    "p50_ms": 47.2,
+    "max_ms": 65.9
+  },
+  "llm_first_clause_ms": {
+    "n": 8,
+    "p50_ms": 170.6,
+    "max_ms": 208.1
+  },
+  "input_paced": true,
+  "input_pcm": "probe_clip_24k.pcm",
+  "loop_profile": "fast",
+  "resolved_settings": {
+    "VS_WHISPER_PREFIX": "1",
+    "VS_WHISPER_CHUNK": "auto",
+    "VS_LLM_STRIP_END": "1"
+  },
+  "prefix_commits_per_run": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "reply": "",
+  "reply_cut_by_bargein": "Do you believe in a strong, stable, and democratic",
+  "reply_note": "the probe barges in while Piper speaks, which cancels the LLM reply, so reply is empty when the cut lands before generation ends; reply_cut_by_bargein is the text generated up to the cut",
+  "cold_cache_runs": {
+    "note": "same pipeline, llama.cpp KV/prompt cache cleared before each reply (system + user prompt fully re-evaluated)",
+    "runs": 8,
+    "end_of_speech_to_first_audio_ms": {
+      "n": 8,
+      "p50_ms": 596.9,
+      "max_ms": 699.0
+    },
+    "llm_ttft_ms": {
+      "n": 8,
+      "p50_ms": 125.9,
+      "max_ms": 141.5
+    },
+    "llm_first_clause_ms": {
+      "n": 8,
+      "p50_ms": 242.2,
+      "max_ms": 253.1
+    },
+    "bargein_to_tts_stop_ms": {
+      "n": 8,
+      "p50_ms": 0.8,
+      "max_ms": 2.2
+    },
+    "audio_chunks_after_bargein": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "stt_ms": {
+      "n": 8,
+      "p50_ms": 258.7,
+      "max_ms": 295.5
+    },
+    "tts_first_audio_ms": {
+      "n": 8,
+      "p50_ms": 86.2,
+      "max_ms": 160.1
+    },
+    "per_run": [
+      {
+        "v2v_ms": 541.8,
+        "stt_ms": 255.0,
+        "llm_first_clause_ms": 242.2,
+        "tts_first_audio_ms": 44.6,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 574.9,
+        "stt_ms": 237.8,
+        "llm_first_clause_ms": 251.0,
+        "tts_first_audio_ms": 86.2,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 604.2,
+        "stt_ms": 282.5,
+        "llm_first_clause_ms": 239.7,
+        "tts_first_audio_ms": 82.0,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 699.0,
+        "stt_ms": 295.5,
+        "llm_first_clause_ms": 243.5,
+        "tts_first_audio_ms": 160.1,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 596.9,
+        "stt_ms": 258.7,
+        "llm_first_clause_ms": 238.4,
+        "tts_first_audio_ms": 99.7,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 553.0,
+        "stt_ms": 276.3,
+        "llm_first_clause_ms": 205.2,
+        "tts_first_audio_ms": 71.5,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 609.4,
+        "stt_ms": 243.0,
+        "llm_first_clause_ms": 253.1,
+        "tts_first_audio_ms": 113.2,
+        "commits": 1
+      },
+      {
+        "v2v_ms": 563.3,
+        "stt_ms": 256.7,
+        "llm_first_clause_ms": 242.2,
+        "tts_first_audio_ms": 64.4,
+        "commits": 1
+      }
+    ]
+  },
+  "per_run": [
+    {
+      "v2v_ms": 594.7,
+      "stt_ms": 288.4,
+      "llm_first_clause_ms": 174.5,
+      "tts_first_audio_ms": 131.8,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 557.1,
+      "stt_ms": 297.4,
+      "llm_first_clause_ms": 170.6,
+      "tts_first_audio_ms": 89.0,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 504.8,
+      "stt_ms": 261.1,
+      "llm_first_clause_ms": 155.9,
+      "tts_first_audio_ms": 87.8,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 555.2,
+      "stt_ms": 250.5,
+      "llm_first_clause_ms": 151.5,
+      "tts_first_audio_ms": 153.1,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 538.7,
+      "stt_ms": 269.7,
+      "llm_first_clause_ms": 163.8,
+      "tts_first_audio_ms": 105.2,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 632.8,
+      "stt_ms": 283.7,
+      "llm_first_clause_ms": 208.1,
+      "tts_first_audio_ms": 141.1,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 583.7,
+      "stt_ms": 244.3,
+      "llm_first_clause_ms": 181.3,
+      "tts_first_audio_ms": 158.1,
+      "commits": 1
+    },
+    {
+      "v2v_ms": 530.9,
+      "stt_ms": 265.0,
+      "llm_first_clause_ms": 157.2,
+      "tts_first_audio_ms": 108.7,
+      "commits": 1
+    }
+  ],
+  "runs": 8,
+  "warmup_runs": 1,
+  "stt_ms": {
+    "n": 8,
+    "p50_ms": 269.7,
+    "max_ms": 297.4
+  },
+  "tts_first_audio_ms": {
+    "n": 8,
+    "p50_ms": 131.8,
+    "max_ms": 158.1
+  },
+  "bargein_to_tts_stop_ms": {
+    "n": 8,
+    "p50_ms": 1.9,
+    "max_ms": 2.3
+  },
+  "audio_chunks_after_bargein": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "transcript": "And so my fellow Americans ask not!",
+  "note": "v2v here = STT latency + LLM first-clause latency (0 for the stub) + Piper first-audio latency, measured by each processor; the same transcript repeats each run, so llama.cpp may reuse its prompt cache after warm-up; input frames are unpaced; TTS output paced at playback rate. Not a live mic or speaker measurement. Box shared with other agents."
+}

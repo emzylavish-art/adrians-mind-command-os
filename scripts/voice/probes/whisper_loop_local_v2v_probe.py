@@ -159,7 +159,13 @@ def main() -> int:
             "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in cold if r.get("llm_first_clause_ms")]),
             "bargein_to_tts_stop_ms": _stats([r["bargein_ms"] for r in cold if "bargein_ms" in r]),
             "audio_chunks_after_bargein": [r.get("chunks_after") for r in cold],
+            "stt_ms": _stats([r["stt_ms"] for r in cold if r.get("stt_ms")]),
+            "tts_first_audio_ms": _stats([r["tts_first_audio_ms"] for r in cold if r.get("tts_first_audio_ms")]),
+            "per_run": [{k: (round(r[k], 1) if isinstance(r.get(k), float) else r.get(k))
+                         for k in ("v2v_ms", "stt_ms", "llm_first_clause_ms", "tts_first_audio_ms", "commits")} for r in cold],
         } if cold else None,
+        "per_run": [{k: (round(r[k], 1) if isinstance(r.get(k), float) else r.get(k))
+                     for k in ("v2v_ms", "stt_ms", "llm_first_clause_ms", "tts_first_audio_ms", "commits")} for r in out],
         "runs": len(out), "warmup_runs": 1,
         "stt_ms": _stats([r["stt_ms"] for r in out if r.get("stt_ms")]),
         "tts_first_audio_ms": _stats([r["tts_first_audio_ms"] for r in out if r.get("tts_first_audio_ms")]),
