@@ -218,3 +218,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 040: probe records resolved settings; README documents them
 - whisper_loop_local_v2v_probe now writes loop_profile and resolved_settings (read through loop_profile) instead of raw variables. Smoke check with only VS_WHISPER_LOOP_PROFILE=fast set: resolved_settings showed all three on. That smoke run was 1 run with unpaced input (680.7 ms), so it is a wiring check, not a latency figure, and was not saved.
 - server/whisper_loop/README.md gains a speed settings table.
+
+## Cycle 041: push gate covers the fast profile
+- dry_construct_all.py gains mode whisper_loop_fast: builds whisper_loop with VS_WHISPER_STT=faster and VS_WHISPER_LOOP_PROFILE=fast, and passes only if the real FasterWhisperSTT (not the stub fallback) was built with prefix commit and the auto window on. loop.dry_construct now reports stt_settings. Env is restored after the mode runs.
+- Result: all four modes ok (whisper_loop_fast 86.1 ms, stt_settings prefix true, chunk_auto true). Negative check: with VS_WHISPER_PREFIX=0 overriding the profile, whisper_loop_fast reports ok false and the script exits 1.

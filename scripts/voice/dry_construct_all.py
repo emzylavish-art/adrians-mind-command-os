@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -23,7 +24,12 @@ MODES = {
     "pipecat": SERVER / "pipecat" / "pipeline.py",
     "whisper_loop": SERVER / "whisper_loop" / "loop.py",
     "xai_realtime": SERVER / "xai_realtime" / "adapter.py",
+    # whisper_loop built with the real faster-whisper STT and VS_WHISPER_LOOP_PROFILE=fast;
+    # passes only if FasterWhisperSTT (not the stub) was built with prefix commit + auto window.
+    "whisper_loop_fast": SERVER / "whisper_loop" / "loop.py",
 }
+ENV = {"whisper_loop_fast": {"VS_WHISPER_STT": "faster", "VS_WHISPER_LOOP_PROFILE": "fast"}}
+EXPECT_MODE = {"whisper_loop_fast": "whisper_loop"}
 
 
 def _load(mode: str, path: Path):
@@ -40,14 +46,29 @@ def run(modes: list[str]) -> dict:
     results = {}
     for m in modes:
         t0 = time.perf_counter()
+        saved = {k: os.environ.get(k) for k in ENV.get(m, {})}
+        os.environ.update(ENV.get(m, {}))
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 r = _load(m, MODES[m]).dry_construct()
-            results[m] = {"ok": bool(r.get("ok")), "mode": r.get("mode"),
-                          "ms": round((time.perf_counter() - t0) * 1000, 1)}
+            ok = bool(r.get("ok"))
+            if m == "whisper_loop_fast":
+                st = r.get("stt_settings") or {}
+                ok = ok and "FasterWhisperSTT" in r.get("processor_types", []) and st.get("prefix") is True \
+                    and st.get("chunk_auto") is True
+            results[m] = {"ok": ok, "mode": r.get("mode"), "ms": round((time.perf_counter() - t0) * 1000, 1)}
+            if "stt_settings" in r:
+                results[m]["stt_settings"] = r["stt_settings"]
         except Exception as e:  # report, never hide
             results[m] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-    return {"ok": all(v["ok"] and v.get("mode") == k for k, v in results.items()), "modes": results}
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    return {"ok": all(v["ok"] and v.get("mode") == EXPECT_MODE.get(k, k) for k, v in results.items()),
+            "modes": results}
 
 
 if __name__ == "__main__":

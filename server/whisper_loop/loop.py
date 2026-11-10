@@ -238,6 +238,8 @@ def dry_construct() -> dict[str, Any]:
         "bridge_mode_announce": emitted[0] if emitted else None,
         "pipeline_modes": list(PIPELINE_MODES),
         "no_disk_speak_step": True,
+        "stt_settings": next(({"prefix": p.prefix, "chunk_auto": p.chunk_auto, "chunk_s": p.chunk_s}
+                              for p in processors if hasattr(p, "prefix")), None),
         "pipecat_ai": "1.15.0",
         "note": "skeleton only; live Whisper STT/TTS needs XAI_VOICE_API_KEY (or Whisper stack)",
     }
