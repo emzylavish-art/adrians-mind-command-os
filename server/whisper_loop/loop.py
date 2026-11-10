@@ -242,7 +242,7 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
     gate = None
     if grace and vad is not None:  # needs real VAD start frames to know speech resumed
         from turn_gate import TurnGate
-        gate = TurnGate(grace_ms=float(grace))
+        gate = TurnGate(grace_ms=float(grace), mode=setting("VS_TURN_MODE", "hold"))
     return [
         AudioFrameIn(),
         *([vad] if vad is not None else []),
@@ -463,6 +463,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "turn_grace_ms": gate.grace_ms if gate else None,
             "turns_released": gate.released if gate else None,
             "turns_merged": gate.merged_turns if gate else None,
+            "turn_mode": gate.mode if gate else None,
+            "replies_cancelled": gate.cancelled_replies if gate else None,
             "last_speech_to_vad_stop_ms": seen.get("last_speech_to_vad_stop_ms"),
             "trail_silence_ms": round(vad_trail_s * 1000.0),
             "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"},

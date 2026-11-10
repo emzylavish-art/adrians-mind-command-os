@@ -4,21 +4,29 @@ A final TranscriptionFrame is held for a short grace window. If the user is alre
 again when it arrives (STT can finish after the VAD start), or starts inside the window, the held text is kept and merged with the next
 final, so a mid-sentence VAD stop does not get its own reply. If the window passes quietly,
 the (merged) transcript goes on to the LLM. Costs up to grace ms of voice-to-voice latency.
+
+mode="cancel" (VS_TURN_MODE=cancel): release a final at once (no added latency); if the user
+resumes within grace ms after that, push an InterruptionFrame (the LLM and TTS cancel that
+reply by turn id) and keep the released text to merge with the next final.
 """
 from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
 
-from pipecat.frames.frames import (Frame, TranscriptionFrame, VADUserStartedSpeakingFrame,
+from pipecat.frames.frames import (Frame, InterruptionFrame, TranscriptionFrame, VADUserStartedSpeakingFrame,
                                    VADUserStoppedSpeakingFrame)
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
 class TurnGate(FrameProcessor):
-    def __init__(self, grace_ms: float, **kwargs):
+    def __init__(self, grace_ms: float, mode: str = "hold", **kwargs):
         super().__init__(**kwargs)
         self.grace_ms = grace_ms
+        self.mode = mode
+        self._sent: list[str] = []          # cancel mode: last released text, still revocable
+        self._sent_t = 0.0
+        self.cancelled_replies = 0
         self._held: list[str] = []
         self._user_id = ""
         self._timer: asyncio.Task | None = None
@@ -43,6 +51,8 @@ class TurnGate(FrameProcessor):
         if not self._held:
             return
         text = " ".join(t.strip() for t in self._held if t.strip())
+        if self.mode == "cancel":
+            self._sent, self._sent_t = list(self._held), asyncio.get_running_loop().time()
         self._held = []
         self.released += 1
         await self.push_frame(TranscriptionFrame(text=text, user_id=self._user_id,
@@ -56,11 +66,23 @@ class TurnGate(FrameProcessor):
             self._held.append(frame.text)
             self._user_id = frame.user_id
             self._cancel_timer()
+            if self.mode == "cancel":
+                if not self._speaking:
+                    await self._flush(direction)
+                return
             if not self._speaking:  # STT finishes after VAD start if speech already resumed
                 self._timer = asyncio.create_task(self._release_after(direction))
             return
         if isinstance(frame, VADUserStartedSpeakingFrame):
             self._speaking = True
+            if (self.mode == "cancel" and self._sent
+                    and asyncio.get_running_loop().time() - self._sent_t <= self.grace_ms / 1000.0):
+                # resumed right after a release: revoke that reply, merge its text forward
+                await self.push_frame(InterruptionFrame(), direction)
+                self.cancelled_replies += 1
+                self.merged_turns += 1
+                self._held = self._sent + self._held
+            self._sent = []
             if self._held:
                 self._cancel_timer()  # speech resumed: keep holding until the next final
         elif isinstance(frame, VADUserStoppedSpeakingFrame):

@@ -1,0 +1,14 @@
+{
+ "label": "MEASURED LOCAL (real Silero VAD stop_secs 0.2 + faster-whisper tiny.en + Qwen2.5-0.5B + Piper, fast profile, VS_TURN_GRACE_MS=300, run_file paced, fresh process per run, shared box)",
+ "change": "VS_TURN_MODE=cancel in server/whisper_loop/turn_gate.py: release a final at once; revoke it with an InterruptionFrame if speech resumes within grace; finals arriving while the user is speaking are still held and merged",
+ "results": [
+  {"clip": "multipause", "mode": "hold", "v2v_ms": 869.5, "vad_stops": 4, "reply_audio_starts": 2, "merged": 2, "revoked": 0},
+  {"clip": "multipause", "mode": "cancel", "v2v_ms": 512.0, "vad_stops": 4, "reply_audio_starts": 2, "merged": 2, "revoked": 0},
+  {"clip": "multipause", "mode": "cancel", "v2v_ms": 705.9, "vad_stops": 4, "reply_audio_starts": 2, "merged": 2, "revoked": 0},
+  {"clip": "original", "mode": "hold", "v2v_ms": 762.8, "vad_stops": 3, "reply_audio_starts": 3, "merged": 1, "revoked": 0},
+  {"clip": "original", "mode": "cancel", "v2v_ms": 634.6, "vad_stops": 3, "reply_audio_starts": 3, "merged": 1, "revoked": 0},
+  {"clip": "original", "mode": "cancel", "v2v_ms": 489.8, "vad_stops": 3, "reply_audio_starts": 3, "merged": 1, "revoked": 0}
+ ],
+ "finding": "cancel mode kept the same merges and reply counts as hold mode (multipause 2 replies, original 3) while removing the grace wait: v2v 512/706 ms vs 870 ms (hold, this cycle) and 772/809 ms (hold, cycle 060) on multipause; 635/490 ms vs 763 ms (hold) on the original clip. The revoke path never fired here (0 InterruptionFrames): every merge came from finals arriving while the user was already speaking again.",
+ "caveat": "1-2 runs per cell on a shared box (run-to-run spread ~200 ms); the revoke path is covered by a unit test only, not by these clips"
+}

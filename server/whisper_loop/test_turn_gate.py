@@ -79,3 +79,25 @@ def test_final_arriving_while_user_speaking_is_held(monkeypatch):
         await asyncio.sleep(0.1)
         assert [f.text for f in out if isinstance(f, TranscriptionFrame)] == ["and so my fellow Americans"]
     asyncio.run(run())
+
+
+def test_cancel_mode_releases_at_once_then_revokes_on_resume(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame, VADUserStoppedSpeakingFrame
+
+    async def run():
+        g = TurnGate(grace_ms=300, mode="cancel")
+        out = []
+
+        async def push(frame, direction=D):
+            out.append(frame)
+        g.push_frame = push
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        await g.process_frame(_tf("and so my fellow Americans."), D)
+        assert [f.text for f in out if isinstance(f, TranscriptionFrame)] == ["and so my fellow Americans."]
+        await g.process_frame(VADUserStartedSpeakingFrame(), D)      # resumes inside grace
+        assert any(isinstance(f, InterruptionFrame) for f in out) and g.cancelled_replies == 1
+        await g.process_frame(VADUserStoppedSpeakingFrame(), D)
+        await g.process_frame(_tf("Ask not!"), D)
+        texts = [f.text for f in out if isinstance(f, TranscriptionFrame)]
+        assert texts[-1] == "and so my fellow Americans. Ask not!"
+    asyncio.run(run())
