@@ -1,0 +1,63 @@
+{
+ "probe": "whisper_loop_local_v2v_first_turn",
+ "kind": "MEASURED LOCAL, 3 separate processes, real faster-whisper + llama.cpp Qwen2.5-0.5B + Piper, box CPU, fast profile, paced recorded clip",
+ "processes": [
+  {
+   "model_load_ms": {
+    "stt": 621.5,
+    "tts": 1318.9,
+    "llm": 705.7
+   },
+   "first_turn_after_start": {
+    "v2v_ms": 619.8,
+    "stt_ms": 242.5,
+    "llm_first_clause_ms": 254.7,
+    "tts_first_audio_ms": 122.7,
+    "bargein_ms": 0.7,
+    "chunks_after": 0
+   },
+   "second_turn": {
+    "end_of_speech_to_first_audio_ms_p50": 486.8,
+    "end_of_speech_to_first_audio_ms_max": 486.8
+   }
+  },
+  {
+   "model_load_ms": {
+    "stt": 487.4,
+    "tts": 1219.0,
+    "llm": 552.5
+   },
+   "first_turn_after_start": {
+    "v2v_ms": 803.5,
+    "stt_ms": 515.9,
+    "llm_first_clause_ms": 200.2,
+    "tts_first_audio_ms": 87.3,
+    "bargein_ms": 0.7,
+    "chunks_after": 0
+   },
+   "second_turn": {
+    "end_of_speech_to_first_audio_ms_p50": 430.0,
+    "end_of_speech_to_first_audio_ms_max": 430.0
+   }
+  },
+  {
+   "model_load_ms": {
+    "stt": 486.0,
+    "tts": 1158.2,
+    "llm": 485.4
+   },
+   "first_turn_after_start": {
+    "v2v_ms": 574.6,
+    "stt_ms": 256.2,
+    "llm_first_clause_ms": 237.8,
+    "tts_first_audio_ms": 80.6,
+    "bargein_ms": 0.7,
+    "chunks_after": 0
+   },
+   "second_turn": {
+    "end_of_speech_to_first_audio_ms_p50": 480.1,
+    "end_of_speech_to_first_audio_ms_max": 480.1
+   }
+  }
+ ]
+}

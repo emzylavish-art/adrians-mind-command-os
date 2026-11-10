@@ -121,11 +121,13 @@ def main() -> int:
         return res
 
     try:
-        load_model()
-        load_voice()
-        if real_llm:
-            load_llm()
-        out = [asyncio.run(one()) for _ in range(RUNS + 1)][1:]
+        load_ms = {}
+        for name, fn in (("stt", load_model), ("tts", load_voice)) + ((("llm", load_llm),) if real_llm else ()):
+            t0 = time.perf_counter()
+            fn()
+            load_ms[name] = round((time.perf_counter() - t0) * 1000.0, 1)
+        allruns = [asyncio.run(one()) for _ in range(RUNS + 1)]
+        first, out = allruns[0], allruns[1:]
         cold = [asyncio.run(one(cold=True)) for _ in range(RUNS)] if real_llm else []
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
@@ -166,6 +168,12 @@ def main() -> int:
         } if cold else None,
         "per_run": [{k: (round(r[k], 1) if isinstance(r.get(k), float) else r.get(k))
                      for k in ("v2v_ms", "stt_ms", "llm_first_clause_ms", "tts_first_audio_ms", "commits")} for r in out],
+        "model_load_ms": load_ms,
+        "first_turn_after_start": {
+            "note": "the warm-up run: first reply after models are loaded in this process, before any other turn (what a fresh session's first answer costs, excluding model load)",
+            **{k: (round(first[k], 1) if isinstance(first.get(k), float) else first.get(k))
+               for k in ("v2v_ms", "stt_ms", "llm_first_clause_ms", "tts_first_audio_ms", "bargein_ms", "chunks_after")},
+        },
         "runs": len(out), "warmup_runs": 1,
         "stt_ms": _stats([r["stt_ms"] for r in out if r.get("stt_ms")]),
         "tts_first_audio_ms": _stats([r["tts_first_audio_ms"] for r in out if r.get("tts_first_audio_ms")]),
