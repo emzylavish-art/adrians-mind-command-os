@@ -284,3 +284,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Tests: test_spec_tail.py +2 (gate holds then releases; retired job error does not leak); whisper_loop suite 35 passed; dry-construct gate exit 0.
 - New probe scripts/voice/probes/whisper_spec_multipause_probe.py + fixture probe_clip_24k_multipause.pcm. MEASURED: 4 launches, 3 misses per utterance (~650-700 ms wasted STT CPU), gate never triggered (stale jobs done before the next pause). See probe-results/whisper_spec_multipause.json.
 - Implication: keep VS_WHISPER_SPEC_MS opt-in; before adding it to the fast profile, consider a higher spec_ms (e.g. 180-200) to cut misses on natural mid-sentence pauses, measured against the 576 -> 358 ms gain.
+
+## Cycle 055 (spec_ms sweep)
+- MEASURED: VS_WHISPER_SPEC_MS 120/160/200, 2 runs each, multipause + original clip: misses unchanged (3 per utterance on multipause, 0 on original); launches shift 40 ms later per step. The multipause fixture's gaps (200 ms + quiet neighbours) cross every tested value, so it cannot separate them. probe-results/whisper_spec_ms_sweep.json.
+- Next: build a gap-length sweep fixture (120-280 ms gaps) and pair it with first-audio latency at each spec_ms before changing the fast profile. SPEC_MS stays opt-in.

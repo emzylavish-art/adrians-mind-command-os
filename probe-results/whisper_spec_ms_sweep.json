@@ -1,0 +1,18 @@
+{
+ "label": "MEASURED LOCAL (recorded clip + spliced multipause clip, real-time paced 20 ms frames, real faster-whisper tiny.en, shared box, 2 runs per cell)",
+ "probe": "scripts/voice/probes/whisper_spec_multipause_probe.py, VS_WHISPER_SPEC_MS swept",
+ "pause_ms": 300,
+ "multipause": {
+  "120": {"launches": [4, 4], "misses": [3, 3], "launch_at_ms": [1100, 2100, 2680, 3400]},
+  "160": {"launches": [4, 4], "misses": [3, 3], "launch_at_ms": [1140, 2140, 2720, 3440]},
+  "200": {"launches": [4, 4], "misses": [3, 3], "launch_at_ms": [1180, 2180, 2760, 3480]}
+ },
+ "original_clip": {
+  "120": {"launches": [1, 1], "misses": [0, 0], "launch_at_ms": [2280]},
+  "160": {"launches": [1, 1], "misses": [0, 0], "launch_at_ms": [2320]},
+  "200": {"launches": [1, 1], "misses": [0, 0], "launch_at_ms": [2360]}
+ },
+ "stt_call_ms_range": [126.4, 312.3],
+ "finding": "raising spec_ms from 120 to 200 did not reduce misses on the multipause fixture: its spliced gaps are 200 ms plus neighbouring quiet frames, so every gap still crosses 200 ms. Launches only shift 40 ms later per step. On the original clip the one natural pause is reused by the pause commit (0 misses) at all three values. This fixture cannot separate the settings; a gap-length sweep (e.g. 120-280 ms gaps) is needed.",
+ "caveat": "fixture-limited; no live mic audio; first-audio latency not re-measured this cycle (cycle 053 measured 576 -> 358 ms at 120)"
+}
