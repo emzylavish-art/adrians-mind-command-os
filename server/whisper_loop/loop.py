@@ -198,14 +198,21 @@ class StubTTS(FrameProcessor):
 
 
 class AudioFrameOut(FrameProcessor):
-    """Placeholder transport output — speech frames leave here (no disk write)."""
+    """Placeholder transport output — speech frames leave here (no disk write).
+    on_frame, if given, sees every downstream frame (in-memory sink for run_file)."""
+
+    def __init__(self, on_frame=None, **kwargs):
+        super().__init__(**kwargs)
+        self._on_frame = on_frame
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if self._on_frame is not None and direction == FrameDirection.DOWNSTREAM:
+            self._on_frame(frame)
         await self.push_frame(frame, direction)
 
 
-def build_processors(emit=None, mode: str = MODE) -> List[FrameProcessor]:
+def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProcessor]:
     """Ordered chain: audio in → Whisper STT → LLM → TTS → Speak State → out."""
     if mode != MODE:
         raise ValueError(f"whisper_loop build_processors expects mode={MODE!r}, got {mode!r}")
@@ -216,7 +223,7 @@ def build_processors(emit=None, mode: str = MODE) -> List[FrameProcessor]:
         make_llm(),
         make_tts(),
         SpeakStateBridge(emit=emit, mode=mode),
-        AudioFrameOut(),
+        AudioFrameOut(on_frame=on_out),
     ]
 
 
@@ -285,6 +292,65 @@ def preload_models(parallel: bool = True) -> dict[str, Any]:
     return out
 
 
+async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
+                   tail_s: float = 4.0) -> dict[str, Any]:
+    """Minimal local live run: preload_models(), build the same pipeline as live
+    (build_processors), run it in a PipelineWorker under a WorkerRunner, feed a
+    16-bit mono PCM file as 20 ms InputAudioRawFrames (paced at real time by default),
+    then VADUserStoppedSpeakingFrame. Speech out is counted in memory at AudioFrameOut,
+    never written to disk. Base for a mic transport."""
+    import asyncio
+    import time
+
+    from pipecat.frames.frames import EndFrame, InputAudioRawFrame, TTSAudioRawFrame, VADUserStoppedSpeakingFrame
+    from pipecat.workers.runner import WorkerRunner
+
+    preload = preload_models()
+    seen: dict[str, Any] = {"first_audio_t": None, "audio_bytes": 0, "texts": []}
+
+    def on_out(frame):
+        if isinstance(frame, TTSAudioRawFrame):
+            if seen["first_audio_t"] is None:
+                seen["first_audio_t"] = time.perf_counter()
+            seen["audio_bytes"] += len(frame.audio)
+            seen["audio_s"] = seen.get("audio_s", 0.0) + len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
+        elif isinstance(frame, TranscriptionFrame):
+            seen["texts"].append(frame.text)
+
+    processors = build_processors(on_out=on_out)
+    worker = build_worker(Pipeline(processors))
+    runner = WorkerRunner(handle_sigint=False)
+    pcm = open(pcm_path, "rb").read()
+    step = sample_rate * 2 * 20 // 1000
+
+    async def feed():
+        for j in range(0, len(pcm), step):
+            await worker.queue_frame(InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=sample_rate, num_channels=1))
+            if paced:
+                await asyncio.sleep(0.02)
+        seen["stop_t"] = time.perf_counter()
+        await worker.queue_frame(VADUserStoppedSpeakingFrame())
+        await asyncio.sleep(tail_s)
+        await worker.queue_frame(EndFrame())
+
+    t0 = time.perf_counter()
+    await asyncio.gather(runner.run(worker), feed())
+    first = seen["first_audio_t"]
+    return {
+        "ok": first is not None,
+        "mode": MODE,
+        "preload": preload,
+        "components": [type(p).__name__ for p in processors],
+        "fallbacks": dict(FALLBACKS),
+        "paced": paced,
+        "end_of_speech_to_first_audio_out_ms": round((first - seen["stop_t"]) * 1000.0, 1) if first else None,
+        "audio_out_ms": round(seen.get("audio_s", 0.0) * 1000.0, 1),
+        "audio_out_bytes": seen["audio_bytes"],
+        "run_wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        "no_disk_speak_step": True,
+    }
+
+
 def dry_construct() -> dict[str, Any]:
     """Import + construct check. No network, no secrets, no live audio."""
     emitted: list[dict[str, Any]] = []
@@ -325,7 +391,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--preload", action="store_true",
                         help="Load the env-selected real models at startup and print load timings")
     parser.add_argument("--sequential", action="store_true", help="With --preload, load one at a time")
+    parser.add_argument("--run-file", metavar="PCM", help="Local live run on a 16-bit mono PCM file (24 kHz)")
+    parser.add_argument("--unpaced", action="store_true", help="With --run-file, feed input as fast as possible")
     args = parser.parse_args(argv)
+    if args.run_file:
+        import asyncio
+        import json
+
+        result = asyncio.run(run_file(args.run_file, paced=not args.unpaced))
+        print(json.dumps(result, indent=2))
+        return 0 if result.get("ok") else 1
     if args.preload:
         import json
 

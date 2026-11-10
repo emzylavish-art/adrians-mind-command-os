@@ -1,0 +1,81 @@
+{
+ "probe": "whisper_loop_run_file",
+ "kind": "MEASURED LOCAL, python server/whisper_loop/loop.py --run-file fixtures/audio/probe_clip_24k.pcm, real faster-whisper + llama.cpp Qwen2.5-0.5B + Piper on box CPU, VS_WHISPER_LOOP_PROFILE=fast, input paced at real time, PipelineWorker under WorkerRunner (same pipeline as live), speech out counted in memory, 3 fresh processes",
+ "runs": [
+  {
+   "ok": true,
+   "preload": {
+    "parallel": true,
+    "load_ms": {
+     "stt": 566.3,
+     "tts": 1330.3,
+     "llm": 626.7
+    },
+    "errors": {},
+    "wall_ms": 1333.4
+   },
+   "components": [
+    "AudioFrameIn",
+    "FasterWhisperSTT",
+    "LocalLLM",
+    "PiperTTS",
+    "SpeakStateBridge",
+    "AudioFrameOut"
+   ],
+   "fallbacks": {},
+   "end_of_speech_to_first_audio_out_ms": 534.0,
+   "audio_out_ms": 3920.0,
+   "run_wall_ms": 8616.0
+  },
+  {
+   "ok": true,
+   "preload": {
+    "parallel": true,
+    "load_ms": {
+     "stt": 535.9,
+     "tts": 1335.4,
+     "llm": 606.4
+    },
+    "errors": {},
+    "wall_ms": 1338.0
+   },
+   "components": [
+    "AudioFrameIn",
+    "FasterWhisperSTT",
+    "LocalLLM",
+    "PiperTTS",
+    "SpeakStateBridge",
+    "AudioFrameOut"
+   ],
+   "fallbacks": {},
+   "end_of_speech_to_first_audio_out_ms": 536.8,
+   "audio_out_ms": 3216.0,
+   "run_wall_ms": 8605.7
+  },
+  {
+   "ok": true,
+   "preload": {
+    "parallel": true,
+    "load_ms": {
+     "stt": 580.4,
+     "tts": 1435.9,
+     "llm": 640.3
+    },
+    "errors": {},
+    "wall_ms": 1438.5
+   },
+   "components": [
+    "AudioFrameIn",
+    "FasterWhisperSTT",
+    "LocalLLM",
+    "PiperTTS",
+    "SpeakStateBridge",
+    "AudioFrameOut"
+   ],
+   "fallbacks": {},
+   "end_of_speech_to_first_audio_out_ms": 518.5,
+   "audio_out_ms": 3648.0,
+   "run_wall_ms": 8617.3
+  }
+ ]
+}

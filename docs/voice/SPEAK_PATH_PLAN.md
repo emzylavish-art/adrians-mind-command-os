@@ -248,3 +248,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Added `preload_models()` in `server/whisper_loop/loop.py`: loads the env-selected real models at session start, in parallel threads by default; loaders cache, so make_stt/make_tts/make_llm reuse them; a failed load goes to FALLBACKS, never raised. CLI `--preload [--sequential]` prints timings. Tests `test_preload.py` (2); whisper_loop suite 27 passed.
 - Measured (`probe-results/whisper_loop_preload.json`, 3 fresh processes each): parallel wall 1240.9, 1284.8, 1441.9 ms vs sequential 2255.3, 2175.3, 2254.9 ms. Parallel is bounded by Piper's load (about 1.2 to 1.4 s).
 - The live entry point still isn't wired ("Live run not wired yet"); it must call preload_models() before accepting audio.
+
+## Cycle 048
+- Wired a minimal local live run for whisper_loop: `python server/whisper_loop/loop.py --run-file <pcm> [--unpaced]` (`run_file()`). It calls preload_models(), builds the same chain as live (build_processors), runs it in a PipelineWorker under a WorkerRunner, feeds 20 ms InputAudioRawFrames paced at real time, then VADUserStoppedSpeakingFrame. Speech out is counted in memory at AudioFrameOut (new optional on_frame sink), never written to disk. This is the base for a mic transport.
+- Measured (`probe-results/whisper_loop_run_file.json`, 3 fresh processes, real stack, fast profile): end of speech to first audio out of the pipeline 534.0, 536.8, 518.5 ms; preload wall 1333.4, 1338.0, 1438.5 ms; 3.2 to 3.9 s of speech out; no fallbacks. A first run (before the duration fix) gave 728.8 ms with preload 1657.1 ms.
+- New `test_run_file.py` (stub end-to-end, unpaced). whisper_loop 28 passed, pipecat + speak_state + probes 18 passed, dry-construct gate ok.
+- Note: the whisper_loop unit tests assume the stub env; with VS_WHISPER_STT/TTS/LLM exported in the shell, 3 tests fail (seen once this cycle). Not a code regression; run tests with those unset.
