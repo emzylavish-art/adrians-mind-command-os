@@ -195,3 +195,10 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - LocalLLM takes VS_LLM_STRIP_END=1 to strip a trailing "." or "!" (keeps "?") before generating.
 - Paced, prefix + auto window + strip end (probe-results/whisper_loop_local_v2v_paced_prefix_auto_stripend.json, MEASURED LOCAL, 5 runs): reply back on topic ("Do you believe in a strong, stable, democratic system?", finished before the barge-in landed); end of speech to first audio p50 436.7 ms, max 885.4 (one STT outlier of 763.8 ms on the shared box); STT p50 201.0 ms; cache-cleared p50 456.2 ms; barge-in to TTS stop p50 0.6 ms, 0 chunks after in all 10 runs.
 - The reply wording still differs slightly from the direct call ("system" vs "and democratic America"); not yet checked why.
+
+## Cycle 037: repeat runs of the fast settings
+- Settings: VS_WHISPER_PREFIX=1, VS_WHISPER_CHUNK=auto, VS_LLM_STRIP_END=1, input paced at real time. MEASURED LOCAL (real faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper, box CPU, recorded clip, 5 runs each).
+- End of speech to first audio p50 across three runs: 436.7 ms (cycle 036), 452.6 ms (probe-results/whisper_loop_local_v2v_paced_fast_rep2.json), 408.2 ms (..._rep3.json). Cache-cleared p50: 456.2, 507.3, 538.6 ms. STT p50: 201.0, 200.3, 214.3 ms. Same-setup defaults in cycle 034: 519.0 ms, cache-cleared 579.6 ms.
+- Barge-in to TTS stop p50 0.6 to 0.7 ms; 0 audio chunks after barge-in in all 20 runs this cycle.
+- Replies stayed on topic in all three runs, but the wording varies between runs even at temperature 0 ("...prosperous United", "...democratic America", "...democratic system?"); cause not checked.
+- Caveat before making these the whisper_loop defaults: only one 4.5 s recorded clip has been tested. Needs a second clip with a different pause pattern first.
