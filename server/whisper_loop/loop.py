@@ -353,7 +353,21 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     first_audio_ev = asyncio.Event()  # set by on_out; event waits, no polling on the loop
     fed_done_ev = asyncio.Event()
 
+    # opt-in simulated speaker echo (VS_SIM_ECHO_DB, VS_SIM_ECHO_DELAY_MS): modeled playback is mixed
+    # back into the fed mic audio at that gain and delay. SIMULATED echo, not a real room or speaker.
+    sim_ref = None
+    if setting("VS_SIM_ECHO_DB"):
+        from echo_cancel import PlaybackRef
+        sim_ref = PlaybackRef()
+        sim_gain = 10 ** (float(setting("VS_SIM_ECHO_DB")) / 20.0)
+        sim_delay = float(setting("VS_SIM_ECHO_DELAY_MS", "60")) / 1000.0
+
     def on_out(frame):
+        if sim_ref is not None:
+            if isinstance(frame, TTSAudioRawFrame):
+                sim_ref.write(frame.audio, frame.sample_rate)
+            elif isinstance(frame, InterruptionFrame):
+                sim_ref.cut()
         if isinstance(frame, TTSAudioRawFrame):
             now = time.perf_counter()
             if now - seen.get("prev_audio_t", -1e9) > 0.2:
@@ -411,6 +425,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
         if sample_rate != 16000:
             x = np.interp(np.arange(0, len(x), sample_rate / 16000.0), np.arange(len(x)), x)
+        if setting("VS_VAD_TRAIL_S"):  # longer trailing mic silence, e.g. to feed a reply's echo back
+            vad_trail_s = float(setting("VS_VAD_TRAIL_S"))
         x = np.concatenate([x, np.zeros(int(16000 * vad_trail_s))])
         pcm, sample_rate = x.astype(np.int16).tobytes(), 16000
         step = sample_rate * 2 * 20 // 1000
@@ -421,7 +437,15 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         late = []
         for n, j in enumerate(range(0, len(pcm), step)):
             chunk = pcm[j:j + step]
-            await worker.queue_frame(InputAudioRawFrame(audio=chunk, sample_rate=sample_rate, num_channels=1))
+            if sim_ref is not None and sample_rate == 16000:
+                c0 = np.frombuffer(chunk, dtype=np.int16).astype(np.float64)
+                ech = sim_ref.read(time.perf_counter() + 0.02 - sim_delay, len(c0)) * sim_gain
+                if np.any(ech):
+                    seen["sim_echo_frames"] = seen.get("sim_echo_frames", 0) + 1
+                chunk = np.clip(c0 + ech, -32768, 32767).astype(np.int16).tobytes()
+            inf = InputAudioRawFrame(audio=chunk, sample_rate=sample_rate, num_channels=1)
+            inf.metadata["capture_end_t"] = time.perf_counter() + 0.02  # like a transport's capture stamp
+            await worker.queue_frame(inf)
             c = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
             if len(c) and np.sqrt((c ** 2).mean()) >= 400:
                 seen["last_loud_t"] = time.perf_counter()
@@ -500,10 +524,13 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "vad_start_secs": setting("VS_VAD_START_SECS") or "pipecat default",
             "gate_events": [(round((t - gate.events[0][0]) * 1000.0), e) for t, e in gate.events] if gate and gate.events else None,
             "replies_cancelled": gate.cancelled_replies if gate else None,
+            "sim_echo": None if sim_ref is None else {"db": float(setting("VS_SIM_ECHO_DB")),
+                "delay_ms": round(sim_delay * 1000), "frames_with_echo": seen.get("sim_echo_frames", 0),
+                "label": "SIMULATED echo of modeled playback, not a real room"},
             "echo_guard": None if echo_proc is None else {"frames": echo_proc.frames,
                 "max_residual_ratio_during_playback": round(echo_proc.max_ratio_during_playback, 3),
                 "proc_ms_max": round(echo_proc.proc_ms_max, 2), "frames_clamped": echo_proc.clamped,
-                "fg_copies": echo_proc.guard.copies, "fg_resets": echo_proc.guard.resets},
+                "fg_copies": echo_proc.guard.copies, "capture_stamped_frames": echo_proc.stamped, "fg_resets": echo_proc.guard.resets},
             "heard_ms_before_first_interrupt": seen.get("heard_ms_before_first_interrupt"),
             "queued_unplayed_ms_at_first_interrupt": seen.get("queued_unplayed_ms_at_first_interrupt"),
             "audio_ms_out_before_first_interrupt": seen.get("audio_ms_at_first_interrupt"),

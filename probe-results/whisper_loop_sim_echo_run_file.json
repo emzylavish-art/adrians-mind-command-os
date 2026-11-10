@@ -1,0 +1,270 @@
+{
+ "label": "MEASURED LOCAL run_file, real models (faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper lessac-low), JFK clip, Silero start 0.1 stop 0.2, TurnGate cancel grace 300 revoke 1000, with SIMULATED echo: modeled playback mixed back into the mic at -12 dB, 60 ms delay. Not a real room or speaker. One run per row.",
+ "runs": {
+  "trail1.5_guard_off_run1": {
+   "v2v_ms": 56.5,
+   "reply_audio_starts": 6,
+   "replies_cancelled": 2,
+   "vad_stops": 4,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Take ass!",
+    "Not!",
+    "I"
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 38,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": null
+  },
+  "trail1.5_guard_off_run2": {
+   "v2v_ms": 691.7,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 2,
+   "vad_stops": 4,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Pink ass!",
+    "Not!",
+    "Thanks."
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 35,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": null
+  },
+  "trail1.5_guard_nlms_run1": {
+   "v2v_ms": 1038.4,
+   "reply_audio_starts": 5,
+   "replies_cancelled": 2,
+   "vad_stops": 4,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Pass!",
+    "Not!",
+    "Life."
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 31,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": {
+    "frames": 300,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 12.76,
+    "frames_clamped": 26,
+    "fg_copies": 13,
+    "fg_resets": 15
+   }
+  },
+  "trail1.5_guard_nlms_run2": {
+   "v2v_ms": 1461.2,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 2,
+   "vad_stops": 4,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Pick ass!",
+    "Not!",
+    "I'm"
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 39,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": {
+    "frames": 300,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 11.46,
+    "frames_clamped": 30,
+    "fg_copies": 18,
+    "fg_resets": 11
+   }
+  },
+  "trail5_guard_off_run1": {
+   "v2v_ms": 548.9,
+   "reply_audio_starts": 9,
+   "replies_cancelled": 6,
+   "vad_stops": 8,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Tastes!",
+    "Not!",
+    "Thanks.",
+    "You will",
+    "You are",
+    "Thank you.",
+    "You are welcome."
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 123,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": null
+  },
+  "trail5_guard_off_run2": {
+   "v2v_ms": 2233.8,
+   "reply_audio_starts": 7,
+   "replies_cancelled": 5,
+   "vad_stops": 8,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thanks.",
+    "Yes!",
+    "Not!",
+    "I'm glad.",
+    "You will.",
+    "You are what?",
+    "I'll..."
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 93,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": null
+  },
+  "trail5_guard_nlms_run1": {
+   "v2v_ms": 1406.1,
+   "reply_audio_starts": 12,
+   "replies_cancelled": 6,
+   "vad_stops": 8,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Take ASK!",
+    "Not!",
+    "I",
+    "I'm sorry.",
+    "I'm here.",
+    "I'm here.",
+    "I'm here."
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 112,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": {
+    "frames": 475,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 12.72,
+    "frames_clamped": 77,
+    "fg_copies": 60,
+    "fg_resets": 56
+   }
+  },
+  "trail5_guard_nlms_run2": {
+   "v2v_ms": 1623.9,
+   "reply_audio_starts": 8,
+   "replies_cancelled": 6,
+   "vad_stops": 8,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Ask.",
+    "Not!",
+    "You're welcome.",
+    "Your will.",
+    "You're welcome.",
+    "Here we'll...",
+    "You're welcome."
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 112,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": {
+    "frames": 475,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 8.68,
+    "frames_clamped": 93,
+    "fg_copies": 88,
+    "fg_resets": 55
+   }
+  },
+  "trail5_guard_nlms_capture_stamped_run1": {
+   "v2v_ms": 691.4,
+   "reply_audio_starts": 8,
+   "replies_cancelled": 6,
+   "vad_stops": 8,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you.",
+    "Not!",
+    "Here we go.",
+    "here we go",
+    "You will.",
+    "You are welcome.",
+    "You were"
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 116,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": {
+    "frames": 475,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 10.73,
+    "frames_clamped": 124,
+    "fg_copies": 110,
+    "capture_stamped_frames": 475,
+    "fg_resets": 65
+   }
+  },
+  "trail5_guard_nlms_capture_stamped_run2": {
+   "v2v_ms": 1425.8,
+   "reply_audio_starts": 8,
+   "replies_cancelled": 6,
+   "vad_stops": 8,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Yes.",
+    "Not!",
+    "Here we go.",
+    "You're welcome.",
+    "your will",
+    "You will.",
+    "Your left."
+   ],
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "frames_with_echo": 119,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "echo_guard": {
+    "frames": 475,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 13.21,
+    "frames_clamped": 127,
+    "fg_copies": 121,
+    "capture_stamped_frames": 475,
+    "fg_resets": 53
+   }
+  }
+ },
+ "offline_on_dumped_live_signals": {
+  "mic_ref_correlation_at_60ms": 0.434,
+  "nlms_residual_ratio_median_echo_only_tail": 0.138,
+  "note": "one debug run, mic and reference captured inside EchoCancelIn, guard rerun offline"
+ },
+ "finding": "The bot talks to itself once its echo is fed back: with a 5 s trailing feed, guard off gave 5-6 self-revokes and 4-5 transcripts of its own replies per run; guard on (with or without capture-time alignment) gave the same, 6 revokes per run. The reference lines up at 60 ms, but the linear filter only cuts the echo to about 14% of its energy (about 8.6 dB), and cycle 066 showed Silero fires on the bot's voice even at -30 dB. Linear cancelling alone is not enough.",
+ "next": "Residual echo suppression: while the guard judges the mic echo-dominated during playback, attenuate or gate the cleaned audio before the VAD; also find why mic-reference correlation is only 0.434 for a pure scaled delay (hunch: reference reads ahead of what has been written)."
+}

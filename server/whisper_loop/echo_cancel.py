@@ -64,13 +64,19 @@ class EchoCancelIn(FrameProcessor):
         self.max_ratio_during_playback = 0.0
         self.proc_ms_max = 0.0
         self.clamped = 0
+        self.stamped = 0
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if (isinstance(frame, InputAudioRawFrame) and direction == FrameDirection.DOWNSTREAM
                 and frame.sample_rate == SR and frame.num_channels == 1):
             t = self.ref.clock(); mic = np.frombuffer(frame.audio, dtype=np.int16)
-            r = self.ref.read(t, len(mic))
+            # align the reference to when the mic captured this audio, not when it reached us
+            # (queue delay jitters; cycle 071 saw the filter churn without this)
+            t_cap = (getattr(frame, "metadata", None) or {}).get("capture_end_t")
+            if t_cap is not None:
+                self.stamped += 1
+            r = self.ref.read(t_cap if t_cap is not None else t, len(mic))
             e = self.guard.process(mic, r)
             self.proc_ms_max = max(self.proc_ms_max, (self.ref.clock() - t) * 1000.0)
             self.frames += 1
@@ -80,8 +86,10 @@ class EchoCancelIn(FrameProcessor):
             # own reply into the mic (measured cycle 069: STT transcribed it as a new user turn)
             if float(e @ e) > float(mic.astype(np.float64) @ mic.astype(np.float64)):
                 e = mic.astype(np.float64); self.clamped += 1
+            md = dict(getattr(frame, "metadata", None) or {})
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)
+            frame.metadata.update(md)
         await self.push_frame(frame, direction)
 
 
