@@ -1,0 +1,138 @@
+{
+ "cycle": "074",
+ "simulated": "speaker echo SIMULATED (-12 dB, 60 ms) except *nosim* runs (VS_SIM_ECHO_DB set empty); models real on CPU",
+ "configs": {
+  "off": "no guard",
+  "dual400": "VS_ECHO_GUARD=nlms (default dual, 400 ms)",
+  "res120": "VS_ECHO_GUARD=nlms VS_ECHO_TAPS_MS=120 VS_ECHO_DUAL=0 VS_ECHO_RES_K=2",
+  "res120nosim": "res120 with sim echo env empty"
+ },
+ "offline_on_cycle072_dump": {
+  "single120_no_res_median_db": 13.0,
+  "single120_res_k2_median_db": 31.0,
+  "single120_res_k2_p10_db": 6.0
+ },
+ "runs": {
+  "off_1": {
+   "v2v_ms": 1343.2,
+   "reply_audio_starts": 8,
+   "replies_cancelled": 6,
+   "res_suppressed_frames": null,
+   "frames_clamped": null,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Take ass!",
+    "Not!",
+    "Thanks.",
+    "I'm glad.",
+    "Your will.",
+    "Here we'll...",
+    "You're welcome."
+   ]
+  },
+  "off_2": {
+   "v2v_ms": 666.6,
+   "reply_audio_starts": 7,
+   "replies_cancelled": 6,
+   "res_suppressed_frames": null,
+   "frames_clamped": null,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Thank you.",
+    "Not!",
+    "Here we go.",
+    "Your will.",
+    "You're welcome.",
+    "Your will.",
+    "You will."
+   ]
+  },
+  "dual400_1": {
+   "v2v_ms": null,
+   "reply_audio_starts": 7,
+   "replies_cancelled": 5,
+   "res_suppressed_frames": 0,
+   "frames_clamped": 86,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Yes.",
+    "Not.",
+    "You're welcome.",
+    "Your will.",
+    "Here we go.",
+    "You're welcome."
+   ]
+  },
+  "dual400_2": {
+   "v2v_ms": null,
+   "reply_audio_starts": 9,
+   "replies_cancelled": 5,
+   "res_suppressed_frames": 0,
+   "frames_clamped": 64,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Take ass!",
+    "Not!",
+    "Thanks.",
+    "I'm glad.",
+    "You will.",
+    "your name."
+   ]
+  },
+  "res120_1": {
+   "v2v_ms": 807.3,
+   "reply_audio_starts": 8,
+   "replies_cancelled": 4,
+   "res_suppressed_frames": 35,
+   "frames_clamped": 179,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. As a pleasure. I'll speak with you.",
+    "You're welcome.",
+    "You will.",
+    "You will.",
+    "You're winning."
+   ]
+  },
+  "res120_2": {
+   "v2v_ms": 1831.2,
+   "reply_audio_starts": 10,
+   "replies_cancelled": 6,
+   "res_suppressed_frames": 31,
+   "frames_clamped": 121,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Yes!",
+    "Not.",
+    "You will.",
+    "You are with me.",
+    "You are both.",
+    "your way",
+    "Line clip."
+   ]
+  },
+  "res120nosim_1": {
+   "v2v_ms": null,
+   "reply_audio_starts": 2,
+   "replies_cancelled": 0,
+   "res_suppressed_frames": 28,
+   "frames_clamped": 83,
+   "transcripts": [
+    "And so my fellow Americans."
+   ]
+  },
+  "res120nosim_2": {
+   "v2v_ms": 583.5,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 0,
+   "res_suppressed_frames": 22,
+   "frames_clamped": 260,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Yes!",
+    "That's it."
+   ]
+  }
+ },
+ "verdict": "offline gain did not carry over: real-model runs still self-barge (res120 cancelled 4/8 and 6/10 vs off 6/8 and 6/7; phantom turns are still bot words). The single 120 ms filter is clamped on 121-179 frames (adds energy), and RES never fires on clamped frames because the removed-echo estimate is zero there."
+}

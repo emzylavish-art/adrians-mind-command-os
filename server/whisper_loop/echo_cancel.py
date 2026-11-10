@@ -56,10 +56,17 @@ class PlaybackRef:
 
 
 class EchoCancelIn(FrameProcessor):
-    def __init__(self, ref: PlaybackRef, taps_ms: float = 400, dual: bool = True, **kwargs):
+    def __init__(self, ref: PlaybackRef, taps_ms: float = 400, dual: bool = True,
+                 res_k: float | None = None, res_gain: float = 0.1, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
         self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual)
+        # residual echo suppression (opt-in, res_k): while the speaker plays, if what is left after the
+        # filter is weaker than res_k x the echo it removed, the frame is mostly the bot: scale it by
+        # res_gain. Offline on the cycle-072 dump (simulated echo): single 120 ms filter + res_k 2 gave
+        # 31 dB median echo reduction vs 13 dB without (cycle 074).
+        self.res_k, self.res_gain = res_k, res_gain
+        self.suppressed = 0
         self.frames = 0
         self.max_ratio_during_playback = 0.0
         self.proc_ms_max = 0.0
@@ -86,6 +93,10 @@ class EchoCancelIn(FrameProcessor):
             # own reply into the mic (measured cycle 069: STT transcribed it as a new user turn)
             if float(e @ e) > float(mic.astype(np.float64) @ mic.astype(np.float64)):
                 e = mic.astype(np.float64); self.clamped += 1
+            if self.res_k is not None and float(r @ r) > 1e6:
+                y = mic.astype(np.float64) - e
+                if float(e @ e) < self.res_k * float(y @ y):
+                    e = e * self.res_gain; self.suppressed += 1
             md = dict(getattr(frame, "metadata", None) or {})
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)

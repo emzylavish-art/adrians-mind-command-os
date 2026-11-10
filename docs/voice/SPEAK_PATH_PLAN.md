@@ -387,3 +387,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Added opt-in `copy_erle` to NlmsEchoGuard (copy whenever the background filter beats the foreground and itself cancels). It gives a small gain only: 2.9 dB median at 120 ms. Defaults are unchanged; new test added (57 pass).
 - Results: `probe-results/echo_dump_erle_sweep.json`.
 - Next: shorter taps (about 120 ms) plus residual echo suppression ahead of the VAD, gated on the reference being active and the guard's predicted echo exceeding the residual. Then real-model run_file guard on/off.
+
+## Cycle 074 — residual echo suppression, opt-in (local, not pushed)
+- EchoCancelIn gains opt-in residual suppression (`res_k`, `res_gain` 0.1). While the speaker plays, a frame whose residual is weaker than res_k times the removed echo is scaled down. loop.py env: `VS_ECHO_TAPS_MS`, `VS_ECHO_DUAL=0`, `VS_ECHO_RES_K`. Defaults are unchanged. New strict processor test; 58 pass.
+- Offline on the cycle-072 dump (echo simulated): single 120 ms filter + res_k 2 gives a median of 31 dB echo reduction (p10 6 dB), against 13 dB without.
+- Real-model run_file, simulated -12 dB echo, 2 runs each. Replies cancelled: guard off 6/8 and 6/7; dual 400 ms 5/7 and 5/9; single 120 ms + RES 4/8 and 6/10. The phantom turns are still the bot's own words, so the offline gain did not carry over. The single filter clamps on 121–179 frames, and RES cannot act there because the removed-echo estimate is zero. Results: `probe-results/whisper_loop_res_run_file.json`.
+- Next: on clamped frames during playback, judge echo from the reference itself (coupling estimate learned on echo-only frames) instead of from the filter output.

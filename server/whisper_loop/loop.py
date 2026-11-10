@@ -250,7 +250,10 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
     ec = None
     if setting("VS_ECHO_GUARD") == "nlms" and vad is not None:  # opt-in echo cancel ahead of the VAD
         from echo_cancel import EchoCancelIn, PlaybackRef, playback_tap
-        ec = EchoCancelIn(PlaybackRef())
+        import os
+        _rk = os.environ.get("VS_ECHO_RES_K")
+        ec = EchoCancelIn(PlaybackRef(), taps_ms=float(os.environ.get("VS_ECHO_TAPS_MS", "400")),
+                          dual=os.environ.get("VS_ECHO_DUAL", "1") != "0", res_k=float(_rk) if _rk else None)
         on_out = playback_tap(ec.ref, on_out)
     return [
         AudioFrameIn(),
@@ -533,7 +536,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "echo_guard": None if echo_proc is None else {"frames": echo_proc.frames,
                 "max_residual_ratio_during_playback": round(echo_proc.max_ratio_during_playback, 3),
                 "proc_ms_max": round(echo_proc.proc_ms_max, 2), "frames_clamped": echo_proc.clamped,
-                "fg_copies": echo_proc.guard.copies, "capture_stamped_frames": echo_proc.stamped, "fg_resets": echo_proc.guard.resets},
+                "fg_copies": echo_proc.guard.copies, "capture_stamped_frames": echo_proc.stamped, "fg_resets": echo_proc.guard.resets,
+                "res_suppressed_frames": echo_proc.suppressed, "taps_ms": echo_proc.guard.L * 1000 // 16000,
+                "dual": echo_proc.guard.dual, "res_k": echo_proc.res_k},
             "heard_ms_before_first_interrupt": seen.get("heard_ms_before_first_interrupt"),
             "queued_unplayed_ms_at_first_interrupt": seen.get("queued_unplayed_ms_at_first_interrupt"),
             "audio_ms_out_before_first_interrupt": seen.get("audio_ms_at_first_interrupt"),

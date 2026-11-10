@@ -28,3 +28,27 @@ def test_echo_cancel_removes_played_audio():
         r = ref.read(t, 320)
         e = ec.guard.process(echo[i:i + 320], r)
     assert np.sqrt((e ** 2).mean()) < 0.2 * np.sqrt((echo[-320:] ** 2).mean())
+
+
+def test_res_suppresses_echo_only_frames():
+    import asyncio
+    import numpy as np
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from echo_cancel import EchoCancelIn, PlaybackRef
+    rng = np.random.default_rng(3)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 4000, 16000).astype(np.int16)
+    ref.write(x.tobytes(), 16000, now=0.0)
+    ec = EchoCancelIn(ref, taps_ms=120, dual=False, res_k=2.0)
+    out = []
+    async def push(f, d): out.append(f)
+    ec.push_frame = push
+    async def go():
+        for n in range(40):
+            seg = x[n * 320:(n + 1) * 320].astype(np.float64) * 0.25
+            f = InputAudioRawFrame(audio=seg.astype(np.int16).tobytes(), sample_rate=16000, num_channels=1)
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+    asyncio.run(go())
+    assert ec.suppressed > 0
