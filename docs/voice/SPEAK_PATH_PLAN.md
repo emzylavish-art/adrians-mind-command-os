@@ -400,3 +400,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Real-model run_file with simulated echo (pure 60 ms scaled delay): the delay locks at 60 ms. With gain 0.1 the bot still self-barges (cancelled 4/8 and 3/7 at -12 dB; 5/8 and 5/9 at -6 dB), because Silero hears -20 dB echo. With gain 0 (a hard gate) at -12 dB, cancels drop to 1/3 and 0/4 and the bot-word phantom turns are gone. The no-echo control also shows 3 turns ('ask', 'Not!'), so those extra turns are not echo. v2v came back null in both hard-gate echo runs, which is unexplained. Results: `probe-results/whisper_loop_corr_gate_run_file.json`.
 - Caveat: simulated echo is an ideal delay. Room reverb lowers correlation, so this needs a real-speaker/mic check before it is turned on by default.
 - Next: find why v2v is null under the hard gate, and test the gate against reverberant simulated echo (convolve with a decaying impulse response).
+
+## Cycle 076 — null v2v under echo was a metric bug (local, not pushed)
+- Cause: run_file took the "real end of speech" from the last loud fed frame after the simulated echo had been mixed in. The bot's own echo pushed it to 5581.5 and 9121.9 ms (clean: about 4401 ms), past every reply start, so v2v came back null. Fixed: end of speech now uses the clean user chunk. The report also gains `v2v_timeline_ms` (end of speech, last VAD stop, reply audio starts).
+- After the fix, real models with simulated -12 dB echo and the hard correlation gate (`VS_ECHO_GUARD=nlms VS_ECHO_RES_RHO=0.85 VS_ECHO_RES_GAIN=0`): v2v was 450.3, 558.4 and 427.8 ms over 3 runs, with 1 cancel each. That is under 1 second with echo present. Results: `probe-results/whisper_loop_v2v_echo_metric_fix.json`.
+- Correction: the simulated-echo v2v numbers from cycles 071–075 used the polluted end of speech and are not reliable. No-echo v2v figures are unaffected.
+- Next: reverberant simulated echo (decaying impulse response) against the correlation gate.

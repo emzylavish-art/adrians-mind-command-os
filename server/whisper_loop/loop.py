@@ -442,6 +442,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         late = []
         for n, j in enumerate(range(0, len(pcm), step)):
             chunk = pcm[j:j + step]
+            user_chunk = chunk  # clean user audio: end-of-speech must not be moved by simulated echo (cycle 076)
             # capture clock: a real mic is sample-locked, so stamp frames on the ideal 20 ms grid (paced)
             # rather than the jittery wall time of this loop (cycle 072: wall-time stamps broke echo alignment)
             t_cap = t_feed0 + (n + 1) * 0.02 if paced else time.perf_counter() + 0.02
@@ -454,7 +455,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             inf = InputAudioRawFrame(audio=chunk, sample_rate=sample_rate, num_channels=1)
             inf.metadata["capture_end_t"] = t_cap  # like a transport's capture stamp
             await worker.queue_frame(inf)
-            c = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
+            c = np.frombuffer(user_chunk, dtype=np.int16).astype(np.float32)
             if len(c) and np.sqrt((c ** 2).mean()) >= 400:
                 seen["last_loud_t"] = time.perf_counter()
             if paced:  # absolute schedule: a busy loop must not stretch the input (a mic would not)
@@ -513,6 +514,10 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         "paced": paced,
         "feed_max_late_ms": seen.get("feed_max_late_ms"),
         "end_of_speech_to_first_audio_out_ms": round((first - seen["stop_t"]) * 1000.0, 1) if first else None,
+        # timeline (ms from run start) so a null v2v can be explained from the report (cycle 076)
+        "v2v_timeline_ms": {"real_end_of_speech": round((seen["stop_t"] - t0) * 1000.0, 1),
+                            "last_vad_stop": None if seen.get("last_vad_stop_t") is None else round((seen["last_vad_stop_t"] - t0) * 1000.0, 1),
+                            "reply_audio_starts": [round((t - t0) * 1000.0, 1) for t in seen.get("audio_starts", [])]},
         "audio_out_ms": round(seen.get("audio_s", 0.0) * 1000.0, 1),
         "audio_out_bytes": seen["audio_bytes"],
         "run_wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),

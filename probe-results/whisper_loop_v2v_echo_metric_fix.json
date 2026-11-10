@@ -1,0 +1,142 @@
+{
+ "cycle": "076",
+ "simulated": "speaker echo SIMULATED (ideal 60 ms delay, -12 dB) in hard/fix runs; nosim runs have none. Models real on CPU.",
+ "config": "VS_ECHO_GUARD=nlms VS_ECHO_RES_RHO=0.85 VS_ECHO_RES_GAIN=0",
+ "bug": "run_file took 'real end of speech' from the last loud fed frame AFTER simulated echo was mixed in, so the bot's own echo pushed it past the last reply start (5581.5 and 9121.9 ms vs 4401 ms clean) and v2v came back null. Fixed: end of speech now uses the clean user chunk.",
+ "before_fix": {
+  "hard_1": {
+   "v2v_ms": null,
+   "timeline_ms": {
+    "real_end_of_speech": 5581.5,
+    "last_vad_stop": 4641.1,
+    "reply_audio_starts": [
+     2877.6,
+     3119.3,
+     4866.1
+    ]
+   },
+   "replies_cancelled": 1,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Yeah",
+    "Thank you.",
+    "Not!"
+   ]
+  },
+  "hard_2": {
+   "v2v_ms": null,
+   "timeline_ms": {
+    "real_end_of_speech": 9121.9,
+    "last_vad_stop": 5526.9,
+    "reply_audio_starts": [
+     3051.4,
+     3357.8,
+     5751.3,
+     6087.7
+    ]
+   },
+   "replies_cancelled": 0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Yes!",
+    "That's it."
+   ]
+  },
+  "nosim_1": {
+   "v2v_ms": 435.9,
+   "timeline_ms": {
+    "real_end_of_speech": 4401.8,
+    "last_vad_stop": 4668.2,
+    "reply_audio_starts": [
+     2860.5,
+     3112.7,
+     4837.7,
+     5067.4
+    ]
+   },
+   "replies_cancelled": 1,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "ask",
+    "Not!"
+   ]
+  },
+  "nosim_2": {
+   "v2v_ms": 758.7,
+   "timeline_ms": {
+    "real_end_of_speech": 4400.9,
+    "last_vad_stop": 4987.2,
+    "reply_audio_starts": [
+     2912.2,
+     3176.1,
+     5159.6
+    ]
+   },
+   "replies_cancelled": 1,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "ask",
+    "Not!"
+   ]
+  }
+ },
+ "after_fix": {
+  "fix_1": {
+   "v2v_ms": 450.3,
+   "timeline_ms": {
+    "real_end_of_speech": 4401.7,
+    "last_vad_stop": 4650.3,
+    "reply_audio_starts": [
+     2920.0,
+     3169.6,
+     4852.0
+    ]
+   },
+   "replies_cancelled": 1,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "care",
+    "Thank you.",
+    "Not!"
+   ]
+  },
+  "fix_2": {
+   "v2v_ms": 558.4,
+   "timeline_ms": {
+    "real_end_of_speech": 4401.3,
+    "last_vad_stop": 4789.3,
+    "reply_audio_starts": [
+     2957.7,
+     3172.0,
+     4959.8
+    ]
+   },
+   "replies_cancelled": 1,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Yes",
+    "Not!"
+   ]
+  },
+  "fix_3": {
+   "v2v_ms": 427.8,
+   "timeline_ms": {
+    "real_end_of_speech": 4401.8,
+    "last_vad_stop": 4652.9,
+    "reply_audio_starts": [
+     2888.9,
+     3128.0,
+     4829.6,
+     5038.4
+    ]
+   },
+   "replies_cancelled": 1,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Take it. Yes!",
+    "Not!"
+   ]
+  }
+ },
+ "correction": "v2v figures from earlier simulated-echo run_file results (cycles 071-075) used the echo-polluted end of speech and are not reliable; no-echo v2v figures are unaffected."
+}
