@@ -293,12 +293,16 @@ def preload_models(parallel: bool = True) -> dict[str, Any]:
 
 
 async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
-                   tail_s: float = 4.0) -> dict[str, Any]:
+                   tail_s: float = 4.0, bargein_after_s: float | None = None) -> dict[str, Any]:
     """Minimal local live run: preload_models(), build the same pipeline as live
     (build_processors), run it in a PipelineWorker under a WorkerRunner, feed a
     16-bit mono PCM file as 20 ms InputAudioRawFrames (paced at real time by default),
     then VADUserStoppedSpeakingFrame. Speech out is counted in memory at AudioFrameOut,
-    never written to disk. Base for a mic transport."""
+    never written to disk. Base for a mic transport.
+    bargein_after_s: publish a Speak State bargein through SpeakStateBusFeeder that long
+    after the first audio out, and measure bargein -> TTS stop and audio frames that still
+    reach AudioFrameOut after it. TTS is paced at playback rate here (no real output
+    transport yet), so speech is still going out when the bargein lands."""
     import asyncio
     import time
 
@@ -312,12 +316,21 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         if isinstance(frame, TTSAudioRawFrame):
             if seen["first_audio_t"] is None:
                 seen["first_audio_t"] = time.perf_counter()
+            if seen.get("bargein_t") is not None:
+                seen["frames_after_bargein"] = seen.get("frames_after_bargein", 0) + 1
             seen["audio_bytes"] += len(frame.audio)
             seen["audio_s"] = seen.get("audio_s", 0.0) + len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
         elif isinstance(frame, TranscriptionFrame):
             seen["texts"].append(frame.text)
 
     processors = build_processors(on_out=on_out)
+    tts = processors[3]
+    if bargein_after_s is not None and hasattr(tts, "pace"):
+        tts.pace = True
+    bridge = next(p for p in processors if isinstance(p, SpeakStateBridge))
+    from bus_feeder import SpeakStateBusFeeder
+
+    feeder = SpeakStateBusFeeder(bridge)
     worker = build_worker(Pipeline(processors))
     runner = WorkerRunner(handle_sigint=False)
     pcm = open(pcm_path, "rb").read()
@@ -331,10 +344,32 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         seen["stop_t"] = time.perf_counter()
         await worker.queue_frame(VADUserStoppedSpeakingFrame())
         await asyncio.sleep(tail_s)
+        seen["fed_done"] = True
         await worker.queue_frame(EndFrame())
 
+    async def barge():
+        if bargein_after_s is None:
+            feeder.close()
+            return
+        while seen["first_audio_t"] is None and not seen.get("fed_done"):
+            await asyncio.sleep(0.001)
+        if seen["first_audio_t"] is None:
+            feeder.close()
+            return
+        await asyncio.sleep(bargein_after_s)
+        seen["speaking_at_bargein"] = bool(getattr(tts, "speaking", False))
+        seen["bargein_t"] = time.perf_counter()
+        seen["frames_after_bargein"] = 0
+        feeder.publish({"type": "bargein", "source": "run_file"})
+        for _ in range(4000):
+            if not getattr(tts, "speaking", False):
+                seen["bargein_to_tts_stop_ms"] = round((time.perf_counter() - seen["bargein_t"]) * 1000.0, 1)
+                break
+            await asyncio.sleep(0.0005)
+        feeder.close()
+
     t0 = time.perf_counter()
-    await asyncio.gather(runner.run(worker), feed())
+    await asyncio.gather(runner.run(worker), feed(), feeder.run(), barge())
     first = seen["first_audio_t"]
     return {
         "ok": first is not None,
@@ -348,6 +383,13 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         "audio_out_bytes": seen["audio_bytes"],
         "run_wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         "no_disk_speak_step": True,
+        "bargein": None if bargein_after_s is None else {
+            "after_first_audio_s": bargein_after_s,
+            "speaking_at_bargein": seen.get("speaking_at_bargein"),
+            "bargein_to_tts_stop_ms": seen.get("bargein_to_tts_stop_ms"),
+            "audio_frames_out_after_bargein": seen.get("frames_after_bargein"),
+            "bus_interrupts": feeder.interrupts,
+        },
     }
 
 
@@ -393,12 +435,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sequential", action="store_true", help="With --preload, load one at a time")
     parser.add_argument("--run-file", metavar="PCM", help="Local live run on a 16-bit mono PCM file (24 kHz)")
     parser.add_argument("--unpaced", action="store_true", help="With --run-file, feed input as fast as possible")
+    parser.add_argument("--bargein-after", type=float, metavar="S",
+                        help="With --run-file, barge in S seconds after the first audio out")
     args = parser.parse_args(argv)
     if args.run_file:
         import asyncio
         import json
 
-        result = asyncio.run(run_file(args.run_file, paced=not args.unpaced))
+        result = asyncio.run(run_file(args.run_file, paced=not args.unpaced, bargein_after_s=args.bargein_after))
         print(json.dumps(result, indent=2))
         return 0 if result.get("ok") else 1
     if args.preload:

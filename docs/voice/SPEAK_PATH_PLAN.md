@@ -254,3 +254,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Measured (`probe-results/whisper_loop_run_file.json`, 3 fresh processes, real stack, fast profile): end of speech to first audio out of the pipeline 534.0, 536.8, 518.5 ms; preload wall 1333.4, 1338.0, 1438.5 ms; 3.2 to 3.9 s of speech out; no fallbacks. A first run (before the duration fix) gave 728.8 ms with preload 1657.1 ms.
 - New `test_run_file.py` (stub end-to-end, unpaced). whisper_loop 28 passed, pipecat + speak_state + probes 18 passed, dry-construct gate ok.
 - Note: the whisper_loop unit tests assume the stub env; with VS_WHISPER_STT/TTS/LLM exported in the shell, 3 tests fail (seen once this cycle). Not a code regression; run tests with those unset.
+
+## Cycle 049
+- `run_file(..., bargein_after_s=S)` / `--bargein-after S`: publishes a Speak State bargein through SpeakStateBusFeeder S seconds after the first audio out, with Piper paced at playback rate, and measures bargein to TTS stop plus TTSAudioRawFrames that still reach AudioFrameOut afterwards. This checks barge-in on the live entry point, not only in the probe.
+- Measured (`probe-results/whisper_loop_run_file_bargein.json`, 5 fresh processes, real stack, bargein 0.3 s after first audio): TTS speaking at bargein 5/5; bargein to TTS stop 0.8 to 1.8 ms; 0 audio frames out after bargein 5/5; speech out exactly 300.0 ms where recorded.
+- First audio in this session: 650.6 to 1303.8 ms with bargein, 530.0 and 723.6 ms without; higher and noisier than cycle 048. Cause not determined; the 1 ms polling wait in the bargein scenario is a suspect, unconfirmed.
+- Fixed: the bargein wait now ends when input feeding is done, so the stub test no longer waits about 30 s (suite 41.8 s to 7.7 s). whisper_loop 29 passed.

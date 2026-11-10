@@ -1,0 +1,13 @@
+{
+ "probe": "whisper_loop_run_file_bargein",
+ "kind": "MEASURED LOCAL, python server/whisper_loop/loop.py --run-file fixtures/audio/probe_clip_24k.pcm --bargein-after 0.3, real faster-whisper + llama.cpp Qwen2.5-0.5B + Piper on box CPU, fast profile, paced input, Piper paced at playback rate (no real output transport yet), bargein published through SpeakStateBusFeeder 0.3 s after first audio out, frames counted at AudioFrameOut; one fresh process per run",
+ "bargein_runs": [
+  {"end_of_speech_to_first_audio_out_ms": 657.0, "speaking_at_bargein": true, "bargein_to_tts_stop_ms": 0.8, "audio_frames_out_after_bargein": 0, "audio_out_ms": 300.0},
+  {"end_of_speech_to_first_audio_out_ms": 686.5, "speaking_at_bargein": true, "bargein_to_tts_stop_ms": 1.6, "audio_frames_out_after_bargein": 0, "audio_out_ms": 300.0},
+  {"end_of_speech_to_first_audio_out_ms": 1303.8, "speaking_at_bargein": true, "bargein_to_tts_stop_ms": 0.8, "audio_frames_out_after_bargein": 0, "audio_out_ms": 300.0},
+  {"end_of_speech_to_first_audio_out_ms": 675.6, "speaking_at_bargein": true, "bargein_to_tts_stop_ms": 1.4, "audio_frames_out_after_bargein": 0},
+  {"end_of_speech_to_first_audio_out_ms": 650.6, "speaking_at_bargein": true, "bargein_to_tts_stop_ms": 1.8, "audio_frames_out_after_bargein": 0}
+ ],
+ "no_bargein_runs_same_session_ms": [530.0, 723.6],
+ "note": "barge-in stop and zero frames after are consistent; first-audio latency in this session is noisier and higher than cycle 048 (518.5 to 536.8 ms), cause not determined (box load average 0.46 at the time; the 1 ms polling wait in the bargein scenario is a suspect, unconfirmed)"
+}
