@@ -363,3 +363,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - MEASURED LOCAL, real models, JFK clip, NO echo in the mic (does-no-harm check), one run each, `probe-results/whisper_loop_echo_guard_run_file.json`: guard off v2v 508.8 ms, transcripts as before. Guard on: the filter adapted during double-talk and injected the bot's reply into the mic; STT heard it as a new turn ("Thanks for next time. Sorry."), v2v 3161.5 ms. Added a clamp (pass raw mic when the residual is louder): clean in 1 of 2 runs, phantom "Thank you." in the other.
 - Status: VS_ECHO_GUARD must stay off. Default path unchanged.
 - Next: double-talk detector that freezes adaptation while the user is talking; rerun the no-echo check, then an echo-mixed run_file.
+
+## Cycle 070 (local, not pushed)
+- Double-talk guard: `NlmsEchoGuard(dual=True)` (on by default in `EchoCancelIn`). Background filter always adapts; the output uses a foreground copy, refreshed only when the background residual over 200 ms is under half the foreground's (the guard window is refreshed on copy), and zeroed if it ever adds energy. Tests +2 (`test_echo_guard.py`, 4).
+- MEASURED LOCAL, real models, JFK clip, no echo in the mic, 3 runs: no phantom turns (cycle 069 had 1-2), transcripts match guard off, v2v 393.4 / 428.1 / 438.6 ms, 4 reply starts vs 3 with guard off. `probe-results/whisper_loop_echo_guard_run_file.json`.
+- Offline SYNTHETIC echo probe (`VS_GUARD=nlms_dual`, `probe-results/vad_echo_guard_nlms_dual.json`): 23 of 24 echo-only onsets rejected (one at 0.517 with pink noise and -20 dB echo), 4 of 4 JFK barge-ins passed. Before the window refresh, the first onset of each case passed (warm-up lag), 14 of 24.
+- Next: echo-mixed run_file (feed modeled playback back into the mic at a set delay and gain) to count self-revokes with the guard off vs on.

@@ -56,28 +56,45 @@ class NlmsEchoGuard:
     residual to the same window of mic. Feed mic and playback sample-aligned via process()."""
 
     def __init__(self, taps_ms: float = 400, mu: float = 0.5, window_ms: float = 200, threshold: float = 0.5,
-                 floor_rms: float = 100.0):
+                 floor_rms: float = 100.0, dual: bool = False, copy_ratio: float = 0.5):
         self.L = int(SR * taps_ms / 1000)
+        # dual (two-filter double-talk guard): the background filter w always adapts; the output uses a
+        # frozen foreground copy wf, refreshed only when w clearly cancels (window residual < copy_ratio
+        # of mic energy and below the foreground's). Adapting on the user's own speech then cannot leak
+        # into the output (cycle 069 injected the bot's reply that way).
+        self.dual, self.copy_ratio = dual, copy_ratio
+        self.wf = np.zeros(self.L, dtype=np.float64)
+        self.copies = 0; self.resets = 0
         # regulariser: without it, near-silent playback plus mic noise blows the update up (measured cycle 068)
         self.delta = self.L * floor_rms ** 2
         self.w = np.zeros(self.L, dtype=np.float64)
         self.mu, self.threshold = mu, threshold
         self.buf = np.zeros(self.L, dtype=np.float64)   # newest reference sample at index 0
         self.win = int(SR * window_ms / 1000)
-        self.mic_hist = np.zeros(self.win); self.res_hist = np.zeros(self.win)
+        self.mic_hist = np.zeros(self.win); self.res_hist = np.zeros(self.win); self.bg_hist = np.zeros(self.win)
         self.adapt = True  # caller may freeze adaptation (e.g. during detected double-talk)
 
     def process(self, mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
-        mic = mic.astype(np.float64); ref = ref.astype(np.float64); e = np.empty_like(mic)
-        buf, w, mu = self.buf, self.w, self.mu
+        mic = mic.astype(np.float64); ref = ref.astype(np.float64)
+        e = np.empty_like(mic); eb = np.empty_like(mic)
+        buf, w, wf, mu, dual = self.buf, self.w, self.wf, self.mu, self.dual
         for i in range(len(mic)):
             buf[1:] = buf[:-1]; buf[0] = ref[i]
-            ei = mic[i] - w @ buf; e[i] = ei
+            ei = mic[i] - w @ buf; eb[i] = ei
+            e[i] = mic[i] - wf @ buf if dual else ei
             if self.adapt:
                 w += (mu * ei / (buf @ buf + self.delta)) * buf
         k = min(len(mic), self.win)
         self.mic_hist = np.concatenate([self.mic_hist, mic[-k:]])[-self.win:]
         self.res_hist = np.concatenate([self.res_hist, e[-k:]])[-self.win:]
+        self.bg_hist = np.concatenate([self.bg_hist, eb[-k:]])[-self.win:]
+        if dual:
+            em, ebg, efg = (float(h @ h) for h in (self.mic_hist, self.bg_hist, self.res_hist))
+            if em > 1e-6 and ebg < self.copy_ratio * efg:  # background clearly beats the output filter
+                self.wf[:] = w; self.copies += 1
+                self.res_hist[:] = self.bg_hist  # output now uses w: judge it by w's recent residual
+            elif efg > em:  # foreground adds energy: drop it
+                self.wf[:] = 0.0; self.resets += 1
         return e
 
     def residual_ratio(self) -> float:

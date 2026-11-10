@@ -53,13 +53,13 @@ async def main():
     cases["barge_jfk_plus_echo_-12dB_40ms"] = jfk + echo(-12, 40, False)
     cases["barge_jfk_plus_room_echo_-12dB_40ms"] = jfk + echo(-12, 40, True)
     out = {"label": "MEASURED LOCAL: real Silero VAD + EchoGuard decisions on SYNTHETIC mic mixes (Piper bot voice as echo, synthetic room response, real JFK clip as the barging user). Not a real room, mic, or echo canceller.",
-           "guard": ({"type": "nlms", "taps_ms": 400, "mu": 0.5, "window_ms": 200, "threshold": 0.5, "adapts_during_double_talk": True} if MODE == "nlms" else {"type": "onetap", "window_ms": 200, "max_lag_ms": 300, "threshold": 0.5}), "cases": {}}
+           "guard": ({"type": MODE, "taps_ms": 400, "mu": 0.5, "window_ms": 200, "threshold": 0.5, "adapts_during_double_talk": True} if MODE in ("nlms", "nlms_dual") else {"type": "onetap", "window_ms": 200, "max_lag_ms": 300, "threshold": 0.5}), "cases": {}}
     w = int(0.2 * SR)
     for name, mic in cases.items():
         g = EchoGuard(ref_ms=len(bot) / SR * 1000 + 50, max_lag_ms=300, lag_step_ms=1.0)
         rows = []
-        if MODE == "nlms":  # stream mic + playback in 20 ms blocks; ratio after each block
-            ng = NlmsEchoGuard(taps_ms=400, mu=0.5, window_ms=200); ratios = {}
+        if MODE in ("nlms", "nlms_dual"):  # stream mic + playback in 20 ms blocks; ratio after each block
+            ng = NlmsEchoGuard(taps_ms=400, mu=0.5, window_ms=200, dual=(MODE == "nlms_dual")); ratios = {}
             for i in range(0, n - 319, 320):
                 ng.process(mic[i:i + 320], bot[i:i + 320]); ratios[i + 320] = ng.residual_ratio()
             for s in await onsets(np.clip(mic, -32768, 32767)):

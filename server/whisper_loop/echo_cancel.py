@@ -56,10 +56,10 @@ class PlaybackRef:
 
 
 class EchoCancelIn(FrameProcessor):
-    def __init__(self, ref: PlaybackRef, taps_ms: float = 400, **kwargs):
+    def __init__(self, ref: PlaybackRef, taps_ms: float = 400, dual: bool = True, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
-        self.guard = NlmsEchoGuard(taps_ms=taps_ms)
+        self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual)
         self.frames = 0
         self.max_ratio_during_playback = 0.0
         self.proc_ms_max = 0.0

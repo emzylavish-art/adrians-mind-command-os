@@ -27,3 +27,25 @@ def test_nlms_explains_multitap_echo():
     g.adapt = False
     g.process(echo[-1600:] + rng.standard_normal(1600) * 1000, ref[-1600:])
     assert g.is_user()
+
+
+def test_dual_does_not_leak_when_mic_has_no_echo():
+    from echo_guard import NlmsEchoGuard
+    rng = np.random.default_rng(2)
+    ref = rng.standard_normal(SR) * 3000
+    user = rng.standard_normal(SR) * 3000     # uncorrelated near-end talk, no echo at all
+    g = NlmsEchoGuard(taps_ms=30, dual=True)
+    out = np.concatenate([g.process(user[i:i + 320], ref[i:i + 320]) for i in range(0, SR, 320)])
+    assert np.allclose(out, user)             # foreground never took the double-talk-adapted weights
+
+
+def test_dual_still_cancels_echo():
+    from echo_guard import NlmsEchoGuard
+    rng = np.random.default_rng(4)
+    ref = rng.standard_normal(SR) * 3000
+    ir = np.zeros(400); ir[40] = 0.3; ir[200] = 0.15
+    echo = np.convolve(ref, ir)[:SR]
+    g = NlmsEchoGuard(taps_ms=30, dual=True)
+    for i in range(0, SR, 320):
+        g.process(echo[i:i + 320], ref[i:i + 320])
+    assert g.copies > 0 and g.residual_ratio() < 0.1
