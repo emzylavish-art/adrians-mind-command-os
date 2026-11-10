@@ -1,0 +1,237 @@
+{
+ "label": "MEASURED LOCAL: real Silero VAD + EchoGuard decisions on SYNTHETIC mic mixes (Piper bot voice as echo, synthetic room response, real JFK clip as the barging user). Not a real room, mic, or echo canceller.",
+ "guard": {
+  "type": "nlms",
+  "taps_ms": 400,
+  "mu": 0.5,
+  "window_ms": 200,
+  "threshold": 0.5,
+  "adapts_during_double_talk": true
+ },
+ "cases": {
+  "echo_-20dB_40ms": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 720,
+     "residual_ratio": 0.06,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 3140,
+     "residual_ratio": 0.059,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_-20dB_40ms_pink300": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 720,
+     "residual_ratio": 0.265,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 2880,
+     "residual_ratio": 0.357,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_room_-20dB_40ms": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 740,
+     "residual_ratio": 0.053,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 3140,
+     "residual_ratio": 0.053,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_-20dB_120ms": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 800,
+     "residual_ratio": 0.066,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 3200,
+     "residual_ratio": 0.074,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_-20dB_120ms_pink300": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 740,
+     "residual_ratio": 0.334,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 2980,
+     "residual_ratio": 0.364,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_room_-20dB_120ms": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 840,
+     "residual_ratio": 0.057,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 3240,
+     "residual_ratio": 0.056,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_-6dB_40ms": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 640,
+     "residual_ratio": 0.053,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 3020,
+     "residual_ratio": 0.09,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_-6dB_40ms_pink300": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 640,
+     "residual_ratio": 0.062,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 2920,
+     "residual_ratio": 0.051,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_room_-6dB_40ms": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 640,
+     "residual_ratio": 0.047,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 3040,
+     "residual_ratio": 0.121,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_-6dB_120ms": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 740,
+     "residual_ratio": 0.068,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 3120,
+     "residual_ratio": 0.073,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_-6dB_120ms_pink300": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 680,
+     "residual_ratio": 0.068,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 3020,
+     "residual_ratio": 0.088,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "echo_room_-6dB_120ms": {
+   "onsets": 2,
+   "passed_as_user": 0,
+   "detail": [
+    {
+     "onset_ms": 740,
+     "residual_ratio": 0.058,
+     "passes_as_user": false
+    },
+    {
+     "onset_ms": 3120,
+     "residual_ratio": 0.126,
+     "passes_as_user": false
+    }
+   ]
+  },
+  "barge_jfk_plus_echo_-12dB_40ms": {
+   "onsets": 2,
+   "passed_as_user": 2,
+   "detail": [
+    {
+     "onset_ms": 620,
+     "residual_ratio": 1.0,
+     "passes_as_user": true
+    },
+    {
+     "onset_ms": 2920,
+     "residual_ratio": 1.0,
+     "passes_as_user": true
+    }
+   ]
+  },
+  "barge_jfk_plus_room_echo_-12dB_40ms": {
+   "onsets": 2,
+   "passed_as_user": 2,
+   "detail": [
+    {
+     "onset_ms": 620,
+     "residual_ratio": 1.0,
+     "passes_as_user": true
+    },
+    {
+     "onset_ms": 2980,
+     "residual_ratio": 1.0,
+     "passes_as_user": true
+    }
+   ]
+  }
+ }
+}

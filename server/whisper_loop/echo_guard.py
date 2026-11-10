@@ -48,3 +48,41 @@ class EchoGuard:
 
     def is_user(self, mic: np.ndarray) -> bool:
         return self.residual_ratio(mic) > self.threshold
+
+
+class NlmsEchoGuard:
+    """Multi-tap variant: a time-domain NLMS adaptive filter (taps_ms of the bot's playback) predicts
+    the echo in the mic stream and keeps the residual. residual_ratio() compares the last window of
+    residual to the same window of mic. Feed mic and playback sample-aligned via process()."""
+
+    def __init__(self, taps_ms: float = 400, mu: float = 0.5, window_ms: float = 200, threshold: float = 0.5,
+                 floor_rms: float = 100.0):
+        self.L = int(SR * taps_ms / 1000)
+        # regulariser: without it, near-silent playback plus mic noise blows the update up (measured cycle 068)
+        self.delta = self.L * floor_rms ** 2
+        self.w = np.zeros(self.L, dtype=np.float64)
+        self.mu, self.threshold = mu, threshold
+        self.buf = np.zeros(self.L, dtype=np.float64)   # newest reference sample at index 0
+        self.win = int(SR * window_ms / 1000)
+        self.mic_hist = np.zeros(self.win); self.res_hist = np.zeros(self.win)
+        self.adapt = True  # caller may freeze adaptation (e.g. during detected double-talk)
+
+    def process(self, mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
+        mic = mic.astype(np.float64); ref = ref.astype(np.float64); e = np.empty_like(mic)
+        buf, w, mu = self.buf, self.w, self.mu
+        for i in range(len(mic)):
+            buf[1:] = buf[:-1]; buf[0] = ref[i]
+            ei = mic[i] - w @ buf; e[i] = ei
+            if self.adapt:
+                w += (mu * ei / (buf @ buf + self.delta)) * buf
+        k = min(len(mic), self.win)
+        self.mic_hist = np.concatenate([self.mic_hist, mic[-k:]])[-self.win:]
+        self.res_hist = np.concatenate([self.res_hist, e[-k:]])[-self.win:]
+        return e
+
+    def residual_ratio(self) -> float:
+        me = float(self.mic_hist @ self.mic_hist)
+        return 0.0 if me <= 1e-6 else min(1.0, float(self.res_hist @ self.res_hist) / me)
+
+    def is_user(self) -> bool:
+        return self.residual_ratio() > self.threshold

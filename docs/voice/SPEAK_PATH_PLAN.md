@@ -347,3 +347,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Bot echo through a synthetic 250 ms room response: 8 onsets, 8 passed as user (ratios 0.72-0.87). The one-tap fit fails on reverb.
   - JFK over pure echo: 2 onsets, 1 passed (0.735); the other (0.052) sat where echo dominated. JFK over room echo: 2 of 2 passed.
 - Next: replace the one-tap fit with a short multi-tap fit (least-squares FIR or NLMS over the reference) and rerun the room cases; then wire the guard into the turn gate's VAD-start path behind an opt-in flag.
+
+## Cycle 068 (local, not pushed)
+- `echo_guard.py` gains `NlmsEchoGuard`: 400 ms time-domain NLMS filter on the bot's playback, residual-to-mic energy ratio over the last 200 ms, threshold 0.5. Regulariser `delta = taps * floor_rms^2` (floor 100) added after the first run diverged (ratio pinned at 1.0) on noise during near-silent playback. Test +1 (`test_echo_guard.py`, 2).
+- Probe: `VS_GUARD=nlms scripts/voice/probes/vad_echo_guard_probe.py`, results `probe-results/vad_echo_guard_nlms.json`. MEASURED LOCAL on the same SYNTHETIC mixes as cycle 067, Silero start_secs 0.1:
+  - All 24 echo-only onsets (pure delay, with pink noise, and synthetic room response) rejected; ratios 0.047-0.364 (highest with pink noise at -20 dB echo).
+  - All 4 JFK barge-in onsets passed (ratio 1.0, clipped).
+  - Pure-Python per-sample loop: 14 cases of 4.8 s audio plus VAD ran in about 10 s on box CPU.
+- Caveats: synthetic room and echo; the filter keeps adapting during double-talk; JFK over echo gives 2 VAD onsets vs 3 alone.
+- Next: wire NlmsEchoGuard into the whisper_loop VAD-start path behind opt-in `VS_ECHO_GUARD=nlms` (needs the TTS output fed back as reference, sample-aligned), and move the filter to a block/FFT form if it can't keep real time.

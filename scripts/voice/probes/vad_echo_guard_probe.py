@@ -7,7 +7,8 @@ Usage: python vad_echo_guard_probe.py > probe-results/vad_echo_guard.json"""
 import asyncio, json, os, sys
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../server/whisper_loop"))
-from echo_guard import EchoGuard, SR
+from echo_guard import EchoGuard, NlmsEchoGuard, SR
+MODE = os.environ.get('VS_GUARD', 'onetap')  # onetap | nlms
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams, VADState
 
@@ -52,11 +53,20 @@ async def main():
     cases["barge_jfk_plus_echo_-12dB_40ms"] = jfk + echo(-12, 40, False)
     cases["barge_jfk_plus_room_echo_-12dB_40ms"] = jfk + echo(-12, 40, True)
     out = {"label": "MEASURED LOCAL: real Silero VAD + EchoGuard decisions on SYNTHETIC mic mixes (Piper bot voice as echo, synthetic room response, real JFK clip as the barging user). Not a real room, mic, or echo canceller.",
-           "guard": {"window_ms": 200, "max_lag_ms": 300, "threshold": 0.5}, "cases": {}}
+           "guard": ({"type": "nlms", "taps_ms": 400, "mu": 0.5, "window_ms": 200, "threshold": 0.5, "adapts_during_double_talk": True} if MODE == "nlms" else {"type": "onetap", "window_ms": 200, "max_lag_ms": 300, "threshold": 0.5}), "cases": {}}
     w = int(0.2 * SR)
     for name, mic in cases.items():
         g = EchoGuard(ref_ms=len(bot) / SR * 1000 + 50, max_lag_ms=300, lag_step_ms=1.0)
         rows = []
+        if MODE == "nlms":  # stream mic + playback in 20 ms blocks; ratio after each block
+            ng = NlmsEchoGuard(taps_ms=400, mu=0.5, window_ms=200); ratios = {}
+            for i in range(0, n - 319, 320):
+                ng.process(mic[i:i + 320], bot[i:i + 320]); ratios[i + 320] = ng.residual_ratio()
+            for s in await onsets(np.clip(mic, -32768, 32767)):
+                r = ratios.get(s, 1.0)
+                rows.append({"onset_ms": round(s / 16), "residual_ratio": round(r, 3), "passes_as_user": r > 0.5})
+            out["cases"][name] = {"onsets": len(rows), "passed_as_user": sum(x["passes_as_user"] for x in rows), "detail": rows}
+            continue
         for s in await onsets(np.clip(mic, -32768, 32767)):
             g.ref[:] = 0; seg = bot[:s]; g.push_playback(np.clip(seg, -32768, 32767).astype(np.int16))
             r = g.residual_ratio(mic[max(0, s - w):s]) if s >= w else 1.0
