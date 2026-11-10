@@ -273,3 +273,8 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 052
 - Tested the cycle 051 hunch directly (`probe-results/whisper_stt_tail_cost.json`): on the 2.02 s tail, encoder windows of 5, 4 and 3 s cost the same (medians 260.3, 255.9, 251.8 ms); 2 s is slower (404.8 ms, two windows). The full 4.5 s clip costs the same as the tail (250.9 vs 263.1 ms), so STT here is mostly a fixed cost per call. Decode options (no timestamps, no temperature fallback, thresholds off) didn't help (247.8 to 265.2 ms). Hunch rejected.
 - Threads: 1 / 2 / 4 / 8 gave medians 310.0 / 256.1 / 217.9 / 196.4 ms; 8 had outliers of 767.2 and 626.6 ms and 2 had one of 1922.8 ms on this shared 8-core box. 4 stays the default; `VS_WHISPER_THREADS` makes it configurable (test added).
+
+## Cycle 053 — speculative tail STT (VS_WHISPER_SPEC_MS, opt-in)
+- After SPEC_MS of silence following speech, transcribe buf[commit:] in the background; reused by a later pause commit or at VAD stop if no speech followed; invalidated if speech resumes.
+- MEASURED LOCAL, 3 alternating runs per cell (probe-results/whisper_loop_spec_tail.json): clip + 200 ms pad, first audio 594.3/541.2/576.0 ms off vs 362.1/350.5/358.3 ms with SPEC_MS=120 (tail wait ~250 -> ~50 ms). Clip + 400 ms pad: no gain (pause commit already covers tail).
+- Tests: test_spec_tail.py (3). Suite 33 passed. Default stays off; next: cancel/skip stale jobs, try on multi-pause audio, then consider adding to fast profile.

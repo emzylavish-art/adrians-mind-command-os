@@ -1,0 +1,18 @@
+{
+  "label": "MEASURED LOCAL (recorded clip, shared box, real faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper lessac-low, fast profile, run_file paced, fresh process per run, alternating off/on)",
+  "fixture": "fixtures/audio/probe_clip_24k.pcm + N ms zero padding (models VAD-stop delay after last speech)",
+  "metric": "end_of_speech_to_first_audio_out_ms (from VAD stop frame)",
+  "pad_200ms": {
+    "spec_off": {"first_audio_ms": [594.3, 541.2, 576.0], "tail_stt_ms": [249.2, 236.9, 241.6], "spec_used": [false, false, false]},
+    "spec_120": {"first_audio_ms": [362.1, 350.5, 358.3], "tail_stt_ms": [53.9, 47.3, 50.3], "spec_used": [true, true, true]},
+    "transcripts_off": ["And so my fellow Americans ask not!", "And so am I fellow Americans ask not!", "And so my fellow Americans ask not!"],
+    "transcripts_on": ["And so my fellow Americans ask not!", "And so my fellow Americans ask not!", "And so my fellow Americans ask not!"]
+  },
+  "pad_400ms": {
+    "spec_off": {"first_audio_ms": [265.4, 298.4, 365.0], "spec_used": [false, false, false]},
+    "spec_120": {"first_audio_ms": [340.5, 285.6, 279.1], "spec_used": [false, false, false]},
+    "note": "trailing silence >= pause_ms (300) so the normal pause commit already covers the tail before VAD stop; spec has nothing to add"
+  },
+  "finding": "when VAD stop lands 120-300 ms after last speech, spec tail cuts first audio by ~210 ms median (576.0 -> 358.3); no change when the pause commit already fired. 3 runs per cell, one clip. Opt-in, default off.",
+  "caveat": "stale spec jobs on a speech resume are not cancelled (to_thread), so they cost CPU; not measured on multi-pause or live mic audio"
+}

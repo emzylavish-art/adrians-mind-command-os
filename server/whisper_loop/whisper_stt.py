@@ -104,6 +104,15 @@ class FasterWhisperSTT(FrameProcessor):
         # speech before transcribing it (the pause that triggered the commit carries over).
         self.trim_tail = os.environ.get("VS_WHISPER_TRIM_TAIL") == "1"
         self.last_split: dict | None = None  # end-of-speech STT breakdown, ms
+        # Speculative tail (opt-in, VS_WHISPER_SPEC_MS=<ms>): after that much silence, start
+        # transcribing the audio since the last commit in the background. If no speech follows
+        # before end of speech, that result is the tail (STT is a fixed ~250 ms per call, so this
+        # moves it into the VAD stop wait). A later pause commit over the same range reuses it.
+        v = os.environ.get("VS_WHISPER_SPEC_MS", "")
+        self.spec_ms = float(v) if v.replace(".", "", 1).isdigit() and float(v) > 0 else None
+        self._spec: tuple[int, int, asyncio.Task] | None = None  # (start, end, job)
+        self.spec_hits = 0
+        self.spec_misses = 0
 
     def _transcribe(self, audio: np.ndarray) -> str:
         segs, _ = load_model(self.model_name).transcribe(
@@ -137,16 +146,29 @@ class FasterWhisperSTT(FrameProcessor):
             return
         ms = len(x) * 1000.0 / self._rate
         if np.sqrt((x ** 2).mean()) >= self.silence_rms:
+            if self._spec is not None:
+                self.spec_misses += 1  # speech resumed: the speculative result is stale
+                self._spec = None
             self._voiced, self._silent_ms = True, 0.0
             return
         self._silent_ms += ms
+        if (self.spec_ms is not None and self._voiced and self._spec is None
+                and self._silent_ms >= self.spec_ms):
+            end = len(self._buf)
+            seg = bytes(self._buf[self._commit:end])
+            self._spec = (self._commit, end, asyncio.ensure_future(
+                asyncio.to_thread(self._transcribe, to_16k(seg, self._rate))))
         if self._voiced and self._silent_ms >= self.pause_ms:
-            seg = bytes(self._buf[self._commit:])
+            if self._spec is not None and self._spec[0] == self._commit:
+                job = self._spec[2]  # same range, only silence after it: reuse
+                self._spec = None
+            else:
+                seg = bytes(self._buf[self._commit:])
+                job = asyncio.ensure_future(asyncio.to_thread(self._transcribe, to_16k(seg, self._rate)))
             self._commit = len(self._buf)
             self._voiced = False
             self.prefix_commits += 1
-            self._jobs.append(asyncio.ensure_future(
-                asyncio.to_thread(self._transcribe, to_16k(seg, self._rate))))
+            self._jobs.append(job)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -159,6 +181,9 @@ class FasterWhisperSTT(FrameProcessor):
         if isinstance(frame, (VADUserStoppedSpeakingFrame, UserStoppedSpeakingFrame)) and self._buf:
             t0 = time.perf_counter()
             tail = bytes(self._buf[self._commit:])
+            spec = self._spec if (self._spec is not None and self._spec[0] == self._commit
+                                  and not self._has_speech(bytes(self._buf[self._spec[1]:]))) else None
+            self._spec = None
             jobs, self._jobs = self._jobs, []
             self._buf.clear()
             self._commit, self._silent_ms, self._voiced = 0, 0.0, False
@@ -167,13 +192,19 @@ class FasterWhisperSTT(FrameProcessor):
             tail_full = len(tail)
             if self.trim_tail and jobs and tail:
                 tail = tail[self._lead_silence_bytes(tail):]
-            if tail and (not jobs or self._has_speech(tail)):
+            used_spec = False
+            if spec is not None:
+                parts.append(await spec[2])
+                used_spec = True
+                self.spec_hits += 1
+            elif tail and (not jobs or self._has_speech(tail)):
                 parts.append(await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate)))
             t2 = time.perf_counter()
             self.last_split = {"prefix_jobs": len(jobs), "prefix_wait_ms": round((t1 - t0) * 1000.0, 1),
                                "tail_stt_ms": round((t2 - t1) * 1000.0, 1),
                                "tail_audio_ms": round(tail_full / (2 * self._rate) * 1000.0, 1),
-                               "tail_audio_used_ms": round(len(tail) / (2 * self._rate) * 1000.0, 1)}
+                               "tail_audio_used_ms": round(len(tail) / (2 * self._rate) * 1000.0, 1),
+                               "spec_used": used_spec}
             text = join_parts([p for p in parts if p])
             if text:
                 ts = datetime.now(timezone.utc).isoformat()
