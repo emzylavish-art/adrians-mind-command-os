@@ -1,0 +1,149 @@
+{
+ "cycle": "075",
+ "simulated": "speaker echo SIMULATED as a pure scaled 60 ms delay (VS_SIM_ECHO_DB -12 or -6); *nosim* runs have no echo. STT/LLM/TTS/VAD are real local models on CPU. A real room reverberates; correlation will be lower there.",
+ "configs": {
+  "corr*": "VS_ECHO_GUARD=nlms VS_ECHO_RES_RHO=0.85 (gain 0.1)",
+  "hard*": "same with VS_ECHO_RES_GAIN=0"
+ },
+ "offline_on_cycle072_dump": {
+  "rho_0.85": "gated 98% of 53 echo-only frames, 0 of 6 user-dominated frames, 0.18 ms/frame",
+  "energy_coupling_gate": "rejected: suppressed user-dominated frames more often than echo (17-67% vs 11-19%)"
+ },
+ "runs": {
+  "corr_1": {
+   "v2v_ms": null,
+   "reply_audio_starts": 8,
+   "replies_cancelled": 4,
+   "corr_gated_frames": 118,
+   "last_echo_lag_ms": 60.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Yes!",
+    "Not!",
+    "You will come.",
+    "You are welcome.",
+    "You are welcome."
+   ]
+  },
+  "corr_2": {
+   "v2v_ms": 1568.2,
+   "reply_audio_starts": 7,
+   "replies_cancelled": 3,
+   "corr_gated_frames": 124,
+   "last_echo_lag_ms": 60.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Yes!",
+    "Not!",
+    "You're welcome.",
+    "Here we'll come.",
+    "Here we welcome. Let's continue."
+   ]
+  },
+  "corr6_1": {
+   "v2v_ms": 518.7,
+   "reply_audio_starts": 8,
+   "replies_cancelled": 5,
+   "corr_gated_frames": 98,
+   "last_echo_lag_ms": 60.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Yes!",
+    "Not.",
+    "You're welcome.",
+    "You're welcome.",
+    "Your won't go.",
+    "Here we'll go."
+   ]
+  },
+  "corr6_2": {
+   "v2v_ms": 617.2,
+   "reply_audio_starts": 9,
+   "replies_cancelled": 5,
+   "corr_gated_frames": 111,
+   "last_echo_lag_ms": 60.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Yes!",
+    "Not!",
+    "Go well.",
+    "You won't come.",
+    "I'm glad.",
+    "Here we're going to come up."
+   ]
+  },
+  "corrnosim_1": {
+   "v2v_ms": 409.6,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 1,
+   "corr_gated_frames": 0,
+   "last_echo_lag_ms": 188.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "ask",
+    "Not!"
+   ]
+  },
+  "corrnosim_2": {
+   "v2v_ms": 387.2,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 1,
+   "corr_gated_frames": 0,
+   "last_echo_lag_ms": 76.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "ask",
+    "Not!"
+   ]
+  },
+  "hard_1": {
+   "v2v_ms": null,
+   "reply_audio_starts": 3,
+   "replies_cancelled": 1,
+   "corr_gated_frames": 96,
+   "last_echo_lag_ms": 60.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Yes",
+    "Not."
+   ]
+  },
+  "hard_2": {
+   "v2v_ms": null,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 0,
+   "corr_gated_frames": 224,
+   "last_echo_lag_ms": 60.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Can't play.",
+    "Josh!"
+   ]
+  },
+  "hardnosim_1": {
+   "v2v_ms": 399.4,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 1,
+   "corr_gated_frames": 0,
+   "last_echo_lag_ms": 189.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "ask",
+    "Not!"
+   ]
+  },
+  "hardnosim_2": {
+   "v2v_ms": 432.6,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 1,
+   "corr_gated_frames": 0,
+   "last_echo_lag_ms": 188.0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "ask",
+    "Not!"
+   ]
+  }
+ },
+ "verdict": "delay estimate locks on the simulated 60 ms. A 0.1 gain still self-barges (cancelled 4/8, 3/7 at -12 dB), because Silero still hears -20 dB echo. A hard gate (gain 0) at -12 dB cut cancels to 1/3 and 0/4, and the bot-word phantom turns are gone. The no-echo control also shows 3 turns ('ask', 'Not!'), so the remaining extra turns are not echo. v2v was not reported (null) in both hard-gate echo runs; that is unexplained."
+}

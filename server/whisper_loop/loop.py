@@ -253,7 +253,9 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
         import os
         _rk = os.environ.get("VS_ECHO_RES_K")
         ec = EchoCancelIn(PlaybackRef(), taps_ms=float(os.environ.get("VS_ECHO_TAPS_MS", "400")),
-                          dual=os.environ.get("VS_ECHO_DUAL", "1") != "0", res_k=float(_rk) if _rk else None)
+                          dual=os.environ.get("VS_ECHO_DUAL", "1") != "0", res_k=float(_rk) if _rk else None,
+                          res_rho=float(os.environ["VS_ECHO_RES_RHO"]) if os.environ.get("VS_ECHO_RES_RHO") else None,
+                          res_gain=float(os.environ.get("VS_ECHO_RES_GAIN", "0.1")))
         on_out = playback_tap(ec.ref, on_out)
     return [
         AudioFrameIn(),
@@ -538,7 +540,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                 "proc_ms_max": round(echo_proc.proc_ms_max, 2), "frames_clamped": echo_proc.clamped,
                 "fg_copies": echo_proc.guard.copies, "capture_stamped_frames": echo_proc.stamped, "fg_resets": echo_proc.guard.resets,
                 "res_suppressed_frames": echo_proc.suppressed, "taps_ms": echo_proc.guard.L * 1000 // 16000,
-                "dual": echo_proc.guard.dual, "res_k": echo_proc.res_k},
+                "dual": echo_proc.guard.dual, "res_k": echo_proc.res_k,
+                "res_rho": echo_proc.res_rho, "corr_gated_frames": echo_proc.corr_gated, "last_echo_lag_ms": None if echo_proc.last_lag is None else echo_proc.last_lag / 16},
             "heard_ms_before_first_interrupt": seen.get("heard_ms_before_first_interrupt"),
             "queued_unplayed_ms_at_first_interrupt": seen.get("queued_unplayed_ms_at_first_interrupt"),
             "audio_ms_out_before_first_interrupt": seen.get("audio_ms_at_first_interrupt"),

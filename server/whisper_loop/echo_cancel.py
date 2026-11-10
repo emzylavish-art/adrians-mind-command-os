@@ -57,7 +57,8 @@ class PlaybackRef:
 
 class EchoCancelIn(FrameProcessor):
     def __init__(self, ref: PlaybackRef, taps_ms: float = 400, dual: bool = True,
-                 res_k: float | None = None, res_gain: float = 0.1, **kwargs):
+                 res_k: float | None = None, res_gain: float = 0.1, res_rho: float | None = None,
+                 maxlag_ms: float = 200, hist_ms: float = 400, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
         self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual)
@@ -67,11 +68,41 @@ class EchoCancelIn(FrameProcessor):
         # 31 dB median echo reduction vs 13 dB without (cycle 074).
         self.res_k, self.res_gain = res_k, res_gain
         self.suppressed = 0
+        # correlation gate (opt-in, res_rho): estimate the echo delay as the best-correlated lag of the
+        # last hist_ms of mic against the reference (causal), then call a frame echo-dominated when it
+        # correlates with the reference at that lag above res_rho. Works on frames the filter clamps.
+        # Offline on the cycle-072 dump (simulated echo, a pure scaled delay): rho 0.85 gated 98% of 53
+        # echo-only frames and 0 of 6 user-dominated frames, 0.18 ms/frame (cycle 075). A real room
+        # reverberates, which lowers correlation: needs a real-speaker check before default-on.
+        self.res_rho = res_rho
+        self.L, self.H = int(SR * maxlag_ms / 1000), int(SR * hist_ms / 1000)
+        self.mic_hist = np.zeros(0)
+        self.corr_gated = 0; self.last_lag = None
+
         self.frames = 0
         self.max_ratio_during_playback = 0.0
         self.proc_ms_max = 0.0
         self.clamped = 0
         self.stamped = 0
+
+    def _echo_dominated(self, mic: np.ndarray, t_end: float) -> bool:
+        n = len(mic); L, H = self.L, self.H
+        self.mic_hist = np.concatenate([self.mic_hist, mic])[-H:]
+        if float(mic @ mic) <= n * 100.0 ** 2 or len(self.mic_hist) < H:
+            return False
+        r = self.ref.read(t_end, H + L)  # r[-H:] is aligned with mic_hist at lag 0
+        if float(r[-(n + L):] @ r[-(n + L):]) <= 1e6:
+            return False
+        mh = self.mic_hist; me = float(mh @ mh); best, lag = 0.0, 0
+        for k in range(0, L + 1, 16):
+            rr = r[L - k:L - k + H]; den = np.sqrt(me * float(rr @ rr)) + 1e-9
+            c = abs(float(mh @ rr)) / den
+            if c > best:
+                best, lag = c, k
+        self.last_lag = lag
+        rc = r[L - lag + H - n:L - lag + H]
+        rho = abs(float(mic @ rc)) / (np.sqrt(float(mic @ mic) * float(rc @ rc)) + 1e-9)
+        return rho > self.res_rho
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -93,7 +124,9 @@ class EchoCancelIn(FrameProcessor):
             # own reply into the mic (measured cycle 069: STT transcribed it as a new user turn)
             if float(e @ e) > float(mic.astype(np.float64) @ mic.astype(np.float64)):
                 e = mic.astype(np.float64); self.clamped += 1
-            if self.res_k is not None and float(r @ r) > 1e6:
+            if self.res_rho is not None and self._echo_dominated(mic.astype(np.float64), t_cap if t_cap is not None else t):
+                e = e * self.res_gain; self.corr_gated += 1
+            elif self.res_k is not None and float(r @ r) > 1e6:
                 y = mic.astype(np.float64) - e
                 if float(e @ e) < self.res_k * float(y @ y):
                     e = e * self.res_gain; self.suppressed += 1

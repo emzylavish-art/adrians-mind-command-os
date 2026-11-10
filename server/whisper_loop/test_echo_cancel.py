@@ -52,3 +52,32 @@ def test_res_suppresses_echo_only_frames():
             await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
     asyncio.run(go())
     assert ec.suppressed > 0
+
+
+def test_corr_gate_hits_echo_not_user():
+    import asyncio
+    import numpy as np
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from echo_cancel import EchoCancelIn, PlaybackRef
+    rng = np.random.default_rng(5)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 4000, 32000)
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    d = 960  # 60 ms echo delay
+    echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.25
+    user = rng.normal(0, 3000, 32000)
+    def feed(sig, n0, n1):
+        ec = EchoCancelIn(ref, res_rho=0.85)
+        async def push(f, dd): pass
+        ec.push_frame = push
+        async def go():
+            for n in range(n0, n1):
+                f = InputAudioRawFrame(audio=np.clip(sig[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                                       sample_rate=16000, num_channels=1)
+                f.metadata["capture_end_t"] = (n + 1) * 0.02
+                await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        asyncio.run(go()); return ec
+    e1 = feed(echo, 0, 60); e2 = feed(user + 0.05 * echo, 0, 60)
+    assert e1.corr_gated >= 30 and e1.last_lag == d
+    assert e2.corr_gated == 0
