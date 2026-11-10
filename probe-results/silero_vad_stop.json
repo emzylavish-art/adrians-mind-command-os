@@ -1,0 +1,130 @@
+{
+ "label": "MEASURED LOCAL (real Silero VAD via pipecat 1.15.0 SileroVADAnalyzer, recorded clip, 20 ms buffers)",
+ "probe": "scripts/voice/probes/silero_vad_stop_probe.py",
+ "trail_ms": 1500,
+ "original_clip": {
+  "label": "MEASURED LOCAL (real Silero VAD via pipecat 1.15.0 SileroVADAnalyzer, recorded clip, 20 ms buffers)",
+  "clip": "fixtures/audio/probe_clip_24k.pcm",
+  "trail_ms": 1500,
+  "last_frame_over_400rms_ms": 4420.0,
+  "by_stop_secs": {
+   "0.2": {
+    "stopping_at_ms": [
+     2240.0,
+     3820.0,
+     4400.0
+    ],
+    "quiet_at_ms": [
+     2400.0,
+     3980.0,
+     4560.0
+    ],
+    "turn_end_after_last_loud_ms": 140.0
+   },
+   "0.3": {
+    "stopping_at_ms": [
+     2240.0,
+     3820.0,
+     4400.0
+    ],
+    "quiet_at_ms": [
+     2500.0,
+     4640.0
+    ],
+    "turn_end_after_last_loud_ms": 220.0
+   },
+   "0.5": {
+    "stopping_at_ms": [
+     2240.0,
+     3520.0,
+     3820.0,
+     4400.0
+    ],
+    "quiet_at_ms": [
+     2720.0,
+     4880.0
+    ],
+    "turn_end_after_last_loud_ms": 460.0
+   },
+   "0.8": {
+    "stopping_at_ms": [
+     2240.0,
+     3520.0,
+     3820.0,
+     4400.0
+    ],
+    "quiet_at_ms": [
+     3020.0,
+     5160.0
+    ],
+    "turn_end_after_last_loud_ms": 740.0
+   }
+  }
+ },
+ "multipause_clip": {
+  "label": "MEASURED LOCAL (real Silero VAD via pipecat 1.15.0 SileroVADAnalyzer, recorded clip, 20 ms buffers)",
+  "clip": "fixtures/audio/probe_clip_24k_multipause.pcm",
+  "trail_ms": 1500,
+  "last_frame_over_400rms_ms": 4520.0,
+  "by_stop_secs": {
+   "0.2": {
+    "stopping_at_ms": [
+     1060.0,
+     2060.0,
+     2660.0,
+     4480.0
+    ],
+    "quiet_at_ms": [
+     1220.0,
+     2220.0,
+     2820.0,
+     4640.0
+    ],
+    "turn_end_after_last_loud_ms": 120.0
+   },
+   "0.3": {
+    "stopping_at_ms": [
+     1060.0,
+     2060.0,
+     2660.0,
+     4480.0
+    ],
+    "quiet_at_ms": [
+     2920.0,
+     4740.0
+    ],
+    "turn_end_after_last_loud_ms": 220.0
+   },
+   "0.5": {
+    "stopping_at_ms": [
+     1060.0,
+     2060.0,
+     2660.0,
+     4460.0
+    ],
+    "quiet_at_ms": [
+     3140.0,
+     4940.0
+    ],
+    "turn_end_after_last_loud_ms": 420.0
+   },
+   "0.8": {
+    "stopping_at_ms": [
+     1060.0,
+     2060.0,
+     2660.0,
+     3340.0,
+     3940.0,
+     4520.0
+    ],
+    "quiet_at_ms": [
+     5280.0
+    ],
+    "turn_end_after_last_loud_ms": 760.0
+   }
+  }
+ },
+ "finding": "Real Silero VAD turn end after the last >=400 RMS frame: 120-140 ms at stop_secs 0.2 (pipecat default VAD_STOP_SECS), 220 ms at 0.3, 420-460 ms at 0.5, 740-760 ms at 0.8. At 0.2 the VAD also ended the turn at every mid-utterance pause (original clip: 3 turn ends incl. at 2400 and 3980 ms; multipause clip: 4), so the default would split one spoken sentence into several turns. The original clip split once at 0.3, 0.5 and 0.8 too (its natural pause near 2240 ms is long); the multipause clip split at 0.3 and 0.5 and stayed one turn only at 0.8. Neither server/pipecat nor server/whisper_loop wires a real VAD yet (end of speech is an injected VADUserStoppedSpeakingFrame).",
+ "implication": "spec tail (VS_WHISPER_SPEC_MS=120) mostly pays off when stop_secs >= 0.3; at 0.2 the VAD itself fires ~120-140 ms after speech, close to the spec trigger. Turn-splitting vs latency is the real trade-off to settle when the mic transport and VAD are wired.",
+ "caveat": "two clips (one spliced), single run each (Silero is deterministic on identical input), no live mic or room noise"
+}

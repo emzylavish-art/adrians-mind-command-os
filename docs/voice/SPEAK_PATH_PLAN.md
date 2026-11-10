@@ -297,3 +297,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - whisper_stt.py: opt-in VS_WHISPER_SPEC_PROMOTE=1 turns a stale spec job into a prefix commit at its gap (spec_promoted counter). Tests +2; whisper_loop suite 37 passed.
 - Probe now reports end-of-speech STT time and final text. MEASURED (probe-results/whisper_spec_promote.json): misses 3 -> 0, but short segments wreck tiny.en accuracy (multipause clip: "fellow members directed" vs "fellow American and ask not"; gap160 fixture hallucinated, 1980 ms end-of-speech STT in one run). Kept off by default; not for the fast profile.
 - Next: instead of shorter segments, stop launching specs mid-utterance unless a cheap signal (e.g. partial text ending in sentence punctuation, or silence near the VAD-stop delay) says the turn is likely ending.
+
+## Cycle 058 (real Silero VAD stop delay)
+- New scripts/voice/probes/silero_vad_stop_probe.py (pipecat 1.15.0 SileroVADAnalyzer, real model). MEASURED (probe-results/silero_vad_stop.json): turn end after last speech is 120-140 ms at stop_secs 0.2 (pipecat default), 220 ms at 0.3, 420-460 ms at 0.5, 740-760 ms at 0.8. At 0.2 every mid-sentence pause also ends the turn (3 splits on the original clip, 4 on multipause).
+- Gap found: no real VAD is wired in server/pipecat or server/whisper_loop; end of speech is an injected frame. Next: wire VADProcessor(SileroVADAnalyzer) ahead of STT in the whisper loop (stop_secs configurable, e.g. VS_VAD_STOP_SECS), run_file without the injected stop, and measure voice-to-voice from real VAD stop.
