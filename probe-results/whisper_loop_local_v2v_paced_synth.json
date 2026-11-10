@@ -1,0 +1,94 @@
+{
+  "probe": "whisper_loop_local_v2v",
+  "status": "OK",
+  "timings_ms": {
+    "end_of_speech_to_first_audio_ms_p50": 469.2,
+    "end_of_speech_to_first_audio_ms_max": 642.0
+  },
+  "ts_unix_ms": 1794272299808,
+  "kind": "MEASURED LOCAL (real faster-whisper STT + real llama.cpp Qwen2.5-0.5B LLM + real Piper TTS on box CPU, recorded clip, no network)",
+  "llm": "qwen2.5-0.5b-instruct-q4_k_m.gguf (llama-cpp-python, 4 threads)",
+  "llm_ttft_ms": {
+    "n": 5,
+    "p50_ms": 46.7,
+    "max_ms": 77.8
+  },
+  "llm_first_clause_ms": {
+    "n": 5,
+    "p50_ms": 162.8,
+    "max_ms": 185.2
+  },
+  "input_paced": true,
+  "input_pcm": "synth_pause_clip_24k.pcm",
+  "stt_env": {
+    "VS_WHISPER_PREFIX": null,
+    "VS_WHISPER_CHUNK": null
+  },
+  "prefix_commits_per_run": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "reply": "",
+  "reply_cut_by_bargein": "The weather in Lagos is generally warm and sunny, with temperatures ranging from",
+  "reply_note": "the probe barges in while Piper speaks, which cancels the LLM reply, so reply is empty when the cut lands before generation ends; reply_cut_by_bargein is the text generated up to the cut",
+  "cold_cache_runs": {
+    "note": "same pipeline, llama.cpp KV/prompt cache cleared before each reply (system + user prompt fully re-evaluated)",
+    "runs": 5,
+    "end_of_speech_to_first_audio_ms": {
+      "n": 5,
+      "p50_ms": 587.1,
+      "max_ms": 641.9
+    },
+    "llm_ttft_ms": {
+      "n": 5,
+      "p50_ms": 133.8,
+      "max_ms": 139.3
+    },
+    "llm_first_clause_ms": {
+      "n": 5,
+      "p50_ms": 230.9,
+      "max_ms": 238.0
+    },
+    "bargein_to_tts_stop_ms": {
+      "n": 5,
+      "p50_ms": 0.7,
+      "max_ms": 0.7
+    },
+    "audio_chunks_after_bargein": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "runs": 5,
+  "warmup_runs": 1,
+  "stt_ms": {
+    "n": 5,
+    "p50_ms": 255.4,
+    "max_ms": 328.9
+  },
+  "tts_first_audio_ms": {
+    "n": 5,
+    "p50_ms": 81.9,
+    "max_ms": 188.3
+  },
+  "bargein_to_tts_stop_ms": {
+    "n": 5,
+    "p50_ms": 0.7,
+    "max_ms": 2.1
+  },
+  "audio_chunks_after_bargein": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "transcript": "What is the weather like in Lagos? And should I bring an umbrella today?",
+  "note": "v2v here = STT latency + LLM first-clause latency (0 for the stub) + Piper first-audio latency, measured by each processor; the same transcript repeats each run, so llama.cpp may reuse its prompt cache after warm-up; input frames are unpaced; TTS output paced at playback rate. Not a live mic or speaker measurement. Box shared with other agents."
+}

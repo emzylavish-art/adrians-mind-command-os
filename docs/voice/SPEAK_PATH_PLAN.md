@@ -202,3 +202,11 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Barge-in to TTS stop p50 0.6 to 0.7 ms; 0 audio chunks after barge-in in all 20 runs this cycle.
 - Replies stayed on topic in all three runs, but the wording varies between runs even at temperature 0 ("...prosperous United", "...democratic America", "...democratic system?"); cause not checked.
 - Caveat before making these the whisper_loop defaults: only one 4.5 s recorded clip has been tested. Needs a second clip with a different pause pattern first.
+
+## Cycle 038: second clip (synthetic, 600 ms mid-sentence pause)
+- New fixture fixtures/audio/synth_pause_clip_24k.pcm (Piper-generated, labelled synthetic); v2v probe takes VS_PROBE_PCM.
+- MEASURED LOCAL (real faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper, box CPU, synthetic clip paced at real time, 5 runs each):
+  - Defaults (probe-results/whisper_loop_local_v2v_paced_synth.json): end of speech to first audio p50 469.2 ms, max 642.0; STT p50 255.4 ms; cache-cleared p50 587.1 ms. Transcript "What is the weather like in Lagos? And should I bring an umbrella today?"
+  - Fast settings (..._synth_fast.json): p50 328.2 ms, max 435.3; STT p50 87.9 ms; cache-cleared p50 348.1 ms; 2 prefix commits per run. Transcript "What is the weather like in Lagos and should I bring an umbrella today?"
+  - Both replies on topic ("The weather in Lagos is generally warm and sunny, with temperatures ranging..."); barge-in to TTS stop p50 0.6 to 0.7 ms, 0 chunks after in all 20 runs.
+- Caveat: the clip's 300 ms tail silence already triggers the second prefix commit before the VAD stop frame, so almost nothing is left to transcribe at end of speech. In a live pipeline the VAD stop also waits on trailing silence, so this is close to real use, but the STT figure depends on pause_ms (300) being shorter than the VAD stop delay.

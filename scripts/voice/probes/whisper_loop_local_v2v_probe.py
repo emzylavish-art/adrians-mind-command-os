@@ -57,7 +57,7 @@ def main() -> int:
         return skip(PROBE, f"pipecat, faster-whisper or piper-tts not importable ({e!r})")
     if not voice_available():
         return skip(PROBE, "Piper voice .models/piper/en_US-lessac-low.onnx missing")
-    pcm = open(os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm"), "rb").read()
+    pcm = open(os.environ.get("VS_PROBE_PCM") or os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm"), "rb").read()
     step = 24000 * 2 * 20 // 1000
 
     async def one(cold=False):
@@ -134,6 +134,7 @@ def main() -> int:
         "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in out if r.get("llm_ttft_ms")]),
         "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms")]),
         "input_paced": PACED,
+        "input_pcm": os.path.basename(os.environ.get("VS_PROBE_PCM") or "probe_clip_24k.pcm"),
         "stt_env": {k: os.environ.get(k) for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK")},
         "prefix_commits_per_run": [r.get("commits") for r in out],
         "reply": out[-1].get("reply"),
