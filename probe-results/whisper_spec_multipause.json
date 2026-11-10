@@ -1,0 +1,13 @@
+{
+ "label": "MEASURED LOCAL (spliced recorded clip, real-time paced 20 ms frames, real faster-whisper tiny.en, shared box, 2 runs x gate on/off)",
+ "fixture": "fixtures/audio/probe_clip_24k_multipause.pcm = probe_clip_24k.pcm with 3 inserted 200 ms zero gaps (between spec_ms 120 and pause_ms 300) and 500 ms of the original pause removed; splice points cut mid-speech, so this tests bookkeeping and CPU cost, not transcript quality",
+ "spec_ms": 120, "pause_ms": 300,
+ "runs": [
+  {"gate": true,  "spec_launches": 4, "spec_misses": 3, "spec_skipped_gated": 0, "prefix_commits": 1, "stt_call_ms": [268.7, 250.9, 218.0, 122.8]},
+  {"gate": false, "spec_launches": 4, "spec_misses": 3, "spec_skipped_gated": 0, "prefix_commits": 1, "stt_call_ms": [256.1, 228.2, 218.7, 117.6]},
+  {"gate": true,  "spec_launches": 4, "spec_misses": 3, "spec_skipped_gated": 0, "prefix_commits": 1, "stt_call_ms": [234.0, 218.8, 215.3, 158.6]},
+  {"gate": false, "spec_launches": 4, "spec_misses": 3, "spec_skipped_gated": 0, "prefix_commits": 1, "stt_call_ms": [251.9, 240.0, 233.0, 119.7]}
+ ],
+ "finding": "with 120-300 ms mid-utterance pauses, 3 of 4 speculative launches were stale (speech resumed), about 650-700 ms of wasted STT CPU per utterance. Each stale job (~220-270 ms) finished before the next pause reached spec_ms, so the new stale-job gate never triggered here and gate on/off are equivalent on this fixture.",
+ "caveat": "one spliced clip, 2 runs per cell; the gate only matters when pauses come faster than one STT call (~250 ms apart) or the CPU is slower; no live mic audio"
+}

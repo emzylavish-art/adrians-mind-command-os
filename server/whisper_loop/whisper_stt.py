@@ -113,6 +113,9 @@ class FasterWhisperSTT(FrameProcessor):
         self._spec: tuple[int, int, asyncio.Task] | None = None  # (start, end, job)
         self.spec_hits = 0
         self.spec_misses = 0
+        self.spec_skipped = 0     # launches held back because a stale spec job was still running
+        self._skip_noted = False
+        self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
 
     def _transcribe(self, audio: np.ndarray) -> str:
         segs, _ = load_model(self.model_name).transcribe(
@@ -148,16 +151,36 @@ class FasterWhisperSTT(FrameProcessor):
         if np.sqrt((x ** 2).mean()) >= self.silence_rms:
             if self._spec is not None:
                 self.spec_misses += 1  # speech resumed: the speculative result is stale
+                self._retire(self._spec[2])
                 self._spec = None
-            self._voiced, self._silent_ms = True, 0.0
+            self._voiced, self._silent_ms, self._skip_noted = True, 0.0, False
             return
         self._silent_ms += ms
         if (self.spec_ms is not None and self._voiced and self._spec is None
                 and self._silent_ms >= self.spec_ms):
+            self._stale = [t for t in self._stale if not t.done()]
+            if self._stale:
+                # A stale spec thread still holds the CPU: a second one would contend with it
+                # and with the prefix/tail jobs, so skip this launch (the pause commit or the
+                # normal tail path still covers this range).
+                if not self._skip_noted:  # count once per pause; retried each frame until free
+                    self.spec_skipped += 1
+                    self._skip_noted = True
+                return self._maybe_commit()
             end = len(self._buf)
             seg = bytes(self._buf[self._commit:end])
             self._spec = (self._commit, end, asyncio.ensure_future(
                 asyncio.to_thread(self._transcribe, to_16k(seg, self._rate))))
+        self._maybe_commit()
+
+    def _retire(self, job: asyncio.Task) -> None:
+        """Drop a stale spec job: its result is ignored (and any error swallowed). The worker
+        thread cannot be interrupted, so it is tracked until done to gate new launches."""
+        job.add_done_callback(lambda t: t.cancelled() or t.exception())
+        if not job.done():
+            self._stale.append(job)
+
+    def _maybe_commit(self) -> None:
         if self._voiced and self._silent_ms >= self.pause_ms:
             if self._spec is not None and self._spec[0] == self._commit:
                 job = self._spec[2]  # same range, only silence after it: reuse
@@ -183,6 +206,8 @@ class FasterWhisperSTT(FrameProcessor):
             tail = bytes(self._buf[self._commit:])
             spec = self._spec if (self._spec is not None and self._spec[0] == self._commit
                                   and not self._has_speech(bytes(self._buf[self._spec[1]:]))) else None
+            if self._spec is not None and spec is None:
+                self._retire(self._spec[2])
             self._spec = None
             jobs, self._jobs = self._jobs, []
             self._buf.clear()

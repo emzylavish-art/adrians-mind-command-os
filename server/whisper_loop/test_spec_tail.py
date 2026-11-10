@@ -48,3 +48,47 @@ def test_spec_miss_when_speech_resumes(monkeypatch):
         assert stt._spec is None and stt.spec_misses == 1 and stt.prefix_commits == 0
         await stale
     asyncio.run(run())
+
+
+def test_stale_spec_gates_next_launch_until_done(monkeypatch):
+    """Multi-pause: a stale spec still running blocks a second launch; it launches once free."""
+    monkeypatch.setenv("VS_WHISPER_SPEC_MS", "120")
+    import threading
+    gate = threading.Event()
+
+    async def run():
+        stt = FasterWhisperSTT(prefix=True)
+        stt._transcribe = lambda a: (gate.wait(5), "x")[1]
+        _feed(stt, [True] * 10 + [False] * 7)   # spec 1 launched (blocked in its thread)
+        _feed(stt, [True] * 3)                  # speech resumes: spec 1 stale
+        assert stt.spec_misses == 1 and len(stt._stale) == 1
+        _feed(stt, [False] * 8)                 # second pause reaches spec_ms
+        assert stt._spec is None and stt.spec_skipped == 1
+        _feed(stt, [False] * 2)
+        assert stt.spec_skipped == 1            # counted once per pause
+        gate.set()
+        await asyncio.sleep(0.05)
+        _feed(stt, [False] * 1)                 # stale done: launch now goes ahead
+        assert stt._spec is not None and stt._stale == []
+        await stt._spec[2]
+    asyncio.run(run())
+
+
+def test_unused_spec_retired_at_end_of_speech(monkeypatch):
+    monkeypatch.setenv("VS_WHISPER_SPEC_MS", "120")
+
+    def boom(a):
+        raise RuntimeError("stale failure must not leak")
+
+    async def run():
+        stt = FasterWhisperSTT(prefix=True)
+        stt._transcribe = boom
+        _feed(stt, [True] * 10 + [False] * 7)
+        job = stt._spec[2]
+        stt._retire(job)
+        try:
+            await job
+        except RuntimeError:
+            pass
+        assert job.done()
+    asyncio.run(run())

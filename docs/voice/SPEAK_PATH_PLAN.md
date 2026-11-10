@@ -278,3 +278,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - After SPEC_MS of silence following speech, transcribe buf[commit:] in the background; reused by a later pause commit or at VAD stop if no speech followed; invalidated if speech resumes.
 - MEASURED LOCAL, 3 alternating runs per cell (probe-results/whisper_loop_spec_tail.json): clip + 200 ms pad, first audio 594.3/541.2/576.0 ms off vs 362.1/350.5/358.3 ms with SPEC_MS=120 (tail wait ~250 -> ~50 ms). Clip + 400 ms pad: no gain (pause commit already covers tail).
 - Tests: test_spec_tail.py (3). Suite 33 passed. Default stays off; next: cancel/skip stale jobs, try on multi-pause audio, then consider adding to fast profile.
+
+## Cycle 054 (stale speculative STT jobs)
+- whisper_stt.py: stale spec jobs (speech resumed, or unused at end of speech) are now retired: result ignored, errors swallowed, and tracked until their thread finishes. While a stale thread is still busy, a new spec launch is held (counted once per pause in `spec_skipped`) and goes ahead as soon as it frees. Threads cannot be interrupted (to_thread), so this bounds contention rather than cancelling work.
+- Tests: test_spec_tail.py +2 (gate holds then releases; retired job error does not leak); whisper_loop suite 35 passed; dry-construct gate exit 0.
+- New probe scripts/voice/probes/whisper_spec_multipause_probe.py + fixture probe_clip_24k_multipause.pcm. MEASURED: 4 launches, 3 misses per utterance (~650-700 ms wasted STT CPU), gate never triggered (stale jobs done before the next pause). See probe-results/whisper_spec_multipause.json.
+- Implication: keep VS_WHISPER_SPEC_MS opt-in; before adding it to the fast profile, consider a higher spec_ms (e.g. 180-200) to cut misses on natural mid-sentence pauses, measured against the 576 -> 358 ms gain.
