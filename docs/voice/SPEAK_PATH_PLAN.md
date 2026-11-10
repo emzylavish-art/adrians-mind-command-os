@@ -316,3 +316,8 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - turn_gate.py: VS_TURN_MODE=cancel releases finals at once and revokes a reply with an InterruptionFrame if speech resumes within VS_TURN_GRACE_MS; finals that land while the user is speaking are still merged. run_file reports turn_mode and replies_cancelled. test_turn_gate.py +1 (4); suites 49 passed.
 - MEASURED (probe-results/whisper_loop_turn_cancel.json): same merges/replies as hold mode, v2v 512/706 vs 870 ms (multipause) and 635/490 vs 763 ms (original). Revoke path unused on these clips. Cancel mode is the better default candidate for VS_TURN_GRACE_MS.
 - Next: a clip whose resume lands after the final (pause between ~450 and ~750 ms) to exercise the revoke path for real, and count audio frames that escape before the cancel.
+
+## Cycle 062 (local, not pushed)
+- Turn gate cancel-mode revoke path exercised with spliced-pause fixtures (400-700 ms). MEASURED LOCAL, one run each: revoke fired 0 times. Resume VAD start reached the gate 569-874 ms after the first release, outside the 300 ms grace window. See `probe-results/whisper_loop_turn_revoke_sweep.json`.
+- Added `gate_events` timeline output and `audio_ms_out_before_first_interrupt` to the loop's run-file report; feeder now paces on an absolute 20 ms schedule and reports `feed_max_late_ms` (0.0 in all runs).
+- Next: anchor the revoke window to VAD stop, retest.

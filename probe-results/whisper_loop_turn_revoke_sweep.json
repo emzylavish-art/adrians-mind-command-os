@@ -1,0 +1,13 @@
+{
+  "label": "MEASURED LOCAL (box CPU, one run per cell, faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper lessac-low, Silero VAD stop_secs 0.2, TurnGate cancel mode grace 300 ms)",
+  "fixture": "original 24 kHz probe clip frames 0-108, then P ms digital silence, then clip from frame 164 (/tmp/pause<P>.pcm, built locally)",
+  "pacing_check": "feeder switched to an absolute 20 ms schedule; feed_max_late_ms was 0.0 in every run, so input timing is not stretched by the busy loop",
+  "rows": [
+    {"pause_ms": 400, "v2v_ms": 622.0, "reply_audio_starts": 2, "released": 2, "merged": 0, "cancelled": 0, "final1_at_gate_ms": 1905, "resume_vad_start_ms": 2779, "gap_ms": 874},
+    {"pause_ms": 500, "v2v_ms": 672.6, "reply_audio_starts": 3, "released": 2, "merged": 1, "cancelled": 0, "final1_at_gate_ms": 1896, "resume_vad_start_ms": 2480, "gap_ms": 584},
+    {"pause_ms": 600, "v2v_ms": 743.1, "reply_audio_starts": 3, "released": 2, "merged": 1, "cancelled": 0, "final1_at_gate_ms": 1892, "resume_vad_start_ms": 2580, "gap_ms": 688},
+    {"pause_ms": 700, "v2v_ms": 770.3, "reply_audio_starts": 3, "released": 2, "merged": 1, "cancelled": 0, "final1_at_gate_ms": 1912, "resume_vad_start_ms": 2481, "gap_ms": 569}
+  ],
+  "finding": "Revoke never fired (cancelled 0 in all cells). The gate releases the first turn only when its final arrives (VAD stop and final reach the gate together, after STT), and the resume VADUserStarted reaches the gate 569-874 ms after that release, always outside the 300 ms grace. Resume VAD-start timing did not track pause length (soft 'Ask' onset), so it is not a clean function of P. An earlier 400-800 ms sweep (cycle 062 first pass, unpaced-feeder check pending) gave the same zero-cancel result.",
+  "next": "Anchor the revoke window to the VAD stop time rather than release time, and/or measure with VAD start_secs lowered; then re-run this sweep."
+}

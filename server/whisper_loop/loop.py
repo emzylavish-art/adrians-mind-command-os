@@ -358,6 +358,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             seen["audio_s"] = seen.get("audio_s", 0.0) + len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
         elif isinstance(frame, TranscriptionFrame):
             seen["texts"].append(frame.text)
+        elif isinstance(frame, InterruptionFrame) and "audio_ms_at_first_interrupt" not in seen:
+            # reply audio already out when the first interruption (e.g. a turn-gate revoke) lands
+            seen["audio_ms_at_first_interrupt"] = round(seen.get("audio_s", 0.0) * 1000.0, 1)
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
             seen["vad_stops"] = seen.get("vad_stops", 0) + 1
             seen["last_vad_stop_t"] = time.perf_counter()
@@ -391,14 +394,19 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
 
     async def feed():
         import numpy as np
-        for j in range(0, len(pcm), step):
+        t_feed0 = time.perf_counter()
+        late = []
+        for n, j in enumerate(range(0, len(pcm), step)):
             chunk = pcm[j:j + step]
             await worker.queue_frame(InputAudioRawFrame(audio=chunk, sample_rate=sample_rate, num_channels=1))
             c = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
             if len(c) and np.sqrt((c ** 2).mean()) >= 400:
                 seen["last_loud_t"] = time.perf_counter()
-            if paced:
-                await asyncio.sleep(0.02)
+            if paced:  # absolute schedule: a busy loop must not stretch the input (a mic would not)
+                due = t_feed0 + (n + 1) * 0.02
+                late.append(max(0.0, time.perf_counter() - due))
+                await asyncio.sleep(max(0.0, due - time.perf_counter()))
+        seen["feed_max_late_ms"] = round(max(late) * 1000.0, 1) if late else 0.0
         if off:
             seen["stop_t"] = seen.get("last_loud_t") or time.perf_counter()
         else:
@@ -448,6 +456,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         "components": [type(p).__name__ for p in processors],
         "fallbacks": dict(FALLBACKS),
         "paced": paced,
+        "feed_max_late_ms": seen.get("feed_max_late_ms"),
         "end_of_speech_to_first_audio_out_ms": round((first - seen["stop_t"]) * 1000.0, 1) if first else None,
         "audio_out_ms": round(seen.get("audio_s", 0.0) * 1000.0, 1),
         "audio_out_bytes": seen["audio_bytes"],
@@ -464,7 +473,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "turns_released": gate.released if gate else None,
             "turns_merged": gate.merged_turns if gate else None,
             "turn_mode": gate.mode if gate else None,
+            "gate_events": [(round((t - gate.events[0][0]) * 1000.0), e) for t, e in gate.events] if gate and gate.events else None,
             "replies_cancelled": gate.cancelled_replies if gate else None,
+            "audio_ms_out_before_first_interrupt": seen.get("audio_ms_at_first_interrupt"),
             "last_speech_to_vad_stop_ms": seen.get("last_speech_to_vad_stop_ms"),
             "trail_silence_ms": round(vad_trail_s * 1000.0),
             "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"},

@@ -27,6 +27,7 @@ class TurnGate(FrameProcessor):
         self._sent: list[str] = []          # cancel mode: last released text, still revocable
         self._sent_t = 0.0
         self.cancelled_replies = 0
+        self.events: list[tuple[float, str]] = []  # (loop time, what) for probes
         self._held: list[str] = []
         self._user_id = ""
         self._timer: asyncio.Task | None = None
@@ -60,6 +61,9 @@ class TurnGate(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, (TranscriptionFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)):
+            self.events.append((asyncio.get_running_loop().time(),
+                                f"{type(frame).__name__}:{direction.name}:{getattr(frame, 'text', '')}"))
         if isinstance(frame, TranscriptionFrame) and direction == FrameDirection.DOWNSTREAM:
             if self._held:
                 self.merged_turns += 1
