@@ -1,0 +1,167 @@
+{
+ "note": "SIMULATED echo and double-talk; audio from real models (cycle-072 dump)",
+ "frames": 475,
+ "shift_frames": 308,
+ "rows": [
+  {
+   "rt60_ms": 0,
+   "mix": "orig",
+   "rho": 0.5,
+   "echo_only_n": 52,
+   "echo_only_gated": 1.0,
+   "user_dom_n": 1,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.18
+  },
+  {
+   "rt60_ms": 0,
+   "mix": "orig",
+   "rho": 0.6,
+   "echo_only_n": 52,
+   "echo_only_gated": 1.0,
+   "user_dom_n": 1,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.19
+  },
+  {
+   "rt60_ms": 0,
+   "mix": "orig",
+   "rho": 0.7,
+   "echo_only_n": 52,
+   "echo_only_gated": 1.0,
+   "user_dom_n": 1,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.17
+  },
+  {
+   "rt60_ms": 0,
+   "mix": "orig",
+   "rho": 0.85,
+   "echo_only_n": 52,
+   "echo_only_gated": 1.0,
+   "user_dom_n": 1,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.17
+  },
+  {
+   "rt60_ms": 0,
+   "mix": "doubletalk",
+   "rho": 0.5,
+   "echo_only_n": 35,
+   "echo_only_gated": 1.0,
+   "user_dom_n": 20,
+   "user_dom_gated": 0.25,
+   "ms_per_frame": 0.23
+  },
+  {
+   "rt60_ms": 0,
+   "mix": "doubletalk",
+   "rho": 0.6,
+   "echo_only_n": 35,
+   "echo_only_gated": 1.0,
+   "user_dom_n": 20,
+   "user_dom_gated": 0.1,
+   "ms_per_frame": 0.23
+  },
+  {
+   "rt60_ms": 0,
+   "mix": "doubletalk",
+   "rho": 0.7,
+   "echo_only_n": 35,
+   "echo_only_gated": 1.0,
+   "user_dom_n": 20,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.23
+  },
+  {
+   "rt60_ms": 0,
+   "mix": "doubletalk",
+   "rho": 0.85,
+   "echo_only_n": 35,
+   "echo_only_gated": 1.0,
+   "user_dom_n": 20,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.23
+  },
+  {
+   "rt60_ms": 400,
+   "mix": "orig",
+   "rho": 0.5,
+   "echo_only_n": 81,
+   "echo_only_gated": 0.543,
+   "user_dom_n": 4,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.21
+  },
+  {
+   "rt60_ms": 400,
+   "mix": "orig",
+   "rho": 0.6,
+   "echo_only_n": 81,
+   "echo_only_gated": 0.519,
+   "user_dom_n": 4,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.2
+  },
+  {
+   "rt60_ms": 400,
+   "mix": "orig",
+   "rho": 0.7,
+   "echo_only_n": 81,
+   "echo_only_gated": 0.432,
+   "user_dom_n": 4,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.2
+  },
+  {
+   "rt60_ms": 400,
+   "mix": "orig",
+   "rho": 0.85,
+   "echo_only_n": 81,
+   "echo_only_gated": 0.235,
+   "user_dom_n": 4,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.2
+  },
+  {
+   "rt60_ms": 400,
+   "mix": "doubletalk",
+   "rho": 0.5,
+   "echo_only_n": 46,
+   "echo_only_gated": 0.609,
+   "user_dom_n": 32,
+   "user_dom_gated": 0.062,
+   "ms_per_frame": 0.25
+  },
+  {
+   "rt60_ms": 400,
+   "mix": "doubletalk",
+   "rho": 0.6,
+   "echo_only_n": 46,
+   "echo_only_gated": 0.587,
+   "user_dom_n": 32,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.26
+  },
+  {
+   "rt60_ms": 400,
+   "mix": "doubletalk",
+   "rho": 0.7,
+   "echo_only_n": 46,
+   "echo_only_gated": 0.522,
+   "user_dom_n": 32,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.26
+  },
+  {
+   "rt60_ms": 400,
+   "mix": "doubletalk",
+   "rho": 0.85,
+   "echo_only_n": 46,
+   "echo_only_gated": 0.283,
+   "user_dom_n": 32,
+   "user_dom_gated": 0.0,
+   "ms_per_frame": 0.35
+  }
+ ]
+}
