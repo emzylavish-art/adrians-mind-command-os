@@ -311,11 +311,14 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
 
     preload = preload_models()
     seen: dict[str, Any] = {"first_audio_t": None, "audio_bytes": 0, "texts": []}
+    first_audio_ev = asyncio.Event()  # set by on_out; event waits, no polling on the loop
+    fed_done_ev = asyncio.Event()
 
     def on_out(frame):
         if isinstance(frame, TTSAudioRawFrame):
             if seen["first_audio_t"] is None:
                 seen["first_audio_t"] = time.perf_counter()
+                first_audio_ev.set()
             if seen.get("bargein_t") is not None:
                 seen["frames_after_bargein"] = seen.get("frames_after_bargein", 0) + 1
             seen["audio_bytes"] += len(frame.audio)
@@ -345,14 +348,17 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         await worker.queue_frame(VADUserStoppedSpeakingFrame())
         await asyncio.sleep(tail_s)
         seen["fed_done"] = True
+        fed_done_ev.set()
         await worker.queue_frame(EndFrame())
 
     async def barge():
         if bargein_after_s is None:
             feeder.close()
             return
-        while seen["first_audio_t"] is None and not seen.get("fed_done"):
-            await asyncio.sleep(0.001)
+        waits = [asyncio.ensure_future(first_audio_ev.wait()), asyncio.ensure_future(fed_done_ev.wait())]
+        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        for w in waits:
+            w.cancel()
         if seen["first_audio_t"] is None:
             feeder.close()
             return

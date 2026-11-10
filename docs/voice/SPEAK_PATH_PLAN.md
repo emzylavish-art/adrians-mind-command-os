@@ -260,3 +260,8 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Measured (`probe-results/whisper_loop_run_file_bargein.json`, 5 fresh processes, real stack, bargein 0.3 s after first audio): TTS speaking at bargein 5/5; bargein to TTS stop 0.8 to 1.8 ms; 0 audio frames out after bargein 5/5; speech out exactly 300.0 ms where recorded.
 - First audio in this session: 650.6 to 1303.8 ms with bargein, 530.0 and 723.6 ms without; higher and noisier than cycle 048. Cause not determined; the 1 ms polling wait in the bargein scenario is a suspect, unconfirmed.
 - Fixed: the bargein wait now ends when input feeding is done, so the stub test no longer waits about 30 s (suite 41.8 s to 7.7 s). whisper_loop 29 passed.
+
+## Cycle 050
+- run_file's wait for first audio is now an asyncio.Event set by the AudioFrameOut sink (plus an event when feeding is done), replacing the 1 ms polling loop. The 0.5 ms poll for TTS stop stays; it only runs after the bargein, so it can't touch first-audio timing.
+- Measured (`probe-results/whisper_loop_run_file_bargein_events.json`, 10 fresh processes alternating, real stack, fast profile): first audio without bargein median 519.1 ms (498.6 to 643.3), with bargein median 561.0 ms (529.4 to 627.0); 10/10 under 1 s. Barge-in: speaking at bargein 5/5, stop 0.6 to 1.4 ms, 0 frames out after 5/5.
+- Cycle 049's 650.6 to 1303.8 ms did not recur. The 42 ms median gap is inside run-to-run spread, and box load differed between sessions, so polling is not proven to be the cause. whisper_loop 29 passed.

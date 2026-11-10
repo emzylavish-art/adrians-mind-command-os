@@ -1,0 +1,13 @@
+{
+ "probe": "whisper_loop_run_file_bargein_events",
+ "kind": "MEASURED LOCAL, loop.py --run-file fixtures/audio/probe_clip_24k.pcm [--bargein-after 0.3], first-audio wait now an asyncio.Event (no polling before first audio), real faster-whisper + llama.cpp Qwen2.5-0.5B + Piper on box CPU, fast profile, paced input, 10 fresh processes alternating without/with bargein, load average 0.01 at start and 0.98 at end",
+ "no_bargein_first_audio_ms": [498.6, 643.3, 519.1, 570.4, 512.9],
+ "bargein_first_audio_ms": [535.0, 627.0, 561.0, 587.5, 529.4],
+ "no_bargein_median_ms": 519.1,
+ "bargein_median_ms": 561.0,
+ "bargein_to_tts_stop_ms": [1.4, 0.6, 0.7, 0.8, 0.6],
+ "audio_frames_out_after_bargein": [0, 0, 0, 0, 0],
+ "speaking_at_bargein": [true, true, true, true, true],
+ "preload_wall_ms": [1285.9, 1234.4, 1268.6, 1256.9, 1281.5, 1236.2, 1214.2, 1298.1, 1261.2, 1324.1],
+ "note": "10/10 under 1 s. The 42 ms median gap between modes is inside the run-to-run spread (no-bargein range 498.6 to 643.3), so it is not shown to be a real cost; cycle 049's 650.6 to 1303.8 ms did not recur after removing the polling wait, but box load also differed, so the polling is not proven to be the cause"
+}
