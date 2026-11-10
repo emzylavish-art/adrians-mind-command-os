@@ -46,6 +46,25 @@ def to_16k(pcm16: bytes, rate: int) -> np.ndarray:
     return np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x).astype(np.float32)
 
 
+def join_parts(parts: list[str]) -> str:
+    """Join prefix-commit pieces as one sentence: Whisper ends each piece with a sentence break
+    and capitalises the next, which the full-buffer transcript does not have at a pause."""
+    out = ""
+    for p in parts:
+        p = p.strip()
+        if not p:
+            continue
+        if out:
+            out = out.rstrip(".!?…")
+            w = p.split(" ", 1)[0]
+            if w[:1].isupper() and w.rstrip(",.!?") != "I" and not w[1:2].isupper():
+                p = p[0].lower() + p[1:]
+            out += " " + p
+        else:
+            out = p
+    return out.strip()
+
+
 class FasterWhisperSTT(FrameProcessor):
     def __init__(self, model: str | None = None, user_id: str = "user", prefix: bool | None = None,
                  pause_ms: float = 300.0, silence_rms: float = 400.0, **kwargs):
@@ -123,7 +142,7 @@ class FasterWhisperSTT(FrameProcessor):
             parts = [t for t in await asyncio.gather(*jobs)] if jobs else []
             if tail and (not jobs or self._has_speech(tail)):
                 parts.append(await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate)))
-            text = " ".join(p for p in parts if p).strip()
+            text = join_parts([p for p in parts if p])
             if text:
                 ts = datetime.now(timezone.utc).isoformat()
                 await self.push_frame(TranscriptionFrame(text=text, user_id=self.user_id, timestamp=ts), direction)

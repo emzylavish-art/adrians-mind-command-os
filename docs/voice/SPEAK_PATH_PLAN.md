@@ -184,3 +184,8 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Prefix + auto window (probe-results/whisper_loop_local_v2v_paced_prefix_auto.json): p50 469.5 ms, max 509.4; STT p50 247.9 ms; 1 prefix commit per run; cache-cleared p50 524.8 ms, max 591.8.
   - Barge-in to TTS stop p50 1.3 ms vs 0.6 ms; 0 chunks after barge-in in all 20 runs.
 - Finding: together they cut about 50 to 55 ms p50, both warm and cache-cleared. Side effect: the prefix transcript splits at the pause ("And so my fellow Americans. Ask not!") and the LLM reply changed with it ("I'm glad you found that helpful..." instead of "Do you believe in a strong, stable, and democratic America"), so prefix commit can change meaning. Kept opt-in.
+
+## Cycle 035: smooth the prefix-commit join
+- whisper_stt.join_parts drops the sentence break Whisper adds at the pause and lowercases the next word (keeps "I" and acronyms).
+- Rerun, paced, prefix + auto window (probe-results/whisper_loop_local_v2v_paced_prefix_auto_join.json, MEASURED LOCAL, 5 runs): transcript "And so my fellow Americans ask not!" (full-buffer: "And so my fellow Americans ask not"); end of speech to first audio p50 478.5 ms, max 536.3; STT p50 235.2 ms; cache-cleared p50 535.3 ms; barge-in to TTS stop p50 1.6 ms, 0 chunks after in all 10 runs.
+- Finding: the join is fixed but the LLM reply still differs ("I'm glad you found that. Let me know if you need" vs the full-buffer reply about a democratic America). The remaining difference is the trailing "!" from the tail piece; not yet tested whether it alone flips the reply.

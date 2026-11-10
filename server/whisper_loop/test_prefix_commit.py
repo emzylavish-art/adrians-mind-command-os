@@ -40,3 +40,11 @@ def test_auto_window_fits_audio(monkeypatch):
     assert stt.window_for(np.zeros(16000 * 40)) == 30
     monkeypatch.setenv("VS_WHISPER_CHUNK", "")
     assert FasterWhisperSTT().window_for(np.zeros(16000)) is None
+
+
+def test_join_parts_drops_pause_sentence_break():
+    from whisper_stt import join_parts
+    assert join_parts(["And so my fellow Americans.", "Ask not!"]) == "And so my fellow Americans ask not!"
+    assert join_parts(["Well.", "I think so."]) == "Well I think so."
+    assert join_parts(["Call", "NASA now."]) == "Call NASA now."
+    assert join_parts(["only one"]) == "only one"
