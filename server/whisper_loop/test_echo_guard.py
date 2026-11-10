@@ -49,3 +49,15 @@ def test_dual_still_cancels_echo():
     for i in range(0, SR, 320):
         g.process(echo[i:i + 320], ref[i:i + 320])
     assert g.copies > 0 and g.residual_ratio() < 0.1
+
+
+def test_copy_erle_copies_at_least_as_often():
+    import numpy as np
+    from echo_guard import NlmsEchoGuard
+    rng = np.random.default_rng(7)
+    ref = rng.normal(0, 3000, 16000 * 2)
+    mic = np.concatenate([np.zeros(960), ref[:-960]]) * 0.25
+    old = NlmsEchoGuard(taps_ms=120, dual=True); new = NlmsEchoGuard(taps_ms=120, dual=True, copy_erle=0.5)
+    for i in range(0, len(ref), 320):
+        old.process(mic[i:i + 320], ref[i:i + 320]); new.process(mic[i:i + 320], ref[i:i + 320])
+    assert new.copies >= old.copies and new.residual_ratio() < 0.5

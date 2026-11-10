@@ -56,13 +56,18 @@ class NlmsEchoGuard:
     residual to the same window of mic. Feed mic and playback sample-aligned via process()."""
 
     def __init__(self, taps_ms: float = 400, mu: float = 0.5, window_ms: float = 200, threshold: float = 0.5,
-                 floor_rms: float = 100.0, dual: bool = False, copy_ratio: float = 0.5):
+                 floor_rms: float = 100.0, dual: bool = False, copy_ratio: float = 0.5,
+                 copy_erle: float | None = None):
         self.L = int(SR * taps_ms / 1000)
         # dual (two-filter double-talk guard): the background filter w always adapts; the output uses a
         # frozen foreground copy wf, refreshed only when w clearly cancels (window residual < copy_ratio
         # of mic energy and below the foreground's). Adapting on the user's own speech then cannot leak
         # into the output (cycle 069 injected the bot's reply that way).
         self.dual, self.copy_ratio = dual, copy_ratio
+        # copy_erle (opt-in): also copy whenever w merely beats wf, as long as w itself cancels
+        # (window residual < copy_erle of mic). The 2x rule alone left wf lagging on short, interrupted
+        # replies (cycle 073 offline: median 0 dB echo reduction on live-dumped echo).
+        self.copy_erle = copy_erle
         self.wf = np.zeros(self.L, dtype=np.float64)
         self.copies = 0; self.resets = 0
         # regulariser: without it, near-silent playback plus mic noise blows the update up (measured cycle 068)
@@ -90,7 +95,10 @@ class NlmsEchoGuard:
         self.bg_hist = np.concatenate([self.bg_hist, eb[-k:]])[-self.win:]
         if dual:
             em, ebg, efg = (float(h @ h) for h in (self.mic_hist, self.bg_hist, self.res_hist))
-            if em > 1e-6 and ebg < self.copy_ratio * efg:  # background clearly beats the output filter
+            better = ebg < self.copy_ratio * efg  # background clearly beats the output filter
+            if self.copy_erle is not None:
+                better = better or (ebg < efg and ebg < self.copy_erle * em)
+            if em > 1e-6 and better:
                 self.wf[:] = w; self.copies += 1
                 self.res_hist[:] = self.bg_hist  # output now uses w: judge it by w's recent residual
             elif efg > em:  # foreground adds energy: drop it

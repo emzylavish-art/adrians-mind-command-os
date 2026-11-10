@@ -381,3 +381,9 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Live dump check (temporary instrumentation, removed): capture spacing exactly 20.0 ms; on 54 playback chunks the mic matched the scaled 60 ms-delayed reference to a median residual of 1.9e-6, exact (<0.01) on 64.8%. The cycle-071 hunch (wall-clock jitter misaligning reference) is confirmed and fixed.
 - Real-model runs with simulated -12 dB echo, guard nlms: v2v 627.2 ms / n/a; replies cancelled 6/8 and 5/7 — self-barge-in persists. Results: `probe-results/whisper_loop_sim_echo_grid_clock.json`. Echo is simulated; models are real.
 - Next: residual echo suppression ahead of the VAD (gate/attenuate cleaned audio while the frame is echo-dominated during playback), then rerun guard on/off.
+
+## Cycle 073 — why the dual filter lets echo through (local, not pushed)
+- Offline sweep (`scripts/voice/probes/echo_dump_erle_sweep.py`) over the cycle-072 live dump: on 53 echo-only playback chunks the dual-filter guard (the EchoCancelIn default) cuts echo by a median of only 0.0 dB (400 ms taps) to 1.9 dB (120 ms taps). Single-filter NLMS reaches 13.0 dB median at 80–120 ms taps but adds energy on double-talk chunks (clamped downstream). Echo is simulated; the audio otherwise comes from real models.
+- Added opt-in `copy_erle` to NlmsEchoGuard (copy whenever the background filter beats the foreground and itself cancels). It gives a small gain only: 2.9 dB median at 120 ms. Defaults are unchanged; new test added (57 pass).
+- Results: `probe-results/echo_dump_erle_sweep.json`.
+- Next: shorter taps (about 120 ms) plus residual echo suppression ahead of the VAD, gated on the reference being active and the guard's predicted echo exceeding the residual. Then real-model run_file guard on/off.

@@ -1,0 +1,14 @@
+{
+ "cycle": "073",
+ "source": "live-dumped run_file frames from cycle 072 (real models, SIMULATED -12 dB / 60 ms speaker echo); 53 echo-only playback chunks identified by exact match to scaled delayed reference",
+ "metric": "echo reduction dB per 20 ms chunk (mic energy / guard output energy) on echo-only chunks; user-dominated min = worst chunk where the guard output exceeded the mic (EchoCancelIn clamps these to raw mic)",
+ "rows": [
+  "120 single echo median 13.0 p10 2.3 frac<6dB 0.23 | user-dominated min -29.803569525467474",
+  "120 dual-old echo median 1.9 p10 -3.5 frac<6dB 0.83 | user-dominated min -37.6397014971232",
+  "120 dual-new echo median 2.9 p10 -2.7 frac<6dB 0.79 | user-dominated min -37.6397014971232",
+  "400 single echo median 10.2 p10 -13.7 frac<6dB 0.36 | user-dominated min -86.34908758828438",
+  "400 dual-old echo median 0.0 p10 -15.8 frac<6dB 0.85 | user-dominated min -15.41452484821242",
+  "400 dual-new echo median 0.3 p10 -18.9 frac<6dB 0.77 | user-dominated min -87.71675965664218"
+ ],
+ "finding": "the dual-filter guard used by EchoCancelIn gives a median of only 0.0-1.9 dB on echo-only chunks, so echo passes almost untouched; single-filter NLMS at 120 ms taps gives 13.0 dB median. New opt-in copy_erle rule gives a small gain (2.9 dB at 120 ms) and is not enough. Self-barge-in comes mainly from the foreground filter rarely being good, not from alignment."
+}
