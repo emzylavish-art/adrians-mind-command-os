@@ -238,10 +238,16 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
         raise ValueError(f"whisper_loop build_processors expects mode={MODE!r}, got {mode!r}")
     emit = emit or (lambda ev: None)
     vad = make_vad()
+    grace = setting("VS_TURN_GRACE_MS")
+    gate = None
+    if grace and vad is not None:  # needs real VAD start frames to know speech resumed
+        from turn_gate import TurnGate
+        gate = TurnGate(grace_ms=float(grace))
     return [
         AudioFrameIn(),
         *([vad] if vad is not None else []),
         make_stt(),
+        *([gate] if gate is not None else []),
         make_llm(),
         make_tts(),
         SpeakStateBridge(emit=emit, mode=mode),
@@ -360,7 +366,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
 
     processors = build_processors(on_out=on_out)
     off = 1 if any(type(p).__name__ == "VADProcessor" for p in processors) else 0
-    stt, tts = processors[1 + off], processors[3 + off]
+    g = 1 if any(type(p).__name__ == "TurnGate" for p in processors) else 0
+    stt, tts = processors[1 + off], processors[3 + off + g]
+    gate = processors[2 + off] if g else None
     if bargein_after_s is not None and hasattr(tts, "pace"):
         tts.pace = True
     bridge = next(p for p in processors if isinstance(p, SpeakStateBridge))
@@ -452,6 +460,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "stop_secs": float(setting("VS_VAD_STOP_SECS", "0.2")),
             "vad_stop_frames": seen.get("vad_stops", 0),
             "reply_audio_starts": len(seen.get("audio_starts", [])),
+            "turn_grace_ms": gate.grace_ms if gate else None,
+            "turns_released": gate.released if gate else None,
+            "turns_merged": gate.merged_turns if gate else None,
             "last_speech_to_vad_stop_ms": seen.get("last_speech_to_vad_stop_ms"),
             "trail_silence_ms": round(vad_trail_s * 1000.0),
             "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"},

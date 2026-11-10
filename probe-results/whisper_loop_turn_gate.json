@@ -1,0 +1,15 @@
+{
+ "label": "MEASURED LOCAL (real Silero VAD stop_secs 0.2 + faster-whisper tiny.en + Qwen2.5-0.5B + Piper, fast profile, run_file paced at 16 kHz + 1.5 s silence, fresh process per run, shared box)",
+ "change": "opt-in VS_TURN_GRACE_MS: server/whisper_loop/turn_gate.py holds a final transcript for the grace window and merges it with the next one if the user is (or starts) speaking again; needs VS_VAD=silero",
+ "metric": "real end of speech -> first reply audio after the final VAD stop",
+ "results": [
+  {"clip": "multipause", "grace_ms": null, "v2v_ms": 519.0, "speech_to_vad_stop_ms": 332.4, "vad_stops": 4, "reply_audio_starts": 5},
+  {"clip": "multipause", "grace_ms": 300, "v2v_ms": 771.8, "speech_to_vad_stop_ms": 302.5, "vad_stops": 4, "reply_audio_starts": 2, "turns_released": 2, "turns_merged": 2},
+  {"clip": "multipause", "grace_ms": 300, "v2v_ms": 809.0, "speech_to_vad_stop_ms": 323.6, "vad_stops": 4, "reply_audio_starts": 2, "turns_released": 2, "turns_merged": 2},
+  {"clip": "original", "grace_ms": null, "v2v_ms": 608.2, "speech_to_vad_stop_ms": 346.5, "vad_stops": 3, "reply_audio_starts": 3},
+  {"clip": "original", "grace_ms": 300, "v2v_ms": 829.2, "speech_to_vad_stop_ms": 244.4, "vad_stops": 3, "reply_audio_starts": 3, "turns_released": 2, "turns_merged": 1}
+ ],
+ "first_attempt_discarded": "the first gate version only cancelled on a VAD start arriving while text was held; STT finals land ~250 ms after the VAD stop, by which time speech had often already resumed, so it merged 0 turns at grace 300 (multipause 5 replies). Fixed by tracking VAD speaking state.",
+ "finding": "with grace 300 ms, replies to the multipause clip dropped from 5 to 2 (2 turns merged) and the original clip went from 3 to 2 transcript releases (1 merge; its ~1 s natural pause is longer than the window). Cost was about +220 to +290 ms voice-to-voice (519 -> 772/809 ms, 608 -> 829 ms), still under 1 s.",
+ "caveat": "1-2 runs per cell, VAD wait varied 244-347 ms between runs on the shared box; merges only help pauses shorter than VAD stop + STT + grace"
+}
