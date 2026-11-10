@@ -356,3 +356,10 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Pure-Python per-sample loop: 14 cases of 4.8 s audio plus VAD ran in about 10 s on box CPU.
 - Caveats: synthetic room and echo; the filter keeps adapting during double-talk; JFK over echo gives 2 VAD onsets vs 3 alone.
 - Next: wire NlmsEchoGuard into the whisper_loop VAD-start path behind opt-in `VS_ECHO_GUARD=nlms` (needs the TTS output fed back as reference, sample-aligned), and move the filter to a block/FFT form if it can't keep real time.
+
+## Cycle 069 (local, not pushed)
+- NLMS speed measured: 2.68 ms per 20 ms frame in isolation (real-time factor 0.134); inside the live pipeline proc peaked at 12.87 ms per frame.
+- New `server/whisper_loop/echo_cancel.py`: `PlaybackRef` (TTS audio on a modeled playback clock at 16 kHz, cut on interruption) and `EchoCancelIn` (runs NlmsEchoGuard on each mic frame, passes the residual to the VAD). Wired in `build_processors` behind opt-in `VS_ECHO_GUARD=nlms` (needs `VS_VAD=silero`); run_file reports an `echo_guard` block. Tests `test_echo_cancel.py` (2).
+- MEASURED LOCAL, real models, JFK clip, NO echo in the mic (does-no-harm check), one run each, `probe-results/whisper_loop_echo_guard_run_file.json`: guard off v2v 508.8 ms, transcripts as before. Guard on: the filter adapted during double-talk and injected the bot's reply into the mic; STT heard it as a new turn ("Thanks for next time. Sorry."), v2v 3161.5 ms. Added a clamp (pass raw mic when the residual is louder): clean in 1 of 2 runs, phantom "Thank you." in the other.
+- Status: VS_ECHO_GUARD must stay off. Default path unchanged.
+- Next: double-talk detector that freezes adaptation while the user is talking; rerun the no-echo check, then an echo-mixed run_file.

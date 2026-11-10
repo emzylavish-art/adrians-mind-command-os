@@ -247,8 +247,14 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
         from turn_gate import TurnGate
         gate = TurnGate(grace_ms=float(grace), mode=setting("VS_TURN_MODE", "hold"),
                         revoke_ms=float(setting("VS_TURN_REVOKE_MS")) if setting("VS_TURN_REVOKE_MS") else None)
+    ec = None
+    if setting("VS_ECHO_GUARD") == "nlms" and vad is not None:  # opt-in echo cancel ahead of the VAD
+        from echo_cancel import EchoCancelIn, PlaybackRef, playback_tap
+        ec = EchoCancelIn(PlaybackRef())
+        on_out = playback_tap(ec.ref, on_out)
     return [
         AudioFrameIn(),
+        *([ec] if ec is not None else []),
         *([vad] if vad is not None else []),
         make_stt(),
         *([gate] if gate is not None else []),
@@ -384,9 +390,11 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
 
     processors = build_processors(on_out=on_out)
     off = 1 if any(type(p).__name__ == "VADProcessor" for p in processors) else 0
+    ecn = 1 if any(type(p).__name__ == "EchoCancelIn" for p in processors) else 0
+    echo_proc = processors[1] if ecn else None
     g = 1 if any(type(p).__name__ == "TurnGate" for p in processors) else 0
-    stt, tts = processors[1 + off], processors[3 + off + g]
-    gate = processors[2 + off] if g else None
+    stt, tts = processors[1 + ecn + off], processors[3 + ecn + off + g]
+    gate = processors[2 + ecn + off] if g else None
     if bargein_after_s is not None and hasattr(tts, "pace"):
         tts.pace = True
     bridge = next(p for p in processors if isinstance(p, SpeakStateBridge))
@@ -492,6 +500,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "vad_start_secs": setting("VS_VAD_START_SECS") or "pipecat default",
             "gate_events": [(round((t - gate.events[0][0]) * 1000.0), e) for t, e in gate.events] if gate and gate.events else None,
             "replies_cancelled": gate.cancelled_replies if gate else None,
+            "echo_guard": None if echo_proc is None else {"frames": echo_proc.frames,
+                "max_residual_ratio_during_playback": round(echo_proc.max_ratio_during_playback, 3),
+                "proc_ms_max": round(echo_proc.proc_ms_max, 2), "frames_clamped": echo_proc.clamped},
             "heard_ms_before_first_interrupt": seen.get("heard_ms_before_first_interrupt"),
             "queued_unplayed_ms_at_first_interrupt": seen.get("queued_unplayed_ms_at_first_interrupt"),
             "audio_ms_out_before_first_interrupt": seen.get("audio_ms_at_first_interrupt"),

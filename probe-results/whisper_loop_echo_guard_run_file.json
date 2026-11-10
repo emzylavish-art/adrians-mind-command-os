@@ -1,0 +1,71 @@
+{
+ "label": "MEASURED LOCAL run_file, real models (faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper lessac-low), Silero start 0.1 stop 0.2, TurnGate cancel grace 300 revoke 1000, JFK clip. NO echo is mixed into the mic: this checks that the opt-in echo cancel does no harm when there is nothing to cancel. One run each.",
+ "runs": {
+  "guard_off": {
+   "v2v_ms": 508.8,
+   "reply_audio_starts": 3,
+   "replies_cancelled": 1,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "ask",
+    "Not!"
+   ],
+   "echo_guard": null,
+   "fallbacks": {}
+  },
+  "guard_nlms_no_clamp": {
+   "v2v_ms": 3161.5,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 2,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "ask",
+    "Not!",
+    "Thanks for next time. Sorry."
+   ],
+   "echo_guard": {
+    "frames": 300,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 6.93
+   },
+   "fallbacks": {}
+  },
+  "guard_nlms_clamp_run1": {
+   "v2v_ms": 606.0,
+   "reply_audio_starts": 4,
+   "replies_cancelled": 1,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "And",
+    "Thank you.",
+    "Not!"
+   ],
+   "echo_guard": {
+    "frames": 300,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 12.87,
+    "frames_clamped": 58
+   },
+   "fallbacks": {}
+  },
+  "guard_nlms_clamp_run2": {
+   "v2v_ms": 567.2,
+   "reply_audio_starts": 3,
+   "replies_cancelled": 0,
+   "transcripts": [
+    "And so my fellow Americans.",
+    "As",
+    "Not!"
+   ],
+   "echo_guard": {
+    "frames": 300,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 12.17,
+    "frames_clamped": 91
+   },
+   "fallbacks": {}
+  }
+ },
+ "finding": "With VS_ECHO_GUARD=nlms and no echo in the mic, the filter adapted while the user was still talking over an early reply (double-talk) and then subtracted a filtered copy of the bot's reply from the mic, which STT heard as new user turns ('Thanks for next time. Sorry.', v2v 3161.5 ms). A clamp that passes the raw mic when the residual is louder than the mic removed it in 1 of 2 runs (phantom 'Thank you.' in the other). Guard off is unaffected. Processing peaked at 12.87 ms per 20 ms frame.",
+ "next": "Double-talk handling: freeze adaptation while near-end speech is present (e.g. Geigel or cross-correlation detector), then rerun this no-echo check and an echo-mixed run_file."
+}
