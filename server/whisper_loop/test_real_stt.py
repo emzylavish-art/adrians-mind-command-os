@@ -40,3 +40,12 @@ def test_clip_frames_to_transcript_to_reply():
     assert replies and replies[0].startswith("[whisper-llm] ")
     assert stt.last_latency_ms is not None and stt.last_latency_ms > 0
     print(f"pipeline STT end-of-speech -> transcript: {stt.last_latency_ms:.1f} ms")
+
+
+def test_stt_threads_env(monkeypatch):
+    import whisper_stt
+
+    monkeypatch.setenv("VS_WHISPER_THREADS", "2")
+    assert whisper_stt.stt_threads() == 2
+    monkeypatch.setenv("VS_WHISPER_THREADS", "x")
+    assert whisper_stt.stt_threads() == min(4, __import__("os").cpu_count() or 1)

@@ -1,0 +1,14 @@
+{
+ "probe": "whisper_stt_tail_cost",
+ "kind": "MEASURED LOCAL, faster-whisper tiny.en int8 on box CPU (8 cores, shared with other agents), direct transcribe calls on the last 2.02 s of fixtures/audio/probe_clip_24k.pcm (the tail left at end of speech) and the full 4.5 s clip, beam 1, warm model, 6 to 7 reps each",
+ "encoder_window_s": {"5": {"median_ms": 260.3}, "4": {"median_ms": 255.9}, "3": {"median_ms": 251.8}, "2": {"median_ms": 404.8, "note": "window shorter than the 2.02 s tail, so it splits into two windows"}, "transcript_all": "Ask not!"},
+ "decode_options_tail_median_ms": {"baseline": 263.1, "without_timestamps": 257.7, "without_timestamps+temperature 0": 247.8, "plus thresholds off": 265.2},
+ "full_clip_vs_tail": {"full_4_5s_median_ms": 250.9, "tail_2_02s_median_ms": 263.1, "note": "same cost: STT time here is mostly fixed per call, not proportional to audio length"},
+ "cpu_threads_tail": {
+  "1": {"median_ms": 310.0, "all": [319.6, 310.0, 305.4, 314.1, 319.5, 287.0, 284.6]},
+  "2": {"median_ms": 256.1, "all": [244.8, 256.1, 288.8, 168.7, 289.8, 1922.8, 241.0]},
+  "4": {"median_ms": 217.9, "all": [212.5, 213.4, 234.1, 233.8, 210.1, 217.9, 236.8]},
+  "8": {"median_ms": 196.4, "all": [196.4, 196.1, 190.8, 767.2, 206.2, 626.6, 180.7]}
+ },
+ "finding": "Cycle 051's hunch (5 s window minimum sets the cost) is wrong: 3 to 5 s windows cost the same, and the full clip costs the same as the tail. Decode options do not help. Threads matter: 4 is the steadiest; 8 has a lower median but outliers up to 767.2 ms on this shared box. Default stays 4; VS_WHISPER_THREADS makes it configurable for a dedicated machine."
+}

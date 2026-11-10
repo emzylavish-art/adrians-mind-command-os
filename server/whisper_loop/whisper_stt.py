@@ -31,10 +31,18 @@ _MODELS = Path(__file__).resolve().parents[2] / ".models"
 _CACHE: dict[str, WhisperModel] = {}
 
 
+def stt_threads() -> int:
+    """CPU threads for faster-whisper: VS_WHISPER_THREADS if set, else min(4, cores).
+    probe-results/whisper_stt_tail_cost.json: 8 threads had a lower median than 4 on this
+    8-core shared box but much worse outliers, so 4 stays the default."""
+    v = os.environ.get("VS_WHISPER_THREADS", "")
+    return int(v) if v.isdigit() and int(v) > 0 else min(4, os.cpu_count() or 1)
+
+
 def load_model(name: str = "tiny.en") -> WhisperModel:
     if name not in _CACHE:
         _CACHE[name] = WhisperModel(name, device="cpu", compute_type="int8",
-                                    cpu_threads=min(4, os.cpu_count() or 1),
+                                    cpu_threads=stt_threads(),
                                     download_root=str(_MODELS))
     return _CACHE[name]
 
