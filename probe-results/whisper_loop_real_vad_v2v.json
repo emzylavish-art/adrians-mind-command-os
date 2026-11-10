@@ -1,0 +1,15 @@
+{
+ "label": "MEASURED LOCAL (recorded clip resampled to 16 kHz + 1500 ms silence, real Silero VAD via pipecat VADProcessor, real faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper lessac-low, fast profile, run_file paced, fresh process per run, ONE run per cell, shared box)",
+ "command": "VS_WHISPER_STT=faster VS_WHISPER_TTS=piper VS_WHISPER_LLM=llama VS_WHISPER_LOOP_PROFILE=fast VS_VAD=silero VS_VAD_STOP_SECS=<s> [VS_WHISPER_SPEC_MS=120] python server/whisper_loop/loop.py --run-file fixtures/audio/probe_clip_24k.pcm",
+ "metric": "real end of speech (last fed frame >= 400 RMS) -> first reply audio starting after the final VAD stop; no injected stop frame",
+ "results": [
+  {"stop_secs": 0.2, "spec": "off", "v2v_ms": 457.8, "speech_to_vad_stop_ms": 232.6, "vad_stops": 3, "reply_audio_starts": 4, "transcripts": ["And so my fellow Americans.", "ask", "Not!"]},
+  {"stop_secs": 0.5, "spec": "off", "v2v_ms": 736.2, "speech_to_vad_stop_ms": 549.7, "vad_stops": 2, "reply_audio_starts": 3, "transcripts": ["And so am I fellow Americans.", "Ask not!"]},
+  {"stop_secs": 0.8, "spec": "off", "v2v_ms": 955.9, "speech_to_vad_stop_ms": 771.8, "vad_stops": 2, "reply_audio_starts": 2, "transcripts": ["And so my fellow Americans.", "Ask not!"]},
+  {"stop_secs": 0.5, "spec": "120", "v2v_ms": 690.7, "speech_to_vad_stop_ms": 481.1, "vad_stops": 2, "reply_audio_starts": 2, "spec_used": false, "transcripts": ["And so my fellow Americans.", "Ask not!"]},
+  {"stop_secs": 0.8, "spec": "120", "v2v_ms": 961.1, "speech_to_vad_stop_ms": 769.6, "vad_stops": 2, "reply_audio_starts": 2, "spec_used": false, "transcripts": ["So am I fellow America.", "Ask not!"]}
+ ],
+ "discarded": "a first 0.2 s run reported 111.2 ms because a reply to an earlier mid-utterance turn started after the real end of speech; the metric now counts only audio starting after the final VAD stop, and that run is not used",
+ "finding": "with a real VAD, voice-to-voice from true end of speech stayed under 1 s at every stop_secs tried (458 / 736 / 956 ms at 0.2 / 0.5 / 0.8), and the VAD wait itself is most of it (233-772 ms); the rest of the pipeline after VAD stop took ~185-225 ms. Every setting split the sentence into 2-3 turns at its natural ~2.2 s pause, each getting its own reply. The speculative tail was never used: at stop_secs >= 0.5 the 300 ms pause commit already covers the tail before the VAD stops.",
+ "caveat": "one run per cell, one clip, no live mic; turn splitting means replies to partial sentences, which a real conversation would need to merge or suppress"
+}

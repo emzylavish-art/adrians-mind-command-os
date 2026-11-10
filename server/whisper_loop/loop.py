@@ -15,8 +15,9 @@ from typing import Any, List
 
 # Shared bridge lives in server/speak_state/; import without packaging/install.
 _SPEAK_STATE_DIR = Path(__file__).resolve().parent.parent / "speak_state"
-if str(_SPEAK_STATE_DIR) not in sys.path:
-    sys.path.insert(0, str(_SPEAK_STATE_DIR))
+for _d in (_SPEAK_STATE_DIR, Path(__file__).resolve().parent):  # bridge + loop_profile
+    if str(_d) not in sys.path:
+        sys.path.insert(0, str(_d))
 
 from pipecat.frames.frames import (  # noqa: E402
     Frame,
@@ -30,6 +31,7 @@ from pipecat.pipeline.worker import PipelineParams, PipelineWorker  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 
 from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge  # noqa: E402
+from loop_profile import setting  # noqa: E402
 
 MODE = "whisper_loop"
 
@@ -212,13 +214,33 @@ class AudioFrameOut(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+def make_vad() -> FrameProcessor | None:
+    """Opt-in real VAD (VS_VAD=silero): pipecat VADProcessor + SileroVADAnalyzer ahead of STT,
+    emitting VADUserStarted/StoppedSpeakingFrame from the audio itself. VS_VAD_STOP_SECS sets
+    stop_secs (default 0.2, pipecat's VAD_STOP_SECS). Silero runs at 8/16 kHz: the analyzer
+    takes the pipeline audio_in_sample_rate (16000 by default), so feed 16 kHz audio."""
+    if setting("VS_VAD") != "silero":
+        return None
+    try:
+        from pipecat.audio.vad.silero import SileroVADAnalyzer
+        from pipecat.audio.vad.vad_analyzer import VADParams
+        from pipecat.processors.audio.vad_processor import VADProcessor
+    except Exception as e:  # noqa: BLE001
+        _note_fallback("vad", f"silero unavailable: {e!r}")
+        return None
+    stop = float(setting("VS_VAD_STOP_SECS", "0.2"))
+    return VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=stop)))
+
+
 def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProcessor]:
     """Ordered chain: audio in → Whisper STT → LLM → TTS → Speak State → out."""
     if mode != MODE:
         raise ValueError(f"whisper_loop build_processors expects mode={MODE!r}, got {mode!r}")
     emit = emit or (lambda ev: None)
+    vad = make_vad()
     return [
         AudioFrameIn(),
+        *([vad] if vad is not None else []),
         make_stt(),
         make_llm(),
         make_tts(),
@@ -293,7 +315,8 @@ def preload_models(parallel: bool = True) -> dict[str, Any]:
 
 
 async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
-                   tail_s: float = 4.0, bargein_after_s: float | None = None) -> dict[str, Any]:
+                   tail_s: float = 4.0, bargein_after_s: float | None = None,
+                   vad_trail_s: float = 1.5) -> dict[str, Any]:
     """Minimal local live run: preload_models(), build the same pipeline as live
     (build_processors), run it in a PipelineWorker under a WorkerRunner, feed a
     16-bit mono PCM file as 20 ms InputAudioRawFrames (paced at real time by default),
@@ -316,6 +339,10 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
 
     def on_out(frame):
         if isinstance(frame, TTSAudioRawFrame):
+            now = time.perf_counter()
+            if now - seen.get("prev_audio_t", -1e9) > 0.2:
+                seen.setdefault("audio_starts", []).append(now)
+            seen["prev_audio_t"] = now
             if seen["first_audio_t"] is None:
                 seen["first_audio_t"] = time.perf_counter()
                 first_audio_ev.set()
@@ -325,9 +352,15 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             seen["audio_s"] = seen.get("audio_s", 0.0) + len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
         elif isinstance(frame, TranscriptionFrame):
             seen["texts"].append(frame.text)
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            seen["vad_stops"] = seen.get("vad_stops", 0) + 1
+            seen["last_vad_stop_t"] = time.perf_counter()
+            if seen.get("last_loud_t") is not None:
+                seen["last_speech_to_vad_stop_ms"] = round((time.perf_counter() - seen["last_loud_t"]) * 1000.0, 1)
 
     processors = build_processors(on_out=on_out)
-    tts = processors[3]
+    off = 1 if any(type(p).__name__ == "VADProcessor" for p in processors) else 0
+    stt, tts = processors[1 + off], processors[3 + off]
     if bargein_after_s is not None and hasattr(tts, "pace"):
         tts.pace = True
     bridge = next(p for p in processors if isinstance(p, SpeakStateBridge))
@@ -339,13 +372,30 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     pcm = open(pcm_path, "rb").read()
     step = sample_rate * 2 * 20 // 1000
 
+    if off:  # real VAD: feed 16 kHz (Silero), add trailing silence, no injected stop
+        import numpy as np
+        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        if sample_rate != 16000:
+            x = np.interp(np.arange(0, len(x), sample_rate / 16000.0), np.arange(len(x)), x)
+        x = np.concatenate([x, np.zeros(int(16000 * vad_trail_s))])
+        pcm, sample_rate = x.astype(np.int16).tobytes(), 16000
+        step = sample_rate * 2 * 20 // 1000
+
     async def feed():
+        import numpy as np
         for j in range(0, len(pcm), step):
-            await worker.queue_frame(InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=sample_rate, num_channels=1))
+            chunk = pcm[j:j + step]
+            await worker.queue_frame(InputAudioRawFrame(audio=chunk, sample_rate=sample_rate, num_channels=1))
+            c = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
+            if len(c) and np.sqrt((c ** 2).mean()) >= 400:
+                seen["last_loud_t"] = time.perf_counter()
             if paced:
                 await asyncio.sleep(0.02)
-        seen["stop_t"] = time.perf_counter()
-        await worker.queue_frame(VADUserStoppedSpeakingFrame())
+        if off:
+            seen["stop_t"] = seen.get("last_loud_t") or time.perf_counter()
+        else:
+            seen["stop_t"] = time.perf_counter()
+            await worker.queue_frame(VADUserStoppedSpeakingFrame())
         await asyncio.sleep(tail_s)
         seen["fed_done"] = True
         fed_done_ev.set()
@@ -377,6 +427,12 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     t0 = time.perf_counter()
     await asyncio.gather(runner.run(worker), feed(), feeder.run(), barge())
     first = seen["first_audio_t"]
+    if off:  # first reply audio that starts after the real end of speech
+        # (a reply to an earlier mid-utterance turn can still be starting after the real end,
+        # so count only audio that starts after the final VAD stop)
+        ref = max(seen["stop_t"], seen.get("last_vad_stop_t", seen["stop_t"]))
+        after = [t for t in seen.get("audio_starts", []) if t >= ref]
+        first = after[0] if after else None
     return {
         "ok": first is not None,
         "mode": MODE,
@@ -389,8 +445,16 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         "audio_out_bytes": seen["audio_bytes"],
         "run_wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         "no_disk_speak_step": True,
-        "stt_split": getattr(processors[1], "last_split", None),
-        "transcript": (getattr(processors[1], "transcripts", None) or [None])[-1],
+        "stt_split": getattr(stt, "last_split", None),
+        "transcript": (getattr(stt, "transcripts", None) or [None])[-1],
+        "transcripts": list(getattr(stt, "transcripts", None) or []),
+        "vad": None if not off else {
+            "stop_secs": float(setting("VS_VAD_STOP_SECS", "0.2")),
+            "vad_stop_frames": seen.get("vad_stops", 0),
+            "reply_audio_starts": len(seen.get("audio_starts", [])),
+            "last_speech_to_vad_stop_ms": seen.get("last_speech_to_vad_stop_ms"),
+            "trail_silence_ms": round(vad_trail_s * 1000.0),
+            "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"},
         "bargein": None if bargein_after_s is None else {
             "after_first_audio_s": bargein_after_s,
             "speaking_at_bargein": seen.get("speaking_at_bargein"),
