@@ -53,6 +53,7 @@ def main() -> int:
         from piper_tts import PiperTTS, load_voice, voice_available
         from speak_state_bridge import SpeakStateBridge
         from whisper_stt import FasterWhisperSTT, load_model
+        from loop_profile import setting
     except Exception as e:
         return skip(PROBE, f"pipecat, faster-whisper or piper-tts not importable ({e!r})")
     if not voice_available():
@@ -135,7 +136,8 @@ def main() -> int:
         "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms")]),
         "input_paced": PACED,
         "input_pcm": os.path.basename(os.environ.get("VS_PROBE_PCM") or "probe_clip_24k.pcm"),
-        "stt_env": {k: os.environ.get(k) for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK")},
+        "loop_profile": os.environ.get("VS_WHISPER_LOOP_PROFILE", "default"),
+        "resolved_settings": {k: setting(k) for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK", "VS_LLM_STRIP_END")},
         "prefix_commits_per_run": [r.get("commits") for r in out],
         "reply": out[-1].get("reply"),
         "reply_cut_by_bargein": out[-1].get("reply_cut_by_bargein"),

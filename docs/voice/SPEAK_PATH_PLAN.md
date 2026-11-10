@@ -214,3 +214,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 039: one switch for the fast settings
 - server/whisper_loop/loop_profile.py: VS_WHISPER_LOOP_PROFILE=fast turns on prefix commit, auto window and end-mark strip; unset or "default" leaves them off; an explicitly set variable wins; an unknown profile raises. whisper_stt and local_llm read through it. 5 new tests.
 - Profile check (probe-results/whisper_loop_local_v2v_paced_synth_profile_fast.json, MEASURED LOCAL, synthetic clip paced, only VS_WHISPER_LOOP_PROFILE=fast set, 5 runs): 2 prefix commits per run, so the profile reached the STT; end of speech to first audio p50 393.1 ms, max 523.7; STT p50 129.4 ms; cache-cleared p50 407.4 ms; barge-in to TTS stop p50 2.2 ms, 0 chunks after in all 10 runs. Slower than cycle 038's 328.2 ms with the same settings set one by one, within the run-to-run spread seen on this shared box (cycle 037 range 408 to 453 ms on the other clip). The file's stt_env field reads the raw variables, so it shows them unset.
+
+## Cycle 040: probe records resolved settings; README documents them
+- whisper_loop_local_v2v_probe now writes loop_profile and resolved_settings (read through loop_profile) instead of raw variables. Smoke check with only VS_WHISPER_LOOP_PROFILE=fast set: resolved_settings showed all three on. That smoke run was 1 run with unpaced input (680.7 ms), so it is a wiring check, not a latency figure, and was not saved.
+- server/whisper_loop/README.md gains a speed settings table.
