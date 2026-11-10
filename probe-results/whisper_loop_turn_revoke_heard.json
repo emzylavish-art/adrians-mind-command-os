@@ -1,0 +1,12 @@
+{
+  "label": "MEASURED LOCAL frame arrival times + MODELED playback (a real-time speaker that plays each TTS frame after the previous one, never before it arrives; no real audio device). Box CPU, faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper lessac-low, Silero stop_secs 0.2, TurnGate cancel, grace 300, VS_TURN_REVOKE_MS 1000. Two runs per pause.",
+  "columns": ["pause_ms", "run", "v2v_ms", "cancelled", "heard_ms_before_first_interrupt", "queued_unplayed_ms_at_first_interrupt", "audio_ms_out_before_first_interrupt"],
+  "rows": [
+    [400, 1, 658.3, 1, 515.6, 796.4, 1312.0], [500, 1, 660.0, 1, 304.1, 1087.9, 1392.0],
+    [600, 1, 733.0, 1, 360.1, 1175.9, 1536.0], [700, 1, 757.6, 1, 310.5, 1113.5, 1424.0],
+    [400, 2, 578.6, 1, 555.7, 900.3, 1456.0], [500, 2, 713.1, 1, 269.7, 1042.3, 1312.0],
+    [600, 2, 652.9, 1, 415.3, 992.7, 1408.0], [700, 2, 695.6, 1, 266.4, 1141.6, 1408.0]
+  ],
+  "finding": "A listener would hear about 0.27-0.56 s of the premature reply before the revoke cuts it (modeled); the other 0.8-1.2 s was queued and is dropped. Revoke fired in all 8 runs. v2v with revoke 1000 (579-758 ms) overlaps the revoke-300 runs (622-770 ms), so the 55-110 ms rise seen in cycle 063 is not confirmed; treat it as run noise.",
+  "next": "Cut the heard fragment: hold the first reply audio for a short window (or duck it) only when a revoke is likely, or lower Silero start_secs so the resume is detected sooner; measure heard_ms and v2v trade-off."
+}

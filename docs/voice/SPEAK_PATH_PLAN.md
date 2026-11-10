@@ -325,3 +325,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 063 (local, not pushed)
 - New opt-in `VS_TURN_REVOKE_MS`: cancel-mode revoke window measured from release, independent of the hold grace (default stays equal to grace).
 - At 1000 ms the revoke path fires on real audio for 400-700 ms spliced pauses (cancelled 1 in every cell, MEASURED LOCAL, one run each). See `probe-results/whisper_loop_turn_revoke_window.json`. Reply audio still starts before the cut; heard-audio timing not yet measured.
+
+## Cycle 064 (local, not pushed)
+- Run-file report now models a real-time speaker and reports `heard_ms_before_first_interrupt` and `queued_unplayed_ms_at_first_interrupt` (modeled playback on measured frame arrival times).
+- Revoke 1000 ms, two runs per pause 400-700 ms: revoke fired 8/8; modeled heard fragment 266-556 ms; v2v 579-758 ms, overlapping the revoke-300 baseline, so the cycle 063 latency rise is not confirmed. See `probe-results/whisper_loop_turn_revoke_heard.json`.

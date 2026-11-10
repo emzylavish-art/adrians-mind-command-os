@@ -356,12 +356,23 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             if seen.get("bargein_t") is not None:
                 seen["frames_after_bargein"] = seen.get("frames_after_bargein", 0) + 1
             seen["audio_bytes"] += len(frame.audio)
-            seen["audio_s"] = seen.get("audio_s", 0.0) + len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
+            dur = len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
+            seen["audio_s"] = seen.get("audio_s", 0.0) + dur
+            # modeled real-time speaker: each frame plays after the previous one, never before it arrives
+            pstart = max(seen.get("play_clock", 0.0), now)
+            if pstart > seen.get("play_clock", 0.0) + 1e-6:  # speaker went idle: a new reply burst starts
+                seen["burst_play_start"] = pstart
+            seen["play_clock"] = pstart + dur
         elif isinstance(frame, TranscriptionFrame):
             seen["texts"].append(frame.text)
         elif isinstance(frame, InterruptionFrame) and "audio_ms_at_first_interrupt" not in seen:
             # reply audio already out when the first interruption (e.g. a turn-gate revoke) lands
             seen["audio_ms_at_first_interrupt"] = round(seen.get("audio_s", 0.0) * 1000.0, 1)
+            t_int = time.perf_counter()
+            if seen.get("burst_play_start") is not None:
+                heard = max(0.0, min(t_int, seen["play_clock"]) - seen["burst_play_start"])
+                seen["heard_ms_before_first_interrupt"] = round(heard * 1000.0, 1)
+                seen["queued_unplayed_ms_at_first_interrupt"] = round(max(0.0, seen["play_clock"] - t_int) * 1000.0, 1)
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
             seen["vad_stops"] = seen.get("vad_stops", 0) + 1
             seen["last_vad_stop_t"] = time.perf_counter()
@@ -477,6 +488,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "turn_revoke_ms": gate.revoke_ms if gate else None,
             "gate_events": [(round((t - gate.events[0][0]) * 1000.0), e) for t, e in gate.events] if gate and gate.events else None,
             "replies_cancelled": gate.cancelled_replies if gate else None,
+            "heard_ms_before_first_interrupt": seen.get("heard_ms_before_first_interrupt"),
+            "queued_unplayed_ms_at_first_interrupt": seen.get("queued_unplayed_ms_at_first_interrupt"),
             "audio_ms_out_before_first_interrupt": seen.get("audio_ms_at_first_interrupt"),
             "last_speech_to_vad_stop_ms": seen.get("last_speech_to_vad_stop_ms"),
             "trail_silence_ms": round(vad_trail_s * 1000.0),
