@@ -437,14 +437,17 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         late = []
         for n, j in enumerate(range(0, len(pcm), step)):
             chunk = pcm[j:j + step]
+            # capture clock: a real mic is sample-locked, so stamp frames on the ideal 20 ms grid (paced)
+            # rather than the jittery wall time of this loop (cycle 072: wall-time stamps broke echo alignment)
+            t_cap = t_feed0 + (n + 1) * 0.02 if paced else time.perf_counter() + 0.02
             if sim_ref is not None and sample_rate == 16000:
                 c0 = np.frombuffer(chunk, dtype=np.int16).astype(np.float64)
-                ech = sim_ref.read(time.perf_counter() + 0.02 - sim_delay, len(c0)) * sim_gain
+                ech = sim_ref.read(t_cap - sim_delay, len(c0)) * sim_gain
                 if np.any(ech):
                     seen["sim_echo_frames"] = seen.get("sim_echo_frames", 0) + 1
                 chunk = np.clip(c0 + ech, -32768, 32767).astype(np.int16).tobytes()
             inf = InputAudioRawFrame(audio=chunk, sample_rate=sample_rate, num_channels=1)
-            inf.metadata["capture_end_t"] = time.perf_counter() + 0.02  # like a transport's capture stamp
+            inf.metadata["capture_end_t"] = t_cap  # like a transport's capture stamp
             await worker.queue_frame(inf)
             c = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
             if len(c) and np.sqrt((c ** 2).mean()) >= 400:

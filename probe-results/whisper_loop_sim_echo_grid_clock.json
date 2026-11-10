@@ -1,0 +1,65 @@
+{
+ "cycle": "072",
+ "simulated": "speaker echo is SIMULATED (-12 dB, 60 ms delay mixed into fed mic); models are real (faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper lessac-low, Silero VAD) on CPU",
+ "change": "fed frames and sim echo read now use the ideal 20 ms capture grid t_feed0+(n+1)*0.02 instead of feed-loop wall time",
+ "alignment_check": {
+  "chunks_with_playback": 54,
+  "median_residual_vs_exact_scaled_delay": 1.9e-06,
+  "fraction_exactly_aligned_lt_0.01": 0.648,
+  "fraction_gt_0.5": 0.056,
+  "capture_spacing_ms": [
+   20.0,
+   20.0
+  ]
+ },
+ "runs_guard_nlms": [
+  {
+   "v2v_ms": 627.2,
+   "reply_audio_starts": 8,
+   "replies_cancelled": 6,
+   "echo_guard": {
+    "frames": 475,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 12.28,
+    "frames_clamped": 89,
+    "fg_copies": 117,
+    "capture_stamped_frames": 475,
+    "fg_resets": 63
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you!",
+    "Not!",
+    "Here we go.",
+    "Here we go.",
+    "Here we are.",
+    "Here we go.",
+    "Here we'll..."
+   ]
+  },
+  {
+   "v2v_ms": null,
+   "reply_audio_starts": 7,
+   "replies_cancelled": 5,
+   "echo_guard": {
+    "frames": 475,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 10.36,
+    "frames_clamped": 95,
+    "fg_copies": 123,
+    "capture_stamped_frames": 475,
+    "fg_resets": 44
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Thank you. Ask.",
+    "Not.",
+    "You're welcome.",
+    "You will.",
+    "You're welcome.",
+    "Here we'll..."
+   ]
+  }
+ ],
+ "verdict": "alignment now exact on most playback chunks, but self-barge-in persists (6/8 and 5/7 replies cancelled; phantom turns are the bot's own replies). Linear NLMS alone is not enough; next is residual echo suppression ahead of the VAD."
+}
