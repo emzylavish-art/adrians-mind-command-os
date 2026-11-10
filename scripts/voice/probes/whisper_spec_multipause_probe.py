@@ -5,7 +5,7 @@ Usage: python whisper_spec_multipause_probe.py [clip.pcm] [rate]"""
 import asyncio, json, os, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../server/whisper_loop"))
 os.environ.setdefault("VS_WHISPER_SPEC_MS", "120")
-from whisper_stt import FasterWhisperSTT, load_model  # noqa: E402
+from whisper_stt import FasterWhisperSTT, join_parts, load_model, to_16k  # noqa: E402
 
 
 async def main(path, rate):
@@ -29,12 +29,25 @@ async def main(path, rate):
         if stt._spec is not None and stt._spec is not before:
             launches.append(round(i / (2 * rate) * 1000.0))
         await asyncio.sleep(max(0.0, t0 + (i + f) / (2 * rate) - time.perf_counter()))
-    await asyncio.gather(*stt._jobs, *stt._stale, *( [stt._spec[2]] if stt._spec else []))
+    # End of speech (as the VAD stop path does): prefix jobs + spec-or-tail, timed from here.
+    te = time.perf_counter()
+    tail = bytes(stt._buf[stt._commit:])
+    spec = stt._spec if (stt._spec and stt._spec[0] == stt._commit
+                         and not stt._has_speech(bytes(stt._buf[stt._spec[1]:]))) else None
+    parts = list(await asyncio.gather(*stt._jobs)) if stt._jobs else []
+    if spec:
+        parts.append(await spec[2])
+    elif tail and (not stt._jobs or stt._has_speech(tail)):
+        parts.append(await asyncio.to_thread(orig, to_16k(tail, rate)))
+    eos_ms = (time.perf_counter() - te) * 1000.0
+    await asyncio.gather(*stt._stale)
+    text = join_parts([p for p in parts if p])
     return {"label": "MEASURED LOCAL (recorded clip, real-time paced 20 ms frames, real faster-whisper "
                      + stt.model_name + ", shared box)", "gate": os.environ.get("PROBE_NO_GATE") != "1", "spec_ms": stt.spec_ms, "pause_ms": stt.pause_ms,
             "clip_ms": round(len(pcm) / (2 * rate) * 1000.0), "spec_launches": len(launches),
             "spec_launch_at_ms": launches, "spec_misses": stt.spec_misses,
-            "spec_skipped_gated": stt.spec_skipped, "prefix_commits": stt.prefix_commits,
+            "spec_skipped_gated": stt.spec_skipped,
+            "spec_promoted": stt.spec_promoted, "end_of_speech_stt_ms": round(eos_ms, 1), "text": text, "prefix_commits": stt.prefix_commits,
             "stt_call_ms": [round(b, 1) for b in busy]}
 
 if __name__ == "__main__":

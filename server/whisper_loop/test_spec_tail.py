@@ -92,3 +92,23 @@ def test_unused_spec_retired_at_end_of_speech(monkeypatch):
             pass
         assert job.done()
     asyncio.run(run())
+
+
+def test_spec_promoted_to_prefix_commit_on_resume(monkeypatch):
+    monkeypatch.setenv("VS_WHISPER_SPEC_MS", "120")
+    monkeypatch.setenv("VS_WHISPER_SPEC_PROMOTE", "1")
+    async def run():
+        stt = FasterWhisperSTT(prefix=True)
+        stt._transcribe = lambda a: "x"
+        _feed(stt, [True] * 10 + [False] * 7)
+        start, end, job = stt._spec
+        _feed(stt, [True] * 3)
+        assert stt.spec_promoted == 1 and stt.spec_misses == 0 and stt.prefix_commits == 1
+        assert stt._jobs[-1] is job and stt._commit == end and stt._stale == []
+        await job
+    asyncio.run(run())
+
+
+def test_promote_off_by_default(monkeypatch):
+    monkeypatch.delenv("VS_WHISPER_SPEC_PROMOTE", raising=False)
+    assert FasterWhisperSTT(prefix=True).spec_promote is False

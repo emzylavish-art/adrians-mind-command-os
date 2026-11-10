@@ -1,0 +1,15 @@
+{
+ "label": "MEASURED LOCAL (real faster-whisper tiny.en, real-time paced 20 ms frames, shared box, VS_WHISPER_SPEC_MS=120, 2 runs per cell)",
+ "probe": "scripts/voice/probes/whisper_spec_multipause_probe.py (now also reports end-of-speech STT ms and final text)",
+ "change": "opt-in VS_WHISPER_SPEC_PROMOTE=1: on a speech resume, the speculative job becomes a prefix commit at its >= spec_ms gap instead of being discarded",
+ "results": {
+  "multipause_clip": {"promote0": {"launches": [4, 4], "misses": [3, 3], "eos_stt_ms": [470.6, 356.3], "text": ["And so my fellow American s-0", "And so my fellow American and ask not"]},
+                      "promote1": {"launches": [4, 4], "misses": [0, 0], "promoted": [3, 3], "eos_stt_ms": [320.1, 331.7], "text": ["And so my fellow members directed ask not", "And so my fellow men all right, good ask not"]}},
+  "original_clip": {"promote0": {"eos_stt_ms": [224.9, 222.9], "text": "And so my fellow Americans ask not!"},
+                    "promote1": {"eos_stt_ms": [249.1, 233.5], "text": "And so my fellow Americans ask not!", "promoted": [0, 0]}},
+  "gap160_fixture": {"promote0": {"eos_stt_ms": [453.2, 291.4]}, "promote1": {"eos_stt_ms": [1980.2, 322.1], "note": "long hallucinated transcripts (hundreds of words) from 400 ms fragments; one run took 2.6 s per call"}},
+  "gap240_fixture": {"promote0": {"eos_stt_ms": [446.7, 389.1]}, "promote1": {"eos_stt_ms": [284.6, 314.3]}}
+ },
+ "finding": "promotion removes wasted speculative calls (misses 3 -> 0) but splits speech into ~0.4-1 s segments, and tiny.en transcribes short fragments much worse: wrong words on the multipause clip and runaway hallucination on the gap160 fixture (1980 ms end-of-speech STT in one run). Original clip unaffected (no mid-utterance spec). Verdict: keep VS_WHISPER_SPEC_PROMOTE off; do not add to the fast profile.",
+ "caveat": "gap fixtures are spliced word fragments, so their transcripts are not meaningful references; 2 runs per cell; no live mic"
+}

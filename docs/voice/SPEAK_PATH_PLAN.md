@@ -292,3 +292,8 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 056 (gap-length sweep)
 - New scripts/voice/probes/make_gap_fixtures.py (exact zero gaps 120-280 ms between voiced recorded chunks). MEASURED matrix gap x spec_ms in probe-results/whisper_spec_gap_sweep.json: any gap in [spec_ms, 300) is a 100% speculative miss; shorter gaps launch nothing. Stale calls cost 156-1102 ms each; later calls grow because the uncommitted segment keeps growing and calls overlap.
 - Implication: spec_ms alone cannot cut misses without giving up the end-of-speech gain. Next candidate: cap the speculative segment to audio since the last spec/commit plus a short overlap, or require spec_ms close to the VAD stop delay. SPEC_MS stays opt-in.
+
+## Cycle 057 (spec promotion, negative result)
+- whisper_stt.py: opt-in VS_WHISPER_SPEC_PROMOTE=1 turns a stale spec job into a prefix commit at its gap (spec_promoted counter). Tests +2; whisper_loop suite 37 passed.
+- Probe now reports end-of-speech STT time and final text. MEASURED (probe-results/whisper_spec_promote.json): misses 3 -> 0, but short segments wreck tiny.en accuracy (multipause clip: "fellow members directed" vs "fellow American and ask not"; gap160 fixture hallucinated, 1980 ms end-of-speech STT in one run). Kept off by default; not for the fast profile.
+- Next: instead of shorter segments, stop launching specs mid-utterance unless a cheap signal (e.g. partial text ending in sentence punctuation, or silence near the VAD-stop delay) says the turn is likely ending.

@@ -113,7 +113,9 @@ class FasterWhisperSTT(FrameProcessor):
         self._spec: tuple[int, int, asyncio.Task] | None = None  # (start, end, job)
         self.spec_hits = 0
         self.spec_misses = 0
-        self.spec_skipped = 0     # launches held back because a stale spec job was still running
+        self.spec_skipped = 0
+        self.spec_promoted = 0
+        self.spec_promote = os.environ.get("VS_WHISPER_SPEC_PROMOTE") == "1"  # opt-in     # launches held back because a stale spec job was still running
         self._skip_noted = False
         self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
 
@@ -150,8 +152,16 @@ class FasterWhisperSTT(FrameProcessor):
         ms = len(x) * 1000.0 / self._rate
         if np.sqrt((x ** 2).mean()) >= self.silence_rms:
             if self._spec is not None:
-                self.spec_misses += 1  # speech resumed: the speculative result is stale
-                self._retire(self._spec[2])
+                if self.spec_promote and self._spec[0] == self._commit:
+                    # Opt-in: the spec job ended on a real >= spec_ms gap, so keep it as a
+                    # prefix commit at that gap instead of wasting it.
+                    self._jobs.append(self._spec[2])
+                    self._commit = self._spec[1]
+                    self.prefix_commits += 1
+                    self.spec_promoted += 1
+                else:
+                    self.spec_misses += 1  # speech resumed: the speculative result is stale
+                    self._retire(self._spec[2])
                 self._spec = None
             self._voiced, self._silent_ms, self._skip_noted = True, 0.0, False
             return
