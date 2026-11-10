@@ -1,0 +1,15 @@
+{
+ "probe": "whisper_loop_stt_split_trim",
+ "kind": "MEASURED LOCAL, loop.py --run-file fixtures/audio/probe_clip_24k.pcm, real faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper on box CPU, fast profile (prefix commit on, auto window), paced input, 8 fresh processes alternating VS_WHISPER_TRIM_TAIL=0/1",
+ "runs": [
+  {"trim": 0, "first_audio_ms": 874.6, "prefix_wait_ms": 0.2, "tail_stt_ms": 294.2, "tail_audio_used_ms": 2020.0, "transcript": "And so my fellow Americans ask not!"},
+  {"trim": 1, "first_audio_ms": 632.5, "prefix_wait_ms": 0.1, "tail_stt_ms": 275.6, "tail_audio_used_ms": 1320.0, "transcript": "And so my fellow Americans ask not!"},
+  {"trim": 0, "first_audio_ms": 557.4, "prefix_wait_ms": 0.1, "tail_stt_ms": 241.9, "tail_audio_used_ms": 2020.0, "transcript": "And so my fellow Americans ask not!"},
+  {"trim": 1, "first_audio_ms": 583.5, "prefix_wait_ms": 0.1, "tail_stt_ms": 224.6, "tail_audio_used_ms": 1320.0, "transcript": "And so my fellow Americans ask not!"},
+  {"trim": 0, "first_audio_ms": 507.9, "prefix_wait_ms": 0.1, "tail_stt_ms": 221.9, "tail_audio_used_ms": 2020.0, "transcript": "And so my fellow Americans ask not!"},
+  {"trim": 1, "first_audio_ms": 573.9, "prefix_wait_ms": 0.1, "tail_stt_ms": 241.9, "tail_audio_used_ms": 1320.0, "transcript": "And so am I fellow Americans ask not!"},
+  {"trim": 0, "first_audio_ms": 549.2, "prefix_wait_ms": 0.1, "tail_stt_ms": 218.9, "tail_audio_used_ms": 2020.0, "transcript": "And so my fellow Americans ask not"},
+  {"trim": 1, "first_audio_ms": 504.4, "prefix_wait_ms": 0.1, "tail_stt_ms": 217.3, "tail_audio_used_ms": 1320.0, "transcript": "And so my fellow Americans ask not!"}
+ ],
+ "finding": "The prefix job is always finished before end of speech (wait 0.1 to 0.2 ms), so all end-of-speech STT time is the tail transcription (217.3 to 294.2 ms). Trimming the tail's leading silence (2020 to 1320 ms of audio) did not clearly speed it up: tail STT 217.3 to 275.6 ms trimmed vs 218.9 to 294.2 ms untrimmed. Likely because the auto encoder window is clamped at a 5 s minimum, so both tails use the same window (hunch, unverified). Trim stays opt-in and off. Transcript varied once ('so am I'), in the prefix part, which trimming does not touch."
+}

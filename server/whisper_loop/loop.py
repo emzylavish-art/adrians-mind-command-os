@@ -389,6 +389,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         "audio_out_bytes": seen["audio_bytes"],
         "run_wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         "no_disk_speak_step": True,
+        "stt_split": getattr(processors[1], "last_split", None),
+        "transcript": (getattr(processors[1], "transcripts", None) or [None])[-1],
         "bargein": None if bargein_after_s is None else {
             "after_first_audio_s": bargein_after_s,
             "speaking_at_bargein": seen.get("speaking_at_bargein"),

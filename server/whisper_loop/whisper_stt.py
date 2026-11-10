@@ -92,6 +92,10 @@ class FasterWhisperSTT(FrameProcessor):
         self._voiced = False      # speech seen since the last commit
         self._jobs: list[asyncio.Task] = []
         self.prefix_commits = 0
+        # Opt-in (VS_WHISPER_TRIM_TAIL=1): drop leading silence from the tail left at end of
+        # speech before transcribing it (the pause that triggered the commit carries over).
+        self.trim_tail = os.environ.get("VS_WHISPER_TRIM_TAIL") == "1"
+        self.last_split: dict | None = None  # end-of-speech STT breakdown, ms
 
     def _transcribe(self, audio: np.ndarray) -> str:
         segs, _ = load_model(self.model_name).transcribe(
@@ -103,6 +107,16 @@ class FasterWhisperSTT(FrameProcessor):
         if self.chunk_auto:
             return int(min(30, max(5, math.ceil(len(audio) / 16000.0) + 1)))
         return self.chunk_s
+
+    def _lead_silence_bytes(self, pcm: bytes) -> int:
+        """Bytes of leading 20 ms frames below silence_rms, keeping 100 ms before speech."""
+        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        f = max(1, self._rate * 20 // 1000)
+        i = 0
+        while i + f <= len(x) and np.sqrt((x[i:i + f] ** 2).mean()) < self.silence_rms:
+            i += f
+        i = max(0, i - 5 * f)
+        return i * 2
 
     def _has_speech(self, pcm: bytes) -> bool:
         x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
@@ -141,8 +155,17 @@ class FasterWhisperSTT(FrameProcessor):
             self._buf.clear()
             self._commit, self._silent_ms, self._voiced = 0, 0.0, False
             parts = [t for t in await asyncio.gather(*jobs)] if jobs else []
+            t1 = time.perf_counter()
+            tail_full = len(tail)
+            if self.trim_tail and jobs and tail:
+                tail = tail[self._lead_silence_bytes(tail):]
             if tail and (not jobs or self._has_speech(tail)):
                 parts.append(await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate)))
+            t2 = time.perf_counter()
+            self.last_split = {"prefix_jobs": len(jobs), "prefix_wait_ms": round((t1 - t0) * 1000.0, 1),
+                               "tail_stt_ms": round((t2 - t1) * 1000.0, 1),
+                               "tail_audio_ms": round(tail_full / (2 * self._rate) * 1000.0, 1),
+                               "tail_audio_used_ms": round(len(tail) / (2 * self._rate) * 1000.0, 1)}
             text = join_parts([p for p in parts if p])
             if text:
                 ts = datetime.now(timezone.utc).isoformat()
