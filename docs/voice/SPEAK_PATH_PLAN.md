@@ -329,3 +329,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 ## Cycle 064 (local, not pushed)
 - Run-file report now models a real-time speaker and reports `heard_ms_before_first_interrupt` and `queued_unplayed_ms_at_first_interrupt` (modeled playback on measured frame arrival times).
 - Revoke 1000 ms, two runs per pause 400-700 ms: revoke fired 8/8; modeled heard fragment 266-556 ms; v2v 579-758 ms, overlapping the revoke-300 baseline, so the cycle 063 latency rise is not confirmed. See `probe-results/whisper_loop_turn_revoke_heard.json`.
+
+## Cycle 065 (local, not pushed)
+- New opt-in `VS_VAD_START_SECS` (Silero start_secs; pipecat default 0.2).
+- Sweep with revoke 1000 ms, one run per cell: modeled heard fragment of the revoked reply 196-494 ms at 0.2, 0-171 ms at 0.1, 0-150 ms at 0.05 (0.05 added a VAD split and a hallucinated word). 0.1 is the candidate; false-start risk on noise/echo is untested. See `probe-results/whisper_loop_vad_start_sweep.json`.
