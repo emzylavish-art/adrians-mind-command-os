@@ -1,0 +1,13 @@
+{
+  "label": "MEASURED LOCAL (box CPU, one run per cell; faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper lessac-low; Silero VAD stop_secs 0.2; TurnGate cancel mode, grace 300 ms, new VS_TURN_REVOKE_MS=1000)",
+  "fixture": "same spliced-pause clips as whisper_loop_turn_revoke_sweep.json (/tmp/pause<P>.pcm)",
+  "rows": [
+    {"pause_ms": 400, "v2v_ms": 677.3, "reply_audio_starts": 3, "released": 2, "merged": 2, "cancelled": 1, "audio_ms_out_before_first_interrupt": 1440.0},
+    {"pause_ms": 500, "v2v_ms": 757.0, "reply_audio_starts": 3, "released": 2, "merged": 3, "cancelled": 1, "audio_ms_out_before_first_interrupt": 1328.0},
+    {"pause_ms": 600, "v2v_ms": 853.9, "reply_audio_starts": 3, "released": 2, "merged": 3, "cancelled": 1, "audio_ms_out_before_first_interrupt": 1408.0},
+    {"pause_ms": 700, "v2v_ms": 788.6, "reply_audio_starts": 3, "released": 2, "merged": 3, "cancelled": 1, "audio_ms_out_before_first_interrupt": 1408.0}
+  ],
+  "baseline_revoke_300": "cancelled 0 in every cell (whisper_loop_turn_revoke_sweep.json)",
+  "finding": "With the revoke window decoupled from grace and set to 1000 ms, the revoke path fires on real audio in every cell: the premature reply is interrupted and its text merged forward. reply_audio_starts stays 3, so the cut reply still began. audio_ms_out_before_first_interrupt counts synthesized audio pushed to the output (Piper renders faster than real time), not audio a listener heard; real elapsed time from release to the resume VAD start was 569-874 ms in the prior sweep, which bounds what could have played. v2v rose 55-110 ms vs revoke 300, one run each, not yet separated from run noise.",
+  "next": "Measure heard-audio (wall-clock playback) before interrupt with a real-time output sink, and repeat runs to see whether the v2v rise is real."
+}

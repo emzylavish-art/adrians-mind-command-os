@@ -20,9 +20,11 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
 class TurnGate(FrameProcessor):
-    def __init__(self, grace_ms: float, mode: str = "hold", **kwargs):
+    def __init__(self, grace_ms: float, mode: str = "hold", revoke_ms: float | None = None, **kwargs):
         super().__init__(**kwargs)
         self.grace_ms = grace_ms
+        # cancel mode: how long after a release a VAD start still revokes it (defaults to grace_ms)
+        self.revoke_ms = grace_ms if revoke_ms is None else revoke_ms
         self.mode = mode
         self._sent: list[str] = []          # cancel mode: last released text, still revocable
         self._sent_t = 0.0
@@ -80,7 +82,7 @@ class TurnGate(FrameProcessor):
         if isinstance(frame, VADUserStartedSpeakingFrame):
             self._speaking = True
             if (self.mode == "cancel" and self._sent
-                    and asyncio.get_running_loop().time() - self._sent_t <= self.grace_ms / 1000.0):
+                    and asyncio.get_running_loop().time() - self._sent_t <= self.revoke_ms / 1000.0):
                 # resumed right after a release: revoke that reply, merge its text forward
                 await self.push_frame(InterruptionFrame(), direction)
                 self.cancelled_replies += 1

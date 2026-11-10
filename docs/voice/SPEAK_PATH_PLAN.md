@@ -321,3 +321,7 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - Turn gate cancel-mode revoke path exercised with spliced-pause fixtures (400-700 ms). MEASURED LOCAL, one run each: revoke fired 0 times. Resume VAD start reached the gate 569-874 ms after the first release, outside the 300 ms grace window. See `probe-results/whisper_loop_turn_revoke_sweep.json`.
 - Added `gate_events` timeline output and `audio_ms_out_before_first_interrupt` to the loop's run-file report; feeder now paces on an absolute 20 ms schedule and reports `feed_max_late_ms` (0.0 in all runs).
 - Next: anchor the revoke window to VAD stop, retest.
+
+## Cycle 063 (local, not pushed)
+- New opt-in `VS_TURN_REVOKE_MS`: cancel-mode revoke window measured from release, independent of the hold grace (default stays equal to grace).
+- At 1000 ms the revoke path fires on real audio for 400-700 ms spliced pauses (cancelled 1 in every cell, MEASURED LOCAL, one run each). See `probe-results/whisper_loop_turn_revoke_window.json`. Reply audio still starts before the cut; heard-audio timing not yet measured.

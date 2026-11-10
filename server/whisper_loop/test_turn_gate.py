@@ -101,3 +101,23 @@ def test_cancel_mode_releases_at_once_then_revokes_on_resume(monkeypatch):
         texts = [f.text for f in out if isinstance(f, TranscriptionFrame)]
         assert texts[-1] == "and so my fellow Americans. Ask not!"
     asyncio.run(run())
+
+
+def test_cancel_mode_revoke_window_independent_of_grace(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame
+
+    async def run():
+        for revoke, expect in ((None, 0), (200, 1)):
+            g = TurnGate(grace_ms=20, mode="cancel", revoke_ms=revoke)
+            out = []
+
+            async def push(frame, direction=D):
+                out.append(frame)
+            g.push_frame = push
+            monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+            await g.process_frame(_tf("and so"), D)
+            await asyncio.sleep(0.08)                              # past grace, inside revoke
+            await g.process_frame(VADUserStartedSpeakingFrame(), D)
+            assert g.cancelled_replies == expect
+            assert any(isinstance(f, InterruptionFrame) for f in out) == bool(expect)
+    asyncio.run(run())
