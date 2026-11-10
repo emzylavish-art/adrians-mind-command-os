@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+
+from loop_profile import setting
 import threading
 import time
 from pathlib import Path
@@ -139,7 +141,7 @@ class LocalLLM(FrameProcessor):
             await self.push_frame(frame, direction)
             if frame.id >= self.cut_below_id and frame.text.strip():
                 self._gen += 1
-                text = normalize_end(frame.text) if os.environ.get("VS_LLM_STRIP_END") == "1" else frame.text
+                text = normalize_end(frame.text) if setting("VS_LLM_STRIP_END") == "1" else frame.text
                 self._task = asyncio.create_task(self._generate(text, frame.id, self._gen, direction))
             return
         await self.push_frame(frame, direction)

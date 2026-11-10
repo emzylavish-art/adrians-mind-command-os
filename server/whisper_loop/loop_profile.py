@@ -1,0 +1,23 @@
+"""whisper_loop settings profile (VS_WHISPER_LOOP_PROFILE).
+
+"fast" turns on prefix commit, the auto encoder window and the end-mark strip together
+(measured in docs/voice/SPEAK_PATH_PLAN.md cycles 034 to 038). Unset or "default" leaves all
+three off. An explicitly set individual variable always wins over the profile.
+"""
+from __future__ import annotations
+
+import os
+
+PROFILES = {
+    "default": {},
+    "fast": {"VS_WHISPER_PREFIX": "1", "VS_WHISPER_CHUNK": "auto", "VS_LLM_STRIP_END": "1"},
+}
+
+
+def setting(name: str, fallback: str = "") -> str:
+    if name in os.environ:
+        return os.environ[name]
+    prof = os.environ.get("VS_WHISPER_LOOP_PROFILE", "default")
+    if prof not in PROFILES:
+        raise ValueError(f"unknown VS_WHISPER_LOOP_PROFILE {prof!r}; expected one of {sorted(PROFILES)}")
+    return PROFILES[prof].get(name, fallback)

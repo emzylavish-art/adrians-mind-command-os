@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+from loop_profile import setting
 from faster_whisper import WhisperModel
 from pipecat.frames.frames import (
     Frame,
@@ -73,7 +74,7 @@ class FasterWhisperSTT(FrameProcessor):
         self.user_id = user_id
         # Encoder window in seconds (opt-in, VS_WHISPER_CHUNK): a number (e.g. 10), or "auto" for the
         # smallest whole-second window that fits the audio plus 1 s (5 to 30 s). Unset keeps 30 s.
-        c = os.environ.get("VS_WHISPER_CHUNK", "")
+        c = setting("VS_WHISPER_CHUNK")
         self.chunk_auto = c == "auto"
         self.chunk_s = int(c) if c.isdigit() else None
         self._buf = bytearray()
@@ -83,7 +84,7 @@ class FasterWhisperSTT(FrameProcessor):
         # Prefix commit (opt-in, VS_WHISPER_PREFIX=1): when the caller pauses mid-utterance
         # (>= pause_ms below silence_rms), the audio up to the pause is transcribed in the
         # background while they keep talking, so at end of speech only the tail is left.
-        self.prefix = prefix if prefix is not None else os.environ.get("VS_WHISPER_PREFIX") == "1"
+        self.prefix = prefix if prefix is not None else setting("VS_WHISPER_PREFIX") == "1"
         self.pause_ms = pause_ms
         self.silence_rms = silence_rms
         self._commit = 0          # byte offset already handed to a prefix job
