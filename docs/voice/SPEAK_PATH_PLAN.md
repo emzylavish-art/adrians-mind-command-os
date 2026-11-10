@@ -339,3 +339,11 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - MEASURED LOCAL: seeded white and pink noise at RMS 100-3000 for 10 s gave 0 onsets at every start_secs. The bot's own Piper voice attenuated -30 to -6 dB (a model of leftover speaker echo) gave 2 onsets at every start_secs, even at -30 dB; lowering start_secs only moved them earlier (900 to 800 to 780 ms at -30 dB). JFK control: 3 onsets at all settings, first onset 720 / 620 / 580 ms.
 - Reading: start_secs 0.1 adds no noise false starts here, but echo of the bot voice trips the VAD regardless of start_secs or level, so the turn gate would revoke a reply because of its own playback. Not yet tested on a real room or a real echo canceller.
 - Next: a self-speech guard, e.g. ignore VAD starts while reply audio is playing unless the input does not match the outgoing audio (energy/correlation against the playback reference), then rerun this probe with bot echo mixed into playback windows.
+
+## Cycle 067 (local, not pushed)
+- New `server/whisper_loop/echo_guard.py` (not wired into the pipeline yet): keeps the bot's outgoing audio as a reference and, per mic window, fits one gain per lag (0-300 ms) and reports the residual energy ratio; over 0.5 means "user", else "echo". Test `test_echo_guard.py` (1).
+- New `scripts/voice/probes/vad_echo_guard_probe.py`, results in `probe-results/vad_echo_guard.json`. MEASURED LOCAL on SYNTHETIC mixes, Silero start_secs 0.1, 200 ms window at each onset:
+  - Pure delayed bot echo (-20/-6 dB, 40/120 ms, with or without pink noise 300): 16 onsets, 0 passed as user (ratios 0.0-0.30).
+  - Bot echo through a synthetic 250 ms room response: 8 onsets, 8 passed as user (ratios 0.72-0.87). The one-tap fit fails on reverb.
+  - JFK over pure echo: 2 onsets, 1 passed (0.735); the other (0.052) sat where echo dominated. JFK over room echo: 2 of 2 passed.
+- Next: replace the one-tap fit with a short multi-tap fit (least-squares FIR or NLMS over the reference) and rerun the room cases; then wire the guard into the turn gate's VAD-start path behind an opt-in flag.
