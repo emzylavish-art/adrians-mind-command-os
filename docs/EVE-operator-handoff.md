@@ -26,4 +26,10 @@ Voice uses the same workspace commands as typed input. Microphone capture takes 
 6. While playing a saved reply start dictation or a recording. Check that playback stops, the listening indicator appears, stopping recording clears it, and an answer remains readable. Test actual device audio on the EliteBook and iPhone during integration.
 7. Emergency-stop activation and clearing belong to the owner's dedicated controls. The operator exposes named destinations, settings and tool operations. New privileged actions require a typed handler and server authorization before they can be executed. An instruction alone cannot create an API or authorize a provider.
 
+## Verification on the draft
+
+Run `npm run typecheck`, `npm run check:architecture`, and `npm test`. For the signed-in Chromium flow run `MIND_BROWSER_FIXTURE_CHROMIUM=/path/to/chromium node scripts/operator/browser-fixture.mjs`. It uses an isolated local owner, opens notification settings from Chat, opens GPT Wrapper from a Build card, opens voice settings from Intelligence, navigates from inside the Speak dialog, and verifies that the provider request receives the right owner while the composer stays empty. The provider response in that check is a fixture. The voice lifecycle suite separately exercises a captured turn and checks that active capture suppresses saved read-aloud.
+
+“List operator commands” describes the available operations. “Find workspace item NAME” uses the same account-scoped index as the command palette, including conversations, projects, memories, files, bots, runs and connections. “Open workspace item EXACT NAME” follows the application’s existing navigation handler when the name has one exact match.
+
 Manus owns integration, merge and deployment.

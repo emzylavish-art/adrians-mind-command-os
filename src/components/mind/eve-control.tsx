@@ -21,6 +21,7 @@ type CredentialRequest = {
 export function useEveControl(options: {
   owner: string | null | undefined; halted: boolean;
   open: (target: NonNullable<ReturnType<typeof operatorDestination>>) => void;
+  search: (query: string, open: boolean) => string;
   pane: (target: SettingsPane) => void;
   mcp: (text: string) => Promise<string>;
   setting: (name: string, enabled: boolean) => void;
@@ -33,10 +34,11 @@ export function useEveControl(options: {
   async function execute(raw: string): Promise<string | null> {
     const text = raw.trim().replace(/[.!?]$/, "");
     if (/^(?:show|list) (?:workspace|operator) commands$/i.test(text)) {
-      return "Open a workspace or named settings pane. Show cards for one or two workspaces. Turn dictation, live dictation, dictation history, read aloud, reduced motion, higher contrast or comfortable reading spacing on or off. Add a provider, HTTP connector or MCP connector by name and HTTPS endpoint. Ask to list MCP tools, then call an advertised operation.";
+      return "Open a workspace or named settings pane. Find workspace item NAME, or open workspace item EXACT NAME. Show cards for one or two workspaces. Turn dictation, live dictation, dictation history, read aloud, reduced motion, higher contrast or comfortable reading spacing on or off. Add a provider, HTTP connector or MCP connector by name and HTTPS endpoint. Ask to list MCP tools, then call an advertised operation.";
     }
     const open = /^(?:please )?(?:open|go to|take me to) (?:the )?(.+)$/i.exec(text);
     const target = open && operatorDestination(open[1]);
+    const search = /^(find|open) workspace item (.{1,200})$/i.exec(text);
     const pane = open && SETTINGS_PANES.find(name => open[1].toLowerCase() === name + " settings");
     const suffix = /^(?:turn|switch) (dictation|read aloud|dictation history|live dictation|reduced motion|higher contrast|comfortable reading spacing) (on|off)$/i.exec(text);
     const prefix = /^(?:turn|switch) (on|off) (dictation|read aloud|dictation history|live dictation|reduced motion|higher contrast|comfortable reading spacing)$/i.exec(text);
@@ -49,8 +51,9 @@ export function useEveControl(options: {
       if (options.halted) return "Emergency stop is on.";
       return options.mcp(raw.trim());
     }
-    if (!target && !pane && !toggle && !key && !custom && !connector && !cards.length) return null;
+    if (!search && !target && !pane && !toggle && !key && !custom && !connector && !cards.length) return null;
     if (options.halted) return "Emergency stop is on.";
+    if (search) return options.search(search[2], search[1].toLowerCase() === "open");
     if (pane) { options.pane(pane); return "Opened " + pane + " settings."; }
     if (cards.length) { setSelection({ owner: options.owner, names: cards }); return "Workspace cards: " + cards.join(" and "); }
     if (target) { options.open(target); return "Opened " + open![1] + "."; }

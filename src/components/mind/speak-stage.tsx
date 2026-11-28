@@ -49,6 +49,7 @@ type ActivationId = (typeof ACTIVATION)[number]["id"];
  */
 export function SpeakStage(props: {
   open: boolean;
+  operatorControls?: ReactNode;
   browserActivity?: ReactNode;
   signedIn: boolean;
   freeOnly?: boolean;
@@ -420,6 +421,7 @@ export function SpeakStage(props: {
       }}
     >
       <video ref={videoRef} className={source === "none" ? "is-hidden" : source} playsInline muted autoPlay />
+      {props.operatorControls}
       <div className="speak-call__top">
         <span>Adrian’s Mind <span className="speak-call__provider">/ {props.freeOnly ? "Free-only · cloud voice off" : props.live ? "xAI realtime" : "Selected speech providers"}</span></span>
         <div className="speak-call__safety">

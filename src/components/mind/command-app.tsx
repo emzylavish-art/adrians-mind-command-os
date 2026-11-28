@@ -2851,13 +2851,28 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const operator = useEveControl({
     owner: draftOwner, halted: ws.halted, notice: setNotice,
     open(target) {
+      if (target !== "speak" && speakStageOpenRef.current) closeSpeakStage();
       if (target === "wrapper") window.location.assign("/gpt-wrapper");
       else if (target === "speak") openSpeakStage();
       else if (target === "social") openSocial();
       else if (target === "controls") openControlCenter();
       else { setView(target); setNavOpen(false); closeMenus(); }
     },
-    pane(target) { setSettingsPane(target); setView("settings"); setNavOpen(false); closeMenus(); },
+    pane(target) { if (speakStageOpenRef.current) closeSpeakStage(); setSettingsPane(target); setView("settings"); setNavOpen(false); closeMenus(); },
+    search(query, open) {
+      const results = queryPaletteIndex(paletteSearchIndex, query);
+      if (!results.length) return "No workspace item matched " + query + ".";
+      if (open) {
+        const exact = results.filter(hit => hit.label.toLowerCase() === query.toLowerCase());
+        if (exact.length === 1) {
+          if (speakStageOpenRef.current) closeSpeakStage();
+          openPaletteHit(exact[0]);
+          return "Opened " + exact[0].label + ".";
+        }
+      }
+      return (open ? "Choose an exact workspace title:" : "Workspace results:") + "\n" +
+        results.slice(0, 10).map(hit => hit.label + " (" + hit.view + ")").join("\n");
+    },
     async mcp(text) {
       if (!draftOwner || draftOwner === "dev-user") return "Sign in to use connected MCP tools.";
       let chat = active;
@@ -6706,7 +6721,7 @@ ${message.content}`;
         <ul className="mt-3 max-h-80 overflow-auto space-y-2">{notionSelection.pages.map((page) => <li key={page.id}><button type="button" disabled={busy} className="min-h-11 w-full rounded-panel border border-line p-3 text-left" onClick={() => { const choice = notionSelection; dismissNotionSelection(); void askNotion(choice.chat, choice.text, false, page.id, choice.workspaceId); }}><strong>{page.title}</strong><span className="block break-all text-xs text-muted">{page.url}</span></button></li>)}</ul>
         <div className="mt-4 flex gap-3"><button type="button" className="min-h-11 rounded-panel border border-line px-4" onClick={dismissNotionSelection}>Cancel</button>{notionSelection.cursor ? <button type="button" className="min-h-11 rounded-panel border border-line px-4" disabled={busy} onClick={() => void askNotion(notionSelection.chat, notionSelection.text, false, null, notionSelection.workspaceId, undefined, notionSelection.cursor)}>More results</button> : null}</div>
       </Overlay> : null}
-      {operator.field}
+      {!speakStageOpen && operator.field}
       {(taskRecording || dictation.phase === "recording" || voiceListening) && <p role="status" className="fixed top-2 right-3 z-[180] rounded-panel bg-surface px-3 py-2 text-sm">Microphone in use</p>}
       <MenuMotion />
       {navOpen ? <button type="button" className="fixed inset-0 md:hidden" aria-label="Close menu" style={{ zIndex: 150, background: "transparent" }} onClick={() => setNavOpen(false)} /> : null}
@@ -9745,6 +9760,7 @@ ${message.content}`;
       />
       <SpeakStage
         open={speakStageOpen}
+        operatorControls={operator.field}
         browserActivity={speakStageOpen ? <BrowserActivity owner={draftOwner} halted={ws.halted} scope={draftScope} persistent={persistDraft} onAttach={addImageAttachment} /> : undefined}
         freeOnly={researchFreeOnly}
         signedIn={statusSignedIn === true || (typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost"))}
