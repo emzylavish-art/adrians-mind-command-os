@@ -28,7 +28,8 @@ import { ChatEmptyHero } from "@/components/mind/chat-empty-hero";
 import { AnswerTabs, MessageBody, RunActivity } from "@/components/mind/message-body";
 import { ContextReceiptDetails } from "@/components/mind/context-receipt";
 import { VoiceStageReceipt } from "@/components/mind/voice-stage-receipt";
-import { replyActions, replyHasSources } from "@/lib/mind/reply-actions";
+import { capabilityMenuLines } from "@/lib/mind/frontier-2031";
+import { replyActions, replyHasSources, replySourceLinks } from "@/lib/mind/reply-actions";
 import { MemorySavedIndicator } from "@/components/mind/memory-saved-indicator";
 import { VoiceLevelMeter } from "@/components/mind/voice-level-meter";
 import { ModuleSuggestions } from "@/components/mind/module-suggestions";
@@ -644,8 +645,11 @@ export function ChatPane({
                       </label>}
                       {renderWorkHandoff?.(msg.id)}
                       <button type="button" className="min-h-11 px-3 text-left text-xs" onClick={() => onOpenHuman(msg.content)}>Open in Intelligence</button>
-                      {replyHasSources(msg.content) ? <p className="px-3 py-2 text-xs">Sources: {msg.content.match(/https?:\/\/\S+/g)?.join(" ")}</p> : null}
-                      <p className="px-3 py-2 text-xs">Type list capabilities. Device actions are not verified until the PC or phone runs them.</p>
+                      {replyHasSources(msg.content) ? <ul className="space-y-1 px-3 py-2 text-xs">{replySourceLinks(msg.content).map((source) => <li key={source.href}><a className="break-all text-accent underline" href={source.href} target="_blank" rel="noopener noreferrer">{source.label}</a></li>)}</ul> : null}
+                      <ul className="max-h-48 space-y-1 overflow-auto px-3 py-2 text-xs" aria-label="Capabilities">
+                        {capabilityMenuLines().map((line) => <li key={line}>{line}</li>)}
+                      </ul>
+                      <p className="px-3 py-2 text-xs">Device actions stay unverified until the PC or phone runs them.</p>
                     </div>
                   </details>
                 )}
