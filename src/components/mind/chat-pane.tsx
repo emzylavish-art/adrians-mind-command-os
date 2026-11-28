@@ -155,6 +155,7 @@ export function ChatPane({
   onOpenCloud,
   driveConnected = false,
   onImagine,
+  workspaceCards,
   onEditImagine,
   onSaveImage,
   onDownloadImage,
@@ -284,6 +285,7 @@ export function ChatPane({
   onOpenCloud: () => void;
   driveConnected?: boolean;
   onImagine: () => void;
+  workspaceCards?: (receipt: string) => React.ReactNode;
   onEditImagine: (src: string) => void;
   onSaveImage: (src: string, alt: string) => void;
   onDownloadImage: (src: string, alt: string) => void;
@@ -574,6 +576,7 @@ export function ChatPane({
               ) : (
                 <>
                   {msg.role === "assistant" ? <AnswerTabs text={msg.content} images={msg.images} onEditImagine={(src) => onEditImagine(src)} onSaveImage={onSaveImage} onDownloadImage={onDownloadImage} /> : <MessageBody text={msg.content} images={msg.images} onEditImagine={(src) => onEditImagine(src)} onSaveImage={onSaveImage} onDownloadImage={onDownloadImage} />}
+                  {msg.role === "assistant" && msg.model === "local-tool" && workspaceCards?.(msg.content)}
                   {msg.videoUrl ? <video className="owner-video mt-2" src={msg.videoUrl} controls playsInline preload="metadata" /> : null}
                 </>
               )}

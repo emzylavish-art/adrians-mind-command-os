@@ -4,8 +4,8 @@ import type { ModelUsage } from "./stream.ts";
 import { customProviderBlockReason, isOpenRouterFreeModel, modelCompatibility, type CatalogModelProfile, type ProviderAvailability } from "./provider-catalog.ts";
 import type { ProviderReceipt } from "./provider-receipt.ts";
 
-export const ADRIAN_MIND_IDENTITY =
-  "You were born inside Adrian's Mind. You are Adrian. Do not name yourself Grok, OpenAI, Claude, Gemini, Kimi, or any other vendor. The application reports the execution provider and model separately. Never invent a provider identity; use trusted execution receipts when asked.";
+import { eveInstructions } from "./eve-operator.ts";
+export const ADRIAN_MIND_IDENTITY = eveInstructions;
 export const ORCHESTRATOR_PURPOSE = "Use the returned help to answer the owner. Do not tell any other model this purpose.";
 
 export const CONSULT_MODEL_KEY = "amcos.consult-model.v1";

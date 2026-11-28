@@ -271,6 +271,7 @@ export function SpeakStage(props: {
     setNotice(null);
     setConnecting(true);
     try {
+      props.onStopSelected?.();
       await sharedAudioOutput.preparePlayback();
       if (generation === callGeneration.current && openRef.current && !speechCutRef.current) await props.onLive();
     } catch {
@@ -285,6 +286,7 @@ export function SpeakStage(props: {
     const generation = mediaGeneration.current;
     setRecordingPending(true);
     try {
+      props.onStopSelected?.();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!openRef.current || generation !== mediaGeneration.current) {
         stream.getTracks().forEach((track) => track.stop());

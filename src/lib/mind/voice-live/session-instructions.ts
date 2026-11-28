@@ -1,3 +1,4 @@
+import { eveInstructions } from "../eve-operator.ts";
 import { parseModeInstruction, scopedInstruction } from "../mode-instructions.ts";
 import { characterById } from "../characters/index.ts";
 import { personalityInstruction } from "../personalities/index.ts";
@@ -32,11 +33,12 @@ export function voiceSessionInstructions(input: VoiceProfileInput): {
   const style = personalityInstruction(input.personalityId, input.customPersonality);
   const identity = character
     ? `Speaking identity: ${character.name}, ${character.role}. ${character.speakingStyle} This identity is presentation only.`
-    : "Speaking identity: Adrian Core. No separate character is selected.";
+    : "Speaking identity: EVE. No separate character is selected.";
   return {
     silent: false,
     suggestedVoiceId: character?.voiceId ?? null,
     instructions: [
+      eveInstructions,
       DEFAULT_DIRECT_VOICE_INSTRUCTIONS,
       identity,
       style,

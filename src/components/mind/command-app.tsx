@@ -1,3 +1,4 @@
+import { useEveControl } from "./eve-control";
 import { HelpResources } from "./help-resources";
 import { captureWorkflow, learningEnabled, replyWorkflow, workflowKind, type WorkflowKind } from "@/lib/mind/workflow-skills";
 import { failureEnvelopeFromAction, type FailureDetails } from "@/lib/mind/failure-envelope";
@@ -75,7 +76,6 @@ import { AccountPreferencesProvider, useAccountPreferences } from "./account-pre
 import { accountPreferenceKey } from "@/lib/mind/account-preferences";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
-import "./command-drawer-nav.css";
 import "./command-search.css";
 import "./command-voice-mode.css";
 import "./gpt-shell.css";
@@ -1229,6 +1229,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     };
   }, []);
   function keepTaskRecording(stream: MediaStream) {
+    interruptSpeakPlayback();
     taskStream.current = stream;
     taskRecorder.current.start(stream);
     setTaskRecording(true);
@@ -1885,6 +1886,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       setOverlayPhase("idle");
     };
     const claimOneVoice = () => {
+      browserPlaybackAbort.current?.abort();
       window.speechSynthesis?.cancel();
       voiceSession.current?.interruptPlayback();
       interruptMessageSpeak({
@@ -2846,6 +2848,45 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     }));
   }
 
+  const operator = useEveControl({
+    owner: draftOwner, halted: ws.halted, notice: setNotice,
+    open(target) {
+      if (target === "wrapper") window.location.assign("/gpt-wrapper");
+      else if (target === "speak") openSpeakStage();
+      else if (target === "social") openSocial();
+      else if (target === "controls") openControlCenter();
+      else { setView(target); setNavOpen(false); closeMenus(); }
+    },
+    pane(target) { setSettingsPane(target); setView("settings"); setNavOpen(false); closeMenus(); },
+    async mcp(text) {
+      if (!draftOwner || draftOwner === "dev-user") return "Sign in to use connected MCP tools.";
+      let chat = active;
+      if (!chat) {
+        const made = createChat(wsRef.current, { memory: memoryChoice, autonomy, temporary, projectId: projectChoice || null, personalityId: defaultPersonalityId });
+        chat = made.chat;
+        wsRef.current = { ...wsRef.current, chats: [made.chat, ...wsRef.current.chats] };
+        setWs(prev => ({ ...prev, chats: [made.chat, ...prev.chats] }));
+        setActiveId(chat.id);
+      }
+      return await askMcp(chat, text) ?? "Check the MCP review or result in the conversation.";
+    },
+    setting(name, enabled) {
+      if (name === "reduced motion") { const choice = enabled ? "reduce" : "smooth";
+        chooseMotion(choice);
+        if (localStorage.getItem(MOTION_KEY) !== choice) throw Error("Save failed");
+        return; }
+      if (name === "read aloud") {
+        preferenceStorage.setItem("adrian-speak-auto-read", enabled ? "on" : "off");
+        if (preferenceStorage.getItem("adrian-speak-auto-read") !== (enabled ? "on" : "off")) throw Error("Save failed");
+        if (!enabled) interruptSpeakPlayback();
+      } else {
+        const field = name === "dictation history" ? "history" : name === "live dictation" ? "live" : "enabled";
+        const next = { ...dictationPrefsRef.current, [field]: enabled };
+        updateDictationPreferences(next);
+        if (readVoicePreferences(preferenceStorage)[field] !== enabled) throw Error("Save failed");
+      }
+    },
+  });
   function settleIntent(chat: Chat, text: string, source: Workspace, action: "chat" | "voice" = "chat"): boolean {
     const intent = interpretCommand(text, source.agents, commandMode);
     if (intent.kind === "chat") return false;
@@ -3144,6 +3185,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
         });
       }
       recordToolTurn(chat, text, `[${status}] ${reply}`, undefined, { tool: "mcp", ok: result.ok, action: "chat" });
+      return reply;
     } catch {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
@@ -3890,6 +3932,14 @@ ${message.content}`;
       }
       return;
     }
+    if (!file && !images.length) {
+      const receipt = await operator.execute(text);
+      if (receipt !== null) {
+        setDraft(""); setNotice(receipt);
+        if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
+        return;
+      }
+    }
     const imaginePrompt = parseImagineCommand(text);
     if (imaginePrompt !== null) {
       if (!imaginePrompt) {
@@ -4238,6 +4288,14 @@ ${message.content}`;
         setError(gate.reason);
       }
       return;
+    }
+    if (!file && !images.length) {
+      const receipt = await operator.execute(text);
+      if (receipt !== null) {
+        setDraft(""); setNotice(receipt);
+        if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
+        return;
+      }
     }
     const imaginePrompt = parseImagineCommand(text);
     if (imaginePrompt !== null) {
@@ -5238,6 +5296,8 @@ ${message.content}`;
       setNotice("That Intelligence thread is gone. Open a new one.");
       return false;
     }
+    const receipt = await operator.execute(text);
+    if (receipt !== null) { recordToolTurn(chat, text, receipt); setNotice(receipt); return true; }
     setActiveId(id);
     setView("code");
     setNotice("Intelligence is answering.");
@@ -5307,6 +5367,13 @@ ${message.content}`;
   }
 
   async function speakChatTurn(transcript: string, options?: { stay?: boolean; provider?: string; taskId?: string; answerRequest?: SpeakRetryParams["answerRequest"] }) {
+    if (!options?.answerRequest) {
+      const receipt = await operator.execute(transcript);
+      if (receipt !== null) {
+        if (active) recordToolTurn(active, transcript, receipt);
+        return { ok: true as const, text: receipt };
+      }
+    }
     const attachmentScope = draftScope;
     const attachmentPersist = persistDraft;
     const attachments = options?.answerRequest ? [] : snapshotImages(pendingImagesRef.current);
@@ -5366,7 +5433,10 @@ ${message.content}`;
     return { ok: true as const, text: reply, replyReceipt: returned.receipt, provider: returned.receipt?.provider ?? "not reported", model: returned.receipt?.model };
   }
 
-  async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams) {
+  async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false) {
+    if (text && (taskStream.current?.active || serverDictationRef.current || dictationRef.current.phase === "recording" || document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]') || (!liveAnswer && voiceSession.current?.isCapturing))) {
+      return { ok: false as const, error: "Microphone in use. The reply is available as text." };
+    }
     const stages = loadVoiceStages(preferenceStorage);
     const inputProvider = replay?.inputProvider ?? stages.inputProvider;
     const outputProvider = replay?.outputProvider ?? stages.outputProvider;
@@ -5662,7 +5732,7 @@ ${message.content}`;
       setWs(made.ws);
       setNotice(made.reply);
       if (speakStageOpenRef.current) setSpeakCall((current) => ({ ...current, heard: text, reply: made.reply, error: "" }));
-      await speak(made.reply);
+      await speak(made.reply, "", undefined, undefined, true);
       return;
     }
     const turn = await speakChatTurn(text, { stay: true });
@@ -5674,7 +5744,7 @@ ${message.content}`;
       return;
     }
     if (speakStageOpenRef.current) setSpeakCall((current) => ({ ...current, reply: turn.text, error: "" }));
-    await speak(turn.text, turn.replyReceipt?.messageId);
+    await speak(turn.text, turn.replyReceipt?.messageId, undefined, undefined, true);
   }
 
   function clearStageTimeout() {
@@ -5860,6 +5930,7 @@ ${message.content}`;
     }
     commitDictation({ type: "start" });
     setDictationLevel(0.2);
+    interruptSpeakPlayback();
     const rec = new Ctor();
     rec.lang = dictationPrefsRef.current.language || navigator.language || "en-US";
     rec.continuous = true;
@@ -5951,6 +6022,7 @@ ${message.content}`;
       return;
     }
     try {
+      interruptSpeakPlayback();
       const recorder = await createDictationRecorder();
       if (!dictationPrefsRef.current.enabled || turnOwner.current !== draftOwner || currentVoiceScope.current !== voiceScope) { recorder.cancel(); return; }
       serverDictationRef.current = Object.assign(recorder, { captureOwner: draftOwner, captureScope: voiceScope, inputProvider, operationId: crypto.randomUUID(), projectId: active?.projectId ?? null });
@@ -6622,6 +6694,8 @@ ${message.content}`;
         <ul className="mt-3 max-h-80 overflow-auto space-y-2">{notionSelection.pages.map((page) => <li key={page.id}><button type="button" disabled={busy} className="min-h-11 w-full rounded-panel border border-line p-3 text-left" onClick={() => { const choice = notionSelection; dismissNotionSelection(); void askNotion(choice.chat, choice.text, false, page.id, choice.workspaceId); }}><strong>{page.title}</strong><span className="block break-all text-xs text-muted">{page.url}</span></button></li>)}</ul>
         <div className="mt-4 flex gap-3"><button type="button" className="min-h-11 rounded-panel border border-line px-4" onClick={dismissNotionSelection}>Cancel</button>{notionSelection.cursor ? <button type="button" className="min-h-11 rounded-panel border border-line px-4" disabled={busy} onClick={() => void askNotion(notionSelection.chat, notionSelection.text, false, null, notionSelection.workspaceId, undefined, notionSelection.cursor)}>More results</button> : null}</div>
       </Overlay> : null}
+      {operator.field}
+      {(taskRecording || dictation.phase === "recording" || voiceListening) && <p role="status" className="fixed top-2 right-3 z-[180] rounded-panel bg-surface px-3 py-2 text-sm">Microphone in use</p>}
       <MenuMotion />
       {navOpen ? <button type="button" className="fixed inset-0 md:hidden" aria-label="Close menu" style={{ zIndex: 150, background: "transparent" }} onClick={() => setNavOpen(false)} /> : null}
       <WorkspaceShortcuts key={draftOwner ?? "guest"} collapsed={railCollapsed} onToggle={() => setRailCollapsed(value => !value)} items={[
@@ -7926,6 +8000,7 @@ ${message.content}`;
           )}
           {view === "chat" && (
             <ChatPane
+              workspaceCards={operator.cardsForReceipt}
               shouldSubmit={(event) => submitOnKey(event, interfaceSettings.prefs.sendKey)}
               chatSettingsOpen={chatSettingsOpen}
               onChatSettingsToggle={(open) => {
@@ -8655,7 +8730,7 @@ ${message.content}`;
                 onFile: () => fileRef.current?.click(), onPhoto: () => imageInputRef.current?.click(), onCamera: () => setCameraOpen(true), onPlugins: browseComposerPlugins,
                 replaceAttachments: (attachments) => { setStaged(attachments?.file ?? null); setPendingImages(attachments?.images ?? []); },
                 removeFile: () => setStaged(null), removeImage: index => setPendingImages(current => current.filter((_, i) => i !== index)),
-              }} plannerRef={buildPlanner} enabledSkills={enabledSkills} freeOnly={researchFreeOnly} key={draftOwner ?? "signed-out"} ownerId={draftOwner ?? undefined} deviceQueueEnabled={Boolean(account && !account.isDevFallback)} onDiscuss={(text) => handToHumanCode(text, "From Build")} onOpenSourceChat={(id) => {
+              }} operatorCommand={operator.execute} plannerRef={buildPlanner} enabledSkills={enabledSkills} freeOnly={researchFreeOnly} key={draftOwner ?? "signed-out"} ownerId={draftOwner ?? undefined} deviceQueueEnabled={Boolean(account && !account.isDevFallback)} onDiscuss={(text) => handToHumanCode(text, "From Build")} onOpenSourceChat={(id) => {
                 const source = wsRef.current.chats.find(chat => chat.id === id && !chat.temporary);
                 if (!source) { setNotice("This link points at a conversation that is no longer available."); return; }
                 setActiveId(source.id);

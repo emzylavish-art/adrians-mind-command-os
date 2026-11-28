@@ -66,7 +66,7 @@ describe("model consult", () => {
     assert.deepEqual(called, ["openai", "openrouter", "nemotron"]);
     assert.deepEqual(help.filter((item) => item.ok).map((item) => item.id), ["openai", "nemotron"]);
     const instruction = orchestratorInstruction(planned.plan, help);
-    assert.match(instruction, /born inside Adrian's Mind/);
+    assert.match(instruction, /You are EVE/);
     assert.match(instruction, /openrouter/);
     assert.equal(instruction.includes("You are Grok"), false);
     assert.equal(ADRIAN_MIND_IDENTITY.includes("You are Grok"), false);

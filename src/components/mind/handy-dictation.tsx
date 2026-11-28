@@ -150,6 +150,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
     setNote("Opening the microphone. The recording goes to your selected transcription service; text enters the field without sending a chat message.");
     field.current?.focus();
     try {
+      window.dispatchEvent(new Event("adrian-one-voice"));
       await liveSession().start();
     } catch {
       setPhase("idle");
