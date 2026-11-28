@@ -102,6 +102,7 @@ test("owner schemas are globbed and the auth source stays in migrations/auth", (
       "0031_better_auth_authenticator.sql",
       "0032_notification_preference_revisions.sql",
       "0033_account_profile_photo.sql",
+      "0034_personal_account_pin.sql",
     ],
   );
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));

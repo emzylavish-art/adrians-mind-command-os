@@ -17,6 +17,7 @@ test("Companion sends a durable cancel receipt only after the coding process exi
   let running = true;
   let queries = 0;
   const responses = [];
+  let redirected = 0;
 
   const api = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
@@ -37,7 +38,12 @@ test("Companion sends a durable cancel receipt only after the coding process exi
         if (error.code === "ESRCH") running = false;
       }
       if (responses.length === 1) response.statusCode = 503;
+      if (responses.length === 2) {
+        response.statusCode = 307;
+        response.setHeader("location", "/unexpected-destination");
+      }
     }
+    if (url.pathname === "/unexpected-destination") redirected++;
     response.end(JSON.stringify({ ok: response.statusCode < 400 }));
   });
   api.listen(0, "127.0.0.1");
@@ -60,10 +66,11 @@ createInterface({ input: process.stdin }).on("line", line => {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");
 });
 `, { mode: 0o700 });
-  await writeFile(config, JSON.stringify({
-    dashboardUrl: "http://127.0.0.1:" + api.address().port,
+  const origin = "http://127.0.0.1:" + api.address().port;
+  const settings = {
+    dashboardUrl: origin,
     allowedRoots: [root], kimiPath: fixture, jobToken: "fixture-only",
-  }));
+  };
   await writeFile(job, JSON.stringify({ id: "job", receiptId, kind: "kimi-acp", payload: { prompt: "Fixture task", cwd: root } }));
   async function run() {
     const worker = spawn(process.execPath, ["agent/windows/KimiAcpClient.mjs", "--config", config, "--job-json", job], { stdio: "ignore", signal: AbortSignal.timeout(10_000) });
@@ -71,11 +78,18 @@ createInterface({ input: process.stdin }).on("line", line => {
     return status;
   }
 
+  await writeFile(config, JSON.stringify({ ...settings, pinnedOrigin: "https://other.example.invalid" }));
+  assert.equal(await run(), 1, "A different configured origin is refused before checking the job");
+  assert.equal(queries, 0);
+  await writeFile(config, JSON.stringify({ ...settings, pinnedOrigin: origin }));
   assert.equal(await run(), 1, "An unacknowledged result stays on disk");
   assert.equal(running, false, "Cancellation receipt followed process exit");
   assert.deepEqual(responses[0], { jobId: "job", ok: false, cancelled: true, output: "", receiptId });
   const checked = queries;
-  assert.equal(await run(), 0);
+  assert.equal(await run(), 1, "A redirect does not acknowledge the retained cancellation receipt");
+  assert.equal(redirected, 0, "The Companion never sends the result to the redirect destination");
   assert.deepEqual(responses[1], responses[0]);
+  assert.equal(await run(), 0);
+  assert.deepEqual(responses[2], responses[0]);
   assert.equal(queries, checked, "Reconciliation sends only the saved result");
 });

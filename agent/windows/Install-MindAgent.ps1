@@ -36,10 +36,12 @@ $ErrorActionPreference = "Stop"
 try {
   $dashUri = [Uri]$DashboardUrl
 } catch { throw "DashboardUrl is not a valid URL." }
-$isLocal = ($dashUri.Host -eq "localhost") -or ($dashUri.Host -eq "127.0.0.1")
-if ($dashUri.Scheme -ne "https" -and -not ($dashUri.Scheme -eq "http" -and $isLocal)) {
-  throw "DashboardUrl must use HTTPS (TLS). HTTP is only allowed for localhost."
+$isLocal = $dashUri.Host -in @("localhost", "127.0.0.1", "[::1]")
+if (-not $dashUri.IsAbsoluteUri -or $dashUri.UserInfo -or $dashUri.AbsolutePath -ne "/" -or $dashUri.Query -or $dashUri.Fragment -or
+    ($dashUri.Scheme -ne "https" -and -not ($dashUri.Scheme -eq "http" -and $isLocal))) {
+  throw "DashboardUrl must be an HTTPS origin. HTTP is only allowed for localhost."
 }
+$dashboardOrigin = $dashUri.GetLeftPart([UriPartial]::Authority)
 
 $AgentRoot = Join-Path $env:LOCALAPPDATA "MindCommandAgent"
 $KeyDir = Join-Path $AgentRoot "keys"
@@ -86,7 +88,7 @@ if ($LASTEXITCODE -ne 0) { throw "The private device key could not be restricted
 $PublicKeyPem = Get-Content -Raw -Path $PubPath
 
 # Handshake with dashboard
-$HandshakeUri = ($DashboardUrl.TrimEnd("/") + "/api/mind/pairing/handshake")
+$HandshakeUri = $dashboardOrigin + "/api/mind/pairing/handshake"
 $body = @{
   code = $PairingCode
   publicKeyPem = $PublicKeyPem
@@ -95,7 +97,7 @@ $body = @{
 
 Write-Host "Registering device with dashboard (public key + pairing code only)..."
 try {
-  $resp = Invoke-RestMethod -Method Post -Uri $HandshakeUri -Body $body -ContentType "application/json"
+  $resp = Invoke-RestMethod -Method Post -Uri $HandshakeUri -Body $body -ContentType "application/json" -MaximumRedirection 0 -TimeoutSec 10
 } catch {
   throw "Handshake failed. Check the pairing code and dashboard URL. $($_.Exception.Message)"
 }
@@ -110,7 +112,7 @@ $localAuth = [Convert]::ToBase64String($bytes)
 $rng.Dispose()
 
 $config = @{
-  dashboardUrl = $DashboardUrl.TrimEnd("/")
+  dashboardUrl = $dashboardOrigin
   deviceId = $resp.deviceId
   tokenId = $resp.tokenId
   token = $resp.token
@@ -127,7 +129,7 @@ $config = @{
   }
   kimiPath = $KimiPath
   nodePath = $NodePath
-  pinnedOrigin = $DashboardUrl.TrimEnd("/")
+  pinnedOrigin = $dashboardOrigin
 }
 # The pairing token is scoped to signed device actions. Build jobs use a
 # separate credential minted by the signed-in owner at /api/mind/pc/register.
@@ -159,9 +161,9 @@ function Get-Sha256([string]$Path) {
   return $hash.Hash.ToLowerInvariant()
 }
 # Fetch server-signed manifest (signature verified server-side via management key)
-$manifestUri = ($DashboardUrl.TrimEnd("/") + "/api/mind/pairing/manifest")
+$manifestUri = $dashboardOrigin + "/api/mind/pairing/manifest"
 try {
-  $remote = Invoke-RestMethod -Method Get -Uri $manifestUri
+  $remote = Invoke-RestMethod -Method Get -Uri $manifestUri -MaximumRedirection 0 -TimeoutSec 10
 } catch {
   throw "Could not fetch signed agent manifest from dashboard. $($_.Exception.Message)"
 }
@@ -181,9 +183,9 @@ foreach ($name in @("MindAgent.ps1", "Emergency-Stop.ps1", "KimiAcpClient.mjs", 
   }
 }
 # Server-side signature verification of the bundle we are about to run
-$verifyUri = ($DashboardUrl.TrimEnd("/") + "/api/mind/pairing/manifest?op=verify")
+$verifyUri = $dashboardOrigin + "/api/mind/pairing/manifest?op=verify"
 $verifyBody = @{ manifest = $remote.manifest; localFiles = $localHashes } | ConvertTo-Json -Depth 6
-$verified = Invoke-RestMethod -Method Post -Uri $verifyUri -Body $verifyBody -ContentType "application/json"
+$verified = Invoke-RestMethod -Method Post -Uri $verifyUri -Body $verifyBody -ContentType "application/json" -MaximumRedirection 0 -TimeoutSec 10
 if (-not $verified.ok) { throw "Manifest signature verification failed: $($verified.error)" }
 $remote.manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $AgentRoot "agent.manifest.json") -Encoding utf8
 

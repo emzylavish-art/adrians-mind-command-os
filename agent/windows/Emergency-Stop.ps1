@@ -16,16 +16,26 @@ Set-Content -Path $FlagPath -Value ((Get-Date).ToString("o")) -Encoding ascii
 if (Test-Path $ConfigPath) {
   try {
     $cfg = Get-Content -Raw $ConfigPath | ConvertFrom-Json
+    $dashUri = [Uri]$cfg.dashboardUrl
+    $isLocal = $dashUri.Host -in @("localhost", "127.0.0.1", "[::1]")
+    if (-not $dashUri.IsAbsoluteUri -or $dashUri.UserInfo -or $dashUri.AbsolutePath -ne "/" -or $dashUri.Query -or $dashUri.Fragment -or
+        ($dashUri.Scheme -ne "https" -and -not ($dashUri.Scheme -eq "http" -and $isLocal))) { throw "Invalid dashboard origin." }
+    $dashboardOrigin = $dashUri.GetLeftPart([UriPartial]::Authority)
+    if ($null -ne $cfg.pinnedOrigin) {
+      $pinUri = [Uri]$cfg.pinnedOrigin
+      if (-not $pinUri.IsAbsoluteUri -or $pinUri.UserInfo -or $pinUri.AbsolutePath -ne "/" -or $pinUri.Query -or $pinUri.Fragment -or
+          $pinUri.GetLeftPart([UriPartial]::Authority) -ne $dashboardOrigin) { throw "Dashboard does not match the pinned origin." }
+    }
     $jobToken = if ($cfg.jobToken) { $cfg.jobToken } elseif (-not $cfg.tokenId) { $cfg.token } else { $null }
     if ($jobToken) {
       try {
-        $revoke = $cfg.dashboardUrl.TrimEnd("/") + "/api/mind/pc/register?self=1"
-        Invoke-RestMethod -TimeoutSec 5 -Method Delete -Uri $revoke -Headers @{ Authorization = "Bearer $jobToken" } | Out-Null
+        $revoke = $dashboardOrigin + "/api/mind/pc/register?self=1"
+        Invoke-RestMethod -TimeoutSec 5 -MaximumRedirection 0 -Method Delete -Uri $revoke -Headers @{ Authorization = "Bearer $jobToken" } -ErrorAction Stop | Out-Null
       } catch { Write-Warning "Build credential revocation was not confirmed. Revoke the enrollment from the owner account." }
     }
-    $uri = $cfg.dashboardUrl.TrimEnd("/") + "/api/mind/pairing/stop"
+    $uri = $dashboardOrigin + "/api/mind/pairing/stop"
     $body = @{ token = $cfg.token } | ConvertTo-Json
-    Invoke-RestMethod -TimeoutSec 5 -Method Post -Uri $uri -Body $body -ContentType "application/json" | Out-Null
+    Invoke-RestMethod -TimeoutSec 5 -MaximumRedirection 0 -Method Post -Uri $uri -Body $body -ContentType "application/json" -ErrorAction Stop | Out-Null
   } catch {
     Write-Warning "Server revoke may have failed; local stop flag is still set. $($_.Exception.Message)"
   }

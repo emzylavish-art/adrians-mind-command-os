@@ -23,7 +23,7 @@
         "POST"
       ],
       "policy": "framework_auth",
-      "notes": "Better Auth and explicit trusted origins own login and callbacks. Passkey routes check the configured origin and protect account credential changes with a fresh verified session. Authenticator changes use the canonical account and login challenges are verified by Better Auth. Account email is origin-bound, and address verification is scoped to the signed-in credential account.",
+      "notes": "Better Auth and explicit trusted origins own login and callbacks. Passkey routes check the configured origin and protect account credential changes with a fresh verified session. Authenticator changes use the canonical account and login challenges are verified by Better Auth. Account email is origin-bound, and address verification is scoped to the signed-in credential account. Framework revocation routes enforce the account PIN boundary.",
       "evidence": [
         {
           "file": "src/routes/api/auth/$.ts",
@@ -35,6 +35,7 @@
             "freshPasskeySession",
             "guardAuthenticator(request",
             "guardAccountMail(request",
+            "accountPinEnabled",
             "parsed.body.email !== session.user.email",
             "session.user.id !== canonical.id"
           ]
@@ -1553,7 +1554,7 @@
         "POST"
       ],
       "policy": "owner_origin",
-      "notes": "Lists the verified owner’s Better Auth devices and supports reviewed revocation of a specific device or all other sessions.",
+      "notes": "Lists the verified owner’s Better Auth devices. Requires the configured PIN to revoke another device or all other sessions. PIN changes use recent sign-in and verify the password for credential accounts.",
       "evidence": [
         {
           "file": "src/routes/api/mind/sessions.ts",
@@ -1563,7 +1564,10 @@
             "session.user.id !== owner",
             "auth.api.revokeOtherSessions",
             "body.currentId !== currentId",
-            "sessionToRevoke"
+            "sessionToRevoke",
+            "authorizeAccountPin",
+            "reservePinManagement",
+            "auth.api.verifyPassword"
           ]
         }
       ]

@@ -9123,7 +9123,7 @@ ${message.content}`;
                     ...(account ? [["profile", "Profile and usage", "Activity, showcase and token history", () => setSettingsPane("profile")]] as const : []),
                     ...(account ? [
                       ["sessions", "Sessions and security", "Check this sign-in and revoke another device session", () => setSettingsPane("sessions")],
-                      ["usage", "Provider usage and spending", "Token receipts, request limits and billing availability", () => setSettingsPane("usage")],
+                      ["usage", "Provider usage and spending", "Token receipts, request limits and usage safeguards", () => setSettingsPane("usage")],
                     ] as const : []),
                     ...(!account ? [
                       ["sign-in", "Sign in", "Open your workspace", () => window.location.assign("/login?next=" + encodeURIComponent(loginReturnPath()))],

@@ -145,19 +145,9 @@ try {
   assert.equal((await (await context.request.get(photoRead)).json()).dataUrl, null);
   await second.close();
   await page.goto(origin + "/?section=settings&pane=usage", { waitUntil: "domcontentloaded" });
-  const billing = page.getByRole("region", { name: "Provider billing" });
-  const expectedPortals = new Map([
-    ["xAI billing", "https://console.x.ai/team/default/settings/billing"],
-    ["OpenAI billing", "https://platform.openai.com/account/billing/overview"],
-    ["Claude billing", "https://platform.claude.com/settings/billing"],
-    ["Gemini billing", "https://aistudio.google.com/billing"],
-    ["OpenRouter billing", "https://openrouter.ai/settings/credits"],
-  ]);
-  for (const [label, href] of expectedPortals) {
-    const link = billing.getByRole("link", { name: label, exact: true });
-    assert.equal(await link.getAttribute("href"), href);
-    assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
-  }
+  await page.getByRole("button", { name: "Refresh account policy" }).waitFor();
+  assert.equal(await page.getByRole("link", { name: /billing|subscribe|purchase|checkout/i }).count(), 0);
+  assert.equal(await page.getByText("Reconcile a provider invoice").count(), 0);
   await unrelated.close();
 
   const signedOut = await context.request.post(auth + "/sign-out", { headers: { origin }, data: {} });
@@ -176,6 +166,70 @@ try {
   await panel.getByRole("button", { name: "Remove Fixture security key" }).click();
   await panel.getByText("Passkey removal confirmed.", { exact: true }).waitFor();
   assert.deepEqual(await (await context.request.get(auth + "/passkey/list-user-passkeys")).json(), []);
+  const sessionsPath = origin + "/api/mind/sessions";
+  const pinPanel = page.getByRole("region", { name: "Account PIN settings" });
+  const pinPost = (data, requestOrigin = origin) => context.request.post(sessionsPath, { headers: { origin: requestOrigin }, data });
+  const ownerSignIn = client => client.post(auth + "/sign-in/email", {
+    headers: { origin }, data: { email: "passkey-owner@example.test", password },
+  });
+  const firsthandPin = "062147";
+  const replacementPin = "917503";
+  const pinDevice = await browser.newContext();
+  assert.equal((await ownerSignIn(pinDevice.request)).status(), 200);
+  await page.getByRole("button", { name: "Refresh verified sessions" }).click();
+  await pinPanel.getByLabel("Current password").fill(password);
+  await pinPanel.getByLabel(/New PIN/).fill(firsthandPin);
+  await pinPanel.getByRole("button", { name: "Set account PIN" }).click();
+  await page.getByText("Account PIN saved.", { exact: true }).waitFor();
+  const configured = await (await context.request.get(sessionsPath)).json();
+  assert.equal(configured.pin.enabled, true);
+  assert.equal(configured.pin.needsPassword, true);
+  assert.equal(configured.pin.available, true);
+  const currentId = configured.sessions.find(session => session.current).id;
+  const otherId = configured.sessions.find(session => !session.current).id;
+  assert.equal((await pinPost({ action: "revoke", id: otherId })).status(), 403);
+  assert.equal((await pinPost({ action: "lockdown", currentId, pin: firsthandPin }, "https://outside.example")).status(), 403);
+  for (const action of ["revoke-session", "revoke-sessions", "revoke-other-sessions"]) {
+    assert.equal((await context.request.post(auth + "/" + action, { headers: { origin }, data: {} })).status(), 403);
+  }
+  await page.getByRole("button", { name: "Revoke all other sessions" }).click();
+  const pinAction = page.getByRole("form", { name: "Confirm session revocation" });
+  await pinAction.getByLabel("Account PIN").fill("999312");
+  await pinAction.getByRole("button", { name: "Confirm revocation" }).click();
+  await page.getByText("Incorrect account PIN.", { exact: true }).waitFor();
+  assert.equal((await pinDevice.request.get(sessionsPath)).status(), 200);
+  await pinAction.getByLabel("Account PIN").fill(firsthandPin);
+  await pinAction.getByRole("button", { name: "Confirm revocation" }).click();
+  await page.getByText("Session lockdown verified.", { exact: false }).waitFor();
+  assert.equal((await pinDevice.request.get(sessionsPath)).ok(), false);
+  await pinDevice.close();
+  assert.equal((await context.request.get(sessionsPath)).status(), 200);
+  assert.equal((await pinPost({ action: "pin_set", pin: replacementPin, password: "invalid-fixture-password" })).status(), 403);
+  const recoverySignOut = await context.request.post(auth + "/sign-out", { headers: { origin }, data: {} });
+  assert.equal(recoverySignOut.status(), 200, "Signing out this device does not require the account PIN");
+  assert.equal((await ownerSignIn(context.request)).status(), 200);
+  const singleRevoke = await browser.newContext();
+  assert.equal((await ownerSignIn(singleRevoke.request)).status(), 200);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Refresh verified sessions" }).click();
+  await pinPanel.getByLabel("Current password").fill(password);
+  await pinPanel.getByLabel(/New PIN/).fill(replacementPin);
+  await pinPanel.getByRole("button", { name: "Replace account PIN" }).click();
+  await page.getByText("Account PIN saved.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Revoke this session", exact: true }).click();
+  await pinAction.getByLabel("Account PIN").fill(firsthandPin);
+  await pinAction.getByRole("button", { name: "Confirm revocation" }).click();
+  await page.getByText("Incorrect account PIN.", { exact: true }).waitFor();
+  await pinAction.getByLabel("Account PIN").fill(replacementPin);
+  await pinAction.getByRole("button", { name: "Confirm revocation" }).click();
+  await page.getByText("Revocation confirmed.", { exact: false }).waitFor();
+  assert.equal((await singleRevoke.request.get(sessionsPath)).ok(), false);
+  await singleRevoke.close();
+  await pinPanel.getByLabel("Current password").fill(password);
+  page.once("dialog", dialog => void dialog.accept());
+  await pinPanel.getByRole("button", { name: "Remove account PIN" }).click();
+  await page.getByText("Account PIN removed.", { exact: true }).waitFor();
+  assert.equal((await (await context.request.get(sessionsPath)).json()).pin.enabled, false);
   const factors = page.getByRole("region", { name: "Password authenticator" });
   const factorRoute = auth + "/two-factor/";
   const factorPost = (action, data, client = context.request, requestOrigin = origin) =>
@@ -329,7 +383,9 @@ try {
     resetInvalidatedOtherLinksAndPendingChallenges: true,
     independentNotificationPreferences: true,
     accountPhotoSecondSessionReadback: true, accountPhotoIsolationAndStaleWriteDenial: true,
-    providerBillingLinksVerified: true,
+    personalUsageKeepsControlsWithoutPaymentLinks: true,
+    accountPinRequiredForRevocation: true,
+    accountPinRecoveryAndRemovalVerified: true,
   };
   console.log(JSON.stringify(receipt));
   if (process.env.VISUAL_ARTIFACT_DIR) {

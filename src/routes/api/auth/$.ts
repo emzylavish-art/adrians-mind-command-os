@@ -70,6 +70,15 @@ async function handle(request: Request): Promise<Response> {
   try {
     const url = new URL(request.url);
     const pathname = decodeURIComponent(url.pathname);
+    if (request.method === "POST" && /\/api\/auth\/revoke-(?:session|sessions|other-sessions)\/*$/i.test(pathname)) {
+      const { auth } = await import("@/lib/auth/server");
+      const { getSql } = await import("@/lib/db");
+      const { accountPinEnabled } = await import("@/lib/auth/account-pin.server");
+      const session = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
+      if (session && await accountPinEnabled(await getSql(), session.user.id)) {
+        return denied("Use Sessions and recovery to review revocation and enter your account PIN.", 403);
+      }
+    }
     const accountMailRoute = /^\/api\/auth\/(request-password-reset|reset-password|send-verification-email|verify-email)(?:\/.*)?$/i.exec(pathname);
     if (accountMailRoute) {
       if (pathname !== "/api/auth/" + accountMailRoute[1]) return denied("Account email action unavailable.", 404);

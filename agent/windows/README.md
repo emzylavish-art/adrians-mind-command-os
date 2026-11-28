@@ -57,7 +57,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-MindAgent.ps1
 
 ## Hardening notes
 
-- Dashboard URL must be HTTPS, except localhost development.
+- Use the exact paired dashboard HTTPS origin, or loopback HTTP for local development. The Companion refuses redirects for pairing, job polling, cancellation checks, and event and result delivery. Use the final dashboard URL when pairing.
+- The Companion's dashboard policy covers its own protocol. The local Kimi or shell process follows the PC's network policy.
 - The device token is bound to the local keypair fingerprint.
 - `agent.manifest.json` includes `MindAgent.ps1`, `Emergency-Stop.ps1`, and `KimiAcpClient.mjs`; hashes are checked each loop.
 - Kimi file access is confined to the configured allowed roots.

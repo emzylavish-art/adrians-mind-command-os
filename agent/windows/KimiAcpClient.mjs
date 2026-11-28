@@ -27,9 +27,19 @@ const operation = typeof payload.operation === "string" ? payload.operation : ""
 const allowedRoots = Array.isArray(config.allowedRoots) ? config.allowedRoots.filter((v) => typeof v === "string" && v.trim()) : [];
 const root = resolve(String(payload.cwd || allowedRoots[0] || process.cwd()));
 const kimiCommand = String(config.kimiPath || "kimi");
-const dashboardUrl = String(config.dashboardUrl || "").replace(/\/$/, "");
 const token = String(config.jobToken || (!config.tokenId && config.token) || "");
 const exec = promisify(execFile);
+let dashboardOrigin;
+
+function dashboardOriginFor(value) {
+  const url = new URL(value);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
+    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))) {
+    throw Error("Companion requires a dashboard HTTPS origin or a local HTTP origin.");
+  }
+  return url.origin;
+}
 
 function isWithin(candidate, allowed) {
   const rel = relative(allowed, candidate);
@@ -43,19 +53,19 @@ function safePath(rawPath) {
 }
 
 async function post(path, body) {
-  const response = await fetch(`${dashboardUrl}${path}`, {
+  const response = await fetch(dashboardOrigin + path, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(10_000), redirect: "error",
   });
   if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
   return response.json().catch(() => ({}));
 }
 
 async function jobStatus() {
-  const response = await fetch(`${dashboardUrl}/api/mind/pc/jobs?jobId=${encodeURIComponent(job.id)}`, {
-    headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5_000),
+  const response = await fetch(`${dashboardOrigin}/api/mind/pc/jobs?jobId=${encodeURIComponent(job.id)}`, {
+    headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5_000), redirect: "error",
   });
   if (!response.ok) return null;
   return response.json();
@@ -349,7 +359,6 @@ async function handleAgentRequest(message) {
 async function main() {
   if (job.kind === "kimi-acp" && !prompt) throw new Error("Kimi job has no prompt.");
   if (job.kind === "file-op" && !["list", "read", "write", "search", "rename", "delete"].includes(operation)) throw new Error("Unsupported file operation.");
-  if (!dashboardUrl || !token) throw new Error("Companion config is missing dashboardUrl or token.");
   if (!allowedRoots.some((allowed) => isWithin(root, resolve(allowed)))) {
     throw new Error("Requested Kimi workspace is outside the Companion allowed roots.");
   }
@@ -543,7 +552,14 @@ async function deliver() {
   if (ack.ok !== true) throw new Error("Dashboard did not acknowledge the saved outcome.");
 }
 
-try { await deliver(); }
+try {
+  if (!token) throw Error("Companion config is missing its device credential.");
+  dashboardOrigin = dashboardOriginFor(config.dashboardUrl);
+  if (config.pinnedOrigin !== undefined && dashboardOriginFor(config.pinnedOrigin) !== dashboardOrigin) {
+    throw Error("Companion dashboard does not match the pinned origin.");
+  }
+  await deliver();
+}
 catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
