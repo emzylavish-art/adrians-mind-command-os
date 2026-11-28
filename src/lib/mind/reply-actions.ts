@@ -1,4 +1,5 @@
 import { splitBlocks } from "./blocks.ts";
+import { capabilityMenuLines } from "./frontier-2031.ts";
 
 export type ReplyAction = "copy" | "read-aloud" | "stop-playback" | "regenerate" | "stop-generating" | "sources" | "feedback" | "more";
 export type ReplySource = { href: string; label: string };
@@ -31,4 +32,8 @@ export function replySourceLinks(text: string): ReplySource[] {
 
 export function replyHasSources(text: string): boolean {
   return replySourceLinks(text).length > 0;
+}
+
+export function replyCapabilityLines(): string[] {
+  return capabilityMenuLines();
 }

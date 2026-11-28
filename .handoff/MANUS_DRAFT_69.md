@@ -32,3 +32,7 @@ These are not implemented here because they need an owner decision, a device, a 
 - A continuous live microphone session was not observed. Do not mark it verified.
 - No Windows launch, signing certificate, paired PC, Notion page ID, or Stage 0 phrase was added.
 - Production remains on `4c07441c95cc17628757ef5d4f6260a6be78ac99`. This draft was not merged and was not deployed.
+
+## Architecture follow-up
+
+`script-tests` failed on `cb2b9f280343f4d78d053676bdfe864b1377767f` because `chat-pane.tsx` imported `frontier-2031` directly and crossed the reviewed runtime dependency limit of 27. The capability list now comes through `reply-actions`, which the pane already imported. Local checks: 18 reply and frontier tests passed, and the architecture baseline passed. This note does not authorize a merge or deployment. Production remains on `4c07441c95cc17628757ef5d4f6260a6be78ac99`.
