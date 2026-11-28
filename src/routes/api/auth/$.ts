@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { freshPasskeySession, passkeyAccess, passkeyConfiguration } from "@/lib/auth/passkey-policy";
 import { SessionResolutionError } from "@/lib/auth/session-resolution";
 import { accountMailConfiguration } from "@/lib/auth/account-mail";
+import { decidePublicEmailSignup, requestHostname } from "@/lib/auth/owner-signup";
 
 const denied = (error: string, status: number) =>
   Response.json({ error, message: error }, { status, headers: { "cache-control": "no-store" } });
@@ -58,6 +59,22 @@ async function guardAccountMail(request: Request, url: URL, action: string) {
   return null;
 }
 
+async function guardPublicEmailSignup(request: Request, pathname: string): Promise<Response | null> {
+  const { assertSameOrigin } = await import("@/lib/mind/connectors/oauth-csrf");
+  if (!assertSameOrigin(request).ok) return denied("Cross-origin request blocked.", 403);
+  const { readJsonObjectBody } = await import("@/lib/mind/request-body");
+  const parsed = await readJsonObjectBody(request.clone(), 8192);
+  if (!parsed.ok) return denied(parsed.error, parsed.status);
+  const email = typeof parsed.body.email === "string" ? parsed.body.email : null;
+  const decision = decidePublicEmailSignup({
+    method: request.method,
+    pathname,
+    email,
+    hostname: requestHostname(request.url),
+  });
+  return decision.action === "reject" ? denied(decision.message, decision.status) : null;
+}
+
 function safeErrorCode(error: unknown): string {
   if (error && typeof error === "object" && "code" in error) {
     const code = (error as { code?: unknown }).code;
@@ -107,6 +124,12 @@ async function handle(request: Request): Promise<Response> {
           return denied("Sign in again before changing passkeys.", 403);
         }
       }
+    }
+    if (request.method === "POST" && /\/sign-up(?:\/|$)/i.test(pathname)) {
+      const decision = decidePublicEmailSignup({ method: request.method, pathname, email: null, hostname: requestHostname(request.url) });
+      if (decision.action === "reject" && decision.status === 404) return denied(decision.message, decision.status);
+      const rejection = await guardPublicEmailSignup(request, pathname);
+      if (rejection) return rejection;
     }
     if (request.method === "GET" && url.pathname.endsWith("/api/auth/owner")) {
       const { getSessionUser, isLoopbackPreview } = await import("@/lib/auth/verify.server");

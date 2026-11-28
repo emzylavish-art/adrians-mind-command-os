@@ -164,6 +164,8 @@ export const signUpWithPassword = createServerFn({ method: "POST" })
         error: "Use a password with at least 8 characters.",
       };
     }
+    const { isOwnerSignupEmail, OWNER_SIGNUP_REJECTION } = await import("@/lib/auth/owner-signup");
+    if (!isOwnerSignupEmail(data.email)) return { ok: false as const, error: OWNER_SIGNUP_REJECTION };
     const supabase = createSupabaseServerClient();
     const origin = await requestOrigin();
     const { error } = await supabase.auth.signUp({

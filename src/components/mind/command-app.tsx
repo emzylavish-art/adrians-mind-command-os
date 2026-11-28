@@ -9127,7 +9127,7 @@ ${message.content}`;
                     ] as const : []),
                     ...(!account ? [
                       ["sign-in", "Sign in", "Open your workspace", () => window.location.assign("/login?next=" + encodeURIComponent(loginReturnPath()))],
-                      ["sign-up", "Sign up", "Create an account", () => window.location.assign("/login?mode=sign-up&next=" + encodeURIComponent(loginReturnPath()))],
+                      ["sign-up", "Sign up", "Owner email only", () => window.location.assign("/login?mode=sign-up&next=" + encodeURIComponent(loginReturnPath()))],
                     ] as const : []),
                     ["keys", "Safe keys", "Open a saved key and copy it", () => setSettingsPane("keys")],
                     ["data", "Data", "What stays in this browser", () => setSettingsPane("data")],

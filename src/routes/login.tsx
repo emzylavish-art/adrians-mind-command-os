@@ -374,7 +374,7 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
           const message = result.error.message || "Sign-in failed.";
           setBanner(
             mode === "sign-in" && /^(INVALID_EMAIL_OR_PASSWORD|INVALID_CREDENTIALS|INVALID_PASSWORD)$/.test(result.error.code ?? "")
-              ? "That email and password do not match. If this is your first time, switch to Sign up."
+              ? "That email and password do not match."
               : message,
           );
           return;
@@ -550,6 +550,12 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
             );
           })}
         </div>
+
+        {mode === "sign-up" ? (
+          <p className="mt-3 text-sm leading-relaxed text-muted" data-testid="owner-signup-note">
+            Email sign-up is limited to the workspace owner. If you already have the owner account, sign in.
+          </p>
+        ) : null}
 
         {banner && (
           <div

@@ -38,6 +38,7 @@ import { randomBytes } from "node:crypto";
 import { ensureDbReady, getPglite } from "../db";
 import { resolveDatabaseUrl } from "../env.server.ts";
 import { emailAndPasswordEnabled } from "./email-password";
+import { allowUserCreate, requestHostname } from "./owner-signup";
 import { passkeyConfiguration } from "./passkey-policy";
 import { accountMailConfiguration } from "./account-mail";
 import { sendAccountMail } from "./account-mail.server";
@@ -200,6 +201,22 @@ function createAuth() {
   // See `trustedOrigins` construction above — must cover live preview hosts AND
   // local loopback variants, or clients get "Invalid origin".
   trustedOrigins,
+
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user, context) => {
+          const path = context && typeof context.path === "string" ? context.path : "";
+          const requestUrl = context?.request instanceof Request ? context.request.url : "";
+          if (!allowUserCreate({
+            email: typeof user.email === "string" ? user.email : null,
+            path: path || requestUrl,
+            hostname: requestHostname(requestUrl),
+          })) return false;
+        },
+      },
+    },
+  },
 
   // Encrypt broker-issued OAuth tokens at rest, and treat the broker's upstreams
   // as trusted first-party identities. The broker owns identity and X emails are
