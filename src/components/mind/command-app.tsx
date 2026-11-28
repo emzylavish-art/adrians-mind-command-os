@@ -2871,10 +2871,22 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       return await askMcp(chat, text) ?? "Check the MCP review or result in the conversation.";
     },
     setting(name, enabled) {
-      if (name === "reduced motion") { const choice = enabled ? "reduce" : "smooth";
+      if (name === "higher contrast" || name === "comfortable reading spacing") {
+        const prefs = readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY));
+        if (name === "higher contrast") prefs.contrast = enabled ? "high" : "standard";
+        else prefs.spacing = enabled ? "comfortable" : "standard";
+        preferenceStorage.setItem(ACCESSIBILITY_KEY, JSON.stringify(prefs));
+        const saved = readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY));
+        if (saved.contrast !== prefs.contrast || saved.spacing !== prefs.spacing) throw Error("Save failed");
+        applyAccessibility(saved);
+        return;
+      }
+      if (name === "reduced motion") {
+        const choice = enabled ? "reduce" : "smooth";
         chooseMotion(choice);
         if (localStorage.getItem(MOTION_KEY) !== choice) throw Error("Save failed");
-        return; }
+        return;
+      }
       if (name === "read aloud") {
         preferenceStorage.setItem("adrian-speak-auto-read", enabled ? "on" : "off");
         if (preferenceStorage.getItem("adrian-speak-auto-read") !== (enabled ? "on" : "off")) throw Error("Save failed");
@@ -5297,7 +5309,7 @@ ${message.content}`;
       return false;
     }
     const receipt = await operator.execute(text);
-    if (receipt !== null) { recordToolTurn(chat, text, receipt); setNotice(receipt); return true; }
+    if (receipt !== null) { if (!/\bmcp tools?\b/i.test(text)) recordToolTurn(chat, text, receipt); setNotice(receipt); return true; }
     setActiveId(id);
     setView("code");
     setNotice("Intelligence is answering.");
@@ -5370,7 +5382,7 @@ ${message.content}`;
     if (!options?.answerRequest) {
       const receipt = await operator.execute(transcript);
       if (receipt !== null) {
-        if (active) recordToolTurn(active, transcript, receipt);
+        if (active && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(active, transcript, receipt);
         return { ok: true as const, text: receipt };
       }
     }
@@ -9813,13 +9825,26 @@ ${message.content}`;
           )
         }
         stopOverlayMic={() => void listen({ mode: "stop" })}
-        onUserTranscript={(text) => appendLiveTranscript("user", text)}
+        onUserTranscript={async (text) => {
+          appendLiveTranscript("user", text);
+          const receipt = await operator.execute(text);
+          if (receipt && currentVoiceScope.current === voiceScope) {
+            appendLiveTranscript("assistant", receipt, undefined, "local-tool", "workspace");
+            setNotice(receipt);
+          }
+        }}
         onAssistantTranscript={(text) => appendLiveTranscript("assistant", text)}
         onError={(message) => setError(message)}
         onNotice={(message) => setNotice(message)}
-        onChatSend={(text) => {
+        onChatSend={async (text) => {
           const clipped = text.trim().slice(0, 8000);
           if (!clipped) return;
+          const receipt = await operator.execute(clipped);
+          if (receipt !== null) {
+            if (active && !/\bmcp tools?\b/i.test(clipped)) recordToolTurn(active, clipped, receipt);
+            setNotice(receipt);
+            return;
+          }
           if (active) {
             void deliver(active, clipped, ws);
             return;

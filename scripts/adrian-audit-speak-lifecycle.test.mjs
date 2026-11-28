@@ -42,6 +42,7 @@ function fixture(overrides = {}) {
   const context = {
     createVoiceStagesReceipt, recordVoiceStage, recordVoicePlayback, storeVoiceReceipt, loadVoiceStages, snapshotSpeakRetryParams,
     onceRetry, speakRetryLabel, currentVoiceScope: { current: 'owner-a/chat' },
+    taskStream: { current: null }, dictationRef: { current: { phase: "idle" } }, document: { querySelector: () => null },
     activeId: null, effectiveProvider: "gemini", setSpeakingMessageId: () => {}, serverDictationRef: { current: null },
     preferenceStorage: { setItem: () => {}, getItem: key => key === VOICE_STAGES_KEY ? JSON.stringify({ inputProvider: "openai", outputProvider: "browser" }) : (overrides.localStorage ?? storage).getItem(key) },
     currentFreeOnly: { current: false }, voicePipeline: { answerMode: "selected", transcription: "openai", speechOutput: "browser" },
@@ -83,7 +84,7 @@ test("AA003: actual recorded Speak keeps its first new chat, uses selected answe
   const cleanup = scopeCleanup(host.context);
   const context = host.context;
   context.speakChatTurn = callback(commandSource, "speakChatTurn", {
-    activeId: null, wsRef: context.wsRef, voiceSession: context.voiceSession,
+    operator: { execute: async () => null }, activeId: null, wsRef: context.wsRef, voiceSession: context.voiceSession,
     view: "chat", draftScope: "fixture", persistDraft: false, pendingImagesRef: { current: [] }, snapshotImages, composerEffort: "auto", resolveSendPath,
     createChat: () => ({ chat: { id: "new-chat", memory: "off", temporary: false, messages: [] } }),
     memoryChoice: "off", autonomy: "ask", temporary: false, chatProjectId: null, projectChoice: null, defaultPersonalityId: null,
@@ -287,4 +288,12 @@ test("turn controls allow recording and stopping while the speaker is muted", ()
       props: { selectedBusy }, connecting: false, recordingPending: false, asking: false, speakerMuted: true,
     }), false);
   }
+});
+
+test("saved read-aloud yields to an active microphone", async () => {
+  const host = fixture({ taskStream: { current: { active: true } } });
+  const result = await host.speak("saved reply", "message");
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Microphone in use/);
+  assert.equal(host.calls.utterances.length, 0);
 });

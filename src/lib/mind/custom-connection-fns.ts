@@ -15,7 +15,8 @@ export const listCustomConnectionsFn = createServerFn({ method: "GET" })
 
 export const saveCustomConnectionFn = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((input: { label?: string; kind?: string; url?: string; method?: string; auth?: string; token?: string; fields?: string[] }) => ({
+  .validator((input: { expectedOwnerId?: string; label?: string; kind?: string; url?: string; method?: string; auth?: string; token?: string; fields?: string[] }) => ({
+    expectedOwnerId: input.expectedOwnerId,
     label: typeof input.label === "string" ? input.label.slice(0, 80) : "",
     kind: input.kind === "http" ? "http" as const : "mcp" as const,
     url: typeof input.url === "string" ? input.url.slice(0, 300) : "",
@@ -26,6 +27,7 @@ export const saveCustomConnectionFn = createServerFn({ method: "POST" })
   }))
   .handler(async ({ data, context }) => {
     const { haltIsOn } = await import("./halt.server");
+    if (data.expectedOwnerId !== undefined && data.expectedOwnerId !== context.userId) return { ok: false as const, error: "Account changed. Reopen Connections." };
     if (await haltIsOn(context.userId)) return { ok: false as const, error: "Emergency stop is on. Nothing was saved." };
     const { databaseConfigured } = await import("./mcp/registry-store");
     const { getSql } = await import("@/lib/db");

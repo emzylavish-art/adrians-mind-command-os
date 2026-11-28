@@ -11,6 +11,13 @@ const providers = new Map([
   ["openrouter","https://openrouter.ai/api/v1"],
 ]);
 
+type CredentialRequest = {
+  owner: string;
+  provider: string;
+  endpoint?: string;
+  connectorKind?: "http" | "mcp";
+};
+
 export function useEveControl(options: {
   owner: string | null | undefined; halted: boolean;
   open: (target: NonNullable<ReturnType<typeof operatorDestination>>) => void;
@@ -19,26 +26,30 @@ export function useEveControl(options: {
   setting: (name: string, enabled: boolean) => void;
   notice: (message: string) => void;
 }) {
-  const [credential, setCredential] = useState<{ owner: string; provider: string } | null>(null);
+  const [credential, setCredential] = useState<CredentialRequest | null>(null);
   const [selection, setSelection] = useState<{ owner: typeof options.owner; names: string[] } | null>(null);
   const live = useRef(options);
   live.current = options;
   async function execute(raw: string): Promise<string | null> {
     const text = raw.trim().replace(/[.!?]$/, "");
+    if (/^(?:show|list) (?:workspace|operator) commands$/i.test(text)) {
+      return "Open a workspace or named settings pane. Show cards for one or two workspaces. Turn dictation, live dictation, dictation history, read aloud, reduced motion, higher contrast or comfortable reading spacing on or off. Add a provider, HTTP connector or MCP connector by name and HTTPS endpoint. Ask to list MCP tools, then call an advertised operation.";
+    }
     const open = /^(?:please )?(?:open|go to|take me to) (?:the )?(.+)$/i.exec(text);
     const target = open && operatorDestination(open[1]);
     const pane = open && SETTINGS_PANES.find(name => open[1].toLowerCase() === name + " settings");
-    const suffix = /^(?:turn|switch) (dictation|read aloud|dictation history|live dictation|reduced motion) (on|off)$/i.exec(text);
-    const prefix = /^(?:turn|switch) (on|off) (dictation|read aloud|dictation history|live dictation|reduced motion)$/i.exec(text);
+    const suffix = /^(?:turn|switch) (dictation|read aloud|dictation history|live dictation|reduced motion|higher contrast|comfortable reading spacing) (on|off)$/i.exec(text);
+    const prefix = /^(?:turn|switch) (on|off) (dictation|read aloud|dictation history|live dictation|reduced motion|higher contrast|comfortable reading spacing)$/i.exec(text);
     const toggle = suffix ?? (prefix && [text, prefix[2], prefix[1]]);
     const key = /^(?:add|save|connect|set up) (?:my )?(openai|xai|anthropic|gemini|openrouter)(?: api key| key)?$/i.exec(text);
-    const connector = /^add (mcp|http) connector (.{1,80}?) (https:\/\/\S+)$/i.exec(text);
+    const custom = /^add provider (.{1,80}?) (https:\/\/\S+)$/i.exec(text);
+    const connector = /^add (authenticated )?(mcp|http) connector (.{1,80}?) (https:\/\/\S+)$/i.exec(text);
     const cards = operatorCards(raw);
     if (/^(?:list|show) (?:my |available )?mcp tools[.!?]?$/i.test(text) || /^(?:call|use|run) mcp tool [a-z0-9_-]+/i.test(text)) {
       if (options.halted) return "Emergency stop is on.";
       return options.mcp(raw.trim());
     }
-    if (!target && !pane && !toggle && !key && !connector && !cards.length) return null;
+    if (!target && !pane && !toggle && !key && !custom && !connector && !cards.length) return null;
     if (options.halted) return "Emergency stop is on.";
     if (pane) { options.pane(pane); return "Opened " + pane + " settings."; }
     if (cards.length) { setSelection({ owner: options.owner, names: cards }); return "Workspace cards: " + cards.join(" and "); }
@@ -55,11 +66,17 @@ export function useEveControl(options: {
       setCredential({ owner, provider });
       return "Paste the " + provider + " key in the secure credential field.";
     }
-    if (connector) {
+    if (connector || custom) {
       try {
-        const url = new URL(connector[3]);
-        if (url.username || url.password || url.search || url.hash) return "Use a connector URL without embedded credentials or query parameters.";
-        const result = await saveCustomConnectionFn({ data: { kind: connector[1].toLowerCase(), label: connector[2], url: url.href, auth: "none" } });
+        const url = new URL(connector ? connector[4] : custom![2]);
+        if (url.username || url.password || url.search || url.hash) return "Use an HTTPS endpoint without embedded credentials or query parameters.";
+        const label = connector ? connector[3] : custom![1];
+        const kind = connector?.[2].toLowerCase() === "http" ? "http" : "mcp";
+        if (custom || connector?.[1]) {
+          setCredential({ owner, provider: label, endpoint: url.href, ...(connector ? { connectorKind: kind } : {}) });
+          return "Paste the credential for " + label + " in the secure field.";
+        }
+        const result = await saveCustomConnectionFn({ data: { expectedOwnerId: owner, kind, label, url: url.href, auth: "none" } });
         if (live.current.owner !== owner) return "";
         return result.ok ? "Saved " + result.connection.label + ". Connection status: " + result.connection.state : result.error || "Connector could not be saved.";
       } catch { return "Connector could not be verified."; }
@@ -70,10 +87,18 @@ export function useEveControl(options: {
     setCredential(null);
     if (!request || live.current.halted || request.owner !== live.current.owner || !secret.trim()) return;
     try {
+      if (request.connectorKind && request.endpoint) {
+        const result = await saveCustomConnectionFn({ data: {
+          expectedOwnerId: request.owner, kind: request.connectorKind, url: request.endpoint,
+          label: request.provider, auth: "bearer", token: secret.trim(),
+        } });
+        if (live.current.owner === request.owner) options.notice(result.ok ? "Saved " + result.connection.label + ". Connection status: " + result.connection.state : result.error || "Connector could not be saved.");
+        return;
+      }
       const token = getBearerToken();
       const response = await fetch("/api/mind/providers", { method: "POST", credentials: "same-origin",
         headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
-        body: JSON.stringify({ action: "save", expectedOwnerId: request.owner, label: request.provider, baseUrl: providers.get(request.provider), apiKey: secret.trim() }) });
+        body: JSON.stringify({ action: "save", expectedOwnerId: request.owner, label: request.provider, baseUrl: request.endpoint ?? providers.get(request.provider), apiKey: secret.trim() }) });
       const result = await response.json();
       if (live.current.owner === request.owner) options.notice(response.ok && result.saved ? "Provider key saved. Model discovery " + (result.discovery?.ok ? "succeeded." : "was unavailable.") : "Provider key could not be saved.");
     } catch { if (live.current.owner === request.owner) options.notice("Provider save outcome unknown. Check Connections before retrying."); }
@@ -100,6 +125,7 @@ export function useEveControl(options: {
     return () => document.removeEventListener("paste", routePaste, true);
   }, []);
   const field = credential && credential.owner === options.owner && !options.halted && <div role="dialog" aria-label="Provider credential" className="fixed inset-x-4 top-8 z-[220] mx-auto max-w-md rounded-panel border border-line bg-surface p-4">
+    {credential.endpoint && <p>Endpoint: {credential.endpoint}</p>}
     <label>Paste your {credential.provider} API key to save it
       <input autoFocus type="password" autoComplete="off" aria-label="Secure API key" className="mt-2 w-full border border-line bg-bg p-3" onPaste={event => {
         event.preventDefault(); event.stopPropagation(); void save(event.clipboardData.getData("text"));
