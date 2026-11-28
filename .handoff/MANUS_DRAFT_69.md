@@ -4,7 +4,9 @@ Branch: `fix/image-generation-receipts-20261127`
 Base: `main` at `4c07441c95cc17628757ef5d4f6260a6be78ac99`
 Pull request: https://github.com/emzylavish-art/adrians-mind-command-os/pull/69
 
-This file is part of the commit that contains the source change below. The exact SHA is the commit that added this file. Do not merge or deploy from this note. Manus owns integration, merge, and deployment.
+Tested source commit: `68d6e34086054fd2b4255d98f268a6ac6c850dda`
+
+Do not merge or deploy from this note. Manus owns integration, merge, and deployment.
 
 ## Implemented in this commit
 
