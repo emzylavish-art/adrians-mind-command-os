@@ -47,7 +47,7 @@ export function makeResearchReport(question: string, result: ResearchResult, pre
 export function researchReportMarkdown(report: ResearchReport): string {
   const plain = (text: string) => text.replace(/[&<>]/g, (character) =>
     character === "&" ? "&amp;" : character === "<" ? "&lt;" : "&gt;")
-    .replace(/[\\`*_{}\[\]()#!|~]/g, "\\$&");
+    .replace(/[\\`*_{}[\]()#!|~]/g, "\\$&");
   const sources = distinctSources(report.citations, report.evidence ?? []);
   const sourceNumbers = new Map(sources.map((source, index) => [source.url, index + 1]));
   const lines = [
