@@ -74,8 +74,7 @@ import { WorkspaceDialog as Overlay } from "./workspace-dialog";
 import type { NotionPage } from "@/lib/mind/notion";
 import { AccountPreferencesProvider, useAccountPreferences } from "./account-preferences-context";
 import { accountPreferenceKey } from "@/lib/mind/account-preferences";
-import { applySocialConnectionOwner } from "../../../scripts/sign-out-plan.mjs";
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import "./command-search.css";
 import "./command-voice-mode.css";
@@ -85,7 +84,7 @@ import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
 import { WorkspaceControlCenter } from "./workspace-control-center";
-import { SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
+import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import "./workspace-layout.css";
 import { getBearerToken, signOut } from "@/lib/auth/client";
@@ -817,17 +816,13 @@ export function CommandApp() {
 
 function CommandSession({ account, accountPending }: { account: ReturnType<typeof useCurrentUserState>["user"]; accountPending: boolean }) {
   const preferenceStorage = useAccountPreferences();
-  useLayoutEffect(() => {
-    if (accountPending || typeof window === "undefined") return;
-    try { applySocialConnectionOwner(window.sessionStorage, window.localStorage, account?.id ?? null); } catch { /* private mode */ }
-  }, [account?.id, accountPending]);
   const profilePhoto = useAccountPhoto(account?.isDevFallback ? null : account?.id ?? null);
   const accountPhotoUrl = profilePhoto.photo?.dataUrl ?? account?.profileImageUrl;
   const interfaceSettings = useInterfaceSettings();
   const [dictationPrefs, setDictationPrefs] = useState(defaultVoicePreferences);
   const dictationPrefsRef = useRef(dictationPrefs);
   dictationPrefsRef.current = dictationPrefs;
-  useEffect(() => { setDictationPrefs(readVoicePreferences(preferenceStorage)); }, [preferenceStorage]);
+  useEffect(() => { if (!accountPending && typeof window !== "undefined") { try { applySocialConnectionOwner(window.sessionStorage, window.localStorage, account?.id ?? null); } catch { /* private mode */ } } setDictationPrefs(readVoicePreferences(preferenceStorage)); }, [preferenceStorage, account?.id, accountPending]);
   function updateDictationPreferences(next: VoicePreferences) {
     try {
       preferenceStorage.setItem(VOICE_PREFS, JSON.stringify(next));
@@ -7592,9 +7587,7 @@ ${message.content}`;
         <div ref={(node) => { pageScrollRef.current = node; pinPageScroller(node); }} onScroll={rememberPageScroll} className={`min-h-0 flex-1 ${view === "chat" || view === "dashboard" || view === "intelligence" ? "overflow-hidden" : "overflow-auto pb-24"}`}>
           {view === "trading" && <Suspense fallback={<p role="status" className="p-5">Loading Trading…</p>}><TradingWorkspace /></Suspense>}
           {view === "social" && <Suspense fallback={<p role="status" className="p-5">Loading Adrian Social…</p>}>
-            <SocialWorkspace
-              key={account?.id ?? "signed-out"}
-              ownerId={account?.id ?? null}
+            <SocialWorkspace key={account?.id ?? "signed-out"} ownerId={account?.id ?? null}
               onReturn={() => setView(workspaceReturn?.surface === "social" ? workspaceReturn.origin : "command")}
               returnHref={workspaceReturn?.surface === "social" ? undefined : socialLegacyReturn(locationSearch)}
             />
