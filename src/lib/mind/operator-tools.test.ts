@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { operatorTool, readOperatorRecipes, reusableCommand } from "./operator-tools.ts";
+import { operatorTool, readOperatorRecipes, reusableCommand, selectConnectedTool } from "./operator-tools.ts";
 
-test("natural GitHub requests resolve to read actions while writes remain in Build review", () => {
+test("natural GitHub requests and explicit current-SHA updates stay owner commands", () => {
   assert.deepEqual(operatorTool("Access my GitHub."), { kind: "github", text: "Access my GitHub." });
   assert.equal(operatorTool("read github adrian/project main README.md")?.kind, "github");
-  assert.equal(operatorTool("/github update adrian/project main README.md " + "a".repeat(40) + "\nchange"), null);
+  const update = "/github update adrian/project main README.md " + "a".repeat(40) + "\nchange";
+  assert.equal(operatorTool(update)?.kind, "github");
+  assert.equal(reusableCommand(update), false);
 });
 
 test("tool calls require valid bounded JSON and recipes cannot create arbitrary programs", () => {
@@ -14,6 +16,23 @@ test("tool calls require valid bounded JSON and recipes cannot create arbitrary 
   assert.equal(reusableCommand("call API Calendar"), false);
   assert.equal(reusableCommand("search the web for browser accessibility"), true);
   assert.deepEqual(readOperatorRecipes('{"repo list":"access my GitHub","bad":"exec arbitrary.sh"}'), { "repo list": "access my GitHub" });
+});
+
+test("Chat and Build can name any advertised tool without capturing ordinary work", () => {
+  assert.equal(operatorTool("Run the tests and fix the login form"), null);
+  assert.equal(operatorTool("call mcp tool list_issues")?.kind, undefined);
+  const named = operatorTool('call tool list_issues on GitHub {"state":"open"}');
+  assert.equal(named?.kind, "connected");
+  if (named?.kind !== "connected") return;
+  assert.equal(named.confirmed, false);
+  assert.equal(reusableCommand("call tool list_issues"), true);
+  assert.equal(reusableCommand('confirm call tool send_message on Slack {"text":"hi"}'), false);
+  const selected = selectConnectedTool(named, [
+    { id: "11111111-1111-1111-1111-111111111111", label: "GitHub", kind: "mcp", method: "MCP", revision: "a".repeat(64), operations: [{ name: "list_issues", compatible: true, annotations: { readOnlyHint: true } }] },
+    { id: "http-1", label: "Calendar", kind: "http", method: "GET", revision: "b".repeat(64), operations: [{ name: "month", compatible: true }] },
+  ]);
+  assert.equal(selected.ok && selected.operation.name, "list_issues");
+  assert.equal(selectConnectedTool({ kind: "connected", name: "missing", args: {}, confirmed: false }, []).ok, false);
 });
 
 test("shared surfaces recognize explicit browsing and common live public questions", () => {
