@@ -1,4 +1,6 @@
 import { haltIsOn } from "@/lib/mind/halt.server";
+import { managedBuildBinding, managedJobAllowed, managedJobProjectAvailable, isManagedBuildAgent } from "@/lib/mind/kimi/managed-build-authority";
+import { getSql } from "@/lib/db";
 import { createFileRoute } from "@tanstack/react-router";
 import { acceptJob, claimNextJob, findAgentByToken, offerNextJob, readJob, recordCapabilities, recordFileProtocol, requestJobCancel, touchAgent } from "@/lib/mind/pc-pairing/coordination.server";
 
@@ -29,6 +31,7 @@ export const Route = createFileRoute("/api/mind/pc/jobs")({
         }
         if (await haltIsOn(agent.ownerId)) return json({ ok: false, error: "Emergency stop is on or unavailable." }, 423);
         const offeredJob = await readJob(body.jobId);
+        if (offeredJob?.agentId === agent.id && !managedJobAllowed(offeredJob)) return json({ ok: false, error: "Worker binding is unavailable. Nothing was started." }, 409);
         if (offeredJob?.agentId === agent.id && offeredJob.payload?.artifactName && request.headers.get("x-adrian-build-artifact") !== "1") {
           return json({ ok: false, error: "Update the Companion before claiming this Build output job." }, 409);
         }
@@ -48,7 +51,8 @@ export const Route = createFileRoute("/api/mind/pc/jobs")({
         if (requestedJobId) {
           let job = await readJob(requestedJobId);
           if (!job || job.agentId !== agent.id || job.ownerId !== agent.ownerId) return json({ ok: false, error: "Job not found." }, 404);
-          if (["queued", "running", "cancel_requested"].includes(job.status) && await haltIsOn(agent.ownerId)) {
+          const managedUnavailable = job.payload?.runtimeKind === "managed-hosted" && (!managedJobAllowed(job) || !await managedJobProjectAvailable(await getSql(), job));
+          if (["queued", "running", "cancel_requested"].includes(job.status) && (managedUnavailable || await haltIsOn(agent.ownerId))) {
             const cancelled = await requestJobCancel(agent.ownerId, job.id);
             job = cancelled ?? await readJob(job.id);
             if (!job || job.status === "queued" || job.status === "running") return json({ ok: false, error: "Stop state could not be confirmed. Do not start or continue execution." }, 503);
@@ -59,9 +63,14 @@ export const Route = createFileRoute("/api/mind/pc/jobs")({
           return json({ ok: true, job: null, detail: "Emergency stop is on or unavailable. Job stayed queued." });
         }
         const offer = new URL(request.url).searchParams.get("delivery") === "offer";
+        if (agent.id === managedBuildBinding()?.id && (!offer || !isManagedBuildAgent(agent.ownerId, agent.id))) return json({ ok: true, job: null, detail: "The isolated worker requires reviewed delivery." });
         await recordFileProtocol(agent.id, offer);
         const job = offer ? await offerNextJob(agent.id) : await claimNextJob(agent.id);
         if (!job) return json({ ok: true, job: null });
+        if (!managedJobAllowed(job) || (job.payload?.runtimeKind === "managed-hosted" && !await managedJobProjectAvailable(await getSql(), job))) {
+          await requestJobCancel(agent.ownerId, job.id);
+          return json({ ok: true, job: null, detail: "The managed job is no longer authorized." });
+        }
         if (job.payload?.artifactName && request.headers.get("x-adrian-build-artifact") !== "1") {
           return json({ ok: true, job: null, detail: "This Build output job is held for an updated Companion." });
         }

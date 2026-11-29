@@ -1,4 +1,5 @@
 import { buildRuntimeCapabilities } from "./runtime-capabilities.ts";
+import { isManagedBuildAgent, managedBuildBinding, managedBuildCwd, managedBuildReady } from "./managed-build-authority.ts";
 import { accountProjectAvailable, machineRequired, validAccountProject } from "./account-workspace.ts";
 import { getSql } from "../../db.ts";
 import { requireUserId } from "../../auth/verify.server";
@@ -76,12 +77,17 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
       const resumeSessionId = typeof body.resumeSessionId === "string" ? body.resumeSessionId.trim().slice(0, 80) : "";
       const expectedBranch = body.expectedBranch;
       if (expectedBranch !== undefined && !buildBranchName(expectedBranch)) return json({ ok: false, error: "Invalid target branch. Nothing was started." }, 400);
-      const agents = await onlineAgents(ownerId);
+      const binding = managedBuildBinding();
+      const agents = (await onlineAgents(ownerId)).filter(agent => agent.id !== binding?.id || (body.agentId === agent.id && isManagedBuildAgent(ownerId, agent.id)));
       if (body.agentId === undefined && agents.length > 1) return json({ ok: false, error: "Choose the computer for this Build task. No alternate was selected." }, 409);
       const onlineAgent = body.agentId === "hosted" ? undefined : body.agentId === undefined ? agents[0] : agents.find((item) => item.id === body.agentId);
       const savedAgent = !onlineAgent && expectedBranch && typeof body.agentId === "string" && body.agentId !== "hosted"
         ? (await listAgents(ownerId)).find(item => item.id === body.agentId && item.capabilities?.codingRuntime === true) : undefined;
       const agent = onlineAgent || savedAgent;
+      const managed = Boolean(agent && isManagedBuildAgent(ownerId, agent.id));
+      if (managed && (!onlineAgent || !managedBuildReady(onlineAgent) || !validAccountProject(body.projectId) || requestedCwd !== managedBuildCwd(body.projectId) || !body.jobKey || !mode || mode === "yolo" || resumeSessionId || body.fork === true)) {
+        return json({ ok: false, executed: false, error: "Choose an available isolated worker and its named project, then submit a new reviewed task. No fallback or resumed process was selected." }, 409);
+      }
       const sourceReceipt = readBuildSourceReceipt(body.sourceReceipt);
       if (body.sourceReceipt !== undefined && !sourceReceipt) return json({ ok: false, error: "The source revision receipt is invalid. Nothing was started." }, 400);
       if (sourceReceipt && (sourceReceipt.workspace !== (agent?.id || "hosted") || sourceReceipt.cwd !== (requestedCwd || ""))) return json({ ok: false, error: "The reviewed source belongs to a different execution workspace. Review it again." }, 409);
@@ -188,14 +194,15 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
         kind: "kimi-acp",
         command: "kimi acp",
         confirm: false,
-        payload: { ...pairedBuildPayload(prompt, prepared.skillReceipts, requestedCwd), sourceReceipt, ...(expectedBranch ? { expectedBranch } : {}), ...(reviewScope ? { reviewScope } : {}), ...(artifactName ? { artifactName } : {}) },
+        payload: { ...pairedBuildPayload(prompt, prepared.skillReceipts, requestedCwd), sourceReceipt, ...(expectedBranch ? { expectedBranch } : {}), ...(reviewScope ? { reviewScope } : {}), ...(artifactName ? { artifactName } : {}), ...(managed ? { runtimeKind: "managed-hosted", projectId: body.projectId, mode } : {}) },
       });
       await observePairedJob(ownerId, job, record);
       return json({
         ok: true,
         jobId: job.id,
         agentId: agent.id,
-        agentLabel: agent.label,
+        agentLabel: managed ? "Isolated hosted Build worker" : agent.label,
+        runtimeKind: managed ? "managed-hosted" : "paired",
         status: job.status,
         receipt: pairedBuildReceipt(job, ownerId),
         sourceReceipt, revisionVerified: false,

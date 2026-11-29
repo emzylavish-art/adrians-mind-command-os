@@ -3,6 +3,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Sql } from "../../db.ts";
 import { resolveDatabaseUrl } from "../../env.server.ts";
 import * as local from "./store.ts";
+import { managedJobAllowed, managedJobProjectAvailable, managedBuildBinding } from "../kimi/managed-build-authority.ts";
 import type { PairedAgent, PcJob, PcJobEvent, JobTransition, JobCompletionInput } from "./store.ts";
 export type { PairedAgent, PcJob, PcJobEvent } from "./store.ts";
 export { deviceReadiness, parseDeviceCapabilities } from "./store.ts";
@@ -51,7 +52,7 @@ export async function cancelSharedJobsForHalt(tx: Sql, owner: string): Promise<R
   }
   return { cancellation, buildCancellation };
 }
-async function mutation(jobId: string, decide: (job: PcJob) => JobTransition | "unchanged" | null, currentAgent?: string, admissionOwner?: string): Promise<PcJob | null> {
+async function mutation(jobId: string, decide: (job: PcJob, tx: Sql) => JobTransition | "unchanged" | null | Promise<JobTransition | "unchanged" | null>, currentAgent?: string, admissionOwner?: string): Promise<PcJob | null> {
   if (!safeId(jobId)) return null;
   const sql = await database();
   if (!sql.transaction) throw new Error("Atomic device coordination is unavailable.");
@@ -59,7 +60,7 @@ async function mutation(jobId: string, decide: (job: PcJob) => JobTransition | "
     if (admissionOwner && await lockOwnerStop(tx, admissionOwner)) return null;
     const [row] = currentAgent ? await tx.query<{ record: PcJob }>("select j.record from mind_pc_jobs j join mind_pc_agents a on a.agent_id=j.agent_id and a.owner_id=j.owner_id where j.job_id=$1 and a.agent_id=$2 for update of j,a", [jobId, currentAgent]) : await tx.query<{ record: PcJob }>("select record from mind_pc_jobs where job_id=$1 for update", [jobId]);
     if (!row) return null;
-    const delta = decide(row.record);
+    const delta = await decide(row.record, tx);
     if (!delta) return null;
     if (delta === "unchanged") return row.record;
     const record = { ...row.record, ...delta, updatedAt: new Date().toISOString() };
@@ -115,7 +116,11 @@ export async function unregisterAgent(ownerId: string, id: string): Promise<bool
   return (await (await database()).query("delete from mind_pc_agents where owner_id=$1 and agent_id=$2 returning agent_id", [ownerId, id])).length === 1;
 }
 export async function enqueueJob(input: Parameters<typeof local.enqueueJob>[0]): Promise<PcJob> {
-  if (!shared()) return local.enqueueJob(input);
+  if (!managedJobAllowed({ ...input, kind: input.kind ?? "shell" })) throw new Error("This operation is not authorized for the isolated hosted worker.");
+  if (!shared()) {
+    if (input.payload?.runtimeKind === "managed-hosted") throw new Error("Hosted Build requires shared durable coordination.");
+    return local.enqueueJob(input);
+  }
   if (input.jobKey !== undefined && !/^[a-f0-9]{32}$/.test(input.jobKey)) throw new Error("Invalid job ID.");
   const sql = await database();
   if (!sql.transaction) throw new Error("Atomic device queue unavailable.");
@@ -125,6 +130,7 @@ export async function enqueueJob(input: Parameters<typeof local.enqueueJob>[0]):
     if (!agent || agent.owner_id !== input.ownerId) throw new Error("The selected device is not authorized for this owner.");
     const now = new Date().toISOString();
     const job: PcJob = { id: input.jobKey || randomBytes(12).toString("hex"), ownerId: input.ownerId, agentId: input.agentId, kind: input.kind ?? "shell", payload: input.payload, command: input.command.slice(0, 500), confirm: input.confirm === true, status: "queued", createdAt: now, updatedAt: now };
+    if (job.payload?.runtimeKind === "managed-hosted" && !await managedJobProjectAvailable(tx, job, true)) throw new Error("The hosted Work project is unavailable. Nothing was queued.");
     const inserted = await tx.query("insert into mind_pc_jobs(job_id,owner_id,agent_id,status,record) values($1,$2,$3,'queued',$4::jsonb) on conflict do nothing returning job_id", [job.id, job.ownerId, job.agentId, JSON.stringify(job)]);
     if (inserted.length) return job;
     const [existing] = await tx.query<{ record: PcJob }>("select record from mind_pc_jobs where job_id=$1", [job.id]);
@@ -148,8 +154,9 @@ export async function acceptJob(agentId: string, jobId: string, receiptId?: stri
   // Revoked credentials cannot accept queued work, even after a stale offer.
   const agent = (await (await database()).query<{owner_id: string}>("select owner_id from mind_pc_agents where agent_id=$1", [agentId]))[0];
   if (!agent) return null;
-  const job = await mutation(jobId, (current) => {
-    if (current.agentId !== agentId || current.ownerId !== agent.owner_id) return null;
+  const job = await mutation(jobId, async (current, tx) => {
+    if (current.agentId !== agentId || current.ownerId !== agent.owner_id || !managedJobAllowed(current)) return null;
+    if (current.payload?.runtimeKind === "managed-hosted" && (!receiptId || !await managedJobProjectAvailable(tx, current, true))) return null;
     if (receiptId && current.receiptId === receiptId) return "unchanged";
     return current.status === "queued" ? { status: "running", receiptId, acceptedAt: new Date().toISOString() } : null;
   }, agentId, agent.owner_id);
@@ -157,6 +164,7 @@ export async function acceptJob(agentId: string, jobId: string, receiptId?: stri
   return job;
 }
 export async function claimNextJob(agentId: string): Promise<PcJob | null> {
+  if (agentId === managedBuildBinding()?.id) return null;
   if (!shared()) return local.claimNextJob(agentId);
   const offered = await offerNextJob(agentId);
   if (!offered) return null;
@@ -179,7 +187,10 @@ export async function requestJobCancel(ownerId: string, jobId: string): Promise<
 }
 export async function completeJob(input: JobCompletionInput): Promise<PcJob | null> {
   if (!shared()) return local.completeJob(input);
-  const job = await mutation(input.jobId, (current) => local.jobCompletionTransition(current, input));
+  const job = await mutation(input.jobId, (current) => {
+    if (current.payload?.runtimeKind === "managed-hosted" && (!current.receiptId || current.receiptId !== input.receiptId)) return null;
+    return local.jobCompletionTransition(current, input);
+  });
   if (job) await touchAgent(input.agentId);
   return job;
 }

@@ -85,6 +85,7 @@ function buildHandlerFixture() {
     "./paired-build-receipt.ts": { pairedBuildPayload: () => ({}), pairedBuildReceipt: () => null },
     "../media/xai-key.ts": { resolveXaiInferenceApiKey: () => "fixture" },
     "../dispatch-attempt.ts": { dispatchContext: () => ({ operationId: "build:fixture-" + runtimeCalls }), reserveDispatchAttempt: async () => ({ok:true}), runSettledDispatch: async (_owner: string, _id: string, work: () => Promise<unknown>) => work() },
+    "./managed-build-authority.ts": { managedBuildBinding: () => null, isManagedBuildAgent: () => false, managedBuildCwd: (id: string) => "project:" + id, managedBuildReady: () => false },
     "./account-workspace.ts": { machineRequired: "fixture machine required", accountProjectAvailable, validAccountProject },
     "../../db.ts": { getSql: async () => ({ query: async (statement: string, params: unknown[]) => {
       assert.equal(statement, "select payload from mind_snapshot where user_id=$1");

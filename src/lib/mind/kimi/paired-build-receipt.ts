@@ -15,6 +15,7 @@ export function pairedBuildReceipt(job: Pick<PcJob, "id" | "ownerId" | "kind" | 
   const artifact = readBuildArtifactStatus(job.buildArtifact);
   return {
     operationId: job.id,
+    ...(job.payload?.runtimeKind === "managed-hosted" ? { runtimeKind: "managed-hosted" as const } : {}),
     ...(artifact ? { artifact } : {}),
     skillReceipts: normalizeSkillReceipts(job.payload?.skillReceipts) ?? [],
     verification: {
@@ -26,7 +27,7 @@ export function pairedBuildReceipt(job: Pick<PcJob, "id" | "ownerId" | "kind" | 
         { id: "task_output", status: "unverified" },
       ],
     },
-    fileReviewScope: "Skill instruction inclusion describes the queued task context. Queue acceptance and a paired computer's completion report do not prove model adherence, tool execution, or implementation correctness. Review the separate job events and changed files.",
+    fileReviewScope: job.payload?.runtimeKind === "managed-hosted" ? "The dedicated hosted worker reports this result. Review the recorded output and workspace changes separately." : "Skill instruction inclusion describes the queued task context. Queue acceptance and a paired computer's completion report do not prove model adherence, tool execution, or implementation correctness. Review the separate job events and changed files.",
   };
 }
 

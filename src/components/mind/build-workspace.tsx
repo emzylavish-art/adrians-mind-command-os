@@ -41,6 +41,7 @@ type CompanionState = {
   ok?: boolean;
   agents?: { id: string; label: string; lastSeenAt: string }[];
   onlineAgentIds?: string[];
+  hostedBuild?: { id: string; label: string; online: boolean; ready: boolean } | null;
   detail?: string;
   error?: string;
 };
@@ -215,6 +216,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     return () => planningController.current?.abort();
   }, [props.halted]);
   const [cwd, setCwd] = useState("");
+  const [runtimeChoice, setRuntimeChoice] = useState("");
   const [branch, setBranch] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [job, setJob] = useState<BuildJob | null>(null);
@@ -349,7 +351,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     setFileRequests((pending) => pending + 1);
     setFileNotice(null);
     try {
-      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation, cwd: cwd.trim() || undefined, path, content, expectedOwnerId: props.ownerId, projectId, ...(projectId && !cwd.trim() ? { workspace: "hosted" } : {}), ...extra }) });
+      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation, cwd: cwd.trim() || undefined, path, content, expectedOwnerId: props.ownerId, projectId, ...(runtimeChoice ? { workspace: runtimeChoice } : projectId && !cwd.trim() ? { workspace: "hosted" } : {}), ...extra }) });
       const queued = await response.json();
       if (!mounted.current) return null;
       if (response.ok && queued.ok && !queued.jobId) {
@@ -896,14 +898,16 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (submittingBuild.current || active) return;
     submittingBuild.current = true;
     const selectedBuffer = buffersRef.current[selectedFile];
-    if (!selectedBuffer && (companion.onlineAgentIds?.length ?? 0) > 1) {
+    if (!selectedBuffer && !runtimeChoice && (companion.onlineAgentIds?.length ?? 0) > 1) {
       submittingBuild.current = false;
       setNotice("Open a file on the intended computer before running this task.");
       return;
     }
-    const workspace = selectedBuffer?.workspace ?? companion.onlineAgentIds?.[0] ?? "hosted";
+    const workspace = selectedBuffer?.workspace ?? (runtimeChoice || companion.onlineAgentIds?.[0] || "hosted");
+    const managed = workspace === companion.hostedBuild?.id;
+    if (managed && (!projectId || !companion.hostedBuild?.ready)) { submittingBuild.current = false; setNotice("The isolated hosted worker is unavailable or no active named project is selected. Nothing was queued."); return; }
     const agentId = workspace === "hosted" ? undefined : workspace;
-    const targetCwd = selectedBuffer?.cwd ?? cwd.trim();
+    const targetCwd = managed ? "project:" + projectId : selectedBuffer?.cwd ?? cwd.trim();
     const artifactInput = artifactName.trim();
     if (artifactInput && (!agentId || !targetCwd || !buildArtifactName(artifactInput))) {
       submittingBuild.current = false;
@@ -916,7 +920,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       setNotice(!buildBranchName(expectedBranch) ? "Enter a valid target branch before running." : "Save reviewed files separately before running with a named branch.");
       return;
     }
-    if (agentId && !expectedBranch && !companion.onlineAgentIds?.includes(agentId)) {
+    if (agentId && !managed && !expectedBranch && !companion.onlineAgentIds?.includes(agentId)) {
       submittingBuild.current = false;
       setNotice("The original computer is offline. Reconnect it before running this task.");
       return;
@@ -967,7 +971,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         method: "POST",
         credentials: "include",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ prompt: text, modeInstruction: loadModeInstructions(preferenceStorage).build || undefined, skillApplications: collectAccountSkillApplications(preferenceStorage, text, props.enabledSkills, "build"), sourceReceipt: receipt, agentId: workspace, jobKey, operationId: runId, expectedOwnerId: props.ownerId, projectId, sourceChatId: runSource?.runtime === "paired" ? runSource.chatId : undefined, expectedBranch: expectedBranch || undefined, artifactName: artifactInput || undefined, cwd: targetCwd || undefined, mode, resumeSessionId: expectedBranch ? undefined : sessionId || undefined }),
+        body: JSON.stringify({ prompt: text, modeInstruction: loadModeInstructions(preferenceStorage).build || undefined, skillApplications: collectAccountSkillApplications(preferenceStorage, text, props.enabledSkills, "build"), sourceReceipt: receipt, agentId: workspace, jobKey, operationId: runId, expectedOwnerId: props.ownerId, projectId, sourceChatId: runSource?.runtime === "paired" ? runSource.chatId : undefined, expectedBranch: expectedBranch || undefined, artifactName: artifactInput || undefined, cwd: targetCwd || undefined, mode, resumeSessionId: expectedBranch || managed ? undefined : sessionId || undefined }),
       });
       const data = (await response.json()) as BuildStoredReceipt & { ok?: boolean; jobId?: string; receipt?: BuildStoredReceipt | null; executed?: boolean; error?: string; output?: string; package?: string; sessionId?: string; mode?: string; resumed?: boolean; forkedSessionId?: string; processAlive?: boolean; reused?: boolean };
       if (!mounted.current) return;
@@ -1006,7 +1010,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       setResultSource(runSource);
       setPanel("agent");
       setBand("editor");
-      setNotice(expectedBranch ? "Task queued. The updated paired runner will check the branch and reviewed files before the coding prompt." : "Task queued on the paired computer.");
+      setNotice(managed ? "Task queued for the isolated hosted worker. No personal PC is required; completion awaits its verified result." : expectedBranch ? "Task queued. The updated paired runner will check the branch and reviewed files before the coding prompt." : "Task queued on the paired computer.");
     } catch {
       setNotice("Build could not verify the outcome. Check the session history before submitting again.");
       if (jobKey) await refreshJob(jobKey);
@@ -1473,6 +1477,18 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         </div>}
         <details className="rounded-panel border border-line p-3">
           <summary className="cursor-pointer text-sm font-semibold">Workspace and advanced controls</summary>
+          <label className="mt-3 flex flex-col gap-1 text-sm">Execution runtime
+            <select aria-label="Execution runtime" value={runtimeChoice} disabled={fileBusy || active} onChange={event => {
+              const next = event.target.value; setRuntimeChoice(next); setSelectedFile(""); setListingTarget(undefined); setWorkspaceFiles([]); setSearchMatches([]);
+              setCwd(next === companion.hostedBuild?.id && projectId ? "project:" + projectId : "");
+            }} className="min-h-11 rounded-panel border border-line bg-transparent px-2">
+              <option value="">Current workspace / runtime default</option>
+              <option value="hosted">Account files / local development</option>
+              {(companion.agents ?? []).filter(agent => companion.onlineAgentIds?.includes(agent.id)).map(agent => <option key={agent.id} value={agent.id}>{agent.label} · paired PC</option>)}
+              {companion.hostedBuild && <option value={companion.hostedBuild.id} disabled={!projectId || !companion.hostedBuild.ready}>Isolated hosted Build worker {companion.hostedBuild.ready ? "· ready" : "· unavailable"}</option>}
+            </select>
+          </label>
+          <p className="text-xs text-muted">{companion.hostedBuild ? "Hosted execution uses a separate project-isolated worker. Account files and runner files are distinct." : "No dedicated hosted coding worker is configured for this account."}</p>
           <div className="mt-3 flex gap-2"><input value={cwd} onChange={(event) => setCwd(event.target.value)} placeholder={projectId ? "Optional approved PC path; blank opens saved project files" : "Optional local path, or leave blank for the hosted workspace"} className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Approved workspace path" /><button type="button" disabled={fileBusy} onClick={() => void browseWorkspace()} className="inline-flex min-h-11 items-center gap-2 rounded-panel border border-line px-3 text-sm disabled:opacity-50"><FolderOpen className="size-4" />{fileBusy ? "Loading…" : "Browse"}</button></div>
           <div className="mt-3 flex flex-wrap gap-2">
           <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search approved workspace" className="min-h-11 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Workspace search" />
