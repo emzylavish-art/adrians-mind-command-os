@@ -12,7 +12,7 @@ import {
 import { resolveXaiVoiceId } from "../voice/voices.ts";
 import { formatMicCaptureError, formatVoiceClientError } from "../voice/errors.ts";
 import { OLLAMA_UNREACHABLE, runOllamaConductor } from "../voice/ollama-conductor.ts";
-import { liveOrchestratorRefusal, readStoredConsultIds } from "../model-consult.ts";
+import { liveOrchestratorRefusal } from "../model-consult.ts";
 import { getVoiceMode } from "../voice/mode-store.ts";
 import { voiceSessionInstructions, type VoiceProfileInput } from "./session-instructions.ts";
 import { voiceModeLabel, type VoiceRoutingMode } from "../voice/mode.ts";
@@ -83,6 +83,8 @@ export type LiveSessionDeps = {
   socketFactory?: (url: string, protocols: string[]) => WsLike;
   runConductor?: typeof runOllamaConductor;
   getConsultIds?: () => string[];
+  /** Current account only. Absent means no saved runner, not a raw or foreign key. */
+  getLocalRunner?: () => { baseUrl?: string; model?: string };
   now?: () => number;
   /** Injected mic preflight (tests / headless). */
   probeMic?: () => Promise<{ ok: true; stream?: MediaStream } | { ok: false; error: string }>;
@@ -721,7 +723,7 @@ export class LiveVoiceSession {
     this.playback.interrupt();
     this.send({ type: "response.cancel" });
     this.setPhase("thinking");
-    const ids = this.deps.getConsultIds?.() ?? readStoredConsultIds(typeof localStorage !== "undefined" ? localStorage : null);
+    const ids = this.deps.getConsultIds?.() ?? [];
     const refusal = liveOrchestratorRefusal(ids);
     if (refusal) {
       this.handlers.onNotice?.(refusal);
@@ -731,9 +733,9 @@ export class LiveVoiceSession {
     const conduct = this.deps.runConductor ?? runOllamaConductor;
     const result = await conduct(clean, {
       baseUrl:
-        (typeof localStorage !== "undefined" && localStorage.getItem("amcos.ollama.base")) || undefined,
+        this.deps.getLocalRunner?.().baseUrl?.trim() || undefined,
       model:
-        (typeof localStorage !== "undefined" && localStorage.getItem("amcos.ollama.model")) || undefined,
+        this.deps.getLocalRunner?.().model?.trim() || undefined,
     });
     if (this.intentionalClose || this.phase === "off") return;
     if (!result.ok) {

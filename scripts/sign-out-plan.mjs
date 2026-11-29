@@ -71,6 +71,42 @@ export function clearRememberedSocialConnection(sessionStore, localStore) {
   for (const key of drafts) forget(localStore, key);
 }
 
+/** Same-tab stamp. A reload of the same account must not wipe the connection. */
+export const SOCIAL_CONNECTION_OWNER_KEY = "amcos.social-connection-owner.v1";
+
+/**
+ * First observation stamps the account and keeps the connection. A different
+ * account clears it. A missing or signed-out id does not clear and does not stamp.
+ * @param {string | null | undefined} previousOwner
+ * @param {string | null | undefined} nextOwner
+ * @returns {"keep" | "stamp" | "clear"}
+ */
+export function socialConnectionOwnerAction(previousOwner, nextOwner) {
+  const next = typeof nextOwner === "string" ? nextOwner.trim() : "";
+  if (!next) return "keep";
+  const previous = typeof previousOwner === "string" ? previousOwner.trim() : "";
+  if (!previous) return "stamp";
+  return previous === next ? "keep" : "clear";
+}
+
+/**
+ * Apply the owner decision before Social reads session storage.
+ * @param {{ getItem?: (key: string) => string | null, setItem?: (key: string, value: string) => void, removeItem?: (key: string) => void } | null | undefined} sessionStore
+ * @param {{ removeItem?: (key: string) => void, key?: (index: number) => string | null, length?: number } | null | undefined} localStore
+ * @param {string | null | undefined} nextOwner
+ * @returns {"keep" | "stamp" | "clear"}
+ */
+export function applySocialConnectionOwner(sessionStore, localStore, nextOwner) {
+  let previous = "";
+  try { previous = sessionStore?.getItem?.(SOCIAL_CONNECTION_OWNER_KEY) ?? ""; } catch { previous = ""; }
+  const action = socialConnectionOwnerAction(previous, nextOwner);
+  if (action === "clear") clearRememberedSocialConnection(sessionStore, localStore);
+  if (action === "stamp" || action === "clear") {
+    try { sessionStore?.setItem?.(SOCIAL_CONNECTION_OWNER_KEY, String(nextOwner).trim()); } catch { /* private mode */ }
+  }
+  return action;
+}
+
 /**
  * Run `start()` but give up after `timeoutMs`, reporting which happened. Never
  * rejects — callers decide what a failure means, and a `try/catch` around an

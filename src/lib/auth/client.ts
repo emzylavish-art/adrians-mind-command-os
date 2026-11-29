@@ -142,6 +142,12 @@ export async function signIn(
     requestSignOut: () => endVerifiedSessions(previousSource),
     clearToken: () => setBearerToken(null),
   }); } catch (error) { popup?.close(); throw error; }
+  if (hasCurrentSession) {
+    clearRememberedSocialConnection(
+      typeof sessionStorage === "undefined" ? null : sessionStorage,
+      typeof localStorage === "undefined" ? null : localStorage,
+    );
+  }
 
   if (inLivePreview()) {
     if (!popup) throw new Error("Pop-up blocked — allow pop-ups for sign-in");

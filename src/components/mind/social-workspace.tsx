@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { previewPathPrefix } from "@/lib/preview-path-prefix";
+import { applySocialConnectionOwner } from "../../../scripts/sign-out-plan.mjs";
 
-export default function SocialWorkspace({ onReturn, returnHref }: { onReturn: () => void; returnHref?: string }) {
+export default function SocialWorkspace({ onReturn, returnHref, ownerId = null }: { onReturn: () => void; returnHref?: string; ownerId?: string | null }) {
   const content = useRef<HTMLDivElement>(null);
   const [attempt, retry] = useState(0);
   const [status, setStatus] = useState<"loading" | "loaded" | "failed">("loading");
   useEffect(() => {
     const outlet = content.current;
     if (!outlet) return;
+    if (ownerId) {
+      try { applySocialConnectionOwner(sessionStorage, localStorage, ownerId); } catch { /* private mode */ }
+    }
     const lifetime = new AbortController();
     const directory = (previewPathPrefix(location.hostname, location.pathname) ?? "") + "/apps/social/";
     let mountedPanel: HTMLElement | null = null;
@@ -58,7 +62,7 @@ export default function SocialWorkspace({ onReturn, returnHref }: { onReturn: ()
       mountedPanel?.dispatchEvent(new Event("adrian-social:dispose"));
       outlet.replaceChildren();
     };
-  }, [attempt]);
+  }, [attempt, ownerId]);
   const exitClass = "inline-flex min-h-11 items-center gap-2 rounded-panel px-3 text-sm text-muted hover:text-fg";
   const exitLabel = <><ArrowLeft aria-hidden="true" size={16} /> Back to workspace</>;
   return <section data-testid="adrian-social-workspace" aria-label="Adrian Social workspace">
