@@ -15,19 +15,28 @@ function tagNameOf(target: EventTarget | null): string {
   return raw.toUpperCase();
 }
 
-export type KeyboardPathEvent = {
-  target?: EventTarget | null;
-  composedPath?: () => EventTarget[];
+/** Structural node. Tests do not have to construct a DOM EventTarget. */
+export type KeyboardPathNode = {
+  tagName?: string;
+  isContentEditable?: unknown;
+  matches?: (selector: string) => boolean;
+  closest?: (selector: string) => unknown;
+  shadowRoot?: { activeElement?: KeyboardPathNode | null } | null;
 };
 
-function addKeyboardTarget(nodes: EventTarget[], node: EventTarget | null | undefined) {
+export type KeyboardPathEvent = {
+  target?: KeyboardPathNode | null;
+  composedPath?: () => KeyboardPathNode[];
+};
+
+function addKeyboardTarget(nodes: KeyboardPathNode[], node: KeyboardPathNode | null | undefined) {
   if (node && !nodes.includes(node)) nodes.push(node);
 }
 
 /** Includes the inner shadow node. `event.target` alone is the host after retargeting. */
-export function keyboardEventTargets(event: KeyboardPathEvent | null | undefined): EventTarget[] {
+export function keyboardEventTargets(event: KeyboardPathEvent | null | undefined): KeyboardPathNode[] {
   if (!event) return [];
-  const nodes: EventTarget[] = [];
+  const nodes: KeyboardPathNode[] = [];
   try {
     if (typeof event.composedPath === "function") {
       for (const node of event.composedPath()) addKeyboardTarget(nodes, node);
@@ -37,7 +46,7 @@ export function keyboardEventTargets(event: KeyboardPathEvent | null | undefined
   }
   addKeyboardTarget(nodes, event.target ?? null);
   try {
-    let active: EventTarget | null = typeof document !== "undefined" ? document.activeElement : null;
+    let active: KeyboardPathNode | null = typeof document !== "undefined" ? document.activeElement : null;
     for (let guard = 0; active && guard < 8; guard += 1) {
       addKeyboardTarget(nodes, active);
       const inner = (active as { shadowRoot?: { activeElement?: EventTarget | null } | null }).shadowRoot?.activeElement ?? null;
@@ -50,7 +59,7 @@ export function keyboardEventTargets(event: KeyboardPathEvent | null | undefined
   return nodes;
 }
 
-function nodeIsEditable(target: EventTarget | null): boolean {
+function nodeIsEditable(target: KeyboardPathNode | null): boolean {
   if (!target || typeof target !== "object") return false;
   const tag = tagNameOf(target);
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
@@ -66,10 +75,10 @@ function nodeIsEditable(target: EventTarget | null): boolean {
   return false;
 }
 
-export function isEditableKeyboardTarget(target: EventTarget | null, event?: KeyboardPathEvent | null): boolean {
+export function isEditableKeyboardTarget(target: KeyboardPathNode | EventTarget | null, event?: KeyboardPathEvent | null): boolean {
   const nodes = event ? keyboardEventTargets(event) : [];
   if (!nodes.length && target) nodes.push(target);
-  return nodes.some((node) => nodeIsEditable(node));
+  return nodes.some((node) => nodeIsEditable(node as KeyboardPathNode));
 }
 
 export function keyboardPathHasOpenDialog(event: KeyboardPathEvent | null | undefined): boolean {

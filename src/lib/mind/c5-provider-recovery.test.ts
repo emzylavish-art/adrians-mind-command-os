@@ -198,14 +198,14 @@ test("C5 AA003 rendered Plugins badges distinguish sign-in, unavailable and a co
 
 
 test("C5 AA014 preview sign-out requires confirmed removal of all cookie sessions even without a bearer", async () => {
-  const { runSignOut } = await import("../../../scripts/sign-out-plan.mjs");
+  const { clearRememberedSocialConnection, runSignOut } = await import("../../../scripts/sign-out-plan.mjs");
   const source = readFileSync(new URL("../auth/client.ts", import.meta.url), "utf8");
   const module = { exports: {} as { signOut?: (target: string) => Promise<void> } };
   const events: string[] = [];
   let fail = true;
   const location = { set href(value: string) { events.push(`redirect:${value}`); } };
   const code = ts.transpileModule(source.slice(source.indexOf("export async function signOut(")), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  runInNewContext(code, { module, exports: module.exports, runSignOut, inLivePreview: () => true, getBearerToken: () => null,
+  runInNewContext(code, { module, exports: module.exports, runSignOut, clearRememberedSocialConnection, inLivePreview: () => true, getBearerToken: () => null,
     requestAllSessionSignOut: async () => { events.push("all-sessions"); if (fail) throw new Error("fixture failure"); },
     setBearerToken: () => { events.push("clear"); }, window: { location } });
   await assert.rejects(module.exports.signOut!("/login"), /Sign-out failed/);

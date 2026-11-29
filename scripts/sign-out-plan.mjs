@@ -50,9 +50,13 @@ export function signOutTimeoutMs(livePreview) {
  * @param {{ removeItem?: (key: string) => void, key?: (index: number) => string | null, length?: number } | null | undefined} localStore
  */
 export function clearRememberedSocialConnection(sessionStore, localStore) {
-  const forget = (storage, key) => {
+  /**
+   * @param {{ removeItem?: (key: string) => void } | null | undefined} storage
+   * @param {string} key
+   */
+  function forget(storage, key) {
     try { storage?.removeItem?.(key); } catch { /* private mode */ }
-  };
+  }
   forget(sessionStore, "adrian-secret");
   forget(localStore, "adrian-secret");
   forget(localStore, "adrian-base");
