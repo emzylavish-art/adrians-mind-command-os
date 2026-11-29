@@ -14,7 +14,7 @@ describe("Speak and chat parity", () => {
   });
 
   it("sends the captured Speak images through the normal deliver pipeline and clears only after success", () => {
-    assert.match(app, /const attachments = options\?\.answerRequest \? \[\] : snapshotImages\(pendingImagesRef\.current\)/);
+    assert.match(app, /const attachments = options\?\.answerRequest \|\| \(scope && speakMinimized\) \? \[\] : snapshotImages\(pendingImagesRef\.current\)/);
     assert.match(app, /deliver\(\{ \.\.\.chat, personalityId: spokenStyle \}, transcript, source, Boolean\(replay\), attachments/);
     assert.match(app, /if \(attachments\.length\) \{\s+setImagesInScope\(attachmentScope, attachmentPersist, current => current\.filter/);
   });

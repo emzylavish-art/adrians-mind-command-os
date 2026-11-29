@@ -87,6 +87,14 @@ try {
   await composer.press("Enter");
   await page.waitForURL(/pane=general/);
   assert.ok(await float.isVisible());
+  if (await float.getByRole("button", { name: "Pop out" }).isVisible()) {
+    await float.getByRole("button", { name: "Pop out" }).click();
+    await page.waitForFunction(() => /Adrian Mind OS/.test(window.documentPictureInPicture?.window?.document.body.innerText ?? ""), undefined, { timeout: 8000 });
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.speakPopout), "true");
+    await page.evaluate(() => window.documentPictureInPicture.window.close());
+    await float.waitFor();
+    console.log("PASS: Native Speak pop-out opens and returns controls when closed.");
+  }
   await float.getByRole("button", { name: "Expand Speak" }).click();
   await speak.getByRole("button", { name: "End call" }).click();
 
