@@ -1,5 +1,5 @@
 import { runLocalPlan, type LocalTool } from "./local-tools.ts";
-import { nextClock, zoneIsValid } from "./schedule-clock.ts";
+import { clockZone, nextClock, zoneIsValid } from "./schedule-clock.ts";
 import { scheduleRecovery } from "./schedule-recovery.ts";
 import { scheduleOccurrences, type ScheduleTiming, type MissedSchedulePolicy } from "./schedule-policy.ts";
 import { normalizeBotModel } from "./bot-model.ts";
@@ -925,9 +925,12 @@ export function setScheduleEnabled(ws: Workspace, id: string, enabled: boolean, 
   return { ...ws, schedules: ws.schedules.map((job) => {
     if (job.id !== id || job.enabled === enabled) return job;
     let nextRunAt = job.nextRunAt;
-    if (enabled && !runMissed && nextRunAt <= now) {
-      nextRunAt = job.clockHour == null ? new Date(Date.parse(now) + job.intervalMinutes * 60_000).toISOString()
-        : nextClock(now, job.timeZone, job.clockHour, job.clockMinute ?? 0).at;
+    if (enabled && job.clockHour != null) {
+      const zone = clockZone(job.timeZone);
+      if (!zone.ok) return { ...job, enabled: false, lastError: zone.error };
+      if (!runMissed && nextRunAt <= now) nextRunAt = nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0).at;
+    } else if (enabled && !runMissed && nextRunAt <= now) {
+      nextRunAt = new Date(Date.parse(now) + job.intervalMinutes * 60_000).toISOString();
     }
     return { ...job, enabled, nextRunAt, recoveryPending: false, recoveryApprovalFor: enabled && runMissed ? nextRunAt : undefined };
   }) };
@@ -1434,7 +1437,10 @@ export function scheduleExecutionStatus(job: ScheduleJob, now = new Date().toISO
 }
 
 function nextOccurrence(job: ScheduleJob, after: string): string {
-  return job.clockHour == null ? new Date(Date.parse(after) + job.intervalMinutes * 60_000).toISOString() : nextClock(after, job.timeZone || "UTC", job.clockHour, job.clockMinute ?? 0, after).at;
+  if (job.clockHour == null) return new Date(Date.parse(after) + job.intervalMinutes * 60_000).toISOString();
+  const zone = clockZone(job.timeZone);
+  if (!zone.ok) return job.nextRunAt;
+  return nextClock(after, zone.zone, job.clockHour, job.clockMinute ?? 0, after).at;
 }
 
 export function setSchedulePolicy(ws: Workspace, id: string, policy: {
@@ -1458,6 +1464,7 @@ export function reviewMissedSchedule(ws: Workspace, id: string, runLatest: boole
   if (ws.halted) return ws;
   return { ...ws, schedules: ws.schedules.map(job => {
     if (job.id !== id || !job.recoveryPending) return job;
+    if (job.clockHour != null && !clockZone(job.timeZone).ok) return { ...job, enabled: false, lastError: "Enter a valid time zone." };
     const latest = scheduleOccurrences({ ...job, missedPolicy: runLatest ? "latest" : "skip" }, now);
     const nextRunAt = runLatest ? latest.occurrences[0] ?? latest.nextRunAt : latest.nextRunAt;
     return { ...job, enabled: true, recoveryPending: false, lastError: "", nextRunAt, recoveryApprovalFor: runLatest ? nextRunAt : undefined };
@@ -1474,6 +1481,9 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     }
     const agent = next.agents.find(item => item.id === job.agentId && !item.archived);
     if (!agent) return { ...job, enabled: false, lastAttemptAt: now, lastError: "That agent is not on this device. Nothing was queued." };
+    if (job.clockHour != null && !clockZone(job.timeZone).ok) {
+      return { ...job, enabled: false, lastAttemptAt: now, lastError: "Enter a valid time zone." };
+    }
     const recovery = scheduleOccurrences(job.recoveryApprovalFor === job.nextRunAt ? { ...job, missedPolicy: "latest" } : job, now);
     if (recovery.needsReview) return { ...job, enabled: false, recoveryPending: true, missedOccurrences: recovery.missed, lastAttemptAt: now, lastError: "This schedule missed its time. Review the missed occurrence before resuming." };
     const occurrences = [...(job.occurrences ?? [])];

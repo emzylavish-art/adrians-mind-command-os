@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   isEditableKeyboardTarget,
+  keyboardPathHasOpenDialog,
   matchesVoiceToggleShortcut,
   voiceMicAriaLabel,
   voiceMicShortcutHint,
@@ -49,6 +50,19 @@ describe("voice toggle shortcut", () => {
       true,
     );
     assert.equal(typeof VOICE_TOGGLE_SHORTCUT.ariaKeyshortcuts, "string");
+  });
+
+  it("treats a shadow input as editable even when the event target is the host", () => {
+    const host = { tagName: "DIV" };
+    const field = { tagName: "TEXTAREA" };
+    const event = {
+      target: host,
+      composedPath: () => [field, host],
+    };
+    assert.equal(isEditableKeyboardTarget(host as unknown as EventTarget), false);
+    assert.equal(isEditableKeyboardTarget(host as unknown as EventTarget, event), true);
+    const dialog = { matches: (selector: string) => selector === "dialog[open]", closest: () => null };
+    assert.equal(keyboardPathHasOpenDialog({ target: host, composedPath: () => [dialog, host] }), true);
   });
 
   it("labels the mic with the shortcut", () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CANDIDATE_CHECKS, validateReleaseEvidence } from "./release-evidence.mjs";
-import { planReleasePreparation } from "./release-promotion.mjs";
+import { planReleasePreparation, releaseCheckoutIsDirty } from "./release-promotion.mjs";
 
 const revision = "a".repeat(40);
 const report = () => ({ schema: "mind-verification/v1", revision, dirty: false, environment: "candidate", createdAt: new Date().toISOString(), checks: CANDIDATE_CHECKS.map((id) => ({ id, status: "passed", revision, artifact: `artifacts/${id}.json`, scope: "isolated-fixture" })) });
@@ -25,4 +25,9 @@ test("failed candidate and missing authorization block schema preparation before
   assert.equal(planReleasePreparation({ ...input, approved: false }).command, null);
   input.report.checks.find((item) => item.id === "build").status = "failed";
   assert.equal(planReleasePreparation(input).command, null);
+});
+test("an ignored migration file blocks schema preparation even when status omits it", () => {
+  assert.equal(releaseCheckoutIsDirty("", ["0024.sql", "local.sql"], ["migrations/0024.sql"]), true);
+  assert.equal(releaseCheckoutIsDirty("", ["0024.sql"], ["migrations/0024.sql"]), false);
+  assert.equal(planReleasePreparation({ report: report(), revision, actualRevision: revision, dirty: true, approved: true }).command, null);
 });

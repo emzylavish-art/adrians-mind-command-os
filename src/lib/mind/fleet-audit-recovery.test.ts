@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { addAgentFromTemplate, addSchedule, approveRunAction, buildTaskPlan, cancelRun, enqueueRun, haltFleet, readFleet, runDueSchedules, setScheduleEnabled, setSchedulePolicy, tickFleet } from "./fleet.ts";
+import { addAgentFromTemplate, addSchedule, approveRunAction, buildTaskPlan, cancelRun, enqueueRun, haltFleet, readFleet, reviewMissedSchedule, runDueSchedules, setScheduleEnabled, setSchedulePolicy, tickFleet } from "./fleet.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { decide, classifyAction } from "./policy.ts";
 import { applyWorkbenchCommand } from "./workbench-command.ts";
@@ -322,5 +322,25 @@ describe("C2 scheduled occurrences", () => {
     const result = scheduleRecovery({ nextRunAt: NOW, intervalMinutes: 1440, timeZone: "UTC", clockHour: 12, clockMinute: 0 }, "2026-11-27T12:00:00.000Z");
     assert.equal(result.dueCount, 3);
     assert.equal(result.nextRunAt, "2026-11-28T12:00:00.000Z");
+  });
+
+  it("does not enable or approve a clock job whose saved zone is invalid", () => {
+    let ws = scheduled();
+    const id = ws.schedules[0]!.id;
+    ws.schedules[0] = { ...ws.schedules[0]!, enabled: false, clockHour: 8, clockMinute: 0, timeZone: "Not/AZone", nextRunAt: "2026-11-26T08:00:00.000Z" };
+    const future = setScheduleEnabled(ws, id, true, NOW);
+    assert.equal(future.schedules[0]!.enabled, false);
+    assert.equal(future.schedules[0]!.timeZone, "Not/AZone");
+    assert.match(future.schedules[0]!.lastError ?? "", /valid time zone/);
+    ws.schedules[0] = { ...ws.schedules[0]!, enabled: false, nextRunAt: NOW, recoveryPending: true };
+    const reviewed = reviewMissedSchedule(ws, id, true, NOW);
+    assert.equal(reviewed.schedules[0]!.enabled, false);
+    assert.equal(reviewed.schedules[0]!.recoveryPending, true);
+    assert.equal(reviewed.schedules[0]!.timeZone, "Not/AZone");
+    ws.schedules[0] = { ...ws.schedules[0]!, enabled: true, recoveryPending: false, nextRunAt: NOW };
+    const due = runDueSchedules(ws, NOW);
+    assert.equal(due.runs.length, 0);
+    assert.equal(due.schedules[0]!.enabled, false);
+    assert.equal(due.schedules[0]!.timeZone, "Not/AZone");
   });
 });

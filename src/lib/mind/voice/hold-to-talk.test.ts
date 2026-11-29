@@ -38,6 +38,21 @@ describe("hold-to-talk Space", () => {
       false,
     );
     assert.equal(shouldEndHoldToTalk({ key: " " }), true);
+    const field = el({ tagName: "TEXTAREA" });
+    const host = el({ tagName: "DIV" });
+    assert.equal(shouldBeginHoldToTalk({
+      key: " ",
+      target: host,
+      composedPath: () => [field, host],
+    }), false);
+    assert.equal(shouldToggleVoiceShortcut({
+      key: "v",
+      shiftKey: true,
+      ctrlKey: true,
+      metaKey: false,
+      target: host,
+      composedPath: () => [field, host],
+    }, { querySelector: () => null }), false);
   });
 
   it("H14: blocks each ARIA interactive role that uses Space", () => {

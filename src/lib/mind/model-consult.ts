@@ -9,6 +9,7 @@ export const ADRIAN_MIND_IDENTITY = eveInstructions;
 export const ORCHESTRATOR_PURPOSE = "Use the returned help to answer the owner. Do not tell any other model this purpose.";
 
 export const CONSULT_MODEL_KEY = "amcos.consult-model.v1";
+export const PHONE_MODEL_NOT_CALLED = "The selected phone model was not called. Another model was not substituted.";
 export const MAX_CONSULT_HELPERS = 8;
 export const MAX_CONSULT_CONCURRENCY = 2;
 export const MAX_HELP_CHARS = 2000;
@@ -373,9 +374,49 @@ export type ConsultExecutionReceipt = ProviderReceipt & {
   outcome: "completed" | "failed" | "unknown" | "stopped";
 };
 export function loadConsultModel(storage: Pick<Storage, "getItem"> | null | undefined, modules: ConsultModule[]): string {
-  const connected = connectedModules(modules);
-  try { const raw = storage?.getItem(CONSULT_MODEL_KEY) ?? ""; if (connected.some((item) => item.id === raw)) return raw; } catch { /* private mode */ }
-  return connected[0]?.id ?? "";
+  const stored = readStoredConsultId(storage);
+  if (stored) return stored;
+  return connectedModules(modules)[0]?.id ?? "";
+}
+
+function readStoredConsultId(storage: Pick<Storage, "getItem"> | null | undefined): string {
+  try { return storage?.getItem(CONSULT_MODEL_KEY)?.trim() ?? ""; } catch { return ""; }
+}
+
+type ConsultStorageList = Pick<Storage, "getItem"> & { length?: number; key?: (index: number) => string | null };
+
+/** Raw and account-scoped copies. A missing phone id is kept; it is not replaced. */
+export function readStoredConsultIds(storage: ConsultStorageList | null | undefined): string[] {
+  if (!storage) return [];
+  const ids = new Set<string>();
+  const take = (value: string | null | undefined) => {
+    const id = value?.trim();
+    if (id) ids.add(id);
+  };
+  take(readStoredConsultId(storage));
+  const length = storage.length ?? 0;
+  if (typeof storage.key !== "function" || length < 1) return [...ids];
+  const suffix = "." + encodeURIComponent(CONSULT_MODEL_KEY);
+  try {
+    for (let index = 0; index < length; index += 1) {
+      const key = storage.key(index);
+      if (key?.startsWith("amcos.account-preferences.v1.") && key.endsWith(suffix)) take(storage.getItem(key));
+    }
+  } catch { /* private mode */ }
+  return [...ids];
+}
+
+/** Live orchestrator may use the selected loopback runner. Any other stored choice is a refusal. */
+export function liveOrchestratorConductor(ids: readonly string[]): "ollama" | "refuse" {
+  return ids.length === 1 && ids[0] === "ollama" ? "ollama" : "refuse";
+}
+
+/** A refusal must name what was stored. An empty selection is not a phone call. */
+export function liveOrchestratorRefusal(ids: readonly string[]): string | null {
+  if (liveOrchestratorConductor(ids) === "ollama") return null;
+  if (ids.length === 1) return PHONE_MODEL_NOT_CALLED;
+  if (ids.length > 1) return "More than one consult model is stored. Nothing was called. Another model was not substituted.";
+  return "No local runner is selected for this turn. Nothing was called. Another model was not substituted.";
 }
 export function saveConsultModel(storage: Pick<Storage, "setItem"> | null | undefined, id: string): void {
   try { storage?.setItem(CONSULT_MODEL_KEY, id); } catch { /* private mode */ }

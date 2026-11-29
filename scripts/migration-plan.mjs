@@ -44,3 +44,36 @@ export function pendingMigrations(paths, applied) {
     .sort((a, b) => a.name.localeCompare(b.name))
     .filter(({ name }) => !done.has(name));
 }
+
+/**
+ * Top-level `migrations/*.sql` names recorded in the verified revision.
+ * Nested `migrations/auth/*.sql` stays out of the automatic inventory.
+ * @param {Iterable<string>} trackedPaths
+ * @returns {string[]}
+ */
+export function trackedTopLevelMigrations(trackedPaths) {
+  const names = [];
+  for (const path of trackedPaths) {
+    const normalized = String(path).replace(/\\/g, "/");
+    if (!normalized.startsWith("migrations/")) continue;
+    const rest = normalized.slice("migrations/".length);
+    if (!rest || rest.includes("/") || !isMigrationFile(rest)) continue;
+    names.push(rest);
+  }
+  return names;
+}
+
+/**
+ * SQL files present on disk that the verified revision does not contain.
+ * Release preparation must refuse these instead of applying them.
+ * @param {Iterable<string>} presentNames
+ * @param {Iterable<string>} trackedPaths
+ * @returns {string[]}
+ */
+export function untrackedReleaseMigrations(presentNames, trackedPaths) {
+  const tracked = new Set(trackedTopLevelMigrations(trackedPaths));
+  return [...presentNames]
+    .map(migrationName)
+    .filter((name) => isMigrationFile(name) && !tracked.has(name))
+    .sort((left, right) => left.localeCompare(right));
+}

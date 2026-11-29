@@ -13,10 +13,11 @@
  * the same files at startup instead (see src/lib/db.ts).
  */
 import { readdir, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import pg from "pg";
-import { pendingMigrations } from "./migration-plan.mjs";
+import { pendingMigrations, untrackedReleaseMigrations } from "./migration-plan.mjs";
 import { applyMigrationSet } from "./migration-runner.mjs";
 import { resolveDatabaseUrl, resolveMigrateDatabaseUrl, supabaseDatabaseRef } from "./database-url.mjs";
 import { supabasePostgresPoolOptions } from "../src/lib/auth/postgres-ssl.mjs";
@@ -73,6 +74,20 @@ async function main() {
     if (requiredForRelease) throw error;
     console.log("[migrate] no migrations/ directory — nothing to do.");
     return;
+  }
+  if (requiredForRelease) {
+    let trackedPaths = [];
+    try {
+      trackedPaths = execFileSync("git", ["ls-files", "--", "migrations"], { encoding: "utf8" }).split("\n").filter(Boolean);
+    } catch {
+      console.error("[migrate] refusing release migration because the tracked file list could not be read.");
+      process.exit(1);
+    }
+    const extras = untrackedReleaseMigrations(entries, trackedPaths);
+    if (extras.length) {
+      console.error("[migrate] refusing untracked migration files: " + extras.join(", "));
+      process.exit(1);
+    }
   }
   // An app with no schema of its own must not pay for a database connection.
   if (pendingMigrations(entries, []).length === 0) {

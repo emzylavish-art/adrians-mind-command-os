@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { isMigrationFile, migrationName, pendingMigrations } from "./migration-plan.mjs";
+import { isMigrationFile, migrationName, pendingMigrations, untrackedReleaseMigrations } from "./migration-plan.mjs";
 import { projectRoot } from "./with-app-env.mjs";
 
 const AUTH_MIGRATION = "0001_auth.sql";
@@ -30,6 +30,8 @@ test("_migrations keys on basename, not path", () => {
   assert.equal(migrationName("/migrations/0002_todos.sql"), "0002_todos.sql");
   assert.equal(migrationName("migrations/auth/0001_auth.sql"), "0001_auth.sql");
   assert.equal(migrationName("0001_auth.sql"), "0001_auth.sql");
+  assert.deepEqual(untrackedReleaseMigrations(["0024.sql", "auth", "extra.sql"], ["migrations/0024.sql", "migrations/auth/0001.sql"]), ["extra.sql"]);
+  assert.deepEqual(untrackedReleaseMigrations(["0024.sql"], ["migrations/0024.sql"]), []);
 });
 
 test("a file already applied from another directory does not re-apply", () => {

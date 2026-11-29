@@ -195,3 +195,24 @@ it("reports every explicitly selected helper through synthesis beyond the initia
   assert.equal(report.attempts.length, 8);
   assert.equal(report.help.length, 8);
 });
+
+it("keeps a stored phone model that is not in the connected list", async () => {
+  const { CONSULT_MODEL_KEY, PHONE_MODEL_NOT_CALLED, liveOrchestratorConductor, liveOrchestratorRefusal, loadConsultModel, readStoredConsultIds } = await import("./model-consult.ts");
+  const storage = {
+    values: new Map<string, string>([[CONSULT_MODEL_KEY, "custom:phone:desk"]]),
+    getItem(key: string) { return this.values.get(key) ?? null; },
+    key(index: number) { return [...this.values.keys()][index] ?? null; },
+    get length() { return this.values.size; },
+  };
+  const modules = [{ id: "grok", label: "Grok", connected: true }];
+  assert.equal(loadConsultModel(storage, modules), "custom:phone:desk");
+  assert.deepEqual(readStoredConsultIds(storage), ["custom:phone:desk"]);
+  assert.equal(liveOrchestratorConductor(["custom:phone:desk"]), "refuse");
+  assert.equal(liveOrchestratorConductor(["ollama"]), "ollama");
+  assert.equal(liveOrchestratorConductor([]), "refuse");
+  assert.match(PHONE_MODEL_NOT_CALLED, /not substituted/);
+  assert.equal(liveOrchestratorRefusal(["custom:phone:desk"]), PHONE_MODEL_NOT_CALLED);
+  assert.equal(liveOrchestratorRefusal(["ollama"]), null);
+  assert.match(liveOrchestratorRefusal([]) ?? "", /No local runner/);
+  assert.match(liveOrchestratorRefusal(["ollama", "custom:phone:desk"]) ?? "", /More than one consult model/);
+});

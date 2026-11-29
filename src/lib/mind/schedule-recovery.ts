@@ -1,4 +1,4 @@
-import { nextClock } from "./schedule-clock.ts";
+import { clockZone, nextClock } from "./schedule-clock.ts";
 
 export type MissedRunPolicy = "once" | "skip" | "review";
 export type ScheduleRecovery = { dueCount: number; nextRunAt: string; overdue: boolean };
@@ -20,13 +20,15 @@ export function scheduleRecovery(job: {
   if (job.clockHour != null) {
     // Clock schedules use the existing zone/DST resolver. Count only observed due
     // slots; do not guess a number of 24-hour periods across daylight-saving time.
+    const zone = clockZone(job.timeZone);
+    if (!zone.ok) return { dueCount: 0, nextRunAt: job.nextRunAt, overdue: false };
     let next = job.nextRunAt;
     let dueCount = 0;
     while (next <= now && dueCount < 366) {
       dueCount += 1;
-      next = nextClock(next, job.timeZone || "UTC", job.clockHour, job.clockMinute ?? 0, next).at;
+      next = nextClock(next, zone.zone, job.clockHour, job.clockMinute ?? 0, next).at;
     }
-    if (next <= now) next = nextClock(now, job.timeZone || "UTC", job.clockHour, job.clockMinute ?? 0, job.nextRunAt).at;
+    if (next <= now) next = nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0, job.nextRunAt).at;
     return { dueCount, nextRunAt: next, overdue: dueCount > 1 };
   }
   const interval = Math.max(5, Math.min(10_080, job.intervalMinutes || 1440)) * 60_000;

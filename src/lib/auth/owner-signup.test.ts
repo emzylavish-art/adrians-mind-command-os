@@ -7,6 +7,8 @@ import { isPrimaryOwner } from "../mind/workspace.ts";
 import {
   OWNER_SIGNUP_EMAIL,
   OWNER_SIGNUP_REJECTION,
+  GOOGLE_SIGNUP_ALLOWLIST,
+  X_SIGNUP_ALLOWLIST,
   allowUserCreate,
   decidePublicEmailSignup,
   isEmailSignupPath,
@@ -63,7 +65,7 @@ test("a hosted runtime cannot use a loopback-looking URL to create a stranger", 
   assert.equal(localFixtureSignupAllowed("203.0.113.8", fixture), false);
 });
 
-test("the user-create hook refuses public email sign-up and keeps federated identity creation", () => {
+test("the user-create hook refuses public email sign-up and other first-time federated creates", () => {
   assert.equal(allowUserCreate({
     email: "stranger@example.test", path: "/sign-up/email", hostname: "adrians-mind.vercel.app", env: hosted,
   }), false);
@@ -74,13 +76,24 @@ test("the user-create hook refuses public email sign-up and keeps federated iden
     email: "fixture@example.test", path: "/sign-up/email", hostname: "127.0.0.1", env: fixture,
   }), true);
   assert.equal(isFederatedCreatePath("/callback/:id"), true);
+  assert.deepEqual(GOOGLE_SIGNUP_ALLOWLIST, []);
+  assert.deepEqual(X_SIGNUP_ALLOWLIST, []);
+  assert.equal(allowUserCreate({
+    email: OWNER_SIGNUP_EMAIL, path: "/callback/grok-x", hostname: "adrians-mind.vercel.app", env: hosted,
+  }), true);
   assert.equal(allowUserCreate({
     email: "owner-on-x@example.test", path: "/callback/grok-x", hostname: "adrians-mind.vercel.app", env: hosted,
-  }), true);
+  }), false);
   assert.equal(allowUserCreate({
     email: "stranger@example.test", path: "/callback/:id", hostname: "adrians-mind.vercel.app", env: hosted,
+  }), false);
+  assert.equal(allowUserCreate({
+    email: "fixture@example.test", path: "/callback/grok-google", hostname: "127.0.0.1", env: fixture,
   }), true);
   assert.equal(allowUserCreate({ email: "stranger@example.test", path: null, hostname: "adrians-mind.vercel.app", env: hosted }), false);
+  assert.equal(decidePublicEmailSignup({
+    method: "POST", pathname: "/api/auth/callback/grok-x", email: "stranger@example.test", hostname: "adrians-mind.vercel.app", env: hosted,
+  }).action, "ignore");
 });
 
 test("the auth route and Better Auth hook both use the owner sign-up gate", () => {

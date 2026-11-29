@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Health } from "@/lib/mind/dashboard/types";
+import { visibleHealthLabel } from "@/lib/mind/dashboard/health";
 import {
   DEFAULT_GRAPH_FILTER,
   laneOptions,
@@ -88,7 +89,7 @@ export function GraphFiltersPanel({ triggerOnly = false, filter: controlledFilte
             aria-pressed={filter.health === h}
             onClick={() => setFilter((f) => ({ ...f, health: h }))}
           >
-            {h}
+            {h === "all" ? "all" : visibleHealthLabel(h)}
           </button>
         ))}
       </div>
