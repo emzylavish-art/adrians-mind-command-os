@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { isShareId } from "./app-location.ts";
+import { accountProjectAvailable, validAccountProject } from "./kimi/account-workspace.ts";
 import { buildArtifactName } from "./kimi/build-artifact.ts";
 import { buildArtifactBytes } from "./kimi/build-artifact.server.ts";
 import { readFileSync } from "node:fs";
@@ -71,6 +72,7 @@ function buildHandlerFixture() {
   let owner = "owner-a";
   let paired = true;
   let runtimeCalls = 0;
+  let queuedCalls = 0;
   const job = { id: "fixture-job", ownerId: "owner-a", kind: "kimi-acp", status: "queued", createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z", payload: {} };
   const imports: Record<string, unknown> = {
     "./runtime-capabilities.ts": { buildRuntimeCapabilities: () => [{}, { coding: true }] },
@@ -83,11 +85,16 @@ function buildHandlerFixture() {
     "./paired-build-receipt.ts": { pairedBuildPayload: () => ({}), pairedBuildReceipt: () => null },
     "../media/xai-key.ts": { resolveXaiInferenceApiKey: () => "fixture" },
     "../dispatch-attempt.ts": { dispatchContext: () => ({ operationId: "build:fixture-" + runtimeCalls }), reserveDispatchAttempt: async () => ({ok:true}), runSettledDispatch: async (_owner: string, _id: string, work: () => Promise<unknown>) => work() },
-    "./account-workspace.ts": { machineRequired: "fixture machine required" },
+    "./account-workspace.ts": { machineRequired: "fixture machine required", accountProjectAvailable, validAccountProject },
+    "../../db.ts": { getSql: async () => ({ query: async (statement: string, params: unknown[]) => {
+      assert.equal(statement, "select payload from mind_snapshot where user_id=$1");
+      assert.equal(params.length, 1);
+      return params[0] === "owner-a" ? [{ payload: { projects: [{ id: "active-project" }, { id: "archived-project", archived: true }] } }] : [];
+    } }) },
     "../../auth/verify.server": { requireUserId: async () => owner },
     "../connectors/oauth-csrf": { assertSameOrigin: () => ({ ok: true }) },
     "../halt.server": { haltIsOn: async () => false },
-    "../pc-pairing/coordination.server.ts": { enqueueJob: () => job, listJobEvents: () => [], onlineAgents: () => paired ? [{ id: "pc-a", label: "Fixture" }] : [], readJob: () => job },
+    "../pc-pairing/coordination.server.ts": { enqueueJob: () => { queuedCalls++; return job; }, listJobEvents: () => [], onlineAgents: () => paired ? [{ id: "pc-a", label: "Fixture" }] : [], readJob: () => job },
     "node:fs": { readFileSync: () => "fixture source" }, "node:path": { join },
     "./hosted/acp-client.ts": { adrianBuildCommand: () => "fixture.mjs", adrianHostedWorkspace: () => "/fixture", closeHostedCodingSession: () => true, packageLabel: () => "fixture", resolveBuildWorkspace: () => "/fixture",
       runCodingTurn: async () => { runtimeCalls++; return { ok: true, output: "private output", command: "fixture" }; },
@@ -99,7 +106,7 @@ function buildHandlerFixture() {
   const module = { exports: {} as { handleKimiSession: (request: Request, deps: { recordUsage: UsageRecorder }) => Promise<Response> } };
   const code = ts.transpileModule(readFileSync(new URL("./kimi/acp.server.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   runInNewContext(code, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; }, Response, URL });
-  return { run: module.exports.handleKimiSession, job, owner: (value: string) => { owner = value; }, local: () => { paired = false; owner = "dev-user"; }, runtimeCalls: () => runtimeCalls };
+  return { run: module.exports.handleKimiSession, job, owner: (value: string) => { owner = value; }, local: () => { paired = false; owner = "dev-user"; }, runtimeCalls: () => runtimeCalls, queuedCalls: () => queuedCalls };
 }
 
 test("Build route verifies the checkout before dispatch and refuses named branches on unsupported runtimes", async () => {
@@ -151,4 +158,22 @@ test("C5 AA041 hosted Build does not confuse a completed runtime or a legacy par
   const normalized = normalizeWorkspace({ usage: rows });
   assert.equal(normalized.usage[1].executionState, "completed"); assert.equal(normalized.usage[1].providerDispatch, "unknown");
   assert.equal(normalizeWorkspace({ usage: [{ ...rows[0], executionState: "pretend", providerDispatch: "pretend" }] }).usage[0].executionState, undefined);
+});
+
+
+test("Build route rejects invalid, unavailable, archived, and stale-owner project dispatch before enqueue", async () => {
+  const fixture = buildHandlerFixture();
+  const deps = { recordUsage: async () => {} };
+  const run = (body: object) => fixture.run(new Request("https://fixture.test/api/mind/build/session", { method: "POST", body: JSON.stringify({ prompt: "fixture", ...body }) }), deps);
+  assert.equal((await run({ projectId: 42 })).status, 400);
+  assert.equal((await run({ projectId: "missing-project" })).status, 404);
+  assert.equal((await run({ projectId: "archived-project" })).status, 404);
+  assert.equal((await run({ projectId: "active-project", expectedOwnerId: "stranger" })).status, 409);
+  assert.equal(fixture.queuedCalls(), 0);
+  assert.equal(fixture.runtimeCalls(), 0);
+  assert.equal((await run({ projectId: "active-project", expectedOwnerId: "owner-a" })).status, 202);
+  assert.equal(fixture.queuedCalls(), 1);
+  fixture.owner("stranger");
+  assert.equal((await run({ projectId: "active-project" })).status, 404);
+  assert.equal(fixture.queuedCalls(), 1);
 });
