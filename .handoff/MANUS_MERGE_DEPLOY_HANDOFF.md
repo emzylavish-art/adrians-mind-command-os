@@ -1,5 +1,7 @@
 # Manus merge and deploy handoff
 
+This file is a historical handoff from 2026-11-10. It is not a current deploy order and not a production receipt. Do not deploy, merge, or run SQL because of this file. Current `npm run build` does not run `scripts/migrate.mjs`.
+
 Branch: `fleet/orchestrator/manus-execution-phases`
 
 Status: Local-computer implementation of the Grok Build + Manus execution blueprint is complete. 89 tests passed (`python -m unittest discover -s team -p 'test_*.py'`, 2026-11-10 11:50 UTC). The earlier run before the Notion write-back test was 88.

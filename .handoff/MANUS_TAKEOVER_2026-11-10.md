@@ -1,7 +1,9 @@
 # Manus takeover — no loose ends
 
+This file is a historical handoff from 2026-11-10. It is not a current deploy order and not a production receipt. Do not deploy, merge, or run SQL because of this file. Current `npm run build` does not run `scripts/migrate.mjs`.
+
 Prepared after the assistant implementation on branch `feat/adrian-core-eve-personality-2026-11-10`.
-Manus owns reconciliation check, merge, production deploy and live verification.
+The historical assignment below is not current authority. Reconciliation, merge, production deploy, and live verification still require a separate approval. Do not treat this file as that approval.
 Do not open a new Vercel project. Do not buy services. Do not call paid models to "test".
 
 ## Already in the branch before this handoff
