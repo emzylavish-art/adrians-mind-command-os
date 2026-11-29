@@ -25,8 +25,15 @@ export default function SocialWorkspace({ onReturn, returnHref }: { onReturn: ()
         const value = asset.getAttribute(attribute);
         if (value?.startsWith("assets/") || value?.startsWith("installer/")) asset.setAttribute(attribute, directory + value);
       }
+      const cssResult = await fetch(directory + "styles.css", { signal: lifetime.signal, mode: "same-origin" });
+      if (!cssResult.ok) throw new Error();
       if (lifetime.signal.aborted) return;
       mountedPanel = panel;
+      const shadow = panel.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent = ":host{position:relative;display:block;min-height:70dvh;overflow:auto;transform:translateZ(0)}\n:host .sidebar{position:absolute}\n@media(max-width:800px){:host .sidebar{position:relative}}\n"
+        + (await cssResult.text()).replaceAll(":root", ":host").replaceAll("body{", ":host{");
+      shadow.append(style, ...panel.childNodes);
       const script = document.createElement("script");
       script.src = directory + "app.js";
       let ready = false;
@@ -52,11 +59,9 @@ export default function SocialWorkspace({ onReturn, returnHref }: { onReturn: ()
       outlet.replaceChildren();
     };
   }, [attempt]);
-  const stylesheet = (typeof location === "undefined" ? "" : previewPathPrefix(location.hostname, location.pathname) ?? "") + "/apps/social/styles.css";
   const exitClass = "inline-flex min-h-11 items-center gap-2 rounded-panel px-3 text-sm text-muted hover:text-fg";
   const exitLabel = <><ArrowLeft aria-hidden="true" size={16} /> Back to workspace</>;
   return <section data-testid="adrian-social-workspace" aria-label="Adrian Social workspace">
-    <link rel="stylesheet" href={stylesheet} />
     <div className="mx-auto max-w-[79rem] px-3 pt-2 md:px-5">
       {returnHref ? <a className={exitClass} href={returnHref}>{exitLabel}</a>
         : <button type="button" className={exitClass} onClick={onReturn}>{exitLabel}</button>}

@@ -21,4 +21,17 @@ test("the Mind shell mounts the verified Social workspace without a phone-to-PC 
   assert.match(route, /section: "social"/);
   assert.doesNotMatch(route, /src="http:\/\/127\.0\.0\.1:8765/);
   assert.doesNotMatch(route, /X-Adrian-Secret/);
+  assert.match(shell, /attachShadow\(\{ mode: "open" \}\)/);
+  assert.match(shell, /replaceAll\(":root", ":host"\)/);
+  assert.doesNotMatch(shell, /rel="stylesheet"/);
+});
+
+test("an embedded Social workspace cannot restyle or reroute the host page", () => {
+  assert.match(app, /embeddedSocial/);
+  assert.match(app, /adrian-social\.theme\.v1/);
+  assert.match(app, /queryRoot\.addEventListener\("click", onSocialActivate\)/);
+  assert.doesNotMatch(app, /document\.body\.onclick/);
+  assert.doesNotMatch(app, /document\.querySelectorAll\("button/);
+  assert.match(app, /if \(!embeddedSocial\) window\.addEventListener\("hashchange", onSocialHashChange\)/);
+  assert.match(app, /!embeddedSocial && \["localhost","127\.0\.0\.1"\]\.includes\(location\.hostname\)/);
 });
