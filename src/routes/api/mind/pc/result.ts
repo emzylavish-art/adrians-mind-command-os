@@ -20,6 +20,7 @@ export const Route = createFileRoute("/api/mind/pc/result")({
           cancelled?: boolean;
           receiptId?: string;
           output?: string;
+          outputComplete?: boolean;
           error?: string;
           buildArtifact?: unknown;
         };
@@ -32,6 +33,7 @@ export const Route = createFileRoute("/api/mind/pc/result")({
           cancelled: body.cancelled === true,
           receiptId: typeof body.receiptId === "string" ? body.receiptId : undefined,
           output: typeof body.output === "string" ? body.output : "",
+          outputComplete: body.outputComplete === true,
           buildArtifact: body.buildArtifact,
           error: typeof body.error === "string" ? body.error : "",
         });

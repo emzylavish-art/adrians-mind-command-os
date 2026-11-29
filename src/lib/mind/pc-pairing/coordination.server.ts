@@ -156,7 +156,11 @@ export async function acceptJob(agentId: string, jobId: string, receiptId?: stri
   if (!agent) return null;
   const job = await mutation(jobId, async (current, tx) => {
     if (current.agentId !== agentId || current.ownerId !== agent.owner_id || !managedJobAllowed(current)) return null;
-    if (current.payload?.runtimeKind === "managed-hosted" && (!receiptId || !await managedJobProjectAvailable(tx, current, true))) return null;
+    if (current.payload?.runtimeKind === "managed-hosted") {
+      if (!receiptId || !await managedJobProjectAvailable(tx,current,true)) return null;
+      const [busy] = await tx.query<{job_id:string}>("select job_id from mind_pc_jobs where agent_id=$1 and job_id<>$2 and status in ('running','cancel_requested') limit 1",[agentId,jobId]);
+      if (busy) return null;
+    }
     if (receiptId && current.receiptId === receiptId) return "unchanged";
     return current.status === "queued" ? { status: "running", receiptId, acceptedAt: new Date().toISOString() } : null;
   }, agentId, agent.owner_id);
@@ -229,25 +233,29 @@ async function authorizedManagedJob(tx: Sql, input: ManagedInferenceIdentity) {
   const [row] = await tx.query<{record:PcJob}>("select j.record from mind_pc_jobs j join mind_pc_agents a on a.agent_id=j.agent_id and a.owner_id=j.owner_id where j.job_id=$1 and j.owner_id=$2 and j.agent_id=$3 for update of j,a",[input.jobId,input.owner,input.agentId]);
   const job = row?.record;
   if (!job || job.kind !== "kimi-acp" || job.status !== "running" || job.receiptId !== input.receiptId || job.payload?.runtimeKind !== "managed-hosted" || !await managedJobProjectAvailable(tx,job,true)) return null;
-  return managedPayloadProject(job.payload);
+  const project = managedPayloadProject(job.payload);
+  return project ? {project,job} : null;
 }
 export async function admitManagedInference(input: ManagedInferenceIdentity & {digest:string}): Promise<string|null> {
   if (!shared()) return null;
   const sql = await database();
   if (!sql.transaction) return null;
   return sql.transaction(async tx => {
-    const project = await authorizedManagedJob(tx,input);
-    if (!project) return null;
-    const [count] = await tx.query<{count:number}>("select count(*)::integer as count from mind_pc_events where owner_id=$1 and job_id=$2 and record->>'type'='managed_inference_admitted'",[input.owner,input.jobId]);
-    if (Number(count?.count ?? 0) >= 24) return null;
+    const authorized = await authorizedManagedJob(tx,input);
+    if (!authorized) return null;
+    const {project,job} = authorized;
+    const calls = job.managedInferenceCalls ?? [];
+    if (calls.length >= 24 || calls.includes(input.callId)) return null;
     const id = createHash("sha256").update(JSON.stringify([input.owner,input.jobId,input.callId])).digest("hex");
     const event: PcJobEvent = {id,jobId:input.jobId,ownerId:input.owner,type:"managed_inference_admitted",payload:{callId:input.callId,requestHash:input.digest},createdAt:new Date().toISOString()};
     const inserted = await tx.query("insert into mind_pc_events(event_id,owner_id,job_id,record,created_at) values($1,$2,$3,$4::jsonb,$5::timestamptz) on conflict do nothing returning event_id",[id,input.owner,input.jobId,JSON.stringify(event),event.createdAt]);
-    return inserted.length ? project : null;
+    if (!inserted.length) return null;
+    await tx.query("update mind_pc_jobs set record=$2::jsonb,updated_at=now() where job_id=$1",[job.id,JSON.stringify({...job,managedInferenceCalls:[...calls,input.callId]})]);
+    return project;
   });
 }
 export async function managedInferenceStillAllowed(input: ManagedInferenceIdentity): Promise<boolean> {
   if (!shared()) return false;
   const sql = await database();
-  return Boolean(sql.transaction && await sql.transaction(tx => authorizedManagedJob(tx,input)));
+  return Boolean(sql.transaction && await sql.transaction(async tx => (await authorizedManagedJob(tx,input))?.job.managedInferenceCalls?.includes(input.callId)));
 }

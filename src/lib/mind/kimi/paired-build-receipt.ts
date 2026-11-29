@@ -10,12 +10,12 @@ export function pairedBuildPayload(prompt: string, skillReceipts: unknown, cwd?:
 }
 
 /** Only an owning account can recover the queue's original instruction-selection receipt. */
-export function pairedBuildReceipt(job: Pick<PcJob, "id" | "ownerId" | "kind" | "payload" | "buildArtifact"> | null, ownerId: string): BuildStoredReceipt | null {
+export function pairedBuildReceipt(job: Pick<PcJob, "id" | "ownerId" | "kind" | "payload" | "buildArtifact" | "outputComplete"> | null, ownerId: string): BuildStoredReceipt | null {
   if (!job || job.ownerId !== ownerId || job.kind !== "kimi-acp") return null;
   const artifact = readBuildArtifactStatus(job.buildArtifact);
   return {
     operationId: job.id,
-    ...(job.payload?.runtimeKind === "managed-hosted" ? { runtimeKind: "managed-hosted" as const } : {}),
+    ...(job.payload?.runtimeKind === "managed-hosted" ? { runtimeKind: "managed-hosted" as const, ...(typeof job.outputComplete === "boolean" ? {outputComplete:job.outputComplete} : {}) } : {}),
     ...(artifact ? { artifact } : {}),
     skillReceipts: normalizeSkillReceipts(job.payload?.skillReceipts) ?? [],
     verification: {

@@ -1,0 +1,11 @@
+# The operator supplies a reviewed, digest-pinned Node 22+ Debian base.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+WORKDIR /opt/adrian
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && test -f node_modules/@moonshot-ai/kimi-code/dist/main.mjs
+RUN command -v git && mkdir -p /workspace /bridge
+COPY scripts/hosted-build/engine.mjs scripts/hosted-build/workspace.mjs /opt/adrian/engine/
+WORKDIR /workspace
+USER 10001:10001
+ENTRYPOINT ["node","/opt/adrian/engine/engine.mjs"]

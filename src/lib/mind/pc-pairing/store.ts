@@ -38,6 +38,8 @@ export type PcJob = {
   createdAt: string;
   updatedAt: string;
   output?: string;
+  outputComplete?: boolean;
+  managedInferenceCalls?: string[];
   buildArtifact?: StoredBuildArtifact;
   error?: string;
   receiptId?: string;
@@ -434,7 +436,7 @@ export function listJobEvents(ownerId: string, jobId: string, limit = 200): PcJo
     .slice(-Math.max(1, Math.min(limit, 500)));
 }
 
-export type JobCompletionInput = { jobId: string; agentId: string; ok: boolean; output?: string; error?: string; cancelled?: boolean; receiptId?: string; buildArtifact?: unknown };
+export type JobCompletionInput = { jobId: string; agentId: string; ok: boolean; outputComplete?: boolean; output?: string; error?: string; cancelled?: boolean; receiptId?: string; buildArtifact?: unknown };
 /** A stop/timeout is an observation; authenticated execution evidence remains authoritative. */
 export function jobCompletionTransition(current: PcJob, input: JobCompletionInput): JobTransition | "unchanged" | null {
   if (current.agentId !== input.agentId || current.status === "queued") return null;
@@ -454,7 +456,8 @@ export function jobCompletionTransition(current: PcJob, input: JobCompletionInpu
   }
   const buildArtifact = current.kind === "kimi-acp" && input.ok
     ? completionBuildArtifact(current.payload?.artifactName, current.status === "cancel_requested" ? undefined : input.buildArtifact) : undefined;
-  return { status: input.ok ? "done" : "error", output: output.slice(0, 8000), error: (input.error ?? "").slice(0, 2000), lateOutcome, ...(buildArtifact ? { buildArtifact } : {}) };
+  const managed = current.payload?.runtimeKind === "managed-hosted";
+  return { status: input.ok ? "done" : "error", output: output.slice(0, managed ? 1_000_000 : 8000), ...(managed ? {outputComplete: input.outputComplete === true && output.length <= 1_000_000} : {}), error: (input.error ?? "").slice(0, 2000), lateOutcome, ...(buildArtifact ? { buildArtifact } : {}) };
 }
 export function completeJob(input: JobCompletionInput): PcJob | null {
   const job = changeJob(input.jobId, (current) => jobCompletionTransition(current, input));
