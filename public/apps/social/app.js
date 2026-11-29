@@ -1,4 +1,19 @@
-const $ = s => document.querySelector(s);
+const socialScript = document.currentScript;
+const socialRoot = socialScript?.closest("[data-adrian-social]")
+  ?? (socialScript?.getRootNode?.() instanceof ShadowRoot ? socialScript.getRootNode().host : null)
+  ?? document.querySelector("[data-adrian-social]");
+const socialShadow = socialRoot?.shadowRoot
+  ?? (socialScript?.getRootNode?.() instanceof ShadowRoot ? socialScript.getRootNode() : null);
+const queryRoot = socialShadow || socialRoot || document;
+const embeddedSocial = Boolean(socialRoot && !socialRoot.hasAttribute("data-standalone"));
+const $ = s => queryRoot.querySelector(s);
+const socialNodes = s => queryRoot.querySelectorAll(s);
+let embeddedPage = "today";
+function focusedSocialNode() {
+  let node = document.activeElement;
+  while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
+  return node;
+}
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function stored(storage,key,fallback="") {try{return storage.getItem(key)||fallback;}catch{return fallback;}}
 function remember(storage,key,value) {try{storage.setItem(key,value);}catch{setNote("Browser storage is unavailable. Keep this tab open for this session.");}}
@@ -83,7 +98,7 @@ function savedEdit(id) {
   if (!scope) return null;
   return readDraftEdits(localStorage, scope)[id] || null;
 }
-baseInput.value = stored(localStorage,"adrian-base") || (["localhost","127.0.0.1"].includes(location.hostname) ? location.origin : "");
+baseInput.value = stored(localStorage,"adrian-base") || (!embeddedSocial && ["localhost","127.0.0.1"].includes(location.hostname) ? location.origin : "");
 secretInput.value = secretMeta?.content || stored(sessionStorage,"adrian-secret") || "";
 function forgetDisplayedCustomers(note) {
   activeRefresh?.abort();
@@ -94,7 +109,7 @@ function forgetDisplayedCustomers(note) {
   paintList("#today-list", empty("Connection not verified", "Save the connection before sending this action."));
   paintList("#lead-list", empty("Connection not verified", "Customer records from the previous host are hidden."));
   paintList("#draft-list", empty("Connection not verified", "Save the connection before sending this action."));
-  document.querySelectorAll("[data-approve],[data-reject],[data-save]").forEach(button => button.disabled = true);
+  socialNodes("[data-approve],[data-reject],[data-save]").forEach(button => button.disabled = true);
   if (note) setNote(note);
 }
 baseInput.addEventListener("input", () => { if (verified.base && connectionDirty()) forgetDisplayedCustomers("Save the connection before sending this action."); });
@@ -108,32 +123,49 @@ function paintList(selector, markup) {
   rendered.set(element, markup);
 }
 function empty(title, text) { return '<div class="empty"><h3>'+esc(title)+'</h3><p>'+esc(text)+'</p></div>'; }
-function route() {
-  const name = location.hash.slice(1) || "today";
+function socialPageName() {
+  const name = embeddedSocial ? embeddedPage : (location.hash.slice(1) || "today");
+  return Object.hasOwn(titles, name) ? name : "today";
+}
+function showSocialPage(name) {
   const page = Object.hasOwn(titles, name) ? name : "today";
+  if (embeddedSocial) {
+    embeddedPage = page;
+    route();
+    void refreshSection(currentPage, viewVersion);
+    return;
+  }
+  location.hash = page;
+}
+function route() {
+  const page = socialPageName();
   currentPage = page;
   viewVersion += 1;
-  document.querySelectorAll(".view").forEach(el => {el.hidden = el.id !== page;});
-  document.querySelectorAll(".sidebar a").forEach(el => {
+  socialNodes(".view").forEach(el => {el.hidden = el.id !== page;});
+  socialNodes(".sidebar a").forEach(el => {
     if (el.hash === "#"+page) el.setAttribute("aria-current","page");
     else el.removeAttribute("aria-current");
   });
   $("#panel-title").textContent = titles[page];
-  window.scrollTo({top:0,behavior:"instant"});
+  if (embeddedSocial) { if (socialRoot) socialRoot.scrollTop = 0; }
+  else window.scrollTo({top:0,behavior:"instant"});
 }
 function onSocialHashChange() {
   route();
   void refreshSection(currentPage, viewVersion);
 }
-window.addEventListener("hashchange", onSocialHashChange);
+if (!embeddedSocial) window.addEventListener("hashchange", onSocialHashChange);
 route();
-let theme = stored(localStorage,"amcos.theme.v1") || "dark";
+let theme = embeddedSocial
+  ? (stored(localStorage,"adrian-social.theme.v1") || document.documentElement.dataset.theme || "dark")
+  : (stored(localStorage,"amcos.theme.v1") || "dark");
 function paintTheme() {
-  document.documentElement.dataset.theme = theme;
+  if (socialRoot) socialRoot.dataset.theme = theme;
+  if (!embeddedSocial) document.documentElement.dataset.theme = theme;
   $("#theme-toggle").textContent = theme === "dark" ? "Light appearance" : "Dark appearance";
 }
 paintTheme();
-$("#theme-toggle").onclick = () => {theme = theme === "dark" ? "light" : "dark"; remember(localStorage,"amcos.theme.v1",theme);paintTheme();};
+$("#theme-toggle").onclick = () => {theme = theme === "dark" ? "light" : "dark"; remember(localStorage, embeddedSocial ? "adrian-social.theme.v1" : "amcos.theme.v1", theme);paintTheme();};
 $("#save-connect").onclick = () => {
   remember(localStorage,"adrian-base",baseInput.value.trim());
   remember(sessionStorage,"adrian-secret",secretInput.value.trim());
@@ -181,18 +213,24 @@ async function call(path, options={}, destination=null) {
 }
 async function act(path, body) {
   if (!fresh) {setNote("Refresh your connection before changing this item.");return;}
-  if(document.body.classList.contains("busy"))return;
-  document.body.classList.add("busy");
-  const buttons=[...document.querySelectorAll("button:not(:disabled)")];
+  if(socialRoot?.classList.contains("busy"))return;
+  socialRoot?.classList.add("busy");
+  const buttons=[...socialNodes("button:not(:disabled)")];
   buttons.forEach(b=>b.disabled=true);
   try {
     const result=await call(path,{method:"POST",body:JSON.stringify(body)});
-    setNote(result.reason || (result.status === "queued" ? "Reply queued. Waiting for delivery confirmation." : "Saved."));
-    document.body.classList.remove("busy");
+    setNote(actionNote(result));
+    socialRoot?.classList.remove("busy");
     await refresh();
     return result;
   } catch(error) {setNote(explain(error));}
-  finally {document.body.classList.remove("busy");buttons.forEach(b=>b.disabled=false);document.querySelectorAll("[data-approve],[data-reject],[data-save],[data-resolve]").forEach(b=>b.disabled=!fresh || b.dataset.held==="true" || connectionDirty());}
+  finally {socialRoot?.classList.remove("busy");buttons.forEach(b=>b.disabled=false);socialNodes("[data-approve],[data-reject],[data-save],[data-resolve]").forEach(b=>b.disabled=!fresh || b.dataset.held==="true" || connectionDirty());}
+}
+function actionNote(result) {
+  if (result?.reason) return result.reason;
+  if (result?.status === "queued") return "Reply queued. Waiting for delivery confirmation.";
+  if (result?.status === "not_wired" || result?.ok === false) return "This action is unavailable. Nothing was recorded.";
+  return "Saved.";
 }
 const statusNames = {first_reply:"First reply",reply_due:"Reply due",waiting:"Waiting for customer",held:"Held",stopped:"Stopped"};
 function leadRow(lead) {
@@ -449,19 +487,19 @@ async function refreshSection(page, version) {
       }),
       ifCurrent("#limits-form", call("/api/config"), config => {
         delete $("#limits-form").dataset.error;
-        if (!$("#limits-form").contains(document.activeElement)) {
+        if (!$("#limits-form").contains(focusedSocialNode())) {
           $("#limits-form [name=us]").value = config.limits.per_contact_daily.US;
           $("#limits-form [name=ng]").value = config.limits.per_contact_daily.NG;
           $("#limits-form [name=account]").value = config.limits.per_account_daily;
         }
-        if (!$("#timing-form").contains(document.activeElement)) {
+        if (!$("#timing-form").contains(focusedSocialNode())) {
           $("#timing-form [name=min]").value = config.timing.gap_min_seconds;
           $("#timing-form [name=max]").value = config.timing.gap_max_seconds;
         }
       }),
     ]);
   }
-  document.querySelectorAll(".view:not([hidden]) details[open]").forEach(detail => {
+  socialNodes(".view:not([hidden]) details[open]").forEach(detail => {
     detail.dispatchEvent(new Event("social-refresh"));
   });
 }
@@ -495,7 +533,7 @@ bindDetail("#audit", async () => {
 
 async function refresh(replace = false) {
   const requested = {base: baseInput.value, secret: secretInput.value};
-  if (document.querySelector(".busy")) return;
+  if (socialRoot?.classList.contains("busy")) return;
   if (activeRefresh && replace !== true) return;
   activeRefresh?.abort();
   const request = new AbortController();
@@ -517,13 +555,13 @@ async function refresh(replace = false) {
     syncEditScope();
     data.leads = leads.items;
     data.drafts = drafts.items;
-    const active = document.activeElement;
-    const editId = active?.dataset.draft;
+    const active = focusedSocialNode();
+    const editId = active?.dataset?.draft;
     const start = active?.selectionStart, end = active?.selectionEnd;
     renderLeads();
     renderReview();
     if (editId && !active.isConnected) {
-      const field = [...document.querySelectorAll("[data-draft]")].find(element => element.dataset.draft === editId);
+      const field = [...socialNodes("[data-draft]")].find(element => element.dataset.draft === editId);
       field?.focus({preventScroll:true});
       field?.setSelectionRange(start, end);
     }
@@ -550,7 +588,7 @@ async function refresh(replace = false) {
       paintList("#lead-list", empty("Lead data unavailable", "Your service connection needs attention."));
       paintList("#draft-list", empty("Review data unavailable", "Reconnect to retrieve pending replies."));
     }
-    document.querySelectorAll("[data-approve],[data-reject],[data-save]").forEach(button => button.disabled = true);
+    socialNodes("[data-approve],[data-reject],[data-save]").forEach(button => button.disabled = true);
   } finally {
     if (activeRefresh === request) {
       activeRefresh = null;
@@ -597,7 +635,7 @@ $("#import-inquiries").onclick=async()=>{
 $("#leads-prev").onclick=()=>{leadPage=Math.max(0,leadPage-1);renderLeads();};
 $("#leads-next").onclick=()=>{leadPage+=1;renderLeads();};
 function changeReview(step) {
-  document.querySelectorAll("[data-draft]").forEach(el=>edited.set(el.dataset.draft,el.value));
+  socialNodes("[data-draft]").forEach(el=>edited.set(el.dataset.draft,el.value));
   reviewIndex=Math.min(Math.max(0,reviewIndex+step),Math.max(0,data.drafts.length-1));
   renderReview();
 }
@@ -605,18 +643,29 @@ $("#review-prev").onclick=()=>changeReview(-1);
 $("#review-next").onclick=()=>changeReview(1);
 $("#search").oninput=()=>{leadPage=0;renderLeads();};
 $("#lead-filter").onchange=()=>{campaignFilter="";renderLeads();};
-document.addEventListener("input",event=>{if(event.target.dataset.draft) edited.set(event.target.dataset.draft,event.target.value);});
-document.addEventListener("input",event=>{
+function onSocialDraftInput(event){if(event.target.dataset.draft) edited.set(event.target.dataset.draft,event.target.value);}
+queryRoot.addEventListener("input", onSocialDraftInput);
+function onSocialDraftPersist(event){
   if(!event.target.dataset.draft) return;
   const id = event.target.dataset.draft;
   const source = data.drafts.find(item => (item.jeff_output?.draft_id || item.id) === id);
   persistEdit(id, event.target.value, source?.draft_text || "");
-});
-document.addEventListener("click",async event=>{
+}
+queryRoot.addEventListener("input", onSocialDraftPersist);
+async function onSocialActivate(event){
+  if (embeddedSocial) {
+    const link = event.target.closest?.("a[href^='#']");
+    if (link) {
+      const name = decodeURIComponent(link.getAttribute("href").slice(1));
+      event.preventDefault();
+      if (Object.hasOwn(titles, name)) showSocialPage(name);
+      else if (name === "workspace") queryRoot.querySelector("#workspace")?.focus();
+    }
+  }
   const el=event.target.closest("button,a");
   if(!el) return;
   if(el.dataset.filter) {$("#lead-filter").value=el.dataset.filter;campaignFilter="";renderLeads();}
-  if(el.dataset.campaign) {campaignFilter=el.dataset.campaign;$("#lead-filter").value="all";location.hash="leads";renderLeads();}
+  if(el.dataset.campaign) {campaignFilter=el.dataset.campaign;$("#lead-filter").value="all";showSocialPage("leads");renderLeads();}
   if(el.dataset.editCampaign) {
     const campaign=data.campaigns.find(item=>item.id===el.dataset.editCampaign);
     const form=$("#campaign-form");
@@ -627,7 +676,7 @@ document.addEventListener("click",async event=>{
       if(form.elements[key]) form.elements[key].value=value;
     }
     form.hidden=false;
-    location.hash="campaigns";
+    showSocialPage("campaigns");
     return;
   }
   if(el.dataset.archiveCampaign) {
@@ -701,13 +750,16 @@ document.addEventListener("click",async event=>{
     if (result && result.sends === 0) setNote("Recorded as not sent. This did not send the reply.");
     return;
   }
-});
+}
+queryRoot.addEventListener("click", onSocialActivate);
 $("#telegram-form").onsubmit=async event=>{
   event.preventDefault();
+  const form = event.currentTarget;
+  const values = Object.fromEntries(new FormData(form));
   if(!fresh){setNote("Refresh your connection first.");return;}
   try {
-    await call("/api/connections/telegram",{method:"PUT",body:JSON.stringify({...Object.fromEntries(new FormData(event.target)), enable_approvals: $("#telegram-approvals").checked})});
-    event.target.reset();
+    await call("/api/connections/telegram",{method:"PUT",body:JSON.stringify({...values, enable_approvals: $("#telegram-approvals").checked})});
+    form.reset();
     setNote("Bot connection saved.");
     refresh();
   } catch(error) {setNote(explain(error));}
@@ -720,52 +772,57 @@ $("#new-campaign").onclick=()=>{const form=$("#campaign-form");delete form.datas
 $("#cancel-campaign").onclick=()=>{$("#campaign-form").hidden=true;$("#new-campaign").focus();};
 $("#campaign-form").onsubmit=async event=>{
   event.preventDefault();
-  const button=event.target.querySelector('[type=submit]');
+  const form = event.currentTarget;
+  const button=form.querySelector('[type=submit]');
   button.disabled=true;
-  const id=event.target.dataset.id;
+  const id=form.dataset.id;
   const path=id?"/api/campaigns/"+encodeURIComponent(id):"/api/campaigns";
-  const result=await act(path,Object.fromEntries(new FormData(event.target)));
+  const result=await act(path,Object.fromEntries(new FormData(form)));
   button.disabled=false;
-  if(result?.id){event.target.reset();delete event.target.dataset.id;event.target.hidden=true;$("#new-campaign").focus();}
+  if(result?.id){form.reset();delete form.dataset.id;form.hidden=true;$("#new-campaign").focus();}
 };
 function formatBytes(n){return Number.isFinite(n)?(n/1024**3).toFixed(1)+" GB":"Unknown";}
-document.querySelector("#global-controls").onclick = async (event) => {
+queryRoot.querySelector("#global-controls").onclick = async (event) => {
   const action = event.target.dataset.action;
   if (!action) return;
   await act("/api/control", { scope: "global", action });
 };
 
-document.body.onclick = async (event) => {
-  const account = event.target.dataset.account;
-  const action = event.target.dataset.accountAction;
+async function onSocialAccountAction(event) {
+  const control = event.target;
+  const account = control.dataset.account;
+  const action = control.dataset.accountAction;
   if (account && action) {
     await act("/api/control", { scope: "account", action, account_id: account });
   }
-  if (event.target.dataset.resume && account) {
+  if (control.dataset.resume && account) {
     await act("/api/resume", { account_id: account, confirm: "resume" });
   }
-  const refreshId = event.target.dataset.refresh;
+  const refreshId = control.dataset.refresh;
   if (refreshId) {
     await act(`/api/refresh/${encodeURIComponent(refreshId)}`, {});
   }
-  if (event.target.dataset.approve) {
-    const id=event.target.dataset.approve;
+  if (control.dataset.approve) {
+    const id=control.dataset.approve;
     const original=data.drafts.find(d=>d.jeff_output.draft_id===id)?.draft_text;
     if(edited.has(id) && edited.get(id)!==original) {setNote("Save this revision before approving it.");return;}
-    await act("/api/drafts/approve", { draft_id: event.target.dataset.approve });
+    await act("/api/drafts/approve", { draft_id: id });
   }
-  if (event.target.dataset.reject) {
-    await act("/api/drafts/reject", { draft_id: event.target.dataset.reject });
+  if (control.dataset.reject) {
+    await act("/api/drafts/reject", { draft_id: control.dataset.reject });
   }
-};
+}
+queryRoot.addEventListener("click", onSocialAccountAction);
 
-document.querySelector("#limits-form").onsubmit = async (event) => {
+queryRoot.querySelector("#limits-form").onsubmit = async (event) => {
   event.preventDefault();
+  const form = event.currentTarget;
+  const ceilings = { us: Number(form.us.value), ng: Number(form.ng.value), account: Number(form.account.value) };
   try {
     const config = await call("/api/config");
-    config.limits.per_contact_daily.US = Number(event.target.us.value);
-    config.limits.per_contact_daily.NG = Number(event.target.ng.value);
-    config.limits.per_account_daily = Number(event.target.account.value);
+    config.limits.per_contact_daily.US = ceilings.us;
+    config.limits.per_contact_daily.NG = ceilings.ng;
+    config.limits.per_account_daily = ceilings.account;
     await call("/api/config", { method: "PUT", body: JSON.stringify({ config }) });
     refresh();
   } catch (error) {
@@ -773,12 +830,14 @@ document.querySelector("#limits-form").onsubmit = async (event) => {
   }
 };
 
-document.querySelector("#timing-form").onsubmit = async (event) => {
+queryRoot.querySelector("#timing-form").onsubmit = async (event) => {
   event.preventDefault();
+  const form = event.currentTarget;
+  const timing = { min: Number(form.min.value), max: Number(form.max.value) };
   try {
     const config = await call("/api/config");
-    config.timing.gap_min_seconds = Number(event.target.min.value);
-    config.timing.gap_max_seconds = Number(event.target.max.value);
+    config.timing.gap_min_seconds = timing.min;
+    config.timing.gap_max_seconds = timing.max;
     await call("/api/config", { method: "PUT", body: JSON.stringify({ config }) });
     refresh();
   } catch (error) {
@@ -786,18 +845,18 @@ document.querySelector("#timing-form").onsubmit = async (event) => {
   }
 };
 
-document.querySelector("#export-config").onclick = async () => {
+queryRoot.querySelector("#export-config").onclick = async () => {
   try {
     const payload = await call("/api/config/export");
-    document.querySelector("#config-json").value = payload.config;
+    queryRoot.querySelector("#config-json").value = payload.config;
   } catch (error) {
     setNote(explain(error));
   }
 };
 
-document.querySelector("#import-config").onclick = async () => {
+queryRoot.querySelector("#import-config").onclick = async () => {
   try {
-    const config = JSON.parse(document.querySelector("#config-json").value);
+    const config = JSON.parse(queryRoot.querySelector("#config-json").value);
     await call("/api/config", { method: "PUT", body: JSON.stringify({ config }) });
     refresh();
   } catch (error) {
@@ -805,24 +864,25 @@ document.querySelector("#import-config").onclick = async () => {
   }
 };
 
-document.querySelector("#account-form").onsubmit = async (event) => {
+queryRoot.querySelector("#account-form").onsubmit = async (event) => {
   event.preventDefault();
+  const form = event.currentTarget;
   await act("/api/accounts", {
-    account_id: event.target.account_id.value,
-    label: event.target.label.value,
+    account_id: form.account_id.value,
+    label: form.label.value,
   });
 };
 
-document.querySelector("#save-panel").onclick = async () => {
-  const text = document.querySelector("#panel-title").textContent + " " + (linkState ? linkState.textContent : "");
-  await act("/api/captures", { name: document.querySelector("#panel-title").textContent, text });
+queryRoot.querySelector("#save-panel").onclick = async () => {
+  const text = queryRoot.querySelector("#panel-title").textContent + " " + (linkState ? linkState.textContent : "");
+  await act("/api/captures", { name: queryRoot.querySelector("#panel-title").textContent, text });
 };
 
-document.querySelector("#screen-capture").onclick = () => act("/api/captures/screen", {});
-document.querySelector("#remote-backup").onclick = () => act("/api/backup/remote", {});
-document.querySelector("#local-backup").onclick = () => act("/api/backup/local", {});
+queryRoot.querySelector("#screen-capture").onclick = () => act("/api/captures/screen", {});
+queryRoot.querySelector("#remote-backup").onclick = () => act("/api/backup/remote", {});
+queryRoot.querySelector("#local-backup").onclick = () => act("/api/backup/local", {});
 
-document.querySelector("#download-backup").onclick = async () => {
+queryRoot.querySelector("#download-backup").onclick = async () => {
   try {
     const found = await call("/api/backup/local");
     if (!found.blob_b64) {
@@ -843,8 +903,8 @@ document.querySelector("#download-backup").onclick = async () => {
   }
 };
 
-document.querySelector("#restore-local").onclick = async () => {
-  document.body.classList.add("busy");
+queryRoot.querySelector("#restore-local").onclick = async () => {
+  socialRoot?.classList.add("busy");
   try {
     const found = await call("/api/backup/local");
     if (!found.blob_b64) {
@@ -862,14 +922,14 @@ document.querySelector("#restore-local").onclick = async () => {
   } catch (error) {
     setNote(explain(error));
   } finally {
-    document.body.classList.remove("busy");
+    socialRoot?.classList.remove("busy");
   }
 };
 
-document.querySelector("#check-update").onclick = async () => {
+queryRoot.querySelector("#check-update").onclick = async () => {
   try {
     const result = await call("/api/update");
-    const note = document.querySelector("#update-note");
+    const note = queryRoot.querySelector("#update-note");
     const text = result.update_available
       ? `A newer version is listed: ${result.latest}. Nothing is installed from this button.`
       : `No install. ${result.reason || "current"}. Current version ${result.current || "unknown"}. Checked ${result.checked_at || "now"}. A fresh check waits six hours.`;
@@ -881,11 +941,14 @@ document.querySelector("#check-update").onclick = async () => {
 };
 
 refresh();
-const socialRefreshTimer = setInterval(()=>{if(!document.hidden && !document.querySelector("input:focus,textarea:focus,select:focus"))refresh();},15000);
-const socialPanel = document.currentScript?.closest("[data-adrian-social]") ?? document.querySelector("[data-adrian-social]");
-socialPanel?.addEventListener("adrian-social:dispose", () => {
+const socialRefreshTimer = setInterval(()=>{if(!document.hidden && !queryRoot.querySelector("input:focus,textarea:focus,select:focus"))refresh();},15000);
+socialRoot?.addEventListener("adrian-social:dispose", () => {
   clearInterval(socialRefreshTimer);
-  window.removeEventListener("hashchange", onSocialHashChange);
-  document.body.classList.remove("busy");
+  queryRoot.removeEventListener("input", onSocialDraftInput);
+  queryRoot.removeEventListener("input", onSocialDraftPersist);
+  queryRoot.removeEventListener("click", onSocialActivate);
+  queryRoot.removeEventListener("click", onSocialAccountAction);
+  if (!embeddedSocial) window.removeEventListener("hashchange", onSocialHashChange);
+  socialRoot.classList.remove("busy");
 }, { once: true });
-socialPanel?.dispatchEvent(new Event("adrian-social:ready"));
+socialRoot?.dispatchEvent(new Event("adrian-social:ready"));
