@@ -1,3 +1,4 @@
+import { loadVoiceSettings } from "../src/lib/mind/voice/settings.ts";
 import { loadVoiceStages, VOICE_STAGES_KEY } from "../src/lib/mind/voice/provider-selection.ts";
 import { onceRetry, snapshotImages } from "../src/lib/mind/retry-fidelity.ts";
 import { resolveSendPath } from "../src/lib/mind/composer-modes.ts";
@@ -41,7 +42,7 @@ function fixture(overrides = {}) {
   const state = { speaking: false, call: { heard: "", reply: "", error: "" }, activeId: null };
   const context = {
     createVoiceStagesReceipt, recordVoiceStage, recordVoicePlayback, storeVoiceReceipt, loadVoiceStages, snapshotSpeakRetryParams,
-    onceRetry, speakRetryLabel, currentVoiceScope: { current: 'owner-a/chat' },
+    onceRetry, speakRetryLabel, loadVoiceSettings, currentVoiceScope: { current: 'owner-a/chat' },
     taskStream: { current: null }, dictationRef: { current: { phase: "idle" } }, document: { querySelector: () => null },
     activeId: null, effectiveProvider: "gemini", setSpeakingMessageId: () => {}, serverDictationRef: { current: null },
     preferenceStorage: { setItem: () => {}, getItem: key => key === VOICE_STAGES_KEY ? JSON.stringify({ inputProvider: "openai", outputProvider: "browser" }) : (overrides.localStorage ?? storage).getItem(key) },
@@ -319,4 +320,15 @@ test("a default auto-read uses the browser even with a selected cloud output", a
   utterance.onend();
   assert.equal((await pending).ok, true);
   assert.equal(host.calls.cloudSpeech, 0);
+});
+
+test("a held push-to-talk microphone takes priority over an arriving live reply", async () => {
+  const host = fixture({
+    localStorage: { getItem: key => key === "adrian-speak-activation" ? "push" : null },
+    voiceSession: { current: { isCapturing: true, isMuted: false } },
+  });
+  const result = await host.speak("live answer", "", "eve", undefined, true);
+  assert.equal(result.ok, false);
+  assert.equal(host.calls.cloudSpeech, 0);
+  assert.equal(host.calls.utterances.length, 0);
 });

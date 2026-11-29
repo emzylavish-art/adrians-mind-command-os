@@ -5511,7 +5511,14 @@ ${message.content}`;
   }
 
   async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false, browserReadAloud = false) {
-    if (text && (taskStream.current?.active || serverDictationRef.current || dictationRef.current.phase === "recording" || document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]') || (!liveAnswer && voiceSession.current?.isCapturing))) {
+    const captureBusy = () => {
+      const session = voiceSession.current;
+      const heldMic = session?.isCapturing && !session.isMuted && loadVoiceSettings(preferenceStorage).activation === "push_to_talk";
+      return taskStream.current?.active || serverDictationRef.current || dictationRef.current.phase === "recording"
+        || document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]')
+        || (session?.isCapturing && (!liveAnswer || heldMic));
+    };
+    if (text && captureBusy()) {
       return { ok: false as const, error: "Microphone in use. The reply is available as text." };
     }
     const stages = loadVoiceStages(preferenceStorage);
@@ -5635,6 +5642,7 @@ ${message.content}`;
             setNotice("Reply saved. Speech output is muted.");
             return;
           }
+          if (captureBusy()) throw Error("Microphone in use. The reply is available as text.");
           const resumeMicrophone = voiceSession.current?.pauseForReadAloud();
           try {
             if (outputProvider === "browser") {
