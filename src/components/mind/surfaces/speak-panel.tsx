@@ -1,3 +1,4 @@
+import { autoReadOutput } from "@/lib/mind/voice/settings";
 import { useAccountPreferences } from "../account-preferences-context";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -97,11 +98,11 @@ function readPins(): string[] {
     const storedVoice = readStoredVoiceChoice(preferenceStorage);
     const storedStyle = readKey(STYLE_KEY);
     const storedRate = readKey(RATE_KEY);
-    const storedAuto = readKey(AUTO_READ_KEY);
+    const storedAuto = autoReadOutput(preferenceStorage);
     setVoice(storedVoice);
     if (isStyle(storedStyle)) setStyle(storedStyle);
     if (isRate(storedRate)) setRate(storedRate);
-    setAutoRead(storedAuto === "on");
+    setAutoRead(storedAuto !== null);
     setPins(readPins());
     setSavedNote("Loaded the voice, style, pace, and saved lines already stored in this browser.");
     return () => {

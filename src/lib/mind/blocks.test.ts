@@ -18,3 +18,12 @@ describe("message blocks", () => {
     if (blocks[0]?.kind === "text") assert.match(blocks[0].text, /<script>/);
   });
 });
+
+it("preserves indentation, literal shorter fences, and unfinished streamed code", () => {
+  assert.deepEqual(splitBlocks("~~~~md\r\n  example\r\n~~~\r\n~~~~"), [
+    { kind: "code", lang: "md", code: "  example\r\n~~~" },
+  ]);
+  assert.deepEqual(splitBlocks("```ts\n  const n = 1;\n"), [
+    { kind: "code", lang: "ts", code: "  const n = 1;\n" },
+  ]);
+});

@@ -15,3 +15,13 @@ test("tool calls require valid bounded JSON and recipes cannot create arbitrary 
   assert.equal(reusableCommand("search the web for browser accessibility"), true);
   assert.deepEqual(readOperatorRecipes('{"repo list":"access my GitHub","bad":"exec arbitrary.sh"}'), { "repo list": "access my GitHub" });
 });
+
+test("shared surfaces recognize explicit browsing and common live public questions", () => {
+  assert.deepEqual(operatorTool("Can you browse the web for Lagos rainfall?"), { kind: "web", query: "Lagos rainfall?" });
+  for (const query of ["What's the weather like in Lagos today?", "What are the latest headlines about spaceflight?"]) {
+    assert.deepEqual(operatorTool(query), { kind: "web", query });
+  }
+  for (const query of ["What is the latest news about my workspace?", "Explain how to search online", "What's the weather in Lagos? Don't browse."]) {
+    assert.equal(operatorTool(query), null);
+  }
+});

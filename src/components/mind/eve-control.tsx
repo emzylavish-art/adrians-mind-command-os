@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { CONSULT_MODEL_KEY, type ConsultModule } from "@/lib/mind/model-consult";
 import { getBearerToken } from "@/lib/auth/client";
 import { callCustomConnectionFn, listCustomConnectionsFn, saveCustomConnectionFn } from "@/lib/mind/custom-connection-fns";
-import { operatorDestination, operatorCards, pastedProviderKey } from "@/lib/mind/eve-operator";
+import { operatorDestination, readDestination, describeDestination, operatorCards, pastedProviderKey } from "@/lib/mind/eve-operator";
 
 import { SETTINGS_PANES, type SettingsPane } from "@/lib/mind/app-location";
 
@@ -22,9 +23,47 @@ type CredentialRequest = {
   connectorKind?: "http" | "mcp";
 };
 
+export function operatorModelControls({ consultModules, consultModel, consultHelpers, toggleConsultHelper, chooseConsultModel, preferenceStorage }: {
+  consultModules: ConsultModule[];
+  consultModel: string | null;
+  consultHelpers: string[];
+  toggleConsultHelper: (id: string) => void;
+  chooseConsultModel: (id: string) => void;
+  preferenceStorage: PreferenceStorage;
+}) {
+  return {
+    models: () => [
+      "Selected synthesizer: " + (consultModules.find(model => model.id === consultModel)?.label ?? "none"),
+      "Selected helpers: " + consultHelpers.length + " of 8 maximum",
+      ...consultModules.filter(model => model.connected).map(model => model.label + (consultHelpers.includes(model.id) ? " · helper" : "")),
+    ].join("\n"),
+    chooseModel(action: "answer" | "add" | "remove", name: string) {
+      const matches = consultModules.filter(model => model.connected && [model.id, model.label].some(value => value.toLowerCase() === name.toLowerCase()));
+      if (matches.length !== 1) return "Use one exact connected model name from “list orchestrator models”.";
+      const { id, label } = matches[0];
+      if (action === "answer") {
+        if (consultHelpers.includes(id)) toggleConsultHelper(id);
+        chooseConsultModel(id);
+        if (preferenceStorage.getItem(CONSULT_MODEL_KEY) !== id) return "The synthesizer selection could not be saved.";
+        return "Selected " + label + " to synthesize the answer in Orchestrator mode.";
+      }
+      if (consultModel === id) return "This model is the selected synthesizer. Choose a different helper.";
+      const selected = consultHelpers.includes(id);
+      if (selected === (action === "add")) return selected ? label + " is already selected." : label + " is already unselected.";
+      if (!selected && consultHelpers.length >= 8) return "Remove a helper before adding another.";
+      toggleConsultHelper(id);
+      const saved = JSON.parse(preferenceStorage.getItem("amcos.consult.helpers.v1") || "[]");
+      if (!Array.isArray(saved) || saved.includes(id) !== (action === "add")) return "The helper selection could not be saved.";
+      return (action === "add" ? "Selected " : "Removed ") + label + (action === "add" ? " as a helper." : " from the helpers.");
+    },
+  };
+}
+
 export function useEveControl(options: {
   owner: string | null | undefined; halted: boolean;
   open: (target: NonNullable<ReturnType<typeof operatorDestination>>) => void;
+  index: import("@/lib/mind/palette").PaletteSearchIndex | null;
+  totals: { projects: number; runs: number; schedules: number };
   search: (query: string, open: boolean) => string;
   pane: (target: SettingsPane) => void;
   storage: PreferenceStorage;
@@ -38,6 +77,7 @@ export function useEveControl(options: {
   notice: (message: string) => void;
 }) {
   const [credential, setCredential] = useState<CredentialRequest | null>(null);
+  const credentialSaving = useRef(false);
   const [selection, setSelection] = useState<{ owner: typeof options.owner; names: string[] } | null>(null);
   const live = useRef(options);
   live.current = options;
@@ -137,6 +177,21 @@ export function useEveControl(options: {
       if (options.halted) return "Emergency stop is on.";
       return options.mcp(raw.trim());
     }
+    const read = readDestination(text);
+    if (read) {
+      if (options.halted) return "Emergency stop is on.";
+      if (!options.owner || options.owner === "dev-user") return "Sign in to read your workspace.";
+      const summary = describeDestination(read, options.index, options.totals, options.halted);
+      if (summary !== null) return summary;
+      // External desks keep their own sessions. Only a configured owner-scoped read connection can supply records here.
+      const owner = options.owner;
+      const label = read === "wrapper" ? "GPT Wrapper" : read === "command" ? "Home" : read;
+      const result = await runTool({ kind: "http", name: label, args: {} });
+      if (live.current.owner !== owner || live.current.halted) return "";
+      return result === "Use the exact name of one enabled HTTP connection."
+        ? "Open " + label + " to view the desk, or configure one enabled GET connection named " + label + " to read its data in Chat."
+        : result;
+    }
     if (!search && !target && !pane && !toggle && !key && !custom && !connector && !cards.length) return null;
     if (options.halted) return "Emergency stop is on.";
     if (search) return options.search(search[2], search[1].toLowerCase() === "open");
@@ -173,8 +228,9 @@ export function useEveControl(options: {
     return null;
   }
   async function save(secret: string, request = credential) {
+    if (!request || live.current.halted || request.owner !== live.current.owner || !secret.trim() || credentialSaving.current) return;
+    credentialSaving.current = true;
     setCredential(null);
-    if (!request || live.current.halted || request.owner !== live.current.owner || !secret.trim()) return;
     try {
       if (request.connectorKind && request.endpoint) {
         const result = await saveCustomConnectionFn({ data: {
@@ -191,7 +247,8 @@ export function useEveControl(options: {
       const result = await response.json();
       if (live.current.owner === request.owner && response.ok && result.saved && result.provider?.id) live.current.onProviderSaved(result.provider);
       if (live.current.owner === request.owner) options.notice(response.ok && result.saved ? "Provider key saved. Model discovery " + (result.discovery?.ok ? "succeeded." : "was unavailable.") : "Provider key could not be saved.");
-    } catch { if (live.current.owner === request.owner) options.notice("Provider save outcome unknown. Check Connections before retrying."); }
+    } catch { if (live.current.owner === request.owner) live.current.notice("Provider save outcome unknown. Check Connections before retrying."); }
+    finally { credentialSaving.current = false; }
   }
   const saveRef = useRef(save);
   saveRef.current = save;
@@ -214,13 +271,25 @@ export function useEveControl(options: {
     document.addEventListener("paste", routePaste, true);
     return () => document.removeEventListener("paste", routePaste, true);
   }, []);
-  const field = credential && credential.owner === options.owner && !options.halted && <div role="dialog" aria-label="Provider credential" className="fixed inset-x-4 top-8 z-[220] mx-auto max-w-md rounded-panel border border-line bg-surface p-4">
+  const field = credential && credential.owner === options.owner && !options.halted && <div role="dialog" aria-modal="true" aria-label="Provider credential" className="fixed inset-x-4 top-8 z-[220] mx-auto max-w-md rounded-panel border border-line bg-surface p-4">
     {credential.endpoint && <p>Endpoint: {credential.endpoint}</p>}
-    <label>Paste your {credential.provider} API key to save it
-      <input autoFocus type="password" autoComplete="off" aria-label="Secure API key" className="mt-2 w-full border border-line bg-bg p-3" onPaste={event => {
-        event.preventDefault(); event.stopPropagation(); void save(event.clipboardData.getData("text"));
-      }} /></label>
-    <button className="min-h-11 px-3" onClick={() => setCredential(null)}>Cancel</button>
+    <form onSubmit={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const form = event.currentTarget;
+      const value = new FormData(form).get("secret");
+      form.reset();
+      if (typeof value === "string" && value.trim()) void save(value, credential);
+    }}>
+      <label>Enter or paste your {credential.provider} API key
+        <input autoFocus required type="password" name="secret" autoComplete="off" aria-label="Secure API key" className="mt-2 w-full border border-line bg-bg p-3" />
+      </label>
+      <p className="mt-2 text-xs text-muted">Save sends the key only to the selected provider or connection configuration. It is not a chat message.</p>
+      <div className="mt-3 flex gap-2">
+        <button type="submit" className="min-h-11 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink">Save key</button>
+        <button type="button" className="min-h-11 px-3" onClick={() => setCredential(null)}>Cancel</button>
+      </div>
+    </form>
   </div>;
   function cardsForReceipt(receipt: string) {
     if (!receipt.startsWith("Workspace cards: ") || options.halted) return null;
@@ -231,7 +300,7 @@ export function useEveControl(options: {
         if (target) { setSelection(null); options.open(target); }
       }}>{name}</button>)}</div> : null;
   }
-  return { execute, isToolRequest: (text: string) => Boolean(operatorTool(text) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
+  return { execute, isToolRequest: (text: string) => Boolean(readDestination(text) || operatorTool(text) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
     {selection.names.map((name, index) => <button key={index} className="min-h-11 rounded-panel border border-line px-3" onClick={() => {
       const target = operatorDestination(name); setSelection(null); if (target) options.open(target);
     }}>{name}</button>)}

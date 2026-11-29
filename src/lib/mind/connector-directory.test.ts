@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { curatedConnectors, parseRegistryPage, registryPageUrl } from "./connector-directory.ts";
+import { curatedConnectors, parseApiDirectory, parseRegistryPage, registryPageAdvance, registryPageUrl } from "./connector-directory.ts";
 
 const meta = { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true } };
 test("registry search and cursor are scoped and encoded", () => {
@@ -51,4 +51,23 @@ test("featured service marks exist and the public API index contains distinct, s
   }
   assert.equal(ids.size, catalog.entries.length);
   assert(ids.size >= 1000);
+});
+
+test("registry paging detects longer cursor cycles without claiming completeness", () => {
+  assert.deepEqual(registryPageAdvance("page-b", "page-a", ["", "page-a", "page-b"]), { cursor: "", repeated: true });
+  assert.deepEqual(registryPageAdvance("page-a", "page-a", []), { cursor: "", repeated: true });
+  assert.deepEqual(registryPageAdvance("page-a", "page-b", ["", "page-a"]), { cursor: "page-b", repeated: false });
+  assert.deepEqual(registryPageAdvance("page-a", "", []), { cursor: "", repeated: false });
+});
+test("API directory counts unique valid specifications and omits unsafe or malformed entries", () => {
+  const row = { id: "example:1", title: "Example", category: "developer", logo: "https://api.apis.guru/v2/cache/logo/x.png", specification: "https://api.apis.guru/v2/specs/example/1/openapi.json" };
+  const result = parseApiDirectory({ entries: [row, row, null, { ...row, id: "bad", specification: "javascript:alert(1)" }, { ...row, id: "second", logo: "https://example.invalid/secret" }] });
+  assert.equal(result.items.length, 2);
+  assert.equal(result.omitted, 3);
+  assert.equal(result.items[1].logo, "");
+  assert.throws(() => parseApiDirectory({ entries: [null] }));
+  const catalog = JSON.parse(readFileSync(new URL("../../../public/catalog/apis.json", import.meta.url), "utf8"));
+  const actual = parseApiDirectory(catalog);
+  assert.equal(actual.items.length, catalog.entries.length);
+  assert.equal(actual.omitted, 0);
 });

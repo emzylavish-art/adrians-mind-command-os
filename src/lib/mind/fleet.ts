@@ -925,11 +925,14 @@ export function setScheduleEnabled(ws: Workspace, id: string, enabled: boolean, 
   return { ...ws, schedules: ws.schedules.map((job) => {
     if (job.id !== id || job.enabled === enabled) return job;
     let nextRunAt = job.nextRunAt;
+    if (enabled && (!Number.isFinite(Date.parse(nextRunAt)) || !Number.isFinite(Date.parse(now)))) {
+      return { ...job, enabled: false, lastError: "The schedule has an invalid due time. Nothing was queued." };
+    }
     if (enabled && job.clockHour != null) {
       const zone = clockZone(job.timeZone);
       if (!zone.ok) return { ...job, enabled: false, lastError: zone.error };
-      if (!runMissed && nextRunAt <= now) nextRunAt = nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0).at;
-    } else if (enabled && !runMissed && nextRunAt <= now) {
+      if (!runMissed && Date.parse(nextRunAt) <= Date.parse(now)) nextRunAt = nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0).at;
+    } else if (enabled && !runMissed && Date.parse(nextRunAt) <= Date.parse(now)) {
       nextRunAt = new Date(Date.parse(now) + job.intervalMinutes * 60_000).toISOString();
     }
     return { ...job, enabled, nextRunAt, recoveryPending: false, recoveryApprovalFor: enabled && runMissed ? nextRunAt : undefined };
@@ -1472,10 +1475,16 @@ export function reviewMissedSchedule(ws: Workspace, id: string, runLatest: boole
 }
 
 export function runDueSchedules(ws: Workspace, now: string, environment: NonNullable<ScheduleJob["executionTarget"]> = "browser"): Workspace {
-  if (ws.halted || !ws.schedules.some((job) => job.enabled && job.nextRunAt <= now)) return ws;
+  const nowMs = Date.parse(now);
+  const dueForTarget = (job: ScheduleJob) => job.enabled && (job.executionTarget ?? "browser") === environment &&
+    (!Number.isFinite(Date.parse(job.nextRunAt)) || Date.parse(job.nextRunAt) <= nowMs);
+  if (ws.halted || !Number.isFinite(nowMs) || !ws.schedules.some(dueForTarget)) return ws;
   let next = ws;
   const jobs = ws.schedules.map(job => {
-    if (!job.enabled || job.nextRunAt > now || (job.executionTarget ?? "browser") !== environment) return job;
+    if (!dueForTarget(job)) return job;
+    if (!Number.isFinite(Date.parse(job.nextRunAt))) {
+      return { ...job, enabled: false, lastAttemptAt: now, lastError: "The schedule has an invalid due time. Nothing was queued." };
+    }
     if (job.chatId && !next.chats.some(chat => chat.id === job.chatId && !chat.temporary && !chat.archived)) {
       return { ...job, enabled: false, lastAttemptAt: now, lastError: "The scheduled conversation is unavailable." };
     }
@@ -1484,7 +1493,12 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     if (job.clockHour != null && !clockZone(job.timeZone).ok) {
       return { ...job, enabled: false, lastAttemptAt: now, lastError: "Enter a valid time zone." };
     }
-    const recovery = scheduleOccurrences(job.recoveryApprovalFor === job.nextRunAt ? { ...job, missedPolicy: "latest" } : job, now);
+    let recovery: ReturnType<typeof scheduleOccurrences>;
+    try {
+      recovery = scheduleOccurrences(job.recoveryApprovalFor === job.nextRunAt ? { ...job, missedPolicy: "latest" } : job, now);
+    } catch {
+      return { ...job, enabled: false, lastAttemptAt: now, lastError: "The next schedule occurrence is invalid. Nothing was queued." };
+    }
     if (recovery.needsReview) return { ...job, enabled: false, recoveryPending: true, missedOccurrences: recovery.missed, lastAttemptAt: now, lastError: "This schedule missed its time. Review the missed occurrence before resuming." };
     const occurrences = [...(job.occurrences ?? [])];
     const activeIds = new Set([job.lastQueuedRunId, ...occurrences.map((entry) => entry.runId)]);

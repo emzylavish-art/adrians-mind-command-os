@@ -24,7 +24,7 @@ function sqlAdapter(db: PGlite | Transaction): Sql {
 test("two hosted scheduler requests commit a single occurrence and honor a stop committed after preflight", async () => {
   const db = await PGlite.create();
   try {
-    for (const name of ["0002_mind.sql", "0003_fleet.sql"]) {
+    for (const name of ["0002_mind.sql", "0003_fleet.sql", "0020_c1_device_coordination.sql"]) {
       await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
     }
     const sql = sqlAdapter(db);

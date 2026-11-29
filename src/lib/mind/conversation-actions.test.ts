@@ -66,3 +66,31 @@ it("schedules identically named conversations by ID and rejects a temporary sour
   assert.equal(scheduleConversation(second.ws, "New title", "a").created, false);
   assert.equal(scheduleConversation(second.ws, "Temp", "c").created, false);
 });
+
+
+it("quotes only represented message IDs and keeps the source context restrictions", () => {
+  const source: Chat = {
+    ...chat("a"),
+    contextPolicy: { history: false, projectDocuments: false, projectConversations: false, research: false, saveMemories: false },
+    messages: [
+      ...Array.from({length: 3}, (_, i) => ({id: "old-" + i, role: "user" as const, content: "old", at: "2026-11-21T00:00:00Z"})),
+      ...Array.from({length: 6}, (_, i) => ({id: "recent-" + i, role: "user" as const, content: i === 0 ? "x".repeat(1900) : "recent", at: "2026-11-21T00:00:00Z"})),
+    ],
+  };
+  const opened = quoteIntoNewChat({ ...emptyWorkspace(), chats: [source] }, source);
+  const created = opened.ws.chats.find(item => item.id === opened.chatId)!;
+  assert.deepEqual(created.quotedFrom?.messageIds, ["recent-0"]);
+  assert.deepEqual(created.contextPolicy, source.contextPolicy);
+  assert.notEqual(created.contextPolicy, source.contextPolicy);
+  assert.match(created.messages[0]!.content, /Excerpt shortened/);
+});
+
+it("does not schedule archived or deleted conversation identities", () => {
+  const ws = {...emptyWorkspace(), chats: [{...chat("archived"), archived: true}, chat("deleted")], deletedChatIds: ["deleted"]};
+  for (const id of ["archived", "deleted"]) {
+    const result = scheduleConversation(ws, "Weekly", id);
+    assert.equal(result.created, false);
+    assert.ok(result.error);
+    assert.equal(result.ws, ws);
+  }
+});

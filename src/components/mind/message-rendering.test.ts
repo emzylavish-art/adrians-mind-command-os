@@ -34,11 +34,11 @@ test("AA062 actual historical message components do not reparse on stream update
   let calls = 0, usedHandler = -1;
   const images = [{ dataUrl: "data:image/png;base64,aGVsbG8=", name: "Fixture" }];
   const history = "HISTORICAL_FIXTURE\n**Saved answer**\n```ts\nconst answer = 42;\n```";
-  const originalSplit = String.prototype.split;
-  String.prototype.split = function (this: string, separator: unknown, limit?: number) {
-    if (String(this).startsWith("HISTORICAL_FIXTURE") && separator === "```") calls++;
-    return Reflect.apply(originalSplit, this, [separator, limit]) as string[];
-  } as typeof String.prototype.split;
+  const originalMatchAll = String.prototype.matchAll;
+  String.prototype.matchAll = function (this: string, pattern: RegExp) {
+    if (String(this).startsWith("HISTORICAL_FIXTURE") && pattern.source.startsWith("^ {0,3}")) calls++;
+    return originalMatchAll.call(this, pattern);
+  };
   function Host({ tick, text }: { tick: number; text: string }) {
     const actions = useMessageMediaActions({ onEditImagine() {}, onSaveImage() { usedHandler = tick; }, onDownloadImage() {} });
     return createElement("main", {}, createElement(MemoAnswerTabs, { text, images, onEditImagine: actions.editImage, onSaveImage: actions.saveImage, onDownloadImage: actions.downloadImage }), createElement(MemoMessageBody, { text: "Historical user message", onEditImagine: actions.editImage, onSaveImage: actions.saveImage, onDownloadImage: actions.downloadImage }), createElement(MemoAnswerTabs, { text: `Live token ${tick}` }));
@@ -55,7 +55,7 @@ test("AA062 actual historical message components do not reparse on stream update
     assert.ok(calls > mountedCalls, "A real historical edit is reparsed and rendered");
     assert.match(container.textContent ?? "", /Changed historical text/);
   } finally {
-    String.prototype.split = originalSplit;
+    String.prototype.matchAll = originalMatchAll;
     await act(async () => root.unmount()); container.remove?.();
   }
 });

@@ -24,8 +24,14 @@ export function nextClock(nowIso: string, timeZone: string, hour: number, minute
   const zone = resolved.zone;
   const format = clockFormat(zone);
   const start = Date.parse(nowIso);
-  const origin = Math.floor((Number.isFinite(start) ? start : Date.now()) / 60_000) * 60_000;
   const previous = Date.parse(previousOccurrence ?? "");
+  if (!Number.isFinite(start) || (previousOccurrence !== undefined && !Number.isFinite(previous))) {
+    throw new Error("The schedule has an invalid due time. Nothing was queued.");
+  }
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+    throw new Error("Enter a valid clock hour and minute.");
+  }
+  const origin = Math.floor(start / 60_000) * 60_000;
   const previousDay = Number.isFinite(previous) ? format.format(previous).split(",")[0] : undefined;
   const desired = String(hour).padStart(2, "0") + ":" + String(minute).padStart(2, "0");
   for (let step = 1; step <= 72 * 60; step += 1) {

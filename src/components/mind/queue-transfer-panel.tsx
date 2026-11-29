@@ -4,16 +4,21 @@ import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { type QueueTransferBinding, transferableCue, transferIdPattern } from "@/lib/mind/queue-transfer";
 import type { CuedMessage } from "@/lib/mind/message-cue";
 
-type TransferItem = { id: string; state: "waiting" | "claimed"; createdAt: string };
+type TransferItem = { id: string; state: "waiting" | "claimed"; createdAt: string; claimRevision?: string | null };
 type Reply = { error?: string; items?: TransferItem[]; item?: unknown; saved?: string; received?: string; cancelled?: string };
 type Receipt = { token: string; savedLocally?: boolean };
 
-export function QueueTransferPanel({ binding, local }: { binding: QueueTransferBinding; local: CuedMessage[] }) {
+export function QueueTransferPanel(props: { binding: QueueTransferBinding; local: CuedMessage[] }) {
+  return <ScopedQueueTransferPanel key={JSON.stringify([props.binding.owner, props.binding.scope])} {...props} />;
+}
+
+function ScopedQueueTransferPanel({ binding, local }: { binding: QueueTransferBinding; local: CuedMessage[] }) {
   const [rows, setRows] = useState<TransferItem[] | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const inFlight = useRef(false);
   useEffect(() => {
     const lifecycle = new AbortController();
     controller.current = lifecycle;
@@ -43,8 +48,9 @@ export function QueueTransferPanel({ binding, local }: { binding: QueueTransferB
   }
 
   async function run(work: (signal: AbortSignal) => Promise<string>) {
-    if (busy || !controller.current) return;
+    if (inFlight.current || !controller.current || controller.current.signal.aborted) return;
     const { signal } = controller.current;
+    inFlight.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -53,10 +59,10 @@ export function QueueTransferPanel({ binding, local }: { binding: QueueTransferB
       if (!signal.aborted) { setRows(result.items ?? []); setNotice(message); }
     } catch (error) {
       if (!signal.aborted) setNotice(error instanceof Error ? error.message : "The device queue is unavailable.");
-    } finally { if (!signal.aborted) setBusy(false); }
+    } finally { inFlight.current = false; if (!signal.aborted) setBusy(false); }
   }
 
-  function recover(id: string) {
+  function recover(id: string, claimRevision?: string) {
     void run(async signal => {
       let receipt = readReceipt(id);
       if (!receipt) {
@@ -65,7 +71,7 @@ export function QueueTransferPanel({ binding, local }: { binding: QueueTransferB
       }
       const data = { id, claimId: receipt.token };
       if (!receipt.savedLocally) {
-        const result = await request("claim", data, signal);
+        const result = await request(claimRevision ? "reclaim" : "claim", { ...data, ...(claimRevision ? { claimRevision, confirmed: true } : {}) }, signal);
         signal.throwIfAborted();
         const item = transferableCue(result.item);
         if (!item || item.id !== id) throw new Error("The saved draft could not be verified.");
@@ -101,16 +107,26 @@ export function QueueTransferPanel({ binding, local }: { binding: QueueTransferB
         <p className="queue-message">Saved draft {index + 1} · {new Date(row.createdAt).toLocaleString()}{row.state === "claimed" ? " · recovery started" : ""}</p>
         <div className="queue-actions">
           {(row.state === "waiting" || ownClaim) && <button type="button" className="queue-action" disabled={busy} onClick={() => recover(row.id)}>{row.state === "waiting" ? "Recover to this queue" : "Continue recovery"}</button>}
-          {review !== row.id ? <button type="button" className="queue-action" disabled={busy} onClick={() => setReview(row.id)}>Remove saved copy</button> : <>
+          {row.state === "claimed" && !ownClaim && <>
+            <p className="queue-description">Another tab started recovery. The account copy is protected. If that tab is lost, you can take over a held copy here.</p>
+            {review !== row.id ? <button type="button" className="queue-action" disabled={busy || !row.claimRevision} onClick={() => setReview(row.id)}>Review recovery takeover</button> : <>
+              <p className="queue-description">The other device may already hold a copy. Check for duplicates before sending. Taking over will not send anything.</p>
+              <button type="button" className="queue-action" disabled={busy || !row.claimRevision} onClick={() => { setReview(null); recover(row.id, row.claimRevision ?? undefined); }}>Recover held copy here</button>
+              <button type="button" className="queue-action" onClick={() => setReview(null)}>Cancel review</button>
+            </>}
+          </>}
+          {(row.state === "waiting" || ownClaim) && (review !== row.id ? <button type="button" className="queue-action" disabled={busy} onClick={() => setReview(row.id)}>Remove saved copy</button> : <>
             <p className="queue-description">This removes the account copy. Drafts already on a device are kept.</p>
             <button type="button" className="queue-action" disabled={busy} onClick={() => void run(async signal => {
-              const result = await request("cancel", { id: row.id }, signal);
+              const result = await request("cancel", { id: row.id, claimId: ownClaim?.token }, signal);
               if (result.cancelled !== row.id) throw new Error("Removal could not be confirmed.");
+              signal.throwIfAborted();
+              sessionStorage.removeItem(recoveryKey(row.id));
               setReview(null);
               return "Saved copy removed.";
             })}>Confirm removal</button>
             <button type="button" className="queue-action" onClick={() => setReview(null)}>Keep copy</button>
-          </>}
+          </>)}
         </div>
       </li>;
     })}</ul>}

@@ -1,5 +1,7 @@
 # Production deploy checklist
 
+This file is a historical draft. It is not a production receipt and it is not authorization to deploy, merge, or run SQL. Current `package.json` `build` does not run `scripts/migrate.mjs`. The separate command is `npm run db:migrate`. Hosted Postgres does not apply migrations during `npm run build`.
+
 Status: drafted only. Nothing in this checklist has been deployed, pushed, or applied to production.
 
 Candidate: `feature/adrian-build-kimi-hosted` at `8efad63570e5b8aac9a2dc5567caabcff8377f8d`.
@@ -37,7 +39,7 @@ It creates, if missing:
 - `mind_kimi_session_project_idx`
 - `mind_kimi_event_session_idx`
 
-`npm run build` runs `scripts/migrate.mjs`. On Vercel, only a production deployment may apply SQL. A preview deployment skips migrations even if it inherits `DATABASE_URL`. Each pending file runs in one transaction and is recorded in `_migrations`. A failed file is rolled back and is not recorded.
+`npm run build` does not run `scripts/migrate.mjs`. The sentence that used to say otherwise was false for the current build script. SQL is not applied by the website build. A separate `npm run db:migrate` is the migrator, and this historical draft does not authorize running it. The migrator, when separately authorized, runs each pending file in one transaction and records it in `_migrations`. A failed file is rolled back and is not recorded.
 
 The production database already reports that `DATABASE_URL` or `POSTGRES_URL` is set. This sandbox cannot see `_migrations`, so it is not known whether `0001` through `0007` are recorded. A production build will apply every unrecorded file in `migrations/`, not only `0008`. Confirm that before the production build starts.
 
@@ -61,7 +63,7 @@ A preview deployment is the safer first look. It will not apply `0008`. It can s
 
 Push only `feature/adrian-build-kimi-hosted`. Do not merge it to `main` unless that is separately authorized.
 
-Deploy through the existing `adrians-mind` project. Read the build log for `[migrate] applied 0008_kimi_runtime.sql` or `[migrate] up to date.` A preview log that says migrations were skipped is expected and is not production proof.
+Do not treat a website build log as proof that SQL ran. `npm run build` does not run `scripts/migrate.mjs`. A migrate log is production proof only after a separately authorized `npm run db:migrate` against an isolated or explicitly approved database. This paragraph is not that authorization.
 
 After Vercel reports READY, check that the production alias `https://adrians-mind.vercel.app` serves `8efad63`, or the newer SHA that was explicitly approved. A READY deployment object is not enough.
 

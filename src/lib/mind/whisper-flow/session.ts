@@ -5,7 +5,7 @@
  * Optional LLM refine is non-blocking and toggleable.
  */
 
-import { captureInsertTarget, insertTextAtCaret, type InsertTarget } from "./insert.ts";
+import { captureInsertTarget, insertTextAtCaret, isEditableTarget, type InsertTarget } from "./insert.ts";
 import { parseVoiceCommands, commandToInsert, type VoiceCommand } from "./commands.ts";
 import { refineDictationLocal } from "./refine.ts";
 import {
@@ -14,8 +14,8 @@ import {
   reduceWhisperFlow,
 } from "./machine.ts";
 import type { WhisperFlowState } from "./types.ts";
-import { whisperFlowSupported, mapWhisperMicError, WHISPER_UNSUPPORTED } from "./errors.ts";
-import { createWhisperCapture, type WhisperCapture } from "./capture.ts";
+import { mapWhisperMicError } from "./errors.ts";
+import { createWhisperCapture, type WhisperCapture, type WhisperChunk } from "./capture.ts";
 import { transcribeWhisperChunk, type TranscribeFn } from "./client.ts";
 import { DICTATE_MIC_TIMEOUT_MS, withDictateTimeout } from "./dictate-timeout.ts";
 
@@ -51,6 +51,9 @@ export type WhisperSessionHandlers = {
   llmRefineEnabled?: boolean;
   transcribe?: TranscribeFn;
   speechCtor?: () => BrowserSpeechCtor | null;
+  requireBrowserSpeech?: () => boolean;
+  getTarget?: () => InsertTarget;
+  captureFactory?: typeof createWhisperCapture;
   language?: () => string;
   formatTranscript?: (raw: string) => string;
   canInsert?: () => boolean;
@@ -136,7 +139,10 @@ export function createWhisperSession(handlers: WhisperSessionHandlers): WhisperS
   let mode: "browser" | "stt" | "none" = "none";
   let userStopped = false;
   let paused = false;
-  let finalBuffer = "";
+  let generation = 0;
+  let browserCtor: BrowserSpeechCtor | null = null;
+  let queue: Promise<void> = Promise.resolve();
+  let finishing: Promise<void> | null = null;
   let levelTimer: ReturnType<typeof setInterval> | null = null;
   let abortTranscribe: AbortController | null = null;
 
@@ -154,7 +160,8 @@ export function createWhisperSession(handlers: WhisperSessionHandlers): WhisperS
   };
 
   const commitSegment = (raw: string) => {
-    if (handlers.canInsert && !handlers.canInsert()) return;
+    if (target.kind === "none" || !target.el.isConnected || !isEditableTarget(target.el) || (handlers.canInsert && !handlers.canInsert())) return;
+    const run = generation;
     const result = applyCommandsAndRefine(handlers.formatTranscript?.(raw) ?? raw, { addPunctuation: true });
 
     for (const cmd of result.commands) {
@@ -183,67 +190,11 @@ export function createWhisperSession(handlers: WhisperSessionHandlers): WhisperS
 
     let combined = "";
     for (const piece of result.insertPieces) {
-      // Punctuation should not get an extra leading space from insert helper trim rules oddly —
-      // insertTextAtCaret trims; for control chars pass through carefully.
-      if (piece === "\n" || piece === "\n\n") {
-        if (target.kind === "input") {
-          const el = target.el;
-          const start = typeof el.selectionStart === "number" ? el.selectionStart : el.value.length;
-          const end = typeof el.selectionEnd === "number" ? el.selectionEnd : start;
-          const value = `${el.value.slice(0, start)}${piece}${el.value.slice(end)}`;
-          const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-          const desc = Object.getOwnPropertyDescriptor(proto, "value");
-          if (desc?.set) desc.set.call(el, value);
-          else el.value = value;
-          const caret = start + piece.length;
-          try {
-            el.setSelectionRange(caret, caret);
-          } catch {
-            /* ignore */
-          }
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          target.start = caret;
-          target.end = caret;
-        } else if (target.kind === "contenteditable") {
-          insertTextAtCaret(target, piece === "\n\n" ? "\n\n" : "\n");
-        }
-        combined += piece;
-        continue;
-      }
-      if (piece === "." || piece === "," || piece === "?" || piece === "!") {
-        if (target.kind === "input") {
-          const el = target.el;
-          const start = typeof el.selectionStart === "number" ? el.selectionStart : el.value.length;
-          const end = typeof el.selectionEnd === "number" ? el.selectionEnd : start;
-          // Avoid double spaces before punctuation
-          let s = start;
-          let v = el.value;
-          if (s > 0 && v[s - 1] === " ") {
-            // keep
-          }
-          const value = `${v.slice(0, s)}${piece}${v.slice(end)}`;
-          const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-          const desc = Object.getOwnPropertyDescriptor(proto, "value");
-          if (desc?.set) desc.set.call(el, value);
-          else el.value = value;
-          const caret = s + piece.length;
-          try {
-            el.setSelectionRange(caret, caret);
-          } catch {
-            /* ignore */
-          }
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          target.start = caret;
-          target.end = caret;
-        } else {
-          insertTextAtCaret(target, piece);
-        }
-        combined += piece;
-        continue;
-      }
       const inserted = insertTextAtCaret(target, piece);
-      if (inserted.ok) combined += (combined && !/^\s/.test(piece) ? " " : "") + inserted.inserted;
+      if (inserted.ok) combined += (combined && !/^[\s.,!?;:]/.test(piece) ? " " : "") + inserted.inserted;
     }
+    // No insertion receipt (or refine request) for a vanished or read-only target.
+    if (!combined) return;
 
     if (result.refined) {
       segments.push(result.refined);
@@ -253,14 +204,15 @@ export function createWhisperSession(handlers: WhisperSessionHandlers): WhisperS
       if (handlers.llmRefineEnabled && handlers.llmRefine) {
         const snapshot = result.refined;
         void handlers.llmRefine(snapshot).then((better) => {
-          // Non-blocking: honest notice only; do not rewrite silently if null/same.
-          if (better && better.trim() && better.trim() !== snapshot) {
+          // Do not show a previous session's refinement in a new destination.
+          if (run === generation && !abortTranscribe?.signal.aborted && better && better.trim() && better.trim() !== snapshot) {
             handlers.onState({
               ...state,
               status: "Optional LLM refinement available (local text already inserted). Nothing was auto-replaced.",
             });
           }
         }).catch(() => {
+          if (run !== generation || abortTranscribe?.signal.aborted) return;
           handlers.onState({
             ...state,
             status: "Optional LLM refinement failed. Local refinement was kept. Nothing was invented.",
@@ -291,17 +243,28 @@ export function createWhisperSession(handlers: WhisperSessionHandlers): WhisperS
     }
   };
 
-  const startBrowser = (Ctor: BrowserSpeechCtor) => {
+  const active = (run: number) => run === generation && !!abortTranscribe && !abortTranscribe.signal.aborted;
+  function fail(run: number, message: string) {
+    if (!active(run)) return;
+    userStopped = true;
+    abortTranscribe?.abort();
+    stopBrowser();
+    clearLevel();
+    capture?.cancel();
+    capture = null;
+    mode = "none";
+    dispatch({ type: "error", message, retryable: true });
+  }
+
+  function startBrowser(Ctor: BrowserSpeechCtor, run: number) {
     mode = "browser";
-    userStopped = false;
-    paused = false;
-    finalBuffer = "";
+    browserCtor = Ctor;
     const recognition = new Ctor();
     recognition.lang = handlers.language?.() || "en-US";
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.onresult = (event) => {
-      if (paused) return;
+      if (!active(run) || rec !== recognition || paused || userStopped) return;
       let interim = "";
       let finals = "";
       for (let i = event.resultIndex || 0; i < event.results.length; i++) {
@@ -310,133 +273,115 @@ export function createWhisperSession(handlers: WhisperSessionHandlers): WhisperS
         if (row?.isFinal) finals += transcript;
         else interim += transcript;
       }
-      if (interim) handlers.onInterim?.(interim.trim());
-      if (finals.trim()) {
-        finalBuffer = "";
-        commitSegment(finals);
-      }
-      dispatch({ type: "level", level: 0.45 });
+      handlers.onInterim?.(interim.trim());
+      if (finals.trim()) commitSegment(finals);
     };
     recognition.onerror = (event) => {
+      if (!active(run) || rec !== recognition || userStopped) return;
       const code = (event.error || "").toLowerCase();
-      if (code === "no-speech" || code === "aborted") return;
-      if (userStopped) return;
-      // Fall back to STT capture if permission/network issues after start — honest error first.
-      stopBrowser();
-      clearLevel();
-      if (code === "not-allowed" || code === "service-not-allowed") {
-        dispatch({
-          type: "error",
-          message:
-            "Microphone permission was denied for browser speech. Allow the mic, then Retry. Nothing was transcribed.",
-          retryable: true,
-        });
-        return;
-      }
-      // Attempt STT fallback when browser speech service fails
-      void startSttFallback(
-        `Browser speech failed (${code || "error"}). Trying server speech-to-text fallback…`,
-      );
+      if (code === "no-speech") return;
+      fail(run, code === "not-allowed" || code === "service-not-allowed"
+        ? "Microphone permission was denied for browser speech. Allow the mic, then Retry."
+        : "Browser speech stopped (" + (code || "error") + "). No cloud provider was substituted.");
     };
     recognition.onend = () => {
-      if (userStopped || paused) return;
-      if (state.phase !== "listening" && state.phase !== "transcribing") return;
-      // Chrome ends continuous sessions periodically — restart while listening.
-      try {
-        recognition.start();
-      } catch {
-        /* ignore */
-      }
+      if (!active(run) || rec !== recognition || paused || userStopped) return;
+      try { recognition.start(); }
+      catch { fail(run, "Browser speech ended. Start again to continue."); }
     };
     rec = recognition;
     recognition.start();
-    levelTimer = setInterval(() => {
-      if (state.phase === "listening") dispatch({ type: "level", level: 0.35 + Math.random() * 0.2 });
-    }, 200);
-  };
+    // Browser SpeechRecognition does not expose actual amplitude. No fake meter.
+  }
 
-  const startSttFallback = async (statusNote?: string) => {
-    const support = whisperFlowSupported();
-    if (!support.ok) {
-      dispatch({ type: "error", message: support.error, retryable: false });
-      return;
-    }
-    if (!handlers.transcribe) {
-      dispatch({
-        type: "error",
-        message:
-          statusNote ||
-          "Browser speech is unavailable and no server transcription function was provided. Nothing was transcribed.",
-        retryable: true,
-      });
-      return;
-    }
-    try {
-      mode = "stt";
-      if (statusNote) {
-        setState({ ...state, phase: "listening", status: statusNote, error: null });
+  function enqueue(chunk: WhisperChunk, run: number) {
+    const signal = abortTranscribe?.signal;
+    if (!active(run) || !handlers.transcribe || !signal) return;
+    queue = queue.then(async () => {
+      if (!active(run)) return;
+      if (target.kind === "none" || !target.el.isConnected || !isEditableTarget(target.el) || (handlers.canInsert && !handlers.canInsert())) {
+        fail(run, "The dictation destination changed. Remaining audio was not submitted.");
+        return;
       }
-      abortTranscribe = new AbortController();
-      capture = await withDictateTimeout(createWhisperCapture({
+      dispatch({ type: "chunk_transcribing" });
+      try {
+        // Serialize in capture order and never retry an ambiguous paid request.
+        const result = await withDictateTimeout(transcribeWhisperChunk(chunk, handlers.transcribe!, { signal, maxAttempts: 1 }), 30000, "Transcription timed out; delivery could not be confirmed.");
+        if (!active(run)) return;
+        if (!result.ok) { fail(run, result.error); return; }
+        commitSegment(result.text);
+      } catch (error) {
+        if (active(run)) fail(run, error instanceof Error ? error.message : "Transcription failed.");
+      }
+    });
+  }
+
+  async function startCapture(run: number, signal: AbortSignal) {
+    if (!handlers.transcribe) { fail(run, "No transcription provider is configured."); return; }
+    mode = "stt";
+    try {
+      const candidate = await withDictateTimeout((handlers.captureFactory ?? createWhisperCapture)({
         getUserMedia: handlers.getUserMedia,
+        signal,
         onChunk: (chunk) => {
-          if (paused || userStopped) return;
-          dispatch({ type: "chunk_transcribing" });
-          void transcribeWhisperChunk(chunk, handlers.transcribe!, {
-            signal: abortTranscribe?.signal,
-          }).then((result) => {
-            if (userStopped) return;
-            if (!result.ok) {
-              dispatch({ type: "error", message: result.error, retryable: true });
-              return;
-            }
-            // Return to listening after chunk
-            if (state.phase === "transcribing" || state.phase === "error") {
-              dispatch({ type: "resume" });
-            }
-            commitSegment(result.text);
-          });
+          if (active(run) && !paused && !userStopped) enqueue(chunk, run);
         },
-        onTrackEnded: () => {
-          dispatch({
-            type: "error",
-            message: "The microphone track ended or the device changed. Whisper Flow stopped.",
-            retryable: true,
-          });
-        },
-      }), DICTATE_MIC_TIMEOUT_MS, "Dictation timed out waiting for the microphone. Nothing was sent.");
-      await withDictateTimeout(capture.start(), DICTATE_MIC_TIMEOUT_MS, "Dictation timed out waiting for the microphone. Nothing was sent.");
+        onTrackEnded: () => fail(run, "The microphone track ended or the device changed. Dictation stopped."),
+        onError: (message) => fail(run, message),
+      }).then(result => {
+        if (!active(run) || userStopped) result.cancel();
+        return result;
+      }), DICTATE_MIC_TIMEOUT_MS, "Dictation timed out waiting for the microphone.");
+      if (!active(run) || userStopped) { candidate.cancel(); return; }
+      capture = candidate;
+      await withDictateTimeout(candidate.start(), DICTATE_MIC_TIMEOUT_MS, "Dictation timed out starting the microphone.");
+      if (!active(run) || userStopped) { candidate.cancel(); return; }
+      if (paused) candidate.pause();
       clearLevel();
       levelTimer = setInterval(() => {
-        if (capture && state.phase === "listening") {
-          dispatch({ type: "level", level: capture.getLevel() });
-        }
+        if (active(run) && capture === candidate && !paused && !userStopped) dispatch({ type: "level", level: candidate.getLevel() });
       }, 100);
     } catch (err) {
-      dispatch({ type: "error", message: mapWhisperMicError(err), retryable: true });
+      if (active(run) && !userStopped) fail(run, mapWhisperMicError(err));
     }
-  };
+  }
 
   async function start() {
     if (state.phase !== "idle" && state.phase !== "error") return;
+    abortTranscribe?.abort();
+    capture?.cancel();
+    stopBrowser();
+    clearLevel();
+    const run = ++generation;
+    const controller = new AbortController();
+    abortTranscribe = controller;
+    queue = Promise.resolve();
+    finishing = null;
+    segments.length = 0;
     userStopped = false;
     paused = false;
-    target = captureInsertTarget();
+    mode = "none";
+    target = (handlers.getTarget ?? captureInsertTarget)();
     dispatch({ type: "start" });
+    if (target.kind === "none" || !target.el.isConnected || !isEditableTarget(target.el)) {
+      fail(run, "Select an editable text field before starting dictation.");
+      return;
+    }
     const Ctor = handlers.speechCtor?.() ?? null;
     if (Ctor) {
-      try {
-        startBrowser(Ctor);
-        return;
-      } catch {
-        stopBrowser();
-      }
+      try { startBrowser(Ctor, run); }
+      catch { fail(run, "Browser speech could not start. No cloud provider was substituted."); }
+      return;
     }
-    await startSttFallback("Browser speech is unavailable. Trying server transcription. Speak was not opened.");
+    if (handlers.requireBrowserSpeech?.()) {
+      fail(run, "Browser speech is unavailable. Choose another transcription provider explicitly.");
+      return;
+    }
+    await startCapture(run, controller.signal);
   }
 
   function pause() {
-    if (state.phase !== "listening" && state.phase !== "transcribing") return;
+    if (userStopped || (state.phase !== "listening" && state.phase !== "transcribing")) return;
     paused = true;
     dispatch({ type: "pause" });
     if (mode === "browser") stopBrowser();
@@ -445,47 +390,70 @@ export function createWhisperSession(handlers: WhisperSessionHandlers): WhisperS
   }
 
   function resume() {
-    if (state.phase !== "paused") return;
+    if (userStopped || state.phase !== "paused") return;
     paused = false;
     dispatch({ type: "resume" });
-    if (mode === "browser") {
-      mode = "stt";
-      void startSttFallback("Dictation is Handy Whisper. Speak was not opened.");
-    } else if (mode === "stt") {
-      capture?.resume();
+    const run = generation;
+    if (mode === "browser" && browserCtor) {
+      try { startBrowser(browserCtor, run); }
+      catch { fail(run, "Browser speech could not resume. No cloud provider was substituted."); }
+    } else if (mode === "stt" && capture) {
+      capture.resume();
+      clearLevel();
       levelTimer = setInterval(() => {
-        if (capture && state.phase === "listening") dispatch({ type: "level", level: capture.getLevel() });
+        if (active(run) && capture && !paused && !userStopped) dispatch({ type: "level", level: capture.getLevel() });
       }, 100);
     }
   }
 
-  async function stop() {
+  function stop(): Promise<void> {
+    if (finishing) return finishing;
+    if (state.phase === "idle" || state.phase === "error") return Promise.resolve();
+    const run = generation;
     userStopped = true;
     paused = false;
     clearLevel();
     dispatch({ type: "stop_begin" });
     stopBrowser();
-    abortTranscribe?.abort();
-    if (capture) {
-      const last = await capture.stop().catch(() => null);
-      capture = null;
-      if (last && handlers.transcribe && last.blob.size >= 32) {
-        const result = await transcribeWhisperChunk(last, handlers.transcribe);
-        if (result.ok) commitSegment(result.text);
-      }
+    const current = capture;
+    capture = null;
+    if (!current) {
+      abortTranscribe?.abort();
+      setState(finishWhisperFlow(state));
+      mode = "none";
+      return Promise.resolve();
     }
-    setState(finishWhisperFlow(state));
-    mode = "none";
+    finishing = (async () => {
+      try {
+        const last = await current.stop();
+        if (!active(run)) return;
+        if (last && last.blob.size >= 32) enqueue(last, run);
+        await queue;
+        if (!active(run)) return;
+        setState(finishWhisperFlow(state));
+        mode = "none";
+        abortTranscribe?.abort();
+      } catch (err) {
+        if (active(run)) fail(run, err instanceof Error ? err.message : "Dictation could not finish.");
+      } finally {
+        if (run === generation) finishing = null;
+      }
+    })();
+    return finishing;
   }
 
   function cancel() {
+    ++generation;
     userStopped = true;
     clearLevel();
     stopBrowser();
     abortTranscribe?.abort();
     capture?.cancel();
     capture = null;
+    finishing = null;
     mode = "none";
+    segments.length = 0;
+    target = { kind: "none" };
     dispatch({ type: "reset" });
   }
 

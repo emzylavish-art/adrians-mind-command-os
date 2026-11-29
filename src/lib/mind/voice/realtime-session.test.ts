@@ -218,3 +218,21 @@ describe("RealtimeVoiceSession", () => {
     assert.equal(session.isCapturing, false);
   });
 });
+
+it("overlapping read-alouds keep capture paused and preserve the owner's latest mute choice", () => {
+  const pauses: boolean[] = [];
+  const session = new RealtimeVoiceSession({ onPlaybackPause: value => pauses.push(value) });
+  const first = session.pauseForReadAloud();
+  const second = session.pauseForReadAloud();
+  session.setMuted(false);
+  assert.equal(session.isMuted, true);
+  first();
+  first();
+  assert.equal(session.isMuted, true);
+  session.setMuted(true);
+  second();
+  assert.equal(session.isMuted, true);
+  assert.deepEqual(pauses, [true, false]);
+  session.setMuted(false);
+  assert.equal(session.isMuted, false);
+});

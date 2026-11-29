@@ -7,6 +7,7 @@ import { readBuildArtifactStatus, type BuildArtifactStatus } from "./build-artif
 export type BuildStoredJob = { id: string; status: "queued" | "running" | "cancel_requested" | "cancelled" | "done" | "error" | "timeout"; output: string; error: string; createdAt: string; updatedAt: string };
 export type BuildStoredReceipt = {
   operationId?: string; outputComplete?: boolean; requestDispatched?: boolean;
+  runtimeKind?: "managed-hosted";
   verifiedBranch?: string;
   artifact?: BuildArtifactStatus;
   fileReviewScope?: string; fileReviewWarnings?: string[];
@@ -63,6 +64,7 @@ export function parseBuildResult(raw: string | null, owner: string, projectId: s
   if (typeof source !== "object" || Array.isArray(source)) throw new Error("The saved Build receipt is unreadable. Its source was retained in storage.");
   const receipt: BuildStoredReceipt = {};
   if (typeof source.operationId === "string") receipt.operationId = source.operationId;
+  if (source.runtimeKind === "managed-hosted") receipt.runtimeKind = source.runtimeKind;
   if (buildBranchName(source.verifiedBranch)) receipt.verifiedBranch = source.verifiedBranch;
   const artifact = readBuildArtifactStatus(source.artifact);
   if (artifact) receipt.artifact = artifact;

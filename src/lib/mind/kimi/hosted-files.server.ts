@@ -18,10 +18,10 @@ function hasSymlink(root: string, path: string) {
 }
 function json(body: unknown, status = 200) { return Response.json(body, { status, headers: { "cache-control": "no-store" } }); }
 
-export async function runHostedFileOperation(body: { operation?: unknown; path?: unknown; content?: unknown; query?: unknown; to?: unknown; confirm?: unknown; expectedContent?: unknown; expectedMissing?: unknown; expectedRevision?: unknown; workspace?: unknown; action?: unknown; expectedSnapshot?: unknown; cursor?: unknown; directory?: unknown }, ownerId: string, deps: { root?: string; save?: typeof saveWorkspaceFile; rename?: typeof renameWorkspaceFile; forget?: typeof forgetWorkspaceFile; sql?: Sql } = {}): Promise<Response> {
+export async function runHostedFileOperation(body: { operation?: unknown; path?: unknown; content?: unknown; query?: unknown; to?: unknown; confirm?: unknown; expectedContent?: unknown; expectedMissing?: unknown; expectedRevision?: unknown; workspace?: unknown; action?: unknown; expectedSnapshot?: unknown; cursor?: unknown; directory?: unknown; projectId?: unknown }, ownerId: string, deps: { root?: string; save?: typeof saveWorkspaceFile; rename?: typeof renameWorkspaceFile; forget?: typeof forgetWorkspaceFile; sql?: Sql } = {}): Promise<Response> {
   if (ownerId !== "dev-user") {
     if (!OPERATIONS.has(String(body.operation))) return json({ ok: false, error: machineRequired }, 409);
-    try { return await accountFileOperation(await getSql(), ownerId, body); }
+    try { return await accountFileOperation(deps.sql ?? await getSql(), ownerId, body); }
     catch { return json({ ok: false, error: "Account workspace storage is unavailable." }, 503); }
   }
   const operationName = typeof body.operation === "string" ? body.operation : "";

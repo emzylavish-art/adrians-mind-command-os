@@ -4,7 +4,12 @@ import { eveAccessNotes } from "../eve-access.ts";
 import { effectiveContextPolicy } from "./context-policy.ts";
 import { validateProjectPassages } from "../knowledge.ts";
 
+import { conversationRecall } from "./conversation-recall.ts";
+
+export { conversationRecall };
+
 export type MemoryDispatchBody = {
+  text?: unknown;
   chatId?: unknown;
   memory?: unknown;
   memoryContext?: unknown;
@@ -32,7 +37,10 @@ export async function validateMemoryDispatch(workspace: Workspace, body: MemoryD
   const requestedSavedData = context.length > 0 || (typeof body.saveMemory === "string" && body.saveMemory.trim().length > 0);
   const requestedProjectData = Array.isArray(body.projectContext) && body.projectContext.length > 0;
   const requestedBotData = typeof body.botKnowledge === "string" && body.botKnowledge.trim().length > 0;
+  // Tombstones are authoritative even during a local/server reconciliation.
+  if (typeof body.chatId === "string" && (workspace.deletedChatIds ?? []).includes(body.chatId)) return changed();
   const chat = typeof body.chatId === "string" ? workspace.chats.find((item) => item.id === body.chatId) : undefined;
+  if (chat?.archived) return changed();
   if (!chat) return requestedSavedData || requestedProjectData || requestedBotData
     ? { ok: false, code: "context_unavailable", error: "Save this conversation to your account before using saved context. No model was called." }
     : { ok: true };
@@ -52,6 +60,10 @@ export async function validateMemoryDispatch(workspace: Workspace, body: MemoryD
   if (body.memoryPolicyRevision !== undefined && body.memoryPolicyRevision !== await memoryPolicyRevision(workspace, chat)) return changed();
   // Legacy clients must still obey current notes and scope even without a revision.
   const allowed = new Map([...memoriesForChat(workspace, chat), ...eveAccessNotes(workspaceForChat(workspace, chat))].map((note) => [note.id, note.text]));
+  if (context.some(note => typeof note?.id === "string" && note.id.startsWith("chat-excerpt:"))) {
+    if (body.memory !== "on" || typeof body.text !== "string") return changed();
+    for (const note of conversationRecall(workspace, chat, body.text)) allowed.set(note.id, note.text);
+  }
   for (const note of context) {
     if (!note || typeof note !== "object") return changed();
     const item = note as { id?: unknown; text?: unknown };

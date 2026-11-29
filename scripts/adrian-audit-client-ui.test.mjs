@@ -270,7 +270,7 @@ test("AA056: lifecycle announcements are atomic and streamed tokens are outside 
   assert.equal(region.props["aria-live"], "polite"); assert.equal(region.props["aria-atomic"], "true");
   assert.equal(region.props.children, "Reply completed.");
   const article = find(chatSource, (n) => ts.isJsxElement(n) && n.openingElement.tagName.getText(chatSource) === "article" && n.getText(chatSource).includes("{liveText}"));
-  const stream = expression(article, { React, modelTier: "fixture", liveText: "streamed tokens" }, chatSource);
+  const stream = expression(article, { React, modelTier: "fixture", liveText: "streamed tokens", MessageBody: () => null }, chatSource);
   assert.equal(stream.props["aria-live"], undefined);
   const lifecycle = find(source, (n) => ts.isCallExpression(n) && n.expression.getText(source) === "setGenerationStatus" && n.arguments[0]?.getText(source).includes("result.ok"));
   for (const [result, expected] of [[{ ok: true }, "Reply completed."], [{ ok: false, error: "fixture-stop" }, "Reply stopped. Received text is kept as incomplete."], [{ ok: false, error: "failure" }, "Reply interrupted. Check the original send."]]) {

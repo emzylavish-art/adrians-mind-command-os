@@ -160,3 +160,13 @@ test("mounted Build polling applies a slow result and ignores an older response 
   assert.deepEqual(visible, ["first", "second"]);
   assert.deepEqual(source, [{ workspace: "first", checked: true }, null]);
 });
+
+
+test("managed hosted receipt reopens without a chat or artifact and cannot cross projects", () => {
+  const job = {id:"a".repeat(32),ownerId:"owner",agentId:"b".repeat(24),kind:"kimi-acp" as const,command:"kimi acp",confirm:false,status:"done" as const,createdAt:"2026-11-29T00:00:00Z",updatedAt:"2026-11-29T00:01:00Z",payload:{runtimeKind:"managed-hosted",projectId:"p",reviewScope:{projectId:"p",source:null}},output:"fixture",outputComplete:true};
+  assert.equal(pairedBuildRunResult(job,"other","p"),null);
+  assert.equal(pairedBuildRunResult(job,"owner","q"),null);
+  assert.equal(pairedBuildRunResult(job,"owner","p")?.job.output,"fixture");
+  assert.equal(pairedBuildRunResult(job,"owner","p")?.receipt?.runtimeKind,"managed-hosted");
+  assert.equal(pairedBuildRunResult(job,"owner","p")?.receipt?.outputComplete,true);
+});

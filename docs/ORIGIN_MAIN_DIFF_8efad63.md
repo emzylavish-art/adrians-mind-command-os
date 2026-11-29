@@ -44,7 +44,7 @@ No environment variable is added. `KIMI_BIN` remains optional. Vercel does not g
 
 ## Migrations a live production build would apply
 
-`npm run build` runs `scripts/migrate.mjs` only when `VERCEL_ENV` is `production` and `DATABASE_URL` or `POSTGRES_URL` is set. A preview build skips every migration.
+Current `npm run build` does not run `scripts/migrate.mjs`, including when `VERCEL_ENV` is `production`. This note is historical and is not a production receipt. The separate command is `npm run db:migrate`.
 
 The migrator reads only `migrations/*.sql`. It does not apply `migrations/auth/0001_auth.sql`.
 

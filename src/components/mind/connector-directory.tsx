@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { curatedConnectors, parseRegistryPage, registryPageUrl, type ApiListing, type RemoteListing } from "@/lib/mind/connector-directory";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { curatedConnectors, parseApiDirectory, parseRegistryPage, registryPageAdvance, registryPageUrl, type ApiListing, type RemoteListing } from "@/lib/mind/connector-directory";
 
 type BrowseMode = "Featured" | "MCP servers" | "API directory";
 type RemoteSetup = (label: string, url: string) => void;
@@ -16,7 +16,8 @@ function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup 
   const [cursor, setCursor] = useState("");
   const [next, setNext] = useState("");
   const [items, setItems] = useState<RemoteListing[]>([]);
-  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "error" | "stalled">("loading");
+  const visited = useRef<string[]>([]);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -33,8 +34,10 @@ function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup 
           for (const item of page.items) merged.set(item.id, item);
           return [...merged.values()];
         });
-        setNext(page.cursor !== cursor ? page.cursor : "");
-        setState("ready");
+        const advance = registryPageAdvance(cursor, page.cursor, visited.current);
+        if (!visited.current.includes(cursor)) visited.current.push(cursor);
+        setNext(advance.cursor);
+        setState(advance.repeated ? "stalled" : "ready");
       } catch {
         if (mounted) setState("error");
       } finally {
@@ -57,13 +60,15 @@ function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup 
     </details>)}
     {state === "loading" && <p role="status" className="text-sm text-muted">Loading servers…</p>}
     {state === "error" && <p role="status" className="text-sm">The registry could not be loaded. <button type="button" className="min-h-11 text-accent" onClick={() => { setState("loading"); setAttempt(n => n + 1); }}>Retry</button></p>}
-    {state === "ready" && items.length === 0 && <p className="text-sm text-muted">No active servers on this page.</p>}
+    {state === "stalled" && <p role="status" className="text-sm">The registry repeated a page cursor. Earlier results are retained; the full catalog could not be verified. <button type="button" className="min-h-11 text-accent" onClick={() => { visited.current = []; setCursor(""); setNext(""); setState("loading"); setAttempt(n => n + 1); }}>Restart registry paging</button></p>}
+    {state === "ready" && items.length === 0 && <p className="text-sm text-muted">No active servers on the loaded pages.</p>}
     {state === "ready" && next && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => { setState("loading"); setCursor(next); }}>Load more servers</button>}
   </div>;
 }
 
 function ApiResults({ query }: { query: string }) {
   const [rows, setRows] = useState<ApiListing[]>([]);
+  const [omitted, setOmitted] = useState(0);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [category, setCategory] = useState("");
@@ -74,9 +79,8 @@ function ApiResults({ query }: { query: string }) {
     const controller = new AbortController();
     void fetch("/catalog/apis.json", { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error();
-      const data = await response.json();
-      if (!Array.isArray(data.entries) || data.entries.length === 0) throw new Error();
-      if (active) setRows(data.entries);
+      const data = parseApiDirectory(await response.json());
+      if (active) { setRows(data.items); setOmitted(data.omitted); }
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; controller.abort(); };
   }, [retry]);
@@ -93,6 +97,7 @@ function ApiResults({ query }: { query: string }) {
       </select>
     </label>
     <p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {rows.length.toLocaleString()} API specifications from APIs.guru. Browse the published API contract for each service.</p>
+    {omitted > 0 && <p role="status" className="text-xs text-muted">{omitted} invalid or duplicate catalog entries were omitted.</p>}
     {matches.slice(0, limit).map(item => <a key={item.id} href={item.specification} target="_blank" rel="noreferrer" className="flex min-h-14 items-center gap-3 rounded-panel border border-line p-3">
       <BrandImage src={item.logo} /><span className="min-w-0"><strong>{item.title}</strong><span className="block break-all text-xs text-muted">{item.id} · OpenAPI ↗</span></span></a>)}
     {matches.length > limit && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setPaging({ query, category, limit: limit + pageSize })}>Show more APIs</button>}

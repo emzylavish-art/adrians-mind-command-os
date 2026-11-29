@@ -12,6 +12,7 @@ export type RealtimeHandlers = {
   onAssistantTranscript?: (text: string) => void;
   /** Live interim ASR partials; replaced when the final transcript arrives. */
   onPartialTranscript?: (text: string) => void;
+  onPlaybackPause?: (paused: boolean) => void;
   onSpeechStarted?: () => void;
   onError?: (message: string) => void;
   onStatus?: (status: "connecting" | "listening" | "processing" | "speaking" | "idle" | "closed") => void;
@@ -82,6 +83,7 @@ export class RealtimeVoiceSession {
   private responseActive = false;
   private intentionalClose = false;
   private muted = false;
+  private playbackHolds = 0;
   private analyser: AnalyserNode | null = null;
   private levelRaf = 0;
   private captureRequestId = 0;
@@ -159,13 +161,31 @@ export class RealtimeVoiceSession {
   }
 
   get isMuted() {
-    return this.muted;
+    return this.muted || this.playbackHolds > 0;
   }
 
   setMuted(muted: boolean) {
     this.muted = muted;
-    this.media?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
-    if (muted) this.handlers.onLevel?.(0);
+    this.applyMicrophoneState();
+  }
+
+  private applyMicrophoneState() {
+    this.media?.getAudioTracks().forEach((track) => { track.enabled = !this.isMuted; });
+    if (this.isMuted) this.handlers.onLevel?.(0);
+  }
+
+  pauseForReadAloud() {
+    this.playbackHolds++;
+    this.applyMicrophoneState();
+    if (this.playbackHolds === 1) this.handlers.onPlaybackPause?.(true);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.playbackHolds--;
+      this.applyMicrophoneState();
+      if (!this.playbackHolds) this.handlers.onPlaybackPause?.(false);
+    };
   }
 
   async connect(ephemeralSecret: string) {
@@ -357,7 +377,7 @@ export class RealtimeVoiceSession {
     }
     this.capturePending = false;
     this.media = media;
-    media.getAudioTracks().forEach((track) => { track.enabled = !this.muted; });
+    this.applyMicrophoneState();
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.audioCtx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
     const captureRate = this.audioCtx.sampleRate || REALTIME_SAMPLE_RATE;
@@ -376,7 +396,7 @@ export class RealtimeVoiceSession {
     this.analyser.fftSize = 2048;
     this.processor = this.audioCtx.createScriptProcessor(4096, 1, 1);
     this.processor.onaudioprocess = (ev) => {
-      if (!this.capturing || this.muted) return;
+      if (!this.capturing || this.isMuted) return;
       const input = ev.inputBuffer.getChannelData(0);
       const pcm = floatTo16BitPCM(input);
       this.send({ type: "input_audio_buffer.append", audio: bufferToBase64(pcm) });
@@ -391,7 +411,7 @@ export class RealtimeVoiceSession {
 
   private startLevelPump() {
     const tick = () => {
-      if (!this.capturing || !this.analyser || this.muted) {
+      if (!this.capturing || !this.analyser || this.isMuted) {
         this.handlers.onLevel?.(0);
         if (this.capturing && this.analyser) this.levelRaf = requestAnimationFrame(tick);
         return;

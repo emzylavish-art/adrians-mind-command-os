@@ -1,5 +1,7 @@
 import { buildRuntimeCapabilities } from "./runtime-capabilities.ts";
-import { machineRequired } from "./account-workspace.ts";
+import { isManagedBuildAgent, managedBuildBinding, managedBuildCwd, managedBuildReady } from "./managed-build-authority.ts";
+import { accountProjectAvailable, machineRequired, validAccountProject } from "./account-workspace.ts";
+import { getSql } from "../../db.ts";
 import { requireUserId } from "../../auth/verify.server";
 import { assertSameOrigin } from "../connectors/oauth-csrf";
 import { haltIsOn } from "../halt.server";
@@ -54,7 +56,8 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
     if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
     try {
       const ownerId = await ownerIdFromRequest(request);
-      const body = (await request.json().catch(() => ({}))) as { prompt?: unknown; modeInstruction?: unknown; skillApplications?: unknown; cwd?: unknown; mode?: unknown; resumeSessionId?: unknown; fork?: unknown; action?: unknown; agentId?: unknown; jobKey?: unknown; operationId?: unknown; taskId?: unknown; projectId?: unknown; sourceChatId?: unknown; sourceReceipt?: unknown; expectedBranch?: unknown; artifactName?: unknown };
+      const body = (await request.json().catch(() => ({}))) as { prompt?: unknown; modeInstruction?: unknown; skillApplications?: unknown; cwd?: unknown; mode?: unknown; resumeSessionId?: unknown; fork?: unknown; action?: unknown; agentId?: unknown; jobKey?: unknown; operationId?: unknown; taskId?: unknown; projectId?: unknown; sourceChatId?: unknown; sourceReceipt?: unknown; expectedBranch?: unknown; artifactName?: unknown; expectedOwnerId?: unknown };
+      if (body.expectedOwnerId !== undefined && body.expectedOwnerId !== ownerId) return json({ ok: false, error: "The account changed. Review the Build task again." }, 409);
       if ((body as { action?: unknown }).action === "close") {
         if (ownerId !== "dev-user") return json({ ok: false, error: machineRequired }, 409);
         const sessionId = typeof body.resumeSessionId === "string" ? body.resumeSessionId.trim().slice(0, 80) : "";
@@ -62,6 +65,10 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
         return json({ ok: true, closed: closeHostedCodingSession(sessionId), sessionId });
       }
       if (await haltIsOn(ownerId)) return json({ ok: false, error: "Emergency stop is on. No Kimi session was queued." }, 403);
+      if (body.projectId != null && ownerId !== "dev-user") {
+        if (!validAccountProject(body.projectId)) return json({ ok: false, error: "Invalid Work project." }, 400);
+        if (!await accountProjectAvailable(await getSql(), ownerId, body.projectId)) return json({ ok: false, error: "This Work project is unavailable for the current account." }, 404);
+      }
       const prepared = prepareBuildTask(body.prompt, body.skillApplications, body.modeInstruction);
       if (!prepared.ok) return json({ ok: false, error: prepared.error }, 400);
       const prompt = prepared.prompt;
@@ -70,12 +77,17 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
       const resumeSessionId = typeof body.resumeSessionId === "string" ? body.resumeSessionId.trim().slice(0, 80) : "";
       const expectedBranch = body.expectedBranch;
       if (expectedBranch !== undefined && !buildBranchName(expectedBranch)) return json({ ok: false, error: "Invalid target branch. Nothing was started." }, 400);
-      const agents = await onlineAgents(ownerId);
+      const binding = managedBuildBinding();
+      const agents = (await onlineAgents(ownerId)).filter(agent => agent.id !== binding?.id || (body.agentId === agent.id && isManagedBuildAgent(ownerId, agent.id)));
       if (body.agentId === undefined && agents.length > 1) return json({ ok: false, error: "Choose the computer for this Build task. No alternate was selected." }, 409);
       const onlineAgent = body.agentId === "hosted" ? undefined : body.agentId === undefined ? agents[0] : agents.find((item) => item.id === body.agentId);
       const savedAgent = !onlineAgent && expectedBranch && typeof body.agentId === "string" && body.agentId !== "hosted"
         ? (await listAgents(ownerId)).find(item => item.id === body.agentId && item.capabilities?.codingRuntime === true) : undefined;
       const agent = onlineAgent || savedAgent;
+      const managed = Boolean(agent && isManagedBuildAgent(ownerId, agent.id));
+      if (managed && (!onlineAgent || !managedBuildReady(onlineAgent) || !process.env.ADRIAN_HOSTED_BUILD_XAI_KEY?.trim() || !validAccountProject(body.projectId) || requestedCwd !== managedBuildCwd(body.projectId) || !body.jobKey || !mode || mode === "yolo" || resumeSessionId || body.fork === true)) {
+        return json({ ok: false, executed: false, error: "Choose an available isolated worker and its named project, then submit a new reviewed task. No fallback or resumed process was selected." }, 409);
+      }
       const sourceReceipt = readBuildSourceReceipt(body.sourceReceipt);
       if (body.sourceReceipt !== undefined && !sourceReceipt) return json({ ok: false, error: "The source revision receipt is invalid. Nothing was started." }, 400);
       if (sourceReceipt && (sourceReceipt.workspace !== (agent?.id || "hosted") || sourceReceipt.cwd !== (requestedCwd || ""))) return json({ ok: false, error: "The reviewed source belongs to a different execution workspace. Review it again." }, 409);
@@ -174,7 +186,7 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
       }
       const sourceScope = body.sourceChatId === undefined ? null : pairedBuildReviewScope(body.projectId, body.sourceChatId, body.jobKey);
       if (body.sourceChatId !== undefined && !sourceScope) return json({ ok: false, error: "The Build result link has an invalid chat, project or run. Nothing was started." }, 400);
-      const reviewScope = sourceScope ?? (artifactName ? { projectId: body.projectId ?? null, source: null } : null);
+      const reviewScope = sourceScope ?? (artifactName || managed ? { projectId: body.projectId ?? null, source: null } : null);
       const job = await enqueueJob({
         jobKey: typeof body.jobKey === "string" ? body.jobKey : undefined,
         ownerId,
@@ -182,14 +194,15 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
         kind: "kimi-acp",
         command: "kimi acp",
         confirm: false,
-        payload: { ...pairedBuildPayload(prompt, prepared.skillReceipts, requestedCwd), sourceReceipt, ...(expectedBranch ? { expectedBranch } : {}), ...(reviewScope ? { reviewScope } : {}), ...(artifactName ? { artifactName } : {}) },
+        payload: { ...pairedBuildPayload(prompt, prepared.skillReceipts, requestedCwd), sourceReceipt, ...(expectedBranch ? { expectedBranch } : {}), ...(reviewScope ? { reviewScope } : {}), ...(artifactName ? { artifactName } : {}), ...(managed ? { runtimeKind: "managed-hosted", projectId: body.projectId, mode } : {}) },
       });
       await observePairedJob(ownerId, job, record);
       return json({
         ok: true,
         jobId: job.id,
         agentId: agent.id,
-        agentLabel: agent.label,
+        agentLabel: managed ? "Isolated hosted Build worker" : agent.label,
+        runtimeKind: managed ? "managed-hosted" : "paired",
         status: job.status,
         receipt: pairedBuildReceipt(job, ownerId),
         sourceReceipt, revisionVerified: false,
