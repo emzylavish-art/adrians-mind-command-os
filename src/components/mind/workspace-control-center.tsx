@@ -84,6 +84,7 @@ export function WorkspaceControlCenter({ account, ownerId, thread, workProjectId
     activeCheck.current = null;
     setCheck(null);
   }, [ownerId, unresolved?.id]);
+  const visibleCheck = check?.id === unresolved?.id ? check : null;
   const checkable = unresolved?.action === "notion_operation" && Boolean(unresolved.operationId && unresolved.workspaceId && unresolved.pageId && unresolved.text && unresolved.chatId);
   const recordedUsage = workspace.usage.filter((item) => item.kind === "actual" && (item.promptTokens != null || item.completionTokens != null)).length;
   const sections: { title: string; detail: string; actions: { label: string; target: Destination; id?: string }[] }[] = [
@@ -118,7 +119,7 @@ export function WorkspaceControlCenter({ account, ownerId, thread, workProjectId
           {unresolved.operationId && <p className="break-all text-sm">Operation · {unresolved.operationId}</p>}
           {unresolved.outcome && <p className="text-sm">Saved outcome · {unresolved.outcome.replaceAll("_", " ")}</p>}
           <div className="flex flex-wrap gap-2">
-            {checkable && <button type="button" disabled={check?.id === unresolved.id && check.pending} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => {
+            {checkable && <button type="button" disabled={visibleCheck?.pending === true} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => {
               const requestId = unresolved.id;
               const request = { id: requestId, generation: ++checkGeneration.current };
               activeCheck.current = request;
@@ -132,7 +133,7 @@ export function WorkspaceControlCenter({ account, ownerId, thread, workProjectId
               <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => onOpen("conversation", unresolved.chatId)}>Open source conversation</button>}
           </div>
         </>}
-        {title === "Recovery and handoff" && check?.id === unresolved?.id && <p role="status" className="text-sm">{check.message}</p>}
+        {title === "Recovery and handoff" && visibleCheck && <p role="status" className="text-sm">{visibleCheck.message}</p>}
         <div className="flex flex-wrap gap-2">
           {actions.map(({ label, target, id }) => <button type="button" key={label} onClick={() => onOpen(target, id)} className="min-h-11 rounded-panel border border-line px-3 text-sm">{label}</button>)}
         </div>
