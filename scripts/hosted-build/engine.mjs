@@ -98,6 +98,7 @@ export async function runCoding(job,{root=ROOT,spawnImpl=spawn,bridgeFactory=mod
     const session=await call("session/new",{cwd:root,mcpServers:[],additionalDirectories:[]});
     if(typeof session?.sessionId!=="string"||!session.sessionId)throw Error("No coding session was created.");
     await call("session/set_mode",{sessionId:session.sessionId,modeId:p.mode});
+    sourceVerified=undefined;
     sourceVerified=await verifySource(root,job);
     if(p.artifactName)await prepareArtifact(root,p.artifactName);
     const prompt=p.prompt+(p.artifactName?"\n\nSave the approved output at artifacts/"+p.artifactName+" (maximum 1 MiB).":"");

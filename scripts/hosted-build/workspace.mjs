@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readdir, realpath, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, link, unlink } from "node:fs/promises";
 import { constants } from "node:fs";
 import { resolve, relative, dirname, isAbsolute } from "node:path";
 import { execFile } from "node:child_process";
@@ -113,7 +113,7 @@ export async function workspaceOperation(root,payload) {
     try{
       const latest=await checkedPath(root,payload.path);
       if(latest.exists!==current.exists||(latest.exists&&await readText(latest.path)!==before))throw Error("Reviewed file changed. Nothing was written.");
-      await rename(temporary,current.path);
+      if(payload.expectedMissing===true)await link(temporary,current.path);else await rename(temporary,current.path);
     }finally{await rm(temporary,{force:true});}
     return {operation,cwd,path:payload.path,before,after:payload.content,revision:sha(payload.content)};
   }
@@ -124,7 +124,8 @@ export async function workspaceOperation(root,payload) {
   if(target?.exists)throw Error("Rename target exists. Nothing was overwritten.");
   target=await checkedPath(root,payload.to,true);
   if(target.exists)throw Error("Rename target exists.");
-  await rename(current.path,target.path);
+  await link(current.path,target.path);
+  try{await unlink(current.path);}catch{throw Error("Rename outcome is uncertain. Both paths require review.");}
   return {operation,cwd,from:payload.path,to:payload.to};
 }
 
