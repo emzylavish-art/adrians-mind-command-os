@@ -6,7 +6,7 @@ import { operatorDestination, readDestination, describeDestination, operatorCard
 
 import { SETTINGS_PANES, type SettingsPane } from "@/lib/mind/app-location";
 
-import { OPERATOR_RECIPES_KEY, operatorTool, readOperatorRecipes, reusableCommand } from "@/lib/mind/operator-tools";
+import { OPERATOR_RECIPES_KEY, operatorTool, readOperatorRecipes, reusableCommand, selectConnectedTool } from "@/lib/mind/operator-tools";
 import type { PublicAiProvider } from "@/lib/mind/ai-provider-config.server";
 import type { PreferenceStorage } from "@/lib/mind/account-preferences";
 
@@ -91,14 +91,36 @@ export function useEveControl(options: {
       const { connections } = await listCustomConnectionsFn();
       if (owner !== live.current.owner || live.current.halted) return "Workspace access changed.";
       if (action.kind === "connections") {
-        return ["Built in: GitHub, Web Search, and MCP. Use “list MCP tools” for the advertised operations.",
-          ...connections.map(row => row.label + " · " + (row.enabled === false ? "disabled" : row.state) + " · " + row.operations.map(tool => tool.name).join(", "))].join("\n");
+        return ["Built in: GitHub, Web Search, and every saved connection. Say call tool NAME, or call tool NAME on CONNECTION. Confirm a write before it runs.",
+          "GitHub: access my GitHub; /github read owner/repo branch path; /github update owner/repo branch path sha then the file text.",
+          ...connections.map(row => row.label + " · " + (row.enabled === false ? "disabled" : row.state) + " · " + row.operations.map(tool => tool.compatible === false ? tool.name + " (not callable)" : tool.name).join(", "))].join("\n");
       }
-      const matches = connections.filter(row => row.kind === "http" && row.enabled !== false && row.label.toLowerCase() === action.name.toLowerCase());
+      if (action.kind === "connected") {
+        const selected = selectConnectedTool(action, connections);
+        if (!selected.ok) return selected.message;
+        const { row, operation, readOnly } = selected;
+        if (!operation.compatible && operation.compatible !== undefined) return "Open Connections to refresh this tool. Nothing was called.";
+        if (!row.revision) return "Open Connections to refresh this tool. Nothing was called.";
+        const uuid = /^[0-9a-f-]{36}$/i.test(row.id);
+        if (row.kind === "mcp" && uuid && /^[A-Za-z0-9_-]+$/.test(operation.name)) {
+          return await options.mcp(`call mcp tool ${operation.name} on server ${row.id} ${JSON.stringify(action.args)}`.trim())
+            || "Review the connected tool call. Nothing else was started.";
+        }
+        if (!readOnly && !action.confirmed) {
+          const args = Object.keys(action.args).length ? " " + JSON.stringify(action.args) : "";
+          return `Confirm this write before it runs: confirm call tool ${operation.name} on ${row.label}${args}. Nothing was called.`;
+        }
+        const result = await callCustomConnectionFn({ data: { expectedOwnerId: owner, id: row.id, operation: operation.name, args: action.args, expectedRevision: row.revision, confirmed: !readOnly } });
+        return result.text;
+      }
+      const httpRows = connections.filter(row => row.kind === "http" && row.enabled !== false);
+      const byLabel = httpRows.filter(row => row.label.toLowerCase() === action.name.toLowerCase());
+      const byOperation = httpRows.filter(row => row.operations.some(tool => tool.compatible !== false && tool.name.toLowerCase() === action.name.toLowerCase()));
+      const matches = byLabel.length ? byLabel : byOperation;
       if (matches.length !== 1) return "Use the exact name of one enabled HTTP connection.";
       const row = matches[0];
-      const operation = row.operations[0];
-      if (row.method !== "GET") return "Review this write in Connections before running it.";
+      const operation = row.operations.find(tool => tool.compatible !== false && tool.name.toLowerCase() === action.name.toLowerCase()) ?? row.operations.find(tool => tool.compatible !== false);
+      if (row.method !== "GET") return operation ? `Confirm this write before it runs: confirm call tool ${operation.name} on ${row.label}. Nothing was called.` : "Review this write in Connections before running it.";
       if (!operation?.compatible || !row.revision) return "Open Connections to refresh this tool.";
       const result = await callCustomConnectionFn({ data: { expectedOwnerId: owner, id: row.id, operation: operation.name, args: action.args, expectedRevision: row.revision } });
       return result.text;
@@ -134,7 +156,7 @@ export function useEveControl(options: {
           const result = command ? await runTool(command) : "No saved tool named " + name + ".";
           return owner === live.current.owner ? result : "";
         }
-        if (!create || !reusableCommand(create[2])) return "A reusable tool can list GitHub repositories, read an exact GitHub file, search the web, or list connected tools.";
+        if (!create || !reusableCommand(create[2])) return "A reusable tool can list GitHub repositories, read an exact GitHub file, search the web, list connected tools, or call one advertised tool. Writes still require confirmation.";
         if (Object.hasOwn(recipes, name)) return "That tool name is taken. Choose a new name.";
         if (Object.keys(recipes).length >= 30) return "This device has 30 saved tools.";
         options.storage.setItem(OPERATOR_RECIPES_KEY, JSON.stringify({ ...recipes, [name]: create[2] }));
@@ -160,7 +182,7 @@ export function useEveControl(options: {
       return /^.*where/i.test(text) ? "I am inside Adrian Mind OS, the platform you built." : "I am EVE, the Lead Operator of Adrian Mind OS.";
     }
     if (/^(?:show|list) (?:workspace|operator) commands$/i.test(text)) {
-      return "Open a workspace or named settings pane. Find workspace item NAME, or open workspace item EXACT NAME. Show cards for one or two workspaces. Turn dictation, live dictation, dictation history, read aloud, reduced motion, higher contrast or comfortable reading spacing on or off. Add a provider, HTTP connector or MCP connector by name and HTTPS endpoint. Ask to list MCP tools, then call an advertised operation.";
+      return "Open a workspace or named settings pane. Find workspace item NAME, or open workspace item EXACT NAME. Show cards for one or two workspaces. Turn dictation, live dictation, dictation history, read aloud, reduced motion, higher contrast or comfortable reading spacing on or off. Add a provider, HTTP connector or MCP connector by name and HTTPS endpoint. Say list connected tools, then call tool NAME. Confirm a write before it runs.";
     }
     const open = /^(?:please )?(?:open|go to|take me to) (?:the )?(.+)$/i.exec(text);
     const target = open && operatorDestination(open[1]);

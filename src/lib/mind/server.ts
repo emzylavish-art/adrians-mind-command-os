@@ -893,15 +893,15 @@ export const deleteMindMemory = createServerFn({ method: "POST" })
     return deleteOwnerMemory(await getSql(), context.userId, data.id);
   });
 
-/** Read-only GitHub operations run without routing through a model. */
+/** Explicit owner GitHub commands run without routing through a model. */
 export const readOperatorGithub = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input: { text: string; owner: string }) => input)
   .handler(async ({ data, context }) => {
     if (data.owner !== context.userId) return "The signed-in account changed. GitHub was not called.";
     const { githubAction, runGithubAction } = await import("./github-turn");
-    const action = typeof data.text === "string" && data.text.length <= 600 ? githubAction(data.text) : null;
-    if (!action || action.kind === "update") return "Use a repository listing or a file read for this operation.";
+    const action = typeof data.text === "string" && data.text.length <= 20000 ? githubAction(data.text) : null;
+    if (!action) return "Use a repository listing, a file read, or an update with the current file SHA.";
     const { readHaltState } = await import("./halt.server");
     if (await readHaltState(context.userId) !== "off") return "Execution is stopped or unavailable. GitHub was not called.";
     if (!await allowMindRequest("operator-github", context.userId, 15)) return "Too many GitHub requests. Try again shortly.";
