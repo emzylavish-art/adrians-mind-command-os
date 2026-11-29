@@ -3,6 +3,7 @@ import type { PairedAgent, PcJob } from "../pc-pairing/store.ts";
 import { accountProjectAvailable, validAccountProject } from "./account-workspace.ts";
 
 export const MANAGED_BUILD_VERSION = "adrian-hosted-build-v1";
+export const MANAGED_BUILD_MODEL = "grok-4.20-0309-non-reasoning";
 export function managedBuildBinding(env: Record<string, string | undefined> = process.env) {
   const owner = env.ADRIAN_HOSTED_BUILD_OWNER_ID?.trim();
   const id = env.ADRIAN_HOSTED_BUILD_AGENT_ID?.trim();

@@ -37,7 +37,7 @@ export const Route = createFileRoute("/api/mind/pc/status")({
             stopState: await readHaltState(userId),
             agents,
             onlineAgentIds: online,
-            hostedBuild: hosted ? { id: hosted.id, label: "Isolated hosted Build worker", online: deviceReadiness(hosted).online, ready: deviceReadiness(hosted).online && managedBuildReady(hosted) } : null,
+            hostedBuild: hosted ? { id: hosted.id, label: "Isolated hosted Build worker", online: deviceReadiness(hosted).online, ready: deviceReadiness(hosted).online && managedBuildReady(hosted) && Boolean(process.env.ADRIAN_HOSTED_BUILD_XAI_KEY?.trim()) } : null,
             detail: online.length
               ? `${online.length} paired PC agent(s) online.`
               : "No paired PC online. Register an agent via POST /api/mind/pc/register, then poll /api/mind/pc/jobs.",

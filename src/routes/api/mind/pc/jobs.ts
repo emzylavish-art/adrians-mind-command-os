@@ -1,6 +1,7 @@
 import { haltIsOn } from "@/lib/mind/halt.server";
 import { managedBuildBinding, managedJobAllowed, managedJobProjectAvailable, isManagedBuildAgent } from "@/lib/mind/kimi/managed-build-authority";
 import { getSql } from "@/lib/db";
+import { handleManagedInference } from "@/lib/mind/kimi/managed-inference.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { acceptJob, claimNextJob, findAgentByToken, offerNextJob, readJob, recordCapabilities, recordFileProtocol, requestJobCancel, touchAgent } from "@/lib/mind/pc-pairing/coordination.server";
 
@@ -20,6 +21,7 @@ export const Route = createFileRoute("/api/mind/pc/jobs")({
         const agent = await authenticate(request);
         if (!agent) return json({ ok: false, error: "Valid agent token required." }, 401);
         const body = await request.json().catch(() => null);
+        if (body?.action === "managed-inference") return handleManagedInference(agent, body, request.signal);
         if (body?.action === "heartbeat") {
           const saved = await recordCapabilities(agent.id, body.capabilities);
           if (!saved) return json({ ok: false, error: "A valid explicit device capability manifest is required." }, 400);

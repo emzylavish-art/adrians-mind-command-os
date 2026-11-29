@@ -1,9 +1,9 @@
 /** Hosted coordination is shared Postgres; installed/local runtimes retain their file store. */
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Sql } from "../../db.ts";
 import { resolveDatabaseUrl } from "../../env.server.ts";
 import * as local from "./store.ts";
-import { managedJobAllowed, managedJobProjectAvailable, managedBuildBinding } from "../kimi/managed-build-authority.ts";
+import { managedJobAllowed, managedJobProjectAvailable, managedBuildBinding, managedPayloadProject } from "../kimi/managed-build-authority.ts";
 import type { PairedAgent, PcJob, PcJobEvent, JobTransition, JobCompletionInput } from "./store.ts";
 export type { PairedAgent, PcJob, PcJobEvent } from "./store.ts";
 export { deviceReadiness, parseDeviceCapabilities } from "./store.ts";
@@ -221,4 +221,33 @@ export async function pruneDeviceEvents(ownerId: string, before: string, limit =
   if (!shared()) return 0;
   const result = await (await database()).query("delete from mind_pc_events where event_id in(select event_id from mind_pc_events where owner_id=$1 and created_at < $2::timestamptz order by created_at limit $3) returning event_id", [ownerId, before, Math.max(1, Math.min(limit, 500))]);
   return result.length;
+}
+
+export type ManagedInferenceIdentity = {owner:string;agentId:string;jobId:string;receiptId:string;callId:string};
+async function authorizedManagedJob(tx: Sql, input: ManagedInferenceIdentity) {
+  if (await lockOwnerStop(tx,input.owner)) return null;
+  const [row] = await tx.query<{record:PcJob}>("select j.record from mind_pc_jobs j join mind_pc_agents a on a.agent_id=j.agent_id and a.owner_id=j.owner_id where j.job_id=$1 and j.owner_id=$2 and j.agent_id=$3 for update of j,a",[input.jobId,input.owner,input.agentId]);
+  const job = row?.record;
+  if (!job || job.kind !== "kimi-acp" || job.status !== "running" || job.receiptId !== input.receiptId || job.payload?.runtimeKind !== "managed-hosted" || !await managedJobProjectAvailable(tx,job,true)) return null;
+  return managedPayloadProject(job.payload);
+}
+export async function admitManagedInference(input: ManagedInferenceIdentity & {digest:string}): Promise<string|null> {
+  if (!shared()) return null;
+  const sql = await database();
+  if (!sql.transaction) return null;
+  return sql.transaction(async tx => {
+    const project = await authorizedManagedJob(tx,input);
+    if (!project) return null;
+    const [count] = await tx.query<{count:number}>("select count(*)::integer as count from mind_pc_events where owner_id=$1 and job_id=$2 and record->>'type'='managed_inference_admitted'",[input.owner,input.jobId]);
+    if (Number(count?.count ?? 0) >= 24) return null;
+    const id = createHash("sha256").update(JSON.stringify([input.owner,input.jobId,input.callId])).digest("hex");
+    const event: PcJobEvent = {id,jobId:input.jobId,ownerId:input.owner,type:"managed_inference_admitted",payload:{callId:input.callId,requestHash:input.digest},createdAt:new Date().toISOString()};
+    const inserted = await tx.query("insert into mind_pc_events(event_id,owner_id,job_id,record,created_at) values($1,$2,$3,$4::jsonb,$5::timestamptz) on conflict do nothing returning event_id",[id,input.owner,input.jobId,JSON.stringify(event),event.createdAt]);
+    return inserted.length ? project : null;
+  });
+}
+export async function managedInferenceStillAllowed(input: ManagedInferenceIdentity): Promise<boolean> {
+  if (!shared()) return false;
+  const sql = await database();
+  return Boolean(sql.transaction && await sql.transaction(tx => authorizedManagedJob(tx,input)));
 }

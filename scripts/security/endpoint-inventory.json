@@ -1443,7 +1443,8 @@
         {
           "file": "src/lib/mind/queue-transfer.server.ts",
           "requires": [
-            "readSnapshot(sql, owner)",
+            "select payload from mind_snapshot where user_id=$1 for share",
+            "sql.transaction(async tx => transferWithin",
             "where user_id=$1 and scope=$2",
             "claim_id=$4"
           ]
