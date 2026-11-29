@@ -46,7 +46,8 @@ export function conversationRecall(ws: Workspace, current: Chat, query: string) 
   if (deleted.has(current.id) || !eligible(current) || (current.projectId && (current.contextPolicy?.projectConversations !== true ||
     !ws.projects.some(project => project.id === current.projectId)))) return [];
   const sources = ws.chats.filter(source => source.id !== current.id && eligible(source) &&
-    !deleted.has(source.id) && source.projectId === current.projectId);
+    !deleted.has(source.id) && source.projectId === current.projectId &&
+    (!source.projectId || source.contextPolicy?.projectConversations === true));
   const named = /^(?:please )?read (?:my |the )?(?:chat|conversation) ["“]([^"”]+)["”](?: page\b\s*(.*?))?[.!?]?$/i.exec(query.trim());
   if (named) {
     // Malformed explicit pagination must not fall through to unrelated semantic recall.

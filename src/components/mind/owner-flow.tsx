@@ -125,7 +125,7 @@ export function OwnerFlow(props: {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-sm font-semibold">{action.label}</p>
-                <p className="text-xs text-muted">Hosted today. Your Windows PC is not touched.</p>
+                <p className="text-xs text-muted">{action.id === "terminal" ? "Requires an isolated coding runtime. Account files alone cannot run commands." : "Account or local hosted file action. Your Windows PC is not touched."}</p>
                 <p className="text-xs text-muted">{exactAction(action.id)}</p>
               </div>
               <div className="flex flex-wrap gap-2">

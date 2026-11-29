@@ -134,3 +134,28 @@ test("a named conversation can be read in order across pages and revalidated on 
   assert.match(conversationRecall(ws, current.chat, 'read chat "prior" page 3')[0].text, /outside/);
   assert.match(conversationRecall({ ...ws, chats: [...ws.chats, { ...source, id: "dup" }] }, current.chat, 'read chat "Release notes"')[0].text, /multiple/);
 });
+
+test("saved and unsaved dispatches fail closed for deleted or archived conversation identities", async () => {
+  const { workspace, chat, body } = await setup();
+  const deleted = { ...workspace, deletedChatIds: [chat.id] };
+  const archived = { ...workspace, chats: workspace.chats.map(item => ({ ...item, archived: true })) };
+  for (const candidate of [deleted, archived]) {
+    assert.equal((await validateMemoryDispatch(candidate, body)).ok, false);
+    assert.equal((await validateMemoryDispatch(candidate, {chatId: chat.id, text: "hello"})).ok, false);
+  }
+});
+
+test("project conversation recall requires explicit permission on both source and destination", async () => {
+  const { conversationRecall } = await import("./conversation-recall.ts");
+  const { workspace, chat } = await setup();
+  const current = { ...chat, contextPolicy: { projectConversations: true } };
+  const source = { ...chat, id: "other", title: "Harbor", messages: [{ id: "reply", role: "assistant" as const, at: "2026-01-01", content: "Harbor decision was private." }] };
+  const ws = { ...workspace, chats: [current, source] };
+  const text = "What did we decide about Harbor?";
+  assert.deepEqual(conversationRecall(ws, current, text), []);
+  const allowed = {...ws, chats: [current, {...source, contextPolicy: {projectConversations: true}}]};
+  const notes = conversationRecall(allowed, current, text);
+  assert.equal(notes.length, 1);
+  assert.equal((await validateMemoryDispatch(allowed, {chatId: current.id, memory: "on", text, memoryContext: notes})).ok, true);
+  assert.equal((await validateMemoryDispatch(ws, {chatId: current.id, memory: "on", text, memoryContext: notes})).ok, false);
+});

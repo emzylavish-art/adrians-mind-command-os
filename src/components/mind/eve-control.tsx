@@ -77,6 +77,7 @@ export function useEveControl(options: {
   notice: (message: string) => void;
 }) {
   const [credential, setCredential] = useState<CredentialRequest | null>(null);
+  const credentialSaving = useRef(false);
   const [selection, setSelection] = useState<{ owner: typeof options.owner; names: string[] } | null>(null);
   const live = useRef(options);
   live.current = options;
@@ -227,8 +228,9 @@ export function useEveControl(options: {
     return null;
   }
   async function save(secret: string, request = credential) {
+    if (!request || live.current.halted || request.owner !== live.current.owner || !secret.trim() || credentialSaving.current) return;
+    credentialSaving.current = true;
     setCredential(null);
-    if (!request || live.current.halted || request.owner !== live.current.owner || !secret.trim()) return;
     try {
       if (request.connectorKind && request.endpoint) {
         const result = await saveCustomConnectionFn({ data: {
@@ -245,7 +247,8 @@ export function useEveControl(options: {
       const result = await response.json();
       if (live.current.owner === request.owner && response.ok && result.saved && result.provider?.id) live.current.onProviderSaved(result.provider);
       if (live.current.owner === request.owner) options.notice(response.ok && result.saved ? "Provider key saved. Model discovery " + (result.discovery?.ok ? "succeeded." : "was unavailable.") : "Provider key could not be saved.");
-    } catch { if (live.current.owner === request.owner) options.notice("Provider save outcome unknown. Check Connections before retrying."); }
+    } catch { if (live.current.owner === request.owner) live.current.notice("Provider save outcome unknown. Check Connections before retrying."); }
+    finally { credentialSaving.current = false; }
   }
   const saveRef = useRef(save);
   saveRef.current = save;
@@ -268,13 +271,25 @@ export function useEveControl(options: {
     document.addEventListener("paste", routePaste, true);
     return () => document.removeEventListener("paste", routePaste, true);
   }, []);
-  const field = credential && credential.owner === options.owner && !options.halted && <div role="dialog" aria-label="Provider credential" className="fixed inset-x-4 top-8 z-[220] mx-auto max-w-md rounded-panel border border-line bg-surface p-4">
+  const field = credential && credential.owner === options.owner && !options.halted && <div role="dialog" aria-modal="true" aria-label="Provider credential" className="fixed inset-x-4 top-8 z-[220] mx-auto max-w-md rounded-panel border border-line bg-surface p-4">
     {credential.endpoint && <p>Endpoint: {credential.endpoint}</p>}
-    <label>Paste your {credential.provider} API key to save it
-      <input autoFocus type="password" autoComplete="off" aria-label="Secure API key" className="mt-2 w-full border border-line bg-bg p-3" onPaste={event => {
-        event.preventDefault(); event.stopPropagation(); void save(event.clipboardData.getData("text"));
-      }} /></label>
-    <button className="min-h-11 px-3" onClick={() => setCredential(null)}>Cancel</button>
+    <form onSubmit={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const form = event.currentTarget;
+      const value = new FormData(form).get("secret");
+      form.reset();
+      if (typeof value === "string" && value.trim()) void save(value, credential);
+    }}>
+      <label>Enter or paste your {credential.provider} API key
+        <input autoFocus required type="password" name="secret" autoComplete="off" aria-label="Secure API key" className="mt-2 w-full border border-line bg-bg p-3" />
+      </label>
+      <p className="mt-2 text-xs text-muted">Save sends the key only to the selected provider or connection configuration. It is not a chat message.</p>
+      <div className="mt-3 flex gap-2">
+        <button type="submit" className="min-h-11 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink">Save key</button>
+        <button type="button" className="min-h-11 px-3" onClick={() => setCredential(null)}>Cancel</button>
+      </div>
+    </form>
   </div>;
   function cardsForReceipt(receipt: string) {
     if (!receipt.startsWith("Workspace cards: ") || options.halted) return null;
