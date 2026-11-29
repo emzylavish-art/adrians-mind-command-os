@@ -4,6 +4,7 @@ import { captureComposedSpeech, playComposedSpeech } from "@/lib/mind/voice/comp
 import { runComposedVoiceTurn, type VoiceAnswer, type VoiceStageReceipt } from "@/lib/mind/voice/composed-turn";
 import { DEFAULT_VOICE_ROUTE, readVoiceRoutePreferences, writeVoiceRoutePreferences, speechEngineLabel, type VoiceRoutePreferences, type SpeechEngine } from "@/lib/mind/voice/route-preferences";
 import { loadVoiceSettings, saveVoiceSettings } from "@/lib/mind/voice/settings";
+import { SpeakFloat } from "./speak-float";
 import { createPortal } from "react-dom";
 import { ArrowUp, AudioLines, Camera, Mic, MicOff, MonitorUp, PhoneOff, Plus, Settings, Volume2, VolumeX, X } from "lucide-react";
 import { canvasJpeg, openCameraStream, openScreenStream } from "@/components/mind/live-voice-bar/frame-capture";
@@ -49,6 +50,8 @@ type ActivationId = (typeof ACTIVATION)[number]["id"];
  */
 export function SpeakStage(props: {
   open: boolean;
+  minimized?: boolean;
+  onMinimize?: (value: boolean) => void;
   operatorControls?: ReactNode;
   browserActivity?: ReactNode;
   signedIn: boolean;
@@ -177,6 +180,12 @@ export function SpeakStage(props: {
     };
   }, [props.open, speakerMuted, volume, rate]);
 
+  useEffect(() => {
+    if (props.minimized || !videoRef.current || !streamRef.current) return;
+    videoRef.current.srcObject = streamRef.current;
+    void videoRef.current.play().catch(() => undefined);
+  }, [props.minimized]);
+
   function stopVideo() {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
@@ -185,10 +194,15 @@ export function SpeakStage(props: {
   }
 
   useEffect(() => {
-    if (!props.open) return;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!props.open || props.minimized) return;
     document.documentElement.classList.add("eve-call-open");
     dialogRef.current?.focus();
+    return () => { document.documentElement.classList.remove("eve-call-open"); };
+  }, [props.open, props.minimized]);
+
+  useEffect(() => {
+    if (!props.open) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     return () => {
       callGeneration.current++;
       mediaGeneration.current++;
@@ -204,7 +218,6 @@ export function SpeakStage(props: {
       speakerMutedRef.current = false;
       outputGeneration.current++;
       props.onStopSelected?.();
-      document.documentElement.classList.remove("eve-call-open");
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, [props.open]);
@@ -397,6 +410,16 @@ export function SpeakStage(props: {
   const attachedNames = props.attachments?.map((item) => item.name) ?? [];
   const transcript = [props.heard && `You: ${props.heard}`, (reply || props.spoken) && `Adrian: ${reply || props.spoken}`].filter(Boolean).join("\n");
 
+  if (props.minimized) return createPortal(<>
+    {props.operatorControls}
+    <SpeakFloat status={props.live && !props.micMuted ? "Microphone in use" : status} reply={reply || props.spoken || ""}
+      onRestore={() => props.onMinimize?.(false)} controls={<>
+        {props.live && <button type="button" onClick={() => props.onMicMute(!props.micMuted)}>{props.micMuted ? "Unmute mic" : "Mute mic"}</button>}
+        <button type="button" onClick={toggleSpeaker}>{speakerMuted ? "Unmute speaker" : "Mute speaker"}</button>
+        <button type="button" onClick={() => { stopVideo(); props.onClose(); }}>End call</button>
+      </>} />
+  </>, document.body);
+
   const stage = (
     <div ref={dialogRef} tabIndex={-1} className="speak-stage speak-call" role="dialog" aria-modal="true" aria-label="Speak" data-testid="speak-stage"
       onKeyDownCapture={(event) => {
@@ -425,6 +448,7 @@ export function SpeakStage(props: {
       <div className="speak-call__top">
         <span>Adrian’s Mind <span className="speak-call__provider">/ {props.freeOnly ? "Free-only · cloud voice off" : props.live ? "xAI realtime" : "Selected speech providers"}</span></span>
         <div className="speak-call__safety">
+          <button type="button" onClick={() => props.onMinimize?.(true)}>Minimize Speak</button>
           <button type="button" data-testid="speak-emergency-stop" onClick={() => cutSpeechRef.current("owner")}>Emergency stop</button>
           {props.halted && <button type="button" data-testid="speak-clear-stop" onClick={clearStop}>Clear stop</button>}
         </div>

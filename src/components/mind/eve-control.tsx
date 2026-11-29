@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
-import { saveCustomConnectionFn } from "@/lib/mind/custom-connection-fns";
+import { callCustomConnectionFn, listCustomConnectionsFn, saveCustomConnectionFn } from "@/lib/mind/custom-connection-fns";
 import { operatorDestination, operatorCards, pastedProviderKey } from "@/lib/mind/eve-operator";
 
 import { SETTINGS_PANES, type SettingsPane } from "@/lib/mind/app-location";
+
+import { OPERATOR_RECIPES_KEY, operatorTool, readOperatorRecipes, reusableCommand } from "@/lib/mind/operator-tools";
+import type { PublicAiProvider } from "@/lib/mind/ai-provider-config.server";
+import type { PreferenceStorage } from "@/lib/mind/account-preferences";
 
 const providers = new Map([
   ["openai","https://api.openai.com/v1"], ["xai","https://api.x.ai/v1"],
@@ -23,6 +27,12 @@ export function useEveControl(options: {
   open: (target: NonNullable<ReturnType<typeof operatorDestination>>) => void;
   search: (query: string, open: boolean) => string;
   pane: (target: SettingsPane) => void;
+  storage: PreferenceStorage;
+  models: () => string;
+  chooseModel: (action: "answer" | "add" | "remove", name: string) => string;
+  onProviderSaved: (provider: PublicAiProvider) => void;
+  github: (text: string, owner: string) => Promise<string>;
+  web: (query: string) => Promise<string>;
   mcp: (text: string) => Promise<string>;
   setting: (name: string, enabled: boolean) => void;
   notice: (message: string) => void;
@@ -31,8 +41,84 @@ export function useEveControl(options: {
   const [selection, setSelection] = useState<{ owner: typeof options.owner; names: string[] } | null>(null);
   const live = useRef(options);
   live.current = options;
+  async function runTool(action: NonNullable<ReturnType<typeof operatorTool>>) {
+    if (action.kind === "invalid") return action.message;
+    const owner = options.owner;
+    if (!owner || owner === "dev-user") return "Sign in to use workspace tools.";
+    try {
+      if (action.kind === "github") return await options.github(action.text, owner);
+      if (action.kind === "web") return await options.web(action.query);
+      const { connections } = await listCustomConnectionsFn();
+      if (owner !== live.current.owner || live.current.halted) return "Workspace access changed.";
+      if (action.kind === "connections") {
+        return ["Built in: GitHub, Web Search, and MCP. Use “list MCP tools” for the advertised operations.",
+          ...connections.map(row => row.label + " · " + (row.enabled === false ? "disabled" : row.state) + " · " + row.operations.map(tool => tool.name).join(", "))].join("\n");
+      }
+      const matches = connections.filter(row => row.kind === "http" && row.enabled !== false && row.label.toLowerCase() === action.name.toLowerCase());
+      if (matches.length !== 1) return "Use the exact name of one enabled HTTP connection.";
+      const row = matches[0];
+      const operation = row.operations[0];
+      if (row.method !== "GET") return "Review this write in Connections before running it.";
+      if (!operation?.compatible || !row.revision) return "Open Connections to refresh this tool.";
+      const result = await callCustomConnectionFn({ data: { expectedOwnerId: owner, id: row.id, operation: operation.name, args: action.args, expectedRevision: row.revision } });
+      return result.text;
+    } catch { return "The tool response could not be verified. Check its connection and try again."; }
+  }
+
   async function execute(raw: string): Promise<string | null> {
+    const create = /^create (?:a )?tool ([a-z0-9][a-z0-9 -]{0,59}) (?:to|using) (.+)$/i.exec(raw.trim());
+    const saved = /^(?:use|run) (?:saved|my) tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
+    const forget = /^remove saved tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
+    const show = /^(?:list|show) (?:my )?saved tools[.!?]?$/i.test(raw.trim());
+    const action = operatorTool(raw);
+    if (create || saved || show || action || forget) {
+      if (options.halted) return "Emergency stop is on.";
+      const owner = options.owner;
+      if (action) {
+        const result = await runTool(action);
+        return owner === live.current.owner ? result : "";
+      }
+      if (!owner || owner === "dev-user") return "Sign in to save or run reusable tools.";
+      try {
+        const recipes = readOperatorRecipes(options.storage.getItem(OPERATOR_RECIPES_KEY));
+        if (show) return Object.keys(recipes).length ? "Saved tools: " + Object.keys(recipes).join(", ") : "No tools have been saved on this device.";
+        const name = (create?.[1] ?? saved?.[1] ?? forget![1]).trim().toLowerCase();
+        if (forget) {
+          if (!Object.hasOwn(recipes, name)) return "No saved tool named " + name + ".";
+          delete recipes[name];
+          options.storage.setItem(OPERATOR_RECIPES_KEY, JSON.stringify(recipes));
+          return "Removed saved tool " + name + ".";
+        }
+        if (saved) {
+          const command = Object.hasOwn(recipes, name) ? operatorTool(recipes[name]) : null;
+          const result = command ? await runTool(command) : "No saved tool named " + name + ".";
+          return owner === live.current.owner ? result : "";
+        }
+        if (!create || !reusableCommand(create[2])) return "A reusable tool can list GitHub repositories, read an exact GitHub file, search the web, or list connected tools.";
+        if (Object.hasOwn(recipes, name)) return "That tool name is taken. Choose a new name.";
+        if (Object.keys(recipes).length >= 30) return "This device has 30 saved tools.";
+        options.storage.setItem(OPERATOR_RECIPES_KEY, JSON.stringify({ ...recipes, [name]: create[2] }));
+        return "Saved tool " + name + ". Say “run saved tool " + name + "” to use it.";
+      } catch { return "The saved tool could not be accessed on this device."; }
+    }
     const text = raw.trim().replace(/[.!?]$/, "");
+    if (/^(?:show|list) (?:orchestrator )?(?:models|model helpers)$/i.test(text)) return options.models();
+    const model = /^(set synthesizer to|add model helper|remove model helper) (.{1,200})$/i.exec(text);
+    if (model) {
+      if (options.halted) return "Emergency stop is on.";
+      const command = model[1].toLowerCase();
+      try { return options.chooseModel(command.startsWith("set") ? "answer" : command.startsWith("add") ? "add" : "remove", model[2]); }
+      catch { return "The model selection could not be verified."; }
+    }
+    if (/^(?:show|create) tool cards$/i.test(text)) {
+      if (options.halted) return "Emergency stop is on.";
+      const names = ["Tools", "Connectors"];
+      setSelection({ owner: options.owner, names });
+      return "Workspace cards: " + names.join(" and ");
+    }
+    if (/^(?:eve[, ]+)?(?:where are you(?: from| running)?|where do you come from|who are you|what are you)$/i.test(text)) {
+      return /^.*where/i.test(text) ? "I am inside Adrian Mind OS, the platform you built." : "I am EVE, the Lead Operator of Adrian Mind OS.";
+    }
     if (/^(?:show|list) (?:workspace|operator) commands$/i.test(text)) {
       return "Open a workspace or named settings pane. Find workspace item NAME, or open workspace item EXACT NAME. Show cards for one or two workspaces. Turn dictation, live dictation, dictation history, read aloud, reduced motion, higher contrast or comfortable reading spacing on or off. Add a provider, HTTP connector or MCP connector by name and HTTPS endpoint. Ask to list MCP tools, then call an advertised operation.";
     }
@@ -40,8 +126,8 @@ export function useEveControl(options: {
     const target = open && operatorDestination(open[1]);
     const search = /^(find|open) workspace item (.{1,200})$/i.exec(text);
     const pane = open && SETTINGS_PANES.find(name => open[1].toLowerCase() === name + " settings");
-    const suffix = /^(?:turn|switch) (dictation|read aloud|dictation history|live dictation|reduced motion|higher contrast|comfortable reading spacing) (on|off)$/i.exec(text);
-    const prefix = /^(?:turn|switch) (on|off) (dictation|read aloud|dictation history|live dictation|reduced motion|higher contrast|comfortable reading spacing)$/i.exec(text);
+    const suffix = /^(?:turn|switch) (dictation|read aloud|dictation history|live dictation|reduced motion|higher contrast|comfortable reading spacing|orchestrator) (on|off)$/i.exec(text);
+    const prefix = /^(?:turn|switch) (on|off) (dictation|read aloud|dictation history|live dictation|reduced motion|higher contrast|comfortable reading spacing|orchestrator)$/i.exec(text);
     const toggle = suffix ?? (prefix && [text, prefix[2], prefix[1]]);
     const key = /^(?:add|save|connect|set up) (?:my )?(openai|xai|anthropic|gemini|openrouter)(?: api key| key)?$/i.exec(text);
     const custom = /^add provider (.{1,80}?) (https:\/\/\S+)$/i.exec(text);
@@ -103,6 +189,7 @@ export function useEveControl(options: {
         headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
         body: JSON.stringify({ action: "save", expectedOwnerId: request.owner, label: request.provider, baseUrl: request.endpoint ?? providers.get(request.provider), apiKey: secret.trim() }) });
       const result = await response.json();
+      if (live.current.owner === request.owner && response.ok && result.saved && result.provider?.id) live.current.onProviderSaved(result.provider);
       if (live.current.owner === request.owner) options.notice(response.ok && result.saved ? "Provider key saved. Model discovery " + (result.discovery?.ok ? "succeeded." : "was unavailable.") : "Provider key could not be saved.");
     } catch { if (live.current.owner === request.owner) options.notice("Provider save outcome unknown. Check Connections before retrying."); }
   }
@@ -144,7 +231,7 @@ export function useEveControl(options: {
         if (target) { setSelection(null); options.open(target); }
       }}>{name}</button>)}</div> : null;
   }
-  return { execute, cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
+  return { execute, isToolRequest: (text: string) => Boolean(operatorTool(text) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
     {selection.names.map((name, index) => <button key={index} className="min-h-11 rounded-panel border border-line px-3" onClick={() => {
       const target = operatorDestination(name); setSelection(null); if (target) options.open(target);
     }}>{name}</button>)}

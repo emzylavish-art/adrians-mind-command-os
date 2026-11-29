@@ -162,12 +162,16 @@ export const workerHealth = createServerFn({ method: "GET" }).handler(async () =
 
 export const searchWeb = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((input: { query: string; freeOnly?: boolean; retryQueries?: string[]; operationId?: string; projectId?: string | null; deep?: boolean; routeFingerprint?: string }) => ({
+  .validator((input: { query: string; expectedOwnerId?: string; freeOnly?: boolean; retryQueries?: string[]; operationId?: string; projectId?: string | null; deep?: boolean; routeFingerprint?: string }) => ({
+    expectedOwnerId: typeof input.expectedOwnerId === "string" ? input.expectedOwnerId : undefined,
     deep: typeof input.deep === "boolean" ? input.deep : undefined,
     routeFingerprint: typeof input.routeFingerprint === "string" ? input.routeFingerprint.slice(0, 64) : undefined,
     operationId: input.operationId, projectId: typeof input.projectId === "string" ? input.projectId : undefined, query: typeof input.query === "string" ? input.query.trim() : "", freeOnly: input.freeOnly === true, retryQueries: Array.isArray(input.retryQueries) ? input.retryQueries.filter((q) => typeof q === "string" && q.length <= 330).slice(0, 3) : undefined,
   }))
   .handler(async ({ data, context }) => {
+    if (data.expectedOwnerId && data.expectedOwnerId !== context.userId) {
+      return { ok: false as const, configured: false, citations: [] as { title: string; url: string }[], error: "Account changed. Search was not called." };
+    }
     const { haltIsOn } = await import("./halt.server");
     if (await haltIsOn(context.userId)) {
       return { ok: false as const, configured: false, citations: [] as { title: string; url: string }[], error: "Emergency stop is on. No new action can run." };
@@ -887,4 +891,28 @@ export const deleteMindMemory = createServerFn({ method: "POST" })
     const { getSql } = await import("../db");
     const { deleteOwnerMemory } = await import("./memory/owner-ops");
     return deleteOwnerMemory(await getSql(), context.userId, data.id);
+  });
+
+/** Read-only GitHub operations run without routing through a model. */
+export const readOperatorGithub = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: { text: string; owner: string }) => input)
+  .handler(async ({ data, context }) => {
+    if (data.owner !== context.userId) return "The signed-in account changed. GitHub was not called.";
+    const { githubAction, runGithubAction } = await import("./github-turn");
+    const action = typeof data.text === "string" && data.text.length <= 600 ? githubAction(data.text) : null;
+    if (!action || action.kind === "update") return "Use a repository listing or a file read for this operation.";
+    const { readHaltState } = await import("./halt.server");
+    if (await readHaltState(context.userId) !== "off") return "Execution is stopped or unavailable. GitHub was not called.";
+    if (!await allowMindRequest("operator-github", context.userId, 15)) return "Too many GitHub requests. Try again shortly.";
+    const { resolveOAuthAccessToken } = await import("./connectors/token-refresh");
+    const grant = await resolveOAuthAccessToken({ ownerId: context.userId, connector: "github" });
+    if (!grant.ok) return grant.error + " Open Connections → GitHub.";
+    if (await readHaltState(context.userId) !== "off") return "Execution is stopped or unavailable. GitHub was not called.";
+    try {
+      const result = await runGithubAction(action, grant.token, AbortSignal.timeout(12000));
+      return result.text + (result.requestId ? "\n\nGitHub request ID " + result.requestId : "");
+    } catch (error) {
+      return error instanceof Error && /^(GitHub|Reconnect GitHub)/.test(error.message) ? error.message : "GitHub's response could not be verified.";
+    }
   });

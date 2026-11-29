@@ -73,6 +73,35 @@ try {
   await page.waitForURL(/section=build/);
   await speak.waitFor({ state: "hidden" });
 
+  await page.goto(url);
+  await composer.fill("open speak");
+  await composer.press("Enter");
+  await speak.getByRole("button", { name: "Minimize Speak" }).click();
+  const float = page.getByRole("region", { name: "Floating Speak" });
+  const handle = float.getByRole("button", { name: "Move Speak" });
+  await handle.focus();
+  const initial = await float.boundingBox();
+  await handle.press("ArrowLeft");
+  assert.ok((await float.boundingBox()).x < initial.x);
+  await composer.fill("open general settings");
+  await composer.press("Enter");
+  await page.waitForURL(/pane=general/);
+  assert.ok(await float.isVisible());
+  await float.getByRole("button", { name: "Expand Speak" }).click();
+  await speak.getByRole("button", { name: "End call" }).click();
+
+  await page.goto(url + "/?section=build");
+  await task.fill("access my GitHub");
+  await page.getByRole("button", { name: "Plan with Grok" }).click();
+  await page.getByText(/Open Connections → GitHub/).first().waitFor();
+
+  await task.fill("create tool Repo list to list my GitHub");
+  await page.getByRole("button", { name: "Plan with Grok" }).click();
+  await page.getByText(/Saved tool repo list/).first().waitFor();
+  await task.fill("run saved tool repo list");
+  await page.getByRole("button", { name: "Plan with Grok" }).click();
+  await page.getByText(/Open Connections → GitHub/).first().waitFor();
+
   const key = "sk-proj-" + randomBytes(24).toString("hex");
   let received = false;
   await page.route("**/api/mind/providers", async route => {

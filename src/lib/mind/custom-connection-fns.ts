@@ -38,7 +38,8 @@ export const saveCustomConnectionFn = createServerFn({ method: "POST" })
 
 export const callCustomConnectionFn = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((input: { id?: string; operation?: string; args?: Record<string, unknown>; confirmed?: boolean; expectedRevision?: string }) => ({
+  .validator((input: { expectedOwnerId?: string; id?: string; operation?: string; args?: Record<string, unknown>; confirmed?: boolean; expectedRevision?: string }) => ({
+    expectedOwnerId: input.expectedOwnerId,
     id: typeof input.id === "string" ? input.id.slice(0, 80) : "",
     operation: typeof input.operation === "string" ? input.operation.slice(0, 80) : "",
     args: input.args && typeof input.args === "object" && !Array.isArray(input.args) ? input.args : {},
@@ -47,6 +48,9 @@ export const callCustomConnectionFn = createServerFn({ method: "POST" })
   }))
   .handler(async ({ data, context }) => {
     const { haltIsOn } = await import("./halt.server");
+    if (data.expectedOwnerId !== undefined && data.expectedOwnerId !== context.userId) {
+      return { ok: false as const, status: "error" as const, text: "Account changed. Reopen Connections.", connection: null, transport: null, rpc: null };
+    }
     if (await haltIsOn(context.userId)) {
       return { ok: false as const, status: "error" as const, text: STOPPED, connection: null, transport: null, rpc: null };
     }

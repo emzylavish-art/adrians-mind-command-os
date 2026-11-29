@@ -84,7 +84,7 @@ test("AA003: actual recorded Speak keeps its first new chat, uses selected answe
   const cleanup = scopeCleanup(host.context);
   const context = host.context;
   context.speakChatTurn = callback(commandSource, "speakChatTurn", {
-    operator: { execute: async () => null }, activeId: null, wsRef: context.wsRef, voiceSession: context.voiceSession,
+    operator: { execute: async () => null }, pinnedSpeakScope: null, speakMinimized: false, draftOwner: "owner-a", activeId: null, wsRef: context.wsRef, voiceSession: context.voiceSession,
     view: "chat", draftScope: "fixture", persistDraft: false, pendingImagesRef: { current: [] }, snapshotImages, composerEffort: "auto", resolveSendPath,
     createChat: () => ({ chat: { id: "new-chat", memory: "off", temporary: false, messages: [] } }),
     memoryChoice: "off", autonomy: "ask", temporary: false, chatProjectId: null, projectChoice: null, defaultPersonalityId: null,
@@ -172,7 +172,7 @@ test("AA003: actual SpeakStage ask callback ignores delayed close/reopen results
   };
   const ask = callback(stageSource, "ask", context);
   const pendingOld = ask();
-  const closeEffect = find(stageSource, (node) => ts.isCallExpression(node) && node.expression.getText(stageSource) === "useEffect" && node.arguments[0]?.getText(stageSource).includes('classList.add("eve-call-open")'));
+  const closeEffect = find(stageSource, (node) => ts.isCallExpression(node) && node.expression.getText(stageSource) === "useEffect" && node.arguments[0]?.getText(stageSource).includes("callGeneration.current++"));
   const close = bind(closeEffect.arguments[0], stageSource, {
     ...context, props: { ...context.props, open: true },
     document: { activeElement: null, documentElement: { classList: { add: () => {}, remove: () => {} } } },

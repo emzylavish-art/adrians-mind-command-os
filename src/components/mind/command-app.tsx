@@ -144,7 +144,7 @@ import { isVerifiedCapability, CAPABILITIES, type CapabilityStatus } from "@/lib
 import { REQUIREMENTS, requirementCounts } from "@/lib/mind/requirements";
 import { consumeMindTurn, prepareTurn, shouldStoreReply, STOPPED_REPLY, checkTurnReceipt } from "@/lib/mind/live-turn";
 import { boundAbortSignal } from "@/lib/mind/turn-timeouts";
-import { createVoiceClientSecret, mcpCommand, mcpList, mcpRemove, mcpRegistryList, mcpRegistryToggle, mcpSave, mindStatus, notionCommand, notionStatus, recordAgentExecution, searchWeb, setExecutionHalt, speakText } from "@/lib/mind/server";
+import { createVoiceClientSecret, mcpCommand, mcpList, mcpRemove, mcpRegistryList, mcpRegistryToggle, mcpSave, mindStatus, notionCommand, notionStatus, readOperatorGithub, recordAgentExecution, searchWeb, setExecutionHalt, speakText } from "@/lib/mind/server";
 import { focusConnection } from "./focus-connection";
 import { listNotionWorkspaces } from "@/lib/mind/notion-workspaces";
 import { SafeKeysPanel } from "@/components/mind/safe-keys-panel";
@@ -321,7 +321,7 @@ import { useComposerDraft } from "@/lib/mind/use-composer-draft";
 import { useMindWorkspace } from "@/lib/mind/use-mind-workspace";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { COMPOSER_MODES, effortForModelTier, effortModelTier, loadComposerEffort, resolveSendPath, saveComposerEffort, type ComposerModeId } from "@/lib/mind/composer-modes";
-import { ADRIAN_MIND_IDENTITY, builtinModules, customModules, loadConsultModel, planModelConsult, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
+import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
 import { planRouting, readRatings, readRoutingMode, readRoutingPanel, ROUTING_MODE_LABEL, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
 import { canSend } from "@/lib/mind/send-gate";
 import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedFile, type CuedMessage } from "@/lib/mind/message-cue";
@@ -1154,7 +1154,9 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [liveText, setLiveText] = useState("");
   const [generationStatus, setGenerationStatus] = useState("");
   const turnAbort = useRef<AbortController | null>(null);
-  const voiceScope = JSON.stringify([draftOwner, view, activeId]);
+  const workspaceVoiceScope = JSON.stringify([draftOwner, view, activeId]);
+  const [pinnedSpeakScope, setPinnedSpeakScope] = useState<{ owner: typeof draftOwner; scope: string; chatId: string | null } | null>(null);
+  const voiceScope = pinnedSpeakScope?.owner === draftOwner ? pinnedSpeakScope?.scope ?? workspaceVoiceScope : workspaceVoiceScope;
   const currentVoiceScope = useRef(voiceScope);
   currentVoiceScope.current = voiceScope;
   const auxiliaryHistory = useRef<{ scope: string; record: CallHistory } | null>(null);
@@ -1192,6 +1194,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [dictationLevel, setDictationLevel] = useState(0);
   const [voiceOverlayOpen, setVoiceOverlayOpen] = useState(false);
   const [speakStageOpen, setSpeakStageOpen] = useState(false);
+  const [speakMinimized, setSpeakMinimized] = useState(false);
   const taskRecorder = useRef(createTaskRecorder());
   const taskStream = useRef<MediaStream | null>(null);
   const [taskRecording, setTaskRecording] = useState(false);
@@ -1206,7 +1209,9 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   useEffect(() => {
     if (speakStageOpenRef.current && !speakStageOpen) interruptSpeakPlayback();
     speakStageOpenRef.current = speakStageOpen;
-  }, [speakStageOpen]);
+    if (!speakStageOpen) setPinnedSpeakScope(null);
+    else if (pinnedSpeakScope && pinnedSpeakScope.owner !== draftOwner) setSpeakStageOpen(false);
+  }, [speakStageOpen, draftOwner, pinnedSpeakScope]);
   useEffect(() => {
     if (!taskRecording) return;
     const id = window.setInterval(() => setTaskSeconds(Math.round(taskRecorder.current.elapsed() / 1000)), 1000);
@@ -1896,7 +1901,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       });
     };
     const onVisibility = () => {
-      if (document.visibilityState === "hidden") releaseVoice();
+      if (document.visibilityState === "hidden" && document.documentElement.dataset.speakPopout !== "true") releaseVoice();
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", releaseVoice);
@@ -2337,7 +2342,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
         searchRef.current?.focus();
       }
       if (event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof Element && event.target.closest("dialog[open]"))) {
-        if (speakStageOpenRef.current) {
+        if (speakStageOpenRef.current && !speakMinimized) {
           event.preventDefault();
           setSpeakStageOpen(false);
           if (!overlayOpenRef.current) void listenRef.current({ mode: "stop" });
@@ -2358,7 +2363,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [speakMinimized]);
 
   useEffect(() => {
     const hold = createHoldToTalkController({
@@ -2849,23 +2854,53 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   }
 
   const operator = useEveControl({
-    owner: draftOwner, halted: ws.halted, notice: setNotice,
+    owner: draftOwner, halted: ws.halted, notice: setNotice, storage: preferenceStorage,
+    models: () => [
+      "Selected synthesizer: " + (consultModules.find(model => model.id === consultModel)?.label ?? "none"),
+      "Selected helpers: " + consultHelpers.length + " of 8 maximum",
+      ...consultModules.filter(model => model.connected).map(model => model.label + (consultHelpers.includes(model.id) ? " · helper" : "")),
+    ].join("\n"),
+    chooseModel(action, name) {
+      const matches = consultModules.filter(model => model.connected && [model.id, model.label].some(value => value.toLowerCase() === name.toLowerCase()));
+      if (matches.length !== 1) return "Use one exact connected model name from “list orchestrator models”.";
+      const { id, label } = matches[0];
+      if (action === "answer") {
+        if (consultHelpers.includes(id)) toggleConsultHelper(id);
+        chooseConsultModel(id);
+        if (preferenceStorage.getItem(CONSULT_MODEL_KEY) !== id) return "The synthesizer selection could not be saved.";
+        return "Selected " + label + " to synthesize the answer in Orchestrator mode.";
+      }
+      if (consultModel === id) return "This model is the selected synthesizer. Choose a different helper.";
+      const selected = consultHelpers.includes(id);
+      if (selected === (action === "add")) return selected ? label + " is already selected." : label + " is already unselected.";
+      if (!selected && consultHelpers.length >= 8) return "Remove a helper before adding another.";
+      toggleConsultHelper(id);
+      const saved = JSON.parse(preferenceStorage.getItem("amcos.consult.helpers.v1") || "[]");
+      if (!Array.isArray(saved) || saved.includes(id) !== (action === "add")) return "The helper selection could not be saved.";
+      return (action === "add" ? "Selected " : "Removed ") + label + (action === "add" ? " as a helper." : " from the helpers.");
+    },
+    onProviderSaved(provider) { setCustomAiProviders(rows => [...rows.filter(row => row.id !== provider.id), provider]); },
+    github: (text, owner) => readOperatorGithub({ data: { text, owner } }),
+    async web(query) {
+      const result: ResearchResult = await searchWeb({ data: { query, operationId: crypto.randomUUID(), projectId: active?.projectId, freeOnly: researchFreeOnly, expectedOwnerId: draftOwner || undefined } });
+      return result.ok ? [result.summary, ...result.citations.map(item => "- " + item.title + " — " + item.url)].filter(Boolean).join("\n") || "The search returned no sources." : result.error;
+    },
     open(target) {
-      if (target !== "speak" && speakStageOpenRef.current) closeSpeakStage();
+      if (target !== "speak" && speakStageOpenRef.current && !speakMinimized) closeSpeakStage();
       if (target === "wrapper") window.location.assign("/gpt-wrapper");
       else if (target === "speak") openSpeakStage();
       else if (target === "social") openSocial();
       else if (target === "controls") openControlCenter();
       else { setView(target); setNavOpen(false); closeMenus(); }
     },
-    pane(target) { if (speakStageOpenRef.current) closeSpeakStage(); setSettingsPane(target); setView("settings"); setNavOpen(false); closeMenus(); },
+    pane(target) { if (speakStageOpenRef.current && !speakMinimized) closeSpeakStage(); setSettingsPane(target); setView("settings"); setNavOpen(false); closeMenus(); },
     search(query, open) {
       const results = queryPaletteIndex(paletteSearchIndex, query);
       if (!results.length) return "No workspace item matched " + query + ".";
       if (open) {
         const exact = results.filter(hit => hit.label.toLowerCase() === query.toLowerCase());
         if (exact.length === 1) {
-          if (speakStageOpenRef.current) closeSpeakStage();
+          if (speakStageOpenRef.current && !speakMinimized) closeSpeakStage();
           openPaletteHit(exact[0]);
           return "Opened " + exact[0].label + ".";
         }
@@ -2886,6 +2921,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       return await askMcp(chat, text) ?? "Check the MCP review or result in the conversation.";
     },
     setting(name, enabled) {
+      if (name === "orchestrator") { chooseComposerEffort(enabled ? "orchestrator" : "auto"); return; }
       if (name === "higher contrast" || name === "comfortable reading spacing") {
         const prefs = readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY));
         if (name === "higher contrast") prefs.contrast = enabled ? "high" : "standard";
@@ -3177,6 +3213,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
         const reviewedServerId = result.approvalServerId;
         const review = result.approvalId;
         setToolResultStatus("idle");
+        if (speakStageOpenRef.current) setSpeakMinimized(true);
         setPending({
           id: "mcp-call",
           kind: "mcp-call",
@@ -3964,6 +4001,15 @@ ${message.content}`;
       if (receipt !== null) {
         setDraft(""); setNotice(receipt);
         if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
+        else if (!active && receipt && operator.isToolRequest(text) && turnOwner.current === draftOwner) {
+          const source = wsRef.current;
+          const { chat } = createChat(source, { memory: memoryChoice, autonomy, temporary, projectId: projectChoice || null, personalityId: defaultPersonalityId });
+          wsRef.current = { ...source, chats: [chat, ...source.chats] };
+          setWs(previous => ({ ...previous, chats: [chat, ...previous.chats] }));
+          recordToolTurn(chat, text, receipt);
+          setActiveId(chat.id);
+          setView("chat");
+        }
         return;
       }
     }
@@ -5394,17 +5440,19 @@ ${message.content}`;
   }
 
   async function speakChatTurn(transcript: string, options?: { stay?: boolean; provider?: string; taskId?: string; answerRequest?: SpeakRetryParams["answerRequest"] }) {
+    const scope = pinnedSpeakScope?.owner === draftOwner ? pinnedSpeakScope : null;
     if (!options?.answerRequest) {
       const receipt = await operator.execute(transcript);
       if (receipt !== null) {
-        if (active && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(active, transcript, receipt);
+        const thread = scope ? wsRef.current.chats.find(item => item.id === (scope.chatId ?? liveThread.current?.id)) : active;
+        if (thread && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(thread, transcript, receipt);
         return { ok: true as const, text: receipt };
       }
     }
     const attachmentScope = draftScope;
     const attachmentPersist = persistDraft;
-    const attachments = options?.answerRequest ? [] : snapshotImages(pendingImagesRef.current);
-    if (view === "build" && !options?.answerRequest) {
+    const attachments = options?.answerRequest || (scope && speakMinimized) ? [] : snapshotImages(pendingImagesRef.current);
+    if (view === "build" && !options?.answerRequest && !speakMinimized) {
       const plan = await buildPlanner.current?.(transcript, attachments);
       if (!plan) return { ok: false as const, error: "Build could not complete the plan. Check the Build task status." };
       if (attachments.length) {
@@ -5412,8 +5460,8 @@ ${message.content}`;
       }
       return { ok: true as const, text: plan };
     }
-    const keepLiveThread = options?.stay && voiceSession.current?.isOpen;
-    const targetId = options?.answerRequest?.chatId ?? activeId ?? (keepLiveThread && liveThread.current?.scope === voiceScope ? liveThread.current.id : null);
+    const keepLiveThread = options?.stay && (scope || voiceSession.current?.isOpen);
+    const targetId = options?.answerRequest?.chatId ?? (scope ? scope.chatId : activeId) ?? (keepLiveThread && liveThread.current?.scope === voiceScope ? liveThread.current.id : null);
     let chat = (targetId ? wsRef.current.chats.find((item) => item.id === targetId) : null) ?? null;
     if (options?.answerRequest && !chat) return { ok: false as const, error: "The original voice conversation was removed. Its reviewed request was not sent." };
     let source = wsRef.current;
@@ -6141,6 +6189,9 @@ ${message.content}`;
   function openSpeakStage() {
     closeMenus();
     clearOverlayFlag();
+    setSpeakMinimized(false);
+    if (speakStageOpenRef.current) return;
+    setPinnedSpeakScope({ owner: draftOwner, scope: workspaceVoiceScope, chatId: activeId });
     setSpeakCall({ heard: "", reply: "", error: "" });
     setSpeakStageOpen(true);
   }
@@ -6176,6 +6227,7 @@ ${message.content}`;
     interruptSpeakPlayback();
     speakStageOpenRef.current = false;
     setSpeakStageOpen(false);
+    setPinnedSpeakScope(null);
     if (!overlayOpenRef.current) void listen({ mode: "stop" });
   }
 
@@ -9368,6 +9420,30 @@ ${message.content}`;
                 </button>
               </div>
               {settingsPane === "connections" && <div id="settings-connections" className="space-y-4">
+                <section aria-label="Orchestrator setup" className="settings-card space-y-2 rounded-panel p-4">
+                  <h3 className="font-semibold">Orchestrator</h3>
+                  <button type="button" className="min-h-11 rounded-panel border border-line px-3" aria-pressed={composerEffort === "orchestrator"}
+                    onClick={() => chooseComposerEffort(composerEffort === "orchestrator" ? "auto" : "orchestrator")}>Orchestrator mode</button>
+                  <label className="block text-sm">Final answer model
+                    <select className="ml-2 min-h-11 rounded-panel border border-line bg-surface" value={consultModel} onChange={event => {
+                      const id = event.target.value;
+                      if (consultHelpers.includes(id)) toggleConsultHelper(id);
+                      chooseConsultModel(id);
+                    }}>
+                      <option value="" disabled>Choose a connected model</option>
+                      {consultModules.filter(model => model.connected).map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
+                    </select>
+                  </label>
+                  <fieldset>
+                    <legend>{consultHelpers.length} helpers selected · choose up to eight</legend>
+                    {consultModules.filter(model => model.connected && model.id !== consultModel).map(model =>
+                      <label className="flex min-h-11 items-center gap-2" key={model.id}>
+                        <input type="checkbox" checked={consultHelpers.includes(model.id)} disabled={!consultHelpers.includes(model.id) && consultHelpers.length >= 8}
+                          onChange={() => toggleConsultHelper(model.id)} />{model.label}
+                      </label>)}
+                  </fieldset>
+                  <p className="text-sm text-muted">Add an OpenAI-compatible HTTPS endpoint below to use a phone model. Its model must appear in discovery or be set in the provider's settings.</p>
+                </section>
                 <SpendingControls usage={ws.usage} />
                 <ProviderCapabilityInventory catalogs={environmentCatalogs} configured={{ ...liveProviders, grok: grokConfigured }} selected={effectiveProvider}
                   models={{ ...providerModels, grok: grokModel }} choices={providerOptions} custom={customAiProviders} usage={ws.usage} />
@@ -9760,6 +9836,8 @@ ${message.content}`;
       />
       <SpeakStage
         open={speakStageOpen}
+        minimized={speakMinimized}
+        onMinimize={setSpeakMinimized}
         operatorControls={operator.field}
         browserActivity={speakStageOpen ? <BrowserActivity owner={draftOwner} halted={ws.halted} scope={draftScope} persistent={persistDraft} onAttach={addImageAttachment} /> : undefined}
         freeOnly={researchFreeOnly}

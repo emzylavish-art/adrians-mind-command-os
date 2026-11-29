@@ -181,3 +181,17 @@ it("C2 AA047: persisted usage receipts contain only bounded serializable token c
   assert.equal(JSON.stringify(attempts).includes("secret"), false);
   assert.deepEqual(JSON.parse(JSON.stringify(attempts))[0].usage, { completion_tokens: 1_000_000_000 });
 });
+
+it("reports every explicitly selected helper through synthesis beyond the initial two", async () => {
+  const ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const planned = planModelConsult({
+    orchestrator: "final", question: "Compare these designs.", helperIds: ids,
+    modules: ["final", ...ids].map(id => ({ id, label: id, connected: true, cost: "free" })),
+  });
+  assert.equal(planned.ok, true);
+  if (!planned.ok) return;
+  const { collectConsultReport } = await import("./model-consult.ts");
+  const report = await collectConsultReport(planned.plan, async id => ({ ok: true, text: "Evidence from " + id }));
+  assert.equal(report.attempts.length, 8);
+  assert.equal(report.help.length, 8);
+});

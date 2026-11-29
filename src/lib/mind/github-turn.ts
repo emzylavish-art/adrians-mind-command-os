@@ -1,8 +1,9 @@
 /** Parse only the user's current message. Repository contents never trigger another operation. */
 export function githubAction(text: string) {
   const query = text.trim();
-  if (/^(?:can you (?:access|see|check)|do you have access to|(?:please )?(?:open|check|show|list|go to)) (?:my |the )?github(?: account| profile| repos(?:itories)?)?[.!?]*$/i.test(query) || /^\/github(?: repos)?$/i.test(query)) return { kind: "repos" as const };
-  const match = /^\/github (read|update) ([\w.-]+\/[\w.-]+) ([\w./-]+) ([\w./-]+)(?: ([a-f0-9]{40})\n([\s\S]+))?$/i.exec(text.trimStart());
+  if (/^(?:can you (?:access|see|check)|do you have access to|(?:please )?(?:access|open|check|show|list|go to)) (?:my |the )?github(?: account| profile| repos(?:itories)?)?[.!?]*$/i.test(query) || /^\/github(?: repos)?$/i.test(query)) return { kind: "repos" as const };
+  const normalized = text.trimStart().replace(/^(?:please )?read github /i, "/github read ");
+  const match = /^\/github (read|update) ([\w.-]+\/[\w.-]+) ([\w./-]+) ([\w./-]+)(?: ([a-f0-9]{40})\n([\s\S]+))?$/i.exec(normalized);
   if (!match || [match[2],match[3],match[4]].some(value => value.split("/").some(part => !part || part === "." || part === ".."))) return null;
   const [, verb, repo, branch, path, sha, content] = match;
   if (verb.toLowerCase() === "read" && !sha) return { kind: "read" as const, repo, branch, path };

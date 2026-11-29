@@ -3665,3 +3665,26 @@ button[aria-pressed="true"] {
 @media (pointer: coarse) {
   .palette-shortcut { display: none; }
 }
+
+.speak-float {
+  position: fixed;
+  z-index: 500;
+  right: .75rem;
+  bottom: max(4.5rem, env(safe-area-inset-bottom));
+  width: min(20rem, calc(100vw - 1.5rem));
+  padding: .75rem;
+  border: 1px solid #5f6577;
+  border-radius: 1rem;
+  background: #141723;
+  color: #f6f6fa;
+  box-shadow: 0 .5rem 2.5rem #0008;
+}
+.speak-float button {
+  min-height: 44px;
+  padding-inline: .55rem;
+  border-radius: .5rem;
+}
+.speak-float button:hover, .speak-float button:focus-visible { background: #30364c; }
+.speak-float__handle { display: flex; justify-content: space-between; align-items: center; width: 100%; cursor: grab; touch-action: none; font-weight: 650; }
+.speak-float__buttons { display: flex; flex-wrap: wrap; }
+.speak-float__reply { max-height: 5rem; margin-block: .4rem; overflow: auto; overflow-wrap: anywhere; }

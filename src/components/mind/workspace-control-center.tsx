@@ -5,7 +5,7 @@ import { buildDraftKey, parseBuildDraft } from "@/lib/mind/kimi/build-review";
 import { buildResultKey, parseBuildResult } from "@/lib/mind/kimi/build-result";
 import type { Chat, Workspace } from "@/lib/mind/types";
 
-type Destination = "account" | "models" | "connections" | "permissions" | "runs" | "scheduled" | "activity" | "voice" | "profile" | "dashboard" | "build" | "conversation";
+type Destination = "account" | "models" | "connections" | "permissions" | "runs" | "scheduled" | "activity" | "voice" | "profile" | "dashboard" | "build" | "conversation" | "tools" | "skills";
 
 function latestByTime<T>(records: readonly T[], stamp: (record: T) => string): T | undefined {
   return records.reduce<T | undefined>((latest, current) =>
@@ -80,8 +80,8 @@ export function WorkspaceControlCenter({ account, ownerId, thread, workProjectId
   const recordedUsage = workspace.usage.filter((item) => item.kind === "actual" && (item.promptTokens != null || item.completionTokens != null)).length;
   const sections: { title: string; detail: string; actions: { label: string; target: Destination; id?: string }[] }[] = [
     { title: "Account and destination", detail: (fromWork ? [account, workProject?.name ?? "General Work"] : [account, project?.name ?? "No chat project selected", thread?.title ?? "No thread open"]).join(" · "), actions: [{ label: "Account settings", target: "account" }] },
-    { title: "Models and helpers", detail: `Selected for Chat: ${selectedModel}. Latest attributed reply: ${answer ? [answer.provider, answer.model].filter(Boolean).join(" · ") : "unreported"}.`, actions: [{ label: "Model connections", target: "models" }] },
-    { title: "Tools and permissions", detail: workspace.halted ? "Emergency stop is active." : "Review the authorized account and available actions before invoking a tool.", actions: [{ label: "Connections", target: "connections" }, { label: "Permission settings", target: "permissions" }] },
+    { title: "Models and helpers", detail: `Selected for Chat: ${selectedModel}. Latest attributed reply: ${answer ? [answer.provider, answer.model].filter(Boolean).join(" · ") : "unreported"}.`, actions: [{ label: "Orchestrator and model connections", target: "models" }] },
+    { title: "Tools and permissions", detail: workspace.halted ? "Emergency stop is active." : "Review the authorized account and available actions before invoking a tool.", actions: [{ label: "Connections", target: "connections" }, { label: "Tool library", target: "tools" }, { label: "Reusable skills", target: "skills" }, { label: "Permission settings", target: "permissions" }] },
     { title: "Work queue", detail: run ? `Latest saved run: ${run.goal} · ${run.state.replaceAll("_", " ")}` : "No saved agent runs in this workspace.", actions: [{ label: "Open Build", target: "build" }, { label: "Runs and approvals", target: "runs", id: run?.id }, { label: "Schedules", target: "scheduled" }] },
     { title: "Activity and receipts", detail: receipt ? `${receipt.action.replaceAll("_", " ")} · ${receipt.result}` : "No saved activity receipts in this workspace.", actions: [{ label: "Inspect activity", target: "activity", id: receipt?.id }] },
     { title: "Voice and devices", detail: listening ? "Speak reports active microphone capture." : "Speak microphone capture is inactive.", actions: [{ label: "Voice and dictation settings", target: "voice" }] },
