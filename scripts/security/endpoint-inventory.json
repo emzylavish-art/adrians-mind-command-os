@@ -2467,7 +2467,7 @@
       "name": "readOperatorGithub",
       "method": "POST",
       "policy": "owner_rpc",
-      "notes": "The signed-in owner and current stop state gate read-only GitHub calls through the account OAuth grant.",
+      "notes": "The signed-in owner and current stop state gate GitHub calls through the account OAuth grant. An update runs only when the owner command includes the current 40-character file SHA.",
       "evidence": [
         {
           "file": "src/lib/auth/middleware.ts",

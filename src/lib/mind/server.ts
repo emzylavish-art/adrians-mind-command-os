@@ -901,7 +901,7 @@ export const readOperatorGithub = createServerFn({ method: "POST" })
     if (data.owner !== context.userId) return "The signed-in account changed. GitHub was not called.";
     const { githubAction, runGithubAction } = await import("./github-turn");
     const action = typeof data.text === "string" && data.text.length <= 20000 ? githubAction(data.text) : null;
-    if (!action) return "Use a repository listing, a file read, or an update with the current file SHA.";
+    if (!action || (action.kind === "update" && action.sha.length !== 40)) return "Use a repository listing, a file read, or an update with the current file SHA.";
     const { readHaltState } = await import("./halt.server");
     if (await readHaltState(context.userId) !== "off") return "Execution is stopped or unavailable. GitHub was not called.";
     if (!await allowMindRequest("operator-github", context.userId, 15)) return "Too many GitHub requests. Try again shortly.";

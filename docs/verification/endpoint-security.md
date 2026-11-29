@@ -158,7 +158,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/mind/server.ts#notionStatus` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#paperclipStatus` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#readExecutionControl` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
-| `src/lib/mind/server.ts#readOperatorGithub` | POST | owner_rpc | The signed-in owner and current stop state gate read-only GitHub calls through the account OAuth grant. |
+| `src/lib/mind/server.ts#readOperatorGithub` | POST | owner_rpc | The signed-in owner and current stop state gate GitHub calls through the account OAuth grant. An update runs only when the owner command includes the current 40-character file SHA. |
 | `src/lib/mind/server.ts#recordAgentExecution` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#refineDictationOptional` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#runDurableCorePass` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
