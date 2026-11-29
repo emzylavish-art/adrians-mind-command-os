@@ -1,4 +1,6 @@
 import { runHostedFileOperation } from "./hosted-files.server.ts";
+import { accountProjectAvailable, validAccountProject } from "./account-workspace.ts";
+import { getSql } from "../../db.ts";
 import { requireUserId } from "../../auth/verify.server";
 import { assertSameOrigin } from "../connectors/oauth-csrf";
 import { haltIsOn } from "../halt.server";
@@ -40,6 +42,10 @@ export async function handleKimiFiles(request: Request): Promise<Response> {
         const response = await runHostedFileOperation(body, ownerId);
         response.headers.set("X-Mind-Workspace", "hosted");
         return response;
+      }
+      if (body.projectId != null && ownerId !== "dev-user") {
+        if (!validAccountProject(body.projectId)) return json({ ok: false, error: "Invalid Work project." }, 400);
+        if (!await accountProjectAvailable(await getSql(), ownerId, body.projectId)) return json({ ok: false, error: "This Work project is unavailable for the current account." }, 404);
       }
       const operation = typeof body.operation === "string" ? body.operation : "";
       if (!OPERATIONS.has(operation)) return json({ ok: false, error: "Unsupported file operation." }, 400);

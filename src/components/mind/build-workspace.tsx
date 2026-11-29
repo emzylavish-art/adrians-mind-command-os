@@ -965,7 +965,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         method: "POST",
         credentials: "include",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ prompt: text, modeInstruction: loadModeInstructions(preferenceStorage).build || undefined, skillApplications: collectAccountSkillApplications(preferenceStorage, text, props.enabledSkills, "build"), sourceReceipt: receipt, agentId: workspace, jobKey, operationId: runId, projectId, sourceChatId: runSource?.runtime === "paired" ? runSource.chatId : undefined, expectedBranch: expectedBranch || undefined, artifactName: artifactInput || undefined, cwd: targetCwd || undefined, mode, resumeSessionId: expectedBranch ? undefined : sessionId || undefined }),
+        body: JSON.stringify({ prompt: text, modeInstruction: loadModeInstructions(preferenceStorage).build || undefined, skillApplications: collectAccountSkillApplications(preferenceStorage, text, props.enabledSkills, "build"), sourceReceipt: receipt, agentId: workspace, jobKey, operationId: runId, expectedOwnerId: props.ownerId, projectId, sourceChatId: runSource?.runtime === "paired" ? runSource.chatId : undefined, expectedBranch: expectedBranch || undefined, artifactName: artifactInput || undefined, cwd: targetCwd || undefined, mode, resumeSessionId: expectedBranch ? undefined : sessionId || undefined }),
       });
       const data = (await response.json()) as BuildStoredReceipt & { ok?: boolean; jobId?: string; receipt?: BuildStoredReceipt | null; executed?: boolean; error?: string; output?: string; package?: string; sessionId?: string; mode?: string; resumed?: boolean; forkedSessionId?: string; processAlive?: boolean; reused?: boolean };
       if (!mounted.current) return;
@@ -1188,7 +1188,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   async function endCodingSession() {
     if (!sessionId) return;
     try {
-      const response = await fetch("/api/mind/build/session", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "close", resumeSessionId: sessionId }) });
+      const response = await fetch("/api/mind/build/session", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "close", resumeSessionId: sessionId, expectedOwnerId: props.ownerId }) });
       const data = (await response.json()) as { ok?: boolean; closed?: boolean; error?: string };
       if (!response.ok || !data.ok) { setNotice(data.error || "The coding process was not closed."); return; }
       sessionStorage.removeItem(liveKey);

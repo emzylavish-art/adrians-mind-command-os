@@ -8366,7 +8366,7 @@ ${message.content}`;
                           type="button"
                           className="min-h-11 rounded-panel border border-line px-3 text-sm"
                           onClick={() =>
-                            requestProtected("delete", `delete-project:${project.id}`, `Delete “${project.name}”`, "Chats and files stay in the workspace and are unlinked. Project notes are archived with their original scope so they cannot become global memory. Only the project record is removed.", "Approve delete", () => {
+                            requestProtected("delete", `delete-project:${project.id}`, `Delete “${project.name}”`, "Chats and library files stay in the workspace and are unlinked. Project notes retain their original archived scope. Saved Work project files remain isolated and are unavailable after removing the project record; review and copy any needed files before deleting.", "Approve delete", () => {
                               if (draftOwner) setQueueInScope(JSON.stringify([draftOwner, ["work-tasks", project.id]]), true, EMPTY_CUE);
                               setWs((prev) =>
                                 pushAudit(

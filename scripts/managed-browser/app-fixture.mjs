@@ -134,6 +134,67 @@ try {
   await managed.getByRole("button", { name: "Close session" }).click();
   await managed.getByText("https://fixture.example · Closed", { exact: true }).waitFor();
   assert.deepEqual(hits, [origin + "/", origin + "/guide"]);
+
+  // Use the real signed-in project creation and Work file APIs, not a mocked route.
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.goto(app + "/?section=projects", { waitUntil: "domcontentloaded" });
+  async function makeProject(name) {
+    await page.getByRole("button", { name: "New Project", exact: true }).click();
+    await page.locator("#project-name").fill(name);
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    const card = page.locator("#owner-projects article").filter({ has: page.getByRole("heading", { name, exact: true }) });
+    await card.waitFor();
+    const id = (await card.getAttribute("id")).slice("project-".length);
+    return { id, card };
+  }
+  const first = await makeProject("Fixture Work Alpha");
+  const second = await makeProject("Fixture Work Beta");
+  const workFiles = (scope, data) => context.request.post(app + "/api/mind/build/files", {
+    headers: { origin: app }, data: { workspace: "hosted", expectedOwnerId: user, projectId: scope, ...data },
+  });
+  for (const project of [first, second]) {
+    // Workspace persistence is asynchronous. Wait until the real owner-scoped
+    // API confirms the project instead of directly seeding storage.
+    let saved;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      saved = await workFiles(project.id, { operation: "list" });
+      if (saved.ok()) break;
+      await delay(500);
+    }
+    assert.equal(saved.status(), 200, await saved.text());
+    assert.equal(saved.headers()["x-mind-project"], project.id);
+  }
+  for (const [project, text] of [[first, "alpha content"], [second, "beta content"]]) {
+    const saved = await workFiles(project.id, { operation: "write", path: "scope.txt", expectedMissing: true, content: text });
+    assert.equal(saved.status(), 200, await saved.text());
+  }
+  assert.equal((await workFiles(null, { operation: "read", path: "scope.txt" })).status(), 404);
+  assert.equal((await workFiles(first.id, { operation: "write", path: "scope.txt", expectedContent: "beta content", content: "wrong scope" })).status(), 409);
+  assert.equal((await workFiles(first.id, { operation: "list", expectedOwnerId: "stale-owner" })).status(), 409);
+  assert.equal((await workFiles("missing-project", { operation: "list" })).status(), 404);
+  await first.card.getByRole("button", { name: "Open in Work", exact: true }).click();
+  await page.waitForURL(url => url.searchParams.get("workProject") === first.id);
+  const advanced = page.getByText("Workspace and advanced controls", { exact: true });
+  await advanced.click();
+  await page.getByRole("button", { name: "Browse", exact: true }).click();
+  const ide = page.getByTestId("code-ide");
+  await ide.getByRole("button", { name: "scope.txt", exact: true }).click();
+  await page.getByLabel("Workspace file editor").getByText("alpha content", { exact: true }).waitFor();
+  await page.screenshot({ path: resolve(artifacts, "work-project-alpha.png") });
+  await page.goto(app + "/?section=projects", { waitUntil: "domcontentloaded" });
+  await second.card.getByRole("button", { name: "Open in Work", exact: true }).click();
+  await page.waitForURL(url => url.searchParams.get("workProject") === second.id);
+  await advanced.click();
+  await page.getByRole("button", { name: "Browse", exact: true }).click();
+  await ide.getByRole("button", { name: "scope.txt", exact: true }).click();
+  await page.getByLabel("Workspace file editor").getByText("beta content", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Workspace file editor").getByText("alpha content", { exact: true }).count(), 0);
+  await page.screenshot({ path: resolve(artifacts, "work-project-beta.png") });
+  await writeFile(resolve(artifacts, "work-project-isolation.json"), JSON.stringify({
+    authenticatedProjectCreation: true, realAccountFileApi: true, distinctSameNameFiles: true,
+    currentOwnerGuard: true, missingProjectRefused: true, legacyNamespaceSeparate: true,
+    revisionConflictRefused: true, browserEditorReads: true,
+  }, null, 2) + "\n");
   await writeFile(resolve(artifacts, "managed-browser.json"), JSON.stringify({
     localAuth: true, lockdownKeptCurrentSession: true, anonymousAndCrossOriginBlocked: true, consentBeforeNavigation: true,
     chatScreenshot: true, mobileBuildRecovery: true, closed: true, externalNetworkRequests: 0,

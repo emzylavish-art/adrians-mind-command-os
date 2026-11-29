@@ -1,5 +1,6 @@
 import { buildRuntimeCapabilities } from "./runtime-capabilities.ts";
-import { machineRequired } from "./account-workspace.ts";
+import { accountProjectAvailable, machineRequired, validAccountProject } from "./account-workspace.ts";
+import { getSql } from "../../db.ts";
 import { requireUserId } from "../../auth/verify.server";
 import { assertSameOrigin } from "../connectors/oauth-csrf";
 import { haltIsOn } from "../halt.server";
@@ -54,7 +55,8 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
     if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
     try {
       const ownerId = await ownerIdFromRequest(request);
-      const body = (await request.json().catch(() => ({}))) as { prompt?: unknown; modeInstruction?: unknown; skillApplications?: unknown; cwd?: unknown; mode?: unknown; resumeSessionId?: unknown; fork?: unknown; action?: unknown; agentId?: unknown; jobKey?: unknown; operationId?: unknown; taskId?: unknown; projectId?: unknown; sourceChatId?: unknown; sourceReceipt?: unknown; expectedBranch?: unknown; artifactName?: unknown };
+      const body = (await request.json().catch(() => ({}))) as { prompt?: unknown; modeInstruction?: unknown; skillApplications?: unknown; cwd?: unknown; mode?: unknown; resumeSessionId?: unknown; fork?: unknown; action?: unknown; agentId?: unknown; jobKey?: unknown; operationId?: unknown; taskId?: unknown; projectId?: unknown; sourceChatId?: unknown; sourceReceipt?: unknown; expectedBranch?: unknown; artifactName?: unknown; expectedOwnerId?: unknown };
+      if (body.expectedOwnerId !== undefined && body.expectedOwnerId !== ownerId) return json({ ok: false, error: "The account changed. Review the Build task again." }, 409);
       if ((body as { action?: unknown }).action === "close") {
         if (ownerId !== "dev-user") return json({ ok: false, error: machineRequired }, 409);
         const sessionId = typeof body.resumeSessionId === "string" ? body.resumeSessionId.trim().slice(0, 80) : "";
@@ -62,6 +64,10 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
         return json({ ok: true, closed: closeHostedCodingSession(sessionId), sessionId });
       }
       if (await haltIsOn(ownerId)) return json({ ok: false, error: "Emergency stop is on. No Kimi session was queued." }, 403);
+      if (body.projectId != null && ownerId !== "dev-user") {
+        if (!validAccountProject(body.projectId)) return json({ ok: false, error: "Invalid Work project." }, 400);
+        if (!await accountProjectAvailable(await getSql(), ownerId, body.projectId)) return json({ ok: false, error: "This Work project is unavailable for the current account." }, 404);
+      }
       const prepared = prepareBuildTask(body.prompt, body.skillApplications, body.modeInstruction);
       if (!prepared.ok) return json({ ok: false, error: prepared.error }, 400);
       const prompt = prepared.prompt;
