@@ -92,6 +92,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
       formatTranscript: raw => formatDictation(raw, readVoicePreferences(storageRef.current).dictionary),
       canInsert: () => Boolean(destination.current?.field.isConnected && destination.current.owner === currentOwner.current && readVoicePreferences(storageRef.current).enabled),
       onInterim: text => { if (readVoicePreferences(storageRef.current).live) setInterim(text); },
+      requireBrowserSpeech: () => readVoiceRoutePreferences(window.localStorage, currentOwner.current).sttProvider === "browser",
       speechCtor: () => {
         if (readVoiceRoutePreferences(window.localStorage, currentOwner.current).sttProvider !== "browser") return null;
         const host = window as Window & {
@@ -114,12 +115,14 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
         setNote(`Words inserted in ${fieldLabel(target.field)}.`);
       },
       transcribe: async (input) => {
+        if (input.signal?.aborted || destination.current?.owner !== currentOwner.current || !destination.current?.field.isConnected) return { ok: false, error: "Dictation destination is no longer active." };
         if (currentFreeOnly.current) return { ok: false, error: "Free-only mode keeps cloud transcription off." };
         const route = readVoiceRoutePreferences(window.localStorage, currentOwner.current);
         if (route.sttProvider === "browser") return { ok: false, error: "This dictation recorder needs a cloud transcription service. Choose xAI or OpenAI in Voice settings, or use browser speech in Speak." };
         const response = await fetch("/api/mind/voice/stt", {
           method: "POST",
           credentials: "same-origin",
+          signal: input.signal,
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             audioBase64: input.audioBase64, freeOnly: currentFreeOnly.current,
@@ -130,6 +133,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
           }),
         });
         const body = await response.json() as { ok?: boolean; text?: string; provider?: string; error?: string };
+        if (input.signal?.aborted || destination.current?.owner !== currentOwner.current) return { ok: false, error: "Dictation destination is no longer active." };
         const text = body.text?.trim() ?? "";
         if (!response.ok || !body.ok || !text) {
           return { ok: false, error: body.error || "Nothing was transcribed. Nothing was sent." };
@@ -143,6 +147,8 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
   }
 
   async function start() {
+    const current = session.current?.getState().phase;
+    if (current && current !== "idle" && current !== "error") return;
     if (!readVoicePreferences(storageRef.current).enabled) { setPhase("saved"); setNote("Enable dictation in Voice settings to use the microphone."); return; }
     if (!field.current?.isConnected) { setPhase("saved"); setNote("Choose a text field before starting dictation."); return; }
     destination.current = { field: field.current, owner: currentOwner.current };
@@ -166,7 +172,10 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
       return;
     }
     try {
+      const owner = currentOwner.current;
       await live.stop();
+      if (session.current !== live || owner !== currentOwner.current || destination.current?.field !== current) return;
+      if (live.getState().phase === "error") { setNote(live.getState().error || "Dictation could not finish."); return; }
       const transcript = live.segments.join(" ").trim();
       const decision = finishDictation({ transcript, hasFocusedField: Boolean(current && isTypingField(current)) });
       setPhase("saved");
