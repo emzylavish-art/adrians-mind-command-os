@@ -18,7 +18,7 @@ test("Work files are isolated by current account and active project, with revisi
   const sql = adapter(db);
   sql.transaction = fn => db.transaction(tx => fn(adapter(tx)));
   const snapshot = (owner: string, projects: unknown[]) => sql.query("insert into mind_snapshot(user_id,payload) values($1,$2::jsonb) on conflict(user_id) do update set payload=excluded.payload", [owner, JSON.stringify({projects})]);
-  await snapshot("a", [{id:"p1"},{id:"p2"},{id:"archived",archived:true}]);
+  await snapshot("a", [{id:"p1"},{id:"p2"},{id:"archived",archived:true},{id:"archived-lifecycle",lifecycle:"archived"}]);
   await snapshot("b", [{id:"p1"},{id:"private"}]);
   const call = (owner: string, projectId: unknown, body: Parameters<typeof accountFileOperation>[2]) => accountFileOperation(sql, owner, {...body,projectId});
   for (const [owner, projectId, content] of [["a",null,"legacy"],["a","p1","first"],["a","p2","second"],["b","p1","third"]] as const) {
@@ -27,7 +27,7 @@ test("Work files are isolated by current account and active project, with revisi
     if (projectId) assert.equal(written.headers.get("X-Mind-Project"),projectId);
     assert.equal((await (await call(owner,projectId,{operation:"read",path:"same.ts"})).json()).content,content);
   }
-  for (const [owner, projectId] of [["a","private"],["a","archived"],["b","p2"]]) {
+  for (const [owner, projectId] of [["a","private"],["a","archived"],["a","archived-lifecycle"],["b","p2"]]) {
     assert.equal((await call(owner,projectId,{operation:"read",path:"same.ts"})).status,404);
     assert.equal((await call(owner,projectId,{operation:"write",path:"new.ts",content:"denied",expectedMissing:true})).status,404);
   }

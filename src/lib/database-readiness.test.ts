@@ -12,7 +12,9 @@ it("requires the workspace schema and reads no owner content", async () => {
   const calls: string[] = [];
   const query: Sql["query"] = async (text) => { calls.push(text); return []; };
   assert.deepEqual(await verifyDatabaseReadiness({ query }), { connected: true, workspaceSchema: true });
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
   for (const text of calls.slice(1)) assert.match(text, /limit 0$/);
-  await assert.rejects(verifyDatabaseReadiness({ query: async (text) => { if (text.includes("mind_chat")) throw Error("missing relation"); return []; } }), /required workspace schema/);
+  for (const table of ["mind_chat", "mind_kimi_project_file"]) {
+    await assert.rejects(verifyDatabaseReadiness({ query: async (text) => { if (text.includes(table)) throw Error("missing relation"); return []; } }), /required workspace schema/);
+  }
 });

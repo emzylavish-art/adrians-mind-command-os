@@ -26,7 +26,7 @@ export function validAccountProject(value: unknown): value is string {
   return typeof value === "string" && isShareId(value);
 }
 
-/** The owner snapshot is authoritative, including uncommitted project removal.
+/** The committed owner snapshot is authoritative for project membership.
  * Lock it during scoped file operations so a concurrent archive/deletion
  * cannot race an authorized write. Never infer a scope from a file name. */
 export async function accountProjectAvailable(sql: Sql, owner: string, projectId: string, lock = false): Promise<boolean> {
@@ -37,7 +37,7 @@ export async function accountProjectAvailable(sql: Sql, owner: string, projectId
     return Array.isArray(payload?.projects) && payload.projects.some((project: unknown) => {
       if (!project || typeof project !== "object") return false;
       const record = project as Record<string, unknown>;
-      return record.id === projectId && record.archived !== true;
+      return record.id === projectId && record.archived !== true && record.lifecycle !== "archived";
     });
   } catch { return false; }
 }
