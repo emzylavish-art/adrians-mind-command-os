@@ -168,6 +168,15 @@ $("#save-connect").onclick = () => {
   remember(localStorage,"adrian-base",baseInput.value.trim());
   remember(sessionStorage,"adrian-secret",secretInput.value.trim());
   forget(localStorage,"adrian-secret");
+  const signedInOwner = String(socialRoot?.dataset.socialOwner || "").trim();
+  if (signedInOwner) {
+    let generation = stored(sessionStorage, "amcos.social-connection-generation.v1");
+    if (!generation) {
+      generation = "1";
+      remember(sessionStorage, "amcos.social-connection-generation.v1", generation);
+    }
+    remember(sessionStorage, "amcos.social-connection-saved-generation.v1", generation);
+  }
   viewVersion += 1;
   void refresh(true);
 };
@@ -955,6 +964,7 @@ refresh();
 const socialRefreshTimer = setInterval(()=>{if(!document.hidden && !queryRoot.querySelector("input:focus,textarea:focus,select:focus"))refresh();},15000);
 socialRoot?.addEventListener("adrian-social:dispose", () => {
   clearInterval(socialRefreshTimer);
+  activeRefresh?.abort();
   queryRoot.removeEventListener("input", onSocialDraftInput);
   queryRoot.removeEventListener("input", onSocialDraftPersist);
   queryRoot.removeEventListener("click", onSocialActivate);
