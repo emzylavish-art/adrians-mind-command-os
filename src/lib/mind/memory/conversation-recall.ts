@@ -12,9 +12,11 @@ function readable(message: Msg): boolean {
     (!message.replyStatus || message.replyStatus === "complete") && message.model !== "local-tool";
 }
 
-function readPage(sources: Chat[], title: string, page: number) {
-  const matches = sources.filter(source => source.id === title || source.title.toLowerCase() === title.toLowerCase());
-  const notice = (text: string) => [{ id: "chat-excerpt:lookup", text }];
+const notice = (text: string) => [{ id: "chat-excerpt:lookup", text }];
+
+function readPage(sources: Chat[], title: string, page: number, knownId: boolean) {
+  const matches = knownId ? sources.filter(source => source.id === title)
+    : sources.filter(source => source.title.toLowerCase() === title.toLowerCase());
   if (!matches.length) return notice("No eligible saved conversation matched that exact title or ID.");
   if (matches.length > 1) return notice("That title matches multiple eligible chats. Ask for a chat by its ID: " +
     matches.slice(0, 8).map(chat => chat.id).join(", "));
@@ -40,13 +42,21 @@ function readPage(sources: Chat[], title: string, page: number) {
 
 /** Text excerpts only. Recomputed from the current owner's snapshot before each provider dispatch. */
 export function conversationRecall(ws: Workspace, current: Chat, query: string) {
-  if (!eligible(current) || (current.projectId && (current.contextPolicy?.projectConversations !== true ||
-    !ws.projects.some(project => project.id === current.projectId)))) return [];
   const deleted = new Set(ws.deletedChatIds ?? []);
+  if (deleted.has(current.id) || !eligible(current) || (current.projectId && (current.contextPolicy?.projectConversations !== true ||
+    !ws.projects.some(project => project.id === current.projectId)))) return [];
   const sources = ws.chats.filter(source => source.id !== current.id && eligible(source) &&
     !deleted.has(source.id) && source.projectId === current.projectId);
-  const named = /^(?:please )?read (?:my |the )?(?:chat|conversation) ["“]([^"”]+)["”](?: page ([1-9]\d{0,8}))?[.!?]?$/i.exec(query.trim());
-  if (named) return readPage(sources, named[1], Number(named[2] || 1));
+  const named = /^(?:please )?read (?:my |the )?(?:chat|conversation) ["“]([^"”]+)["”](?: page\b\s*(.*?))?[.!?]?$/i.exec(query.trim());
+  if (named) {
+    // Malformed explicit pagination must not fall through to unrelated semantic recall.
+    const requestedPage = named[2];
+    if (requestedPage !== undefined && !/^[1-9]\d{0,8}$/.test(requestedPage)) {
+      return notice("Use a positive whole-number page (1–999999999) to read that conversation.");
+    }
+    const knownId = deleted.has(named[1]) || ws.chats.some(source => source.id === named[1]);
+    return readPage(sources, named[1], Number(requestedPage ?? 1), knownId);
+  }
   const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])].filter(word => !common.has(word)).slice(0, 20);
   const recent = /\b(?:previous|last|earlier|other) (?:chat|conversation)\b/i.test(query);
   if (!words.length && !recent) return [];
