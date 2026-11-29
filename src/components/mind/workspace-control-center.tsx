@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
 import type { FinancialLedgerRow, FinancialSnapshot } from "@/lib/mind/financial-policy";
 import { buildDraftKey, parseBuildDraft } from "@/lib/mind/kimi/build-review";
 import { buildResultKey, parseBuildResult } from "@/lib/mind/kimi/build-result";
+import { applyNotionRecoveryCheck, type NotionRecoveryCheck } from "@/lib/mind/notion-recovery-check";
 import type { Chat, Workspace } from "@/lib/mind/types";
 
 type Destination = "account" | "models" | "connections" | "permissions" | "runs" | "scheduled" | "activity" | "voice" | "profile" | "dashboard" | "build" | "conversation" | "tools" | "skills";
@@ -47,7 +48,9 @@ export function WorkspaceControlCenter({ account, ownerId, thread, workProjectId
   onReturn: () => void;
   onReviewNotion: (id: string) => Promise<string>;
 }) {
-  const [check, setCheck] = useState<{ id: string; pending: boolean; message: string } | null>(null);
+  const [check, setCheck] = useState<NotionRecoveryCheck | null>(null);
+  const checkGeneration = useRef(0);
+  const activeCheck = useRef<{ id: string; generation: number } | null>(null);
   const project = workspace.projects.find((item) => item.id === thread?.projectId);
   const workProject = workspace.projects.find((item) => item.id === workProjectId);
   const costProjectId = fromWork ? workProjectId : project?.id ?? null;
@@ -76,6 +79,11 @@ export function WorkspaceControlCenter({ account, ownerId, thread, workProjectId
   const receipt = latestByTime(workspace.audit, (item) => item.at);
   const run = latestByTime(workspace.runs, (item) => item.updatedAt);
   const unresolved = latestByTime((workspace.recovery ?? []).filter((item) => item.state === "open"), (item) => item.at);
+  useEffect(() => {
+    checkGeneration.current += 1;
+    activeCheck.current = null;
+    setCheck(null);
+  }, [ownerId, unresolved?.id]);
   const checkable = unresolved?.action === "notion_operation" && Boolean(unresolved.operationId && unresolved.workspaceId && unresolved.pageId && unresolved.text && unresolved.chatId);
   const recordedUsage = workspace.usage.filter((item) => item.kind === "actual" && (item.promptTokens != null || item.completionTokens != null)).length;
   const sections: { title: string; detail: string; actions: { label: string; target: Destination; id?: string }[] }[] = [
@@ -110,15 +118,21 @@ export function WorkspaceControlCenter({ account, ownerId, thread, workProjectId
           {unresolved.operationId && <p className="break-all text-sm">Operation · {unresolved.operationId}</p>}
           {unresolved.outcome && <p className="text-sm">Saved outcome · {unresolved.outcome.replaceAll("_", " ")}</p>}
           <div className="flex flex-wrap gap-2">
-            {checkable && <button type="button" disabled={check?.pending} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => {
-              setCheck({ id: unresolved.id, pending: true, message: "Checking the saved operation…" });
-              void onReviewNotion(unresolved.id).then(message => setCheck({ id: unresolved.id, pending: false, message }));
+            {checkable && <button type="button" disabled={check?.id === unresolved.id && check.pending} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => {
+              const requestId = unresolved.id;
+              const request = { id: requestId, generation: ++checkGeneration.current };
+              activeCheck.current = request;
+              setCheck({ id: requestId, pending: true, message: "Checking the saved operation…" });
+              void onReviewNotion(requestId).then(
+                (message) => setCheck((current) => applyNotionRecoveryCheck(current, request, activeCheck.current, { ok: true, message })),
+                () => setCheck((current) => applyNotionRecoveryCheck(current, request, activeCheck.current, { ok: false })),
+              );
             }}>Check saved Notion write</button>}
             {unresolved.chatId && workspace.chats.some(chat => chat.id === unresolved.chatId && !chat.temporary && !chat.archived) &&
               <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => onOpen("conversation", unresolved.chatId)}>Open source conversation</button>}
           </div>
         </>}
-        {title === "Recovery and handoff" && check && <p role="status" className="text-sm">{check.message}</p>}
+        {title === "Recovery and handoff" && check?.id === unresolved?.id && <p role="status" className="text-sm">{check.message}</p>}
         <div className="flex flex-wrap gap-2">
           {actions.map(({ label, target, id }) => <button type="button" key={label} onClick={() => onOpen(target, id)} className="min-h-11 rounded-panel border border-line px-3 text-sm">{label}</button>)}
         </div>
