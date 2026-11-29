@@ -84,7 +84,7 @@ import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
 import { WorkspaceControlCenter } from "./workspace-control-center";
-import { SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
+import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import "./workspace-layout.css";
 import { getBearerToken, signOut } from "@/lib/auth/client";
@@ -822,7 +822,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [dictationPrefs, setDictationPrefs] = useState(defaultVoicePreferences);
   const dictationPrefsRef = useRef(dictationPrefs);
   dictationPrefsRef.current = dictationPrefs;
-  useEffect(() => { setDictationPrefs(readVoicePreferences(preferenceStorage)); }, [preferenceStorage]);
+  useEffect(() => { if (!accountPending && typeof window !== "undefined") { try { applySocialConnectionOwner(window.sessionStorage, window.localStorage, account?.id ?? null); } catch { /* private mode */ } } setDictationPrefs(readVoicePreferences(preferenceStorage)); }, [preferenceStorage, account?.id, accountPending]);
   function updateDictationPreferences(next: VoicePreferences) {
     try {
       preferenceStorage.setItem(VOICE_PREFS, JSON.stringify(next));
@@ -7587,7 +7587,7 @@ ${message.content}`;
         <div ref={(node) => { pageScrollRef.current = node; pinPageScroller(node); }} onScroll={rememberPageScroll} className={`min-h-0 flex-1 ${view === "chat" || view === "dashboard" || view === "intelligence" ? "overflow-hidden" : "overflow-auto pb-24"}`}>
           {view === "trading" && <Suspense fallback={<p role="status" className="p-5">Loading Trading…</p>}><TradingWorkspace /></Suspense>}
           {view === "social" && <Suspense fallback={<p role="status" className="p-5">Loading Adrian Social…</p>}>
-            <SocialWorkspace
+            <SocialWorkspace key={account?.id ?? "signed-out"} ownerId={account?.id ?? null}
               onReturn={() => setView(workspaceReturn?.surface === "social" ? workspaceReturn.origin : "command")}
               returnHref={workspaceReturn?.surface === "social" ? undefined : socialLegacyReturn(locationSearch)}
             />

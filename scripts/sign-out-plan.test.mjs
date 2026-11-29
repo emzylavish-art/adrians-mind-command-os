@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   clearRememberedSocialConnection,
@@ -8,6 +9,8 @@ import {
   runSignOut,
   settleWithin,
   signOutTimeoutMs,
+  applySocialConnectionOwner,
+  socialConnectionOwnerAction,
 } from "./sign-out-plan.mjs";
 
 const TEST_TIMEOUT_MS = 20;
@@ -62,6 +65,47 @@ test("confirmed sign-out can drop the Social secret without dropping it on failu
     timeoutMs: TEST_TIMEOUT_MS,
   }));
   assert.equal(kept.get("adrian-secret"), "still-signed-in");
+});
+
+test("a different account drops the Social connection and the same account does not", () => {
+  assert.equal(socialConnectionOwnerAction(null, "owner-a"), "stamp");
+  assert.equal(socialConnectionOwnerAction("", null), "keep");
+  assert.equal(socialConnectionOwnerAction("owner-a", "owner-a"), "keep");
+  assert.equal(socialConnectionOwnerAction("owner-a", "owner-b"), "clear");
+  const session = new Map([
+    ["adrian-secret", "desk-secret"],
+    ["amcos.social-connection-owner.v1", "owner-a"],
+  ]);
+  const local = new Map([
+    ["adrian-base", "https://social.example"],
+    ["adrian-draft-edits:scope", "unsaved reply"],
+    ["amcos.theme.v1", "dark"],
+  ]);
+  const storage = (map) => ({
+    get length() { return map.size; },
+    key: (index) => [...map.keys()][index] ?? null,
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => map.set(key, value),
+    removeItem: (key) => map.delete(key),
+  });
+  assert.equal(applySocialConnectionOwner(storage(session), storage(local), "owner-a"), "keep");
+  assert.equal(session.get("adrian-secret"), "desk-secret");
+  assert.equal(applySocialConnectionOwner(storage(session), storage(local), "owner-b"), "clear");
+  assert.equal(session.has("adrian-secret"), false);
+  assert.equal(local.has("adrian-base"), false);
+  assert.equal(local.has("adrian-draft-edits:scope"), false);
+  assert.equal(local.get("amcos.theme.v1"), "dark");
+  assert.equal(session.get("amcos.social-connection-owner.v1"), "owner-b");
+  assert.equal(applySocialConnectionOwner(storage(session), storage(local), null), "keep");
+  assert.equal(session.get("amcos.social-connection-owner.v1"), "owner-b");
+});
+
+test("a failed account switch does not reach the Social connection clear", () => {
+  const source = readFileSync(new URL("../src/lib/auth/client.ts", import.meta.url), "utf8");
+  const failed = source.indexOf("} catch (error) { popup?.close(); throw error; }");
+  const clear = source.indexOf("if (hasCurrentSession) {", failed);
+  assert.ok(failed >= 0 && clear > failed);
+  assert.match(source.slice(clear, clear + 280), /clearRememberedSocialConnection/);
 });
 
 /**

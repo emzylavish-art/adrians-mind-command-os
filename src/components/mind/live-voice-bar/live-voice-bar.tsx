@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { analyzeImageFile } from "@/lib/mind/server";
 import { useLiveVoiceSession } from "@/lib/mind/voice-live/use-live-voice-session";
+import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import type { VoiceProfileInput } from "@/lib/mind/voice-live/session-instructions";
 import { isLiveVoiceOccupied } from "@/lib/mind/voice-live/occupancy";
 import {
@@ -66,6 +67,7 @@ function speakAttr(ui: LiveVoiceUiAttr): LiveVoiceUiAttr {
 }
 
 export function LiveVoiceBar(props: LiveVoiceBarProps) {
+  const preferences = useAccountPreferences();
   const live = useLiveVoiceSession({
     freeOnly: props.freeOnly,
     isOverlayMicOpen: props.isOverlayMicOpen,
@@ -92,13 +94,14 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const [attachMsg, setAttachMsg] = useState<string | null>(null);
   const [voiceMode, setVoiceMode] = useState<VoiceRoutingMode>(() => getVoiceMode());
   const [voiceChoice, setVoiceChoice] = useState<XaiBuiltinVoice>(() =>
-    readStoredVoiceChoice(typeof localStorage === "undefined" ? null : localStorage),
+    readStoredVoiceChoice(preferences),
   );
   useEffect(() => {
-    const sync = () => setVoiceChoice(readStoredVoiceChoice(typeof localStorage === "undefined" ? null : localStorage));
+    const sync = () => setVoiceChoice(readStoredVoiceChoice(preferences));
+    sync();
     window.addEventListener("amcos-character", sync);
     return () => window.removeEventListener("amcos-character", sync);
-  }, []);
+  }, [preferences]);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
@@ -357,7 +360,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
           value={voiceChoice}
           onChange={(v) => {
             setVoiceChoice(v);
-            writeStoredVoiceChoice(v, typeof localStorage === "undefined" ? null : localStorage);
+            writeStoredVoiceChoice(v, preferences);
           }}
         />
       </div>

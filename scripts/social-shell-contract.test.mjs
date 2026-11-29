@@ -26,6 +26,16 @@ test("the Mind shell mounts the verified Social workspace without a phone-to-PC 
   assert.doesNotMatch(shell, /rel="stylesheet"/);
 });
 
+test("another account cannot read the previous Social connection from this origin", () => {
+  const command = readFileSync(new URL("../src/components/mind/command-app.tsx", import.meta.url), "utf8");
+  const guard = shell.indexOf("applySocialConnectionOwner");
+  const script = shell.indexOf("panel.append(script)");
+  assert.ok(guard >= 0 && script > guard);
+  assert.match(command, /applySocialConnectionOwner\(window\.sessionStorage, window\.localStorage, account\?\.id \?\? null\)/);
+  assert.match(command, /key=\{account\?\.id \?\? "signed-out"\}/);
+  assert.match(command, /ownerId=\{account\?\.id \?\? null\}/);
+});
+
 test("an embedded Social workspace cannot restyle or reroute the host page", () => {
   assert.match(app, /embeddedSocial/);
   assert.match(app, /adrian-social\.theme\.v1/);

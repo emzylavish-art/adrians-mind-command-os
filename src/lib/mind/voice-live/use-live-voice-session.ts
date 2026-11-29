@@ -4,6 +4,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createVoiceClientSecret } from "../server.ts";
+import { scopedConsultIds, scopedOllamaConfig } from "../account-preferences.ts";
+import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { getVoiceMode } from "../voice/mode-store.ts";
 import { readStoredVoiceChoice } from "../voice/voices.ts";
 import { formatVoiceClientError } from "../voice/errors.ts";
@@ -44,6 +46,9 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   const sessionRef = useRef<LiveVoiceSession | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
+  const preferences = useAccountPreferences();
+  const preferencesRef = useRef(preferences);
+  preferencesRef.current = preferences;
 
   const ensureSession = useCallback(() => {
     if (sessionRef.current) return sessionRef.current;
@@ -78,8 +83,10 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         isOverlayMicOpen: () => optionsRef.current.isOverlayMicOpen?.() ?? false,
         getMode: () => getVoiceMode(),
         getVoiceId: () =>
-          readStoredVoiceChoice(typeof localStorage === "undefined" ? null : localStorage),
+          readStoredVoiceChoice(preferencesRef.current),
         getVoiceProfile: () => optionsRef.current.getVoiceProfile?.() ?? null,
+        getConsultIds: () => scopedConsultIds(preferencesRef.current),
+        getLocalRunner: () => scopedOllamaConfig(preferencesRef.current),
       },
     );
     sessionRef.current = session;

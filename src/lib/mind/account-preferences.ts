@@ -15,3 +15,16 @@ export function accountPreferences(storage: PreferenceStorage | null, ownerId: s
     removeItem(key) { if (storage) storage.removeItem(accountPreferenceKey(ownerId, key)); else transient.delete(key); },
   };
 }
+
+/** The signed-in account's consult id. Another account and a raw legacy key are ignored. */
+export function scopedConsultIds(storage: PreferenceStorage | null | undefined): string[] {
+  const id = storage?.getItem("amcos.consult-model.v1")?.trim() ?? "";
+  return id ? [id] : [];
+}
+
+/** The signed-in account's local runner. A missing value is not another account's URL. */
+export function scopedOllamaConfig(storage: PreferenceStorage | null | undefined): { baseUrl?: string; model?: string } {
+  const baseUrl = storage?.getItem("amcos.ollama.base")?.trim() || undefined;
+  const model = storage?.getItem("amcos.ollama.model")?.trim() || undefined;
+  return { baseUrl, model };
+}
