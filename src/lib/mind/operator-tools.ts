@@ -11,8 +11,14 @@ export function operatorTool(text: string): OperatorTool | null {
   const request = text.trim();
   const github = githubAction(request);
   if (github && github.kind !== "update") return { kind: "github", text: request };
-  const web = /^(?:please )?(?:search the web for|search online for|look up online) (.{1,300})$/i.exec(request);
+  const web = /^(?:(?:can|could) you )?(?:please )?(?:(?:search|browse|check) (?:the )?(?:web|internet)(?: for)?|search online for|look up online|look online for) (.{1,300})$/i.exec(request);
   if (web) return { kind: "web", query: web[1] };
+  // Route common public, time-sensitive questions from all four operator surfaces.
+  // Keep private workspace questions and quoted instructions in their original context.
+  if (request.length <= 300 && !/[\r\n]/.test(request) && !/\b(?:my|our|this chat|workspace|offline|without|do not|don't)\b/i.test(request)
+    && /^(?:(?:what(?:'s| is) (?:the )?(?:current )?weather (?:like )?in)|(?:what (?:are|is) (?:the )?latest (?:news|headlines) (?:on|about|from))|(?:latest (?:news|headlines) (?:on|about|from))) .+/i.test(request)) {
+    return { kind: "web", query: request };
+  }
   if (/^(?:list|show)(?: my| available)? (?:connected tools|tools|api tools)[.!?]?$/i.test(request)) return { kind: "connections" };
   const api = /^(?:call|use|run) (?:api|http tool) (.{1,80}?)(?: (\{[\s\S]*\}))?$/i.exec(request);
   if (!api) return null;

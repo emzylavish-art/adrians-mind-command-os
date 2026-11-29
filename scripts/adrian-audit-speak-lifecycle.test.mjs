@@ -297,3 +297,26 @@ test("saved read-aloud yields to an active microphone", async () => {
   assert.match(result.error, /Microphone in use/);
   assert.equal(host.calls.utterances.length, 0);
 });
+
+test("live replies suspend the realtime mic through browser playback and restore it on interruption", async () => {
+  let paused = false;
+  const host = fixture({ voiceSession: { current: {
+    isCapturing: true,
+    pauseForReadAloud() { paused = true; return () => { paused = false; }; },
+  } } });
+  const pending = host.speak("live reply", "", "eve", undefined, true);
+  await host.spoken.promise;
+  assert.equal(paused, true);
+  host.context.interruptSpeakPlayback();
+  await pending;
+  assert.equal(paused, false);
+});
+
+test("a default auto-read uses the browser even with a selected cloud output", async () => {
+  const host = fixture({ preferenceStorage: { getItem: key => key === VOICE_STAGES_KEY ? JSON.stringify({ inputProvider: "openai", outputProvider: "xai" }) : null } });
+  const pending = host.speak("local automatic reply", "", "eve", undefined, false, true);
+  const utterance = await host.spoken.promise;
+  utterance.onend();
+  assert.equal((await pending).ok, true);
+  assert.equal(host.calls.cloudSpeech, 0);
+});

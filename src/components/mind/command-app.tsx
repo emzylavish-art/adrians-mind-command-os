@@ -332,6 +332,7 @@ import { applyMotionChoice, MOTION_KEY, readMotionChoice, type MotionChoice } fr
 import { FIRST_STEPS_KEY, readFirstSteps, reopenFirstSteps, type FirstStepId, type FirstStepsState } from "@/lib/mind/first-steps";
 import {
   DEFAULT_VOICE_SETTINGS,
+  autoReadOutput,
   loadVoiceSettings,
   saveVoiceSettings,
   type VoiceActivation,
@@ -1169,6 +1170,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const voiceMode = useSyncExternalStore(subscribeVoiceMode, getVoiceMode, getServerVoiceMode);
   const voiceModeRef = useRef<VoiceRoutingMode>(voiceMode);
   const [voiceListening, setVoiceListening] = useState(false);
+  const [playbackPausedSession, setPlaybackPausedSession] = useState<RealtimeVoiceSession | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [voiceLevel, setVoiceLevel] = useState(0);
   const [voiceLiveTranscript, setVoiceLiveTranscript] = useState("");
@@ -2883,7 +2885,8 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     github: (text, owner) => readOperatorGithub({ data: { text, owner } }),
     async web(query) {
       const result: ResearchResult = await searchWeb({ data: { query, operationId: crypto.randomUUID(), projectId: active?.projectId, freeOnly: researchFreeOnly, expectedOwnerId: draftOwner || undefined } });
-      return result.ok ? [result.summary, ...result.citations.map(item => "- " + item.title + " — " + item.url)].filter(Boolean).join("\n") || "The search returned no sources." : result.error;
+      const sources = result.citations.map(item => "- " + item.title + " — " + item.url);
+      return [result.ok ? result.summary : result.error, ...sources].filter(Boolean).join("\n") || "The search returned no sources.";
     },
     open(target) {
       if (target !== "speak" && speakStageOpenRef.current && !speakMinimized) closeSpeakStage();
@@ -3052,7 +3055,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setBusy(true);
     setError(null);
     try {
-      const result: ResearchResult = await searchWeb({ data: { query, operationId, projectId: chat.projectId, freeOnly: researchFreeOnly } });
+      const result: ResearchResult = await searchWeb({ data: { query, operationId, expectedOwnerId: draftOwner || undefined, projectId: chat.projectId, freeOnly: researchFreeOnly } });
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (!wsRef.current.chats.some((item) => item.id === chat.id)) return;
@@ -3968,9 +3971,8 @@ ${message.content}`;
       if (index === plan.calls.length - 1 && textOut.trim() &&
           currentVoiceScope.current === JSON.stringify([draftOwner, "chat", chat.id]) &&
           !wsRef.current.halted && !document.hidden && !voiceSession.current?.isOpen) {
-        let readAloud = false;
-        try { readAloud = preferenceStorage.getItem("adrian-speak-auto-read") === "on"; } catch { /* Storage may be unavailable. */ }
-        if (readAloud) void speak(textOut);
+        const output = autoReadOutput(preferenceStorage);
+        if (output) void speak(textOut, "", undefined, undefined, false, output === "browser");
       }
     }
     return true;
@@ -5508,13 +5510,13 @@ ${message.content}`;
     return { ok: true as const, text: reply, replyReceipt: returned.receipt, provider: returned.receipt?.provider ?? "not reported", model: returned.receipt?.model };
   }
 
-  async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false) {
+  async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false, browserReadAloud = false) {
     if (text && (taskStream.current?.active || serverDictationRef.current || dictationRef.current.phase === "recording" || document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]') || (!liveAnswer && voiceSession.current?.isCapturing))) {
       return { ok: false as const, error: "Microphone in use. The reply is available as text." };
     }
     const stages = loadVoiceStages(preferenceStorage);
     const inputProvider = replay?.inputProvider ?? stages.inputProvider;
-    const outputProvider = replay?.outputProvider ?? stages.outputProvider;
+    const outputProvider = replay?.outputProvider ?? (browserReadAloud ? "browser" : stages.outputProvider);
     if (currentFreeOnly.current && (!(text || replay?.reply) || outputProvider !== "browser")) { setError("Free-only mode is on. Cloud voice requires a billable provider. Browser dictation is still available when supported."); return { ok: false as const, error: "Free-only mode is on. Cloud voice requires a billable provider. Browser dictation is still available when supported." }; }
     interruptSpeakPlayback();
     const generation = ++speakGenRef.current;
@@ -5633,42 +5635,47 @@ ${message.content}`;
             setNotice("Reply saved. Speech output is muted.");
             return;
           }
-          if (outputProvider === "browser") {
-            const playback = new AbortController();
-            browserPlaybackAbort.current = playback;
-            const stop = () => playback.abort();
-            abort.signal.addEventListener("abort", stop, { once: true });
-            try {
-              await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume });
-              if (current()) {
-                voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
-                voiceReceipt = recordVoicePlayback(voiceReceipt, "played");
-                setNotice("Browser speech finished playing the reply.");
-              }
-            } catch (cause) {
-              voiceReceipt = recordVoicePlayback(voiceReceipt, playback.signal.aborted ? "interrupted" : "failed");
-              if (playback.signal.aborted && current() && (voiceOutput.current.muted || !voiceOutput.current.volume)) { muted = true; setNotice("Reply saved. Speech output is muted."); }
-              else throw cause;
-            } finally {
-              abort.signal.removeEventListener("abort", stop);
-              if (browserPlaybackAbort.current === playback) browserPlaybackAbort.current = null;
-              if (current()) persistVoiceEvidence();
-            }
-            return;
-          }
-          window.speechSynthesis?.cancel();
-          voiceSession.current?.interruptPlayback();
-          const pace = preferenceStorage.getItem("adrian-speak-rate");
-          const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
+          const resumeMicrophone = voiceSession.current?.pauseForReadAloud();
           try {
-            await sharedAudioOutput.playMpegBase64(audio, {
-              rate: pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1,
-              volume: Number.isFinite(volume) ? volume / 100 : 1,
-            });
-            voiceReceipt = recordVoicePlayback(voiceReceipt, generation === speakGenRef.current && !abort.signal.aborted ? "played" : "interrupted");
-          } catch (cause) { voiceReceipt = recordVoicePlayback(voiceReceipt, abort.signal.aborted ? "interrupted" : "failed"); throw cause; }
-          finally { persistVoiceEvidence(); }
-          if (current()) setNotice(spokeProvider ? `${spokeProvider} spoke this reply.` : "The reply was spoken.");
+            if (outputProvider === "browser") {
+              const playback = new AbortController();
+              browserPlaybackAbort.current = playback;
+              const stop = () => playback.abort();
+              abort.signal.addEventListener("abort", stop, { once: true });
+              try {
+                await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume });
+                if (current()) {
+                  voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
+                  voiceReceipt = recordVoicePlayback(voiceReceipt, "played");
+                  setNotice("Browser speech finished playing the reply.");
+                }
+              } catch (cause) {
+                voiceReceipt = recordVoicePlayback(voiceReceipt, playback.signal.aborted ? "interrupted" : "failed");
+                if (playback.signal.aborted && current() && (voiceOutput.current.muted || !voiceOutput.current.volume)) { muted = true; setNotice("Reply saved. Speech output is muted."); }
+                else throw cause;
+              } finally {
+                abort.signal.removeEventListener("abort", stop);
+                if (browserPlaybackAbort.current === playback) browserPlaybackAbort.current = null;
+                if (current()) persistVoiceEvidence();
+              }
+              return;
+            }
+            window.speechSynthesis?.cancel();
+            voiceSession.current?.interruptPlayback();
+            const pace = preferenceStorage.getItem("adrian-speak-rate");
+            const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
+            try {
+              await sharedAudioOutput.playMpegBase64(audio, {
+                rate: pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1,
+                volume: Number.isFinite(volume) ? volume / 100 : 1,
+              });
+              voiceReceipt = recordVoicePlayback(voiceReceipt, generation === speakGenRef.current && !abort.signal.aborted ? "played" : "interrupted");
+            } catch (cause) { voiceReceipt = recordVoicePlayback(voiceReceipt, abort.signal.aborted ? "interrupted" : "failed"); throw cause; }
+            finally { persistVoiceEvidence(); }
+            if (current()) setNotice(spokeProvider ? `${spokeProvider} spoke this reply.` : "The reply was spoken.");
+          } finally {
+            resumeMicrophone?.();
+          }
         },
       },
       reportFailure: (message, action, target, retry) => {
@@ -5764,6 +5771,7 @@ ${message.content}`;
   }
 
   function setVoiceMicMuted(desired: boolean) {
+    if (!desired && speakAbortRef.current) interruptSpeakPlayback();
     const decided = nextMuteState(voiceMutedRef.current, desired);
     if (!decided.changed) return;
     voiceMutedRef.current = decided.muted;
@@ -6440,6 +6448,9 @@ ${message.content}`;
       let turnNumber = 0;
       const session: RealtimeVoiceSession = new RealtimeVoiceSession(
         {
+          onPlaybackPause: (paused) => {
+            if (voiceSession.current === session) setPlaybackPausedSession(paused ? session : null);
+          },
           onTranscript: (text) => {
             if (!isCurrent()) return;
             const turn = ++turnNumber;
@@ -9861,6 +9872,7 @@ ${message.content}`;
         onSignIn={() => { setSpeakStageOpen(false); window.location.assign("/login?next=" + encodeURIComponent(loginReturnPath(true))); }}
         recording={taskRecording}
         onVoice={applyVoiceChoice}
+        playbackPaused={Boolean(playbackPausedSession && playbackPausedSession === voiceSession.current)}
         micMuted={voiceMuted}
         onMicMute={setVoiceMicMuted}
         onSelectedSpeak={async () => { await speak(""); }}

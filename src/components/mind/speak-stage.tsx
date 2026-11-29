@@ -48,6 +48,60 @@ type ActivationId = (typeof ACTIVATION)[number]["id"];
  * voice list, waveform, mic, camera, screen share, and upload.
  * Camera, screen, and files stay on this device until a signed-in call is connected.
  */
+function SpeakMicrophone(props: {
+  push: boolean; live: boolean; muted: boolean; paused: boolean; compact?: boolean;
+  onMute: (muted: boolean) => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const held = useRef<number | string | null>(null);
+  const onMute = useRef(props.onMute);
+  onMute.current = props.onMute;
+  function release() {
+    if (held.current === null) return;
+    held.current = null;
+    onMute.current(true);
+  }
+  useEffect(() => {
+    const doc = button.current?.ownerDocument;
+    const win = doc?.defaultView;
+    if (!props.push || !props.live || !doc || !win) return;
+    const onVisibility = () => { if (doc.hidden) release(); };
+    win.addEventListener("blur", release);
+    win.addEventListener("pagehide", release);
+    doc.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      win.removeEventListener("blur", release);
+      win.removeEventListener("pagehide", release);
+      doc.removeEventListener("visibilitychange", onVisibility);
+      release();
+    };
+  }, [props.push, props.live]);
+  const active = props.live && !props.muted && !props.paused;
+  const label = props.push ? "Hold to talk" : props.muted ? "Unmute microphone" : "Mute microphone";
+  return <button ref={button} type="button" disabled={!props.live} aria-label={label} aria-pressed={active}
+    className={active ? "speak-mic-active" : undefined} style={props.push ? { touchAction: "none" } : undefined}
+    onClick={() => { if (!props.push) onMute.current(!props.muted); }}
+    onPointerDown={event => {
+      if (!props.push || !event.isPrimary || event.button !== 0 || held.current !== null) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      held.current = event.pointerId;
+      onMute.current(false);
+    }}
+    onPointerUp={event => { if (held.current === event.pointerId) release(); }}
+    onPointerCancel={event => { if (held.current === event.pointerId) release(); }}
+    onLostPointerCapture={event => { if (held.current === event.pointerId) release(); }}
+    onKeyDown={event => {
+      if (!props.push || (event.key !== " " && event.key !== "Enter")) return;
+      event.preventDefault();
+      if (event.repeat || held.current !== null) return;
+      held.current = event.key;
+      onMute.current(false);
+    }}
+    onKeyUp={event => { if (held.current === event.key) { event.preventDefault(); release(); } }}
+    onBlur={release}
+  >{props.compact ? label : active ? <Mic /> : <MicOff />}</button>;
+}
+
 export function SpeakStage(props: {
   open: boolean;
   minimized?: boolean;
@@ -66,6 +120,7 @@ export function SpeakStage(props: {
   onStopSelected?: () => void;
   onOutputSettings?: (muted: boolean, volume: number) => void;
   onVoice: (voice: XaiBuiltinVoice) => void;
+  playbackPaused?: boolean;
   micMuted: boolean;
   onMicMute: (muted: boolean) => void;
   recording: boolean;
@@ -95,7 +150,6 @@ export function SpeakStage(props: {
   const openRef = useRef(props.open);
   openRef.current = props.open;
   const mediaGeneration = useRef(0);
-  const held = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const keepRef = useRef(props.onKeepRecording);
   keepRef.current = props.onKeepRecording;
@@ -206,7 +260,6 @@ export function SpeakStage(props: {
     return () => {
       callGeneration.current++;
       mediaGeneration.current++;
-      held.current = false;
       stopVideo();
       setSettingsOpen(false);
       setConnecting(false);
@@ -350,7 +403,7 @@ export function SpeakStage(props: {
 
   function chooseActivation(next: ActivationId) {
     setActivation(next);
-    if (props.live) props.onMicMute(next === "push");
+    if (props.live && next === "push") props.onMicMute(true);
     saveVoiceSettings(preferenceStorage, { ...loadVoiceSettings(preferenceStorage), activation: next === "push" ? "push_to_talk" : next });
     setNotice(next === "push" ? "Push to talk is saved. Hold the microphone to talk." : next === "isolation" ? "Voice isolation is saved for the next microphone open." : "Default voice activation is saved.");
   }
@@ -406,15 +459,16 @@ export function SpeakStage(props: {
   }
 
   if (!props.open) return null;
-  const status = props.halted ? "Emergency stop is on" : props.callError ? "Voice unavailable" : props.live ? (props.micMuted ? "Microphone muted" : "Live conversation") : connecting ? "Connecting…" : "Ready to start";
+  const status = props.halted ? "Emergency stop is on" : props.callError ? "Voice unavailable" : props.live ? (props.playbackPaused ? "Read-aloud playing · microphone paused" : props.micMuted ? "Microphone muted" : "Microphone in use") : connecting ? "Connecting…" : "Ready to start";
   const attachedNames = props.attachments?.map((item) => item.name) ?? [];
   const transcript = [props.heard && `You: ${props.heard}`, (reply || props.spoken) && `Adrian: ${reply || props.spoken}`].filter(Boolean).join("\n");
 
+  const micProps = { push: activation === "push", live: Boolean(props.live), muted: props.micMuted, paused: Boolean(props.playbackPaused), onMute: props.onMicMute };
   if (props.minimized) return createPortal(<>
     {props.operatorControls}
-    <SpeakFloat status={props.live && !props.micMuted ? "Microphone in use" : status} reply={reply || props.spoken || ""}
+    <SpeakFloat status={status} reply={reply || props.spoken || ""}
       onRestore={() => props.onMinimize?.(false)} controls={<>
-        {props.live && <button type="button" onClick={() => props.onMicMute(!props.micMuted)}>{props.micMuted ? "Unmute mic" : "Mute mic"}</button>}
+        {props.live && <SpeakMicrophone {...micProps} compact />}
         <button type="button" onClick={toggleSpeaker}>{speakerMuted ? "Unmute speaker" : "Mute speaker"}</button>
         <button type="button" onClick={() => { stopVideo(); props.onClose(); }}>End call</button>
       </>} />
@@ -476,14 +530,7 @@ export function SpeakStage(props: {
         {source !== "none" && <button type="button" disabled={props.halted || !props.onAttachImage} onClick={() => void attachFrame()}>Attach frame</button>}
         <button type="button" disabled={props.halted} aria-label="Screen share" aria-pressed={source === "screen"} onClick={() => void show("screen")}><MonitorUp /></button>
         <button type="button" aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"} aria-pressed={speakerMuted} onClick={toggleSpeaker}>{speakerMuted ? <VolumeX /> : <Volume2 />}</button>
-        <button type="button" disabled={!props.live} aria-label={activation === "push" ? "Hold to talk" : props.micMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={props.live && !props.micMuted}
-          onClick={() => { if (activation !== "push") props.onMicMute(!props.micMuted); }}
-          onPointerDown={(event) => { if (activation === "push") { event.currentTarget.setPointerCapture(event.pointerId); held.current = true; props.onMicMute(false); } }}
-          onLostPointerCapture={() => { if (held.current) { held.current = false; props.onMicMute(true); } }}
-          onKeyDown={(event) => { if (activation === "push" && (event.key === " " || event.key === "Enter")) { event.preventDefault(); held.current = true; props.onMicMute(false); } }}
-          onKeyUp={() => { if (held.current) { held.current = false; props.onMicMute(true); } }}
-          onBlur={() => { if (held.current) { held.current = false; props.onMicMute(true); } }}
-        >{props.micMuted || !props.live ? <MicOff /> : <Mic />}</button>
+        <SpeakMicrophone {...micProps} />
         <button ref={settingsButton} type="button" aria-label="Voice settings" aria-pressed={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><Settings /></button>
         <button type="button" className="speak-call__notes" aria-label="Transcript" aria-pressed={showTranscript} onClick={() => setShowTranscript((open) => !open)}><AudioLines /></button>
         <button type="button" className="speak-call__code" aria-label="Open in Intelligence" onClick={() => props.onHandCode?.(line.trim() || props.heard || props.spoken || "")}>Code</button>
