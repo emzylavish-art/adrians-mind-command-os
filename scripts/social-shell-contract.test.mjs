@@ -29,6 +29,12 @@ test("the Mind shell mounts the verified Social workspace without a phone-to-PC 
 test("an embedded Social workspace cannot restyle or reroute the host page", () => {
   assert.match(app, /embeddedSocial/);
   assert.match(app, /adrian-social\.theme\.v1/);
+  assert.doesNotMatch(app, /amcos\.theme\.v1/);
+  assert.match(app, /embeddedSocial \? dialog\.show\(\) : dialog\.showModal\(\)/);
+  assert.match(app, /result\?\.sent === false/);
+  assert.match(app, /Nothing was sent\./);
+  assert.match(app, /Nothing changed\./);
+  assert.match(app, /not_configured/);
   assert.match(app, /queryRoot\.addEventListener\("click", onSocialActivate\)/);
   assert.doesNotMatch(app, /document\.body\.onclick/);
   assert.doesNotMatch(app, /document\.querySelectorAll\("button/);

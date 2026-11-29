@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CONSULT_MODEL_KEY, type ConsultModule } from "@/lib/mind/model-consult";
 import { getBearerToken } from "@/lib/auth/client";
 import { callCustomConnectionFn, listCustomConnectionsFn, saveCustomConnectionFn } from "@/lib/mind/custom-connection-fns";
 import { operatorDestination, readDestination, describeDestination, operatorCards, pastedProviderKey } from "@/lib/mind/eve-operator";
@@ -21,6 +22,42 @@ type CredentialRequest = {
   endpoint?: string;
   connectorKind?: "http" | "mcp";
 };
+
+export function operatorModelControls({ consultModules, consultModel, consultHelpers, toggleConsultHelper, chooseConsultModel, preferenceStorage }: {
+  consultModules: ConsultModule[];
+  consultModel: string | null;
+  consultHelpers: string[];
+  toggleConsultHelper: (id: string) => void;
+  chooseConsultModel: (id: string) => void;
+  preferenceStorage: PreferenceStorage;
+}) {
+  return {
+    models: () => [
+      "Selected synthesizer: " + (consultModules.find(model => model.id === consultModel)?.label ?? "none"),
+      "Selected helpers: " + consultHelpers.length + " of 8 maximum",
+      ...consultModules.filter(model => model.connected).map(model => model.label + (consultHelpers.includes(model.id) ? " · helper" : "")),
+    ].join("\n"),
+    chooseModel(action: "answer" | "add" | "remove", name: string) {
+      const matches = consultModules.filter(model => model.connected && [model.id, model.label].some(value => value.toLowerCase() === name.toLowerCase()));
+      if (matches.length !== 1) return "Use one exact connected model name from “list orchestrator models”.";
+      const { id, label } = matches[0];
+      if (action === "answer") {
+        if (consultHelpers.includes(id)) toggleConsultHelper(id);
+        chooseConsultModel(id);
+        if (preferenceStorage.getItem(CONSULT_MODEL_KEY) !== id) return "The synthesizer selection could not be saved.";
+        return "Selected " + label + " to synthesize the answer in Orchestrator mode.";
+      }
+      if (consultModel === id) return "This model is the selected synthesizer. Choose a different helper.";
+      const selected = consultHelpers.includes(id);
+      if (selected === (action === "add")) return selected ? label + " is already selected." : label + " is already unselected.";
+      if (!selected && consultHelpers.length >= 8) return "Remove a helper before adding another.";
+      toggleConsultHelper(id);
+      const saved = JSON.parse(preferenceStorage.getItem("amcos.consult.helpers.v1") || "[]");
+      if (!Array.isArray(saved) || saved.includes(id) !== (action === "add")) return "The helper selection could not be saved.";
+      return (action === "add" ? "Selected " : "Removed ") + label + (action === "add" ? " as a helper." : " from the helpers.");
+    },
+  };
+}
 
 export function useEveControl(options: {
   owner: string | null | undefined; halted: boolean;

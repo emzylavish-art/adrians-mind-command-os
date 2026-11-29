@@ -22,6 +22,8 @@ export type SpeakCode =
   | "empty_transcript"
   | "mic_denied"
   | "mic_missing"
+  | "mic_busy"
+  | "mic_unusable"
   | "rate_limited"
   | "emergency_stop";
 
@@ -85,6 +87,18 @@ export const SPEAK_FAILURES: Record<SpeakCode, SpeakFailureSpec> = {
     code: "mic_missing",
     message: "No microphone was found. Nothing was transcribed.",
     retryable: false,
+    retry: SPEAK_RETRY.start,
+  },
+  mic_busy: {
+    code: "mic_busy",
+    message: "The microphone is busy. Nothing was transcribed.",
+    retryable: true,
+    retry: SPEAK_RETRY.start,
+  },
+  mic_unusable: {
+    code: "mic_unusable",
+    message: "The microphone could not be opened. Nothing was transcribed.",
+    retryable: true,
     retry: SPEAK_RETRY.start,
   },
   rate_limited: {

@@ -35,9 +35,7 @@ export async function captureSpeakUtterance(options?: {
   try {
     stream = await getUserMedia({ audio: true, video: false });
   } catch (error) {
-    const name = error && typeof error === "object" && "name" in error ? String((error as { name?: string }).name) : "";
-    if (name === "NotAllowedError" || name === "SecurityError") return speakFailure("mic_denied");
-    return speakFailure("mic_missing");
+    return captureMicFailure(error);
   }
   if (options?.signal?.aborted) {
     stream.getTracks().forEach((track) => track.stop());
@@ -46,7 +44,7 @@ export async function captureSpeakUtterance(options?: {
   const Recorder = options?.MediaRecorder ?? (typeof MediaRecorder !== "undefined" ? MediaRecorder : undefined);
   if (!Recorder) {
     stream.getTracks().forEach((track) => track.stop());
-    return speakFailure("mic_missing");
+    return speakFailure("mic_unusable");
   }
   const mimeType = options?.mimeType || preferredDictationMime();
   let recorder: RecorderLike;
@@ -57,7 +55,7 @@ export async function captureSpeakUtterance(options?: {
       recorder = new Recorder(stream) as unknown as RecorderLike;
     } catch {
       stream.getTracks().forEach((track) => track.stop());
-      return speakFailure("mic_missing");
+      return speakFailure("mic_unusable");
     }
   }
   const chunks: Blob[] = [];
@@ -89,7 +87,7 @@ export async function captureSpeakUtterance(options?: {
   } catch {
     clearTimeout(timer);
     stream.getTracks().forEach((track) => track.stop());
-    return speakFailure("mic_missing");
+    return speakFailure("mic_unusable");
   }
   await stopped;
   clearTimeout(timer);
@@ -102,4 +100,13 @@ export async function captureSpeakUtterance(options?: {
   const audioBase64 = await blobToBase64(blob);
   if (!audioBase64) return speakFailure("empty_transcript");
   return { ok: true, audioBase64, mime };
+}
+
+function captureMicFailure(error: unknown) {
+  const name = error && typeof error === "object" && "name" in error ? String((error as { name?: string }).name) : "";
+  if (name === "NotAllowedError" || name === "SecurityError") return speakFailure("mic_denied");
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") return speakFailure("mic_missing");
+  if (name === "NotReadableError" || name === "TrackStartError") return speakFailure("mic_busy");
+  if (name === "OverconstrainedError" || name === "AbortError") return speakFailure("mic_unusable");
+  return speakFailure("mic_unusable");
 }

@@ -1,7 +1,7 @@
 import { createAuthClient } from "better-auth/react";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { twoFactorClient } from "better-auth/client/plugins";
-import { runPreSignInSignOut, runSignOut, settleWithin } from "../../../scripts/sign-out-plan.mjs";
+import { clearRememberedSocialConnection, runPreSignInSignOut, runSignOut, settleWithin } from "../../../scripts/sign-out-plan.mjs";
 import { GROK_PROVIDERS } from "./providers";
 import { waitForPopupToken } from "./popup-message";
 import { readSessionIdentity } from "./session-state";
@@ -226,6 +226,10 @@ export async function signOut(redirectTo = "/", sessionSource: "supabase" | "bet
     requestSignOut: () => sessionSource === "both" || inLivePreview() ? requestAllSessionSignOut() : endVerifiedSessions(sessionSource),
     clearToken: () => setBearerToken(null),
     redirect: () => {
+      clearRememberedSocialConnection(
+        typeof sessionStorage === "undefined" ? null : sessionStorage,
+        typeof localStorage === "undefined" ? null : localStorage,
+      );
       window.location.href = redirectTo;
     },
   });

@@ -3,6 +3,7 @@ import type { FlyEvent, FlyState } from "@/lib/mind/dashboard/flyover-fsm";
 import type { CityLayout } from "@/lib/mind/dashboard/city-layout";
 import type { AgentStat, ProjectBuilding, ProjectsDashboard } from "@/lib/mind/dashboard/projects";
 import type { BotNode } from "@/lib/mind/dashboard/types";
+import { visibleHealthLabel } from "@/lib/mind/dashboard/health";
 
 export function sendFly(ev: FlyEvent) {
   document.dispatchEvent(new CustomEvent<FlyEvent>("dash3d-fly", { detail: ev }));
@@ -165,7 +166,7 @@ export function BuildingInteriorPanel({
             ) : null}
             <p className="dash3d-title">{p.name}</p>
             <p>
-              <span className={`dash3d-dot ${p.health}`} /> <strong>{p.health}</strong>
+              <span className={`dash3d-dot ${p.health}`} /> <strong>{visibleHealthLabel(p.health)}</strong>
               <span className="dash3d-muted"> · last activity {fmtTime(p.lastActivityAt)}</span>
             </p>
             <div className="dash3d-progress" role="img" aria-label={p.progressKnown ? `progress ${Math.round(p.progress * 100)}%` : "progress unknown"}>

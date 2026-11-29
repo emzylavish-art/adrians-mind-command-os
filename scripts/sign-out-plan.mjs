@@ -43,6 +43,35 @@ export function signOutTimeoutMs(livePreview) {
 }
 
 /**
+ * Drop the origin-wide Social connection after sign-out is confirmed.
+ * Draft maps are removed so the next account in this tab cannot read them.
+ * Social's own sign-out button still discards the current unsaved reply.
+ * @param {{ removeItem?: (key: string) => void } | null | undefined} sessionStore
+ * @param {{ removeItem?: (key: string) => void, key?: (index: number) => string | null, length?: number } | null | undefined} localStore
+ */
+export function clearRememberedSocialConnection(sessionStore, localStore) {
+  /**
+   * @param {{ removeItem?: (key: string) => void } | null | undefined} storage
+   * @param {string} key
+   */
+  function forget(storage, key) {
+    try { storage?.removeItem?.(key); } catch { /* private mode */ }
+  }
+  forget(sessionStore, "adrian-secret");
+  forget(localStore, "adrian-secret");
+  forget(localStore, "adrian-base");
+  const drafts = [];
+  try {
+    const length = localStore?.length ?? 0;
+    for (let index = 0; index < length; index += 1) {
+      const key = localStore?.key?.(index);
+      if (key?.startsWith("adrian-draft-edits:")) drafts.push(key);
+    }
+  } catch { /* private mode */ }
+  for (const key of drafts) forget(localStore, key);
+}
+
+/**
  * Run `start()` but give up after `timeoutMs`, reporting which happened. Never
  * rejects — callers decide what a failure means, and a `try/catch` around an
  * `await` does nothing for a promise that never settles.

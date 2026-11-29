@@ -5,6 +5,15 @@ const CLAIMED_RE = /\b(claimed|in\s*progress|active|working)\b/i;
 
 export const STALL_MS = 30 * 60 * 1000;
 
+/** Visible wording. The stored enum stays `healthy` so filters do not change. */
+export function visibleHealthLabel(health: string): string {
+  if (health === "healthy") return "Active / released";
+  if (health === "stalled") return "Stalled";
+  if (health === "blocked") return "Blocked";
+  if (health === "idle") return "Idle";
+  return health;
+}
+
 export function parseTimeMs(value: string | null | undefined, now = Date.now()): number | null {
   if (!value) return null;
   const cleaned = value.replace(/\s*\(Africa\/Lagos\)\s*$/i, "").trim();

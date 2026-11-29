@@ -1,5 +1,6 @@
 import type { Sql } from "../db.ts";
 import { haltFleet, runDueSchedules, tickFleet, type AgentRun, type ScheduleJob } from "./fleet.ts";
+import { clockZone } from "./schedule-clock.ts";
 import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 import { updateOwnerWorkspace } from "./store.ts";
@@ -28,6 +29,10 @@ export function claimSchedules(jobs: ScheduleJob[], now: string, workerId: strin
   const recovered: string[] = [];
   const next = jobs.map((job) => {
     if (!job.enabled || job.nextRunAt > now) return job;
+    if (job.clockHour != null && !clockZone(job.timeZone).ok) {
+      skipped.push(job.id);
+      return { ...job, enabled: false, lastError: "Enter a valid time zone." };
+    }
     if (job.leaseUntil && job.leaseUntil > now && job.leaseWorker) {
       skipped.push(job.id);
       return job;
@@ -50,7 +55,8 @@ export async function runWorkerPass(
   for (const row of rows) {
     const claim = await updateOwnerWorkspace(sql, row.user_id, (current) => {
       const result = claimSchedules(current.halted ? [] : current.schedules, now, workerId);
-      return { result, workspace: result.claimed.length ? { ...current, schedules: result.jobs } : undefined };
+      const changed = result.jobs.some((job, index) => job !== current.schedules[index]);
+      return { result, workspace: result.claimed.length || changed ? { ...current, schedules: result.jobs } : undefined };
     });
     summary.skipped += claim.skipped.length;
     summary.recovered += claim.recovered.length;

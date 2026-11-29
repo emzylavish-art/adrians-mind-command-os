@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { ArrowUp, AudioLines, Camera, Mic, MicOff, MonitorUp, PhoneOff, Plus, Settings, Volume2, VolumeX, X } from "lucide-react";
 import { canvasJpeg, openCameraStream, openScreenStream } from "@/components/mind/live-voice-bar/frame-capture";
 import { sharedAudioOutput } from "@/lib/mind/voice/audio-output";
+import { keyboardPathHasOpenDialog } from "@/lib/mind/voice/shortcut";
 import type { SpeakSelection, SpeakStageReceipt } from "@/lib/mind/voice/staged-pipeline";
 import {
   readStoredVoiceChoice,
@@ -477,7 +478,7 @@ export function SpeakStage(props: {
   const stage = (
     <div ref={dialogRef} tabIndex={-1} className="speak-stage speak-call" role="dialog" aria-modal="true" aria-label="Speak" data-testid="speak-stage"
       onKeyDownCapture={(event) => {
-        if (event.target instanceof Element && event.target.closest("dialog[open]")) {
+        if ((event.target instanceof Element && event.target.closest("dialog[open]")) || keyboardPathHasOpenDialog(event)) {
           if (event.key === "Escape") event.stopPropagation();
           return;
         }

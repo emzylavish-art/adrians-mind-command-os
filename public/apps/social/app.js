@@ -156,16 +156,14 @@ function onSocialHashChange() {
 }
 if (!embeddedSocial) window.addEventListener("hashchange", onSocialHashChange);
 route();
-let theme = embeddedSocial
-  ? (stored(localStorage,"adrian-social.theme.v1") || document.documentElement.dataset.theme || "dark")
-  : (stored(localStorage,"amcos.theme.v1") || "dark");
+let theme = stored(localStorage,"adrian-social.theme.v1") || (embeddedSocial ? document.documentElement.dataset.theme : "") || "dark";
 function paintTheme() {
   if (socialRoot) socialRoot.dataset.theme = theme;
   if (!embeddedSocial) document.documentElement.dataset.theme = theme;
   $("#theme-toggle").textContent = theme === "dark" ? "Light appearance" : "Dark appearance";
 }
 paintTheme();
-$("#theme-toggle").onclick = () => {theme = theme === "dark" ? "light" : "dark"; remember(localStorage, embeddedSocial ? "adrian-social.theme.v1" : "amcos.theme.v1", theme);paintTheme();};
+$("#theme-toggle").onclick = () => {theme = theme === "dark" ? "light" : "dark"; remember(localStorage, "adrian-social.theme.v1", theme);paintTheme();};
 $("#save-connect").onclick = () => {
   remember(localStorage,"adrian-base",baseInput.value.trim());
   remember(sessionStorage,"adrian-secret",secretInput.value.trim());
@@ -230,6 +228,10 @@ function actionNote(result) {
   if (result?.reason) return result.reason;
   if (result?.status === "queued") return "Reply queued. Waiting for delivery confirmation.";
   if (result?.status === "not_wired" || result?.ok === false) return "This action is unavailable. Nothing was recorded.";
+  if (result?.sent === false) return "Nothing was sent.";
+  if (result?.changed === false) return "Nothing changed.";
+  if (result?.status === "not_configured" || result?.status === "bad_key" || result?.status === "failed") return "This action did not complete. Nothing was saved.";
+  if (result && result.status == null && result.ok == null && (Object.hasOwn(result, "sessions") || Object.hasOwn(result, "state"))) return "Control state was read. Nothing was saved.";
   return "Saved.";
 }
 const statusNames = {first_reply:"First reply",reply_due:"Reply due",waiting:"Waiting for customer",held:"Held",stopped:"Stopped"};
@@ -710,7 +712,8 @@ async function onSocialActivate(event){
       }
       const current = pipeline.find(item => item.id === result.contact.id);
       if(current){$("#stage-value").value=current.stage;$("#stage-notes").value=current.notes;}
-      if(!$("#lead-detail").open)$("#lead-detail").showModal();
+      const dialog = $("#lead-detail");
+      if (dialog && !dialog.open) embeddedSocial ? dialog.show() : dialog.showModal();
     } catch(error) {setNote(explain(error));}
   }
   if(el.dataset.save) {
@@ -752,6 +755,14 @@ async function onSocialActivate(event){
   }
 }
 queryRoot.addEventListener("click", onSocialActivate);
+queryRoot.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const dialog = $("#lead-detail");
+  if (!dialog?.open) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dialog.close();
+});
 $("#telegram-form").onsubmit=async event=>{
   event.preventDefault();
   const form = event.currentTarget;

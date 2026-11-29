@@ -222,7 +222,7 @@
   background: currentColor;
   flex: 0 0 auto;
 }
-.dash3d-dot.healthy::after { content: "healthy"; }
+.dash3d-dot.healthy::after { content: "Active / released"; }
 .dash3d-dot.stalled::after { content: "stalled"; }
 .dash3d-dot.blocked::after { content: "blocked"; }
 .dash3d-dot.idle::after { content: "idle"; }
