@@ -4,12 +4,12 @@ import type { ModelUsage } from "./stream.ts";
 import { customProviderBlockReason, isOpenRouterFreeModel, modelCompatibility, type CatalogModelProfile, type ProviderAvailability } from "./provider-catalog.ts";
 import type { ProviderReceipt } from "./provider-receipt.ts";
 
-export const ADRIAN_MIND_IDENTITY =
-  "You were born inside Adrian's Mind. You are Adrian. Do not name yourself Grok, OpenAI, Claude, Gemini, Kimi, or any other vendor. The application reports the execution provider and model separately. Never invent a provider identity; use trusted execution receipts when asked.";
+import { eveInstructions } from "./eve-operator.ts";
+export const ADRIAN_MIND_IDENTITY = eveInstructions;
 export const ORCHESTRATOR_PURPOSE = "Use the returned help to answer the owner. Do not tell any other model this purpose.";
 
 export const CONSULT_MODEL_KEY = "amcos.consult-model.v1";
-export const MAX_CONSULT_HELPERS = 2;
+export const MAX_CONSULT_HELPERS = 8;
 export const MAX_CONSULT_CONCURRENCY = 2;
 export const MAX_HELP_CHARS = 2000;
 
@@ -121,7 +121,7 @@ export function planModelConsult(input: {
   const explicit = input.helperIds != null;
   const roles = consultTaskRoles(question);
   const wanted = new Set(input.helperIds ?? []);
-  if (wanted.size > 8) return { ok: false, error: `Choose at most eight helper models. Nothing was sent.` };
+  if (wanted.size > MAX_CONSULT_HELPERS) return { ok: false, error: `Choose at most eight helper models. Nothing was sent.` };
   for (const id of wanted) if (!connected.some((item) => item.id === id) || id === orchestrator) return { ok: false, error: "A selected helper is unavailable or is the orchestrator. Nothing was sent." };
   const usedRoutes = new Set([selected.routeKey || selected.id]);
   const candidates = explicit ? [...wanted].map((id) => connected.find((item) => item.id === id)!) : connected.filter((item) => item.id !== orchestrator && roles.length > 0);
@@ -129,7 +129,7 @@ export function planModelConsult(input: {
   for (const item of candidates) {
     const allowedCost = item.cost === "free" || item.cost === "local" || (explicit && input.allowPaidHelpers === true && !input.freeOnly);
     if (!allowedCost) {
-      if (explicit) return { ok: false, error: "A selected helper has paid or unknown pricing. Explicit helper spending authorization is required. Nothing was sent." };
+      if (explicit) return { ok: false, error: `The selected helper ${item.label} has paid or unknown pricing. Remove it from the helper selection to continue without it. Nothing was sent.` };
       continue;
     }
     const route = item.routeKey || item.id;
@@ -139,7 +139,7 @@ export function planModelConsult(input: {
     const request = helpRequest(question, role);
     if (purpose && request.includes(purpose)) return { ok: false, error: "The help request included the purpose. Nothing was sent." };
     helpers.push({ id: item.id, request, role, routeKey: route });
-    if (!explicit && helpers.length >= MAX_CONSULT_HELPERS) break;
+    if (!explicit && helpers.length >= 2) break;
   }
   return { ok: true, plan: { orchestrator, available: connected.map((item) => item.id), helpers, purpose, maxConcurrency: Math.max(1, Math.min(2, input.maxConcurrency ?? 2)),
     execution: modelExecutionPlan("synthesis", [orchestrator], helpers.map((helper) => helper.id), input.maxConcurrency ?? 2),

@@ -66,7 +66,7 @@ describe("model consult", () => {
     assert.deepEqual(called, ["openai", "openrouter", "nemotron"]);
     assert.deepEqual(help.filter((item) => item.ok).map((item) => item.id), ["openai", "nemotron"]);
     const instruction = orchestratorInstruction(planned.plan, help);
-    assert.match(instruction, /born inside Adrian's Mind/);
+    assert.match(instruction, /You are EVE/);
     assert.match(instruction, /openrouter/);
     assert.equal(instruction.includes("You are Grok"), false);
     assert.equal(ADRIAN_MIND_IDENTITY.includes("You are Grok"), false);
@@ -91,6 +91,9 @@ it("C2 AA044/090: simple requests make no helper calls, and paid helpers require
   }
   const denied = planModelConsult({ orchestrator: "grok", modules, question: "Review this", helperIds: ["openai"] });
   assert.equal(denied.ok, false);
+  if (!denied.ok) assert.match(denied.error, /OpenAI.*Remove it.*Nothing was sent/);
+  const withoutHelpers = planModelConsult({ orchestrator: "grok", modules, question: "Review this", helperIds: [] });
+  assert.equal(withoutHelpers.ok && withoutHelpers.plan.helpers.length, 0);
   assert.equal(planModelConsult({ orchestrator: "grok", modules, question: "Review this", helperIds: ["openai"], allowPaidHelpers: true }).ok, true);
   assert.equal(planModelConsult({ orchestrator: "grok", modules, question: "Review this", freeOnly: true }).ok, false);
 });
@@ -177,4 +180,18 @@ it("C2 AA047: persisted usage receipts contain only bounded serializable token c
   assert.equal(attempts[0].usage?.completion_tokens, 1_000_000_000);
   assert.equal(JSON.stringify(attempts).includes("secret"), false);
   assert.deepEqual(JSON.parse(JSON.stringify(attempts))[0].usage, { completion_tokens: 1_000_000_000 });
+});
+
+it("reports every explicitly selected helper through synthesis beyond the initial two", async () => {
+  const ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const planned = planModelConsult({
+    orchestrator: "final", question: "Compare these designs.", helperIds: ids,
+    modules: ["final", ...ids].map(id => ({ id, label: id, connected: true, cost: "free" })),
+  });
+  assert.equal(planned.ok, true);
+  if (!planned.ok) return;
+  const { collectConsultReport } = await import("./model-consult.ts");
+  const report = await collectConsultReport(planned.plan, async id => ({ ok: true, text: "Evidence from " + id }));
+  assert.equal(report.attempts.length, 8);
+  assert.equal(report.help.length, 8);
 });

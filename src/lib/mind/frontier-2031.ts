@@ -65,6 +65,10 @@ export const FRONTIER_CAPABILITIES: readonly FrontierCapability[] = [
   { id: "versioned-adapter", group: "trust", state: "gated", proof: "An adapter can be registered by kind and version. Registration does not call the provider, and the product is not bound to one." },
 ];
 
+export function capabilityMenuLines(): string[] {
+  return FRONTIER_CAPABILITIES.map((item) => `${item.id}: ${item.state === "missing" ? "not connected" : "local only"}. ${item.proof}`);
+}
+
 export type Authority = {
   id: string;
   holder: string;

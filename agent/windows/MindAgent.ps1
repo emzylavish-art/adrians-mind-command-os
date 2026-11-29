@@ -36,11 +36,11 @@ function Test-AgentIntegrity {
 }
 
 function Invoke-PendingJob {
-  $uri = $cfg.dashboardUrl.TrimEnd("/") + "/api/mind/pc/jobs"
-  $headers = @{ Authorization = "Bearer $jobToken" }
+  $uri = $dashboardOrigin + "/api/mind/pc/jobs"
+  $headers = @{ Authorization = "Bearer $jobToken"; "X-Adrian-Build-Review" = "1"; "X-Adrian-Build-Artifact" = "1" }
   if (-not (Test-Path $pendingFile)) {
     # An offer leaves the server record queued until our local receipt is durable.
-    $offer = Invoke-RestMethod -Method Get -Uri ($uri + "?delivery=offer") -Headers $headers
+    $offer = Invoke-RestMethod -Method Get -Uri ($uri + "?delivery=offer") -Headers $headers -MaximumRedirection 0 -TimeoutSec 10
     if (-not $offer.job) { return }
     if (-not $offer.offered) { throw "Dashboard does not support recoverable job delivery; update dashboard before running this Companion." }
     $job = $offer.job
@@ -50,7 +50,7 @@ function Invoke-PendingJob {
   }
   $job = Get-Content -Raw -Encoding UTF8 $pendingFile | ConvertFrom-Json
   $body = @{jobId = $job.id; receiptId = $job.receiptId} | ConvertTo-Json
-  $ack = Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -Body $body -ContentType "application/json"
+  $ack = Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -Body $body -ContentType "application/json" -MaximumRedirection 0 -TimeoutSec 10
   if (-not $ack.ok) { throw "Job acceptance could not be confirmed." }
   if ($ack.accepted -and $ack.status -in @("running","cancel_requested")) {
     if (Test-LocalStop) { return }
@@ -66,8 +66,19 @@ if (-not (Test-Path $ConfigPath)) { Write-AgentLog "Missing config; exiting."; e
 Test-AgentIntegrity
 $cfg = Get-Content -Raw $ConfigPath | ConvertFrom-Json
 $dashUri = [Uri]$cfg.dashboardUrl
-$isLocal = ($dashUri.Host -eq "localhost") -or ($dashUri.Host -eq "127.0.0.1")
-if ($dashUri.Scheme -ne "https" -and -not ($dashUri.Scheme -eq "http" -and $isLocal)) { Write-AgentLog "Refusing non-TLS dashboard URL."; exit 4 }
+$isLocal = $dashUri.Host -in @("localhost", "127.0.0.1", "[::1]")
+if (-not $dashUri.IsAbsoluteUri -or $dashUri.UserInfo -or $dashUri.AbsolutePath -ne "/" -or $dashUri.Query -or $dashUri.Fragment -or
+    ($dashUri.Scheme -ne "https" -and -not ($dashUri.Scheme -eq "http" -and $isLocal))) {
+  Write-AgentLog "Refusing invalid dashboard origin."; exit 4
+}
+$dashboardOrigin = $dashUri.GetLeftPart([UriPartial]::Authority)
+if ($null -ne $cfg.pinnedOrigin) {
+  $pinUri = [Uri]$cfg.pinnedOrigin
+  if (-not $pinUri.IsAbsoluteUri -or $pinUri.UserInfo -or $pinUri.AbsolutePath -ne "/" -or $pinUri.Query -or $pinUri.Fragment -or
+      $pinUri.GetLeftPart([UriPartial]::Authority) -ne $dashboardOrigin) {
+    Write-AgentLog "Refusing dashboard outside the configured origin."; exit 4
+  }
+}
 Write-AgentLog "Agent starting for device $($cfg.deviceId)"
 
 # A second agent loop must never consume or remove the first loop's receipt.
@@ -84,9 +95,9 @@ try {
 
     if ($cfg.tokenId) {
       try {
-        $hbUri = $cfg.dashboardUrl.TrimEnd("/") + "/api/mind/pairing/heartbeat"
+        $hbUri = $dashboardOrigin + "/api/mind/pairing/heartbeat"
         $hbBody = @{ token = $cfg.token; publicKeyFingerprint = $cfg.publicKeyFingerprint } | ConvertTo-Json
-        $hb = Invoke-RestMethod -Method Post -Uri $hbUri -Body $hbBody -ContentType "application/json"
+        $hb = Invoke-RestMethod -Method Post -Uri $hbUri -Body $hbBody -ContentType "application/json" -MaximumRedirection 0 -TimeoutSec 10
         if (-not $hb.ok) {
           Write-AgentLog "Heartbeat rejected: $($hb.error)"
           if ($hb.error -match "stop|revoked|invalid|fingerprint|binding") { exit 3 }

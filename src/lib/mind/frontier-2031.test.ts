@@ -8,6 +8,7 @@ import {
   detectCapability,
   delegateAuthority,
   evaluateExternalAgent,
+  capabilityMenuLines,
   FRONTIER_CAPABILITIES,
   inspectInformation,
   issueAuthority,
@@ -79,6 +80,10 @@ describe("2031 frontier gates", () => {
     assert.ok(missing.includes("neural-input"));
     assert.ok(missing.includes("cyber-defence"));
     assert.ok(missing.includes("disaster-recovery"));
+    const lines = capabilityMenuLines();
+    assert.equal(lines.length, FRONTIER_CAPABILITIES.length);
+    assert.match(lines.find((line) => line.startsWith("procurement:")) ?? "", /not connected/);
+    assert.equal(lines.some((line) => /verified on the HP EliteBook|iPhone is connected/i.test(line)), false);
   });
 
   it("lets the owner inspect store, share, and delete events", () => {
