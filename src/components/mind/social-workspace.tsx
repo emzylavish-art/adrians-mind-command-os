@@ -60,6 +60,7 @@ export default function SocialWorkspace({ onReturn, returnHref }: { onReturn: ()
     <div className="mx-auto max-w-[79rem] px-3 pt-2 md:px-5">
       {returnHref ? <a className={exitClass} href={returnHref}>{exitLabel}</a>
         : <button type="button" className={exitClass} onClick={onReturn}>{exitLabel}</button>}
+      <p className="max-w-3xl py-2 text-sm text-muted">A phone cannot reach 127.0.0.1:8765. Live platform connections are unverified.</p>
     </div>
     {status === "loading" && <p role="status" className="px-5 py-3">Loading Adrian Social…</p>}
     {status === "failed" && <div className="px-5 py-3" role="alert">
