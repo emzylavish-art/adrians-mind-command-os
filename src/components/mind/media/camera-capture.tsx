@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { dataUrlToDownscaled } from "./downscale";
+import { pinOpeningCallback } from "./camera-capture-scope";
 
 type Facing = "user" | "environment";
 
@@ -22,6 +23,8 @@ export function CameraCapture({
   const [facing, setFacing] = useState<Facing>("environment");
   const [burstCount, setBurstCount] = useState(0);
   const [busySnap, setBusySnap] = useState(false);
+  const pinnedCapture = useRef({ open: false, callback: onCapture });
+  pinnedCapture.current = pinOpeningCallback(pinnedCapture.current, open, onCapture);
 
   useEffect(() => {
     if (!open) return;
@@ -130,7 +133,7 @@ export function CameraCapture({
     const raw = canvas.toDataURL("image/jpeg", 0.92);
     try {
       const scaled = await dataUrlToDownscaled(raw, `camera-${Date.now()}.jpg`);
-      onCapture(scaled.dataUrl, scaled.name);
+      pinnedCapture.current.callback(scaled.dataUrl, scaled.name);
       setBurstCount((count) => count + 1);
       if (closeAfter) onClose();
     } catch {

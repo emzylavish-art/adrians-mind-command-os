@@ -32,3 +32,13 @@ export const LIVE_VOICE_BUSY_MESSAGE =
 
 export const OVERLAY_MIC_BUSY_MESSAGE =
   "The overlay mic is open. Stop it before starting live voice.";
+
+/** A muted live session still has a track, but it is not capturing speech. */
+export function showGlobalMicrophoneBanner(input: {
+  taskRecording: boolean;
+  dictating: boolean;
+  voiceListening: boolean;
+  voiceMuted: boolean;
+}): boolean {
+  return input.taskRecording || input.dictating || (input.voiceListening && !input.voiceMuted);
+}
