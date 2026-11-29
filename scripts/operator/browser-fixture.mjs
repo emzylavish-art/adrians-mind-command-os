@@ -102,6 +102,39 @@ try {
   await page.getByRole("button", { name: "Plan with Grok" }).click();
   await page.getByText(/Open Connections → GitHub/).first().waitFor();
 
+  await page.goto(url);
+  await composer.fill("access my GitHub");
+  await composer.press("Enter");
+  await page.getByText(/Open Connections → GitHub/).first().waitFor();
+
+  await page.goto(url + "/?section=code");
+  await page.getByRole("button", { name: "New thread", exact: true }).click();
+  await intelligence.fill("access my GitHub");
+  await intelligence.locator("..").getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByText(/Open Connections → GitHub/).first().waitFor();
+
+  await page.goto(url);
+  await composer.fill("open speak");
+  await composer.press("Enter");
+  await speak.getByLabel("Ask Anything").fill("access my GitHub");
+  await speak.getByLabel("Send to Adrian").click();
+  await speak.getByText(/Open Connections → GitHub/).first().waitFor();
+  console.log("PASS: GitHub read entered the real authenticated server operation from Chat, Build, Intelligence and Speak.");
+
+  await speak.getByRole("button", { name: "Minimize Speak" }).click();
+  const grip = await handle.boundingBox();
+  const beforeDrag = await float.boundingBox();
+  await page.mouse.move(grip.x + 25, grip.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(grip.x - 55, grip.y - 19, { steps: 8 });
+  await page.mouse.up();
+  assert.ok((await float.boundingBox()).x < beforeDrag.x - 45);
+  assert.ok((await float.boundingBox()).y < beforeDrag.y - 20);
+  await float.getByRole("button", { name: "End call" }).click();
+  await float.waitFor({ state: "hidden" });
+  console.log("PASS: Pointer dragging and compact call teardown.");
+
+  await page.goto(url + "/?section=build");
   const key = "sk-proj-" + randomBytes(24).toString("hex");
   let received = false;
   await page.route("**/api/mind/providers", async route => {

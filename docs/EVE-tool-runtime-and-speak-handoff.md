@@ -58,9 +58,9 @@ Desktop browsers exposing Document Picture-in-Picture show **Pop out**. The pop-
 | Check | Evidence |
 | --- | --- |
 | Source integrity | Verify the draft PR head matches the commit linked in the handoff. Run TypeScript, architecture checks, and the repository workflows. |
-| Signed-in Chat and Build | Verify navigation, GitHub setup response and saved recipe create/run through the normal inputs. In a connected preview, exercise GitHub read against a known repository and compare the file SHA to GitHub. |
+| Signed-in Chat and Build | The signed-in Chromium fixture checks the GitHub connection response in all four surfaces and saves and runs a recipe through Build. In a connected preview, exercise GitHub read against a known repository and compare the file SHA to GitHub. |
 | Intelligence | Use its real message composer and observe the tool result in its original thread. |
-| Speak | Minimize with an active live session during device testing, navigate in the parent app, drag the compact panel, confirm mute and end, and attempt Pop out on a supported browser. Check iPhone and Windows separately. |
+| Speak | The Chromium fixture checks navigation during minimization, keyboard and pointer movement, expansion, and teardown. During device testing, repeat while recording, confirm mute and end, and attempt Pop out on a supported browser. Check iPhone and Windows separately. |
 | Credentials | Use a fixture token to verify provider routing. For live credentials, use the secure field and verify the connection without exposing the token in evidence. |
 | MCP and HTTP | Verify discovery and a fixture read, a denied or revoked call, changed schema, and a tool name present on two connectors. Check that stopped execution blocks dispatch. |
 | Consultation | Verify the eight-helper selection test and then check an authorized live run with your connected model at the final stage. |

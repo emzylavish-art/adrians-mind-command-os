@@ -2463,6 +2463,30 @@
     },
     {
       "file": "src/lib/mind/server.ts",
+      "name": "readOperatorGithub",
+      "method": "POST",
+      "policy": "owner_rpc",
+      "notes": "The signed-in owner and current stop state gate read-only GitHub calls through the account OAuth grant.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])",
+        "data.owner !== context.userId",
+        "action.kind === \"update\"",
+        "readHaltState(context.userId)",
+        "allowMindRequest(\"operator-github\"",
+        "ownerId: context.userId"
+      ]
+    },
+    {
+      "file": "src/lib/mind/server.ts",
       "name": "recordAgentExecution",
       "method": "POST",
       "policy": "owner_rpc",
