@@ -9,7 +9,7 @@ import {
 } from "@/lib/mind/handy-dictation";
 import { createWhisperSession, type WhisperSession, type BrowserSpeechCtor } from "@/lib/mind/whisper-flow/session";
 import { SOKUJI_SOURCE, TRANSLATOR_TARGETS, translateVoice } from "@/lib/mind/voice-translator";
-import { readVoiceRoutePreferences } from "@/lib/mind/voice/route-preferences";
+import { readVoiceRoutePreferences, type VoiceRoutePreferences } from "@/lib/mind/voice/route-preferences";
 import { useAccountPreferences } from "./account-preferences-context";
 import { readVoicePreferences, formatDictation, recordDictation } from "@/lib/mind/voice-preferences";
 import { finishDictation } from "@/lib/mind/system-dictation";
@@ -20,7 +20,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
   const storage = useAccountPreferences();
   const storageRef = useRef(storage);
   storageRef.current = storage;
-  const destination = useRef<{ field: HTMLTextAreaElement | HTMLInputElement; owner: typeof ownerId } | null>(null);
+  const destination = useRef<{ field: HTMLTextAreaElement | HTMLInputElement; owner: typeof ownerId; route: VoiceRoutePreferences; language: string } | null>(null);
   const [interim, setInterim] = useState("");
   const currentOwner = useRef(ownerId);
   currentOwner.current = ownerId;
@@ -88,13 +88,13 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
   function liveSession() {
     if (session.current) return session.current;
     session.current = createWhisperSession({
-      language: () => readVoicePreferences(storageRef.current).language || navigator.language,
+      language: () => destination.current?.language || navigator.language,
       formatTranscript: raw => formatDictation(raw, readVoicePreferences(storageRef.current).dictionary),
       canInsert: () => Boolean(destination.current?.field.isConnected && destination.current.owner === currentOwner.current && readVoicePreferences(storageRef.current).enabled),
       onInterim: text => { if (readVoicePreferences(storageRef.current).live) setInterim(text); },
-      requireBrowserSpeech: () => readVoiceRoutePreferences(window.localStorage, currentOwner.current).sttProvider === "browser",
+      requireBrowserSpeech: () => destination.current?.route.sttProvider === "browser",
       speechCtor: () => {
-        if (readVoiceRoutePreferences(window.localStorage, currentOwner.current).sttProvider !== "browser") return null;
+        if (destination.current?.route.sttProvider !== "browser") return null;
         const host = window as Window & {
           SpeechRecognition?: BrowserSpeechCtor;
           webkitSpeechRecognition?: BrowserSpeechCtor;
@@ -117,7 +117,11 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
       transcribe: async (input) => {
         if (input.signal?.aborted || destination.current?.owner !== currentOwner.current || !destination.current?.field.isConnected) return { ok: false, error: "Dictation destination is no longer active." };
         if (currentFreeOnly.current) return { ok: false, error: "Free-only mode keeps cloud transcription off." };
-        const route = readVoiceRoutePreferences(window.localStorage, currentOwner.current);
+        const selected = destination.current;
+        if (!selected) return { ok: false, error: "Start dictation again to select a recording destination." };
+        const route = selected.route;
+        const latest = readVoiceRoutePreferences(window.localStorage, currentOwner.current);
+        if (latest.sttProvider !== route.sttProvider || latest.sttFallbackProvider !== route.sttFallbackProvider) return { ok: false, error: "Transcription provider changed. Start a new recording to use the new destination." };
         if (route.sttProvider === "browser") return { ok: false, error: "This dictation recorder needs a cloud transcription service. Choose xAI or OpenAI in Voice settings, or use browser speech in Speak." };
         const response = await fetch("/api/mind/voice/stt", {
           method: "POST",
@@ -127,7 +131,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
           body: JSON.stringify({
             audioBase64: input.audioBase64, freeOnly: currentFreeOnly.current,
             provider: route.sttProvider, fallbackProvider: route.sttFallbackProvider,
-            language: readVoicePreferences(storageRef.current).language || navigator.language,
+            language: selected.language,
             mime: input.mime || "audio/webm",
             filename: (input.mime || "").includes("mp4") ? "dictation.m4a" : "dictation.webm",
           }),
@@ -151,7 +155,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
     if (current && current !== "idle" && current !== "error") return;
     if (!readVoicePreferences(storageRef.current).enabled) { setPhase("saved"); setNote("Enable dictation in Voice settings to use the microphone."); return; }
     if (!field.current?.isConnected) { setPhase("saved"); setNote("Choose a text field before starting dictation."); return; }
-    destination.current = { field: field.current, owner: currentOwner.current };
+    destination.current = { field: field.current, owner: currentOwner.current, route: readVoiceRoutePreferences(window.localStorage, currentOwner.current), language: readVoicePreferences(storageRef.current).language || navigator.language };
     setInterim(""); setEngine("");
     setNote("Opening the microphone. The recording goes to your selected transcription service; text enters the field without sending a chat message.");
     field.current?.focus();
