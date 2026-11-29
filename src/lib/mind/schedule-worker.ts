@@ -29,23 +29,41 @@ export function tickSchedules(
   run: (job: TickJob) => { ok: boolean; detail: string },
 ): { jobs: TickJob[]; results: TickResult[] } {
   const results: TickResult[] = [];
+  const nowMs = Date.parse(now);
   const next = jobs.map((job) => {
-    if (!job.enabled || job.nextRunAt > now) return job;
+    if (!job.enabled) return job;
+    if (!Number.isFinite(nowMs)) {
+      results.push({ id: job.id, ownerId: job.ownerId, status: "failed", detail: "The worker clock is invalid. Nothing was dispatched." });
+      return job;
+    }
+    const due = Date.parse(job.nextRunAt);
+    if (!Number.isFinite(due)) {
+      results.push({ id: job.id, ownerId: job.ownerId, status: "failed", detail: "The schedule has an invalid due time. Nothing was dispatched." });
+      return { ...job, enabled: false };
+    }
+    if (due > nowMs) return job;
     if (job.clockHour != null && !clockZone(job.timeZone).ok) {
       results.push({ id: job.id, ownerId: job.ownerId, status: "failed", detail: "Enter a valid time zone." });
       return { ...job, enabled: false };
     }
     const lease = leases.get(`${job.ownerId}:${job.id}`);
-    if (lease && lease.until > now && lease.workerId !== workerId) {
-      results.push({ id: job.id, ownerId: job.ownerId, status: "skipped", detail: "Another worker holds this job. It was not run twice." });
+    if (lease && (!Number.isFinite(Date.parse(lease.until)) || Date.parse(lease.until) > nowMs)) {
+      results.push({ id: job.id, ownerId: job.ownerId, status: "skipped", detail: "A worker lease is active or unverifiable. This job was not run twice." });
       return job;
     }
-    leases.set(`${job.ownerId}:${job.id}`, { workerId, until: new Date(Date.parse(now) + 60_000).toISOString() });
+    let nextRunAt: string;
+    try {
+      nextRunAt = advance(job, now);
+    } catch {
+      results.push({ id: job.id, ownerId: job.ownerId, status: "failed", detail: "The next schedule occurrence is invalid. Nothing was dispatched." });
+      return { ...job, enabled: false };
+    }
+    leases.set(`${job.ownerId}:${job.id}`, { workerId, until: new Date(nowMs + 60_000).toISOString() });
     let outcome: { ok: boolean; detail: string };
     try { outcome = run(job); }
     catch { outcome = { ok: false, detail: "The executor threw after dispatch. Its outcome is unknown; reconcile before another attempt." }; }
     results.push({ id: job.id, ownerId: job.ownerId, status: outcome.ok ? "ran" : "failed", detail: outcome.detail });
-    return { ...job, nextRunAt: advance(job, now) };
+    return { ...job, nextRunAt };
   });
   return { jobs: next, results };
 }
