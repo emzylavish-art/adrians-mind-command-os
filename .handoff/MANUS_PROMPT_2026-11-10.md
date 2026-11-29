@@ -1,5 +1,7 @@
 # Manus — connections and deploy only
 
+This file is a historical prompt from 2026-11-10. It is not a current deploy order, not a production receipt, and not authorization to merge, deploy, or run SQL. Current `npm run build` does not run `scripts/migrate.mjs`.
+
 You are the release engineer. GrokBuild already wrote the product. You have the accounts, keys, database, and Vercel access. Do not rebuild the app. Do not open a new repository. Do not open a new Vercel project. Do not buy a model, voice, avatar, database, or host. Do not call a paid API to “prove” the deploy. Do not force-push. Do not squash.
 
 Adrian pasted this prompt. The SHA at the top of his paste is the deploy candidate. It must match `origin/feat/grokbuild-full-system-implementation`. Product code ends at `0cd79ea4a748eb65759455b161dfa34ff30df616`. A later commit on that branch may only be this handoff. If the tip contains any other diff, stop and read it before you merge.
@@ -49,7 +51,7 @@ GitHub Actions was green on `eac45a44e5faf18e80e6c94156d6f0382414c15b` (build, t
 5. After #50 lands, GitHub may retarget #51 onto `main`. If it does not, change the base to `main` yourself. Then merge #51 with a merge commit. Do not squash. Do not force-push either branch.
 6. If GitHub reports conflicts, stop. Do not rebase onto a rewritten #50. Do not delete EVE, the workbench, or the routing modes to “solve” the conflict.
 
-`npm run build` runs `scripts/migrate.mjs`. With no `DATABASE_URL` it skips. That skip is correct. Do not treat the skip as a failed build.
+Current `npm run build` does not run `scripts/migrate.mjs`. The older sentence that said otherwise is false for the current build script. SQL stays on the separate `npm run db:migrate` command, and this historical prompt does not authorize running it.
 
 ## 3. Deploy the existing project
 

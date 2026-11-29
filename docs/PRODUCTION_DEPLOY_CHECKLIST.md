@@ -41,13 +41,13 @@ It creates, if missing:
 
 `npm run build` does not run `scripts/migrate.mjs`. The sentence that used to say otherwise was false for the current build script. SQL is not applied by the website build. A separate `npm run db:migrate` is the migrator, and this historical draft does not authorize running it. The migrator, when separately authorized, runs each pending file in one transaction and records it in `_migrations`. A failed file is rolled back and is not recorded.
 
-The production database already reports that `DATABASE_URL` or `POSTGRES_URL` is set. This sandbox cannot see `_migrations`, so it is not known whether `0001` through `0007` are recorded. A production build will apply every unrecorded file in `migrations/`, not only `0008`. Confirm that before the production build starts.
+The production database already reports that `DATABASE_URL` or `POSTGRES_URL` is set. This sandbox cannot see `_migrations`, so it is not known whether `0001` through `0007` are recorded. A website build will not apply unrecorded files in `migrations/`. SQL stays on a separately authorized `npm run db:migrate`. This historical draft does not authorize that command.
 
 Leaving the new tables in place after a rollback is safe. They are empty until the new code writes to them. Do not drop them unless a separate instruction says so.
 
 ## Gates already passed locally
 
-On this machine, `tsc --noEmit` passed. The composer mode tests passed, 4 of 4. `npm run build` completed. The migrator skipped because this machine has no database URL. A local preview rendered the new Build workspace and showed Companion offline, sign-in required, and a hosted attempt on submit. No coding task was executed.
+On this machine, `tsc --noEmit` passed. The composer mode tests passed, 4 of 4. `npm run build` completed. That build does not run `scripts/migrate.mjs`. A local preview rendered the new Build workspace and showed Companion offline, sign-in required, and a hosted attempt on submit. No coding task was executed.
 
 ## Before the go-ahead
 

@@ -47,7 +47,7 @@ Workbench fleet controls, durable local core pass, hosted worker that exits 2 wi
 
 - `node --experimental-strip-types --test src/lib/mind/avatar/visemes.test.ts src/lib/mind/characters/index.test.ts src/lib/mind/voice/audio-output.test.ts` — 11 passed, 0 failed.
 - `npx tsc --noEmit` — exit 0.
-- `npm run build` — exit 0. Migrate skipped because `DATABASE_URL` / `POSTGRES_URL` were unset. Pre-existing CSS `@keyframes` warnings and large-chunk warnings remain. They are not from the avatar.
+- `npm run build` — exit 0. Current `npm run build` does not run `scripts/migrate.mjs`. Pre-existing CSS `@keyframes` warnings and large-chunk warnings remain. They are not from the avatar. This note is not a production receipt.
 - `@tanstack/react-start` is 1.168.60.
 - The full `npm test` suite was not re-run here. CI is the full run. Do not delete a failing test to go green.
 

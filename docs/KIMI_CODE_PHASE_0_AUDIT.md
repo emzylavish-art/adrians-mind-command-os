@@ -245,7 +245,7 @@ Passed after dependency installation:
 - Knowledge unit tests — 3 passed
 - Team unit tests — 89 passed
 - `npx tsc --noEmit`
-- `npm run build` — completed; database migration skipped because `DATABASE_URL`/`POSTGRES_URL` is unset, and PGLite assets were copied
+- `npm run build` — completed, and PGLite assets were copied. This is a historical note. Current `npm run build` does not run `scripts/migrate.mjs`, and this audit is not a production receipt.
 
 Baseline issues:
 
