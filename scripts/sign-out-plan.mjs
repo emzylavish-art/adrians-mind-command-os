@@ -150,7 +150,7 @@ export function socialConnectionOwnerAction(previousOwner, nextOwner) {
 /**
  * Apply the owner decision before Social reads session storage.
  * @param {{ getItem?: (key: string) => string | null, setItem?: (key: string, value: string) => void, removeItem?: (key: string) => void } | null | undefined} sessionStore
- * @param {{ removeItem?: (key: string) => void, key?: (index: number) => string | null, length?: number } | null | undefined} localStore
+ * @param {{ getItem?: (key: string) => string | null, removeItem?: (key: string) => void, key?: (index: number) => string | null, length?: number } | null | undefined} localStore
  * @param {string | null | undefined} nextOwner
  * @returns {"keep" | "stamp" | "clear"}
  */
