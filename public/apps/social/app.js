@@ -754,10 +754,12 @@ async function onSocialActivate(event){
 queryRoot.addEventListener("click", onSocialActivate);
 $("#telegram-form").onsubmit=async event=>{
   event.preventDefault();
+  const form = event.currentTarget;
+  const values = Object.fromEntries(new FormData(form));
   if(!fresh){setNote("Refresh your connection first.");return;}
   try {
-    await call("/api/connections/telegram",{method:"PUT",body:JSON.stringify({...Object.fromEntries(new FormData(event.target)), enable_approvals: $("#telegram-approvals").checked})});
-    event.target.reset();
+    await call("/api/connections/telegram",{method:"PUT",body:JSON.stringify({...values, enable_approvals: $("#telegram-approvals").checked})});
+    form.reset();
     setNote("Bot connection saved.");
     refresh();
   } catch(error) {setNote(explain(error));}
@@ -770,13 +772,14 @@ $("#new-campaign").onclick=()=>{const form=$("#campaign-form");delete form.datas
 $("#cancel-campaign").onclick=()=>{$("#campaign-form").hidden=true;$("#new-campaign").focus();};
 $("#campaign-form").onsubmit=async event=>{
   event.preventDefault();
-  const button=event.target.querySelector('[type=submit]');
+  const form = event.currentTarget;
+  const button=form.querySelector('[type=submit]');
   button.disabled=true;
-  const id=event.target.dataset.id;
+  const id=form.dataset.id;
   const path=id?"/api/campaigns/"+encodeURIComponent(id):"/api/campaigns";
-  const result=await act(path,Object.fromEntries(new FormData(event.target)));
+  const result=await act(path,Object.fromEntries(new FormData(form)));
   button.disabled=false;
-  if(result?.id){event.target.reset();delete event.target.dataset.id;event.target.hidden=true;$("#new-campaign").focus();}
+  if(result?.id){form.reset();delete form.dataset.id;form.hidden=true;$("#new-campaign").focus();}
 };
 function formatBytes(n){return Number.isFinite(n)?(n/1024**3).toFixed(1)+" GB":"Unknown";}
 queryRoot.querySelector("#global-controls").onclick = async (event) => {
@@ -786,37 +789,40 @@ queryRoot.querySelector("#global-controls").onclick = async (event) => {
 };
 
 async function onSocialAccountAction(event) {
-  const account = event.target.dataset.account;
-  const action = event.target.dataset.accountAction;
+  const control = event.target;
+  const account = control.dataset.account;
+  const action = control.dataset.accountAction;
   if (account && action) {
     await act("/api/control", { scope: "account", action, account_id: account });
   }
-  if (event.target.dataset.resume && account) {
+  if (control.dataset.resume && account) {
     await act("/api/resume", { account_id: account, confirm: "resume" });
   }
-  const refreshId = event.target.dataset.refresh;
+  const refreshId = control.dataset.refresh;
   if (refreshId) {
     await act(`/api/refresh/${encodeURIComponent(refreshId)}`, {});
   }
-  if (event.target.dataset.approve) {
-    const id=event.target.dataset.approve;
+  if (control.dataset.approve) {
+    const id=control.dataset.approve;
     const original=data.drafts.find(d=>d.jeff_output.draft_id===id)?.draft_text;
     if(edited.has(id) && edited.get(id)!==original) {setNote("Save this revision before approving it.");return;}
-    await act("/api/drafts/approve", { draft_id: event.target.dataset.approve });
+    await act("/api/drafts/approve", { draft_id: id });
   }
-  if (event.target.dataset.reject) {
-    await act("/api/drafts/reject", { draft_id: event.target.dataset.reject });
+  if (control.dataset.reject) {
+    await act("/api/drafts/reject", { draft_id: control.dataset.reject });
   }
 }
 queryRoot.addEventListener("click", onSocialAccountAction);
 
 queryRoot.querySelector("#limits-form").onsubmit = async (event) => {
   event.preventDefault();
+  const form = event.currentTarget;
+  const ceilings = { us: Number(form.us.value), ng: Number(form.ng.value), account: Number(form.account.value) };
   try {
     const config = await call("/api/config");
-    config.limits.per_contact_daily.US = Number(event.target.us.value);
-    config.limits.per_contact_daily.NG = Number(event.target.ng.value);
-    config.limits.per_account_daily = Number(event.target.account.value);
+    config.limits.per_contact_daily.US = ceilings.us;
+    config.limits.per_contact_daily.NG = ceilings.ng;
+    config.limits.per_account_daily = ceilings.account;
     await call("/api/config", { method: "PUT", body: JSON.stringify({ config }) });
     refresh();
   } catch (error) {
@@ -826,10 +832,12 @@ queryRoot.querySelector("#limits-form").onsubmit = async (event) => {
 
 queryRoot.querySelector("#timing-form").onsubmit = async (event) => {
   event.preventDefault();
+  const form = event.currentTarget;
+  const timing = { min: Number(form.min.value), max: Number(form.max.value) };
   try {
     const config = await call("/api/config");
-    config.timing.gap_min_seconds = Number(event.target.min.value);
-    config.timing.gap_max_seconds = Number(event.target.max.value);
+    config.timing.gap_min_seconds = timing.min;
+    config.timing.gap_max_seconds = timing.max;
     await call("/api/config", { method: "PUT", body: JSON.stringify({ config }) });
     refresh();
   } catch (error) {
@@ -858,9 +866,10 @@ queryRoot.querySelector("#import-config").onclick = async () => {
 
 queryRoot.querySelector("#account-form").onsubmit = async (event) => {
   event.preventDefault();
+  const form = event.currentTarget;
   await act("/api/accounts", {
-    account_id: event.target.account_id.value,
-    label: event.target.label.value,
+    account_id: form.account_id.value,
+    label: form.label.value,
   });
 };
 

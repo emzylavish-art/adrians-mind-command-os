@@ -35,3 +35,20 @@ test("an embedded Social workspace cannot restyle or reroute the host page", () 
   assert.match(app, /if \(!embeddedSocial\) window\.addEventListener\("hashchange", onSocialHashChange\)/);
   assert.match(app, /!embeddedSocial && \["localhost","127\.0\.0\.1"\]\.includes\(location\.hostname\)/);
 });
+
+test("embedded form writes read the submitted controls before the request yields", () => {
+  const bindings = [
+    'querySelector("#limits-form").onsubmit',
+    'querySelector("#timing-form").onsubmit',
+    '$("#telegram-form").onsubmit',
+    '$("#campaign-form").onsubmit',
+    'querySelector("#account-form").onsubmit',
+  ];
+  for (const marker of bindings) {
+    const start = app.indexOf(marker);
+    assert.ok(start >= 0, marker);
+    const body = app.slice(start, start + 500);
+    assert.match(body, /const form = event\.currentTarget/, marker);
+    assert.doesNotMatch(body, /event\.target/, marker);
+  }
+});
