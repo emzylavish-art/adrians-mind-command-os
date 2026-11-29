@@ -1,6 +1,6 @@
 import { haltIsOn } from "@/lib/mind/halt.server";
 import { createFileRoute } from "@tanstack/react-router";
-import { acceptJob, claimNextJob, findAgentByToken, offerNextJob, readJob, recordCapabilities, recordFileProtocol, touchAgent } from "@/lib/mind/pc-pairing/coordination.server";
+import { acceptJob, claimNextJob, findAgentByToken, offerNextJob, readJob, recordCapabilities, recordFileProtocol, requestJobCancel, touchAgent } from "@/lib/mind/pc-pairing/coordination.server";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -46,8 +46,13 @@ export const Route = createFileRoute("/api/mind/pc/jobs")({
         await touchAgent(agent.id);
         const requestedJobId = new URL(request.url).searchParams.get("jobId");
         if (requestedJobId) {
-          const job = await readJob(requestedJobId);
-          if (!job || job.agentId !== agent.id) return json({ ok: false, error: "Job not found." }, 404);
+          let job = await readJob(requestedJobId);
+          if (!job || job.agentId !== agent.id || job.ownerId !== agent.ownerId) return json({ ok: false, error: "Job not found." }, 404);
+          if (["queued", "running", "cancel_requested"].includes(job.status) && await haltIsOn(agent.ownerId)) {
+            const cancelled = await requestJobCancel(agent.ownerId, job.id);
+            job = cancelled ?? await readJob(job.id);
+            if (!job || job.status === "queued" || job.status === "running") return json({ ok: false, error: "Stop state could not be confirmed. Do not start or continue execution." }, 503);
+          }
           return json({ ok: true, job: { id: job.id, kind: job.kind, status: job.status, error: job.error || "" } });
         }
         if (await haltIsOn(agent.ownerId)) {

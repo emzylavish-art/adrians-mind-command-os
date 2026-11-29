@@ -7,7 +7,7 @@ import { DEFAULT_RESOURCE_POLICY } from "./resource-policy.ts";
 import { reserveResourceOperation, settleResourceOperation, saveResourcePolicy, resourceLedger } from "./resource-governor.server.ts";
 import { recoverableTurnResponse, readTurnRecovery } from "./turn-recovery.ts";
 import { readTurnReceipt } from "./turn-receipt.ts";
-import { setCoordinationSqlForTests, registerAgent, findAgentByToken, onlineAgents, enqueueJob, acceptJob, requestJobCancel, completeJob, markJobTimeout, unregisterAgent, appendJobEvent, listJobEvents, recordCapabilities, deviceReadiness } from "./pc-pairing/coordination.server.ts";
+import { setCoordinationSqlForTests, registerAgent, findAgentByToken, onlineAgents, enqueueJob, acceptJob, requestJobCancel, completeJob, markJobTimeout, unregisterAgent, appendJobEvent, listJobEvents, recordCapabilities, deviceReadiness, readJob, offerNextJob } from "./pc-pairing/coordination.server.ts";
 import { saveResearchReport, listResearchReports, readResearchReport, researchVersions, editResearchMetadata } from "./research-library.server.ts";
 import { saveInstructionPreferences, readInstructionPreferences, recordLoadedInstructions, instructionHistory, type InstructionMetadata } from "./skill-instructions.server.ts";
 import { readSharedHalt, updateSharedHalt } from "./halt.server.ts";
@@ -182,4 +182,32 @@ test("reader cancellation before a delayed transport leaves the claim uncertain"
   dispatched = true;
   assert.equal(await readTurnReceipt(sql, owner, operation), "processing_or_unknown");
   assert.equal(await readTurnRecovery(sql, owner, operation), null);
+});
+
+
+test("emergency stop atomically revokes shared queued work and requests running cancellation without reviving either on resume", async () => {
+  const owner = "durable-stop-owner";
+  const a = await registerAgent({ownerId:owner});
+  const b = await registerAgent({ownerId:"unrelated-stop-owner"});
+  assert.ok(a.ok && b.ok);
+  const queued = await enqueueJob({ownerId:owner,agentId:a.agentId,kind:"kimi-acp",command:"fixture",confirm:false});
+  const running = await enqueueJob({ownerId:owner,agentId:a.agentId,kind:"kimi-acp",command:"fixture",confirm:false});
+  const other = await enqueueJob({ownerId:"unrelated-stop-owner",agentId:b.agentId,kind:"kimi-acp",command:"fixture",confirm:false});
+  assert.equal((await acceptJob(a.agentId,running.id,"running-receipt"))?.status,"running");
+  const cancelled = await updateSharedHalt(sql,owner,true);
+  assert.deepEqual(cancelled,{cancellation:{cancelled:1,pending:1,unknown:0},buildCancellation:{queuedCancelled:1,cancellationRequested:1,unconfirmed:0}});
+  assert.equal((await readJob(queued.id))?.status,"cancelled");
+  assert.equal((await readJob(running.id))?.status,"cancel_requested");
+  assert.equal((await readJob(other.id))?.status,"queued");
+  assert.equal(await acceptJob(a.agentId,queued.id,"late-offer"),null);
+  assert.equal(await acceptJob(a.agentId,running.id,"running-receipt"),null);
+  assert.equal(await offerNextJob(a.agentId),null);
+  await assert.rejects(enqueueJob({ownerId:owner,agentId:a.agentId,kind:"kimi-acp",command:"after stop",confirm:false}),/Emergency stop/);
+  const [control] = await sql.query<{halted:boolean}>("select halted from mind_control where user_id=$1",[owner]);
+  assert.equal(control.halted,true);
+  const late = await completeJob({jobId:running.id,agentId:a.agentId,receiptId:"running-receipt",ok:true,output:"late result"});
+  assert.equal(late?.lateOutcome,"completed_after_cancel");
+  await updateSharedHalt(sql,owner,false,(await readSharedHalt(sql,owner)).revision!);
+  assert.equal((await readJob(queued.id))?.status,"cancelled");
+  assert.equal((await enqueueJob({ownerId:owner,agentId:a.agentId,command:"new reviewed work",confirm:false})).status,"queued");
 });
