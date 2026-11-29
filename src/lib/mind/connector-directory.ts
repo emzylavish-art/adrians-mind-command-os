@@ -95,3 +95,33 @@ export function parseRegistryPage(value: unknown): { items: RemoteListing[]; cur
   }
   return { items, cursor: text(record(response.metadata).nextCursor, 600) };
 }
+
+/** Cursor cycles mean the catalog is incomplete, not a successful final page. */
+export function registryPageAdvance(cursor: string, next: string, visited: readonly string[]): { cursor: string; repeated: boolean } {
+  if (!next) return { cursor: "", repeated: false };
+  return next === cursor || visited.includes(next)
+    ? { cursor: "", repeated: true }
+    : { cursor: next, repeated: false };
+}
+
+export function parseApiDirectory(value: unknown): { items: ApiListing[]; omitted: number } {
+  const entries = record(value).entries;
+  if (!Array.isArray(entries) || !entries.length) throw new Error("Invalid API directory");
+  const items = new Map<string, ApiListing>();
+  let omitted = 0;
+  for (const entry of entries) {
+    const row = record(entry);
+    const id = text(row.id, 400).trim();
+    const title = text(row.title, 240).trim();
+    const category = text(row.category, 120).trim();
+    const specification = publicUrl(row.specification);
+    const logo = publicUrl(row.logo);
+    if (!id || !title || !specification.startsWith("https://api.apis.guru/v2/specs/") || items.has(id)) {
+      omitted++;
+      continue;
+    }
+    items.set(id, { id, title, category, specification, logo: logo.startsWith("https://api.apis.guru/v2/cache/logo/") ? logo : "" });
+  }
+  if (!items.size) throw new Error("API directory contains no readable specifications");
+  return { items: [...items.values()], omitted };
+}
