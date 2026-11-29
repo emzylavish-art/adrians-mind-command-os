@@ -1,4 +1,4 @@
-import { isEditableKeyboardTarget, keyboardEventTargets, keyboardPathHasOpenDialog, matchesVoiceToggleShortcut, type KeyboardPathEvent } from "./shortcut.ts";
+import { isEditableKeyboardTarget, keyboardEventTargets, keyboardPathHasOpenDialog, matchesVoiceToggleShortcut, type KeyboardPathEvent, type KeyboardPathNode } from "./shortcut.ts";
 
 /** Hold Space to talk. Taps shorter than this threshold are ignored (ms). */
 export const HOLD_TO_TALK_TAP_THRESHOLD_MS = 180;
@@ -77,7 +77,7 @@ export function isHoldToTalkBlockedTarget(target: EventTarget | null, event?: Ke
   return nodes.some((node) => holdToTalkBlockedNode(node));
 }
 
-function holdToTalkBlockedNode(target: EventTarget | null): boolean {
+function holdToTalkBlockedNode(target: KeyboardPathNode | null): boolean {
   if (isEditableKeyboardTarget(target)) return true;
   const tag = tagNameOf(target);
   if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY") return true;

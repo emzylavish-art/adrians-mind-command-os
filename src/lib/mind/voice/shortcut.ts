@@ -8,26 +8,29 @@ export const VOICE_TOGGLE_SHORTCUT = {
   ariaKeyshortcuts: "Control+Shift+V Meta+Shift+V",
 };
 
-function tagNameOf(target: EventTarget | null): string {
-  if (!target || typeof target !== "object") return "";
-  const el = target as { tagName?: unknown; nodeName?: unknown };
-  const raw = typeof el.tagName === "string" ? el.tagName : typeof el.nodeName === "string" ? el.nodeName : "";
-  return raw.toUpperCase();
-}
-
-/** Structural node. Tests do not have to construct a DOM EventTarget. */
-export type KeyboardPathNode = {
+/** A DOM node or a test double. EventTarget is included so a real KeyboardEvent assigns. */
+type KeyboardPathShape = {
   tagName?: string;
+  nodeName?: string;
   isContentEditable?: unknown;
   matches?: (selector: string) => boolean;
   closest?: (selector: string) => unknown;
   shadowRoot?: { activeElement?: KeyboardPathNode | null } | null;
+  getAttribute?: (name: string) => string | null;
 };
+export type KeyboardPathNode = EventTarget | KeyboardPathShape;
 
 export type KeyboardPathEvent = {
   target?: KeyboardPathNode | null;
   composedPath?: () => KeyboardPathNode[];
 };
+
+function tagNameOf(target: KeyboardPathNode | null): string {
+  if (!target || typeof target !== "object") return "";
+  const el = target as { tagName?: unknown; nodeName?: unknown };
+  const raw = typeof el.tagName === "string" ? el.tagName : typeof el.nodeName === "string" ? el.nodeName : "";
+  return raw.toUpperCase();
+}
 
 function addKeyboardTarget(nodes: KeyboardPathNode[], node: KeyboardPathNode | null | undefined) {
   if (node && !nodes.includes(node)) nodes.push(node);
@@ -75,10 +78,10 @@ function nodeIsEditable(target: KeyboardPathNode | null): boolean {
   return false;
 }
 
-export function isEditableKeyboardTarget(target: KeyboardPathNode | EventTarget | null, event?: KeyboardPathEvent | null): boolean {
+export function isEditableKeyboardTarget(target: KeyboardPathNode | null, event?: KeyboardPathEvent | null): boolean {
   const nodes = event ? keyboardEventTargets(event) : [];
   if (!nodes.length && target) nodes.push(target);
-  return nodes.some((node) => nodeIsEditable(node as KeyboardPathNode));
+  return nodes.some((node) => nodeIsEditable(node));
 }
 
 export function keyboardPathHasOpenDialog(event: KeyboardPathEvent | null | undefined): boolean {
