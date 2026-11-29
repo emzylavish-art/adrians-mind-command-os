@@ -528,8 +528,11 @@ try {
   const socialData = new Map([
     ["/api/status", () => {
       socialReads++;
-      return { state: socialStatus, sessions: [{ account_id: "demo-account", status: "running" }], ready: [], drafts: socialApprovals ? [] : [{ account_id: "demo-account", draft_text: "Synthetic review draft", jeff_output: { draft_id: "fixture-draft" } }], health: { cpu_percent: 24, ram_percent: 36, uptime_seconds: 500 } };
+      return { state: socialStatus, sessions: [{ account_id: "demo-account", status: "running" }], ready: [], drafts: [], health: { disk_free_bytes: 8 * 1024 ** 3, cpu_percent: 24, ram_percent: 36, uptime_seconds: 500 }, abandoned_attempts: [] };
     }],
+    ["/api/leads", () => ({ items: [{ id: "fixture-contact", display_name: "Fixture customer", latest_message: "Synthetic inquiry", campaign: "Fixture campaign", status: "reply_due", age_hours: 1, account_id: "demo-account", reply_supported: true, identity_quality: "verified", source: "tiktok" }] })],
+    ["/api/drafts", () => ({ items: socialApprovals ? [] : [{ jeff_output: { draft_id: "fixture-draft" }, account_id: "demo-account", draft_text: "Synthetic review draft", contact_id: "fixture-contact", timestamp: "2026-11-28T12:00:00Z", action: "draft_pending" }] })],
+    ["/api/connections", () => ({ host: { os: "fixture", id: "fixture-host" }, cloud: { status: "not_configured" }, vps: { status: "not_configured" }, sources: [], telegram: { configured: false } })],
     ["/api/config", request => {
       if (request.method() === "PUT") { socialConfig = request.postDataJSON().config; return { ok: true }; }
       return socialConfig;
@@ -599,9 +602,22 @@ try {
     const message = embeddedPage.locator("form.thread-composer").getByRole("textbox", { name: "Message", exact: true });
     await message.fill("Synthetic Social return draft");
     await embeddedPage.getByTestId("nav-route-social").click();
-    await social.getByRole("heading", { name: "Adrian Social", exact: true }).waitFor();
+    await social.getByText("Live platform connections are unverified.").waitFor();
+    await social.getByRole("heading", { name: "Today", exact: true }).waitFor();
     assert.equal(await social.locator("iframe").count(), 0);
     assert.equal(await embeddedPage.getByTestId("nav-route-social").getAttribute("aria-current"), "page");
+    const hostTheme = await embeddedPage.evaluate(() => ({ theme: document.documentElement.dataset.theme || "", stored: localStorage.getItem("amcos.theme.v1") }));
+    const hostHash = new URL(embeddedPage.url()).hash;
+    const hostButton = embeddedPage.getByRole("button", { name: "Collapse sidebar" });
+    const hostButtonColor = await hostButton.evaluate(node => getComputedStyle(node).backgroundColor);
+    await social.getByRole("link", { name: "Leads", exact: true }).click();
+    await social.getByRole("heading", { name: "Leads", exact: true }).waitFor();
+    await social.getByRole("button", { name: "Light appearance" }).click();
+    assert.equal(new URL(embeddedPage.url()).hash, hostHash);
+    assert.deepEqual(await embeddedPage.evaluate(() => ({ theme: document.documentElement.dataset.theme || "", stored: localStorage.getItem("amcos.theme.v1") })), hostTheme);
+    assert.equal(await embeddedPage.evaluate(() => localStorage.getItem("adrian-social.theme.v1")), "light");
+    assert.equal(await hostButton.evaluate(node => getComputedStyle(node).backgroundColor), hostButtonColor);
+    assert.equal(await hostButton.isDisabled(), false);
     const divider = embeddedPage.getByRole("separator", { name: "Workspace sidebar width" });
     const before = Number(await divider.getAttribute("aria-valuenow"));
     const geometry = await divider.boundingBox();
@@ -638,64 +654,62 @@ try {
 
   await embeddedPage.goto(`${origin}/social?workspace=${encodeURIComponent("?section=chat&chat=fixture-chat")}`, { waitUntil: "domcontentloaded" });
   await check(embeddedPage, "social-internal-queue-receipt", async () => {
-    await social.getByRole("heading", { name: "Adrian Social", exact: true }).waitFor();
+    await social.getByRole("heading", { name: "Today", exact: true }).waitFor();
     assert.match(await social.getByRole("link", { name: "Back to workspace" }).getAttribute("href"), /[?&]chat=fixture-chat/);
     assert.equal(socialReads, 0);
-    await social.getByRole("button", { name: "Connect your PC" }).click();
+    const hostHash = new URL(embeddedPage.url()).hash;
+    await social.getByRole("link", { name: "Connections", exact: true }).click();
+    await social.getByRole("heading", { name: "Your Social connections", exact: true }).waitFor();
+    assert.equal(new URL(embeddedPage.url()).hash, hostHash);
+    await social.getByText("Connection", { exact: true }).click();
     await social.getByLabel("Service URL").fill(origin);
     await social.getByLabel("Local secret").fill("fixture-social-secret");
-    await social.getByRole("button", { name: "Connect to PC" }).click();
-    await social.locator("#runtime-state").filter({ hasText: "Running" }).waitFor();
-    const pages = social.getByRole("navigation", { name: "Social pages" });
-    const groups = social.getByRole("navigation", { name: "Social categories" });
-    await groups.getByRole("button", { name: "Inbox" }).click();
-    await pages.getByRole("button", { name: "Drafts" }).click();
-    await social.getByRole("heading", { name: "PC checks, in order" }).waitFor();
-    await social.getByRole("button", { name: "Approve", exact: true }).click();
-    await social.getByText("Queued. Delivery has not been confirmed.", { exact: true }).waitFor();
-    await social.getByText("No pending drafts", { exact: true }).waitFor();
-    assert.equal(await social.locator('[id="drafts"]').count(), 1);
+    await social.getByRole("button", { name: "Save connection", exact: true }).click();
+    await social.locator("#runtime-state").filter({ hasText: "Service running" }).waitFor();
+    await social.getByRole("link", { name: /^Review/ }).click();
+    await social.getByRole("heading", { name: "Pending replies", exact: true }).waitFor();
+    await social.getByRole("button", { name: "Approve reply", exact: true }).click();
+    await social.getByText("Reply queued. Waiting for delivery confirmation.", { exact: true }).waitFor();
+    await social.getByRole("heading", { name: "All caught up", exact: true }).waitFor();
     assert.equal(socialApprovals, 1);
-    await groups.getByRole("button", { name: "Overview & service" }).click();
-    await pages.getByRole("button", { name: "Run", exact: true }).click();
+    await social.getByRole("link", { name: "Connections", exact: true }).click();
+    await social.getByText("Service controls", { exact: true }).click();
     await social.getByRole("button", { name: "Pause", exact: true }).click();
-    await social.locator("#runtime-state").filter({ hasText: "Paused" }).waitFor();
+    await social.locator("#runtime-state").filter({ hasText: "Service paused" }).waitFor();
     await social.getByRole("button", { name: "Stop", exact: true }).click();
-    await social.locator("#runtime-state").filter({ hasText: "Stopped" }).waitFor();
+    await social.locator("#runtime-state").filter({ hasText: "Service stopped" }).waitFor();
     await social.getByRole("button", { name: "Start", exact: true }).click();
-    await social.locator("#runtime-state").filter({ hasText: "Running" }).waitFor();
-    await groups.getByRole("button", { name: "Safety & limits" }).click();
-    await pages.getByRole("button", { name: "Limits" }).click();
+    await social.locator("#runtime-state").filter({ hasText: "Service running" }).waitFor();
+    await social.getByText("Limits & timing", { exact: true }).click();
     await social.getByLabel("US daily").fill("4");
-    socialConfig.limits.per_contact_daily.US = 2;
-    const readsBeforeRefresh = socialReads;
-    const refresh = social.getByRole("button", { name: "Refresh status" });
-    await refresh.click();
-    await embeddedPage.waitForFunction(() => !document.querySelector("#refresh-status").disabled);
-    assert.ok(socialReads > readsBeforeRefresh);
-    assert.equal(await social.getByLabel("US daily").inputValue(), "4");
-    embeddedPage.once("dialog", dialog => { void dialog.dismiss(); });
     await social.getByRole("button", { name: "Apply ceilings" }).click();
-    await social.getByText("Your draft is still here. The PC settings were kept.", { exact: true }).waitFor();
-    assert.equal(socialConfig.limits.per_contact_daily.US, 2);
-    embeddedPage.once("dialog", dialog => { void dialog.accept(); });
-    await social.getByRole("button", { name: "Apply ceilings" }).click();
-    await social.getByText("Settings saved on the PC.", { exact: true }).waitFor();
+    const ceilingDeadline = Date.now() + 5000;
+    while (socialConfig.limits.per_contact_daily.US !== 4 && Date.now() < ceilingDeadline) await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(socialConfig.limits.per_contact_daily.US, 4);
-    await pages.getByRole("button", { name: "Machine" }).click();
-    await social.getByText("24%", { exact: true }).waitFor();
-    await groups.getByRole("button", { name: "Records & tools" }).click();
-    await social.getByRole("button", { name: "Export settings" }).click();
-    await social.getByText("Settings copied into the text field.", { exact: true }).waitFor();
+    await social.getByText("Records & backup", { exact: true }).click();
+    await social.getByRole("button", { name: "Export", exact: true }).click();
+    const exported = JSON.stringify(socialConfig);
+    const exportDeadline = Date.now() + 5000;
+    let exportedValue = "";
+    while (exportedValue !== exported && Date.now() < exportDeadline) {
+      exportedValue = await social.locator("#config-json").inputValue();
+      if (exportedValue !== exported) await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(exportedValue, exported);
     await social.getByRole("button", { name: "Screen capture" }).click();
-    await social.getByText("Screen capture is unavailable. Nothing was recorded.", { exact: true }).waitFor();
+    await social.getByText("This action is unavailable. Nothing was recorded.", { exact: true }).waitFor();
     refused = true;
-    await social.getByRole("button", { name: "Refresh status" }).click();
-    await social.locator("#runtime-state").filter({ hasText: "Access refused" }).waitFor();
-    assert.equal(await social.getByRole("button", { name: "Screen capture" }).isEnabled(), false);
+    await social.getByRole("button", { name: "Refresh", exact: true }).click();
+    await social.locator("#runtime-state").filter({ hasText: "Service unavailable" }).waitFor();
+    const writesBeforeRefusedAction = socialWrites.length;
+    const pause = social.getByRole("button", { name: "Pause", exact: true });
+    if (!(await pause.isVisible())) await social.getByText("Service controls", { exact: true }).click();
+    await social.getByRole("button", { name: "Pause", exact: true }).click();
+    await social.getByText("Refresh your connection before changing this item.", { exact: true }).waitFor();
+    assert.equal(socialWrites.length, writesBeforeRefusedAction);
     assert.equal(await social.locator("#link-state").textContent().then(text => text.includes("fixture-social-secret")), false);
     assert.equal(await embeddedPage.evaluate(() => Object.values(localStorage).some(value => value.includes("fixture-social-secret"))), false);
-    return { queue: "fixture response", deliveryConfirmed: false, guardRetained: true, reads: socialReads, writes: socialWrites, editedLimitsSurviveRefresh: true, conflictingChangeRequiresApproval: true, persistedSecret: false, controlsDisabledOnRefusal: true };
+    return { queue: "fixture response", deliveryConfirmed: false, guardRetained: true, reads: socialReads, writes: socialWrites, hostHashPreserved: true, conflictingChangeDialog: "not in the mounted panel", persistedSecret: false, refusedActionDidNotSend: true };
   });
 
   await embeddedPage.goto(embeddedChat, { waitUntil: "domcontentloaded" });

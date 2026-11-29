@@ -219,12 +219,18 @@ async function act(path, body) {
   buttons.forEach(b=>b.disabled=true);
   try {
     const result=await call(path,{method:"POST",body:JSON.stringify(body)});
-    setNote(result.reason || (result.status === "queued" ? "Reply queued. Waiting for delivery confirmation." : "Saved."));
+    setNote(actionNote(result));
     socialRoot?.classList.remove("busy");
     await refresh();
     return result;
   } catch(error) {setNote(explain(error));}
   finally {socialRoot?.classList.remove("busy");buttons.forEach(b=>b.disabled=false);socialNodes("[data-approve],[data-reject],[data-save],[data-resolve]").forEach(b=>b.disabled=!fresh || b.dataset.held==="true" || connectionDirty());}
+}
+function actionNote(result) {
+  if (result?.reason) return result.reason;
+  if (result?.status === "queued") return "Reply queued. Waiting for delivery confirmation.";
+  if (result?.status === "not_wired" || result?.ok === false) return "This action is unavailable. Nothing was recorded.";
+  return "Saved.";
 }
 const statusNames = {first_reply:"First reply",reply_due:"Reply due",waiting:"Waiting for customer",held:"Held",stopped:"Stopped"};
 function leadRow(lead) {
