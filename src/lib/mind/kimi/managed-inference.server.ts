@@ -109,7 +109,9 @@ export async function handleManagedInference(agent: PairedAgent, input: Record<s
   const owner = agent.ownerId;
   const admission = { owner, agentId:agent.id, jobId:jobId as string, receiptId:receiptId as string, callId:callId as string };
   const digest = createHash("sha256").update(JSON.stringify(request)).digest("hex");
-  const project = await (deps.admit ?? admitManagedInference)({...admission, digest});
+  let project: string | null;
+  try { project = await (deps.admit ?? admitManagedInference)({...admission, digest}); }
+  catch { return error("Durable Build authorization is unavailable. No request was sent.", 503); }
   if (!project) return error("Job, project, stop state, call allowance or call identity is unavailable. No request was sent.", 409);
   let resource: Awaited<ReturnType<typeof reserveResourceOperation>> | undefined;
   let reservationId: string | undefined;

@@ -7,11 +7,14 @@ import { DEFAULT_RESOURCE_POLICY } from "./resource-policy.ts";
 import { reserveResourceOperation, settleResourceOperation, saveResourcePolicy, resourceLedger } from "./resource-governor.server.ts";
 import { recoverableTurnResponse, readTurnRecovery } from "./turn-recovery.ts";
 import { readTurnReceipt } from "./turn-receipt.ts";
-import { setCoordinationSqlForTests, registerAgent, findAgentByToken, onlineAgents, enqueueJob, acceptJob, requestJobCancel, completeJob, markJobTimeout, unregisterAgent, appendJobEvent, listJobEvents, recordCapabilities, deviceReadiness, readJob, offerNextJob } from "./pc-pairing/coordination.server.ts";
+import { setCoordinationSqlForTests, registerAgent, findAgentByToken, onlineAgents, enqueueJob, acceptJob, requestJobCancel, completeJob, markJobTimeout, unregisterAgent, appendJobEvent, listJobEvents, recordCapabilities, deviceReadiness, readJob, offerNextJob, admitManagedInference, managedInferenceStillAllowed } from "./pc-pairing/coordination.server.ts";
 import { saveResearchReport, listResearchReports, readResearchReport, researchVersions, editResearchMetadata } from "./research-library.server.ts";
 import { saveInstructionPreferences, readInstructionPreferences, recordLoadedInstructions, instructionHistory, type InstructionMetadata } from "./skill-instructions.server.ts";
 import { readSharedHalt, updateSharedHalt } from "./halt.server.ts";
 import { importLegacyDeviceSnapshot } from "./pc-pairing/import-legacy.server.ts";
+import { handleManagedInference } from "./kimi/managed-inference.server.ts";
+import { MANAGED_BUILD_MODEL, managedBuildCwd } from "./kimi/managed-build-authority.ts";
+import type { ManagedInferenceDeps } from "./kimi/managed-inference.server.ts";
 let pg: PGlite;
 let sql: Sql;
 function adapter(client: { query: (text: string, params?: unknown[]) => Promise<{ rows: unknown[] }> }): Sql {
@@ -210,4 +213,71 @@ test("emergency stop atomically revokes shared queued work and requests running 
   await updateSharedHalt(sql,owner,false,(await readSharedHalt(sql,owner)).revision!);
   assert.equal((await readJob(queued.id))?.status,"cancelled");
   assert.equal((await enqueueJob({ownerId:owner,agentId:a.agentId,command:"new reviewed work",confirm:false})).status,"queued");
+});
+
+
+test("managed Build uses the committed project, durable delivery and call IDs, real resource policy and exact cancellation gate", async () => {
+  const owner = "managed-worker-fixture", project = "project-fixture";
+  const registered = await registerAgent({ownerId:owner,label:"Isolated fixture"});
+  assert.ok(registered.ok);
+  const agent = await findAgentByToken(registered.agentToken); assert.ok(agent);
+  const saved = {owner:process.env.ADRIAN_HOSTED_BUILD_OWNER_ID,agent:process.env.ADRIAN_HOSTED_BUILD_AGENT_ID};
+  process.env.ADRIAN_HOSTED_BUILD_OWNER_ID = owner;
+  process.env.ADRIAN_HOSTED_BUILD_AGENT_ID = agent.id;
+  try {
+    await pg.exec("create table if not exists mind_snapshot(user_id text primary key,payload jsonb not null)");
+    await sql.query("insert into mind_snapshot(user_id,payload) values($1,$2::jsonb)",[owner,JSON.stringify({projects:[{id:project}]})]);
+    const payload={runtimeKind:"managed-hosted",projectId:project,cwd:managedBuildCwd(project),mode:"plan",prompt:"fixture"};
+    const job=await enqueueJob({ownerId:owner,agentId:agent.id,kind:"kimi-acp",command:"kimi acp",confirm:false,payload,jobKey:"1".repeat(32)});
+    const retry=await enqueueJob({ownerId:owner,agentId:agent.id,kind:"kimi-acp",command:"kimi acp",confirm:false,payload:{prompt:"fixture",mode:"plan",cwd:managedBuildCwd(project),projectId:project,runtimeKind:"managed-hosted"},jobKey:job.id});
+    assert.equal(retry.id,job.id,"JSONB key order must not create a new dispatch");
+    const second=await enqueueJob({ownerId:owner,agentId:agent.id,kind:"kimi-acp",command:"kimi acp",confirm:false,payload});
+    const receiptId="2".repeat(32);
+    assert.equal((await acceptJob(agent.id,job.id,receiptId))?.status,"running");
+    assert.equal(await acceptJob(agent.id,second.id,"3".repeat(32)),null,"one worker cannot start a second active process");
+    assert.equal(await admitManagedInference({owner,agentId:agent.id,jobId:job.id,receiptId:"f".repeat(32),callId:"4".repeat(32),digest:"0".repeat(64)}),null);
+    await saveResourcePolicy(owner,{...DEFAULT_RESOURCE_POLICY,freeOnly:true},0,sql);
+    let fetches=0, monetaryReserves=0;
+    const monetarySettlements: unknown[]=[];
+    const env={ADRIAN_HOSTED_BUILD_OWNER_ID:owner,ADRIAN_HOSTED_BUILD_AGENT_ID:agent.id,ADRIAN_HOSTED_BUILD_XAI_KEY:"fixture-only"};
+    const deps:ManagedInferenceDeps={env,
+      reserveResource:input=>reserveResourceOperation({...input,db:sql}),
+      settleResource:(reservation,result)=>settleResourceOperation(reservation,result,sql),
+      reserveDispatch:async(_owner,context)=>{assert.equal(_owner,owner);assert.equal(context.projectId,project);assert.equal(context.taskId,job.id);monetaryReserves++;return {ok:true,reservationId:"fixture-reservation"};},
+      settleDispatch:async(_owner,_reservation,result)=>{monetarySettlements.push(result);},
+      fetcher:async(url,options)=>{fetches++;assert.equal(url,"https://api.x.ai/v1/chat/completions");assert.equal(options?.redirect,"error");return new Response(JSON.stringify({id:"provider-fixture",choices:[{message:{content:"fixture"}}],usage:{prompt_tokens:10,completion_tokens:5}}),{headers:{"x-request-id":"provider-fixture"}});}
+    };
+    const request={model:MANAGED_BUILD_MODEL,messages:[{role:"user",content:"fixture"}],max_tokens:32};
+    const input={jobId:job.id,receiptId,callId:"5".repeat(32),request};
+    const signal=new AbortController().signal;
+    assert.equal((await handleManagedInference(agent,input,signal,deps)).status,409);
+    assert.equal(fetches,0);assert.equal(monetaryReserves,0);
+    await saveResourcePolicy(owner,{...DEFAULT_RESOURCE_POLICY,freeOnly:false,prices:{[`xai:${MANAGED_BUILD_MODEL}`]:{revision:"fixture",inputUsdMicrosPerMillion:1_000_000,outputUsdMicrosPerMillion:1_000_000}}},1,sql);
+    const approved={...input,callId:"6".repeat(32)};
+    const success=await handleManagedInference(agent,approved,signal,deps);
+    assert.equal(success.status,200);
+    assert.equal((await success.json()).id,"provider-fixture");
+    assert.equal(fetches,1);assert.equal(monetaryReserves,1);
+    assert.equal(monetarySettlements.length,1);
+    assert.equal((await handleManagedInference(agent,approved,signal,deps)).status,409,"same call identity must never replay");
+    assert.equal(fetches,1);
+    const ledger=await resourceLedger(owner,sql) as {status:string;request_id:string;calculated_usd_micros:number}[];
+    assert.equal(ledger.length,1);assert.equal(ledger[0].status,"succeeded");assert.equal(ledger[0].request_id,"provider-fixture");assert.equal(Number(ledger[0].calculated_usd_micros),15);
+    await sql.query("update mind_snapshot set payload=$2::jsonb where user_id=$1",[owner,JSON.stringify({projects:[{id:project,archived:true}]})]);
+    assert.equal(await managedInferenceStillAllowed({owner,agentId:agent.id,jobId:job.id,receiptId,callId:approved.callId}),false);
+    await sql.query("update mind_snapshot set payload=$2::jsonb where user_id=$1",[owner,JSON.stringify({projects:[{id:project}]})]);
+    for(let i=0;i<22;i++){
+      assert.equal(await admitManagedInference({owner,agentId:agent.id,jobId:job.id,receiptId,callId:(i+100).toString(16).padStart(32,"0"),digest:"0".repeat(64)}),project);
+    }
+    await sql.query("delete from mind_pc_events where owner_id=$1 and job_id=$2",[owner,job.id]);
+    assert.equal(await admitManagedInference({owner,agentId:agent.id,jobId:job.id,receiptId,callId:"7".repeat(32),digest:"0".repeat(64)}),null,"event pruning cannot refill the per-job allowance");
+    await updateSharedHalt(sql,owner,true);
+    assert.equal(await managedInferenceStillAllowed({owner,agentId:agent.id,jobId:job.id,receiptId,callId:approved.callId}),false);
+    assert.equal((await readJob(job.id))?.status,"cancel_requested");
+    assert.equal((await readJob(second.id))?.status,"cancelled");
+    assert.equal(fetches,1);
+  } finally {
+    if(saved.owner===undefined)delete process.env.ADRIAN_HOSTED_BUILD_OWNER_ID;else process.env.ADRIAN_HOSTED_BUILD_OWNER_ID=saved.owner;
+    if(saved.agent===undefined)delete process.env.ADRIAN_HOSTED_BUILD_AGENT_ID;else process.env.ADRIAN_HOSTED_BUILD_AGENT_ID=saved.agent;
+  }
 });
