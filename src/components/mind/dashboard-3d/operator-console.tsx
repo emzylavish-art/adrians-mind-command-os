@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BotNode, Health } from "@/lib/mind/dashboard/types";
+import { visibleHealthLabel } from "@/lib/mind/dashboard/health";
 import type { CityBuilding } from "@/lib/mind/dashboard/city-layout";
 import type { NotionSnapPage } from "@/lib/mind/dashboard/notion-graph-core";
 import {
@@ -183,7 +184,7 @@ export function OperatorConsole({
               aria-pressed={prefs.healthFilter === h}
               onClick={() => onPrefsChange({ ...prefs, healthFilter: h })}
             >
-              {h}
+              {h === "all" ? "all" : visibleHealthLabel(h)}
             </button>
           ))}
         </div>

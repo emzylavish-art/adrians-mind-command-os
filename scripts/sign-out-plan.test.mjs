@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  clearRememberedSocialConnection,
   DEPLOYED_SIGN_OUT_TIMEOUT_MS,
   PREVIEW_SIGN_OUT_TIMEOUT_MS,
   runPreSignInSignOut,
@@ -20,6 +21,48 @@ const rejects = () => Promise.reject(new Error("network down"));
  * `setImmediate` stays real — only `setTimeout` is mocked.
  */
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test("confirmed sign-out can drop the Social secret without dropping it on failure", async () => {
+  const session = new Map([["adrian-secret", "desk-secret"]]);
+  const local = new Map([
+    ["adrian-secret", "legacy"],
+    ["adrian-base", "https://social.example"],
+    ["adrian-draft-edits:scope", "unsaved reply"],
+    ["amcos.theme.v1", "dark"],
+  ]);
+  const storage = (map) => ({
+    get length() { return map.size; },
+    key: (index) => [...map.keys()][index] ?? null,
+    removeItem: (key) => map.delete(key),
+  });
+  let cleared = false;
+  await runSignOut({
+    livePreview: false,
+    hasBearer: false,
+    requestSignOut: async () => {},
+    clearToken: () => {},
+    redirect: () => {
+      clearRememberedSocialConnection(storage(session), storage(local));
+      cleared = true;
+    },
+    timeoutMs: TEST_TIMEOUT_MS,
+  });
+  assert.equal(cleared, true);
+  assert.equal(session.size, 0);
+  assert.equal(local.has("adrian-base"), false);
+  assert.equal(local.has("adrian-draft-edits:scope"), false);
+  assert.equal(local.get("amcos.theme.v1"), "dark");
+  const kept = new Map([["adrian-secret", "still-signed-in"]]);
+  await assert.rejects(runSignOut({
+    livePreview: false,
+    hasBearer: false,
+    requestSignOut: async () => { throw new Error("failed"); },
+    clearToken: () => {},
+    redirect: () => clearRememberedSocialConnection(storage(kept), storage(new Map())),
+    timeoutMs: TEST_TIMEOUT_MS,
+  }));
+  assert.equal(kept.get("adrian-secret"), "still-signed-in");
+});
 
 /**
  * A `runSignOut` call with the browser effects replaced by recorders, so each

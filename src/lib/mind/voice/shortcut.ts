@@ -15,7 +15,42 @@ function tagNameOf(target: EventTarget | null): string {
   return raw.toUpperCase();
 }
 
-export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+export type KeyboardPathEvent = {
+  target?: EventTarget | null;
+  composedPath?: () => EventTarget[];
+};
+
+function addKeyboardTarget(nodes: EventTarget[], node: EventTarget | null | undefined) {
+  if (node && !nodes.includes(node)) nodes.push(node);
+}
+
+/** Includes the inner shadow node. `event.target` alone is the host after retargeting. */
+export function keyboardEventTargets(event: KeyboardPathEvent | null | undefined): EventTarget[] {
+  if (!event) return [];
+  const nodes: EventTarget[] = [];
+  try {
+    if (typeof event.composedPath === "function") {
+      for (const node of event.composedPath()) addKeyboardTarget(nodes, node);
+    }
+  } catch {
+    /* jsdom */
+  }
+  addKeyboardTarget(nodes, event.target ?? null);
+  try {
+    let active: EventTarget | null = typeof document !== "undefined" ? document.activeElement : null;
+    for (let guard = 0; active && guard < 8; guard += 1) {
+      addKeyboardTarget(nodes, active);
+      const inner = (active as { shadowRoot?: { activeElement?: EventTarget | null } | null }).shadowRoot?.activeElement ?? null;
+      if (!inner || inner === active) break;
+      active = inner;
+    }
+  } catch {
+    /* node */
+  }
+  return nodes;
+}
+
+function nodeIsEditable(target: EventTarget | null): boolean {
   if (!target || typeof target !== "object") return false;
   const tag = tagNameOf(target);
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
@@ -29,6 +64,26 @@ export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
     }
   }
   return false;
+}
+
+export function isEditableKeyboardTarget(target: EventTarget | null, event?: KeyboardPathEvent | null): boolean {
+  const nodes = event ? keyboardEventTargets(event) : [];
+  if (!nodes.length && target) nodes.push(target);
+  return nodes.some((node) => nodeIsEditable(node));
+}
+
+export function keyboardPathHasOpenDialog(event: KeyboardPathEvent | null | undefined): boolean {
+  return keyboardEventTargets(event).some((node) => {
+    if (!node || typeof node !== "object") return false;
+    const el = node as { matches?: (selector: string) => boolean; closest?: (selector: string) => unknown };
+    try {
+      if (typeof el.matches === "function" && el.matches("dialog[open]")) return true;
+      if (typeof el.closest === "function" && el.closest("dialog[open]")) return true;
+    } catch {
+      /* ignore */
+    }
+    return false;
+  });
 }
 
 export function matchesVoiceToggleShortcut(event: {

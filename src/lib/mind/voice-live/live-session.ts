@@ -12,6 +12,7 @@ import {
 import { resolveXaiVoiceId } from "../voice/voices.ts";
 import { formatMicCaptureError, formatVoiceClientError } from "../voice/errors.ts";
 import { OLLAMA_UNREACHABLE, runOllamaConductor } from "../voice/ollama-conductor.ts";
+import { liveOrchestratorRefusal, readStoredConsultIds } from "../model-consult.ts";
 import { getVoiceMode } from "../voice/mode-store.ts";
 import { voiceSessionInstructions, type VoiceProfileInput } from "./session-instructions.ts";
 import { voiceModeLabel, type VoiceRoutingMode } from "../voice/mode.ts";
@@ -81,6 +82,7 @@ export type LiveSessionDeps = {
   speaker?: LiveSpeakerGain;
   socketFactory?: (url: string, protocols: string[]) => WsLike;
   runConductor?: typeof runOllamaConductor;
+  getConsultIds?: () => string[];
   now?: () => number;
   /** Injected mic preflight (tests / headless). */
   probeMic?: () => Promise<{ ok: true; stream?: MediaStream } | { ok: false; error: string }>;
@@ -715,10 +717,17 @@ export class LiveVoiceSession {
       return;
     }
 
-    // Orchestrator: cancel any native audio, run local Ollama, speak via force_message.
+    // Orchestrator: cancel native audio. Call Ollama only when that runner is the sole stored choice.
     this.playback.interrupt();
     this.send({ type: "response.cancel" });
     this.setPhase("thinking");
+    const ids = this.deps.getConsultIds?.() ?? readStoredConsultIds(typeof localStorage !== "undefined" ? localStorage : null);
+    const refusal = liveOrchestratorRefusal(ids);
+    if (refusal) {
+      this.handlers.onNotice?.(refusal);
+      this.setPhase(this.muted ? "muted" : "listening");
+      return;
+    }
     const conduct = this.deps.runConductor ?? runOllamaConductor;
     const result = await conduct(clean, {
       baseUrl:

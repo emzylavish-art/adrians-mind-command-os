@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { nextClock, zoneIsValid } from "./schedule-clock.ts";
+import { clockZone, nextClock, zoneIsValid } from "./schedule-clock.ts";
+import { scheduleRecovery } from "./schedule-recovery.ts";
+import { scheduleOccurrences } from "./schedule-policy.ts";
 
 describe("schedule clock", () => {
   it("picks the next 08:00 in a real time zone and rejects a fake zone name", () => {
@@ -12,8 +14,12 @@ describe("schedule clock", () => {
     const hour = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hourCycle: "h23", hour: "2-digit" }).format(when);
     assert.equal(hour, "08");
     assert.ok(when.getTime() > Date.parse("2026-04-01T12:00:00.000Z"));
-    const fallback = nextClock("2026-04-01T12:00:00.000Z", "Not/AZone", 8, 0);
-    assert.equal(fallback.zone, "UTC");
+    assert.equal(clockZone("Not/AZone").ok, false);
+    assert.throws(() => nextClock("2026-04-01T12:00:00.000Z", "Not/AZone", 8, 0), /Enter a valid time zone/);
+    const job = { nextRunAt: "2026-04-01T12:00:00.000Z", intervalMinutes: 1440, timeZone: "Not/AZone", clockHour: 8, clockMinute: 0 };
+    assert.deepEqual(scheduleRecovery(job, "2026-04-02T12:00:00.000Z"), { dueCount: 0, nextRunAt: job.nextRunAt, overdue: false });
+    assert.equal(scheduleOccurrences(job, "2026-04-02T12:00:00.000Z").occurrences.length, 0);
+    assert.equal(scheduleOccurrences(job, "2026-04-02T12:00:00.000Z").nextRunAt, job.nextRunAt);
   });
 });
 

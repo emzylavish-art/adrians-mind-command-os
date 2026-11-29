@@ -1,3 +1,4 @@
+import { clockZone } from "./schedule-clock.ts";
 import { scheduleOccurrences, type ScheduleTiming } from "./schedule-policy.ts";
 
 export type TickJob = {
@@ -30,6 +31,10 @@ export function tickSchedules(
   const results: TickResult[] = [];
   const next = jobs.map((job) => {
     if (!job.enabled || job.nextRunAt > now) return job;
+    if (job.clockHour != null && !clockZone(job.timeZone).ok) {
+      results.push({ id: job.id, ownerId: job.ownerId, status: "failed", detail: "Enter a valid time zone." });
+      return { ...job, enabled: false };
+    }
     const lease = leases.get(`${job.ownerId}:${job.id}`);
     if (lease && lease.until > now && lease.workerId !== workerId) {
       results.push({ id: job.id, ownerId: job.ownerId, status: "skipped", detail: "Another worker holds this job. It was not run twice." });

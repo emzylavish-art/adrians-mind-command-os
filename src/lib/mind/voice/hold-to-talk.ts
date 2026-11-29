@@ -1,4 +1,4 @@
-import { isEditableKeyboardTarget, matchesVoiceToggleShortcut } from "./shortcut.ts";
+import { isEditableKeyboardTarget, keyboardEventTargets, keyboardPathHasOpenDialog, matchesVoiceToggleShortcut, type KeyboardPathEvent } from "./shortcut.ts";
 
 /** Hold Space to talk. Taps shorter than this threshold are ignored (ms). */
 export const HOLD_TO_TALK_TAP_THRESHOLD_MS = 180;
@@ -71,7 +71,13 @@ export function isVoiceModalOpen(doc: {
 }
 
 /** Space must not fire hold-to-talk on editables, buttons/links, ARIA widgets, or inside modals. */
-export function isHoldToTalkBlockedTarget(target: EventTarget | null): boolean {
+export function isHoldToTalkBlockedTarget(target: EventTarget | null, event?: KeyboardPathEvent | null): boolean {
+  const nodes = event ? keyboardEventTargets({ ...event, target: event.target ?? target }) : [target].filter((node): node is EventTarget => Boolean(node));
+  if (!nodes.length) return false;
+  return nodes.some((node) => holdToTalkBlockedNode(node));
+}
+
+function holdToTalkBlockedNode(target: EventTarget | null): boolean {
   if (isEditableKeyboardTarget(target)) return true;
   const tag = tagNameOf(target);
   if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY") return true;
@@ -112,6 +118,7 @@ export function shouldBeginHoldToTalk(
     altKey?: boolean;
     shiftKey?: boolean;
     target?: EventTarget | null;
+    composedPath?: () => EventTarget[];
   },
   doc?: { querySelector?: (selectors: string) => unknown } | null,
 ): boolean {
@@ -128,7 +135,8 @@ export function shouldBeginHoldToTalk(
   if (event.repeat) return false;
   if (event.ctrlKey || event.metaKey || event.altKey) return false;
   if (isVoiceModalOpen(doc)) return false;
-  if (isHoldToTalkBlockedTarget(event.target ?? null)) return false;
+  if (keyboardPathHasOpenDialog(event)) return false;
+  if (isHoldToTalkBlockedTarget(event.target ?? null, event)) return false;
   return true;
 }
 
@@ -156,11 +164,13 @@ export function shouldToggleVoiceShortcut(
     metaKey: boolean;
     altKey?: boolean;
     target?: EventTarget | null;
+    composedPath?: () => EventTarget[];
   },
   doc?: { querySelector?: (selectors: string) => unknown } | null,
 ): boolean {
   if (!matchesVoiceToggleShortcut(event)) return false;
-  if (isEditableKeyboardTarget(event.target ?? null)) return false;
+  if (isEditableKeyboardTarget(event.target ?? null, event)) return false;
+  if (keyboardPathHasOpenDialog(event)) return false;
   if (isVoiceModalOpen(doc)) return false;
   return true;
 }

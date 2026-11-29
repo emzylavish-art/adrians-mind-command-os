@@ -184,6 +184,8 @@ import { clampSpeakText, sanitizeVoiceTranscript } from "@/lib/mind/voice/limits
 import { createListenGuard, resolveListenAction } from "@/lib/mind/voice/listen-guard";
 import { formatMicCaptureError, VOICE_CONNECTION_DROPPED } from "@/lib/mind/voice/errors";
 import {
+  keyboardEventTargets,
+  keyboardPathHasOpenDialog,
   matchesVoiceToggleShortcut,
   voiceMicAriaLabel,
   VOICE_TOGGLE_SHORTCUT,
@@ -1772,8 +1774,18 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
 
   useEffect(() => {
     const storage = preferenceStorage;
-    const next = loadConsultModel(storage, consultModules);
-    setConsultModel((current) => (consultModules.some((item) => item.id === current) ? current : next));
+    let stored = "";
+    try { stored = storage.getItem(CONSULT_MODEL_KEY)?.trim() ?? ""; } catch { stored = ""; }
+    setConsultModel((current) => {
+      if (stored) return stored;
+      if (consultModules.some((item) => item.id === current)) return current;
+      return loadConsultModel(storage, consultModules);
+    });
+    if (stored && !consultModules.some((item) => item.id === stored)) {
+      setNotice("That model is not connected. Nothing was sent. Another model was not substituted.");
+    } else {
+      setNotice((current) => current === "That model is not connected. Nothing was sent. Another model was not substituted." ? null : current);
+    }
   }, [consultModules]);
 
   function toggleConsultHelper(id: string) {
@@ -2336,12 +2348,14 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        const socialHost = keyboardEventTargets(event).some((node) => node instanceof Element && node.matches("[data-adrian-social]"));
+        if (socialHost || keyboardPathHasOpenDialog(event)) return;
         event.preventDefault();
         closeMenus("palette");
         setPaletteOpen(true);
         searchRef.current?.focus();
       }
-      if (event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof Element && event.target.closest("dialog[open]"))) {
+      if (event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof Element && event.target.closest("dialog[open]")) && !keyboardPathHasOpenDialog(event)) {
         if (speakStageOpenRef.current && !speakMinimized) {
           event.preventDefault();
           setSpeakStageOpen(false);
@@ -5509,7 +5523,8 @@ ${message.content}`;
   }
 
   async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false) {
-    if (text && (taskStream.current?.active || serverDictationRef.current || dictationRef.current.phase === "recording" || document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]') || (!liveAnswer && voiceSession.current?.isCapturing))) {
+    if (text && (taskStream.current?.active || serverDictationRef.current || dictationRef.current.phase === "recording" || document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]') || voiceSession.current?.isCapturing)) {
+      void liveAnswer;
       return { ok: false as const, error: "Microphone in use. The reply is available as text." };
     }
     const stages = loadVoiceStages(preferenceStorage);
@@ -6655,7 +6670,7 @@ ${message.content}`;
     setWs((prev) => pushAudit(prev, "rea_inspect", file.name, result.evidenceId ?? "no evidence id"));
   }
 
-  const headerState = ws.halted ? "Stopped" : grok === "Configured" ? "Grok ready" : grok;
+  const headerState = ws.halted ? "Stopped" : grok === "Configured" ? "Configured" : grok;
   const headerDetail = ws.halted
     ? "Emergency stop is on. New actions are blocked. Open Settings to review it."
     : grok === "Configured"
@@ -6689,8 +6704,15 @@ ${message.content}`;
   cancelDictationRef.current = cancelBrowserDictation;
   const shortcutHandler = useRef<(id: ShortcutAction, event: KeyboardEvent) => boolean>(() => false);
   shortcutHandler.current = (id, event) => {
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    if (target?.closest('[role="dialog"], [data-shortcut-capture="true"]')) return false;
+    const elements = keyboardEventTargets(event).filter((node): node is Element => node instanceof Element);
+    if (keyboardPathHasOpenDialog(event) || elements.some((node) => {
+      try { return Boolean(node.closest('[role="dialog"], [data-shortcut-capture="true"]')); } catch { return false; }
+    })) return false;
+    const editor = elements.find((node) => {
+      try { return node.matches("textarea, input, select, [contenteditable='true']") || Boolean(node.closest("textarea, input, select, [contenteditable='true']")); }
+      catch { return false; }
+    });
+    const target = editor instanceof HTMLElement ? editor : event.target instanceof HTMLElement ? event.target : null;
     if (id === "send" || id === "queue" || id === "background") {
       const composer = target?.matches("textarea") ? target.closest<HTMLFormElement>("form[data-mind-chat-composer]") : null;
       if (!composer || !["command", "chat"].includes(view)) return false;
@@ -6699,6 +6721,8 @@ ${message.content}`;
       if (!active || view !== "chat") { setNotice("Open the intended conversation to send or queue its draft."); return true; }
       void sendInChat(id === "queue"); return true;
     }
+    const socialHost = elements.some((node) => node.matches("[data-adrian-social]"));
+    if (editor && socialHost) return false;
     if (id === "newChat") { openChat(); return true; }
     if (id === "branch") {
       if (!active?.messages.length || busy) { setNotice("Open a completed conversation to branch it."); return true; }
@@ -6719,6 +6743,7 @@ ${message.content}`;
     function handle(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (keyboardPathHasOpenDialog(event)) return;
       const combination = chord(event);
       if (!combination) return;
       const binding = KEY_ACTIONS.find(([id]) => interfaceSettings.prefs.bindings[id] === combination);
@@ -7313,7 +7338,7 @@ ${message.content}`;
                           onClick={() => chooseConsultModel(item.id)}
                         >
                           <span className="min-w-0 break-words">{item.label}</span>
-                          <span className="text-xs text-muted">Ready</span>
+                          <span className="text-xs text-muted">Configured</span>
                         </button>
                       ))}
                     </div>

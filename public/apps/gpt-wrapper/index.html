@@ -648,6 +648,7 @@ $("bridge").addEventListener("input", resetModels);
 $("secret").addEventListener("input", resetModels);
 function explainSecret(err) {
   const message = err && err.message ? err.message : String(err || "");
+  markHealthUnknown();
   if (!message.includes("missing internal secret")) return false;
   $("reachable").textContent = "yes";
   $("reachable").className = "ok";
@@ -687,9 +688,16 @@ async function poll() {
     $("browser").textContent = "down";
     $("logged-in").textContent = "unknown";
     $("logged-in").className = "bad";
+    markHealthUnknown();
     setGuide("down");
     if (pageIsLocal() && misses === 2) void notifyDown(err.message).catch(show);
   }
+}
+function markHealthUnknown() {
+  const node = $("healthy");
+  if (!node) return;
+  node.textContent = "unknown";
+  node.className = "bad";
 }
 async function notifyDown(reason) {
   const token = store.getItem("gpt_bridge_token");
