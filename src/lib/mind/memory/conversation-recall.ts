@@ -1,4 +1,4 @@
-import type { Chat, Workspace } from "../types.ts";
+import type { Chat, Msg, Workspace } from "../types.ts";
 
 const common = new Set("a the and was were what when could would did does are from have about earlier other chat chats previous conversation conversations please tell recall said say that this with our you your me last remember again we in on to it discuss discussed talk talked of my do".split(" "));
 
@@ -7,21 +7,55 @@ function eligible(chat: Chat): boolean {
     chat.contextPolicy?.history !== false && chat.contextPolicy?.projectConversations !== false;
 }
 
+function readable(message: Msg): boolean {
+  return Boolean(message.content.trim()) && !message.kind && !message.delivery &&
+    (!message.replyStatus || message.replyStatus === "complete") && message.model !== "local-tool";
+}
+
+function readPage(sources: Chat[], title: string, page: number) {
+  const matches = sources.filter(source => source.id === title || source.title.toLowerCase() === title.toLowerCase());
+  const notice = (text: string) => [{ id: "chat-excerpt:lookup", text }];
+  if (!matches.length) return notice("No eligible saved conversation matched that exact title or ID.");
+  if (matches.length > 1) return notice("That title matches multiple eligible chats. Ask for a chat by its ID: " +
+    matches.slice(0, 8).map(chat => chat.id).join(", "));
+  const source = matches[0];
+  const notes: { id: string; text: string }[] = [];
+  const first = (page - 1) * 3;
+  let count = 0;
+  for (const message of source.messages) {
+    if (!readable(message)) continue;
+    const chunks = Math.ceil(message.content.length / 700);
+    for (let i = Math.max(0, first - count); i < Math.min(chunks, first + 3 - count); i++) {
+      const start = i * 700;
+      notes.push({ id: "chat-excerpt:" + JSON.stringify([source.id, message.id, start]),
+        text: JSON.stringify({ conversation: source.title, role: message.role, start, excerpt: message.content.slice(start, start + 700) }) });
+    }
+    count += chunks;
+  }
+  const pages = Math.ceil(count / 3);
+  if (!notes.length) return notice(pages ? "Page is outside this conversation. Available pages: " + pages + "." : "This conversation has no eligible saved message text.");
+  return [...notes, ...notice("Showing page " + page + " of " + pages + " of eligible message text. " +
+    (page < pages ? "Next request: read chat " + JSON.stringify(source.id) + " page " + (page + 1) : "End of eligible message text."))];
+}
+
 /** Text excerpts only. Recomputed from the current owner's snapshot before each provider dispatch. */
 export function conversationRecall(ws: Workspace, current: Chat, query: string) {
   if (!eligible(current) || (current.projectId && (current.contextPolicy?.projectConversations !== true ||
     !ws.projects.some(project => project.id === current.projectId)))) return [];
+  const deleted = new Set(ws.deletedChatIds ?? []);
+  const sources = ws.chats.filter(source => source.id !== current.id && eligible(source) &&
+    !deleted.has(source.id) && source.projectId === current.projectId);
+  const named = /^(?:please )?read (?:my |the )?(?:chat|conversation) ["“]([^"”]+)["”](?: page ([1-9]\d{0,8}))?[.!?]?$/i.exec(query.trim());
+  if (named) return readPage(sources, named[1], Number(named[2] || 1));
   const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])].filter(word => !common.has(word)).slice(0, 20);
   const recent = /\b(?:previous|last|earlier|other) (?:chat|conversation)\b/i.test(query);
   if (!words.length && !recent) return [];
   const candidates: { id: string; text: string; score: number; at: string }[] = [];
-  const deleted = new Set(ws.deletedChatIds ?? []);
-  for (const source of ws.chats) {
-    if (source.id === current.id || !eligible(source) || deleted.has(source.id) || source.projectId !== current.projectId) continue;
+  for (const source of sources) {
     const title = source.title.toLowerCase();
     const titleScore = words.filter(word => title.includes(word)).length * 3;
     for (const message of source.messages) {
-      if (!message.content.trim() || message.kind === "error" || (message.replyStatus && message.replyStatus !== "complete") || message.delivery || message.model === "local-tool") continue;
+      if (!readable(message)) continue;
       const content = message.content.toLowerCase();
       const matches = words.map(word => content.indexOf(word)).filter(index => index >= 0);
       const score = titleScore + matches.length;

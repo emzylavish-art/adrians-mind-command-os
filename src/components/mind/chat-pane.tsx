@@ -790,7 +790,7 @@ export function ChatPane({
           )}
           {context && (
             <p className="mt-2 text-xs text-muted">
-              Memory is {memoryChoice}. {memoryChoice === "off" ? (active?.botKnowledge ? "Saved memory stays off. This chat still sends its copied bot note and does not read other notes." : "This chat cannot read or save notes.") : "This chat can use saved notes and relevant excerpts from eligible chats in its scope."} Mode is {mode === "ask" ? "Ask" : "Automatic"}. Deletes still ask you.
+              Memory is {memoryChoice}. {memoryChoice === "off" ? (active?.botKnowledge ? "Saved memory stays off. This chat still sends its copied bot note and does not read other notes." : "This chat cannot read or save notes.") : "This chat can use saved notes and relevant excerpts. To read a thread in order, ask: read chat “Title” page 1."} Mode is {mode === "ask" ? "Ask" : "Automatic"}. Deletes still ask you.
             </p>
           )}
           {tools && (

@@ -113,3 +113,24 @@ test("relevant prior conversation excerpt is rechecked after source changes", as
   assert.deepEqual(conversationRecall(ws, { ...current.chat, memory: "off" }, text), []);
   assert.equal((await validateMemoryDispatch(current.ws, body)).ok, false);
 });
+
+test("a named conversation can be read in order across pages and revalidated on each send", async () => {
+  const { conversationRecall } = await import("./conversation-recall.ts");
+  const current = createChat(emptyWorkspace(), { memory: "on", temporary: false, autonomy: "ask", projectId: null });
+  const message = { id: "m", role: "assistant" as const, content: "0123456789".repeat(220), at: "2026-01-01" };
+  const source = { ...current.chat, id: "prior", title: "Release notes", messages: [message] };
+  const ws = { ...current.ws, chats: [current.chat, source] };
+  const pages = [];
+  for (const page of [1, 2]) {
+    const text = 'read chat "Release notes" page ' + page;
+    const notes = conversationRecall(ws, current.chat, text);
+    assert.match(notes.at(-1)!.text, new RegExp("page " + page + " of 2"));
+    const request = { text, chatId: current.chat.id, memory: "on", memoryContext: notes };
+    assert.equal((await validateMemoryDispatch(ws, request)).ok, true);
+    assert.equal((await validateMemoryDispatch(current.ws, request)).ok, false);
+    pages.push(...notes.slice(0, -1).map(note => JSON.parse(note.text).excerpt));
+  }
+  assert.equal(pages.join(""), message.content);
+  assert.match(conversationRecall(ws, current.chat, 'read chat "prior" page 3')[0].text, /outside/);
+  assert.match(conversationRecall({ ...ws, chats: [...ws.chats, { ...source, id: "dup" }] }, current.chat, 'read chat "Release notes"')[0].text, /multiple/);
+});
