@@ -42,7 +42,7 @@ export function pairedBuildRunResult(job: PcJob, ownerId: string, projectId: str
   const scope = job.payload?.reviewScope as Record<string, unknown> | undefined;
   const source = readBuildReturnSource(scope?.source);
   if (!scope || scope.projectId !== projectId) return null;
-  if (source ? source.runtime !== "paired" || source.runId !== job.id : scope.source !== null || !buildArtifactName(job.payload?.artifactName)) return null;
+  if (source ? source.runtime !== "paired" || source.runId !== job.id : scope.source !== null || (!buildArtifactName(job.payload?.artifactName) && job.payload?.runtimeKind !== "managed-hosted")) return null;
   return {
     owner: ownerId, projectId, source, receipt: pairedBuildReceipt(job, ownerId),
     job: { id: job.id, status: job.status, createdAt: job.createdAt, updatedAt: job.updatedAt, output: job.output || "", error: job.error || "" },

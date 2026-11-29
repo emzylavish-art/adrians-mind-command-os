@@ -1,4 +1,5 @@
 import { buildRuntimeCapabilities } from "./runtime-capabilities.ts";
+import { managedBuildBinding, isManagedBuildAgent } from "./managed-build-authority.ts";
 import { machineRequired } from "./account-workspace.ts";
 import { requireUserId } from "../../auth/verify.server";
 import { assertSameOrigin } from "../connectors/oauth-csrf";
@@ -31,7 +32,7 @@ export async function handleKimiCapabilities(request: Request): Promise<Response
   try {
     const ownerId = await owner(request);
     if (request.method !== "GET") return json({ ok: false, error: "Method not allowed." }, 405);
-    return json({ ok: true, capabilities: KIMI_CAPABILITIES, summary: capabilitySummary(), runtimeVerified: false, runtimes: buildRuntimeCapabilities(ownerId, await onlineAgents(ownerId)) });
+    return json({ ok: true, capabilities: KIMI_CAPABILITIES, summary: capabilitySummary(), runtimeVerified: false, runtimes: buildRuntimeCapabilities(ownerId, await onlineAgents(ownerId), managedBuildBinding(), Boolean(process.env.ADRIAN_HOSTED_BUILD_XAI_KEY?.trim())) });
   } catch (error) { return fail(error); }
 }
 
@@ -77,7 +78,8 @@ export async function handleKimiVoice(request: Request): Promise<Response> {
     const ownerId = await owner(request);
     if (await haltIsOn(ownerId)) return json({ ok: false, error: "Emergency stop is on. Voice task was not queued." }, 403);
     const body = (await request.json().catch(() => ({}))) as { agentId?: string; transcript?: string; cwd?: string; instructions?: string; operationId?: unknown; taskId?: unknown; projectId?: unknown };
-    const agents = await onlineAgents(ownerId);
+    const agents = (await onlineAgents(ownerId)).filter(agent => !isManagedBuildAgent(ownerId, agent.id));
+    if (body.agentId && isManagedBuildAgent(ownerId, body.agentId)) return json({ ok: false, executed: false, error: "Review the transcript in the Coding task field, select the named project and submit through Build." }, 409);
     if (body.agentId === undefined && agents.length > 1) return json({ ok: false, error: "Choose a computer before submitting the voice task. No alternate was selected." }, 409);
     const agent = body.agentId === "hosted" ? undefined : body.agentId === undefined ? agents[0] : agents.find((item) => item.id === body.agentId);
     if (body.agentId !== undefined && body.agentId !== "hosted" && !agent) return json({ ok: false, error: "The selected computer is unavailable. No alternate was selected." }, 409);

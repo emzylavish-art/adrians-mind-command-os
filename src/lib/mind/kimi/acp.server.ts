@@ -85,7 +85,7 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
         ? (await listAgents(ownerId)).find(item => item.id === body.agentId && item.capabilities?.codingRuntime === true) : undefined;
       const agent = onlineAgent || savedAgent;
       const managed = Boolean(agent && isManagedBuildAgent(ownerId, agent.id));
-      if (managed && (!onlineAgent || !managedBuildReady(onlineAgent) || !validAccountProject(body.projectId) || requestedCwd !== managedBuildCwd(body.projectId) || !body.jobKey || !mode || mode === "yolo" || resumeSessionId || body.fork === true)) {
+      if (managed && (!onlineAgent || !managedBuildReady(onlineAgent) || !process.env.ADRIAN_HOSTED_BUILD_XAI_KEY?.trim() || !validAccountProject(body.projectId) || requestedCwd !== managedBuildCwd(body.projectId) || !body.jobKey || !mode || mode === "yolo" || resumeSessionId || body.fork === true)) {
         return json({ ok: false, executed: false, error: "Choose an available isolated worker and its named project, then submit a new reviewed task. No fallback or resumed process was selected." }, 409);
       }
       const sourceReceipt = readBuildSourceReceipt(body.sourceReceipt);
@@ -186,7 +186,7 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
       }
       const sourceScope = body.sourceChatId === undefined ? null : pairedBuildReviewScope(body.projectId, body.sourceChatId, body.jobKey);
       if (body.sourceChatId !== undefined && !sourceScope) return json({ ok: false, error: "The Build result link has an invalid chat, project or run. Nothing was started." }, 400);
-      const reviewScope = sourceScope ?? (artifactName ? { projectId: body.projectId ?? null, source: null } : null);
+      const reviewScope = sourceScope ?? (artifactName || managed ? { projectId: body.projectId ?? null, source: null } : null);
       const job = await enqueueJob({
         jobKey: typeof body.jobKey === "string" ? body.jobKey : undefined,
         ownerId,

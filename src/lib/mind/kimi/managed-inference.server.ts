@@ -50,7 +50,8 @@ export function readManagedInference(input: unknown): Record<string, unknown> | 
 export function managedProviderReceipt(text: string, stream: boolean) {
   let usage: {prompt_tokens?:number;completion_tokens?:number} | undefined;
   let id: string | undefined;
-  let complete = !stream;
+  let complete = false;
+  let invalid = false;
   const entries = stream ? text.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()) : [text];
   for (const entry of entries) {
     if (entry === "[DONE]") { complete = true; continue; }
@@ -61,10 +62,11 @@ export function managedProviderReceipt(text: string, stream: boolean) {
         const {prompt_tokens, completion_tokens} = value.usage;
         if (typeof prompt_tokens === "number" && Number.isSafeInteger(prompt_tokens) && prompt_tokens >= 0 && typeof completion_tokens === "number" && Number.isSafeInteger(completion_tokens) && completion_tokens >= 0) usage = {prompt_tokens, completion_tokens};
       }
-      if (value.error) complete = false;
-    } catch { complete = false; }
+      if (!record(value) || value.error) invalid = true;
+      if (!stream && record(value) && Array.isArray(value.choices) && value.choices.length > 0) complete = true;
+    } catch { invalid = true; }
   }
-  return { usage, id, complete };
+  return { usage, id, complete: complete && !invalid };
 }
 
 async function boundedResponse(upstream: Response) {

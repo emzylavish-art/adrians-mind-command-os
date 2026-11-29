@@ -16,6 +16,10 @@ async function database(): Promise<Sql> {
   return (await import("../../db.ts")).getSql();
 }
 const safeId = (id: string) => /^[a-f0-9]{16,64}$/.test(id);
+// JSONB may reorder keys and drops undefined object members. Compare the JSON value, not insertion order.
+export function canonicalJobPayload(value: unknown): string | undefined {
+  return JSON.stringify(value, (_key, v) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]])) : v);
+}
 
 /** Every admission and stop takes this owner lock before any job/device lock. */
 async function lockOwnerStop(tx: Sql, owner: string): Promise<boolean> {
@@ -129,13 +133,13 @@ export async function enqueueJob(input: Parameters<typeof local.enqueueJob>[0]):
     const [agent] = await tx.query<{ owner_id: string }>("select owner_id from mind_pc_agents where agent_id=$1 for update", [input.agentId]);
     if (!agent || agent.owner_id !== input.ownerId) throw new Error("The selected device is not authorized for this owner.");
     const now = new Date().toISOString();
-    const job: PcJob = { id: input.jobKey || randomBytes(12).toString("hex"), ownerId: input.ownerId, agentId: input.agentId, kind: input.kind ?? "shell", payload: input.payload, command: input.command.slice(0, 500), confirm: input.confirm === true, status: "queued", createdAt: now, updatedAt: now };
+    const job: PcJob = { id: input.jobKey || randomBytes(input.payload?.runtimeKind === "managed-hosted" ? 16 : 12).toString("hex"), ownerId: input.ownerId, agentId: input.agentId, kind: input.kind ?? "shell", payload: input.payload, command: input.command.slice(0, 500), confirm: input.confirm === true, status: "queued", createdAt: now, updatedAt: now };
     if (job.payload?.runtimeKind === "managed-hosted" && !await managedJobProjectAvailable(tx, job, true)) throw new Error("The hosted Work project is unavailable. Nothing was queued.");
     const inserted = await tx.query("insert into mind_pc_jobs(job_id,owner_id,agent_id,status,record) values($1,$2,$3,'queued',$4::jsonb) on conflict do nothing returning job_id", [job.id, job.ownerId, job.agentId, JSON.stringify(job)]);
     if (inserted.length) return job;
     const [existing] = await tx.query<{ record: PcJob }>("select record from mind_pc_jobs where job_id=$1", [job.id]);
     const prior = existing?.record;
-    if (!prior || prior.ownerId !== job.ownerId || prior.agentId !== job.agentId || prior.kind !== job.kind || prior.command !== job.command || prior.confirm !== job.confirm || JSON.stringify(prior.payload) !== JSON.stringify(job.payload)) throw new Error("Job ID already in use.");
+    if (!prior || prior.ownerId !== job.ownerId || prior.agentId !== job.agentId || prior.kind !== job.kind || prior.command !== job.command || prior.confirm !== job.confirm || canonicalJobPayload(prior.payload) !== canonicalJobPayload(job.payload)) throw new Error("Job ID already in use.");
     return prior;
   });
 }

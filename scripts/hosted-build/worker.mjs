@@ -83,15 +83,18 @@ async function startBridge(api,entry,folder,signal){
   await once(server,"listening");await chmod(socket,0o600);
   return server;
 }
-export async function executeContainer(config,api,entry,{cleanup=cleanContainer,spawnImpl=spawn}={}){
+export async function executeContainer(config,api,entry,{cleanup=cleanContainer,spawnImpl=spawn,shutdownSignal}={}){
   const {job}=entry,controller=new AbortController();
   const workspace=await privateDir(join(config.state,"projects",workspaceKey(config.owner,job.payload.projectId)));
   const bridge=await privateDir(join(config.state,"bridges",job.id));
   let server,child,timer,watch,stopReason="",running=true;
   const stop=reason=>{if(!stopReason){stopReason=reason;controller.abort();child?.kill("SIGTERM");}};
+  const shutdown=()=>stop("Worker shutdown interrupted execution.");
+  shutdownSignal?.addEventListener("abort",shutdown,{once:true});
   try{
-    if(await api.status(job.id)!=="running")return {ok:false,error:"The job is no longer running.",outputComplete:false};
+    if(shutdownSignal?.aborted||await api.status(job.id)!=="running")return {ok:false,error:"The job is no longer running.",outputComplete:false};
     server=await startBridge(api,entry,bridge,controller.signal);
+    if(controller.signal.aborted)return failure("Worker stopped before container execution.");
     child=spawnImpl("podman",podmanArgs(config,job,workspace,bridge),{stdio:["pipe","pipe","ignore"],shell:false});
     const chunks=[];let bytes=0;
     const exit=new Promise((res,rej)=>{child.once("error",rej);child.once("close",(code,signal)=>res({code,signal}));});
@@ -114,7 +117,7 @@ export async function executeContainer(config,api,entry,{cleanup=cleanContainer,
     return result;
   }catch{return failure("Worker execution could not be confirmed. Review the workspace before retrying.");}
   finally{
-    running=false;controller.abort();clearTimeout(timer);
+    running=false;controller.abort();clearTimeout(timer);shutdownSignal?.removeEventListener("abort",shutdown);
     server?.closeAllConnections?.();server?.close();
     // Never report completion or cancellation until the named container has been removed.
     await cleanup(job);
@@ -176,11 +179,13 @@ async function main(){
   await privateDir(config.state);await validateRuntime(config);
   const api=apiFor(config),journal=journalAt(config.state);
   let busy=false,stopping=false;
-  process.on("SIGTERM",()=>{stopping=true;});
-  process.on("SIGINT",()=>{stopping=true;});
+  const shutdown=new AbortController();
+  const stop=()=>{stopping=true;shutdown.abort();};
+  process.on("SIGTERM",stop);
+  process.on("SIGINT",stop);
   const beat=async()=>{try{await api.heartbeat(busy||Boolean(await journal.read()));}catch{/* No stale ready declaration on failure. */}};
   await beat();const interval=setInterval(()=>void beat(),15000);
-  try{while(!stopping){try{busy=Boolean(await journal.read());await beat();busy=true;const worked=await processOne(config,api,journal,executeContainer);busy=false;await beat();if(!worked)await pause(2500);}catch{busy=true;await beat();console.error("Hosted worker paused: an operation or receipt was not confirmed.");await pause(5000);}}}
+  try{while(!stopping){try{busy=Boolean(await journal.read());await beat();busy=true;const worked=await processOne(config,api,journal,(c,p,e)=>executeContainer(c,p,e,{shutdownSignal:shutdown.signal}));busy=false;await beat();if(!worked)await pause(2500);}catch{busy=true;await beat();console.error("Hosted worker paused: an operation or receipt was not confirmed.");await pause(5000);}}}
   finally{clearInterval(interval);await api.heartbeat(true).catch(()=>{});}
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url)main().catch(e=>{console.error(String(e?.message||"Worker failed."));process.exitCode=1;});

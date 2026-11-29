@@ -29,3 +29,11 @@ test("hosted inference cannot bypass owner binding or job admission", async () =
   assert.equal(admission,1);
   assert.equal(fetches,0);
 });
+
+
+test("a provider error or malformed frame is not turned into success by a later DONE marker", () => {
+  assert.equal(managedProviderReceipt('data: {"error":{"message":"fixture"}}\n\ndata: [DONE]\n\n',true).complete,false);
+  assert.equal(managedProviderReceipt('data: not-json\n\ndata: [DONE]\n\n',true).complete,false);
+  assert.equal(managedProviderReceipt('{"id":"x"}',false).complete,false);
+  assert.equal(managedProviderReceipt('{"id":"x","choices":[{"message":{"content":"fixture"}}]}',false).complete,true);
+});
