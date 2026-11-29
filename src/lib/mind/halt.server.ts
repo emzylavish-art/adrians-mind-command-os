@@ -2,6 +2,7 @@ import { resolveDatabaseUrl } from "../env.server.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readHaltFile, writeHaltFile, haltFileRevision } from "./halt-file.ts";
 import { cancelOwnerJobsWithBuildSummary } from "./pc-pairing/store.ts";
+import { cancelSharedJobsForHalt } from "./pc-pairing/coordination.server.ts";
 import type { Sql } from "../db.ts";
 
 export type HaltSnapshot = { state: "on" | "off" | "unknown"; revision: string | null };
@@ -12,17 +13,19 @@ export async function readSharedHalt(sql: Sql, userId: string): Promise<HaltSnap
   const [row] = await sql.query<{ halted: boolean; stamp: string }>("select halted, updated_at::text as stamp from mind_control where user_id=$1", [userId]);
   return { state: row?.halted ? "on" : "off", revision: controlRevision(row) };
 }
-export async function updateSharedHalt(sql: Sql, userId: string, on: boolean, expectedRevision?: string): Promise<void> {
+export async function updateSharedHalt(sql: Sql, userId: string, on: boolean, expectedRevision?: string): Promise<ReturnType<typeof cancelOwnerJobsWithBuildSummary> | undefined> {
   if (typeof on !== "boolean") throw new Error("Emergency stop requires an explicit boolean.");
   if (!sql.transaction) throw new Error("Atomic emergency control is unavailable.");
-  await sql.transaction(async (tx) => {
+  return sql.transaction(async (tx) => {
     // The unique owner row serializes first-use races as well as existing controls.
     const inserted = await tx.query("insert into mind_control(user_id,halted) values($1,false) on conflict do nothing returning user_id", [userId]);
     const [row] = await tx.query<{ halted: boolean; stamp: string }>("select halted, updated_at::text as stamp from mind_control where user_id=$1 for update", [userId]);
     const previousRevision = inserted.length ? "missing" : controlRevision(row);
     if (!on && expectedRevision !== undefined && expectedRevision !== previousRevision) throw new Error("Emergency stop changed elsewhere. Reload its state before resuming.");
     await tx.query("insert into mind_control(user_id,halted,updated_at) values($1,$2,clock_timestamp()) on conflict(user_id) do update set halted=excluded.halted,updated_at=clock_timestamp()", [userId, on]);
-    await tx.query("insert into mind_audit(user_id,id,at,action,target,result) values($1,$2,now(),'emergency_control','account',$3)", [userId, randomUUID(), JSON.stringify({ halted: on, previousRevision })]);
+    const cancelled = on ? await cancelSharedJobsForHalt(tx, userId) : undefined;
+    await tx.query("insert into mind_audit(user_id,id,at,action,target,result) values($1,$2,now(),'emergency_control','account',$3)", [userId, randomUUID(), JSON.stringify({ halted: on, previousRevision, ...(cancelled || {}) })]);
+    return cancelled;
   });
 }
 
@@ -80,9 +83,11 @@ async function applyDurableHalt(userId: string, on: boolean, expectedRevision?: 
   if (!userId) return { ok: false, error: "Sign in is required." };
   if (typeof on !== "boolean") return { ok: false, error: "Emergency stop requires an explicit boolean. Existing state was preserved." };
   try {
-    if (sharedStorageRequired()) {
+    let sharedCancellation: ReturnType<typeof cancelOwnerJobsWithBuildSummary> | undefined;
+    const shared = sharedStorageRequired();
+    if (shared) {
       const sql = await sharedSql();
-      await updateSharedHalt(sql, userId, on, expectedRevision);
+      sharedCancellation = await updateSharedHalt(sql, userId, on, expectedRevision);
     } else {
       // File names are scoped to the authenticated owner, including when repairing corrupt state.
       if (!on && expectedRevision !== undefined && expectedRevision !== haltFileRevision(userId)) return { ok: false, error: "Emergency stop changed elsewhere. Reload its state before resuming." };
@@ -96,7 +101,10 @@ async function applyDurableHalt(userId: string, on: boolean, expectedRevision?: 
           await stopOwnerManagedBrowser(await getSql(), userId);
         } catch { /* The durable halt still blocks requests when the worker is unreachable. */ }
       }
-      try { return { ok: true, halted: true, ...cancelOwnerJobsWithBuildSummary(userId) }; }
+      try {
+        // Hosted records live in Postgres, not the installed app's local spool.
+        return { ok: true, halted: true, ...(shared ? sharedCancellation! : cancelOwnerJobsWithBuildSummary(userId)) };
+      }
       catch { return { ok: true, halted: true, cancellation: { cancelled: 0, pending: 0, unknown: 1 }, buildCancellation: { queuedCancelled: 0, cancellationRequested: 0, unconfirmed: 1 } }; }
     }
     return { ok: true, halted: on };

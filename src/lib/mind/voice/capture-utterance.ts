@@ -13,6 +13,7 @@ type RecorderLike = {
   stop: () => void;
   ondataavailable: ((event: { data?: Blob }) => void) | null;
   onstop: (() => void) | null;
+  onerror: (() => void) | null;
 };
 
 export async function captureSpeakUtterance(options?: {
@@ -31,19 +32,45 @@ export async function captureSpeakUtterance(options?: {
       }
       return navigator.mediaDevices.getUserMedia(constraints);
     });
-  let stream: MediaStream;
+  const signal = options?.signal;
+  let stream: MediaStream | null;
+  let cancelPermission: () => void = () => {};
   try {
-    stream = await getUserMedia({ audio: true, video: false });
+    // getUserMedia cannot be aborted by the browser API. Return on cancellation,
+    // and release any stream that arrives after the permission request was abandoned.
+    const canceled = new Promise<null>((resolve) => {
+      cancelPermission = () => resolve(null);
+      signal?.addEventListener("abort", cancelPermission, { once: true });
+    });
+    const requested = getUserMedia({ audio: true, video: false }).then((granted) => {
+      if (signal?.aborted) {
+        granted.getTracks().forEach((track) => track.stop());
+        return null;
+      }
+      return granted;
+    });
+    if (signal?.aborted) cancelPermission();
+    stream = await Promise.race([requested, canceled]);
   } catch (error) {
-    return captureMicFailure(error);
+    return signal?.aborted ? speakCanceled() : captureMicFailure(error);
+  } finally {
+    signal?.removeEventListener("abort", cancelPermission);
   }
-  if (options?.signal?.aborted) {
-    stream.getTracks().forEach((track) => track.stop());
+  if (!stream) return speakCanceled();
+  const captureStream = stream;
+  let released = false;
+  const releaseTracks = () => {
+    if (released) return;
+    released = true;
+    captureStream.getTracks().forEach((track) => track.stop());
+  };
+  if (signal?.aborted) {
+    releaseTracks();
     return speakCanceled();
   }
   const Recorder = options?.MediaRecorder ?? (typeof MediaRecorder !== "undefined" ? MediaRecorder : undefined);
   if (!Recorder) {
-    stream.getTracks().forEach((track) => track.stop());
+    releaseTracks();
     return speakFailure("mic_unusable");
   }
   const mimeType = options?.mimeType || preferredDictationMime();
@@ -54,7 +81,7 @@ export async function captureSpeakUtterance(options?: {
     try {
       recorder = new Recorder(stream) as unknown as RecorderLike;
     } catch {
-      stream.getTracks().forEach((track) => track.stop());
+      releaseTracks();
       return speakFailure("mic_unusable");
     }
   }
@@ -62,42 +89,65 @@ export async function captureSpeakUtterance(options?: {
   recorder.ondataavailable = (event) => {
     if (event.data && event.data.size > 0) chunks.push(event.data);
   };
-  const stopped = new Promise<void>((resolve) => {
-    recorder.onstop = () => resolve();
-  });
-  const maxMs = options?.maxMs ?? 6000;
-  const timer = setTimeout(() => {
+  type Completion = "stopped" | "failed" | "canceled";
+  let finish: (value: Completion) => void = () => {};
+  const stopped = new Promise<Completion>((resolve) => { finish = resolve; });
+  recorder.onstop = () => finish("stopped");
+  recorder.onerror = () => {
+    releaseTracks();
+    finish("failed");
+  };
+  let stopDeadline: ReturnType<typeof setTimeout> | undefined;
+  const requestStop = () => {
+    // A recorder may become inactive or throw without ever emitting `stop`.
+    // Never wait forever for the last data event with a live microphone.
+    stopDeadline = setTimeout(() => {
+      releaseTracks();
+      finish("failed");
+    }, 1000);
     try {
       if (recorder.state !== "inactive") recorder.stop();
     } catch {
-      /* already stopped */
-    }
-  }, maxMs);
-  const onAbort = () => {
-    clearTimeout(timer);
-    try {
-      if (recorder.state !== "inactive") recorder.stop();
-    } catch {
-      /* already stopped */
+      releaseTracks();
+      finish("failed");
     }
   };
-  options?.signal?.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(requestStop, options?.maxMs ?? 6000);
+  const onAbort = () => {
+    // Discard the take and release the microphone immediately, even if the
+    // recorder is unresponsive. An abort must not submit partial audio.
+    finish("canceled");
+    releaseTracks();
+    try {
+      if (recorder.state !== "inactive") recorder.stop();
+    } catch {
+      /* cancellation already settled */
+    }
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  let completion: Completion;
   try {
-    recorder.start(200);
+    if (signal?.aborted) onAbort();
+    else recorder.start(200);
+    completion = await stopped;
   } catch {
+    completion = "failed";
+  } finally {
     clearTimeout(timer);
-    stream.getTracks().forEach((track) => track.stop());
-    return speakFailure("mic_unusable");
+    if (stopDeadline !== undefined) clearTimeout(stopDeadline);
+    signal?.removeEventListener("abort", onAbort);
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    recorder.onerror = null;
+    releaseTracks();
   }
-  await stopped;
-  clearTimeout(timer);
-  options?.signal?.removeEventListener("abort", onAbort);
-  stream.getTracks().forEach((track) => track.stop());
-  if (options?.signal?.aborted) return speakCanceled();
+  if (signal?.aborted || completion === "canceled") return speakCanceled();
+  if (completion === "failed") return speakFailure("mic_unusable");
   const mime = recorder.mimeType || chunks[0]?.type || mimeType;
   const blob = new Blob(chunks, { type: mime });
   if (blob.size < 32) return speakFailure("empty_transcript");
   const audioBase64 = await blobToBase64(blob);
+  if (signal?.aborted) return speakCanceled();
   if (!audioBase64) return speakFailure("empty_transcript");
   return { ok: true, audioBase64, mime };
 }

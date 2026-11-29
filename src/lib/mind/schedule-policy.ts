@@ -50,7 +50,7 @@ export function scheduleOccurrences(job: SchedulePolicyInput, now: string): {
     let count = 0;
     let latest = cursor;
     // Bound work on corrupt or years-old imports. The remainder stays pending.
-    while (cursor <= now && count < 366) {
+    while (Date.parse(cursor) <= nowMs && count < 366) {
       latest = cursor;
       if (due.length < limit) due.push(cursor);
       count++;
@@ -60,7 +60,7 @@ export function scheduleOccurrences(job: SchedulePolicyInput, now: string): {
     if (policy !== "all") due = [latest];
     nextRunAt = policy === "all"
       ? nextClock(due[due.length - 1]!, zone.zone, job.clockHour, job.clockMinute ?? 0, due[due.length - 1]).at
-      : cursor <= now ? nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0).at : cursor;
+      : Date.parse(cursor) <= nowMs ? nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0).at : cursor;
   }
   const isLate = nowMs - dueMs > 60_000;
   if (policy === "ask" && isLate) return { occurrences: [], nextRunAt: job.nextRunAt, missed: Math.max(1, missed), needsReview: true };

@@ -4,7 +4,7 @@ import { withReplyVersion } from "./transcript.ts";
 import { checkTurnReceipt } from "./live-turn.ts";
 import { failureKindForAction } from "./recovery-inbox.ts";
 import { effectiveContextPolicy } from "./memory/context-policy.ts";
-import { memoryPolicyRevision, validateMemoryDispatch } from "./memory/dispatch-policy.ts";
+import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "./memory/dispatch-policy.ts";
 import { retrieveProjectPassages } from "./knowledge.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -98,7 +98,7 @@ function harness(options: { pause?: "prepare" | "fingerprint"; uncertainFirst?: 
     chatTurnBody, loadModeInstructions, memoriesForChat, relevantMemories, boundAbortSignal, historyForDeliver, resolveChatMessages, shouldBlockForEmergencyStop, snapshotImages, respondedRouteLabel, shouldStoreReply, STOPPED_REPLY,
     sha256: async (text: string) => { if (options.pause === "fingerprint") { reached.resolve(); await release.promise; } return sha256(text); },
     prepareTurn: (url: string, headers: HeadersInit, signal: AbortSignal) => prepareTurn(url, headers, signal, fetchImpl),
-    ensureChatMedia: async (chat: Chat) => chat, effectiveContextPolicy, memoryPolicyRevision, validateMemoryDispatch, retrieveProjectPassages,
+    ensureChatMedia: async (chat: Chat) => chat, effectiveContextPolicy, memoryPolicyRevision, validateMemoryDispatch, conversationRecall, retrieveProjectPassages,
     currentFreeOnly: { current: false }, researchReferencesInText: () => [], researchHistory: [], preferenceStorage: null, enabledSkills: [],
     collectAccountSkillApplications: () => [], loadModelControls: () => ({}), projectInstructionsForChat: () => "",
     requestAnimationFrame: (callback: () => void) => { callback(); return 1; }, cancelAnimationFrame: noop,

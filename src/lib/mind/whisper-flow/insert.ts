@@ -9,10 +9,10 @@ export type InsertTarget =
   | { kind: "none" };
 
 export function isEditableTarget(node: EventTarget | null): node is HTMLElement {
-  if (!node || !(node instanceof HTMLElement)) return false;
+  if (typeof HTMLElement === "undefined" || !node || !(node instanceof HTMLElement)) return false;
   if (node instanceof HTMLInputElement) {
     const type = (node.type || "text").toLowerCase();
-    if (["button", "submit", "checkbox", "radio", "file", "hidden", "reset", "image"].includes(type)) {
+    if (!["text", "search", "email", "url", "tel"].includes(type)) {
       return false;
     }
     return !node.disabled && !node.readOnly;
@@ -54,9 +54,10 @@ export function insertTextAtCaret(
   rawText: string,
   options?: { document?: Document },
 ): { ok: boolean; inserted: string; value?: string } {
-  const text = rawText.trim();
+  const lineBreak = rawText === "\n" || rawText === "\n\n";
+  const text = lineBreak ? rawText : rawText.trim();
   if (!text) return { ok: false, inserted: "" };
-  if (target.kind === "none") return { ok: false, inserted: "" };
+  if (target.kind === "none" || !target.el.isConnected || !isEditableTarget(target.el)) return { ok: false, inserted: "" };
 
   if (target.kind === "input") {
     const el = target.el;
@@ -69,7 +70,7 @@ export function insertTextAtCaret(
     }
     const before = el.value.slice(0, start);
     const after = el.value.slice(end);
-    const { value, caret } = joinWithSpace(before, text, after);
+    const { value, caret } = lineBreak ? { value: before + text + after, caret: before.length + text.length } : joinWithSpace(before, text, after);
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const desc = Object.getOwnPropertyDescriptor(proto, "value");
     if (desc?.set) desc.set.call(el, value);
@@ -91,17 +92,16 @@ export function insertTextAtCaret(
   el.focus();
   const doc = options?.document ?? document;
   const sel = doc.getSelection?.();
-  if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+  if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode) && el.contains(sel.focusNode)) {
     const range = sel.getRangeAt(0);
     range.deleteContents();
-    const node = doc.createTextNode(text.startsWith(" ") || !range.startContainer.textContent ? text : ` ${text}`);
-    // Prefer spaced insert when needed
+     // Prefer spaced insert when needed
     const needsSpace =
       range.startContainer.nodeType === Node.TEXT_NODE &&
       !!range.startContainer.textContent &&
       range.startOffset > 0 &&
       !/\s$/.test(range.startContainer.textContent.slice(0, range.startOffset));
-    const insertNode = doc.createTextNode(needsSpace ? ` ${text}` : text);
+    const insertNode = doc.createTextNode(needsSpace && !lineBreak && !/^[.,!?;:]/.test(text) ? ` ${text}` : text);
     range.insertNode(insertNode);
     range.setStartAfter(insertNode);
     range.collapse(true);
@@ -109,7 +109,7 @@ export function insertTextAtCaret(
     sel.addRange(range);
   } else {
     const needsSpace = el.textContent && !/\s$/.test(el.textContent);
-    el.appendChild(doc.createTextNode(needsSpace ? ` ${text}` : text));
+    el.appendChild(doc.createTextNode(needsSpace && !lineBreak && !/^[.,!?;:]/.test(text) ? ` ${text}` : text));
   }
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
   return { ok: true, inserted: text, value: el.innerText };

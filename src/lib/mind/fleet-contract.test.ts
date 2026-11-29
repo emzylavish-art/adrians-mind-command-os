@@ -282,3 +282,24 @@ test("an unresolved model dispatch cannot be resumed or deleted after a local st
   assert.equal(stopped.runs[0]!.stopDispatchOutcome, "outcome_unknown");
   assert.equal(clearFinishedRuns(stopped, [run.id]).runs[0]?.id, run.id);
 });
+
+test("calendar jobs use absolute due instants at the fleet entry point and refuse corrupt dates", () => {
+  const ws = queued(["list_projects"]);
+  const made = addSchedule(ws, "Daily", ws.agents[0]!.id, 1440, NOW, "Africa/Lagos", 13, 0);
+  assert.ok(made.ok);
+  const job = made.ws.schedules[0]!;
+  const baseline = { ...made.ws, schedules: [{ ...job, nextRunAt: "2026-11-25T13:00:00+01:00" }] };
+  const at = "2026-11-25T12:30:00.000Z";
+  const due = runDueSchedules(baseline, at);
+  assert.equal(due.runs.filter(run => run.id.startsWith("scheduled:")).length, 1);
+  assert.equal(due.schedules[0]!.nextRunAt, "2026-11-26T12:00:00.000Z");
+  assert.equal(runDueSchedules(due, at), due);
+  const future = { ...baseline, schedules: [{ ...job, nextRunAt: "2026-11-25T10:00:00-04:00" }] };
+  assert.equal(runDueSchedules(future, at), future);
+  const invalid = { ...baseline, schedules: [{ ...job, nextRunAt: "invalid" }] };
+  const refused = runDueSchedules(invalid, at);
+  assert.equal(refused.schedules[0]!.enabled, false);
+  assert.match(refused.schedules[0]!.lastError, /invalid due time/);
+  assert.equal(refused.runs.filter(run => run.id.startsWith("scheduled:")).length, 0);
+  assert.equal(runDueSchedules(baseline, "invalid"), baseline);
+});

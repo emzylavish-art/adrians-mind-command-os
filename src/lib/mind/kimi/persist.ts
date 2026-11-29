@@ -1,8 +1,7 @@
-import { dirname, resolve } from "node:path";
-import { mkdirSync, writeFileSync, lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { getSql, type Sql } from "../../db.ts";
-import { restoreMissingWorkspaceFile } from "./file-recovery.ts";
+import { restoreMissingWorkspaceFile, workspaceRecoveryTarget } from "./file-recovery.ts";
 
 const SECRET = /(^|\/)\.env($|\.)|(^|\/)credentials?\.(json|txt|pem)$/i;
 
@@ -87,10 +86,8 @@ export async function restoreWorkspaceFilesDetailed(userId: string, root: string
     for (const row of rows) {
       const clean = safePath(row.path);
       if (!clean || typeof row.text_copy !== "string") continue;
-      const target = resolve(root, clean);
-      if (target !== root && !target.startsWith(`${root}/`)) continue;
-      const parts = clean.split("/");
-      if (parts.some((_, index) => lstatSync(resolve(root, ...parts.slice(0, index + 1)), { throwIfNoEntry: false })?.isSymbolicLink())) { result.conflicts.push(clean); continue; }
+      const target = workspaceRecoveryTarget(root, clean);
+      if (!target) { result.conflicts.push(clean); continue; }
       const current = lstatSync(target, { throwIfNoEntry: false });
       if (current) {
         result.preserved.push(clean);
@@ -99,12 +96,8 @@ export async function restoreWorkspaceFilesDetailed(userId: string, root: string
       }
       result.missing.push(clean);
       if (!applyMissing) continue;
-      mkdirSync(dirname(target), { recursive: true });
-      try { writeFileSync(target, row.text_copy, { flag: "wx" }); result.restored.push(clean); }
-      catch (error) {
-        if ((error as { code?: string })?.code === "EEXIST") result.conflicts.push(clean);
-        else throw error;
-      }
+      if (restoreMissingWorkspaceFile(root, clean, row.text_copy)) result.restored.push(clean);
+      else result.conflicts.push(clean);
     }
     return result;
   } catch { return { ...result, ok: false, error: "Account recovery did not complete. Existing disk files were preserved. Review the reported partial result." }; }

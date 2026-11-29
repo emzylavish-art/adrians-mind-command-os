@@ -223,6 +223,10 @@ html[data-theme="light"] {
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .speak-mic-active { animation: composer-mic-pulse 1.2s ease-out infinite; }
+}
+
 .mic-pulse {
   position: relative;
 }

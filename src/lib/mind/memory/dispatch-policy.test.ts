@@ -89,3 +89,73 @@ test("planner uses current owner records and rejects revoked legacy name/title/n
   assert.equal((await readAuthorizedAgentContext("owner", body, sql)).ok, false);
   assert.equal((await readAuthorizedAgentContext("owner", { notes: [], projects: [], chats: [] }, sql)).ok, true);
 });
+
+test("relevant prior conversation excerpt is rechecked after source changes", async () => {
+  const { conversationRecall } = await import("./conversation-recall.ts");
+  const current = createChat(emptyWorkspace(), { memory: "on", temporary: false, autonomy: "ask", projectId: null });
+  const prior = { ...current.chat, id: "prior", title: "Juniper release", messages: [
+    { id: "reply", role: "assistant" as const, at: "2026-01-01", content: "Juniper ships on Friday." },
+    { id: "partial", role: "assistant" as const, at: "2026-01-02", content: "Juniper tentative", replyStatus: "interrupted" as const },
+  ] };
+  const ws = { ...current.ws, chats: [current.chat, prior] };
+  const text = "What did we decide about Juniper?";
+  const notes = conversationRecall(ws, current.chat, text);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].text, /Friday/);
+  const body = { chatId: current.chat.id, text, memory: "on", memoryContext: notes };
+  assert.equal((await validateMemoryDispatch(ws, body)).ok, true);
+  for (const update of [{ archived: true }, { memory: "off" as const }, { temporary: true }, { projectId: "elsewhere" }, { contextPolicy: { history: false } }, { messages: [] }]) {
+    const changed = { ...ws, chats: [current.chat, { ...prior, ...update }] };
+    assert.deepEqual(conversationRecall(changed, current.chat, text), []);
+    assert.equal((await validateMemoryDispatch(changed, body)).ok, false);
+  }
+  assert.deepEqual(conversationRecall({ ...ws, deletedChatIds: ["prior"] }, current.chat, text), []);
+  assert.deepEqual(conversationRecall(ws, { ...current.chat, memory: "off" }, text), []);
+  assert.equal((await validateMemoryDispatch(current.ws, body)).ok, false);
+});
+
+test("a named conversation can be read in order across pages and revalidated on each send", async () => {
+  const { conversationRecall } = await import("./conversation-recall.ts");
+  const current = createChat(emptyWorkspace(), { memory: "on", temporary: false, autonomy: "ask", projectId: null });
+  const message = { id: "m", role: "assistant" as const, content: "0123456789".repeat(220), at: "2026-01-01" };
+  const source = { ...current.chat, id: "prior", title: "Release notes", messages: [message] };
+  const ws = { ...current.ws, chats: [current.chat, source] };
+  const pages = [];
+  for (const page of [1, 2]) {
+    const text = 'read chat "Release notes" page ' + page;
+    const notes = conversationRecall(ws, current.chat, text);
+    assert.match(notes.at(-1)!.text, new RegExp("page " + page + " of 2"));
+    const request = { text, chatId: current.chat.id, memory: "on", memoryContext: notes };
+    assert.equal((await validateMemoryDispatch(ws, request)).ok, true);
+    assert.equal((await validateMemoryDispatch(current.ws, request)).ok, false);
+    pages.push(...notes.slice(0, -1).map(note => JSON.parse(note.text).excerpt));
+  }
+  assert.equal(pages.join(""), message.content);
+  assert.match(conversationRecall(ws, current.chat, 'read chat "prior" page 3')[0].text, /outside/);
+  assert.match(conversationRecall({ ...ws, chats: [...ws.chats, { ...source, id: "dup" }] }, current.chat, 'read chat "Release notes"')[0].text, /multiple/);
+});
+
+test("saved and unsaved dispatches fail closed for deleted or archived conversation identities", async () => {
+  const { workspace, chat, body } = await setup();
+  const deleted = { ...workspace, deletedChatIds: [chat.id] };
+  const archived = { ...workspace, chats: workspace.chats.map(item => ({ ...item, archived: true })) };
+  for (const candidate of [deleted, archived]) {
+    assert.equal((await validateMemoryDispatch(candidate, body)).ok, false);
+    assert.equal((await validateMemoryDispatch(candidate, {chatId: chat.id, text: "hello"})).ok, false);
+  }
+});
+
+test("project conversation recall requires explicit permission on both source and destination", async () => {
+  const { conversationRecall } = await import("./conversation-recall.ts");
+  const { workspace, chat } = await setup();
+  const current = { ...chat, contextPolicy: { projectConversations: true } };
+  const source = { ...chat, id: "other", title: "Harbor", messages: [{ id: "reply", role: "assistant" as const, at: "2026-01-01", content: "Harbor decision was private." }] };
+  const ws = { ...workspace, chats: [current, source] };
+  const text = "What did we decide about Harbor?";
+  assert.deepEqual(conversationRecall(ws, current, text), []);
+  const allowed = {...ws, chats: [current, {...source, contextPolicy: {projectConversations: true}}]};
+  const notes = conversationRecall(allowed, current, text);
+  assert.equal(notes.length, 1);
+  assert.equal((await validateMemoryDispatch(allowed, {chatId: current.id, memory: "on", text, memoryContext: notes})).ok, true);
+  assert.equal((await validateMemoryDispatch(ws, {chatId: current.id, memory: "on", text, memoryContext: notes})).ok, false);
+});

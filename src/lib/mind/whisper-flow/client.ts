@@ -11,6 +11,7 @@ export type TranscribeFn = (input: {
   audioBase64: string;
   mime: string;
   filename?: string;
+  signal?: AbortSignal;
 }) => Promise<TranscribeChunkResult>;
 
 export async function transcribeWhisperChunk(
@@ -21,7 +22,9 @@ export async function transcribeWhisperChunk(
   if (chunk.blob.size < 32) {
     return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
   }
+  options?.signal?.throwIfAborted();
   const audioBase64 = await blobToBase64(chunk.blob);
+  options?.signal?.throwIfAborted();
   const mime = chunk.mime || "audio/webm";
   const filename = `whisper-flow-${chunk.sequence ?? 0}.${mime.includes("mp4") ? "mp4" : mime.includes("wav") ? "wav" : "webm"}`;
 
@@ -31,9 +34,10 @@ export async function transcribeWhisperChunk(
         audioBase64,
         mime,
         filename,
+        signal: options?.signal,
       }),
     {
-      maxAttempts: options?.maxAttempts,
+      maxAttempts: options?.maxAttempts ?? 1,
       signal: options?.signal,
       isRetryable: (result) => !result.ok && isTransientSttError(result.error),
     },

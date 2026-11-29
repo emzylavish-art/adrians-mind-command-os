@@ -53,3 +53,16 @@ describe("conversation sections", () => {
     assert.deepEqual(restoreSection(hideSection([], "Connections"), "Connections"), []);
   });
 });
+
+
+it("groups by local calendar day across a daylight saving transition", () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = "America/New_York";
+    assert.equal(conversationSection(chat("spring", "2026-03-08T12:00:00-04:00"), new Date("2026-03-09T12:00:00-04:00")), "Yesterday");
+    assert.equal(conversationSection(chat("fall", "2026-11-01T12:00:00-05:00"), new Date("2026-11-02T12:00:00-05:00")), "Yesterday");
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});

@@ -27,5 +27,5 @@ export function freshContextPolicy(): ChatContextPolicy {
 /** Read-only summary for the request preview. Ordinary memory-off still keeps chat history. */
 export function contextDisclosure(chat: Pick<Chat, "memory" | "temporary" | "contextPolicy">): string {
   const policy = effectiveContextPolicy(chat);
-  return `Saved memories: ${chat.memory === "on" && !chat.temporary ? "on" : "off"}. Conversation history: ${policy.history ? "on" : "off"}. Bot knowledge: ${policy.botKnowledge ? "on" : "off"}. Project documents: ${policy.projectDocuments ? "on" : "off"}. New memory saves: ${policy.saveMemories ? "on" : "off"}.`;
+  return `Saved memories: ${chat.memory === "on" && !chat.temporary ? "on" : "off"}. Conversation history: ${policy.history ? "on" : "off"}. Bot knowledge: ${policy.botKnowledge ? "on" : "off"}. Project documents: ${policy.projectDocuments ? "on" : "off"}. Project conversations: ${policy.projectConversations ? "on" : "off"}. Research: ${policy.research ? "on" : "off"}. New memory saves: ${policy.saveMemories ? "on" : "off"}.`;
 }

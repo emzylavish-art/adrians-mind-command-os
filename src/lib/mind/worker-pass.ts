@@ -27,17 +27,34 @@ export function claimSchedules(jobs: ScheduleJob[], now: string, workerId: strin
   const claimed: string[] = [];
   const skipped: string[] = [];
   const recovered: string[] = [];
+  const nowMs = Date.parse(now);
   const next = jobs.map((job) => {
-    if (!job.enabled || job.nextRunAt > now) return job;
+    if (!job.enabled) return job;
+    if (!Number.isFinite(nowMs)) {
+      skipped.push(job.id);
+      return job;
+    }
+    const due = Date.parse(job.nextRunAt);
+    if (!Number.isFinite(due)) {
+      skipped.push(job.id);
+      return { ...job, enabled: false, lastError: "The schedule has an invalid due time. Nothing was dispatched." };
+    }
+    if (due > nowMs) return job;
     if (job.clockHour != null && !clockZone(job.timeZone).ok) {
       skipped.push(job.id);
       return { ...job, enabled: false, lastError: "Enter a valid time zone." };
     }
-    if (job.leaseUntil && job.leaseUntil > now && job.leaseWorker) {
+    if (job.leaseWorker && (!job.leaseUntil || !Number.isFinite(Date.parse(job.leaseUntil)) || Date.parse(job.leaseUntil) > nowMs)) {
       skipped.push(job.id);
       return job;
     }
-    if (job.leaseWorker && job.leaseUntil && job.leaseUntil <= now) recovered.push(job.id);
+    if (job.leaseWorker && job.leaseUntil && Date.parse(job.leaseUntil) <= nowMs) recovered.push(job.id);
+    // Preflight invalid clock fields before any executor is called.
+    if (job.clockHour != null && (!Number.isInteger(job.clockHour) || job.clockHour < 0 || job.clockHour > 23 ||
+      !Number.isInteger(job.clockMinute ?? 0) || (job.clockMinute ?? 0) < 0 || (job.clockMinute ?? 0) > 59)) {
+      skipped.push(job.id);
+      return { ...job, enabled: false, lastError: "Enter a valid clock hour and minute." };
+    }
     claimed.push(job.id);
     return { ...job, leaseWorker: workerId, leaseUntil: later(now, 1) };
   });

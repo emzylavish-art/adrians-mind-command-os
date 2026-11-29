@@ -1,4 +1,4 @@
-import { useEveControl } from "./eve-control";
+import { operatorModelControls, useEveControl } from "./eve-control";
 import { HelpResources } from "./help-resources";
 import { captureWorkflow, learningEnabled, replyWorkflow, workflowKind, type WorkflowKind } from "@/lib/mind/workflow-skills";
 import { failureEnvelopeFromAction, type FailureDetails } from "@/lib/mind/failure-envelope";
@@ -31,7 +31,7 @@ import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
 import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES } from "@/lib/mind/knowledge";
 import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
-import { memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
+import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
 import { loadMindCopy, readExecutionControl } from "@/lib/mind/server";
 import { MediaRecoveryPanel } from "@/components/mind/media/media-recovery-panel";
@@ -334,6 +334,7 @@ import { applyMotionChoice, MOTION_KEY, readMotionChoice, type MotionChoice } fr
 import { FIRST_STEPS_KEY, readFirstSteps, reopenFirstSteps, type FirstStepId, type FirstStepsState } from "@/lib/mind/first-steps";
 import {
   DEFAULT_VOICE_SETTINGS,
+  autoReadOutput,
   loadVoiceSettings,
   saveVoiceSettings,
   type VoiceActivation,
@@ -378,7 +379,7 @@ import {
   createChat,
   openBotChat,
   loadWorkspace,
-  memoriesForChat,
+  memoriesForChat, changeChatMemory,
   mergeWorkspace,
   replaceFromArchive,
   packWorkspace,
@@ -1171,6 +1172,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const voiceMode = useSyncExternalStore(subscribeVoiceMode, getVoiceMode, getServerVoiceMode);
   const voiceModeRef = useRef<VoiceRoutingMode>(voiceMode);
   const [voiceListening, setVoiceListening] = useState(false);
+  const [playbackPausedSession, setPlaybackPausedSession] = useState<RealtimeVoiceSession | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [voiceLevel, setVoiceLevel] = useState(0);
   const [voiceLiveTranscript, setVoiceLiveTranscript] = useState("");
@@ -2869,47 +2871,30 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
 
   const operator = useEveControl({
     owner: draftOwner, halted: ws.halted, notice: setNotice, storage: preferenceStorage,
-    models: () => [
-      "Selected synthesizer: " + (consultModules.find(model => model.id === consultModel)?.label ?? "none"),
-      "Selected helpers: " + consultHelpers.length + " of 8 maximum",
-      ...consultModules.filter(model => model.connected).map(model => model.label + (consultHelpers.includes(model.id) ? " · helper" : "")),
-    ].join("\n"),
-    chooseModel(action, name) {
-      const matches = consultModules.filter(model => model.connected && [model.id, model.label].some(value => value.toLowerCase() === name.toLowerCase()));
-      if (matches.length !== 1) return "Use one exact connected model name from “list orchestrator models”.";
-      const { id, label } = matches[0];
-      if (action === "answer") {
-        if (consultHelpers.includes(id)) toggleConsultHelper(id);
-        chooseConsultModel(id);
-        if (preferenceStorage.getItem(CONSULT_MODEL_KEY) !== id) return "The synthesizer selection could not be saved.";
-        return "Selected " + label + " to synthesize the answer in Orchestrator mode.";
-      }
-      if (consultModel === id) return "This model is the selected synthesizer. Choose a different helper.";
-      const selected = consultHelpers.includes(id);
-      if (selected === (action === "add")) return selected ? label + " is already selected." : label + " is already unselected.";
-      if (!selected && consultHelpers.length >= 8) return "Remove a helper before adding another.";
-      toggleConsultHelper(id);
-      const saved = JSON.parse(preferenceStorage.getItem("amcos.consult.helpers.v1") || "[]");
-      if (!Array.isArray(saved) || saved.includes(id) !== (action === "add")) return "The helper selection could not be saved.";
-      return (action === "add" ? "Selected " : "Removed ") + label + (action === "add" ? " as a helper." : " from the helpers.");
-    },
+    ...operatorModelControls({ consultModules, consultModel, consultHelpers, toggleConsultHelper, chooseConsultModel, preferenceStorage }),
     onProviderSaved(provider) { setCustomAiProviders(rows => [...rows.filter(row => row.id !== provider.id), provider]); },
     github: (text, owner) => readOperatorGithub({ data: { text, owner } }),
     async web(query) {
       const result: ResearchResult = await searchWeb({ data: { query, operationId: crypto.randomUUID(), projectId: active?.projectId, freeOnly: researchFreeOnly, expectedOwnerId: draftOwner || undefined } });
-      return result.ok ? [result.summary, ...result.citations.map(item => "- " + item.title + " — " + item.url)].filter(Boolean).join("\n") || "The search returned no sources." : result.error;
+      const sources = result.citations.map(item => "- " + item.title + " — " + item.url);
+      return [result.ok ? result.summary : result.error, ...sources].filter(Boolean).join("\n") || "The search returned no sources.";
     },
     open(target) {
       if (target !== "speak" && speakStageOpenRef.current && !speakMinimized) closeSpeakStage();
-      if (target === "wrapper") window.location.assign("/gpt-wrapper");
+      if (target === "explore") window.location.assign("/explore");
+      else if (target === "wrapper") window.location.assign("/gpt-wrapper");
       else if (target === "speak") openSpeakStage();
       else if (target === "social") openSocial();
       else if (target === "controls") openControlCenter();
       else { setView(target); setNavOpen(false); closeMenus(); }
     },
     pane(target) { if (speakStageOpenRef.current && !speakMinimized) closeSpeakStage(); setSettingsPane(target); setView("settings"); setNavOpen(false); closeMenus(); },
+    index: ready && !accountPending && account?.id === draftOwner && turnOwner.current === draftOwner ? paletteSearchIndex : null,
+    totals: { projects: ws.projects.length, runs: ws.runs.length, schedules: ws.schedules.length },
     search(query, open) {
-      const results = queryPaletteIndex(paletteSearchIndex, query);
+      const results = queryPaletteIndex(paletteSearchIndex, query).filter(hit =>
+        !hit.ref || (hit.view !== "memory" && (hit.view !== "chat" && hit.view !== "code" ||
+          hit.ref === active?.id || (open && hit.label.toLowerCase() === query.toLowerCase() && !hit.temporary))));
       if (!results.length) return "No workspace item matched " + query + ".";
       if (open) {
         const exact = results.filter(hit => hit.label.toLowerCase() === query.toLowerCase());
@@ -3066,7 +3051,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setBusy(true);
     setError(null);
     try {
-      const result: ResearchResult = await searchWeb({ data: { query, operationId, projectId: chat.projectId, freeOnly: researchFreeOnly } });
+      const result: ResearchResult = await searchWeb({ data: { query, operationId, expectedOwnerId: draftOwner || undefined, projectId: chat.projectId, freeOnly: researchFreeOnly } });
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (!wsRef.current.chats.some((item) => item.id === chat.id)) return;
@@ -3540,6 +3525,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
           })),
           memoryContext: [
             ...(options?.accessNotes ?? []),
+            ...conversationRecall(source, chat, text),
             ...relevantMemories(memoriesForChat(source, chat), text).map((item) => ({ id: item.id, text: item.text, authority: item.authority, sourceRef: item.sourceRef })),
           ],
           supportsHistoryImages: customRoute.ok && !activeLogic && !consultPlan
@@ -3982,9 +3968,8 @@ ${message.content}`;
       if (index === plan.calls.length - 1 && textOut.trim() &&
           currentVoiceScope.current === JSON.stringify([draftOwner, "chat", chat.id]) &&
           !wsRef.current.halted && !document.hidden && !voiceSession.current?.isOpen) {
-        let readAloud = false;
-        try { readAloud = preferenceStorage.getItem("adrian-speak-auto-read") === "on"; } catch { /* Storage may be unavailable. */ }
-        if (readAloud) void speak(textOut);
+        const output = autoReadOutput(preferenceStorage);
+        if (output) void speak(textOut, "", undefined, undefined, false, output === "browser");
       }
     }
     return true;
@@ -5522,14 +5507,20 @@ ${message.content}`;
     return { ok: true as const, text: reply, replyReceipt: returned.receipt, provider: returned.receipt?.provider ?? "not reported", model: returned.receipt?.model };
   }
 
-  async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false) {
-    if (text && (taskStream.current?.active || serverDictationRef.current || dictationRef.current.phase === "recording" || document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]') || voiceSession.current?.isCapturing)) {
-      void liveAnswer;
+  async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false, browserReadAloud = false) {
+    const captureBusy = () => {
+      const session = voiceSession.current;
+      const heldMic = session?.isCapturing && !session.isMuted && loadVoiceSettings(preferenceStorage).activation === "push_to_talk";
+      return taskStream.current?.active || serverDictationRef.current || dictationRef.current.phase === "recording"
+        || document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]')
+        || (session?.isCapturing && (!liveAnswer || heldMic));
+    };
+    if (text && captureBusy()) {
       return { ok: false as const, error: "Microphone in use. The reply is available as text." };
     }
     const stages = loadVoiceStages(preferenceStorage);
     const inputProvider = replay?.inputProvider ?? stages.inputProvider;
-    const outputProvider = replay?.outputProvider ?? stages.outputProvider;
+    const outputProvider = replay?.outputProvider ?? (browserReadAloud ? "browser" : stages.outputProvider);
     if (currentFreeOnly.current && (!(text || replay?.reply) || outputProvider !== "browser")) { setError("Free-only mode is on. Cloud voice requires a billable provider. Browser dictation is still available when supported."); return { ok: false as const, error: "Free-only mode is on. Cloud voice requires a billable provider. Browser dictation is still available when supported." }; }
     interruptSpeakPlayback();
     const generation = ++speakGenRef.current;
@@ -5648,42 +5639,48 @@ ${message.content}`;
             setNotice("Reply saved. Speech output is muted.");
             return;
           }
-          if (outputProvider === "browser") {
-            const playback = new AbortController();
-            browserPlaybackAbort.current = playback;
-            const stop = () => playback.abort();
-            abort.signal.addEventListener("abort", stop, { once: true });
-            try {
-              await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume });
-              if (current()) {
-                voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
-                voiceReceipt = recordVoicePlayback(voiceReceipt, "played");
-                setNotice("Browser speech finished playing the reply.");
-              }
-            } catch (cause) {
-              voiceReceipt = recordVoicePlayback(voiceReceipt, playback.signal.aborted ? "interrupted" : "failed");
-              if (playback.signal.aborted && current() && (voiceOutput.current.muted || !voiceOutput.current.volume)) { muted = true; setNotice("Reply saved. Speech output is muted."); }
-              else throw cause;
-            } finally {
-              abort.signal.removeEventListener("abort", stop);
-              if (browserPlaybackAbort.current === playback) browserPlaybackAbort.current = null;
-              if (current()) persistVoiceEvidence();
-            }
-            return;
-          }
-          window.speechSynthesis?.cancel();
-          voiceSession.current?.interruptPlayback();
-          const pace = preferenceStorage.getItem("adrian-speak-rate");
-          const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
+          if (captureBusy()) throw Error("Microphone in use. The reply is available as text.");
+          const resumeMicrophone = voiceSession.current?.pauseForReadAloud();
           try {
-            await sharedAudioOutput.playMpegBase64(audio, {
-              rate: pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1,
-              volume: Number.isFinite(volume) ? volume / 100 : 1,
-            });
-            voiceReceipt = recordVoicePlayback(voiceReceipt, generation === speakGenRef.current && !abort.signal.aborted ? "played" : "interrupted");
-          } catch (cause) { voiceReceipt = recordVoicePlayback(voiceReceipt, abort.signal.aborted ? "interrupted" : "failed"); throw cause; }
-          finally { persistVoiceEvidence(); }
-          if (current()) setNotice(spokeProvider ? `${spokeProvider} spoke this reply.` : "The reply was spoken.");
+            if (outputProvider === "browser") {
+              const playback = new AbortController();
+              browserPlaybackAbort.current = playback;
+              const stop = () => playback.abort();
+              abort.signal.addEventListener("abort", stop, { once: true });
+              try {
+                await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume });
+                if (current()) {
+                  voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
+                  voiceReceipt = recordVoicePlayback(voiceReceipt, "played");
+                  setNotice("Browser speech finished playing the reply.");
+                }
+              } catch (cause) {
+                voiceReceipt = recordVoicePlayback(voiceReceipt, playback.signal.aborted ? "interrupted" : "failed");
+                if (playback.signal.aborted && current() && (voiceOutput.current.muted || !voiceOutput.current.volume)) { muted = true; setNotice("Reply saved. Speech output is muted."); }
+                else throw cause;
+              } finally {
+                abort.signal.removeEventListener("abort", stop);
+                if (browserPlaybackAbort.current === playback) browserPlaybackAbort.current = null;
+                if (current()) persistVoiceEvidence();
+              }
+              return;
+            }
+            window.speechSynthesis?.cancel();
+            voiceSession.current?.interruptPlayback();
+            const pace = preferenceStorage.getItem("adrian-speak-rate");
+            const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
+            try {
+              await sharedAudioOutput.playMpegBase64(audio, {
+                rate: pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1,
+                volume: Number.isFinite(volume) ? volume / 100 : 1,
+              });
+              voiceReceipt = recordVoicePlayback(voiceReceipt, generation === speakGenRef.current && !abort.signal.aborted ? "played" : "interrupted");
+            } catch (cause) { voiceReceipt = recordVoicePlayback(voiceReceipt, abort.signal.aborted ? "interrupted" : "failed"); throw cause; }
+            finally { persistVoiceEvidence(); }
+            if (current()) setNotice(spokeProvider ? `${spokeProvider} spoke this reply.` : "The reply was spoken.");
+          } finally {
+            resumeMicrophone?.();
+          }
         },
       },
       reportFailure: (message, action, target, retry) => {
@@ -5779,6 +5776,7 @@ ${message.content}`;
   }
 
   function setVoiceMicMuted(desired: boolean) {
+    if (!desired && speakAbortRef.current) interruptSpeakPlayback();
     const decided = nextMuteState(voiceMutedRef.current, desired);
     if (!decided.changed) return;
     voiceMutedRef.current = decided.muted;
@@ -6455,6 +6453,9 @@ ${message.content}`;
       let turnNumber = 0;
       const session: RealtimeVoiceSession = new RealtimeVoiceSession(
         {
+          onPlaybackPause: (paused) => {
+            if (voiceSession.current === session) setPlaybackPausedSession(paused ? session : null);
+          },
           onTranscript: (text) => {
             if (!isCurrent()) return;
             const turn = ++turnNumber;
@@ -8209,18 +8210,13 @@ ${message.content}`;
               memoryChoice={active?.memory ?? memoryChoice}
               mode={active?.autonomy ?? autonomy}
               onMemoryChange={(next) => {
-                if (!active) {
-                  setMemoryChoice(next);
-                  return;
-                }
-                setWs((prev) =>
-                  pushAudit(
-                    { ...prev, chats: prev.chats.map((chat) => (chat.id === active.id ? { ...chat, memory: next } : chat)) },
-                    next === "on" ? "memory_on" : "memory_off",
-                    active.id,
-                    next === "on" ? "owner enabled retrieval" : "retrieval stopped",
-                  ),
-                );
+                if (active) setWs(prev => changeChatMemory(prev, active.id, next));
+                else setMemoryChoice(next);
+              }}
+              onConversationRecallChange={enabled => {
+                if (!active || busy || wsRef.current.halted) return;
+                setWs(prev => ({ ...prev, chats: prev.chats.map(chat => chat.id === active.id && !chat.temporary && chat.memory === "on"
+                  ? { ...chat, updatedAt: new Date().toISOString(), contextPolicy: { ...chat.contextPolicy, projectConversations: enabled } } : chat) }));
               }}
               onComposerMode={(next) => {
                 setAutonomy(next);
@@ -8370,7 +8366,7 @@ ${message.content}`;
                           type="button"
                           className="min-h-11 rounded-panel border border-line px-3 text-sm"
                           onClick={() =>
-                            requestProtected("delete", `delete-project:${project.id}`, `Delete “${project.name}”`, "Chats and files stay in the workspace and are unlinked. Project notes are archived with their original scope so they cannot become global memory. Only the project record is removed.", "Approve delete", () => {
+                            requestProtected("delete", `delete-project:${project.id}`, `Delete “${project.name}”`, "Chats and library files stay in the workspace and are unlinked. Project notes retain their original archived scope. Saved Work project files remain isolated and are unavailable after removing the project record; review and copy any needed files before deleting.", "Approve delete", () => {
                               if (draftOwner) setQueueInScope(JSON.stringify([draftOwner, ["work-tasks", project.id]]), true, EMPTY_CUE);
                               setWs((prev) =>
                                 pushAudit(
@@ -9886,6 +9882,7 @@ ${message.content}`;
         onSignIn={() => { setSpeakStageOpen(false); window.location.assign("/login?next=" + encodeURIComponent(loginReturnPath(true))); }}
         recording={taskRecording}
         onVoice={applyVoiceChoice}
+        playbackPaused={Boolean(playbackPausedSession && playbackPausedSession === voiceSession.current)}
         micMuted={voiceMuted}
         onMicMute={setVoiceMicMuted}
         onSelectedSpeak={async () => { await speak(""); }}

@@ -25,6 +25,17 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   voiceId: "eve",
 };
 
+/** New accounts use the browser voice for automatic replies until the owner chooses a provider. */
+export function autoReadOutput(storage: Pick<Storage, "getItem">): "browser" | "selected" | null {
+  try {
+    const saved = storage.getItem("adrian-speak-auto-read");
+    if (saved === null) return "browser";
+    return saved === "on" ? "selected" : null;
+  } catch {
+    return null;
+  }
+}
+
 export function loadVoiceSettings(storage: Pick<Storage, "getItem"> | null | undefined): VoiceSettings {
   try {
     const raw = storage?.getItem(VOICE_SETTINGS_KEY);

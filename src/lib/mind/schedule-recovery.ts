@@ -24,11 +24,11 @@ export function scheduleRecovery(job: {
     if (!zone.ok) return { dueCount: 0, nextRunAt: job.nextRunAt, overdue: false };
     let next = job.nextRunAt;
     let dueCount = 0;
-    while (next <= now && dueCount < 366) {
+    while (Date.parse(next) <= at && dueCount < 366) {
       dueCount += 1;
       next = nextClock(next, zone.zone, job.clockHour, job.clockMinute ?? 0, next).at;
     }
-    if (next <= now) next = nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0, job.nextRunAt).at;
+    if (Date.parse(next) <= at) next = nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0, job.nextRunAt).at;
     return { dueCount, nextRunAt: next, overdue: dueCount > 1 };
   }
   const interval = Math.max(5, Math.min(10_080, job.intervalMinutes || 1440)) * 60_000;

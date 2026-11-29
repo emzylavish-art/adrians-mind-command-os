@@ -19,7 +19,7 @@ export async function handleKimiRuntime(request: Request): Promise<Response> {
   } catch {
     return json({ ok: false, error: "Sign in is required." }, 401);
   }
-  const probe = await probeKimiAcp(process.env.KIMI_BIN || "kimi");
+  const probe = await probeKimiAcp(process.env.KIMI_BIN || undefined);
   const created = probe.status === "session_created";
   return json({
     ok: created || probe.status === "authentication_required",
