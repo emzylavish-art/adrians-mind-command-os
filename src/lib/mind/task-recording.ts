@@ -9,6 +9,15 @@ export function recordingEndsWithDocument(event: { type: string; persisted?: boo
   return event.type === "pagehide" || event.type === "beforeunload";
 }
 
+/** Stop tracks and the recorder without inventing a user-facing notice. */
+export function releaseTaskCapture(stream: MediaStream | null, recorder: { stop: () => Promise<unknown> }): null {
+  stream?.getTracks().forEach((track) => {
+    try { track.stop(); } catch { /* already stopped */ }
+  });
+  void recorder.stop().catch(() => undefined);
+  return null;
+}
+
 export function createTaskRecorder(): TaskRecorder {
   let recorder: MediaRecorder | null = null;
   let chunks: Blob[] = [];

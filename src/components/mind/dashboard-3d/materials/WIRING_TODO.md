@@ -43,5 +43,6 @@ edgeGroup.add(mesh);
 - Optional: `getMaxTextureSize` → `createPaperGrainTexture({ maxTextureSize: renderer.capabilities.maxTextureSize })`.
 
 ## Next painter candidate
-- Context-restore rebinding: after `webglcontextrestored`, the kit recreates `paperGrainTexture`/`starSpriteTexture`, but materials that captured the old texture objects (e.g. star `map`) still reference disposed ones; add a rebind pass over `kit.tracked`.
 - Lore plaque text atlas (queue tail).
+
+Context restore recreates `paperGrainTexture` and `starSpriteTexture`, then `rebindCapturedTextures` replaces those identities on `kit.tracked` and `kit.trackedSkies`. Universe bot glows read `kit.starSpriteTexture` when rebuilt, so they do not keep the disposed sprite map.

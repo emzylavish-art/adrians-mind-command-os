@@ -368,7 +368,6 @@ export function UniverseScene({ data, reducedMotion: requestedReducedMotion, fil
 
 
 
-    const starTex = kit.starSpriteTexture;
     const botGroup = new THREE.Group();
     scene.add(botGroup);
     const edgeGroup = new THREE.Group();
@@ -454,7 +453,7 @@ export function UniverseScene({ data, reducedMotion: requestedReducedMotion, fil
         botMeshes.push(mesh);
 
         const glowMat = new THREE.SpriteMaterial({
-          map: starTex,
+          map: kit.starSpriteTexture,
           color,
           transparent: true,
           depthWrite: false,
@@ -1398,7 +1397,6 @@ export function UniverseScene({ data, reducedMotion: requestedReducedMotion, fil
       disposePages();
       pageGeo.dispose();
       travelerGeo.dispose();
-      starTex.dispose();
       skyMat.map?.dispose();
       skyMat.dispose();
       disposePainterlyKit(kit);

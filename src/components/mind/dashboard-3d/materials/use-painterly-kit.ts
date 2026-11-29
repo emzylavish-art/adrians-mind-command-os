@@ -40,6 +40,7 @@ import {
 } from "./ink-wash-edge.ts";
 import { createNebulaSkyMaterial, type NebulaTextureOptions } from "./nebula-sky.ts";
 import { createPaperGrainTexture, sanitizeShaderTime } from "./paper-grain.ts";
+import { rebindCapturedTextures } from "./texture-rebind.ts";
 
 export type PainterlyKitOptions = {
   pass?: PainterlyPassOptions;
@@ -186,6 +187,8 @@ export function attachPainterlyContextHandlers(
   };
   const onRestored = () => {
     kit.contextLost = false;
+    const previousStar = kit.starSpriteTexture;
+    const previousGrain = kit.paperGrainTexture;
     // Recreate upload textures (old GPU ids are invalid after context loss)
     try {
       kit.starSpriteTexture.dispose();
@@ -199,6 +202,7 @@ export function attachPainterlyContextHandlers(
     }
     kit.starSpriteTexture = createStarSpriteTexture();
     kit.paperGrainTexture = createPaperGrainTexture({ size: 256, seed: 7 });
+    rebindCapturedTextures(kit, { star: previousStar, grain: previousGrain }, { star: kit.starSpriteTexture, grain: kit.paperGrainTexture });
     rebuild?.();
   };
   canvas.addEventListener("webglcontextlost", onLost, false);
