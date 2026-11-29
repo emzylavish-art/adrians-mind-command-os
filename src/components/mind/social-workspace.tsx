@@ -50,6 +50,7 @@ export default function SocialWorkspace({ onReturn, returnHref, ownerId = null }
       }, { once: true, signal: lifetime.signal });
       script.addEventListener("error", () => { setStatus("failed"); }, { once: true, signal: lifetime.signal });
       outlet.replaceChildren(panel);
+      panel.dataset.socialOwner = ownerId ?? "";
       panel.append(script);
     })().catch(() => {
       if (!lifetime.signal.aborted) {

@@ -46,20 +46,38 @@ export function signOutTimeoutMs(livePreview) {
  * Drop the origin-wide Social connection after sign-out is confirmed.
  * Draft maps are removed so the next account in this tab cannot read them.
  * Social's own sign-out button still discards the current unsaved reply.
- * @param {{ removeItem?: (key: string) => void } | null | undefined} sessionStore
+ * The generation advances so a later signed-out save is not treated as the
+ * returning account's saved connection. A save made while signed in records
+ * the same generation; a missing generation still permits the first observation.
+ * @param {{ removeItem?: (key: string) => void, getItem?: (key: string) => string | null, setItem?: (key: string, value: string) => void } | null | undefined} sessionStore
  * @param {{ removeItem?: (key: string) => void, key?: (index: number) => string | null, length?: number } | null | undefined} localStore
  */
 export function clearRememberedSocialConnection(sessionStore, localStore) {
+  forgetRememberedSocialConnection(sessionStore, localStore);
+  forgetStorageKey(sessionStore, SOCIAL_CONNECTION_OWNER_KEY);
+  const current = readStorageKey(sessionStore, SOCIAL_CONNECTION_GENERATION_KEY);
+  const next = String((Number(current) || 0) + 1);
+  writeStorageKey(sessionStore, SOCIAL_CONNECTION_GENERATION_KEY, next);
+}
+
+/**
+ * Remove the connection without advancing the generation. Used when a saved
+ * generation does not match the clear that already happened.
+ * @param {{ removeItem?: (key: string) => void } | null | undefined} sessionStore
+ * @param {{ removeItem?: (key: string) => void, key?: (index: number) => string | null, length?: number } | null | undefined} localStore
+ */
+export function forgetRememberedSocialConnection(sessionStore, localStore) {
   /**
    * @param {{ removeItem?: (key: string) => void } | null | undefined} storage
    * @param {string} key
    */
   function forget(storage, key) {
-    try { storage?.removeItem?.(key); } catch { /* private mode */ }
+    forgetStorageKey(storage, key);
   }
   forget(sessionStore, "adrian-secret");
   forget(localStore, "adrian-secret");
   forget(localStore, "adrian-base");
+  forget(sessionStore, SOCIAL_CONNECTION_SAVED_GENERATION_KEY);
   const drafts = [];
   try {
     const length = localStore?.length ?? 0;
@@ -73,6 +91,46 @@ export function clearRememberedSocialConnection(sessionStore, localStore) {
 
 /** Same-tab stamp. A reload of the same account must not wipe the connection. */
 export const SOCIAL_CONNECTION_OWNER_KEY = "amcos.social-connection-owner.v1";
+/** Advanced only by a confirmed clear. A signed-out save cannot copy this value. */
+export const SOCIAL_CONNECTION_GENERATION_KEY = "amcos.social-connection-generation.v1";
+/** Written by a signed-in Social save. It must equal the generation to be kept. */
+export const SOCIAL_CONNECTION_SAVED_GENERATION_KEY = "amcos.social-connection-saved-generation.v1";
+
+/**
+ * @param {{ getItem?: (key: string) => string | null } | null | undefined} storage
+ * @param {string} key
+ */
+function readStorageKey(storage, key) {
+  try { return storage?.getItem?.(key) ?? ""; } catch { return ""; }
+}
+
+/**
+ * @param {{ setItem?: (key: string, value: string) => void } | null | undefined} storage
+ * @param {string} key
+ * @param {string} value
+ */
+function writeStorageKey(storage, key, value) {
+  try { storage?.setItem?.(key, value); } catch { /* private mode */ }
+}
+
+/**
+ * @param {{ removeItem?: (key: string) => void } | null | undefined} storage
+ * @param {string} key
+ */
+function forgetStorageKey(storage, key) {
+  try { storage?.removeItem?.(key); } catch { /* private mode */ }
+}
+
+/**
+ * No generation means this tab has not confirmed a clear. An existing
+ * connection may be the pre-stamp copy and is kept on first observation.
+ * @param {{ getItem?: (key: string) => string | null } | null | undefined} sessionStore
+ */
+export function socialConnectionGenerationAllows(sessionStore) {
+  const generation = readStorageKey(sessionStore, SOCIAL_CONNECTION_GENERATION_KEY);
+  if (!generation) return true;
+  return readStorageKey(sessionStore, SOCIAL_CONNECTION_SAVED_GENERATION_KEY) === generation;
+}
 
 /**
  * First observation stamps the account and keeps the connection. A different
@@ -92,7 +150,7 @@ export function socialConnectionOwnerAction(previousOwner, nextOwner) {
 /**
  * Apply the owner decision before Social reads session storage.
  * @param {{ getItem?: (key: string) => string | null, setItem?: (key: string, value: string) => void, removeItem?: (key: string) => void } | null | undefined} sessionStore
- * @param {{ removeItem?: (key: string) => void, key?: (index: number) => string | null, length?: number } | null | undefined} localStore
+ * @param {{ getItem?: (key: string) => string | null, removeItem?: (key: string) => void, key?: (index: number) => string | null, length?: number } | null | undefined} localStore
  * @param {string | null | undefined} nextOwner
  * @returns {"keep" | "stamp" | "clear"}
  */
@@ -100,11 +158,37 @@ export function applySocialConnectionOwner(sessionStore, localStore, nextOwner) 
   let previous = "";
   try { previous = sessionStore?.getItem?.(SOCIAL_CONNECTION_OWNER_KEY) ?? ""; } catch { previous = ""; }
   const action = socialConnectionOwnerAction(previous, nextOwner);
+  const next = typeof nextOwner === "string" ? nextOwner.trim() : "";
+  if (!next) return action;
+  let dropped = false;
+  if (!socialConnectionGenerationAllows(sessionStore)) {
+    forgetRememberedSocialConnection(sessionStore, localStore);
+    dropped = true;
+  }
   if (action === "clear") clearRememberedSocialConnection(sessionStore, localStore);
   if (action === "stamp" || action === "clear") {
     try { sessionStore?.setItem?.(SOCIAL_CONNECTION_OWNER_KEY, String(nextOwner).trim()); } catch { /* private mode */ }
   }
-  return action;
+  if (!dropped && action !== "clear") authorizeObservedSocialConnection(sessionStore, localStore);
+  return dropped || action === "clear" ? "clear" : action;
+}
+
+/**
+ * A first observation of an existing connection records a matching generation
+ * so a later confirmed clear can tell it from a signed-out replacement.
+ * @param {{ getItem?: (key: string) => string | null, setItem?: (key: string, value: string) => void } | null | undefined} sessionStore
+ * @param {{ getItem?: (key: string) => string | null } | null | undefined} localStore
+ */
+function authorizeObservedSocialConnection(sessionStore, localStore) {
+  if (readStorageKey(sessionStore, SOCIAL_CONNECTION_GENERATION_KEY)) return;
+  const hasConnection = Boolean(
+    readStorageKey(sessionStore, "adrian-secret")
+    || readStorageKey(localStore, "adrian-secret")
+    || readStorageKey(localStore, "adrian-base"),
+  );
+  if (!hasConnection) return;
+  writeStorageKey(sessionStore, SOCIAL_CONNECTION_GENERATION_KEY, "1");
+  writeStorageKey(sessionStore, SOCIAL_CONNECTION_SAVED_GENERATION_KEY, "1");
 }
 
 /**

@@ -34,6 +34,9 @@ test("another account cannot read the previous Social connection from this origi
   assert.match(command, /applySocialConnectionOwner\(window\.sessionStorage, window\.localStorage, account\?\.id \?\? null\)/);
   assert.match(command, /key=\{account\?\.id \?\? "signed-out"\}/);
   assert.match(command, /ownerId=\{account\?\.id \?\? null\}/);
+  const ownerStamp = shell.indexOf("panel.dataset.socialOwner = ownerId ?? \"\"");
+  const append = shell.indexOf("panel.append(script)");
+  assert.ok(ownerStamp >= 0 && append > ownerStamp);
 });
 
 test("an embedded Social workspace cannot restyle or reroute the host page", () => {
@@ -67,4 +70,14 @@ test("embedded form writes read the submitted controls before the request yields
     assert.match(body, /const form = event\.currentTarget/, marker);
     assert.doesNotMatch(body, /event\.target/, marker);
   }
+});
+
+test("a signed-out Social save cannot authorize itself after a confirmed clear", () => {
+  const save = app.slice(app.indexOf('$("#save-connect").onclick'), app.indexOf('$("#sign-out").onclick'));
+  assert.match(save, /socialRoot\?\.dataset\.socialOwner/);
+  assert.match(save, /amcos\.social-connection-generation\.v1/);
+  assert.match(save, /amcos\.social-connection-saved-generation\.v1/);
+  assert.match(save, /if \(signedInOwner\)/);
+  const dispose = app.slice(app.indexOf("adrian-social:dispose"));
+  assert.match(dispose, /activeRefresh\?\.abort\(\)/);
 });

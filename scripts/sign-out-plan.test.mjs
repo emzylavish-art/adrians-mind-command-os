@@ -11,6 +11,8 @@ import {
   signOutTimeoutMs,
   applySocialConnectionOwner,
   socialConnectionOwnerAction,
+  SOCIAL_CONNECTION_GENERATION_KEY,
+  SOCIAL_CONNECTION_SAVED_GENERATION_KEY,
 } from "./sign-out-plan.mjs";
 
 const TEST_TIMEOUT_MS = 20;
@@ -36,6 +38,8 @@ test("confirmed sign-out can drop the Social secret without dropping it on failu
   const storage = (map) => ({
     get length() { return map.size; },
     key: (index) => [...map.keys()][index] ?? null,
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => map.set(key, value),
     removeItem: (key) => map.delete(key),
   });
   let cleared = false;
@@ -51,7 +55,10 @@ test("confirmed sign-out can drop the Social secret without dropping it on failu
     timeoutMs: TEST_TIMEOUT_MS,
   });
   assert.equal(cleared, true);
-  assert.equal(session.size, 0);
+  assert.equal(session.has("adrian-secret"), false);
+  assert.equal(session.has("amcos.social-connection-owner.v1"), false);
+  assert.equal(session.has(SOCIAL_CONNECTION_SAVED_GENERATION_KEY), false);
+  assert.equal(session.get(SOCIAL_CONNECTION_GENERATION_KEY), "1");
   assert.equal(local.has("adrian-base"), false);
   assert.equal(local.has("adrian-draft-edits:scope"), false);
   assert.equal(local.get("amcos.theme.v1"), "dark");
@@ -65,6 +72,63 @@ test("confirmed sign-out can drop the Social secret without dropping it on failu
     timeoutMs: TEST_TIMEOUT_MS,
   }));
   assert.equal(kept.get("adrian-secret"), "still-signed-in");
+});
+
+test("a connection typed after confirmed sign-out is not kept for the returning account", () => {
+  const session = new Map([
+    ["adrian-secret", "owner-secret"],
+    ["amcos.social-connection-owner.v1", "owner-a"],
+    [SOCIAL_CONNECTION_GENERATION_KEY, "1"],
+    [SOCIAL_CONNECTION_SAVED_GENERATION_KEY, "1"],
+  ]);
+  const local = new Map([
+    ["adrian-base", "https://social.example"],
+    ["adrian-draft-edits:scope", "unsaved reply"],
+    ["amcos.theme.v1", "dark"],
+  ]);
+  const storage = (map) => ({
+    get length() { return map.size; },
+    key: (index) => [...map.keys()][index] ?? null,
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => map.set(key, value),
+    removeItem: (key) => map.delete(key),
+  });
+  clearRememberedSocialConnection(storage(session), storage(local));
+  session.set("adrian-secret", "planted-while-signed-out");
+  local.set("adrian-base", "https://plant.example");
+  local.set("adrian-draft-edits:plant", "planted reply");
+  assert.equal(applySocialConnectionOwner(storage(session), storage(local), null), "keep");
+  assert.equal(session.get("adrian-secret"), "planted-while-signed-out");
+  assert.equal(applySocialConnectionOwner(storage(session), storage(local), "owner-a"), "clear");
+  assert.equal(session.has("adrian-secret"), false);
+  assert.equal(local.has("adrian-base"), false);
+  assert.equal(local.has("adrian-draft-edits:plant"), false);
+  assert.equal(local.get("amcos.theme.v1"), "dark");
+  assert.equal(session.get("amcos.social-connection-owner.v1"), "owner-a");
+  session.set("adrian-secret", "saved-after-return");
+  local.set("adrian-base", "https://social.example");
+  session.set(SOCIAL_CONNECTION_SAVED_GENERATION_KEY, session.get(SOCIAL_CONNECTION_GENERATION_KEY));
+  assert.equal(applySocialConnectionOwner(storage(session), storage(local), "owner-a"), "keep");
+  assert.equal(session.get("adrian-secret"), "saved-after-return");
+  assert.equal(local.get("adrian-base"), "https://social.example");
+});
+
+test("the first observation still keeps a connection saved before any confirmed clear", () => {
+  const session = new Map([["adrian-secret", "already-saved"]]);
+  const local = new Map([["adrian-base", "https://social.example"]]);
+  const storage = (map) => ({
+    get length() { return map.size; },
+    key: (index) => [...map.keys()][index] ?? null,
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => map.set(key, value),
+    removeItem: (key) => map.delete(key),
+  });
+  assert.equal(applySocialConnectionOwner(storage(session), storage(local), "owner-a"), "stamp");
+  assert.equal(session.get("adrian-secret"), "already-saved");
+  assert.equal(session.get(SOCIAL_CONNECTION_GENERATION_KEY), "1");
+  assert.equal(session.get(SOCIAL_CONNECTION_SAVED_GENERATION_KEY), "1");
+  assert.equal(applySocialConnectionOwner(storage(session), storage(local), "owner-a"), "keep");
+  assert.equal(session.get("adrian-secret"), "already-saved");
 });
 
 test("a different account drops the Social connection and the same account does not", () => {
