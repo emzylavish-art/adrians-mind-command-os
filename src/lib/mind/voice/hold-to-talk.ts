@@ -37,7 +37,7 @@ const BLOCKED_ROLE_SET = new Set<string>(HOLD_TO_TALK_BLOCKED_ROLES);
 export const HOLD_TO_TALK_BLOCKED_CLOSEST =
   "button, a, summary, input, textarea, select, [contenteditable='true'], [role='button'], [role='link'], [role='tab'], [role='option'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='checkbox'], [role='radio'], [role='switch'], [role='slider'], [role='spinbutton'], [role='listbox'], [role='combobox'], [role='treeitem'], [role='gridcell'], [role='summary'], [role='searchbox'], [role='textbox'], [aria-modal='true'], [role='dialog'], [role='alertdialog']";
 
-function tagNameOf(target: EventTarget | null): string {
+function tagNameOf(target: KeyboardPathNode | null): string {
   if (!target || typeof target !== "object") return "";
   const el = target as { tagName?: unknown; nodeName?: unknown };
   const raw = typeof el.tagName === "string" ? el.tagName : typeof el.nodeName === "string" ? el.nodeName : "";
