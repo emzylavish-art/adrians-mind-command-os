@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyNotionRecoveryCheck, NOTION_CHECK_UNREACHABLE } from "./notion-recovery-check.ts";
+import { applyNotionRecoveryCheck, NOTION_CHECK_UNREACHABLE, visibleNotionCheck } from "./notion-recovery-check.ts";
 
 const pending = { id: "recovery-a", pending: true, message: "Checking the saved operation…" };
 
@@ -33,4 +33,11 @@ test("a late result after navigation or an owner change is ignored", () => {
   assert.equal(staleGeneration, pending);
   assert.equal(staleId, pending);
   assert.equal(gone, pending);
+});
+
+test("a completed check remains visible after its recovery entry closes", () => {
+  const done = { id: "recovery-a", pending: false, message: "Verified the saved write on the original Notion page." };
+  assert.equal(visibleNotionCheck(done, null), done);
+  assert.equal(visibleNotionCheck(pending, "recovery-b"), null);
+  assert.equal(visibleNotionCheck(pending, "recovery-a"), pending);
 });

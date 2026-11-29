@@ -3,7 +3,7 @@ import { getBearerToken } from "@/lib/auth/client";
 import type { FinancialLedgerRow, FinancialSnapshot } from "@/lib/mind/financial-policy";
 import { buildDraftKey, parseBuildDraft } from "@/lib/mind/kimi/build-review";
 import { buildResultKey, parseBuildResult } from "@/lib/mind/kimi/build-result";
-import { applyNotionRecoveryCheck, type NotionRecoveryCheck } from "@/lib/mind/notion-recovery-check";
+import { applyNotionRecoveryCheck, visibleNotionCheck, type NotionRecoveryCheck } from "@/lib/mind/notion-recovery-check";
 import type { Chat, Workspace } from "@/lib/mind/types";
 
 type Destination = "account" | "models" | "connections" | "permissions" | "runs" | "scheduled" | "activity" | "voice" | "profile" | "dashboard" | "build" | "conversation" | "tools" | "skills";
@@ -79,12 +79,19 @@ export function WorkspaceControlCenter({ account, ownerId, thread, workProjectId
   const receipt = latestByTime(workspace.audit, (item) => item.at);
   const run = latestByTime(workspace.runs, (item) => item.updatedAt);
   const unresolved = latestByTime((workspace.recovery ?? []).filter((item) => item.state === "open"), (item) => item.at);
+  const recoveryId = unresolved?.id ?? null;
   useEffect(() => {
     checkGeneration.current += 1;
     activeCheck.current = null;
     setCheck(null);
-  }, [ownerId, unresolved?.id]);
-  const visibleCheck = check?.id === unresolved?.id ? check : null;
+  }, [ownerId]);
+  useEffect(() => {
+    if (!activeCheck.current || activeCheck.current.id === recoveryId) return;
+    checkGeneration.current += 1;
+    activeCheck.current = null;
+    setCheck((current) => current?.pending ? null : current);
+  }, [recoveryId]);
+  const visibleCheck = visibleNotionCheck(check, recoveryId);
   const checkable = unresolved?.action === "notion_operation" && Boolean(unresolved.operationId && unresolved.workspaceId && unresolved.pageId && unresolved.text && unresolved.chatId);
   const recordedUsage = workspace.usage.filter((item) => item.kind === "actual" && (item.promptTokens != null || item.completionTokens != null)).length;
   const sections: { title: string; detail: string; actions: { label: string; target: Destination; id?: string }[] }[] = [
@@ -119,7 +126,7 @@ export function WorkspaceControlCenter({ account, ownerId, thread, workProjectId
           {unresolved.operationId && <p className="break-all text-sm">Operation · {unresolved.operationId}</p>}
           {unresolved.outcome && <p className="text-sm">Saved outcome · {unresolved.outcome.replaceAll("_", " ")}</p>}
           <div className="flex flex-wrap gap-2">
-            {checkable && <button type="button" disabled={visibleCheck?.pending === true} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => {
+            {checkable && <button type="button" disabled={visibleCheck?.id === unresolved.id && visibleCheck.pending} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => {
               const requestId = unresolved.id;
               const request = { id: requestId, generation: ++checkGeneration.current };
               activeCheck.current = request;

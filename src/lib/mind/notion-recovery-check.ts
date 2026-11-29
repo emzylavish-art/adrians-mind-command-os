@@ -22,3 +22,9 @@ export function applyNotionRecoveryCheck(
   const message = result.ok ? result.message.trim() : "";
   return { id: request.id, pending: false, message: message || NOTION_CHECK_UNREACHABLE };
 }
+
+/** A finished check stays visible after its entry closes. A pending check does not follow a different entry. */
+export function visibleNotionCheck(check: NotionRecoveryCheck | null, recoveryId: string | null): NotionRecoveryCheck | null {
+  if (!check || (check.pending && check.id !== recoveryId)) return null;
+  return check;
+}
