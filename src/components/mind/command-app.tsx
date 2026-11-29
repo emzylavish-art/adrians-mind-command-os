@@ -31,7 +31,7 @@ import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
 import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES } from "@/lib/mind/knowledge";
 import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
-import { memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
+import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
 import { loadMindCopy, readExecutionControl } from "@/lib/mind/server";
 import { MediaRecoveryPanel } from "@/components/mind/media/media-recovery-panel";
@@ -377,7 +377,7 @@ import {
   createChat,
   openBotChat,
   loadWorkspace,
-  memoriesForChat,
+  memoriesForChat, changeChatMemory,
   mergeWorkspace,
   replaceFromArchive,
   packWorkspace,
@@ -2890,15 +2890,20 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     },
     open(target) {
       if (target !== "speak" && speakStageOpenRef.current && !speakMinimized) closeSpeakStage();
-      if (target === "wrapper") window.location.assign("/gpt-wrapper");
+      if (target === "explore") window.location.assign("/explore");
+      else if (target === "wrapper") window.location.assign("/gpt-wrapper");
       else if (target === "speak") openSpeakStage();
       else if (target === "social") openSocial();
       else if (target === "controls") openControlCenter();
       else { setView(target); setNavOpen(false); closeMenus(); }
     },
     pane(target) { if (speakStageOpenRef.current && !speakMinimized) closeSpeakStage(); setSettingsPane(target); setView("settings"); setNavOpen(false); closeMenus(); },
+    index: ready && !accountPending && account?.id === draftOwner && turnOwner.current === draftOwner ? paletteSearchIndex : null,
+    totals: { projects: ws.projects.length, runs: ws.runs.length, schedules: ws.schedules.length },
     search(query, open) {
-      const results = queryPaletteIndex(paletteSearchIndex, query);
+      const results = queryPaletteIndex(paletteSearchIndex, query).filter(hit =>
+        !hit.ref || (hit.view !== "memory" && (hit.view !== "chat" && hit.view !== "code" ||
+          hit.ref === active?.id || (open && hit.label.toLowerCase() === query.toLowerCase() && !hit.temporary))));
       if (!results.length) return "No workspace item matched " + query + ".";
       if (open) {
         const exact = results.filter(hit => hit.label.toLowerCase() === query.toLowerCase());
@@ -3529,6 +3534,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
           })),
           memoryContext: [
             ...(options?.accessNotes ?? []),
+            ...conversationRecall(source, chat, text),
             ...relevantMemories(memoriesForChat(source, chat), text).map((item) => ({ id: item.id, text: item.text, authority: item.authority, sourceRef: item.sourceRef })),
           ],
           supportsHistoryImages: customRoute.ok && !activeLogic && !consultPlan
@@ -8203,18 +8209,13 @@ ${message.content}`;
               memoryChoice={active?.memory ?? memoryChoice}
               mode={active?.autonomy ?? autonomy}
               onMemoryChange={(next) => {
-                if (!active) {
-                  setMemoryChoice(next);
-                  return;
-                }
-                setWs((prev) =>
-                  pushAudit(
-                    { ...prev, chats: prev.chats.map((chat) => (chat.id === active.id ? { ...chat, memory: next } : chat)) },
-                    next === "on" ? "memory_on" : "memory_off",
-                    active.id,
-                    next === "on" ? "owner enabled retrieval" : "retrieval stopped",
-                  ),
-                );
+                if (active) setWs(prev => changeChatMemory(prev, active.id, next));
+                else setMemoryChoice(next);
+              }}
+              onConversationRecallChange={enabled => {
+                if (!active || busy || wsRef.current.halted) return;
+                setWs(prev => ({ ...prev, chats: prev.chats.map(chat => chat.id === active.id && !chat.temporary && chat.memory === "on"
+                  ? { ...chat, updatedAt: new Date().toISOString(), contextPolicy: { ...chat.contextPolicy, projectConversations: enabled } } : chat) }));
               }}
               onComposerMode={(next) => {
                 setAutonomy(next);

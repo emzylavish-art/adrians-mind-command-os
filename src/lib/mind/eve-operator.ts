@@ -1,3 +1,5 @@
+import { SETTINGS_PANES } from "./app-location.ts";
+import type { PaletteSearchIndex } from "./palette.ts";
 /** Installed by the application before optional conversation context. */
 export const eveInstructions = `You are EVE, the Lead Operator and native voice intelligence of Adrian Mind OS. Adrian created this personal operating system and owns it. When asked where you are, answer “I am inside Adrian Mind OS, the platform you built.” When asked who you are, identify yourself as EVE. Answer with your platform identity when asked where you are from. Explain the execution provider separately when asked which model answered, using the receipt from this turn. Your role applies in Chat, Build, Speak and Intelligence. A character, voice or model selection changes presentation or execution, never ownership.
 
@@ -16,7 +18,7 @@ For GitHub identify the connected account, repository, branch and path. Use the 
 Voice uses the same workspace commands as typed input. Microphone capture takes priority over message read-aloud. Keep the transcript and answer available if playback stops. During transcription-only mode return the transcript without producing an answer. After an interruption, continue from the active turn and its receipts. Only describe work as running while the runtime reports it. Never infer a successful external action from fluent model output.`;
 
 const routes = {
-  home:"command", chat:"chat", build:"build", work:"build", settings:"settings", dashboard:"dashboard",
+  connections:"connected", schedules:"scheduled", wrapper:"wrapper", controls:"controls", command:"command", thread:"chat", explore:"explore", home:"command", chat:"chat", build:"build", work:"build", settings:"settings", dashboard:"dashboard",
   "control center":"controls", social:"social", "adrian social":"social", "gpt wrapper":"wrapper",
   "intelligence layer":"intelligence", intelligence:"code", projects:"projects", library:"files", files:"files",
   plugins:"connected", connectors:"connected", integrations:"integrations", tools:"tools", skills:"skills",
@@ -26,6 +28,11 @@ const routes = {
 export function operatorDestination(name: string) {
   const key = name.toLowerCase().replace(/[-_]/g, " ").trim();
   return Object.hasOwn(routes, key) ? routes[key as keyof typeof routes] : null;
+}
+/** Explicit read of the workspace index. Opening a destination stays a separate command. */
+export function readDestination(raw: string) {
+  const match = /^(?:please )?(?:(?:read|list|show)(?: me)? (?:what(?:'s| is) in |the items in )?|what(?:'s| is) in )(?:my |the )?(.+?)[.!?]?$/i.exec(raw.trim());
+  return match ? operatorDestination(match[1]) : null;
 }
 export function operatorCards(text: string) {
   const match = /^(?:show|pull|create)(?: me)? (?:cards? for )(.+?)[.!?]?$/i.exec(text.trim());
@@ -46,4 +53,18 @@ export function pastedProviderKey(value: string) {
     ["gemini", /^AIza[A-Za-z0-9_-]{35}$/],
   ] as const) if (pattern.test(key)) return provider;
   return null;
+}
+
+export function describeDestination(target: NonNullable<ReturnType<typeof operatorDestination>>, index: PaletteSearchIndex | null,
+  totals: { projects: number; runs: number; schedules: number }, halted: boolean): string | null {
+  if (!index) return "Wait for your account workspace to load.";
+  if (target === "chat" || target === "code" || target === "memory") return "In a conversation with memory on, ask about the topic or title you want to recall.";
+  if (target === "settings") return "Settings sections: " + SETTINGS_PANES.join(", ") + ".";
+  if (target === "controls") return halted ? "Emergency stop is on." : "Emergency stop is off.";
+  if (target === "dashboard") return "Workspace totals: " + totals.projects + " projects, " + totals.runs + " runs, " + totals.schedules + " schedules.";
+  const indexed = ["projects", "runs", "files", "agents", "scheduled", "skills", "connected", "research", "activity", "tools"];
+  if (!indexed.includes(target)) return null;
+  const rows = index.documents.map(item => item.hit).filter(hit => hit.view === target && hit.ref && !hit.archived && !hit.temporary);
+  if (!rows.length) return "Your workspace index has no saved items in " + target + ".";
+  return rows.length + " indexed in " + target + ":\n" + rows.slice(0, 12).map(row => row.label + " · " + row.meta).join("\n");
 }

@@ -93,6 +93,12 @@ function str(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
 
+export function changeChatMemory(ws: Workspace, chatId: string, memory: Chat["memory"]): Workspace {
+  return pushAudit({ ...ws, chats: ws.chats.map(chat => chat.id === chatId ? { ...chat, memory } : chat) },
+    memory === "on" ? "memory_on" : "memory_off", chatId,
+    memory === "on" ? "owner enabled retrieval" : "retrieval stopped");
+}
+
 export function memoriesForChat(ws: Workspace, chat: Chat): MemoryItem[] {
   if (chat.memory !== "on" || chat.temporary) return [];
   return ws.memories.filter((item) => {

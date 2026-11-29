@@ -44,6 +44,13 @@ try {
   const owner = (await account.json()).user.id;
   await page.goto(url);
   const composer = page.locator("form[data-mind-chat-composer] textarea").first();
+  await composer.fill("What is in my Dashboard?");
+  await composer.press("Enter");
+  await page.locator("article.turn-assistant").filter({ hasText: "Workspace totals:" }).waitFor();
+  await composer.fill("list my projects");
+  await composer.press("Enter");
+  await page.locator("article.turn-assistant").filter({ hasText: /indexed in projects|no saved items in projects/ }).waitFor();
+  console.log("PASS: signed-in Chat reads Dashboard totals and the owner project index.");
   await composer.fill("open notifications settings");
   await composer.press("Enter");
   await page.waitForURL(/pane=notifications/);

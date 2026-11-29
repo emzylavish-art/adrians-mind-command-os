@@ -129,6 +129,7 @@ export function ChatPane({
   memoryChoice,
   mode,
   onMemoryChange,
+  onConversationRecallChange,
   onComposerMode,
   composerEffort,
   onComposerEffort,
@@ -258,6 +259,7 @@ export function ChatPane({
   voiceOverlayOpen: boolean;
   memoryChoice: "off" | "on";
   mode: Autonomy;
+  onConversationRecallChange?: (enabled: boolean) => void;
   onMemoryChange: (next: "off" | "on") => void;
   onComposerMode: (mode: Autonomy) => void;
   composerEffort: ComposerModeId;
@@ -593,7 +595,7 @@ export function ChatPane({
               {msg.consultation?.length ? <details className="text-xs"><summary className="min-h-11 cursor-pointer">Consultation · {msg.consultation.length} selected helpers</summary>{msg.consultation.map((item) => <div key={item.id} className="my-2 rounded-panel border border-line p-2"><p>{item.id} · {item.ok ? "returned" : "failed"}{item.truncated ? ` · excerpt from ${item.originalCharacters} characters` : ""}</p><p>{item.error}</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap">{item.text}</pre></div>)}</details> : null}
               {msg.skillReceipts?.length ? <details className="mb-2 text-xs text-muted"><summary className="min-h-11 cursor-pointer">Skills considered ({msg.skillReceipts.length})</summary><ul>{msg.skillReceipts.map((item) => <li key={item.skillId}>{item.skillId} · version {item.version} · {skillReceiptSummary(item)}</li>)}</ul></details> : null}
               {msg.researchRefs?.length ? <details className="mb-2 text-xs text-muted"><summary>Saved research references</summary><ul>{msg.researchRefs.map((item) => <li key={`${item.reportId}:${item.version}`}>{item.question} · version {item.version} · {item.reportId} · retrieved {stamp(item.at)}</li>)}</ul></details> : null}
-              {msg.memoryUsedIds?.length ? <details className="mb-2 text-xs text-muted"><summary>{msg.memoryUsedIds.length} saved notes used for this response</summary><ul>{msg.memoryUsedIds.map((id) => <li key={id}>{id}</li>)}</ul></details> : null}
+              {msg.memoryUsedIds?.length ? <details className="mb-2 text-xs text-muted"><summary>{msg.memoryUsedIds.length} memory sources used for this response</summary><ul>{msg.memoryUsedIds.map((id) => <li key={id}>{id}</li>)}</ul></details> : null}
               {msg.requestedModel && msg.model !== msg.requestedModel && (
                 <p className="mb-1 break-words text-xs text-muted">Requested {msg.requestedModel}</p>
               )}
@@ -704,7 +706,7 @@ export function ChatPane({
           {busy && liveText && (
             <article className="turn turn-assistant w-full max-w-none px-1 py-2 text-sm">
               <p className="mb-1 text-xs text-muted">{modelTier} · writing</p>
-              <p className="chat-live-answer whitespace-pre-wrap">{liveText}</p>
+              <div className="chat-live-answer"><MessageBody text={liveText} /></div>
             </article>
           )}
           {busy && !liveText && toolTimeline.length === 0 && (
@@ -771,16 +773,24 @@ export function ChatPane({
             }}
             placeholder={`Message (${active?.botTier ?? modelTier})...`}
             aria-label="Message"
-            rows={2}
+            rows={3}
             className="input-glow min-h-11 w-full resize-none rounded-xl bg-transparent px-1 text-sm outline-none"
           />
           {active?.botKnowledge ? <p className="mt-1 text-xs text-muted">This chat sends its copied bot note. Saved memory stays off.</p> : null}
           {active?.botProvider || active?.botTier ? <p className="mt-1 text-xs text-muted">This chat uses {active.botProvider ?? "Chat’s provider"} · {active.botTier ?? "Chat’s tier"}. The picker above is not changed.</p> : null}
           <AttachmentChips images={pendingImages} onRemove={onRemoveImage} onEditImagine={(image) => onEditImagine(image.dataUrl)} />
           {stagedName && <p className="text-xs text-muted">Staged: {stagedName}. Send includes it. Analyze runs REA on it.</p>}
+          {context && active?.memory === "on" && !active.temporary && !active.agentId && onConversationRecallChange && (
+            <label className="flex items-center gap-2 px-2 py-1 text-sm">
+              <input type="checkbox" disabled={busy || halted || active.contextPolicy?.history === false}
+                checked={active.contextPolicy?.history !== false && (active.contextPolicy?.projectConversations ?? !active.projectId)}
+                onChange={event => onConversationRecallChange(event.target.checked)} />
+              Use relevant excerpts from other {active.projectId ? "chats in this project" : "personal chats"}
+            </label>
+          )}
           {context && (
             <p className="mt-2 text-xs text-muted">
-              Memory is {memoryChoice}. {memoryChoice === "off" ? (active?.botKnowledge ? "Saved memory stays off. This chat still sends its copied bot note and does not read other notes." : "This chat cannot read or save notes.") : "This chat can read notes in its scope."} Mode is {mode === "ask" ? "Ask" : "Automatic"}. Deletes still ask you.
+              Memory is {memoryChoice}. {memoryChoice === "off" ? (active?.botKnowledge ? "Saved memory stays off. This chat still sends its copied bot note and does not read other notes." : "This chat cannot read or save notes.") : "This chat can use saved notes and relevant excerpts from eligible chats in its scope."} Mode is {mode === "ask" ? "Ask" : "Automatic"}. Deletes still ask you.
             </p>
           )}
           {tools && (

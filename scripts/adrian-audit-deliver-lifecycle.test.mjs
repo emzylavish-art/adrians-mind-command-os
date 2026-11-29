@@ -1,3 +1,4 @@
+import { conversationRecall } from "../src/lib/mind/memory/conversation-recall.ts";
 import { memorySendRevision, checkMemorySendRevision } from "../src/lib/mind/memory-send-policy.ts";
 import { memoryPolicyRevision, validateMemoryDispatch } from "../src/lib/mind/memory/dispatch-policy.ts";
 import { effectiveContextPolicy } from "../src/lib/mind/memory/context-policy.ts";
@@ -75,7 +76,7 @@ function fixture(overrides = {}) {
     ensureChatMedia: async (chat) => chat,
     snapshotImages, shouldBlockForEmergencyStop, routeForBotChat, isLogicRouteId, chosenProvider, failover, parseCustomProviderChoice,
     resolveSendPath: () => ({ path: "direct" }), completedHistory, resolveChatMessages, historyForDeliver,
-    currentMemoryContext, workspaceForChat, relevantMemories, eveAccessNotes, chatTurnBody, loadModeInstructions, contextReceiptNotice,
+    currentMemoryContext, workspaceForChat, relevantMemories, eveAccessNotes, conversationRecall, chatTurnBody, loadModeInstructions, contextReceiptNotice,
     historyTextForImages: (text) => text, // This fixture has no image inputs.
     checkpointReply, shouldStoreReply, STOPPED_REPLY, applyExecutionUsage, pushUsage, pushAudit, respondedRouteLabel,
     classifyHonestFailure, honestFailureAuditAction, normalizeClientFailureMessage, sha256, boundAbortSignal,

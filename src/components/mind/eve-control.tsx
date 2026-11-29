@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
 import { callCustomConnectionFn, listCustomConnectionsFn, saveCustomConnectionFn } from "@/lib/mind/custom-connection-fns";
-import { operatorDestination, operatorCards, pastedProviderKey } from "@/lib/mind/eve-operator";
+import { operatorDestination, readDestination, describeDestination, operatorCards, pastedProviderKey } from "@/lib/mind/eve-operator";
 
 import { SETTINGS_PANES, type SettingsPane } from "@/lib/mind/app-location";
 
@@ -25,6 +25,8 @@ type CredentialRequest = {
 export function useEveControl(options: {
   owner: string | null | undefined; halted: boolean;
   open: (target: NonNullable<ReturnType<typeof operatorDestination>>) => void;
+  index: import("@/lib/mind/palette").PaletteSearchIndex | null;
+  totals: { projects: number; runs: number; schedules: number };
   search: (query: string, open: boolean) => string;
   pane: (target: SettingsPane) => void;
   storage: PreferenceStorage;
@@ -137,6 +139,21 @@ export function useEveControl(options: {
       if (options.halted) return "Emergency stop is on.";
       return options.mcp(raw.trim());
     }
+    const read = readDestination(text);
+    if (read) {
+      if (options.halted) return "Emergency stop is on.";
+      if (!options.owner || options.owner === "dev-user") return "Sign in to read your workspace.";
+      const summary = describeDestination(read, options.index, options.totals, options.halted);
+      if (summary !== null) return summary;
+      // External desks keep their own sessions. Only a configured owner-scoped read connection can supply records here.
+      const owner = options.owner;
+      const label = read === "wrapper" ? "GPT Wrapper" : read === "command" ? "Home" : read;
+      const result = await runTool({ kind: "http", name: label, args: {} });
+      if (live.current.owner !== owner || live.current.halted) return "";
+      return result === "Use the exact name of one enabled HTTP connection."
+        ? "Open " + label + " to view the desk, or configure one enabled GET connection named " + label + " to read its data in Chat."
+        : result;
+    }
     if (!search && !target && !pane && !toggle && !key && !custom && !connector && !cards.length) return null;
     if (options.halted) return "Emergency stop is on.";
     if (search) return options.search(search[2], search[1].toLowerCase() === "open");
@@ -231,7 +248,7 @@ export function useEveControl(options: {
         if (target) { setSelection(null); options.open(target); }
       }}>{name}</button>)}</div> : null;
   }
-  return { execute, isToolRequest: (text: string) => Boolean(operatorTool(text) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
+  return { execute, isToolRequest: (text: string) => Boolean(readDestination(text) || operatorTool(text) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
     {selection.names.map((name, index) => <button key={index} className="min-h-11 rounded-panel border border-line px-3" onClick={() => {
       const target = operatorDestination(name); setSelection(null); if (target) options.open(target);
     }}>{name}</button>)}

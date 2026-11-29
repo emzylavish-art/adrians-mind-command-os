@@ -89,3 +89,27 @@ test("planner uses current owner records and rejects revoked legacy name/title/n
   assert.equal((await readAuthorizedAgentContext("owner", body, sql)).ok, false);
   assert.equal((await readAuthorizedAgentContext("owner", { notes: [], projects: [], chats: [] }, sql)).ok, true);
 });
+
+test("relevant prior conversation excerpt is rechecked after source changes", async () => {
+  const { conversationRecall } = await import("./conversation-recall.ts");
+  const current = createChat(emptyWorkspace(), { memory: "on", temporary: false, autonomy: "ask", projectId: null });
+  const prior = { ...current.chat, id: "prior", title: "Juniper release", messages: [
+    { id: "reply", role: "assistant" as const, at: "2026-01-01", content: "Juniper ships on Friday." },
+    { id: "partial", role: "assistant" as const, at: "2026-01-02", content: "Juniper tentative", replyStatus: "interrupted" as const },
+  ] };
+  const ws = { ...current.ws, chats: [current.chat, prior] };
+  const text = "What did we decide about Juniper?";
+  const notes = conversationRecall(ws, current.chat, text);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].text, /Friday/);
+  const body = { chatId: current.chat.id, text, memory: "on", memoryContext: notes };
+  assert.equal((await validateMemoryDispatch(ws, body)).ok, true);
+  for (const update of [{ archived: true }, { memory: "off" as const }, { temporary: true }, { projectId: "elsewhere" }, { contextPolicy: { history: false } }, { messages: [] }]) {
+    const changed = { ...ws, chats: [current.chat, { ...prior, ...update }] };
+    assert.deepEqual(conversationRecall(changed, current.chat, text), []);
+    assert.equal((await validateMemoryDispatch(changed, body)).ok, false);
+  }
+  assert.deepEqual(conversationRecall({ ...ws, deletedChatIds: ["prior"] }, current.chat, text), []);
+  assert.deepEqual(conversationRecall(ws, { ...current.chat, memory: "off" }, text), []);
+  assert.equal((await validateMemoryDispatch(current.ws, body)).ok, false);
+});
