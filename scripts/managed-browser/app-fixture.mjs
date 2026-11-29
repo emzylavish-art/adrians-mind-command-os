@@ -178,6 +178,7 @@ try {
   await advanced.click();
   await page.getByRole("button", { name: "Browse", exact: true }).click();
   const ide = page.getByTestId("code-ide");
+  await page.getByRole("navigation", { name: "Build sections" }).getByRole("button", { name: "Editor", exact: true, pressed: true }).waitFor();
   await ide.getByRole("button", { name: "scope.txt", exact: true }).click();
   await page.getByLabel("Workspace file editor").getByText("alpha content", { exact: true }).waitFor();
   await page.screenshot({ path: resolve(artifacts, "work-project-alpha.png") });
@@ -186,6 +187,7 @@ try {
   await page.waitForURL(url => url.searchParams.get("workProject") === second.id);
   await advanced.click();
   await page.getByRole("button", { name: "Browse", exact: true }).click();
+  await page.getByRole("navigation", { name: "Build sections" }).getByRole("button", { name: "Editor", exact: true, pressed: true }).waitFor();
   await ide.getByRole("button", { name: "scope.txt", exact: true }).click();
   await page.getByLabel("Workspace file editor").getByText("beta content", { exact: true }).waitFor();
   assert.equal(await page.getByLabel("Workspace file editor").getByText("alpha content", { exact: true }).count(), 0);

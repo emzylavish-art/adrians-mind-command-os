@@ -395,7 +395,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (result.truncated) setFileNotice("Showing a limited file listing. Use Search for other paths.");
     setListingTarget({ workspace: result.workspace, cwd: result.cwd });
     setWorkspaceFiles(result.files);
-    if (openEditor) setPanel("editor");
+    if (openEditor) { setPanel("editor"); setBand("editor"); }
   }
 
   async function closeCodingBrowser() {
@@ -434,6 +434,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     setTabs((prev) => prev.includes(key) ? prev : [...prev, key]);
     setSelectedFile(key);
     setPanel("editor");
+    setBand("editor");
   }
 
   async function openFile(path: string, target?: FileTarget) {
@@ -441,6 +442,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (cached && buffersRef.current[cached]) {
       setSelectedFile(cached);
       setPanel("editor");
+      setBand("editor");
       return;
     }
     const result = await runFileOperation("read", path, undefined, target);
@@ -1203,7 +1205,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     const result = await runFileOperation("search", undefined, undefined, { query: searchQuery });
     setMatchTarget(result ? { workspace: result.workspace, cwd: result.cwd } : undefined);
     setSearchMatches(result?.matches?.map((item) => item.path) || []);
-    setPanel("editor");
+    if (result) { setPanel("editor"); setBand("editor"); }
   }
 
   async function restoreLatestCheckpoint() {
