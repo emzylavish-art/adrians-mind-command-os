@@ -57,13 +57,24 @@ export function applyRename(ws: Workspace, ids: readonly string[], title: string
   return { ...ws, chats: ws.chats.map((chat) => (names.has(chat.id) ? { ...chat, title: names.get(chat.id)! } : chat)) };
 }
 
-export function quoteText(chat: { title: string; messages?: { id?: string; role?: string; content?: string }[] }, messageId?: string) {
+function quoteExcerpt(chat: { title: string; messages?: { id?: string; role?: string; content?: string }[] }, messageId?: string) {
   const messages = (chat.messages ?? []).filter((message) => message.content?.trim());
   const selected = messageId ? messages.filter((message) => message.id === messageId) : messages.slice(-6);
   const lines = selected.map((message) => `${message.role === "assistant" ? "Assistant" : "Owner"}: ${message.content!.trim()}`);
   const body = lines.join("\n\n") || chat.title;
   const excerpt = body.length > 1800 ? body.slice(0, 1800) + "\n[Excerpt shortened; open the source conversation for the full record.]" : body;
-  return `Quoted from ${chat.title}${messageId ? " (selected message)" : " (recent conversation excerpt)"}:\n${excerpt}`;
+  let offset = 0;
+  const messageIds: string[] = [];
+  selected.forEach((message, index) => {
+    const prefix = message.role === "assistant" ? "Assistant: " : "Owner: ";
+    if (offset + prefix.length < 1800 && message.id) messageIds.push(message.id);
+    offset += lines[index]!.length + 2;
+  });
+  return { text: `Quoted from ${chat.title}${messageId ? " (selected message)" : " (recent conversation excerpt)"}:\n${excerpt}`, messageIds };
+}
+
+export function quoteText(chat: { title: string; messages?: { id?: string; role?: string; content?: string }[] }, messageId?: string) {
+  return quoteExcerpt(chat, messageId).text;
 }
 
 export function quoteIntoNewChat(ws: Workspace, source: Chat): { ws: Workspace; chatId: string } {
@@ -75,11 +86,13 @@ export function quoteIntoNewChat(ws: Workspace, source: Chat): { ws: Workspace; 
     personalityId: source.personalityId,
     customPersonality: source.customPersonality,
   });
+  const excerpt = quoteExcerpt(source);
   const quoted: Chat = {
     ...made.chat,
+    ...(source.contextPolicy ? { contextPolicy: { ...source.contextPolicy } } : {}),
     title: `Quote: ${source.title}`.slice(0, 80),
-    quotedFrom: { chatId: source.id, messageIds: source.messages.map((message) => message.id), quotedAt: new Date().toISOString() },
-    messages: [{ id: crypto.randomUUID(), role: "user", content: quoteText(source), at: new Date().toISOString() }],
+    quotedFrom: { chatId: source.id, messageIds: excerpt.messageIds, quotedAt: new Date().toISOString() },
+    messages: [{ id: crypto.randomUUID(), role: "user", content: excerpt.text, at: new Date().toISOString() }],
   };
   return {
     chatId: quoted.id,
@@ -88,7 +101,7 @@ export function quoteIntoNewChat(ws: Workspace, source: Chat): { ws: Workspace; 
 }
 
 export function scheduleConversation(ws: Workspace, name: string, chatId?: string): { ws: Workspace; created: boolean; error?: string } {
-  if (chatId && !ws.chats.some((chat) => chat.id === chatId && !chat.temporary)) {
+  if (chatId && ((ws.deletedChatIds ?? []).includes(chatId) || !ws.chats.some((chat) => chat.id === chatId && !chat.temporary && !chat.archived))) {
     return { ws, created: false, error: "Choose a saved conversation before scheduling." };
   }
   const title = name.replace(/\s+/g, " ").trim().slice(0, 80);

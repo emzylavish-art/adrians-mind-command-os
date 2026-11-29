@@ -11,10 +11,9 @@ export function conversationSection(chat: TimedChat, now = new Date()): Conversa
   if (!iso) return "Today";
   const day = new Date(iso);
   if (Number.isNaN(day.getTime())) return "Today";
-  day.setHours(0, 0, 0, 0);
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  const diff = (start.getTime() - day.getTime()) / 86_400_000;
+  // Calendar dates, not elapsed 24-hour periods (DST days can have 23 or 25 hours).
+  const ordinal = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const diff = (ordinal(now) - ordinal(day)) / 86_400_000;
   if (diff < 1) return "Today";
   if (diff < 2) return "Yesterday";
   if (diff < 7) return "This week";
