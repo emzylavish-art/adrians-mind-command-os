@@ -147,6 +147,7 @@ function HighlightedEditor(props: { path: string; text: string; disabled: boolea
 
 export function CodeIde(props: {
   ownerId?: string;
+  projectId?: string | null;
   bufferSource?: CodeBufferSource;
   relatedFiles?: IdeFile[];
   onOpenRelated?: (path: string, source: CodeBufferSource) => void;
@@ -227,8 +228,8 @@ export function CodeIde(props: {
         method: "POST", credentials: "include", signal: controller.signal,
         headers: { "content-type": "application/json" },
         body: JSON.stringify(action === "complete"
-          ? { action, path: props.selected, text: props.text, line: lines.length, column: lines.at(-1)?.length ?? 0 }
-          : { action, path: props.selected, line: breakLine }),
+          ? { action, path: props.selected, text: props.text, projectId: props.bufferSource?.workspace === "hosted" ? props.projectId : null, expectedOwnerId: props.ownerId, line: lines.length, column: lines.at(-1)?.length ?? 0 }
+          : { action, path: props.selected, expectedOwnerId: props.ownerId, line: breakLine }),
       });
       const body = await response.json().catch(() => ({})) as { ok?: boolean; completions?: string[]; pausedLine?: number; locals?: Array<{ name: string; value: string }>; error?: string };
       if (!isCurrent()) return;

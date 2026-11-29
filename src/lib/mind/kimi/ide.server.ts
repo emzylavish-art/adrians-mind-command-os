@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { accountFilePath } from "./account-workspace.ts";
+import { accountFilePath, accountFileOperation, accountProjectAvailable, validAccountProject } from "./account-workspace.ts";
 import { ideExecutionCapability } from "./ide-capabilities.ts";
 import { assertSameOrigin } from "../connectors/oauth-csrf.ts";
 import { adrianHostedWorkspace } from "./hosted/acp-client.ts";
@@ -178,7 +178,8 @@ export async function handleIdeTools(request: Request, deps: {
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
   const origin = assertSameOrigin(request);
   if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
-  const body = await request.json().catch(() => ({})) as { action?: unknown; path?: unknown; text?: unknown; line?: unknown; column?: unknown };
+  const body = await request.json().catch(() => ({})) as { action?: unknown; path?: unknown; text?: unknown; line?: unknown; column?: unknown; projectId?: unknown; expectedOwnerId?: unknown };
+  if (body.expectedOwnerId !== undefined && body.expectedOwnerId !== ownerId) return json({ ok: false, error: "The account changed. Open the file again." }, 409);
   const capability = ideExecutionCapability(ownerId);
   if (body.action === "capabilities") return json({ ok: true, ...capability });
   if (body.action === "debug" && !capability.debug) return json({ ok: false, code: "debug_unavailable", error: capability.reason }, 409);
@@ -187,13 +188,16 @@ export async function handleIdeTools(request: Request, deps: {
     if (body.action !== "complete") return json({ ok: false, error: "Unsupported IDE action." }, 400);
     const path = accountFilePath(relativePath);
     if (!path) return json({ ok: false, error: "Choose a file inside your workspace." }, 400);
-    if (typeof body.text !== "string") {
-      try {
-        const [row] = await (await (await import("../../db.ts")).getSql()).query<{ text_copy: string }>("select text_copy from mind_kimi_file where user_id=$1 and path=$2", [ownerId, path]);
-        if (!row) return json({ ok: false, error: "File was not found in your workspace." }, 404);
-        body.text = row.text_copy;
-      } catch { return json({ ok: false, error: "Account workspace storage is unavailable." }, 503); }
-    }
+    if (body.projectId != null && !validAccountProject(body.projectId)) return json({ ok: false, error: "Invalid Work project." }, 400);
+    try {
+      if (typeof body.text !== "string") {
+        const result = await accountFileOperation(await (await import("../../db.ts")).getSql(), ownerId, { operation: "read", path, projectId: body.projectId });
+        if (!result.ok) return result;
+        body.text = (await result.json()).content;
+      } else if (body.projectId != null && !await accountProjectAvailable(await (await import("../../db.ts")).getSql(), ownerId, body.projectId as string)) {
+        return json({ ok: false, error: "This Work project is unavailable for the current account." }, 404);
+      }
+    } catch { return json({ ok: false, error: "Account workspace storage is unavailable." }, 503); }
   }
   const target = ownerId === "dev-user" ? workspaceFile(relativePath) : accountFilePath(relativePath);
   if (!target) return json({ ok: false, error: "That file is outside the hosted workspace or is secret. Nothing ran." }, 400);

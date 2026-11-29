@@ -25,9 +25,10 @@ export async function handleKimiFiles(request: Request): Promise<Response> {
       const origin = assertSameOrigin(request);
       if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
       if (await haltIsOn(ownerId)) return json({ ok: false, error: "Emergency stop is on. No file operation was queued." }, 403);
-      const body = (await request.json().catch(() => ({}))) as { operation?: unknown; cwd?: unknown; path?: unknown; content?: unknown; to?: unknown; query?: unknown; confirm?: unknown; expectedContent?: unknown; expectedMissing?: unknown; expectedRevision?: unknown; workspace?: unknown; action?: unknown; expectedSnapshot?: unknown; cursor?: unknown; directory?: unknown };
+      const body = (await request.json().catch(() => ({}))) as { operation?: unknown; cwd?: unknown; path?: unknown; content?: unknown; to?: unknown; query?: unknown; confirm?: unknown; expectedContent?: unknown; expectedMissing?: unknown; expectedRevision?: unknown; workspace?: unknown; action?: unknown; expectedSnapshot?: unknown; cursor?: unknown; directory?: unknown; projectId?: unknown; expectedOwnerId?: unknown };
+      if (body.expectedOwnerId !== undefined && body.expectedOwnerId !== ownerId) return json({ ok: false, error: "The account changed. Open the file again." }, 409);
       const agents = await onlineAgents(ownerId);
-      const requested = body.workspace;
+      const requested = body.projectId != null && body.workspace === undefined && !body.cwd ? "hosted" : body.workspace;
       if (requested !== undefined && (typeof requested !== "string" || !requested)) return json({ ok: false, error: "Invalid workspace." }, 400);
       if (requested === undefined && agents.length > 1) return json({ ok: false, error: "Choose the computer that owns this workspace. No alternate was selected." }, 409);
       const agent = requested === undefined ? agents[0] : agents.find((item) => item.id === requested);
