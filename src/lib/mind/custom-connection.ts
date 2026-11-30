@@ -229,6 +229,9 @@ function redact(text: string, token: string): string {
 
 const HTTP_TIMEOUT_MS = 15_000;
 const HTTP_MAX_BYTES = 1_000_000;
+export const MCP_DISCOVERY_MAX_TOOLS=4096;
+export const MCP_DISCOVERY_MAX_PAGES=128;
+const MCP_DISCOVERY_DEADLINE_MS=25000;
 
 async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string }> {
   const checked = endpointProblem(url);
@@ -391,7 +394,9 @@ async function publishDiscovery(db: ConnectionDb | null, owner: string, previous
   return (await writeRow(db, owner, { ...latest, operations: next.operations, state: next.state, error: next.error })).ok;
 }
 
-export async function refreshMcp(db: ConnectionDb | null, userId: string, id: string, deps: { fetch?: FetchLike; lookup?: DnsLookupFn }): Promise<PublicConnection> {
+export async function refreshMcp(db: ConnectionDb | null, userId: string, id: string, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; signal?:AbortSignal }): Promise<PublicConnection> {
+  const deadline=AbortSignal.timeout(MCP_DISCOVERY_DEADLINE_MS);
+  deps={...deps,signal:deps.signal?AbortSignal.any([deps.signal,deadline]):deadline};
   const loaded = await loadRegistry(userId, db);
   const row = loaded.servers.find((item) => item.id === id);
   if (!row?.url) return { id, label: "", kind: "mcp", host: "", method: "MCP", auth: "none", hasToken: false, state: "failed", operations: [], error: "That connection is not saved." };
@@ -428,6 +433,7 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
     if (!notified.ok) return fail("failed", notified.error, notified.status);
   }
   const operations: PublicOperation[] = [];
+  const names=new Set<string>();
   const cursors = new Set<string>();
   let cursor: string | undefined;
   do {
@@ -439,9 +445,9 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
     if (!listed.ok) return fail(listed.status === "unauthorized" ? "unauthorized" : "failed", listed.error, listed.status);
     const data = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
     if (!Array.isArray(data?.tools)) return fail("failed", "Tool discovery returned an unreadable page.");
-    operations.push(...data.tools.map(operationFromTool).filter((item): item is PublicOperation => Boolean(item)));
+    for(const raw of data.tools){const item=operationFromTool(raw);if(!item)continue;if(names.has(item.name))return fail("failed","Tool discovery returned duplicate tool names. Review the server before calling it.");names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS)return fail("failed","Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced.");}
     cursor = typeof data.nextCursor === "string" ? data.nextCursor : undefined;
-    if (operations.length > 256 || (cursor && (cursors.has(cursor) || cursors.size >= 15))) return fail("failed", "Tool discovery was incomplete. Check the server and test again.");
+    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return fail("failed", "Tool discovery was incomplete or repeated a cursor. Existing definitions were not replaced.");
     if (cursor) cursors.add(cursor);
   } while (cursor);
   const state = operations.some(item => item.compatible) ? "ready" : "incompatible";
@@ -466,6 +472,8 @@ export async function callCustomConnection(input: {
   onDispatch?: () => void;
 }): Promise<{ ok: boolean; status: CallStatus; text: string; connection: PublicConnection | null; transport: McpCallTransport | null; rpc: McpCallRpc }> {
   const started = Date.now();
+  const deadline=AbortSignal.timeout(MCP_DISCOVERY_DEADLINE_MS);
+  input={...input,signal:input.signal?AbortSignal.any([input.signal,deadline]):deadline};
   const loaded = await loadRegistry(input.userId, input.db);
   const row = loaded.servers.find((item) => item.id === input.id);
   const connection = row ? toPublic(row) : null;
@@ -571,14 +579,14 @@ export async function callCustomConnection(input: {
     for (const tool of catalogue.tools) {
       const candidate = operationFromTool(tool);
       if (candidate) refreshed.push(candidate);
-      if (refreshed.length > 256) return stale();
+      if (refreshed.length > MCP_DISCOVERY_MAX_TOOLS) return stale();
       if (candidate?.name === operation.name) {
         if (currentOperation) return stale(); // ambiguous duplicate names are not executable
         currentOperation = candidate;
       }
     }
     cursor = typeof catalogue.nextCursor === "string" ? catalogue.nextCursor : undefined;
-    if (cursor && (cursors.has(cursor) || cursors.size >= 15)) return stale();
+    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return stale();
     if (cursor) cursors.add(cursor);
   } while (cursor);
   // Legacy catalogues have no full-definition fingerprint and need rediscovery first.
