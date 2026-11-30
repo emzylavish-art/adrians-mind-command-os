@@ -103,7 +103,10 @@ export function makeNexusScene(records: readonly NexusRecord[], destination: str
       const rows=records.filter(r=>r.world===w.id);
       return {id:w.id,world:w.id,name:w.name,state:nexusWorldState(rows),detail:w.description,at:null,kind:"world" as const,color:w.color,count:totals[w.id]??(rows.length||undefined),href:w.href};
     })];
-    return {nodes,links:nodes.slice(1).map(n=>({source:"nexus",target:n.id,kind:"contains"}))};
+    const links:NexusScene["links"]=nodes.slice(1).map(n=>({source:"nexus",target:n.id,kind:"contains"}));
+    const domains=new Map(records.map(r=>[r.id,r.world]));const seen=new Set<string>();
+    for(const edge of relationships){const a=domains.get(edge.source),b=domains.get(edge.target);if(!a||!b||a===b||!NEXUS_WORLDS.some(w=>w.id===a)||!NEXUS_WORLDS.some(w=>w.id===b))continue;const key=[a,b].sort().join("|");if(!seen.has(key)){seen.add(key);links.push({source:a,target:b,kind:"relationship"});}}
+    return {nodes,links};
   }
   const root:NexusNode=world?{id:world.id,world:world.id,name:world.name,state:nexusWorldState(records.filter(r=>r.world===world.id)),detail:world.description,at:null,href:world.href,kind:"core",color:world.color}: {...makeRecord(chosen!),kind:"core"};
   const neighbors=new Set(relationships.flatMap(e=>e.source===chosen?.id?[e.target]:e.target===chosen?.id?[e.source]:[]));
@@ -121,6 +124,7 @@ export function nexusPath(records: readonly NexusRecord[], destination: string):
   if(destination==="nexus")return ["nexus"];
   const world=NEXUS_WORLDS.find(w=>w.id===destination);if(world)return ["nexus",world.id];
   const record=records.find(r=>r.id===destination);if(!record)return ["nexus"];
-  const path=["nexus",record.world];const parent=records.find(r=>r.id===record.parent&&r.world===record.world&&r.id!==record.id);
-  if(parent)path.push(parent.id);path.push(record.id);return path;
+  const parents:string[]=[];const seen=new Set([record.id]);let id=record.parent;
+  while(id&&parents.length<12&&!seen.has(id)){const parent=records.find(r=>r.id===id&&r.world===record.world);if(!parent)break;parents.unshift(parent.id);seen.add(parent.id);id=parent.parent;}
+  return ["nexus",record.world,...parents,record.id];
 }

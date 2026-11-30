@@ -18,3 +18,8 @@ test("bounded projection counts omitted rows, deduplicates and rejects invalid s
  const rows=Array.from({length:100},(_,i)=>({id:"chat-"+i,title:"Chat "+i}));const data=projectNexusWorkspace({chats:[...rows,rows[0],{id:"/unsafe",title:"Bad id"}]},true);
  assert.equal(data.totals.chat,101);assert.equal(data.records.length,NEXUS_LIMIT);assert.equal(makeNexusScene(data.records,"chat",data.totals).nodes.length,49);assert.equal(NEXUS_REFRESH_MS,20000);
 });
+
+test("real cross-world and Notion-style relationships are retained without dangling links",()=>{
+ const rows=[{id:"a",world:"knowledge",name:"A",state:"saved" as const,detail:"",at:null},{id:"b",world:"knowledge",name:"B",state:"saved" as const,detail:"",at:null},{id:"c",world:"agents",name:"C",state:"saved" as const,detail:"",at:null}];
+ const edges=[{source:"a",target:"b"},{source:"a",target:"c"},{source:"b",target:"missing"}];const root=makeNexusScene(rows,"nexus",{},edges);assert.ok(root.links.some(l=>l.kind==="relationship"&&l.source==="knowledge"&&l.target==="agents"));const inner=makeNexusScene(rows,"a",{},edges);assert.ok(inner.nodes.some(n=>n.id==="b"));assert.ok(inner.nodes.some(n=>n.id==="c"));assert.ok(!inner.links.some(l=>l.target==="missing"));
+});
