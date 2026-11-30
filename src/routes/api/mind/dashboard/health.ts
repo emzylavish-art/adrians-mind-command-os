@@ -10,14 +10,21 @@ import { projectNexusWorkspace } from "@/lib/mind/dashboard/nexus-data";
 import { readHaltSnapshot } from "@/lib/mind/halt.server";
 import { snapshotRevision } from "@/lib/mind/store";
 import { readNexusSupplement } from "@/lib/mind/dashboard/nexus-sources.server";
+import { watchNexus } from "@/lib/mind/dashboard/nexus-watch.server";
+import { decideRequestIsolation } from "@/lib/mind/request-guard";
 
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" } });
 export const Route = createFileRoute("/api/mind/dashboard/health")({
   server: { handlers: { GET: async ({ request }) => {
+    if (decideRequestIsolation(request) === "block") return reply({ok:false,error:"Cross-site dashboard reads are blocked."},403);
     let owner: string;
     try { owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "")); }
     catch { return reply({ ok: false, error: "Sign in to view operational health." }, 401); }
     if (owner === "dev-user") return reply({ ok: false, error: "Sign in to view operational health." }, 401);
+    if (new URL(request.url).searchParams.get("watch") === "1") {
+      if (!allowMindRequest("dashboard_watch",owner,6)) return reply({ok:false,error:"Wait before reconnecting the change stream."},429);
+      return watchNexus(owner,request.signal);
+    }
     if (!allowMindRequest("dashboard_health", owner, 12)) return reply({ ok: false, error: "Wait before refreshing operational health." }, 429);
     const now = Date.now();
     let storageReadable = false;

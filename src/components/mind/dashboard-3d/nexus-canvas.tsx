@@ -40,9 +40,9 @@ export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScen
     const mount=host.current;if(!mount)return;
     let disposed=false,instance:GraphApi|null=null,observer:ResizeObserver|null=null;
     const objects=new Map<string,{signature:string;mesh:import("three").Group;dispose:()=>void}>();
-    let disposeEnvironment:(()=>void)|null=null;let environmentWorld="";
+    let disposeEnvironment:(()=>void)|null=null;let environmentWorld="";let backdrop:import("three").Texture|null=null;
     const motion=window.matchMedia("(prefers-reduced-motion: reduce)");
-    const clean=()=>{observer?.disconnect();disposeEnvironment?.();disposeEnvironment=null;if(instance){try{instance._destructor();}catch{/* unavailable renderer */}}instance=null;api.current=null;renderRef.current=null;for(const obj of objects.values())obj.dispose();objects.clear();mount.replaceChildren();};
+    const clean=()=>{observer?.disconnect();disposeEnvironment?.();disposeEnvironment=null;backdrop?.dispose();backdrop=null;if(instance){try{instance._destructor();}catch{/* unavailable renderer */}}instance=null;api.current=null;renderRef.current=null;for(const obj of objects.values())obj.dispose();objects.clear();mount.replaceChildren();};
     const lost=(event:Event)=>{event.preventDefault();clean();if(!disposed)setStatus("unavailable");};
     const visibility=()=>{if(document.hidden)instance?.pauseAnimation();else instance?.resumeAnimation();};
     mount.addEventListener("webglcontextlost",lost,true);document.addEventListener("visibilitychange",visibility);
@@ -86,6 +86,7 @@ export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScen
       };
       instance=new module.default(mount,{controlType:"orbit"}) as unknown as GraphApi;
       const g=instance;api.current=g;
+      if(window.innerWidth>700&&!window.matchMedia("(prefers-reduced-data: reduce)").matches){new T.TextureLoader().load("/dashboard-3d/art/backdrop-nebula.webp",texture=>{if(disposed||!instance){texture.dispose();return;}backdrop=texture;texture.colorSpace=T.SRGBColorSpace;g.scene().background=texture;g.scene().backgroundIntensity=.42;},undefined,()=>{});}
       g.backgroundColor("#080c17").showNavInfo(false).nodeId("id").nodeLabel(n=>SAFE(n.name+" · "+n.state)).nodeVal(n=>n.kind==="core"?10:n.kind==="world"?4:1)
         .nodeColor(n=>n.color).nodeThreeObject(createObject).linkColor(l=>l.kind==="relationship"?"#7999d1":"#394967").linkWidth(l=>l.kind==="relationship"?1.0:0.5).cooldownTicks(0)
         .onNodeHover(n=>{mount.style.cursor=n?"pointer":"grab";setHover(n?n.name+" · "+n.state:"");})

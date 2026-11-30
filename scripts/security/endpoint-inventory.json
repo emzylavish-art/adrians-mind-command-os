@@ -298,14 +298,16 @@
         "GET"
       ],
       "policy": "owner_read",
-      "notes": "Reads owner-scoped Dashboard and worker health; rate-limited before returning diagnostics.",
+      "notes": "Reads owner-scoped dashboard and worker evidence; rejects cross-site requests and rate-limits both snapshots and bounded notification streams.",
       "evidence": [
         {
           "file": "src/routes/api/mind/dashboard/health.ts",
           "requires": [
             "requireUserId",
             "allowMindRequest",
-            "buildOperationalHealth"
+            "buildOperationalHealth",
+            "decideRequestIsolation(request)",
+            "watchNexus(owner,request.signal)"
           ]
         }
       ]

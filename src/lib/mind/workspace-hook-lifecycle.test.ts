@@ -52,6 +52,7 @@ function mount(input: { workspace?: Workspace; load: () => Promise<{ ok: true; w
   let remote = workspaceModule.emptyWorkspace();
   const clear = async () => {};
   const imports: Record<string, unknown> = {
+    "./dashboard/nexus-notify": { notifyNexusChanged: () => {} },
     react, "./workspace": workspaceModule, "./workspace-edits": edits, "./sync": sync,
     "./media/attachment-integrity": attachments, "./workspace-checkpoint": checkpoints, "./save-error": saveErrors,
     "./media/blob-store": { accountImageStore: () => ({ ...createMemoryBlobStore(), clear: async () => {}, allowOwnedLegacyReferences: () => {} }) },

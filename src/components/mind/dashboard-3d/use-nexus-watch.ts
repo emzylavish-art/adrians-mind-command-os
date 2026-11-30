@@ -1,0 +1,40 @@
+import { useEffect,useState } from "react";
+import { getBearerToken } from "@/lib/auth/client";
+import { NEXUS_INVALIDATE } from "@/lib/mind/dashboard/nexus-data";
+export type NexusWatchMode="polling"|"connecting"|"connected";
+/** One visible-tab stream; authenticated fetch supports both session cookies and bearer previews. */
+export function useNexusWatch(ownerId:string|null){
+  const [mode,setMode]=useState<NexusWatchMode>("polling");
+  useEffect(()=>{
+    if(!ownerId){setMode("polling");return;}
+    let disposed=false,controller:AbortController|null=null,retry:ReturnType<typeof setTimeout>|null=null,lastConnected=false;
+    const schedule=(ms:number)=>{if(!disposed&&!document.hidden){if(retry)clearTimeout(retry);retry=setTimeout(()=>void connect(),ms);}};
+    const connect=async()=>{
+      if(disposed||document.hidden||controller)return;
+      const ac=new AbortController();controller=ac;const bearer=getBearerToken();
+      const deadline=setTimeout(()=>ac.abort(),30000);let ready=false;
+      setMode("connecting");
+      try{
+        const response=await fetch("/api/mind/dashboard/health?watch=1",{credentials:"include",cache:"no-store",signal:ac.signal,headers:bearer?{authorization:"Bearer "+bearer}:{}});
+        if(!response.ok||!response.body||!response.headers.get("content-type")?.includes("text/event-stream"))throw Error("No change stream");
+        const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="";
+        while(!disposed&&!ac.signal.aborted){
+          const {done,value}=await reader.read();if(done)break;
+          if(bearer!==getBearerToken())break;
+          buffer+=decoder.decode(value,{stream:true});if(buffer.length>4096)throw Error("Invalid change stream");
+          let end:number;while((end=buffer.indexOf("\n\n"))>=0){
+            const message=buffer.slice(0,end);buffer=buffer.slice(end+2);
+            if(message.startsWith("event: ready\n")){ready=true;setMode("connected");if(!lastConnected)window.dispatchEvent(new Event(NEXUS_INVALIDATE));lastConnected=true;}
+            else if(message.startsWith("event: changed\n")&&ready)window.dispatchEvent(new Event(NEXUS_INVALIDATE));
+          }
+        }
+        await reader.cancel().catch(()=>{});
+      }catch{/* visible polling remains active */}
+      finally{clearTimeout(deadline);if(controller===ac)controller=null;if(!disposed){setMode("polling");if(!ready)lastConnected=false;schedule(ready?1200:60000);}}
+    };
+    const visibility=()=>{if(document.hidden){if(retry)clearTimeout(retry);controller?.abort();lastConnected=false;}else{if(retry)clearTimeout(retry);if(!controller)void connect();}};
+    document.addEventListener("visibilitychange",visibility);void connect();
+    return()=>{disposed=true;controller?.abort();if(retry)clearTimeout(retry);document.removeEventListener("visibilitychange",visibility);};
+  },[ownerId]);
+  return mode;
+}

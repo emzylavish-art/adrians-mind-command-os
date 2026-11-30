@@ -11,6 +11,7 @@ import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath
 import { useDashboardStatus } from "./dashboard-3d/use-dashboard-status";
 import { useWorkspaceGraph } from "./dashboard-3d/use-workspace-graph";
 import { NexusCanvas } from "./dashboard-3d/nexus-canvas";
+import { useNexusWatch } from "./dashboard-3d/use-nexus-watch";
 import "./dashboard-3d/nexus.css";
 
 type Supplement={records:NexusRecord[];unavailable:string[];partial:string[]};
@@ -51,12 +52,13 @@ function useNexusSnapshot(ownerId:string|null){
       }finally{if(timer)clearTimeout(timer);inFlight=false;if(active){setBusy(false);if(queued){queued=false;void load();}}}
     };
     const visible=()=>{if(!document.hidden)void load();};
-    const changed=()=>void load();
+    let notifyTimer:ReturnType<typeof setTimeout>|null=null;
+    const changed=()=>{if(notifyTimer)clearTimeout(notifyTimer);notifyTimer=setTimeout(()=>void load(),650);};
     const channel=typeof BroadcastChannel==="function"?new BroadcastChannel(NEXUS_INVALIDATE):null;
-    if(channel)channel.onmessage=()=>void load();
+    if(channel)channel.onmessage=changed;
     window.addEventListener(NEXUS_INVALIDATE,changed);window.addEventListener("focus",visible);document.addEventListener("visibilitychange",visible);
     void load();const interval=window.setInterval(load,NEXUS_REFRESH_MS);
-    return()=>{active=false;controller?.abort();if(timer)clearTimeout(timer);window.clearInterval(interval);channel?.close();window.removeEventListener(NEXUS_INVALIDATE,changed);window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
+    return()=>{active=false;controller?.abort();if(timer)clearTimeout(timer);if(notifyTimer)clearTimeout(notifyTimer);window.clearInterval(interval);channel?.close();window.removeEventListener(NEXUS_INVALIDATE,changed);window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
   },[ownerId,revision]);
   return {snapshot,busy,refresh};
 }
@@ -114,6 +116,7 @@ function RecordCommands({record,ownerId,revision,control,onRefresh}:{record:Nexu
 
 function NexusWorkspace({ownerId}:{ownerId:string|null}){
   const {snapshot,busy,refresh}=useNexusSnapshot(ownerId);
+  const watchMode=useNexusWatch(ownerId);
   const fleet=useDashboardStatus();const notion=useWorkspaceGraph();
   const publicData=fleet.state.status==="ready"?fleet.state.data:null;
   const [navigation,setNavigation]=useState<string[]>(["nexus"]),[query,setQuery]=useState(""),[graphics,setGraphics]=useState(true);
@@ -169,7 +172,7 @@ function NexusWorkspace({ownerId}:{ownerId:string|null}){
   return <section className="nexus-root" data-testid="command-nexus"><div className="nexus-frame">
     <header className="nexus-header"><div><div className="nexus-kicker">ADRIAN'S MIND OS / OPERATIONS</div><h1 ref={heading} tabIndex={-1}>{isRoot?"Command Nexus":root.name+" World"}</h1><p className="nexus-muted">{isRoot?"One connected operational map. Enter a world to inspect evidence and controls.":root.detail}</p></div><div className="nexus-buttons"><button type="button" disabled={busy||fleet.refreshing} onClick={()=>{refresh();void fleet.refresh();if(ownerId)notion.refresh();}}>{busy||fleet.refreshing?"Checking…":"Refresh"}</button><button type="button" aria-pressed={graphics} onClick={()=>setGraphics(v=>!v)}>{graphics?"List mode":"3D mode"}</button><a className="nexus-action" href="/">AI workspace</a></div></header>
     <nav className="nexus-crumbs" aria-label="World navigation">{path.length>1&&<button type="button" onClick={back} data-testid="nexus-back">← Back</button>}{path.map((id,i)=><span key={id}>{i>0?" / ":""}{i===path.length-1?<strong>{id==="nexus"?"Nexus":missing?"Record unavailable":root.name}</strong>:<button type="button" onClick={()=>navigate(id)}>{id==="nexus"?"Nexus":NEXUS_WORLDS.find(w=>w.id===id)?.name??records.find(r=>r.id===id)?.name??"Record"}</button>}</span>)}</nav>
-    <div className="nexus-panel"><div className="nexus-header"><div><h3>Data freshness</h3><p role="status" className="nexus-muted">{ownerId?(busy?"Checking account sources…":snapshot?"Last attempted check "+fmt(snapshot.checkedAt):"No account snapshot received"):"Public development view · sign in for private operations"} · 20-second backup polling while visible · browser change notifications where wired.</p>{publicData&&<p className="nexus-muted">Development snapshot {fmt(publicData.generatedAt)} · {fleet.state.status==="ready"&&fleet.state.stale?"Last good response, stale":"Received response; individual sources may be historical"}</p>}{snapshot?.health?.revision&&<p className="nexus-muted">Production revision {snapshot.health.revision.slice(0,12)}</p>}{ownerId&&notion.summary&&<p className="nexus-muted">Notion: {notion.summary}</p>}</div><input className="nexus-search" aria-label="Search worlds and records" placeholder="Search any loaded world or record…" value={query} onChange={e=>setQuery(e.target.value)}/></div>{snapshot?.unavailable.length? <p role="status" className="nexus-muted">Unavailable sources: {snapshot.unavailable.join(", ")}. Missing is not healthy or zero.</p>:null}{snapshot?.partial.length?<p className="nexus-muted">Bounded recent records: {snapshot.partial.join(", ")}. Open the native workspace for full history.</p>:null}{missing&&<p role="alert">The selected record is no longer in the loaded sources. Use Back or refresh; its data has not been fabricated.</p>}{!ownerId&&<a className="nexus-action" href="/login?next=%2Fdashboard">Sign in to unlock operations</a>}</div>
+    <div className="nexus-panel"><div className="nexus-header"><div><h3>Data freshness</h3><p role="status" className="nexus-muted">{ownerId?(busy?"Checking account sources…":snapshot?"Last attempted check "+fmt(snapshot.checkedAt):"No account snapshot received"):"Public development view · sign in for private operations"} · 20-second backup polling while visible · {watchMode==="connected"?"Database change stream connected":watchMode==="connecting"?"Connecting change stream":"Polling fallback"} · browser write notifications.</p>{publicData&&<p className="nexus-muted">Development snapshot {fmt(publicData.generatedAt)} · {fleet.state.status==="ready"&&fleet.state.stale?"Last good response, stale":"Received response; individual sources may be historical"}</p>}{snapshot?.health?.revision&&<p className="nexus-muted">Production revision {snapshot.health.revision.slice(0,12)}</p>}{ownerId&&notion.summary&&<p className="nexus-muted">Notion: {notion.summary}</p>}</div><input className="nexus-search" aria-label="Search worlds and records" placeholder="Search any loaded world or record…" value={query} onChange={e=>setQuery(e.target.value)}/></div>{snapshot?.unavailable.length? <p role="status" className="nexus-muted">Unavailable sources: {snapshot.unavailable.join(", ")}. Missing is not healthy or zero.</p>:null}{snapshot?.partial.length?<p className="nexus-muted">Bounded recent records: {snapshot.partial.join(", ")}. Open the native workspace for full history.</p>:null}{missing&&<p role="alert">The selected record is no longer in the loaded sources. Use Back or refresh; its data has not been fabricated.</p>}{!ownerId&&<a className="nexus-action" href="/login?next=%2Fdashboard">Sign in to unlock operations</a>}</div>
     <div className="nexus-stats">{counts.map(([name,value,detail])=><div className="nexus-stat" key={name}><span className="nexus-muted">{name}</span><strong>{value}</strong><span className="nexus-muted">{detail}</span></div>)}</div>
     <div className="nexus-grid"><div style={{display:"grid",gap:14,minWidth:0}}>
       {graphics&&<NexusCanvas scene={scene} world={current} onEnter={navigate} viewPositions={positions}/>}

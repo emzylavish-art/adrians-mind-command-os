@@ -14,7 +14,7 @@ export const NEXUS_WORLDS: readonly NexusWorld[] = [
   { id: "build", name: "Build", description: "Build execution receipts; open the native workspace for jobs", href: "/?section=build", color: "#69d5cd" },
   { id: "voice", name: "Voice", description: "Recorded speech operations; microphone readiness is device-specific", href: "/?section=settings&pane=voice", color: "#d79de9" },
   { id: "browser", name: "Browser", description: "Saved browser session records; not a live browser screenshot", href: "/?section=settings&pane=browser", color: "#73b6f5" },
-  { id: "intelligence", name: "Intelligence", description: "Orchestration and research evidence", href: "/?section=intelligence", color: "#9c93f3" },
+  { id: "intelligence", name: "Intelligence", description: "Orchestration and research evidence", href: "/?section=code", color: "#9c93f3" },
   { id: "trading", name: "Trading", description: "Trading desk access; financial telemetry is not implied", href: "/?section=trading", color: "#5ad8af" },
   { id: "media", name: "Media", description: "Saved image and video operation receipts; open Chat for creation controls", href: "/?section=chat", color: "#b9a2f9" },
   { id: "social", name: "Social", description: "Social workspace access; publication must be independently verified", href: "/?section=social", color: "#edabce" },
@@ -76,7 +76,7 @@ export function projectNexusWorkspace(input: unknown, readable: boolean): NexusI
   collection("deployments",(r,id)=>({id:"deployment:"+id,world:"infrastructure",name:"Agent deployment",state:r.state==="external-required"?"attention":"saved",detail:"Recorded target: "+(string(r.target)||"unknown")+" · "+(string(r.state)||"unverified"),at:date(r.heartbeatAt),href:"/?section=agents"}));
   collection("connections",(r,id)=>({id:"saved-model:"+id,world:"models",name:string(r.label)||string(r.provider)||"Model",state:"saved",detail:"Workspace configuration: "+(string(r.status)||"unverified"),at:null,href:"/?section=connected#owner-api-connect"}));
   collection("usage",(r,id)=>{
-    const channel=string(r.channel); const world=channel==="speak"?"voice":channel==="build"?"build":channel==="orchestrator"?"intelligence":"finance";
+    const channel=string(r.channel); const world=channel==="speak"?"voice":channel==="build"?"build":channel==="orchestrator"?"intelligence":channel==="image"?"media":channel==="agent"?"agents":"finance";
     return {id:"usage:"+id,world,name:string(r.model)||"Usage receipt",state:stateFor(r.outcome),detail:"Retained workspace receipt · "+(string(r.outcome)||"unconfirmed")+(typeof r.promptTokens==="number"&&typeof r.completionTokens==="number"?" · "+(r.promptTokens+r.completionTokens)+" recorded tokens":""),at:date(r.at),href:"/?section=settings&pane=usage"};
   });
   collection("audit",(r,id)=>({id:"audit:"+id,world:"activity",name:string(r.action)||"Audit event",state:"saved",detail:"Retained audit metadata; open activity to inspect.",at:date(r.at),href:"/?section=activity"}));
