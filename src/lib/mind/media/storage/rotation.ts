@@ -203,6 +203,23 @@ export async function storageStatusForOwner(
   for (const account of accounts) {
     const tokenResult = resolveStorageAccessToken(ownerId, account.service, env);
     const connected = tokenResult.ok;
+    const placeholder = account.accountEmail.endsWith("placeholder@example.com");
+    if (placeholder && !connected) {
+      out.push({
+        service: account.service,
+        accountEmail: "",
+        enabled: false,
+        order: account.order,
+        connected: false,
+        detail: `No ${account.service.replaceAll("_", " ")} storage account is configured.`,
+        usedBytes: 0,
+        capBytes: account.capBytes,
+        remainingBytes: account.capBytes,
+        nearCap: false,
+        quotaSource: "ledger",
+      });
+      continue;
+    }
     let used = readLedgerUsed(account.service, account.accountEmail, deps.ledgerPath);
     let quotaSource: StorageQuota["source"] = "ledger";
     let detail = connected
