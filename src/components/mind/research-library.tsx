@@ -45,7 +45,7 @@ export function ResearchLibrary({ ownerKey, accessToken, onOpen, refreshKey = 0 
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
   const epoch = useRef(0);
-  const headers = () => ({ ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), "content-type": "application/json" });
+  const headers = () => ({ ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(ownerKey ? { "x-mind-expected-owner": ownerKey } : {}), "content-type": "application/json" });
   useEffect(() => { epoch.current++; setItems([]); setNextCursor(null); setError(""); }, [ownerKey]);
   async function load(before?: string) {
     if (!ownerKey) return;
@@ -57,7 +57,7 @@ export function ResearchLibrary({ ownerKey, accessToken, onOpen, refreshKey = 0 
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || "Research library is unavailable.");
       if (generation !== epoch.current) return;
-      setItems((old) => before ? [...old, ...data.items] : data.items); setNextCursor(data.nextCursor);
+      setItems((old) => before ? [...new Map([...old, ...(data.items as SavedResearch[])].map(item => [item.reportId, item])).values()] : data.items); setNextCursor(data.nextCursor);
     } catch (caught) { if (generation === epoch.current) setError(caught instanceof Error ? caught.message : "Research library is unavailable."); }
     finally { if (generation === epoch.current) setBusy(false); }
   }

@@ -162,15 +162,19 @@ export const workerHealth = createServerFn({ method: "GET" }).handler(async () =
 
 export const searchWeb = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((input: { query: string; expectedOwnerId?: string; freeOnly?: boolean; retryQueries?: string[]; operationId?: string; projectId?: string | null; deep?: boolean; routeFingerprint?: string }) => ({
+  .validator((input: { query: string; expectedOwnerId?: string; freeOnly?: boolean; retryQueries?: string[]; operationId?: string; projectId?: string | null; deep?: boolean; routeFingerprint?: string; researchEvidence?: boolean; saveToAccount?: boolean; reportId?: string; expectedRevision?: number }) => ({
     expectedOwnerId: typeof input.expectedOwnerId === "string" ? input.expectedOwnerId : undefined,
     deep: typeof input.deep === "boolean" ? input.deep : undefined,
     routeFingerprint: typeof input.routeFingerprint === "string" ? input.routeFingerprint.slice(0, 64) : undefined,
+    researchEvidence: input.researchEvidence === true,
+    saveToAccount: input.saveToAccount === true,
+    reportId: typeof input.reportId === "string" ? input.reportId.slice(0, 200) : undefined,
+    expectedRevision: Number.isSafeInteger(input.expectedRevision) ? input.expectedRevision : undefined,
     operationId: input.operationId, projectId: typeof input.projectId === "string" ? input.projectId : undefined, query: typeof input.query === "string" ? input.query.trim() : "", freeOnly: input.freeOnly === true, retryQueries: Array.isArray(input.retryQueries) ? input.retryQueries.filter((q) => typeof q === "string" && q.length <= 330).slice(0, 3) : undefined,
   }))
   .handler(async ({ data, context }) => {
-    if (data.expectedOwnerId && data.expectedOwnerId !== context.userId) {
-      return { ok: false as const, configured: false, citations: [] as { title: string; url: string }[], error: "Account changed. Search was not called." };
+    if (!data.expectedOwnerId || data.expectedOwnerId !== context.userId) {
+      return { ok: false as const, configured: false, citations: [] as { title: string; url: string }[], error: "Account changed or could not be confirmed. Search was not called." };
     }
     const { haltIsOn } = await import("./halt.server");
     if (await haltIsOn(context.userId)) {
@@ -216,6 +220,17 @@ export const searchWeb = createServerFn({ method: "POST" })
       if (!researchRetryAllowed(data.retryQueries, data.routeFingerprint, route)) {
         return { ok: false as const, configured: false, citations: [], error: "The original search configuration could not be confirmed. Start a new report to search with the current provider.", operationId };
       }
+      let previous: import("./research-library.server").SavedResearch | null = null;
+      if (data.reportId) {
+        if (!data.saveToAccount || !data.retryQueries?.length) return { ok: false as const, configured: false, citations: [], error: "A saved report can only be continued through its reviewed missing searches.", operationId };
+        const { readResearchReport } = await import("./research-library.server");
+        previous = await readResearchReport(context.userId, data.reportId);
+        if (!previous || previous.archived || previous.revision !== data.expectedRevision || previous.question !== data.query || (previous.projectId ?? null) !== (data.projectId ?? null) || previous.result.providerIdentity?.routeFingerprint !== route.routeFingerprint) {
+          return { ok: false as const, configured: false, citations: [], error: "The saved report, project, or search configuration changed. Reopen the current report before continuing.", operationId };
+        }
+        const missing = new Set((previous.result.steps ?? []).filter(step => !step.ok).map(step => step.query));
+        if (data.retryQueries.some(query => !missing.has(query))) return { ok: false as const, configured: false, citations: [], error: "The selected searches are not missing from this saved revision. Nothing was sent.", operationId };
+      }
       const options = { query: data.query, retryQueries: data.retryQueries };
       const result = endpoint && key
         ? await performSearch({ ...options, deep, endpoint, key, beforeDispatch })
@@ -223,10 +238,8 @@ export const searchWeb = createServerFn({ method: "POST" })
           ? await runDeepResearchPlan(options, (query, signal) => searchWithGrok(query, { apiKey: xaiKey, signal, beforeDispatch }))
           : await searchWithGrok(data.query, { apiKey: xaiKey, beforeDispatch });
       const attributed = withResearchProvenance(result, route, data.query);
-      const summary = result.providerAnswer && deep
-        ? `${result.providerAnswer}\n\n${attributed.summary || ""}`.trim()
-        : result.providerAnswer || result.summary || attributed.summary;
-      return { ...attributed, summary, operationId };
+      const { completeResearchRpc } = await import("./research-rpc-completion.server");
+      return { ...await completeResearchRpc({ owner: context.userId, query: data.query, result: attributed, deep, inspect: data.researchEvidence, saveToAccount: data.saveToAccount, projectId: data.projectId, previous, mayInspect: async () => !await haltIsOn(context.userId) }), operationId };
     } finally {
       // Search adapters do not return actual dollar charges; keep every dispatched sub-query reserved.
       await Promise.allSettled(reservations.map((id) => settleOwnerDispatch(context.userId, id, { outcome: "unknown" })));

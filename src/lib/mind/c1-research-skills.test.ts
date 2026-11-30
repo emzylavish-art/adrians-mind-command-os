@@ -167,3 +167,16 @@ test("follow-up context explicitly states omitted sources and truncated synthesi
   assert.equal(payload.sources.length, 8);
   assert.equal(payload.providerAnswerTruncated, true);
 });
+
+
+test("bounded inspection respects the emergency boundary before each batch", async () => {
+  const citations = Array.from({ length: 5 }, (_, index) => ({ ...source, url: `https://example.com/${index}` }));
+  let reads = 0, checks = 0;
+  const result = await enrichResearchResult({ ok: true, configured: true, error: "", citations }, "offline", "deep", {
+    beforeInspect: async () => ++checks === 1, lookup: publicLookup,
+    fetchSource: async () => { reads++; return { status: 200, type: "text/plain", location: null, text: "This is a sufficiently long retrieved fixture source passage." }; },
+  });
+  assert.equal(reads, 2);
+  assert.equal(result.evidence?.filter(item => item.status === "inspected").length, 2);
+  assert.ok(result.report?.uncertainties.some(line => line.includes("emergency-stop boundary")));
+});

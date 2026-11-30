@@ -132,3 +132,19 @@ it("adding a claim creates a new immutable report version", () => {
   const reference = researchAttachment(report).reference;
   assert.equal(researchReferencesInText(`Research reference ${reference.reportId} · version ${reference.version}`, [next])[0]?.version, report.version);
 });
+
+it("account receipt is distinct from local report versions and Markdown retains historical evidence status", () => {
+  const first = initial();
+  const source = { ...first.citations[0], query: "fixture", status: "inspected" as const, excerpt: "A retained passage.", fetchedAt: "2026-01-01T00:00:00Z", contentHash: "fixture-hash", latestCheck: { status: "inaccessible" as const, at: "2026-01-02T00:00:00Z" } };
+  const report = makeResearchReport(first.question, { ok: true, configured: true, error: "", citations: first.citations, evidence: [source], persistence: { saved: true, reportId: "account-report", revision: 4 } });
+  const annotated = addResearchClaim(report, { kind: "interpretation", text: "Local finding", sourceUrls: [source.url] })!;
+  assert.equal(annotated.accountReceipt?.revision, 4);
+  assert.equal(annotated.version, 2);
+  assert.match(researchReportMarkdown(annotated), /earlier evidence retained, not reverified/);
+  assert.match(researchAttachment(annotated).text, /Retrieved passage/);
+  const failed = makeResearchReport(report.question, { ok: false, configured: true, error: "Retry failed", citations: [], steps: [{ query: "fixture", ok: false, count: 0 }], persistence: { saved: false, error: "Account save failed" } }, annotated);
+  assert.equal(failed.accountReceipt?.revision, 4);
+  assert.equal(failed.accountSaveError, "Account save failed");
+  assert.match(failed.summary, /Retry failed/);
+  assert.equal(failed.evidence?.[0].contentHash, "fixture-hash");
+});

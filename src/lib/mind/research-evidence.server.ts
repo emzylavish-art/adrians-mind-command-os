@@ -107,13 +107,16 @@ export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth
   };
 }
 
-export async function enrichResearchResult(result: ResearchResult, query: string, depth: ResearchDepth, options: Parameters<typeof inspectResearchSource>[1] = {}): Promise<ResearchResult> {
+export async function enrichResearchResult(result: ResearchResult, query: string, depth: ResearchDepth, options: Parameters<typeof inspectResearchSource>[1] & { beforeInspect?: () => Promise<boolean> } = {}): Promise<ResearchResult> {
   const evidence: ResearchSource[] = result.citations.map((citation) => result.evidence?.find((item) => item.url === citation.url) ?? { ...citation, query, status: "discovered", excerpt: "", fetchedAt: null, contentHash: null });
+  let inspectionStopped = false;
   if (depth !== "quick") {
     const signal = options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
     const max = depth === "deep" ? 8 : 4;
     // Two simultaneous public-page reads, at most eight pages, each with a bounded body and deadline.
     for (let offset = 0; offset < Math.min(max, evidence.length) && !signal.aborted; offset += 2) {
+      if (options.beforeInspect && !await options.beforeInspect().catch(() => false)) { inspectionStopped = true; break; }
+      if (signal.aborted) { inspectionStopped = true; break; }
       const inspected = await Promise.all(evidence.slice(offset, Math.min(offset + 2, max)).map((source) => inspectResearchSource(source, { ...options, signal })));
       evidence.splice(offset, inspected.length, ...inspected);
     }
@@ -121,5 +124,7 @@ export async function enrichResearchResult(result: ResearchResult, query: string
   const displayedUrls = new Set(evidence.map(item => item.url));
   evidence.push(...(result.evidence ?? []).filter(item => !displayedUrls.has(item.url)));
   const enriched = { ...result, evidence: mergeSourceObservations([], evidence) };
-  return { ...enriched, summary: enriched.ok ? researchSummary(enriched) : enriched.summary, report: buildEvidenceReport(enriched, depth) };
+  const report = buildEvidenceReport(enriched, depth);
+  if (inspectionStopped) report.uncertainties.push("Additional source inspection stopped at the authorization or emergency-stop boundary. Remaining sources were not opened.");
+  return { ...enriched, summary: enriched.ok ? researchSummary(enriched) : enriched.summary, report };
 }
