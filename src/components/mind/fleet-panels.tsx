@@ -136,9 +136,9 @@ function readLocalTool(id: string, ws: Workspace): string {
     return notes.slice(0, 12).map((item) => item.text.trim()).join("\n\n");
   }
   if (id === "delegate") return "Delegate is available from Runs. Choose an agent, type a goal, then press Queue run. This card does not start a run by itself.";
-  if (id === "web_search") return "Web search is not configured on this card. Nothing was searched.";
+  if (id === "web_search") return "This card does not search. Research uses the server search provider. Nothing was searched.";
   if (id === "browser") return "Open a page with the field above. This card does not browse on its own.";
-  if (id === "gmail_read" || id === "gmail_send") return "No Gmail account is connected. Nothing was read or sent.";
+  if (id === "gmail_read" || id === "gmail_send") return "This worker does not use a saved Gmail authorization. Nothing was read or sent.";
   if (id === "model") return "This worker does not call a model. Use Chat for a reply.";
   return "This tool has no local result.";
 }
@@ -742,7 +742,7 @@ export function FleetPanel({
       <section className="page-shell">
         <div className="page-hero mb-4">
           <h2 className="font-display text-3xl font-bold">Connected apps</h2>
-          <p className="text-sm text-muted">Connection records do not store API keys or OAuth tokens. Gmail stays not connected until Google OAuth is configured.</p>
+          <p className="text-sm text-muted">Connection records do not store API keys or OAuth tokens. Gmail status below is the server authorization record, not a claim that a mailbox was opened.</p>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           <select

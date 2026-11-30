@@ -72,6 +72,8 @@ describe("cloud connection records", () => {
 
     const od = cloudConnectionStatus(owner, "onedrive", {});
     assert.equal(od.state, "unsupported");
+    assert.match(od.detail, /not available/);
+    assert.doesNotMatch(od.detail, /stubbed|ServiceBoard|MCP Integration/);
     assert.equal(listOneDriveFiles({}).ok, false);
     assert.equal(fetchOneDriveFile({ fileId: "x", name: "a" }).ok, false);
 
