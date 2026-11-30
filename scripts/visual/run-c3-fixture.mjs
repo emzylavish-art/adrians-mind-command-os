@@ -15,7 +15,7 @@ const env = {
   TMPDIR: process.env.TMPDIR ?? directory,
   ADRIAN_DATA_DIR: fixtureData,
   XAI_INFERENCE_ENV_FILE: resolve(directory, "no-provider-credentials.env"),
-  VITE_AUTH_ENABLED: "false", NODE_OPTIONS: "--max-old-space-size=2048",
+  VITE_AUTH_ENABLED: process.env.FIXTURE_AUTH_ENABLED === "true" && process.env.FIXTURE_SCRIPT === "scripts/visual/nexus-owner-fixture.mjs" ? "true" : "false", NODE_OPTIONS: "--max-old-space-size=2048",
 };
 const log = createWriteStream(resolve(directory, "server.log"));
 const server = spawn(process.execPath, ["scripts/with-app-env.mjs", "vite", "dev", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], { env, stdio: ["ignore", "pipe", "pipe"] });

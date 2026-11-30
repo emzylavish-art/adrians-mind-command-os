@@ -1,10 +1,5 @@
 name: Nexus Blender and REA asset evidence
 on:
-  push:
-    branches: [fix/dashboard-system-command-center]
-    paths:
-      - 'scripts/dashboard/nexus-blender.py'
-      - '.github/workflows/nexus-assets.yml'
   workflow_dispatch:
 permissions:
   contents: read

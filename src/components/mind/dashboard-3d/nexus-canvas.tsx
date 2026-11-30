@@ -64,6 +64,7 @@ export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScen
      projectVector.copy(item.mesh.position).project(perspective);
      const x=(projectVector.x+1)*width/2,y=(-projectVector.y+1)*height/2;
      const dist=perspective.position.distanceTo(item.mesh.position)||1,rad=item.radius*height/(2*Math.tan(perspective.fov*Math.PI/360)*dist);
+     el.dataset.nodeX=x.toFixed(2);el.dataset.nodeY=y.toFixed(2);el.dataset.nodeRadius=rad.toFixed(2);
      const visible=Number.isFinite(x)&&Number.isFinite(y)&&projectVector.z>=-1&&projectVector.z<=1&&x>=-12&&x<=width+12&&y>=-20&&y<=height+12;
      el.style.visibility=visible?"visible":"hidden";if(!visible)continue;
      const half=Math.min(65,Math.max(23,el.offsetWidth/2));
