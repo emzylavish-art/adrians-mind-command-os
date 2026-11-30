@@ -1,0 +1,9 @@
+# Command Nexus execution scope
+
+The dashboard route now mounts a single 3D command environment. The previous Universe renderer stays in Git for rollback and reusable assets; it is not a separate production dashboard view. This phase uses the installed MIT 3d-force-graph renderer plus procedural Three.js geometry, not Blender or paid services.
+
+- One root with 17 domain worlds and record-level drill-down, breadcrumb and Back. Native record links use existing workspace routes. 360-degree orbit, zoom, touch/list fallback, status lamps, persistent camera positions and hidden-tab rendering pause.
+- Private owner-scoped bounded metadata from workspace snapshots, durable emergency control, existing OAuth/AI registry and granted Notion graph; public development telemetry separated from runtime evidence. Missing, stale, and configured states are not proven live health. Up to 80 snapshot records per world, 48 scene objects; full records remain in native workspaces.
+- 20-second visible polling, manual and focus refresh, browser invalidation events. Cross-device server push is not yet verified; do not label this as a working global event stream.
+- Durable account halt uses existing authenticated server action and explicit owner/expected revision. An acknowledged halt is not proof that an external operation already sent was reversed. Other operational controls link to existing native workflows; no fabricated action endpoints or trading state.
+- Remaining verification: full typecheck/build, test suite, desktop and iPhone WebGL, authenticated owner isolation, node navigation/back, correct emergency cancellation receipts, production alias and revision. Trading/social/live provider/hosted Build and device state need authoritative telemetry adapters before they can claim real-time completeness.

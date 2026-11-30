@@ -1,0 +1,151 @@
+import { useCallback,useEffect,useMemo,useRef,useState } from "react";
+import { useCurrentUserState } from "@/lib/auth/use-current-user";
+import { getBearerToken } from "@/lib/auth/client";
+import { ownerConnections,type DashboardConnection } from "@/lib/mind/dashboard/owner-connections";
+import { setExecutionHalt } from "@/lib/mind/server";
+import type { OperationalHealth } from "@/lib/mind/dashboard/operational-health";
+import type { HaltSnapshot } from "@/lib/mind/halt.server";
+import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath,type NexusInventory,type NexusRecord,type NexusState } from "@/lib/mind/dashboard/nexus-data";
+import { useDashboardStatus } from "./dashboard-3d/use-dashboard-status";
+import { useWorkspaceGraph } from "./dashboard-3d/use-workspace-graph";
+import { NexusCanvas } from "./dashboard-3d/nexus-canvas";
+import "./dashboard-3d/nexus.css";
+
+type Snapshot={health:OperationalHealth|null;inventory:NexusInventory|null;control:HaltSnapshot|null;connections:DashboardConnection[];unavailable:string[];checkedAt:string};
+type HealthReply={ok:boolean;ownerId?:string;health?:OperationalHealth;inventory?:NexusInventory;control?:HaltSnapshot};
+const fmt=(value:string|null|undefined)=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString():"Not recorded";
+const colors:Record<NexusState,string>={observed:"#34d399",active:"#67e8f9",attention:"#fbbf24",unavailable:"#fb7185",unknown:"#94a3b8",saved:"#78a9ff"};
+const stateNames:Record<NexusState,string>={observed:"Observed evidence",active:"Recorded active",attention:"Needs attention",unavailable:"Unavailable",unknown:"Unverified",saved:"Saved record"};
+const runtimeState:Record<string,NexusState>={observed:"observed",needs_attention:"attention",unavailable:"unavailable",unverified:"unknown"};
+const healthWorld:Record<string,string>={storage:"infrastructure",connected_execution:"intelligence",worker:"automations",voice:"voice",notion:"knowledge"};
+function useNexusSnapshot(ownerId:string|null){
+  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[busy,setBusy]=useState(Boolean(ownerId)),[revision,setRevision]=useState(0);
+  const refresh=useCallback(()=>setRevision(n=>n+1),[]);
+  useEffect(()=>{
+    if(!ownerId){setBusy(false);setSnapshot(null);return;}
+    let active=true,inFlight=false,queued=false;let controller:AbortController|null=null;let timer:ReturnType<typeof setTimeout>|null=null;
+    const load=async()=>{
+      if(!active||document.hidden)return;
+      if(inFlight){queued=true;return;}
+      inFlight=true;setBusy(true);const bearer=getBearerToken();controller=new AbortController();const signal=controller.signal;
+      const deadline=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller?.abort();reject(Error("Read timed out"));},15000);});
+      const healthRead=async()=>{
+        const response=await fetch("/api/mind/dashboard/health",{credentials:"include",cache:"no-store",signal,headers:bearer?{authorization:"Bearer "+bearer}:{}});
+        if(!response.ok)throw Error("Health unavailable");const value=await response.json() as HealthReply;
+        if(!value.ok||value.ownerId!==ownerId||!value.health||!Array.isArray(value.health.components)||!value.inventory||!Array.isArray(value.inventory.records)||!value.control)throw Error("Account source invalid");return value;
+      };
+      const connectionRead=async()=>{const value=await ownerConnections();if(value.ownerId!==ownerId||!Array.isArray(value.connections)||!Array.isArray(value.unavailable))throw Error("Owner changed");return value;};
+      try{
+        const [h,c]=await Promise.allSettled([Promise.race([healthRead(),deadline]),Promise.race([connectionRead(),deadline])]);
+        if(!active)return;if(bearer!==getBearerToken()){setSnapshot(null);return;}
+        const unavailable=c.status==="fulfilled"?[...c.value.unavailable]:["Connections"];
+        if(h.status==="rejected")unavailable.push("Owner inventory and operational health");
+        else if(!h.value.inventory?.readable)unavailable.push("Saved workspace");
+        setSnapshot({health:h.status==="fulfilled"?h.value.health??null:null,inventory:h.status==="fulfilled"?h.value.inventory??null:null,control:h.status==="fulfilled"?h.value.control??null:null,connections:c.status==="fulfilled"?c.value.connections:[],unavailable,checkedAt:new Date().toISOString()});
+      }finally{if(timer)clearTimeout(timer);inFlight=false;if(active){setBusy(false);if(queued){queued=false;void load();}}}
+    };
+    const visible=()=>{if(!document.hidden)void load();};
+    const changed=()=>void load();
+    const channel=typeof BroadcastChannel==="function"?new BroadcastChannel(NEXUS_INVALIDATE):null;
+    if(channel)channel.onmessage=()=>void load();
+    window.addEventListener(NEXUS_INVALIDATE,changed);window.addEventListener("focus",visible);document.addEventListener("visibilitychange",visible);
+    void load();const interval=window.setInterval(load,NEXUS_REFRESH_MS);
+    return()=>{active=false;controller?.abort();if(timer)clearTimeout(timer);window.clearInterval(interval);channel?.close();window.removeEventListener(NEXUS_INVALIDATE,changed);window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
+  },[ownerId,revision]);
+  return {snapshot,busy,refresh};
+}
+
+function EmergencyControl({ownerId,control,onRefresh}:{ownerId:string;control:HaltSnapshot|null;onRefresh:()=>void}){
+  const [confirm,setConfirm]=useState<"stop"|"resume"|null>(null),[pending,setPending]=useState(false),[notice,setNotice]=useState("");
+  const mounted=useRef(true);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  const known=control?.state==="on"||control?.state==="off";
+  async function apply(){
+    if(!confirm||pending)return;const on=confirm==="stop";
+    if(!on&&(!known||control?.state!=="on"||!control.revision)){setNotice("Resume refused until current stop state is verified.");return;}
+    setPending(true);setNotice("");
+    try{
+      const result=await setExecutionHalt({data:{on,ownerId,...(!on&&control?.revision?{expectedRevision:control.revision}:{})}});
+      if(!mounted.current)return;
+      if(!result.ok){setNotice(result.error);return;}
+      setConfirm(null);setNotice(result.halted?"Server stop acknowledged. Already-dispatched work may still have unknown outcomes.":"Server stop cleared. Previously cancelled operations are not automatically restarted.");
+      window.dispatchEvent(new Event(NEXUS_INVALIDATE));try{const c=new BroadcastChannel(NEXUS_INVALIDATE);c.postMessage("changed");c.close();}catch{/* backup refresh */}
+    }catch{if(mounted.current)setNotice("No acknowledgment received. The outcome is unknown; refresh before retrying.");}
+    finally{if(mounted.current){setPending(false);onRefresh();}}
+  }
+  return <div className="nexus-panel" data-testid="nexus-emergency-control"><h2>Emergency control</h2><p className="nexus-muted">Server protection: <strong>{control?.state==="on"?"Engaged":control?.state==="off"?"Not engaged":"Unverified"}</strong>. Device and already-dispatched outcomes are separate.</p>
+    <div className="nexus-buttons"><button type="button" className="nexus-stop" disabled={pending||control?.state==="on"} onClick={()=>setConfirm("stop")}>Emergency stop</button>{control?.state==="on"&&<button type="button" disabled={pending||!control.revision} onClick={()=>setConfirm("resume")}>Review resume</button>}</div>
+    {confirm&&<div className="nexus-confirm" role="group" aria-label="Confirm emergency action"><strong>{confirm==="stop"?"Stop new protected operations?":"Clear server emergency stop?"}</strong><p className="nexus-muted">{confirm==="stop"?"Engages the existing durable account halt and requests cancellation where supported. It cannot reverse external actions already sent.":"This permits new authorized operations. Cancelled work must be reviewed separately."}</p><div className="nexus-buttons"><button type="button" className={confirm==="stop"?"nexus-stop":""} disabled={pending} onClick={()=>void apply()}>{pending?"Awaiting acknowledgment…":confirm==="stop"?"Confirm stop":"Confirm resume"}</button><button type="button" disabled={pending} onClick={()=>setConfirm(null)}>Cancel</button></div></div>}
+    {notice&&<p role="status" className="nexus-muted">{notice}</p>}
+  </div>;
+}
+
+function NexusWorkspace({ownerId}:{ownerId:string|null}){
+  const {snapshot,busy,refresh}=useNexusSnapshot(ownerId);
+  const fleet=useDashboardStatus();const notion=useWorkspaceGraph();
+  const publicData=fleet.state.status==="ready"?fleet.state.data:null;
+  const [destination,setDestination]=useState("nexus"),[query,setQuery]=useState(""),[graphics,setGraphics]=useState(true);
+  const positions=useRef(new Map<string,{x:number;y:number;z:number}>());
+  const heading=useRef<HTMLHeadingElement>(null);
+  const [visited,setVisited]=useState(false);
+  const records=useMemo(()=>{
+    const rows:NexusRecord[]=[...(snapshot?.inventory?.records??[])];
+    for(const c of snapshot?.connections??[]){
+      const provider=c.id.startsWith("provider/"),isNotion=c.id.startsWith("notion/");
+      rows.push({id:"connection:"+c.id,world:provider?"models":isNotion?"knowledge":"connections",name:c.name,state:/attention|error|failed|expired|disabled|missing|unavailable/i.test(c.status)?"attention":"saved",detail:c.status+" · "+c.detail+" · Saved configuration is not runtime proof.",at:null,href:provider?"/?section=connected#owner-api-connect":"/?section="+c.section+"#connection-"+encodeURIComponent(isNotion?"notion":c.id)});
+    }
+    for(const c of snapshot?.health?.components??[])rows.push({id:"runtime:"+c.id,world:healthWorld[c.id]??"infrastructure",name:c.label,state:runtimeState[c.state]??"unknown",detail:c.detail+" · Basis: "+c.basis,at:c.lastVerifiedAt});
+    for(const source of snapshot?.unavailable??[])rows.push({id:"unavailable:"+source,world:source.includes("connection")||source==="Connections"?"connections":"infrastructure",name:source,state:"unavailable",detail:"Source read failed; current state is unknown.",at:null});
+    if(publicData){
+      for(const bot of publicData.bots)rows.push({id:"lane:"+bot.id,world:"infrastructure",name:bot.name,state:bot.health==="blocked"||bot.health==="stalled"?"attention":"saved",detail:"Development telemetry only: "+bot.reason,at:bot.lastActivityAt});
+      for(const c of publicData.commits.slice(0,25))rows.push({id:"commit:"+c.sha,world:"infrastructure",name:c.subject,state:"saved",detail:"Recorded development commit · "+c.branch,at:c.date});
+    }
+    if(ownerId&&notion.scope&&notion.graph){
+      for(const page of notion.graph.pages)rows.push({id:"notion:"+page.id,world:"knowledge",name:page.title||"Notion page",state:"saved",detail:"Granted Notion "+page.kind+" metadata",at:page.lastEdited,href:"/?section=connected#connection-notion",parent:page.parentId?"notion:"+page.parentId:undefined});
+    }
+    const seen=new Set<string>();return rows.filter(r=>{if(seen.has(r.id))return false;seen.add(r.id);return true;});
+  },[snapshot,publicData,ownerId,notion.scope,notion.graph]);
+  const totals=useMemo(()=>{const result={...(snapshot?.inventory?.totals??{})};const initialIds=new Set(snapshot?.inventory?.records.map(r=>r.id)??[]);for(const r of records)if(!initialIds.has(r.id))result[r.world]=(result[r.world]??0)+1;return result;},[records,snapshot]);
+  const path=nexusPath(records,destination),current=path[path.length-1]??"nexus";
+  const scene=useMemo(()=>makeNexusScene(records,current,totals),[records,current,totals]);
+  const root=scene.nodes[0];const isRoot=current==="nexus";
+  const navigate=(id:string)=>{const p=nexusPath(records,id);const next=p[p.length-1];if(next===current)return;setDestination(next);setQuery("");setVisited(true);};
+  useEffect(()=>{if(visited)heading.current?.focus({preventScroll:true});},[current,visited]);
+  // When records become unavailable, retain the user's selected destination in state until evidence returns.
+  const back=()=>navigate(path.length>1?path[path.length-2]:"nexus");
+  const filtered=useMemo(()=>{
+    const q=query.trim().toLowerCase();
+    if(q)return [...NEXUS_WORLDS.map(w=>({id:w.id,name:w.name,detail:w.description,state:"unknown" as NexusState,color:w.color})),...records].filter(r=>(r.name+" "+r.detail+" "+r.id).toLowerCase().includes(q)).slice(0,100);
+    if(isRoot)return scene.nodes.slice(1);
+    return records.filter(r=>NEXUS_WORLDS.some(w=>w.id===current)?r.world===current:r.parent===current);
+  },[query,records,current,isRoot,scene]);
+  const metrics=snapshot?.health?.metrics;const readable=snapshot?.inventory?.readable===true;
+  const counts=[["Saved connections",snapshot&&!snapshot.unavailable.includes("Connections")?String(snapshot.connections.length):"—","Saved authorizations and configurations"],["Recorded operations",readable&&metrics?String(metrics.acknowledged):"—","Acknowledgments · retained 24h"],["Needs attention",String(records.filter(r=>r.state==="attention"||r.state==="unavailable").length),"Visible records; not entire-system health"],["Verified objectives",readable&&metrics?String(metrics.verifiedObjectives):"—","Explicit verification · retained 24h"]];
+  const recent=records.filter(r=>r.at).sort((a,b)=>(b.at??"").localeCompare(a.at??"")).slice(0,8);
+  const selectedRecent=recent.filter(r=>isRoot||r.world===root.world);
+  return <section className="nexus-root" data-testid="command-nexus"><div className="nexus-frame">
+    <header className="nexus-header"><div><div className="nexus-kicker">ADRIAN'S MIND OS / OPERATIONS</div><h1 ref={heading} tabIndex={-1}>{isRoot?"Command Nexus":root.name+" World"}</h1><p className="nexus-muted">{isRoot?"One connected operational map. Enter a world to inspect evidence and controls.":root.detail}</p></div><div className="nexus-buttons"><button type="button" disabled={busy||fleet.refreshing} onClick={()=>{refresh();void fleet.refresh();if(ownerId)notion.refresh();}}>{busy||fleet.refreshing?"Checking…":"Refresh"}</button><button type="button" aria-pressed={graphics} onClick={()=>setGraphics(v=>!v)}>{graphics?"List mode":"3D mode"}</button><a className="nexus-action" href="/">AI workspace</a></div></header>
+    <nav className="nexus-crumbs" aria-label="World navigation">{!isRoot&&<button type="button" onClick={back} data-testid="nexus-back">← Back</button>}{path.map((id,i)=><span key={id}>{i>0?" / ":""}{i===path.length-1?<strong>{id==="nexus"?"Nexus":root.name}</strong>:<button type="button" onClick={()=>navigate(id)}>{id==="nexus"?"Nexus":NEXUS_WORLDS.find(w=>w.id===id)?.name??records.find(r=>r.id===id)?.name??"Record"}</button>}</span>)}</nav>
+    <div className="nexus-panel"><div className="nexus-header"><div><h3>Data freshness</h3><p role="status" className="nexus-muted">{ownerId?(busy?"Checking account sources…":snapshot?"Last attempted check "+fmt(snapshot.checkedAt):"No account snapshot received"):"Public development view · sign in for private operations"} · 20-second backup polling while visible · browser change notifications where wired.</p>{publicData&&<p className="nexus-muted">Development snapshot {fmt(publicData.generatedAt)} · {fleet.state.status==="ready"&&fleet.state.stale?"Last good response, stale":"Received response; individual sources may be historical"}</p>}{snapshot?.health?.revision&&<p className="nexus-muted">Production revision {snapshot.health.revision.slice(0,12)}</p>}{ownerId&&notion.summary&&<p className="nexus-muted">Notion: {notion.summary}</p>}</div><input className="nexus-search" aria-label="Search worlds and records" placeholder="Search any loaded world or record…" value={query} onChange={e=>setQuery(e.target.value)}/></div>{snapshot?.unavailable.length? <p role="status" className="nexus-muted">Unavailable sources: {snapshot.unavailable.join(", ")}. Missing is not healthy or zero.</p>:null}{!ownerId&&<a className="nexus-action" href="/login?next=%2Fdashboard">Sign in to unlock operations</a>}</div>
+    <div className="nexus-stats">{counts.map(([name,value,detail])=><div className="nexus-stat" key={name}><span className="nexus-muted">{name}</span><strong>{value}</strong><span className="nexus-muted">{detail}</span></div>)}</div>
+    <div className="nexus-grid"><div style={{display:"grid",gap:14,minWidth:0}}>
+      {graphics&&<NexusCanvas scene={scene} world={current} onEnter={navigate} viewPositions={positions}/>}
+      <div className="nexus-panel"><h2>{query?"Search results":isRoot?"Enter a world":root.kind==="core"&&NEXUS_WORLDS.some(w=>w.id===current)?"World records":"Related records"}</h2><div className="nexus-legend">{Object.entries(stateNames).map(([state,name])=><span key={state}><i className="nexus-indicator" style={{background:colors[state as NexusState]}}/>{name}</span>)}</div>
+      {!isRoot&&!query&&<p className="nexus-muted">{filtered.length} loaded records{(totals[current]??0)>filtered.length?" · "+totals[current]+" retained source records; open the native workspace for the remainder.":""}. The 3D scene shows at most 48 records to protect device performance.</p>}
+      <div className="nexus-records">{filtered.slice(0,100).map(row=><button type="button" className="nexus-record" key={row.id} onClick={()=>navigate(row.id)} data-testid={"nexus-enter-"+row.id}><span className="nexus-record-title"><i className="nexus-indicator" style={{background:colors[row.state]}}/>{row.name}</span><small>{stateNames[row.state]}{"count" in row&&typeof row.count==="number"?" · "+row.count+" records":""}</small></button>)}</div>
+      {!filtered.length&&<p className="nexus-muted">{query?"No loaded records match.": "No additional records available from current sources. Open the native workspace for unsupported or unmeasured data."}</p>}</div>
+    </div><aside className="nexus-side">
+      <div className="nexus-panel"><h2>{isRoot?"Operational visibility":"World information"}</h2><p className="nexus-muted">{isRoot?"Colour indicates observed, saved, unavailable or unverified evidence, not simulated traffic.":root.detail}</p>{!isRoot&&<p className="nexus-muted">{stateNames[root.state]} · Last record time {fmt(root.at)}</p>}{root.href&&ownerId&&<a href={root.href} className="nexus-action">Open native controls</a>}{isRoot&&ownerId&&<div className="nexus-buttons"><a className="nexus-action" href="/?section=agents">Manage agents</a><a className="nexus-action" href="/?section=scheduled">Schedules</a><a className="nexus-action" href="/?section=connected">Connections</a></div>}</div>
+      {ownerId&&<EmergencyControl ownerId={ownerId} control={snapshot?.control??null} onRefresh={refresh}/>}
+      <div className="nexus-panel"><h2>Attention</h2><div className="nexus-list">{records.filter(r=>r.state==="attention"||r.state==="unavailable").slice(0,12).map(row=><button type="button" key={row.id} onClick={()=>navigate(row.id)} style={{justifyContent:"flex-start",textAlign:"left"}}><i className="nexus-indicator" style={{background:colors[row.state]}}/>{row.name}</button>)}{!records.some(r=>r.state==="attention"||r.state==="unavailable")&&<p className="nexus-muted">No alerts in the loaded records. Unmeasured services may still need attention.</p>}</div></div>
+      <div className="nexus-panel"><h2>Recent evidence</h2><div className="nexus-list">{selectedRecent.map(row=><div className="nexus-event" key={row.id}><button type="button" onClick={()=>navigate(row.id)} style={{justifyContent:"flex-start",textAlign:"left"}}>{row.name}</button><span className="nexus-muted">{fmt(row.at)} · {stateNames[row.state]}</span></div>)}{!selectedRecent.length&&<p className="nexus-muted">No timestamped evidence in this view.</p>}</div></div>
+      <div className="nexus-panel"><h2>System boundaries</h2><p className="nexus-muted">Records reflect supported sources, not all device state, live trading positions or every provider request. Use native controls for actions that do not yet have a safe dashboard endpoint. No external provider requests are started by refresh.</p></div>
+    </aside></div>
+  </div></section>;
+}
+export function CommandNexus(){
+  const {user,isPending,error,retry}=useCurrentUserState();
+  if(isPending)return <p className="p-6 text-sm" role="status">Checking account session…</p>;
+  if(error)return <div className="p-6" role="alert">Account verification failed. <button type="button" onClick={retry}>Retry session</button></div>;
+  const owner=user&&!user.isDevFallback?user.id:null;
+  return <NexusWorkspace key={JSON.stringify([owner,user?.sessionEpoch])} ownerId={owner}/>;
+}
