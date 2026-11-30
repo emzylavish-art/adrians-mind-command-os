@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readFile } from "node:fs/promises";
-import { SAFE_KEY_CAPABILITIES, SAFE_KEY_STATUS } from "./safe-keys.ts";
+import { ownerKeyPresenceText, SAFE_KEY_CAPABILITIES, SAFE_KEY_STATUS } from "./safe-keys.ts";
 
 describe("Safe Keys capability inventory", () => {
   it("lists exactly the six separately scoped capabilities, not providers", () => {
@@ -20,7 +20,15 @@ describe("Safe Keys capability inventory", () => {
     assert.doesNotMatch(panel, /xai-/);
     assert.match(panel, /SAFE_KEY_CAPABILITIES/);
     assert.match(panel, /safeKeyStatus\(capability.id/);
+    assert.match(panel, /ownerKeyPresenceText\(slot, modulePresent\)/);
     assert.match(panel, /Account model providers/);
     assert.match(panel, /onCopy/);
+  });
+  it("does not call a missing dedicated media key a total generation failure when the module key is present", () => {
+    assert.equal(ownerKeyPresenceText({ id: "image", present: false }, true), "Dedicated key missing. Image generation uses the module key.");
+    assert.equal(ownerKeyPresenceText({ id: "video", present: false }, true), "Dedicated key missing. Video generation uses the module key.");
+    assert.equal(ownerKeyPresenceText({ id: "image", present: false }, false), "Missing");
+    assert.equal(ownerKeyPresenceText({ id: "image", present: true }, false), "Configured");
+    assert.equal(ownerKeyPresenceText({ id: "management", present: false }, true), "Missing");
   });
 });

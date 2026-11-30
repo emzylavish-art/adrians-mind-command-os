@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
 import type { PublicAiProvider } from "@/lib/mind/ai-provider-config.server";
-import { SAFE_KEY_CAPABILITIES, safeKeyStatus } from "@/lib/mind/safe-keys";
+import { ownerKeyPresenceText, SAFE_KEY_CAPABILITIES, safeKeyStatus } from "@/lib/mind/safe-keys";
 import { copyOwnerKeyFn, listOwnerKeySlotsFn } from "@/lib/mind/owner-keys-fns";
 
 export type SafeKeySlot = {
@@ -98,6 +98,7 @@ export function SafeKeysPanel({ slots, onCopy, openAiConfigured = false }: SafeK
     }
   }
 
+  const modulePresent = loaded.some((item) => item.id === "module" && item.present);
   return (
     <section className="settings-card rounded-panel p-4" aria-labelledby="safe-keys-title" data-testid="safe-keys-panel">
       <div className="mb-3">
@@ -121,7 +122,7 @@ export function SafeKeysPanel({ slots, onCopy, openAiConfigured = false }: SafeK
                 <p className="text-sm font-medium">{slot.label}</p>
                 <p className="text-xs text-muted">{slot.use}</p>
                 <p className="text-xs text-muted">
-                  {slot.present ? "Configured" : "Missing"}
+                  {ownerKeyPresenceText(slot, modulePresent)}
                   {slot.present && slot.last4 ? ` · ${slot.last4}` : ""}
                 </p>
               </div>

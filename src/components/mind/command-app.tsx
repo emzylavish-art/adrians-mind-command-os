@@ -10186,7 +10186,7 @@ function VoiceSettingsBlock({ onReset }: { onReset: () => void }) {
   return (
     <div className="settings-card card-texture rounded-panel p-4 text-sm" data-testid="voice-settings">
       <p className="font-semibold">Voice</p>
-      <p className="text-muted">Speak uses the voice key on this computer. These choices stay in this browser.</p>
+      <p className="text-muted">Speak uses the voice key configured on the server, not a key stored in this browser. These choices stay in this browser.</p>
       <div className="settings-row mt-3">
         <div>
           <p className="font-semibold">Personality</p>

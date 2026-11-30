@@ -20,5 +20,13 @@ export function safeKeyStatus(
   return "Not connected — configuration unavailable";
 }
 
+/** Presence of one owner-key slot. A missing dedicated media key is not the same as no generation key. */
+export function ownerKeyPresenceText(slot: { id: string; present: boolean }, modulePresent: boolean): string {
+  if (slot.present) return "Configured";
+  if (slot.id === "image" && modulePresent) return "Dedicated key missing. Image generation uses the module key.";
+  if (slot.id === "video" && modulePresent) return "Dedicated key missing. Video generation uses the module key.";
+  return "Missing";
+}
+
 /** Backward-compatible fallback when a caller has not selected a capability. */
 export const SAFE_KEY_STATUS = "Not connected — configuration unavailable";
