@@ -621,6 +621,23 @@ try {
     await desk.getByRole("button", { name: "Remove BTC-USDT from watchlist" }).click();
     assert.equal(await desk.getByRole("button", { name: "Remove BTC-USDT from watchlist" }).count(), 0);
     await nav.getByRole("button", { name: "Overview", exact: true }).click();
+    const overview = desk.getByTestId("trading-reference-overview");
+    await overview.waitFor();
+    assert.equal(await overview.locator(".at-kpi").count(), 4);
+    assert.equal(await overview.locator(".at-panel").count(), 7);
+    assert.equal(await overview.locator(".at-kpi dd").first().innerText(), "—");
+    assert.equal(await overview.getByText("Share your paper book", { exact: true }).count(), 1);
+    assert.ok(await overview.locator(".at-hero img").evaluate(async image => { await image.decode(); return image.naturalWidth > 0; }));
+    await overview.getByRole("button", { name: "7D", exact: true }).click();
+    assert.equal(await overview.getByRole("button", { name: "7D", exact: true }).getAttribute("aria-pressed"), "true");
+    await overview.getByRole("button", { name: "Drawdown", exact: true }).click();
+    assert.equal(await overview.getByRole("button", { name: "Drawdown", exact: true }).getAttribute("aria-pressed"), "true");
+    await overview.getByRole("button", { name: "Add BTC-USDT to watchlist" }).click();
+    await nav.getByRole("button", { name: "Markets & research" }).click();
+    assert.equal(await desk.getByRole("button", { name: "Remove BTC-USDT from watchlist" }).getAttribute("aria-pressed"), "true");
+    await desk.getByRole("button", { name: "Remove BTC-USDT from watchlist" }).click();
+    await nav.getByRole("button", { name: "Overview", exact: true }).click();
+    assert.equal(await overview.getByRole("button", { name: "Add BTC-USDT to watchlist" }).getAttribute("aria-pressed"), "false");
     assert.equal(await desk.getByText("Live trading locked", { exact: true }).count(), 1);
     assert.equal(reads, 0);
     if (new URL(embeddedPage.url()).origin !== "https://adrians-mind.vercel.app") {
