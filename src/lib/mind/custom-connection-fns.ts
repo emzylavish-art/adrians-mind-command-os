@@ -75,3 +75,14 @@ export const refreshCustomConnectionFn = createServerFn({ method: "POST" })
     const { refreshMcp } = await import("./custom-connection");
     return { ok: true as const, connection: await refreshMcp(db, context.userId, data.id, {}) };
   });
+
+/** Read-only metadata review; never invokes the documented endpoint or accepts a token. */
+export const readCatalogApiContractFn = createServerFn({method:"GET"})
+  .middleware([authMiddleware])
+  .validator((input:{specification:string})=>input)
+  .handler(async({data,context})=>{
+    const {allowSharedMindRequest}=await import("./rate-limit.server.ts");
+    if(!await allowSharedMindRequest("catalog-api-contract",context.userId,12))return {ok:false as const,error:"Too many catalogue review requests. Try again shortly."};
+    const {fetchApiContract}=await import("./api-contract.server.ts");
+    return fetchApiContract(data?.specification);
+  });

@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
 import { catalogPage, filterComponents, parseComponentCatalog, type ComponentRecord } from "@/lib/mind/component-catalog";
 import { readConnectorRegistryPage } from "@/lib/mind/server";
+import { ApiContractSetup } from "./api-contract-setup";
 import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, parseApiDirectory, publisherConnectors, registryPageAdvance, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
 type BrowseMode = "All" | "Featured" | "MCP servers" | "API directory" | "Component library";
@@ -110,7 +111,7 @@ function ApiGroup({group}: {group: ReturnType<typeof groupApiListings>[number]})
   const page=catalogPage(group.specifications,number);
   return <details className="rounded-panel border border-line p-3 min-w-0" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={group.logo}/><span className="min-w-0"><strong className="block break-words">{group.domain}</strong><span className="block text-xs text-muted">{group.specifications.length} {group.specifications.length===1?"API specification":"API specifications"} · Adapter required</span></span></span></summary>
-    {open&&<div className="mt-2 grid gap-2">{page.items.map(item=><a key={item.id} href={item.specification} target="_blank" rel="noreferrer" className="block rounded-panel border border-line px-3 py-2 text-sm break-words"><strong>{item.title}</strong><span className="block text-xs text-muted break-all">{item.id} · View API contract ↗</span></a>)}<PageControls page={page.page} pageCount={page.pageCount} onPage={setNumber}/></div>}
+    {open&&<div className="mt-2 grid gap-2">{page.items.map(item=><ApiContractSetup key={item.id} item={item}/>)}<PageControls page={page.page} pageCount={page.pageCount} onPage={setNumber}/></div>}
   </details>;
 }
 
