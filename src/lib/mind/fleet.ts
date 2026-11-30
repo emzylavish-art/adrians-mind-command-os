@@ -1501,25 +1501,45 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     }
     if (recovery.needsReview) return { ...job, enabled: false, recoveryPending: true, missedOccurrences: recovery.missed, lastAttemptAt: now, lastError: "This schedule missed its time. Review the missed occurrence before resuming." };
     const occurrences = [...(job.occurrences ?? [])];
-    const activeIds = new Set([job.lastQueuedRunId, ...occurrences.map((entry) => entry.runId)]);
-    const active = next.runs.filter((run) => activeIds.has(run.id) && !TERMINAL.has(run.state));
-    if (next.runs.some(run => (run.scheduleId === job.id || activeIds.has(run.id)) && hasUnresolvedRunOutcome(run))) {
+    const recoveredIds = new Set(recovery.occurrences.map(due => "scheduled:" + job.id + ":" + due));
+    const activeIds = new Set([job.lastQueuedRunId, ...occurrences.map((entry) => entry.runId), ...recoveredIds]);
+    // Older occurrence rows may be trimmed from the display history. The run's
+    // durable schedule identity still owns its capacity and unresolved outcome.
+    const belongsToSchedule = (run: AgentRun) => run.scheduleId === job.id || activeIds.has(run.id) || (!!run.parentId && activeIds.has(run.parentId));
+    const active = next.runs.filter(run => belongsToSchedule(run) && !run.parentId && !TERMINAL.has(run.state));
+    if (next.runs.some(run => belongsToSchedule(run) && hasUnresolvedRunOutcome(run))) {
       return { ...job, lastError: "A previous scheduled action has an unresolved outcome. Review its saved run before continuing.", lastAttemptAt: now };
     }
-    const skipOverlap = active.length > 0 && job.overlapPolicy === "skip";
-    if (active.length && !skipOverlap && (job.overlapPolicy !== "parallel" || active.length >= (job.maxParallel ?? 2))) {
-      return { ...job, lastError: "Waiting for the previous scheduled run.", lastAttemptAt: now };
-    }
+    const replay = next.runs.some(run => recoveredIds.has(run.id));
+    const skipOverlap = active.length > 0 && job.overlapPolicy === "skip" && !replay;
     if (skipOverlap || !recovery.occurrences.length) {
       occurrences.push({ id: job.id + ":" + job.nextRunAt, dueAt: job.nextRunAt, updatedAt: now, state: "skipped", detail: "Skipped by schedule policy.", missedCount: recovery.missed });
       return { ...job, nextRunAt: recovery.nextRunAt, lastAttemptAt: now, missedOccurrences: recovery.missed, skippedCount: (job.skippedCount ?? 0) + Math.max(1, recovery.missed + 1), occurrences: occurrences.slice(-100) };
     }
     let lastQueuedRunId = job.lastQueuedRunId;
+    const maxParallel = typeof job.maxParallel === "number" && Number.isFinite(job.maxParallel) ? Math.min(4, Math.max(1, Math.floor(job.maxParallel))) : 2;
+    const capacity = job.overlapPolicy === "parallel" ? maxParallel : 1;
+    let activeCount = active.length;
+    // Persist every admitted occurrence together with the first unadmitted due
+    // timestamp, including partial batches and idempotent receipt reconciliation.
+    const progress = (nextRunAt: string, lastError: string, enabled = job.enabled): ScheduleJob => ({
+      ...job, enabled, occurrences: occurrences.slice(-100), nextRunAt,
+      recoveryPending: false, recoveryApprovalFor: job.recoveryApprovalFor === nextRunAt ? job.recoveryApprovalFor : undefined,
+      missedOccurrences: recovery.missed, lastAttemptAt: now, lastQueuedRunId, lastError,
+    });
     for (const occurrence of recovery.occurrences) {
       const occurrenceId = "scheduled:" + job.id + ":" + occurrence;
       const existing = next.runs.find(run => run.id === occurrenceId);
+      // An already admitted run may need its receipt repaired even at capacity.
+      if (!existing && activeCount >= capacity) return progress(occurrence, "Waiting for the previous scheduled run.");
       const queued = existing ? { ok: true as const, ws: next, run: existing } : enqueueRun(next, agent.id, job.instruction || job.name, now, null, 0, occurrenceId);
-      if (!queued.ok) return { ...job, enabled: false, nextRunAt: occurrence, lastQueuedRunId, lastAttemptAt: now, lastError: queued.error };
+      if (!queued.ok) {
+        // Retain the storage safety limit and every existing receipt. Full history
+        // is backpressure, not grounds for permanently disabling a recurring job.
+        const historyFull = queued.error === "Too many runs are stored on this device.";
+        return progress(occurrence, historyFull ? "Saved run history is full. Export and explicitly clear finished history to resume; the next occurrence remains pending." : queued.error, historyFull);
+      }
+      if (!existing) activeCount++;
       next = existing ? queued.ws : { ...queued.ws, runs: queued.ws.runs.map(run => run.id === queued.run.id ? { ...run, chatId: job.chatId, scheduleId: job.id } : run) };
       lastQueuedRunId = queued.run.id;
       if (!occurrences.some((entry) => entry.runId === queued.run.id)) occurrences.push({
@@ -1527,7 +1547,7 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
         detail: "", missedCount: recovery.missed, destinationChatId: job.chatId,
       });
     }
-    return { ...job, occurrences: occurrences.slice(-100), recoveryPending: false, recoveryApprovalFor: undefined, missedOccurrences: recovery.missed, lastAttemptAt: now, lastQueuedRunId, lastError: "", nextRunAt: recovery.nextRunAt };
+    return progress(recovery.nextRunAt, "");
   });
   return { ...next, schedules: jobs };
 }
