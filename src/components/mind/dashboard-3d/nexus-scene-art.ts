@@ -1,6 +1,6 @@
 import * as T from "three";
 import type { NexusNode } from "@/lib/mind/dashboard/nexus-data";
-import { NEXUS_STATE_COLORS } from "@/lib/mind/dashboard/nexus-visual-model";
+import { NEXUS_STATE_COLORS,nexusNodeRadius } from "@/lib/mind/dashboard/nexus-visual-model";
 
 const icons:Record<string,string[]> = {
  nexus:["M12 3v18 M12 6c-3-5-8-2-8 1-3 2-2 6 0 7-1 4 4 7 8 4 M12 6c3-5 8-2 8 1 3 2 2 6 0 7 1 4-4 7-8 4 M6 8l3 2v4 M18 8l-3 2v4 M6 16l3-2 M18 16l-3-2"],
@@ -42,12 +42,12 @@ const sphereVertex="varying vec3 vN; varying vec3 vV; varying vec3 vP; void main
 const sphereFragment=`uniform vec3 tint; uniform float isCore; varying vec3 vN; varying vec3 vV; varying vec3 vP;
 void main(){
  float face=max(0.,dot(normalize(vN),normalize(vV)));
- float rim=pow(1.-face,2.8); float thin=pow(1.-face,8.);
+ float rim=pow(1.-face,2.15); float thin=pow(1.-face,8.);
  float sheen=pow(max(0.,dot(normalize(vN),normalize(vec3(-.55,.68,.72)))),12.);
  float bands=.5+.5*sin(13.*vP.y+4.*sin(8.*vP.x)+3.*vP.z);
  float lattice=pow(abs(sin(vP.x*12.)*sin(vP.y*13.)*sin(vP.z*11.)),5.)*isCore;
- vec3 base=vec3(.006,.009,.025)+tint*(.10+isCore*.045+bands*.018);
- vec3 col=base+tint*(rim*.86+thin*.85+lattice*.17)+vec3(.66,.75,1.)*sheen*.38;
+ vec3 base=vec3(.006,.009,.025)+tint*(.12+isCore*.06+bands*.025);
+ vec3 col=base+tint*(rim*1.12+thin*.95+lattice*.21)+vec3(.66,.75,1.)*sheen*.38;
  gl_FragColor=vec4(col,1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
@@ -67,7 +67,7 @@ export function createNexusArt(){
  const bg=background(),glow=glowTexture(),iconCache=new Map<string,T.Texture>();
  const glyph=(k:string)=>{const cached=iconCache.get(k);if(cached)return cached;const t=iconTexture(k);iconCache.set(k,t);return t;};
  function node(n:NexusNode,overview:boolean){
-  const isCore=n.kind==="core",r=isCore?29:n.kind==="world"?13.2:10.3,color=new T.Color(n.kind==="record"?"#8e8de7":n.color),g=new T.Group();
+  const isCore=n.kind==="core",r=nexusNodeRadius(n),color=new T.Color(n.kind==="record"?"#8e8de7":n.color),g=new T.Group();
   const shell=new T.Mesh(new T.SphereGeometry(r,36,24),new T.ShaderMaterial({uniforms:{tint:{value:color},isCore:{value:isCore?1:0}},vertexShader:sphereVertex,fragmentShader:sphereFragment}));g.add(shell);
   const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:isCore?.57:.32,blending:T.AdditiveBlending,depthWrite:false}));halo.scale.set(r*3.2,r*3.2,1);halo.position.z=-.7;g.add(halo);
   const icon=new T.Sprite(new T.SpriteMaterial({map:glyph(n.world),transparent:true,depthTest:false,depthWrite:false}));icon.scale.set(r*(isCore?1.08:1.22),r*(isCore?1.08:1.22),1);icon.position.y=isCore?2:0;icon.renderOrder=5;g.add(icon);

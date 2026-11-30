@@ -1,167 +1,177 @@
 import { useEffect,useMemo,useRef,useState,type MutableRefObject } from "react";
 import type { NexusNode,NexusScene } from "@/lib/mind/dashboard/nexus-data";
-import { nexusPage,nexusPositions,nexusCameraDistance,nexusLinkPulse,NEXUS_STATE_COLORS,type NexusVector } from "@/lib/mind/dashboard/nexus-visual-model";
+import { nexusPage,nexusPositions,nexusCameraDistance,nexusLinkPulse,nexusNodeRadius,NEXUS_STATE_COLORS,type NexusVector } from "@/lib/mind/dashboard/nexus-visual-model";
 import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D } from "lucide-react";
-
+import type * as Three from "three";
+import type { OrbitControls as Orbit } from "three/examples/jsm/controls/OrbitControls.js";
 type Vector=NexusVector;
-type Positioned=NexusNode&Vector&{fx:number;fy:number;fz:number};
-type GraphLink={source:string|Positioned;target:string|Positioned;kind:"contains"|"relationship"};
-type Camera=import("three").PerspectiveCamera;
-type GraphApi={
- backgroundColor:(c:string)=>GraphApi;showNavInfo:(v:boolean)=>GraphApi;nodeId:(id:string)=>GraphApi;
- nodeLabel:(fn:(n:Positioned)=>string)=>GraphApi;nodeVal:(fn:(n:Positioned)=>number)=>GraphApi;
- nodeColor:(fn:(n:Positioned)=>string)=>GraphApi;nodeThreeObject:(fn:(n:Positioned)=>import("three").Object3D)=>GraphApi;
- linkColor:(fn:(l:GraphLink)=>string)=>GraphApi;linkWidth:(fn:(l:GraphLink)=>number)=>GraphApi;linkOpacity:(n:number)=>GraphApi;
- linkDirectionalParticles:(fn:(l:GraphLink)=>number)=>GraphApi;linkDirectionalParticleWidth:(n:number)=>GraphApi;linkDirectionalParticleSpeed:(n:number)=>GraphApi;
- cooldownTicks:(ticks:number)=>GraphApi;onNodeClick:(fn:(n:Positioned)=>void)=>GraphApi;onNodeHover:(fn:(n:Positioned|null)=>void)=>GraphApi;
- graphData:(g:{nodes:Positioned[];links:GraphLink[]})=>GraphApi;
- cameraPosition:{():Vector;(p:Vector,target:Vector,ms:number):GraphApi};
- width:(n:number)=>GraphApi;height:(n:number)=>GraphApi;scene:()=>import("three").Scene;
- camera:()=>Camera;renderer:()=>import("three").WebGLRenderer;
- controls:()=>{enabled:boolean;enableDamping:boolean;minDistance:number;maxDistance:number;enablePan:boolean};
- graph2ScreenCoords:(x:number,y:number,z:number)=>{x:number;y:number};
- pauseAnimation:()=>GraphApi;resumeAnimation:()=>GraphApi;_destructor:()=>void;
-};
-const escapeLabel=(v:string)=>v.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]??c));
-const endpoint=(v:string|Positioned)=>typeof v==="string"?v:v.id;
-const stateLabels={observed:"Observed",active:"Recorded active",attention:"Review",unavailable:"Unavailable",unknown:"Unverified",saved:"Saved"};
 type View={scene:NexusScene;key:string;world:string};
-type Point={node:Positioned;radius:number};
+type SceneNode={node:NexusNode;mesh:Three.Group;radius:number;signature:string;dispose:()=>void};
+type MotionLink={curve:Three.QuadraticBezierCurve3;particles:Three.Mesh[];source:NexusNode;target:NexusNode};
+type Art=ReturnType<typeof import("./nexus-scene-art").createNexusArt>;
+const stateLabels={observed:"Observed",active:"Recorded active",attention:"Review",unavailable:"Unavailable",unknown:"Unverified",saved:"Saved"};
 const origin={x:0,y:0,z:0};
 export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScene;onEnter:(id:string)=>void;world:string;viewPositions:MutableRefObject<Map<string,Vector>>}){
- const host=useRef<HTMLDivElement>(null),api=useRef<GraphApi|null>(null),enter=useRef(onEnter),orbitRef=useRef(true);
+ const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),orbitRef=useRef(true);
  const [size,setSize]=useState({width:typeof window!=="undefined"&&window.innerWidth<700?390:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true);
  const worldSeen=useRef(world);const effectivePage=worldSeen.current===world?page:0;
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
- const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":"wide");
+ const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":size.width<950?"medium":"wide");
  const view=useMemo<View>(()=>({scene:pageData.scene,key,world}),[pageData.scene,key,world]);
  const latest=useRef(view);latest.current=view;enter.current=onEnter;orbitRef.current=orbit;
  const labels=useRef(new Map<string,HTMLElement>());
  const layoutCache=useRef(new Map<string,{ids:string;positions:Map<string,Vector>}>());
- const paintRef=useRef<((v:View)=>void)|null>(null),resetRef=useRef<(()=>void)|null>(null),entryRef=useRef<((id:string)=>void)|null>(null);
+ const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean)=>void}|null>(null);
  useEffect(()=>{if(worldSeen.current!==world){worldSeen.current=world;setPage(0);setHover("");}},[world]);
  useEffect(()=>{if(page>=pageData.pages)setPage(pageData.pages-1);},[page,pageData.pages]);
- useEffect(()=>{if(api.current){api.current.controls().enabled=orbit;}},[orbit]);
+ useEffect(()=>{controller.current?.setOrbit(orbit);},[orbit]);
  useEffect(()=>{
   const element=host.current;if(!element)return;const mount:HTMLDivElement=element;
-  let disposed=false,failed=false,instance:GraphApi|null=null,observer:ResizeObserver|null=null,frame=0,enterTimer:ReturnType<typeof setTimeout>|null=null,previousKey="",preSavedKey="";
-  let environment:{group:import("three").Group;dispose:()=>void}|null=null;
-  let environmentKey="",art:ReturnType<typeof import("./nexus-scene-art").createNexusArt>|null=null;
-  const objects=new Map<string,{signature:string;mesh:import("three").Group;radius:number;dispose:()=>void}>();
-  let points=new Map<string,Point>();
-  let nodeMap=new Map<string,Positioned>();
-  let activeWorld="";
-  const motion=window.matchMedia("(prefers-reduced-motion: reduce)");
-  const reduced=()=>motion.matches||document.documentElement.dataset.adrianMotion==="reduce";
-  const forgetTimer=()=>{if(enterTimer)clearTimeout(enterTimer);enterTimer=null;};
-  const clean=()=>{
-   observer?.disconnect();observer=null;forgetTimer();cancelAnimationFrame(frame);frame=0;
-   if(environment){instance?.scene().remove(environment.group);environment.dispose();environment=null;}
-   if(instance){try{instance._destructor();}catch{/* context lost */}}instance=null;api.current=null;paintRef.current=null;resetRef.current=null;entryRef.current=null;
-   for(const obj of objects.values())obj.dispose();objects.clear();art?.dispose();art=null;points.clear();nodeMap.clear();mount.replaceChildren();
+  let disposed=false,failed=false,renderer:Three.WebGLRenderer|null=null,controls:Orbit|null=null,scene3:Three.Scene|null=null,camera:Three.PerspectiveCamera|null=null;
+  let observer:ResizeObserver|null=null,frame=0,enterTimer:ReturnType<typeof setTimeout>|null=null,previousKey="",preSavedKey="",dirty=true,lastDraw=0;
+  let art:Art|null=null,environment:{group:Three.Group;dispose:()=>void}|null=null,environmentKey="";
+  const nodes=new Map<string,SceneNode>();let edges:Three.Group|null=null,motions:MotionLink[]=[];
+  let edgeSignature="",hoverId="",tween:{from:Three.Vector3;to:Three.Vector3;start:number;duration:number}|null=null;
+  let removeListeners:(()=>void)|null=null;
+  const media=window.matchMedia("(prefers-reduced-motion: reduce)");
+  const reduced=()=>media.matches||document.documentElement.dataset.adrianMotion==="reduce";
+  const clearEnter=()=>{if(enterTimer)clearTimeout(enterTimer);enterTimer=null;};
+  const saveCamera=(k:string)=>{if(camera&&k)viewPositions.current.set(k,{x:camera.position.x,y:camera.position.y,z:camera.position.z});};
+  const cleanEdges=()=>{if(edges){scene3?.remove(edges);edges.traverse(o=>{const m=o as Three.Mesh;if(m.isMesh){m.geometry.dispose();(Array.isArray(m.material)?m.material:[m.material]).forEach(mat=>mat.dispose());}});edges=null;}motions=[];edgeSignature="";};
+  const cleanup=()=>{
+   observer?.disconnect();observer=null;clearEnter();cancelAnimationFrame(frame);frame=0;removeListeners?.();removeListeners=null;
+   cleanEdges();for(const item of nodes.values()){scene3?.remove(item.mesh);item.dispose();}nodes.clear();
+   if(environment){scene3?.remove(environment.group);environment.dispose();environment=null;}controls?.dispose();controls=null;art?.dispose();art=null;
+   try{renderer?.dispose();}catch{/* context lost */}renderer=null;scene3=null;camera=null;controller.current=null;mount.replaceChildren();
   };
-  const lost=(event:Event)=>{event.preventDefault();if(disposed||failed)return;failed=true;clean();setStatus("unavailable");};
-  const paintLabels=()=>{
-   if(disposed||failed||!instance||document.hidden)return;
-   const camera=instance.camera(),width=mount.clientWidth,height=mount.clientHeight;
-   const cameraPosition=camera.position;
-   for(const [id,el] of labels.current){
-    const p=points.get(id);if(!p){el.style.visibility="hidden";continue;}
-    const pos=instance.graph2ScreenCoords(p.node.x,p.node.y,p.node.z);
-    const distance=Math.hypot(cameraPosition.x-p.node.x,cameraPosition.y-p.node.y,cameraPosition.z-p.node.z)||1;
-    const rad=p.radius*height/(2*Math.tan((camera.fov||50)*Math.PI/360)*distance);
-    const visible=Number.isFinite(pos.x)&&Number.isFinite(pos.y)&&pos.x>=-15&&pos.x<=width+15&&pos.y>=-25&&pos.y<=height+15;
-    el.style.visibility=visible?"visible":"hidden";
-    if(!visible)continue;
-    el.style.left=Math.max(29,Math.min(width-29,pos.x)).toFixed(1)+"px";el.style.top=Math.max(4,Math.min(height-20,pos.y+rad*.76)).toFixed(1)+"px";
-    el.style.zIndex=String(p.node.kind==="core"?5:Math.max(1,Math.min(4,Math.floor(1100/distance))));
-   }
-   frame=requestAnimationFrame(paintLabels);
-  };
-  const visibility=()=>{
-   if(!instance)return;
-   if(document.hidden){instance.pauseAnimation();cancelAnimationFrame(frame);frame=0;}
-   else{instance.resumeAnimation();if(!frame)frame=requestAnimationFrame(paintLabels);}
-  };
-  mount.addEventListener("webglcontextlost",lost,true);document.addEventListener("visibilitychange",visibility);
+  const lost=(event:Event)=>{event.preventDefault();if(disposed||failed)return;failed=true;cleanup();setStatus("unavailable");};
   setStatus("loading");
-  void Promise.all([import("3d-force-graph"),import("three"),import("./nexus-scene-art")]).then(([module,T,visual])=>{
+  void Promise.all([import("three"),import("three/examples/jsm/controls/OrbitControls.js"),import("./nexus-scene-art")]).then(([T,{OrbitControls},visual])=>{
    if(disposed||failed)return;
-   art=visual.createNexusArt();
-   const g=new module.default(mount,{controlType:"orbit"}) as unknown as GraphApi;
-   instance=g;api.current=g;g.backgroundColor("#050716");
-   g.scene().background=art.background;g.scene().backgroundIntensity=1;
-   g.renderer().setPixelRatio(Math.min(window.devicePixelRatio||1,mount.clientWidth<570?1.25:1.7));
-   const ctl=g.controls();ctl.enabled=orbitRef.current;ctl.enableDamping=!reduced();ctl.minDistance=80;ctl.maxDistance=1300;ctl.enablePan=false;
-   const newObject=(n:Positioned)=>{
-    const signature=JSON.stringify([n.name,n.color,n.kind,n.world,n.state,activeWorld==="nexus"]);
-    const old=objects.get(n.id);if(old?.signature===signature)return old.mesh;
-    old?.dispose();const value=art!.node(n,activeWorld==="nexus");objects.set(n.id,{signature,...value});return value.mesh;
-   };
-   const resolved=(id:string|Positioned)=>nodeMap.get(endpoint(id));
-   const relationshipPulse=(l:GraphLink)=>!reduced()&&nexusLinkPulse(l.kind,resolved(l.source),resolved(l.target))?2:0;
-   g.showNavInfo(false).nodeId("id").nodeLabel(n=>escapeLabel(n.name+" · "+stateLabels[n.state])).nodeVal(n=>n.kind==="core"?12:n.kind==="world"?4:2)
-    .nodeColor(n=>n.color).nodeThreeObject(newObject).linkColor(l=>l.kind==="relationship"?"#b9adff":resolved(l.target)?.color??"#7885e3").linkWidth(l=>l.kind==="relationship"?.65:.48).linkOpacity(.78)
-    .linkDirectionalParticles(relationshipPulse).linkDirectionalParticleWidth(1.5).linkDirectionalParticleSpeed(.004).cooldownTicks(0)
-    .onNodeHover(n=>{mount.style.cursor=n?"pointer":orbitRef.current?"grab":"default";setHover(n?n.name+" · "+stateLabels[n.state]:"");})
-    .onNodeClick(n=>{if(n.kind!=="core")entryRef.current?.(n.id);});
-   function getFit(v:View){
-    const coords=new Map([...points].map(([id,p])=>[id,{x:p.node.x,y:p.node.y,z:p.node.z}]));
-    return nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,g.camera().fov||50);
+   art=visual.createNexusArt();const worldScene=new T.Scene();scene3=worldScene;worldScene.background=art.background;
+   const perspective=new T.PerspectiveCamera(48,1,.2,3500);camera=perspective;
+   const gl=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:"low-power"});renderer=gl;
+   gl.setClearColor(0x050716,1);gl.outputColorSpace=T.SRGBColorSpace;gl.toneMapping=T.ACESFilmicToneMapping;gl.toneMappingExposure=1.35;
+   gl.domElement.setAttribute("aria-hidden","true");gl.domElement.style.display="block";gl.domElement.style.width="100%";gl.domElement.style.height="100%";mount.replaceChildren(gl.domElement);
+   const orbitControl=new OrbitControls(perspective,gl.domElement);controls=orbitControl;orbitControl.enablePan=false;orbitControl.enableDamping=!reduced();orbitControl.dampingFactor=.10;orbitControl.enabled=orbitRef.current;orbitControl.minDistance=80;orbitControl.maxDistance=1500;orbitControl.rotateSpeed=.65;orbitControl.zoomSpeed=.85;
+   orbitControl.target.set(0,0,0);perspective.position.set(0,0,350);orbitControl.update();
+   const changed=()=>{dirty=true;};const startOrbit=()=>{tween=null;dirty=true;};orbitControl.addEventListener("change",changed);orbitControl.addEventListener("start",startOrbit);
+   const projectVector=new T.Vector3(),raycaster=new T.Raycaster(),pointer=new T.Vector2();
+   function projectLabels(){
+    const width=mount.clientWidth,height=mount.clientHeight;
+    perspective.updateMatrixWorld();for(const [id,el] of labels.current){
+     const item=nodes.get(id);if(!item){el.style.visibility="hidden";continue;}
+     projectVector.copy(item.mesh.position).project(perspective);
+     const x=(projectVector.x+1)*width/2,y=(-projectVector.y+1)*height/2;
+     const dist=perspective.position.distanceTo(item.mesh.position)||1,rad=item.radius*height/(2*Math.tan(perspective.fov*Math.PI/360)*dist);
+     const visible=Number.isFinite(x)&&Number.isFinite(y)&&projectVector.z>=-1&&projectVector.z<=1&&x>=-12&&x<=width+12&&y>=-20&&y<=height+12;
+     el.style.visibility=visible?"visible":"hidden";if(!visible)continue;
+     const half=Math.min(65,Math.max(23,el.offsetWidth/2));
+     el.style.left=Math.max(half,Math.min(width-half,x)).toFixed(1)+"px";el.style.top=Math.max(3,Math.min(height-25,y+rad*.84)).toFixed(1)+"px";
+     el.style.zIndex=String(item.node.kind==="core"?6:Math.max(1,Math.min(5,Math.floor(1350/dist))));
+    }
    }
-   function fit(v:View,ms=0){g.cameraPosition({x:0,y:0,z:getFit(v)},origin,ms);}
-   resetRef.current=()=>{forgetTimer();fit(latest.current,reduced()?0:220);};
-   entryRef.current=(id)=>{
-    if(disposed||failed||enterTimer)return;const p=points.get(id);if(!p||p.node.kind==="core")return;
-    const current=latest.current;viewPositions.current.set(current.key,g.cameraPosition());preSavedKey=current.key;
+   function transition(target:Vector,duration:number){if(!duration){perspective.position.set(target.x,target.y,target.z);orbitControl.target.set(0,0,0);orbitControl.update();tween=null;dirty=true;return;}tween={from:perspective.position.clone(),to:new T.Vector3(target.x,target.y,target.z),start:performance.now(),duration};dirty=true;}
+   function fit(v:View,ms=0){
+    const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));
+    transition({x:0,y:0,z:nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov)},ms);
+   }
+   function draw(now:number){
+    frame=0;if(disposed||failed||document.hidden)return;
+    const step=mount.clientWidth<570?1000/30:1000/60;
+    if(tween){const t=Math.max(0,Math.min(1,(now-tween.start)/tween.duration)),e=1-Math.pow(1-t,3);perspective.position.lerpVectors(tween.from,tween.to,e);if(t>=1)tween=null;dirty=true;}
+    const moving=orbitControl.update();
+    let movingLinks=false;
+    for(const link of motions){const enabled=!reduced()&&nexusLinkPulse("relationship",link.source,link.target,Date.now());for(let i=0;i<link.particles.length;i++){const p=link.particles[i];if(p.visible!==enabled){p.visible=enabled;dirty=true;}if(enabled){p.position.copy(link.curve.getPoint((now/3200+i*.5)%1));movingLinks=true;}}}
+    if((dirty||moving||movingLinks)&&now-lastDraw>=step){gl.render(worldScene,perspective);projectLabels();mount.dataset.geometryCount=String(nodes.size);dirty=false;lastDraw=now;}
+    else if(dirty)projectLabels();
+    frame=requestAnimationFrame(draw);
+   }
+   function startFrame(){if(!frame&&!document.hidden&&!disposed&&!failed){dirty=true;frame=requestAnimationFrame(draw);}}
+   const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=0;}else startFrame();};
+   const motionChange=()=>{orbitControl.enableDamping=!reduced();dirty=true;startFrame();};
+   const pointerAt=(event:PointerEvent)=>{
+    const rect=gl.domElement.getBoundingClientRect();if(!rect.width||!rect.height)return null;
+    pointer.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(pointer,perspective);
+    const shells=[...nodes.values()].map(n=>n.mesh.children[0]).filter((o):o is Three.Object3D=>Boolean(o));
+    const hit=raycaster.intersectObjects(shells,false)[0]?.object;
+    return hit?.parent?.userData.nexusId as string|undefined??null;
+   };
+   function onNodeClick(id:string){
+    const item=nodes.get(id);if(!item||item.node.kind==="core"||enterTimer)return;
+    const current=latest.current;saveCamera(current.key);preSavedKey=current.key;
     if(reduced()){enter.current(id);return;}
-    const c=g.cameraPosition(),factor=.78;
-    g.cameraPosition({x:c.x*factor+p.node.x*(1-factor),y:c.y*factor+p.node.y*(1-factor),z:c.z*factor+p.node.z*(1-factor)}, {x:p.node.x*.35,y:p.node.y*.35,z:p.node.z*.35},180);
-    enterTimer=setTimeout(()=>{enterTimer=null;if(!disposed&&latest.current.key===current.key)enter.current(id);},190);
-   };
-   const paint=(v:View)=>{
+    const c=perspective.position,p=item.mesh.position;
+    transition({x:c.x*.72+p.x*.28,y:c.y*.72+p.y*.28,z:c.z*.72+p.z*.28},170);
+    enterTimer=setTimeout(()=>{enterTimer=null;if(!disposed&&latest.current.key===current.key)enter.current(id);},180);
+   }
+   let down:{x:number;y:number;id:number;time:number}|null=null;
+   const pointerDown=(e:PointerEvent)=>{if(e.isPrimary&&e.button===0)down={x:e.clientX,y:e.clientY,id:e.pointerId,time:performance.now()};};
+   const pointerUp=(e:PointerEvent)=>{const start=down;down=null;if(!start||start.id!==e.pointerId||Math.hypot(start.x-e.clientX,start.y-e.clientY)>8||performance.now()-start.time>700)return;const id=pointerAt(e);if(id)onNodeClick(id);};
+   const pointerCancel=()=>{down=null;};
+   const pointerMove=(e:PointerEvent)=>{if(e.pointerType==="touch"||down)return;const id=pointerAt(e)??"";if(id===hoverId)return;hoverId=id;const item=nodes.get(id);setHover(item?item.node.name+" · "+stateLabels[item.node.state]:"");gl.domElement.style.cursor=item?"pointer":orbitRef.current?"grab":"default";};
+   const leave=()=>{hoverId="";setHover("");};
+   gl.domElement.addEventListener("pointerdown",pointerDown);gl.domElement.addEventListener("pointerup",pointerUp);gl.domElement.addEventListener("pointercancel",pointerCancel);gl.domElement.addEventListener("pointermove",pointerMove);gl.domElement.addEventListener("pointerleave",leave);gl.domElement.addEventListener("webglcontextlost",lost,false);document.addEventListener("visibilitychange",visibility);media.addEventListener?.("change",motionChange);
+   removeListeners=()=>{gl.domElement.removeEventListener("pointerdown",pointerDown);gl.domElement.removeEventListener("pointerup",pointerUp);gl.domElement.removeEventListener("pointercancel",pointerCancel);gl.domElement.removeEventListener("pointermove",pointerMove);gl.domElement.removeEventListener("pointerleave",leave);gl.domElement.removeEventListener("webglcontextlost",lost,false);document.removeEventListener("visibilitychange",visibility);media.removeEventListener?.("change",motionChange);orbitControl.removeEventListener("change",changed);orbitControl.removeEventListener("start",startOrbit);};
+   function rebuildEdges(v:View){
+    const signature=v.scene.links.map(l=>l.source+">"+l.target+":"+l.kind).join("|")+"#"+[...nodes].map(([id,n])=>id+":"+n.mesh.position.toArray().map(x=>x.toFixed(3)).join(",")).join("|");
+    if(signature===edgeSignature){for(const m of motions){m.source=nodes.get(m.source.id)?.node??m.source;m.target=nodes.get(m.target.id)?.node??m.target;}return;}
+    cleanEdges();edgeSignature=signature;const group=new T.Group();edges=group;worldScene.add(group);
+    for(const link of v.scene.links){const a=nodes.get(link.source),b=nodes.get(link.target);if(!a||!b)continue;
+     const from=a.mesh.position.clone(),to=b.mesh.position.clone(),direction=to.clone().sub(from).normalize();
+     from.addScaledVector(direction,a.radius*.87);to.addScaledVector(direction,-b.radius*.87);
+     if(from.distanceTo(to)<1)continue;
+     const middle=from.clone().lerp(to,.5);middle.z+=link.kind==="relationship"?9:3;
+     const curve=new T.QuadraticBezierCurve3(from,middle,to);
+     const tint=new T.Color(link.kind==="relationship"?"#b6a6ff":b.node.color);
+     const tube=new T.Mesh(new T.TubeGeometry(curve,16,link.kind==="relationship"?.67:.53,6,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:.92}));group.add(tube);
+     const outer=new T.Mesh(new T.TubeGeometry(curve,14,1.4,5,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:.16,depthWrite:false}));group.add(outer);
+     if(link.kind==="relationship"){const particles=[0,1].map(()=>{const p=new T.Mesh(new T.SphereGeometry(1.8,8,6),new T.MeshBasicMaterial({color:0xdff8ff}));p.visible=false;group.add(p);return p;});motions.push({curve,particles,source:a.node,target:b.node});}
+    }
+   }
+   function paint(v:View){
     if(disposed||failed||!art)return;
-    const changed=previousKey!==v.key;if(changed){forgetTimer();if(previousKey&&preSavedKey!==previousKey)viewPositions.current.set(previousKey,g.cameraPosition());preSavedKey="";}
-    activeWorld=v.world;
-    const ids=new Set(v.scene.nodes.map(n=>n.id)),identity=v.scene.nodes.map(n=>n.id).join("|");
+    const changedWorld=previousKey!==v.key;if(changedWorld){clearEnter();if(previousKey&&preSavedKey!==previousKey)saveCamera(previousKey);preSavedKey="";}
+    const identity=v.scene.nodes.map(n=>n.id).join("|");
+    const aspect=mount.clientWidth/Math.max(1,mount.clientHeight);
     let cached=layoutCache.current.get(v.key);
-    if(!cached||cached.ids!==identity){cached={ids:identity,positions:nexusPositions(v.scene.nodes,v.world==="nexus")};layoutCache.current.set(v.key,cached);if(layoutCache.current.size>48){const oldest=layoutCache.current.keys().next().value;if(oldest&&oldest!==v.key)layoutCache.current.delete(oldest);}}
-    const nodes=v.scene.nodes.map(n=>{const p=cached!.positions.get(n.id)??origin;return {...n,...p,fx:p.x,fy:p.y,fz:p.z};});
-    nodeMap=new Map(nodes.map(n=>[n.id,n]));
-    points=new Map(nodes.map(n=>[n.id,{node:n,radius:n.kind==="core"?29:n.kind==="world"?13.2:10.3}]));
-    const newEnvironmentKey=v.key+"#"+nodes.length;
-    if(environmentKey!==newEnvironmentKey){if(environment){g.scene().remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],Math.max(75,...nodes.map(n=>Math.hypot(n.x,n.y))));g.scene().add(environment.group);environmentKey=newEnvironmentKey;}
-    g.graphData({nodes,links:v.scene.links.map(l=>({...l}))});
-    // Apply link evidence after graphData; containment lines never imply real traffic.
-    g.linkDirectionalParticles(relationshipPulse);
-    for(const [id,obj] of objects)if(!ids.has(id)){obj.dispose();objects.delete(id);}
-    if(changed){const saved=viewPositions.current.get(v.key);if(saved)g.cameraPosition(saved,origin,reduced()||!previousKey?0:400);else fit(v,reduced()||!previousKey?0:400);previousKey=v.key;}
-   };
-   paintRef.current=paint;
-   const resize=()=>{
-    if(disposed||failed)return;const width=Math.max(1,mount.clientWidth),height=Math.max(1,mount.clientHeight);g.width(width).height(height);
-    setSize(prev=>prev.width===width&&prev.height===height?prev:{width,height});
-   };
-   resize();paint(latest.current);observer=new ResizeObserver(resize);observer.observe(mount);
-   visibility();setStatus("ready");
-   const motionChange=()=>{if(disposed||!instance)return;g.controls().enableDamping=!reduced();g.linkDirectionalParticles(relationshipPulse);};
-   motion.addEventListener?.("change",motionChange);
-   const originalClean=()=>motion.removeEventListener?.("change",motionChange);
-   mount.addEventListener("nexus-dispose",originalClean,{once:true});
-  }).catch(()=>{if(!disposed){failed=true;clean();setStatus("unavailable");}});
-  return()=>{disposed=true;if(instance&&previousKey)viewPositions.current.set(previousKey,instance.cameraPosition());mount.dispatchEvent(new Event("nexus-dispose"));mount.removeEventListener("webglcontextlost",lost,true);document.removeEventListener("visibilitychange",visibility);clean();};
+    if(!cached||cached.ids!==identity){cached={ids:identity,positions:nexusPositions(v.scene.nodes,v.world==="nexus",aspect)};layoutCache.current.set(v.key,cached);if(layoutCache.current.size>48){const oldest=layoutCache.current.keys().next().value;if(oldest&&oldest!==v.key)layoutCache.current.delete(oldest);}}
+    const allowed=new Set(v.scene.nodes.map(n=>n.id));
+    for(const [id,item] of nodes)if(!allowed.has(id)){worldScene.remove(item.mesh);item.dispose();nodes.delete(id);}
+    for(const n of v.scene.nodes){
+     const signature=JSON.stringify([n.kind,n.world,n.name,n.color,n.state,v.world==="nexus"]);
+     let item=nodes.get(n.id);
+     if(!item||item.signature!==signature){if(item){worldScene.remove(item.mesh);item.dispose();}const built=art.node(n,v.world==="nexus");built.mesh.userData.nexusId=n.id;item={node:n,signature,...built};nodes.set(n.id,item);worldScene.add(item.mesh);}
+     item.node=n;const p=cached.positions.get(n.id)??origin;item.mesh.position.set(p.x,p.y,p.z);
+    }
+    const envKey=v.key+"#"+v.scene.nodes.length;
+    if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,n.mesh.position.y))));worldScene.add(environment.group);environmentKey=envKey;}
+    rebuildEdges(v);
+    if(changedWorld){const saved=viewPositions.current.get(v.key);if(saved)transition(saved,reduced()||!previousKey?0:380);else fit(v,reduced()||!previousKey?0:380);previousKey=v.key;}
+    dirty=true;startFrame();
+   }
+   function resize(){
+    if(disposed||failed)return;const width=Math.max(1,mount.clientWidth),height=Math.max(1,mount.clientHeight);
+    gl.setPixelRatio(Math.min(window.devicePixelRatio||1,width<570?1.35:1.7));gl.setSize(width,height,false);perspective.aspect=width/height;perspective.updateProjectionMatrix();
+    setSize(prev=>prev.width===width&&prev.height===height?prev:{width,height});dirty=true;startFrame();
+   }
+   controller.current={paint,reset:()=>{clearEnter();fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,len=p.length()||1,scale=Math.max(85,Math.min(1500,len*factor))/len;transition({x:p.x*scale,y:p.y*scale,z:p.z*scale},reduced()?0:180);},enter:onNodeClick,setOrbit:enabled=>{orbitControl.enabled=enabled;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;}};
+   resize();paint(latest.current);observer=new ResizeObserver(resize);observer.observe(mount);startFrame();setStatus("ready");
+  }).catch(()=>{if(!disposed){failed=true;cleanup();setStatus("unavailable");}});
+  return()=>{disposed=true;saveCamera(previousKey);cleanup();};
  },[retry,viewPositions]);
- useEffect(()=>{paintRef.current?.(view);},[view]);
- const zoom=(factor:number)=>{const g=api.current;if(!g)return;const p=g.cameraPosition(),length=Math.hypot(p.x,p.y,p.z)||1,f=Math.max(85,Math.min(1300,length*factor))/length;g.cameraPosition({x:p.x*f,y:p.y*f,z:p.z*f},origin,window.matchMedia("(prefers-reduced-motion: reduce)").matches?0:180);};
+ useEffect(()=>{controller.current?.paint(view);},[view]);
+ // Labels mount after WebGL ready. A repaint makes the first projected targets visible.
+ useEffect(()=>{if(status==="ready")controller.current?.paint(latest.current);},[status]);
  const movePage=(delta:number)=>setPage(p=>Math.max(0,Math.min(pageData.pages-1,p+delta)));
  return <div className="nexus-scene" data-nexus-state={status}>
    <div className="nexus-scene-top"><span className="nexus-scene-title"><span className="nexus-live-dot"/>{world==="nexus"?"SYSTEM TOPOLOGY":"OPERATIONAL WORLD"}</span><span>{pageData.total? pageData.scene.nodes.length-1+" / "+pageData.total+" visible":"No child records loaded"}</span><span className="nexus-scene-hint">Orbit · pinch / scroll · tap</span></div>
    <div className="nexus-stage">
     <div ref={host} className={"nexus-canvas "+(!orbit?"nexus-orbit-off":"")} role="region" aria-label="360 degree interactive Command Nexus" data-testid="nexus-canvas"/>
-    {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{pageData.scene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className="nexus-node-label" data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={n.name+" · "+stateLabels[n.state]} aria-label={"Enter "+n.name} onClick={()=>entryRef.current?.(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
+    {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{pageData.scene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className="nexus-node-label" data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={n.name+" · "+stateLabels[n.state]} aria-label={"Enter "+n.name} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
     {status!=="ready"&&<div className="nexus-scene-message" role="status">{status==="loading"?"Opening 3D space…":"3D graphics unavailable. All worlds and controls remain accessible below."}{status==="unavailable"&&<button type="button" onClick={()=>setRetry(n=>n+1)}>Retry 3D</button>}</div>}
    </div>
    {pageData.pages>1&&<div className="nexus-sector-nav" aria-label="Scene pages"><button type="button" aria-label="Previous scene page" disabled={pageData.index===0} onClick={()=>movePage(-1)}><ChevronLeft size={16}/></button><span><strong>{pageData.label}</strong><small>{pageData.index+1} of {pageData.pages} · all worlds in directory</small></span><button type="button" aria-label="Next scene page" disabled={pageData.index+1>=pageData.pages} onClick={()=>movePage(1)}><ChevronRight size={16}/></button></div>}
-   <div className="nexus-scene-footer"><span aria-live="polite">{hover||"Select a world or record"}</span><div className="nexus-buttons"><button type="button" aria-label="Zoom in" disabled={status!=="ready"} onClick={()=>zoom(.82)}><Plus size={16}/></button><button type="button" aria-label="Zoom out" disabled={status!=="ready"} onClick={()=>zoom(1.22)}><Minus size={16}/></button><button type="button" aria-label="Reset camera" disabled={status!=="ready"} onClick={()=>resetRef.current?.()}><RotateCcw size={15}/> Fit</button><button type="button" aria-pressed={orbit} onClick={()=>setOrbit(v=>!v)}><Move3D size={15}/>{orbit?"Orbit on":"Orbit off"}</button></div></div>
+   <div className="nexus-scene-footer"><span aria-live="polite">{hover||"Select a world or record"}</span><div className="nexus-buttons"><button type="button" aria-label="Zoom in" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(.82)}><Plus size={16}/></button><button type="button" aria-label="Zoom out" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(1.22)}><Minus size={16}/></button><button type="button" aria-label="Reset camera" disabled={status!=="ready"} onClick={()=>controller.current?.reset()}><RotateCcw size={15}/> Fit</button><button type="button" aria-pressed={orbit} onClick={()=>setOrbit(v=>!v)}><Move3D size={15}/>{orbit?"Orbit on":"Orbit off"}</button></div></div>
  </div>;
 }

@@ -6,7 +6,7 @@ test("mobile sectors expose all 18 worlds exactly once and preserve the core",()
  assert.equal(pages[0].pages,3);assert.equal(pages[0].scene.nodes.length,7);
  assert.equal(new Set(pages.flatMap(p=>p.scene.nodes.slice(1).map(n=>n.id))).size,18);
  assert.ok(pages.every(p=>p.scene.links.every(e=>p.scene.nodes.some(n=>n.id===e.source)&&p.scene.nodes.some(n=>n.id===e.target))));
- const desktop=nexusPage(root,true,850,0);assert.equal(desktop.scene.nodes.length,19);
+ const desktop=nexusPage(root,true,1100,0);assert.equal(desktop.scene.nodes.length,19);assert.equal(nexusPage(root,true,800,0).scene.nodes.length,13);
 });
 test("3D positions are deterministic and camera fit responds to portrait aspect",()=>{
  const scene=makeNexusScene([],"nexus"),a=nexusPositions(scene.nodes,true),b=nexusPositions(scene.nodes,true);assert.deepEqual(a,b);

@@ -1264,18 +1264,16 @@ try {
 
           await scene.scrollIntoViewIfNeeded();
           await scene.screenshot({path:resolve(output,"nexus-"+device.name+"-overview-3d.png")});
+          await shot.waitForFunction(()=>Number(document.querySelector("[data-testid=nexus-canvas]")?.dataset.geometryCount)>1);
           const before=await canvas.screenshot();
           await scene.getByRole("button",{name:"Zoom in",exact:true}).click();
           await shot.waitForTimeout(650);
           const after=await canvas.screenshot();
           assert.notEqual(createHash("sha256").update(before).digest("hex"),createHash("sha256").update(after).digest("hex"),"Zoom must change the rendered canvas");
           await scene.getByRole("button",{name:"Reset camera",exact:true}).click();
-          if(device.touch){
-            // Use the real page navigation to reach the third sector, then tap its projected label.
-            await scene.getByRole("button",{name:"Next scene page",exact:true}).tap();
-            await scene.getByRole("button",{name:"Next scene page",exact:true}).tap();
-          }
           const target=scene.getByTestId("nexus-spatial-node-infrastructure");
+          for(let p=0;p<3&&!(await target.isVisible());p++){const next=scene.getByRole("button",{name:"Next scene page",exact:true});if(!(await next.isVisible())||!(await next.isEnabled()))break;await next.click();await shot.waitForTimeout(450);}
+
           await target.waitFor({state:"visible",timeout:10000});
           if(device.touch)await target.tap();else await target.click();
           await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
