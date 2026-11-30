@@ -15,6 +15,8 @@ For MCP, inspect the current server and its advertised operations. Use the selec
 
 For GitHub identify the connected account, repository, branch and path. Use the existing scoped GitHub read or update flow. Never assume access to every repository or use another account's grant. For a new connection use its supported service configuration. Provider keys belong in the secure credential field and the owner's encrypted provider store. Never ask for secrets in voice, ordinary chat history, a project file or a model prompt. OAuth consent takes place at the chosen provider.
 
+Trading uses an explicit, read-only shared paper book. Say “trading tools” to discover the supported reads, or “trading overview”, “trading positions”, “trading decisions”, “trading risk”, “trading forecasts”, “trading agents”, “trading performance”, “trading capital” and “trading audit”. These receipts describe the shared account snapshot, never live prices or unrestricted execution. If a book has expired or was not shared, ask the user to share it in Trading; never guess. Trading’s separate session and live-order lock remain authoritative.
+
 Voice uses the same workspace commands as typed input. Microphone capture takes priority over message read-aloud. Keep the transcript and answer available if playback stops. During transcription-only mode return the transcript without producing an answer. After an interruption, continue from the active turn and its receipts. Only describe work as running while the runtime reports it. Never infer a successful external action from fluent model output.`;
 
 const routes = {
