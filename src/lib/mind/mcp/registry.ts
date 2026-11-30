@@ -510,7 +510,7 @@ export async function listRegistryTools(
       const { refreshMcp } = await import("../custom-connection.ts");
       // Only an explicitly injected adapter may replace the pinned transport.
       // Passing native fetch as an injection would resolve the hostname again.
-      const fresh = await refreshMcp(deps.registryDb ?? null, userId, server.id, { fetch: fetchImpl === globalThis.fetch ? undefined : fetchImpl, ...deps.http });
+      const fresh = await refreshMcp(deps.registryDb ?? null, userId, server.id, { fetch: fetchImpl === globalThis.fetch ? undefined : fetchImpl, ...deps.http, isHalted: deps.isHalted ?? haltIsOn });
       if (fresh.state !== "ready") {
         tools.push({ serverId: server.id, serverLabel: server.label, name: fresh.discoveryStatus === "timeout" ? "(timeout)" : "(unavailable)", description: fresh.error, enabled: true, status: fresh.discoveryStatus === "timeout" ? "timeout" : "error" });
       } else {
