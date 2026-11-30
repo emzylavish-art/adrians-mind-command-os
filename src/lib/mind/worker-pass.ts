@@ -1,5 +1,5 @@
 import type { Sql } from "../db.ts";
-import { haltFleet, runDueSchedules, tickFleet, type AgentRun, type ScheduleJob } from "./fleet.ts";
+import { haltFleet, runDueSchedules, scheduleOwnerId, tickFleet, type AgentRun, type ScheduleJob } from "./fleet.ts";
 import { clockZone } from "./schedule-clock.ts";
 import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
@@ -139,7 +139,12 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
       }
       const heartbeat = { ...current, schedules: current.schedules.map(job => job.enabled && job.executionTarget === environment ? { ...job, workerId, workerHeartbeatAt: now } : job) };
       const due = runDueSchedules(heartbeat, now, environment);
-      const owned = (run: AgentRun) => run.id.startsWith("scheduled:") || run.parentId?.startsWith("scheduled:");
+      // Use the same explicit/legacy ownership resolver as admission and tickFleet.
+      // Keep other targets and unresolved identities outside this worker's lease set.
+      const owned = (run: AgentRun) => {
+        const ownerId = scheduleOwnerId(run, due.schedules, due.runs);
+        return ownerId !== undefined && due.schedules.some(job => job.id === ownerId && (job.executionTarget ?? "browser") === environment);
+      };
       const scheduledRuns = due.runs.filter(owned);
       const active = scheduledRuns.some((run) => run.state === "queued" || run.state === "running");
       const justAttempted = due.schedules.some((job, i) => job !== current.schedules[i]);

@@ -1219,7 +1219,7 @@ function scheduleClaimsReceipt(job: ScheduleJob, run: AgentRun): boolean {
 }
 
 /** Explicit identity wins; otherwise recover a canonical occurrence or a unique saved receipt. */
-function scheduleOwnerId(run: AgentRun, jobs: readonly ScheduleJob[], runs: readonly AgentRun[]): string | undefined {
+export function scheduleOwnerId(run: AgentRun, jobs: readonly ScheduleJob[], runs: readonly AgentRun[]): string | undefined {
   if (run.scheduleId) return run.scheduleId;
   const parent = run.parentId ? runs.find(item => item.id === run.parentId) : undefined;
   if (parent?.scheduleId) return parent.scheduleId;
