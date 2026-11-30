@@ -90,7 +90,7 @@ export const CAPABILITIES: Capability[] = [
     id: "research",
     name: "Research",
     status: "unconfigured",
-    why: "No search endpoint or key is configured, so a check refuses and does not call Grok. Citation normalization is tested with a mock provider and drops non-http URLs. Live search was not run.",
+    why: "The Research page can name a server search provider. This row does not prove a cited search succeeded. No search was run from this record.",
   },
   {
     id: "agents",
@@ -126,13 +126,13 @@ export const CAPABILITIES: Capability[] = [
     id: "gmail",
     name: "Gmail",
     status: "unconfigured",
-    why: "Mailbox records stay not connected. Google OAuth is not configured. Nothing is read or sent.",
+    why: "A Gmail authorization can be saved. This worker does not use it. Nothing is read or sent from this row.",
   },
   {
     id: "image",
     name: "Image studio",
     status: "paid_required",
-    why: "Image generation is a paid API. It is not called.",
+    why: "Image generation is a paid API and has been used on the hosted account. This row is not a live balance.",
   },
   {
     id: "video",

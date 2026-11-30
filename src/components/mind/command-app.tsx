@@ -8301,9 +8301,7 @@ ${message.content}`;
               systemStatus={systemStatusRail({
                 grokConfigured,
                 databaseConfigured,
-                searchConfigured: (CAPABILITIES.find((item) => item.id === "research")?.status === "configured"
-                  || CAPABILITIES.find((item) => item.id === "research")?.status === "ready"
-                  || CAPABILITIES.find((item) => item.id === "research")?.status === "live_verified") ?? false,
+                searchConfigured: !researchFreeOnly && searchProvider !== "Unavailable" && searchProvider !== "Checking search route",
                 signedIn: statusSignedIn,
               })}
               onViewAudit={(auditId) => {
@@ -9636,7 +9634,7 @@ ${message.content}`;
                 </div>
               <div className="settings-card rounded-panel p-4 text-sm">
                 <p className="font-semibold">Requirement record</p>
-                <p className="mt-1 text-muted">Verified {counts.verified} · In the app {counts.implemented} · Blocked {counts.blocked} · Planned {counts.planned} · Deferred {counts.deferred}</p>
+                <p className="mt-1 text-muted">Development ledger, not a live provider check. Verified {counts.verified} · In the app {counts.implemented} · Blocked {counts.blocked} · Planned {counts.planned} · Deferred {counts.deferred}</p>
                 <ul className="mt-2 space-y-1 text-muted">
                   {REQUIREMENTS.filter((row) => row.status === "blocked" || row.status === "deferred").map((row) => (
                     <li key={row.id}>{row.text} — {row.note}</li>
