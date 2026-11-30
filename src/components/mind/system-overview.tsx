@@ -128,7 +128,8 @@ function OwnerSystem({ ownerId }: { ownerId: string }) {
       };
       try {
         const [health, connections] = await Promise.allSettled([Promise.race([healthRead(), timed]), Promise.race([connectionRead(), timed])]);
-        if (!active || bearer !== getBearerToken()) return;
+        if (!active) return;
+        if (bearer !== getBearerToken()) { setSnapshot(null); return; }
         const unavailable = connections.status === "fulfilled" ? [...connections.value.unavailable] : ["Connections"];
         if (health.status === "rejected") unavailable.push("Operational health");
         setSnapshot({ health: health.status === "fulfilled" ? health.value : null, connections: connections.status === "fulfilled" ? connections.value.connections : [], unavailable, checkedAt: new Date().toISOString() });
@@ -148,9 +149,9 @@ function OwnerSystem({ ownerId }: { ownerId: string }) {
   const selected = graph.nodes.find(node => node.id === selectedId) ?? graph.nodes[0];
   const metrics = snapshot?.health?.metrics;
   const readable = snapshot?.health?.components.some(c => c.id === "storage" && c.state === "observed") === true;
-  const connectionCount = snapshot && !snapshot.unavailable.includes("Connections") ? snapshot.connections.length : null;
+  const connectionCount = snapshot && snapshot.unavailable.length === 0 ? snapshot.connections.length : snapshot && !snapshot.unavailable.includes("Connections") ? snapshot.connections.length : null;
   const stats = [
-    { label: "Saved connections", value: connectionCount == null ? "—" : String(connectionCount), note: "Configuration records; may be partial" },
+    { label: "Saved connections", value: connectionCount == null ? "—" : String(connectionCount) + (snapshot?.unavailable.some(s => s !== "Operational health") ? "+" : ""), note: "Saved configuration records; + means partial" },
     { label: "Acknowledged operations", value: readable && metrics ? String(metrics.acknowledged) : "—", note: "Retained receipts · 24 hours" },
     { label: "Failed / unknown", value: readable && metrics ? metrics.failed + " / " + metrics.unknown : "—", note: "Retained receipts · 24 hours" },
     { label: "Verified objectives", value: readable && metrics ? String(metrics.verifiedObjectives) : "—", note: "Explicit verification · 24 hours" },

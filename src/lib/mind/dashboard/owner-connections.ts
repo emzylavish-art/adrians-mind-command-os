@@ -37,6 +37,15 @@ export const ownerConnections = createServerFn({ method: "POST" })
     } catch {
       unavailable.push("Custom connections");
     }
+    try {
+      const { listAiProviders } = await import("../ai-provider-config.server");
+      for (const provider of await listAiProviders(context.userId)) {
+        const status = !provider.hasKey ? "Key missing" : provider.retryAt && Date.parse(provider.retryAt) > Date.now() ? "Needs attention" : provider.selectedModelAvailable === false ? "Selected model unavailable" : "Key saved";
+        const detail = [provider.host, provider.defaultModel ? "Selected model: " + provider.defaultModel : "", provider.catalogCheckedAt ? "Catalogue checked: " + provider.catalogCheckedAt : "", provider.inferenceVerifiedAt ? "Recorded inference: " + provider.inferenceVerifiedAt + (provider.inferenceModel ? " (" + provider.inferenceModel + ")" : "") : ""].filter(Boolean).join(" · ");
+        // Secret-free owner registry only. No new inference or catalogue discovery is initiated.
+        connections.push({ section: "connected", id: "provider/" + provider.id, name: provider.label, detail, status });
+      }
+    } catch { unavailable.push("AI provider registry"); }
     return { ownerId: context.userId, connections, unavailable };
   });
 

@@ -30,3 +30,10 @@ test("Notion workspace links target the existing manager and disabled entries re
   assert.equal(graph.nodes[1].href, "/?section=connected#connection-notion");
   assert.equal(graph.nodes[1].color, "#f59e0b");
 });
+
+test("saved model provider metadata is not current inference proof; missing keys require attention", () => {
+  const graph = buildSystemTopology([], [{ id: "provider/openai", section: "connected", name: "OpenAI", detail: "Selected model: gpt", status: "Key missing" }]);
+  assert.equal(graph.nodes[1].color, "#f59e0b");
+  assert.equal(graph.nodes[1].href, "/?section=connected#owner-api-connect");
+  assert.equal(graph.nodes[1].lastVerifiedAt, null);
+});

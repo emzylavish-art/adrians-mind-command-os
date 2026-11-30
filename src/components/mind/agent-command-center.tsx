@@ -75,7 +75,7 @@ export function AgentCommandCenter() {
       <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted">Adrian's Mind OS</p><h1 className="font-display text-3xl font-bold">Dashboard</h1></div><a href="/" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm">AI workspace</a></div>
       <nav className="mt-4 flex flex-wrap gap-2 border-b border-line pb-3" aria-label="Dashboard views">{tabs.map(tab => <button key={tab.id} type="button" onClick={() => setChoice(tab.id)} aria-current={view === tab.id ? "page" : undefined} className={"min-h-11 rounded-panel border px-3 text-sm " + (view === tab.id ? "border-accent font-semibold text-accent" : "border-line text-muted")}>{tab.name}</button>)}</nav>
     </header>
-    {isPending && !choice ? <p className="p-6 text-sm text-muted" role="status">Checking account session…</p> : view === "system" ? <SystemOverview/> : view === "fleet" ? <PublicOperations/> : <><OperationalHealthCenter/><OwnerDashboard/></>}
+    {isPending && !choice ? <p className="p-6 text-sm text-muted" role="status">Checking account session…</p> : view === "system" ? <SystemOverview/> : view === "fleet" ? <PublicOperations/> : user && !user.isDevFallback && !isPending ? <div key={JSON.stringify([user.id, user.sessionEpoch])}><OperationalHealthCenter/><OwnerDashboard/></div> : <SystemOverview/>}
   </div>;
 }
 
@@ -130,7 +130,7 @@ function PublicOperations() {
           {state.status === "error" && <div role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/[0.06] px-4 py-3 text-sm text-rose-200">Dashboard data unavailable. <button type="button" onClick={() => void refresh()} className="ml-2 min-h-11 underline">Retry telemetry</button></div>}
           {state.status === "loading" && !data && <div className="rounded-2xl border border-white/[0.08] bg-[#111a27] p-8 text-sm text-slate-400">Loading development telemetry…</div>}
           {data && <>
-            {section === "3D Map" && <div className="relative h-[75vh] min-h-[560px] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#080d14]"><Suspense fallback={<div className="p-8 text-sm text-slate-400">Loading 3D fleet graph…</div>}><Dashboard3D embedded status={status} /></Suspense></div>}
+            {section === "3D Map" && <div className="relative h-[clamp(460px,72dvh,850px)] min-h-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#080d14]"><Suspense fallback={<div className="p-8 text-sm text-slate-400">Loading 3D fleet graph…</div>}><Dashboard3D embedded status={status} /></Suspense></div>}
             {section === "Overview" && <>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <Stat label="Development lanes" value={bots.length} note="Tracked lanes in the development snapshot" icon={Bot}/>

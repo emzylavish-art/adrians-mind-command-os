@@ -40,12 +40,12 @@ export function buildSystemTopology(
     color: runtimeColors[row.state], lastVerifiedAt: row.lastVerifiedAt,
   }, "evidence");
   for (const row of connections) {
-    const attention = /attention|error|failed|expired|disabled/i.test(row.status);
+    const attention = /attention|error|failed|expired|disabled|missing|unavailable/i.test(row.status);
     append({
       id: "connection:" + row.id, name: row.name, kind: "connection", status: row.status,
       detail: [row.detail, "Saved connection record; current provider availability is not verified."].filter(Boolean).join(" · "),
       color: attention ? "#f59e0b" : "#60a5fa", lastVerifiedAt: null,
-      href: "/?section=" + row.section + "#connection-" + encodeURIComponent(row.id.startsWith("notion/") ? "notion" : row.id),
+      href: row.id.startsWith("provider/") ? "/?section=connected#owner-api-connect" : "/?section=" + row.section + "#connection-" + encodeURIComponent(row.id.startsWith("notion/") ? "notion" : row.id),
     }, "configuration");
   }
   for (const source of unavailableSources) append({
