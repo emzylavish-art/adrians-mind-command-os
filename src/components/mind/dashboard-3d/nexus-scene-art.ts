@@ -59,10 +59,10 @@ void main(){
  float sheen=pow(max(0.,dot(normalize(vN),normalize(vec3(-.55,.68,.72)))),12.);
  float bands=.5+.5*sin(13.*vP.y+4.*sin(8.*vP.x)+3.*vP.z);
  float lattice=pow(abs(sin(vP.x*12.)*sin(vP.y*13.)*sin(vP.z*11.)),5.)*isCore;
- vec3 base=vec3(.003,.004,.018)+tint*(.065+isCore*.075+bands*.035);
+ vec3 base=vec3(.003,.005,.020)+tint*(.045+isCore*.055+bands*.026);
  float cloud=.5+.5*sin(vP.x*18.+sin(vP.y*13.)*2.1+cos(vP.z*11.)*2.3);
  float speck=pow(abs(sin(vP.x*83.)*sin(vP.y*79.)*sin(vP.z*89.)),18.);
- vec3 col=base+tint*(rim*1.34+thin*1.22+lattice*.27+cloud*.13*isCore)+vec3(.73,.80,1.)*(sheen*.47+speck*.42*isCore);
+ vec3 col=base+tint*(rim*1.15+thin*.91+lattice*.23+cloud*.10*isCore)+vec3(.73,.80,1.)*(sheen*.47+speck*.42*isCore);
  gl_FragColor=vec4(col,1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
@@ -128,6 +128,30 @@ function studioModel(key:string,r:number,tint:T.Color,g:T.Group){
 }
 const symbolFor=(n:NexusNode)=>n.id.startsWith("run:")?"activity":n.id.startsWith("schedule:")?"automations":n.id.startsWith("file:")?"knowledge":n.id.startsWith("pc-job:")?"build":n.id.startsWith("managed-browser:")?"browser":n.id.startsWith("usage:")?"models":n.world;
 
+/** Original sculpted A emblem, facing the initial camera; all pieces are actual meshes.
+ * The geometry is procedural Three.js, not claimed as a new Blender export.
+ */
+function addCommandEmblem(g:T.Group,r:number){
+ const shape=(points:readonly [number,number][],color:T.ColorRepresentation,depth:number)=>{
+  const outline=new T.Shape();points.forEach(([x,y],i)=>i?outline.lineTo(x*r,y*r):outline.moveTo(x*r,y*r));outline.closePath();
+  const geometry=new T.ExtrudeGeometry(outline,{depth:r*depth,bevelEnabled:true,bevelThickness:r*.018,bevelSize:r*.014,bevelSegments:2,steps:1,curveSegments:8});
+  const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({color,metalness:.65,roughness:.29,emissive:color,emissiveIntensity:.16}));mesh.position.z=r*.83;g.add(mesh);return mesh;
+ };
+ shape([[-.59,-.42],[-.09,.57],[.03,.31],[-.27,-.25]],0xc9d1e6,.075);
+ shape([[.02,.62],[.64,-.42],[.30,-.23],[-.015,.29]],0xd7b778,.075);
+ shape([[-.30,-.16],[.05,.06],[.35,-.19],[.16,-.15],[.025,-.06],[-.17,-.21]],0xb7a4f3,.065);
+}
+function overviewPlatform(g:T.Group,r:number,tint:T.Color,core:boolean){
+ const platform=new T.Group();platform.position.z=-r*.54;platform.rotation.x=Math.PI/2;
+ const metal=new T.MeshStandardMaterial({color:0x10182d,metalness:.74,roughness:.31,emissive:0x161c3a,emissiveIntensity:.24});
+ const disk=new T.Mesh(new T.CylinderGeometry(r*(core?1.24:1.08),r*(core?1.35:1.19),r*.16,core?64:32),metal);platform.add(disk);
+ const collar=blenderCollar(r*(core?1.29:1.13),tint);collar.position.y=r*.12;platform.add(collar);
+ for(const scale of [1.04,1.24]){const rail=ring(r*scale,r*.014,tint,core?.77:.60);rail.rotation.x=Math.PI/2;rail.position.y=r*.10;platform.add(rail);}
+ const sections=core?12:6;
+ for(let i=0;i<sections;i++){const a=i*Math.PI*2/sections;const strip=panelBox(r*.15,r*.10,r*.08,i%3===0?0xb8a07b:0x4c5682);strip.position.set(Math.cos(a)*r*1.19,r*.12,Math.sin(a)*r*1.19);strip.rotation.y=-a;platform.add(strip);}
+ g.add(platform);
+}
+
 export function createNexusArt(){
  const bg=background(),glow=glowTexture(),iconCache=new Map<string,T.Texture>();
  const glyph=(k:string)=>{const cached=iconCache.get(k);if(cached)return cached;const t=iconTexture(k);iconCache.set(k,t);return t;};
@@ -144,8 +168,9 @@ export function createNexusArt(){
    return {mesh:g,radius:r,dispose:()=>disposeGroup(g)};
   }
   const shell=new T.Mesh(new T.SphereGeometry(r,36,24),new T.ShaderMaterial({uniforms:{tint:{value:color},isCore:{value:isCore?1:0}},vertexShader:sphereVertex,fragmentShader:sphereFragment}));g.add(shell);
-  const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:isCore?.79:.43,blending:T.AdditiveBlending,depthWrite:false}));halo.scale.set(r*3.2,r*3.2,1);halo.position.z=-.7;g.add(halo);
-  const icon=new T.Sprite(new T.SpriteMaterial({map:glyph(symbolFor(n)),transparent:true,depthTest:false,depthWrite:false}));icon.scale.set(r*(isCore?.82:1.05),r*(isCore?.82:1.05),1);icon.position.y=isCore?2:0;icon.renderOrder=5;g.add(icon);
+  const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:isCore?.52:.30,blending:T.AdditiveBlending,depthWrite:false}));halo.scale.set(r*3.2,r*3.2,1);halo.position.z=-.7;g.add(halo);
+  overviewPlatform(g,r,color,isCore);
+  if(isCore)addCommandEmblem(g,r);else{const icon=new T.Sprite(new T.SpriteMaterial({map:glyph(symbolFor(n)),transparent:true,depthTest:false,depthWrite:false}));icon.scale.set(r*1.05,r*1.05,1);icon.renderOrder=5;g.add(icon);}
   const accent=ring(r*1.055,isCore?.5:.24,color,.92);accent.rotation.y=.13;accent.rotation.z=.22;g.add(accent);
   if(isCore){const luminous=ring(r*1.02,.72,0xc2b2ff,.95);luminous.rotation.y=.08;g.add(luminous);const collar=blenderCollar(r*1.22,color);collar.rotation.x=Math.PI/2;collar.rotation.z=.23;g.add(collar);for(let i=0;i<2;i++){const orbit=ring(r*(1.23+i*.18),.22,color,.33);orbit.rotation.set(.7+i*.7,.3+i*.9,i*.4);g.add(orbit);}}
   if(n.kind!=="core"||n.world!=="nexus"){const state=new T.Mesh(new T.SphereGeometry(isCore?2.7:2.15,12,8),new T.MeshBasicMaterial({color:NEXUS_STATE_COLORS[n.state]}));state.position.set(r*.73,r*.77,r*.36);g.add(state);}

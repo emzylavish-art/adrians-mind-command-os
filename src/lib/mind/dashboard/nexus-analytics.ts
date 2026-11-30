@@ -4,6 +4,23 @@ export const NEXUS_DIMENSIONS=[
  ["D1","Intelligence","Provider identity & orchestration"],["D2","Performance","Measured operation timing"],["D3","Reliability","Acknowledgments, failures & uncertainty"],["D4","Time","Recorded chronology & freshness"],["D5","Execution","Runs, queues, steps & schedules"],["D6","Knowledge","Retained knowledge & memory metadata"],["D7","Connectivity","Configured integrations & explicit relationships"],["D8","Security","Review, permissions & emergency protection"],["D9","Economics","Reported usage & accounted costs"],["D10","Resources","Device and infrastructure evidence"]
 ] as const;
 export type DimensionId=typeof NEXUS_DIMENSIONS[number][0];
+export const NEXUS_WORLD_DIMENSIONS:Readonly<Record<string,readonly DimensionId[]>>={
+ nexus:["D1","D2","D3","D4","D5","D6","D7","D8","D9","D10"],
+ agents:["D5","D1","D2","D3","D7","D8","D9","D4"],
+ models:["D1","D2","D9","D3","D7","D8","D4"],
+ connections:["D7","D3","D8","D2","D4"],
+ knowledge:["D6","D7","D5","D4","D8"],chat:["D6","D1","D9","D4","D8"],memory:["D6","D8","D4","D7"],
+ automations:["D5","D3","D2","D8","D10","D4"],
+ build:["D5","D2","D3","D1","D7","D10","D9","D8","D4"],
+ voice:["D1","D2","D3","D9","D10","D4","D8"],
+ browser:["D7","D10","D3","D5","D8","D4"],
+ intelligence:["D1","D6","D2","D3","D7","D9","D4","D8"],
+ trading:["D5","D3","D8","D9","D4"],media:["D1","D5","D3","D9","D2","D4"],
+ social:["D5","D3","D7","D8","D4"],finance:["D9","D1","D8","D4"],
+ infrastructure:["D10","D7","D3","D2","D4","D8"],activity:["D4","D3","D5","D8"],controls:["D8","D3","D7","D4"]
+};
+export function recommendedNexusDimensions(selection:string,records:readonly NexusRecord[]){const world=NEXUS_WORLD_DIMENSIONS[selection]?selection:records.find(r=>r.id===selection)?.world??"nexus";return NEXUS_WORLD_DIMENSIONS[world]??NEXUS_WORLD_DIMENSIONS.nexus;}
+
 export type MetricStatus="observed"|"partial"|"unmeasured"|"unsupported"|"unavailable"|"not_applicable"|"stale";
 export type MetricUnit="count"|"ms"|"percent"|"tokens"|"USD"|"state"|"timestamp";
 export type NexusAnalyticsFilter={hours:1|6|24|"retained";provider:string;project:string;agent:string;state:"all"|"attention"|NexusState};
@@ -11,7 +28,7 @@ export const DEFAULT_ANALYSIS_FILTER:NexusAnalyticsFilter={hours:24,provider:"",
 export type AnalyticalEdge={source:string;target:string;relation:"owns_run"|"project_member"|"schedule_run"|"task_dependency"|"delegated_run"|"parent"|"recorded_link";evidence:string;provenance:string};
 export type NexusAnalyticsInput={records:readonly NexusRecord[];relationships:readonly NexusRelationship[];selection:string;filter:NexusAnalyticsFilter;now:number;checkedAt:string|null;readable:boolean;unavailable:readonly string[];partial:readonly string[];halt:"on"|"off"|"unknown";totals:Readonly<Record<string,number>>};
 export type MetricObservation={id:string;version:1;value:number|string|null;status:MetricStatus;samples:number;eligible:number|null;reason:string;evidence:string[];observedAt:string|null};
-export type MetricDefinition={id:string;dimension:DimensionId;label:string;unit:MetricUnit;source:string;definition:string;aggregation:"count"|"sum"|"percentile"|"ratio"|"latest"|"status";window:"snapshot"|"events";read:(ctx:AnalyticsContext)=>Omit<MetricObservation,"id"|"version">};
+export type MetricDefinition={id:string;version:1;dimension:DimensionId;applicableWorlds:readonly string[];scope:"owner";freshness:"recorded"|"read_age"|"60_second_heartbeat";label:string;unit:MetricUnit;source:string;definition:string;aggregation:"count"|"sum"|"percentile"|"ratio"|"latest"|"status";window:"snapshot"|"events";read:(ctx:AnalyticsContext)=>Omit<MetricObservation,"id"|"version">};
 type OperationRow={record:NexusRecord;operation:NexusOperationEvidence;at:number;latency:number|null};
 type UsageRow={record:NexusRecord;usage:NexusUsageEvidence};
 export type AnalyticsContext={input:NexusAnalyticsInput;rows:NexusRecord[];edges:AnalyticalEdge[];operations:OperationRow[];usage:UsageRow[];costs:NexusRecord[];windowStart:number;coveragePartial:boolean;selectionAvailable:boolean};
@@ -47,12 +64,12 @@ export function traceNexusDependencies(records:readonly NexusRecord[],edges:read
  }}
  return {nodes:queue.map(q=>({record:map.get(q.id)!,depth:q.depth})),links,truncated};
 }
-function scopeRows(records:readonly NexusRecord[],selection:string,edges:readonly AnalyticalEdge[]){
+function scopeRows(records:readonly NexusRecord[],selection:string){
  if(selection==="nexus")return records.filter(validRecord);
- if(worldIds.has(selection))return records.filter(r=>validRecord(r)&&(r.world===selection||(selection==="models"&&!!r.usage)||(selection==="finance"&&!!r.usage)));
+ if(worldIds.has(selection))return records.filter(r=>validRecord(r)&&(r.world===selection||(selection==="models"&&!!r.usage)||(selection==="finance"&&!!r.usage)||(selection==="chat"&&r.usage?.channel==="chat")));
  const selected=records.find(r=>r.id===selection);if(!selected)return [];
  // Descendants only: other connected objects are shown by the explicit dependency tracer, not counted as descendants.
- const ids=new Set([selection]);for(let i=0;i<5;i++){const before=ids.size;for(const r of records)if(r.parent&&ids.has(r.parent))ids.add(r.id);if(ids.size===before)break;}
+ const ids=new Set([selection]);if(selection.startsWith("agent:"))for(const r of records)if(r.agentId===selection.slice(6))ids.add(r.id);if(selection.startsWith("project:"))for(const r of records)if(r.projectId===selection.slice(8))ids.add(r.id);for(let i=0;i<5;i++){const before=ids.size;for(const r of records)if(r.parent&&ids.has(r.parent))ids.add(r.id);if(ids.size===before)break;}
  return records.filter(r=>validRecord(r)&&ids.has(r.id));
 }
 export function matchNexusAnalytics(r:NexusRecord,f:NexusAnalyticsFilter){
@@ -66,14 +83,15 @@ export function createAnalyticsContext(input:NexusAnalyticsInput):AnalyticsConte
  const normalized={...input,filter:{...input.filter,hours:[1,6,24,"retained"].includes(input.filter.hours)?input.filter.hours:24} as NexusAnalyticsFilter};
  const all=[...new Map(normalized.records.slice(0,5000).map(r=>[r.id,r])).values()];
  const edges=analyticsEdges(all,normalized.relationships.slice(0,10000));
- const rows=scopeRows(all,input.selection,edges).filter(r=>matchNexusAnalytics(r,normalized.filter));
+ const rows=scopeRows(all,input.selection).filter(r=>matchNexusAnalytics(r,normalized.filter));
  const windowStart=normalized.filter.hours==="retained"?0:normalized.now-normalized.filter.hours*3600000;
  const ctx={input:normalized,rows,edges,windowStart};
- const uses=new Map<string,UsageRow>(),ops=new Map<string,OperationRow>(),conflicts=new Set<string>();
+ const uses=new Map<string,UsageRow>(),ops=new Map<string,OperationRow>(),conflicts=new Set<string>();let usageConflict=false;
  for(const r of rows){
   const u=r.usage;
   if(u&&inWindow(time(r.at),ctx)){
    const previous=uses.get(u.key);
+   if(previous&&usageQuality(r)===usageQuality(previous.record)&&JSON.stringify(previous.usage)!==JSON.stringify(u))usageConflict=true;
    if(!previous||usageQuality(r)>usageQuality(previous.record)||usageQuality(r)===usageQuality(previous.record)&&(r.at??"")>(previous.record.at??""))uses.set(u.key,{record:r,usage:u});
   }
   const op=r.operation;if(!op)continue;
@@ -86,7 +104,7 @@ export function createAnalyticsContext(input:NexusAnalyticsInput):AnalyticsConte
   ops.set(op.id,{record:r,operation:op,at,latency:end!==null&&["succeeded","failed"].includes(op.state)?end-start:null});
  }
  for(const id of conflicts)ops.delete(id);
- const coveragePartial=input.partial.length>0||input.unavailable.length>0||all.length!==input.records.length||conflicts.size>0||Object.entries(input.totals).some(([w,n])=>n>all.filter(r=>r.world===w).length);
+ const coveragePartial=input.partial.length>0||input.unavailable.length>0||all.length!==input.records.length||conflicts.size>0||usageConflict||Object.entries(input.totals).some(([w,n])=>n>all.filter(r=>r.world===w).length);
  return {...ctx,operations:[...ops.values()].sort((a,b)=>b.at-a.at),usage:[...uses.values()],costs:rows.filter(r=>r.cost&&inWindow(time(r.at),ctx)),coveragePartial,selectionAvailable:input.selection==="nexus"||worldIds.has(input.selection)||all.some(r=>r.id===input.selection)};
 }
 function result(ctx:AnalyticsContext,value:number|string|null,rows:readonly NexusRecord[],reason:string,eligible:number|null=rows.length,status?:MetricStatus,samples=rows.length):Omit<MetricObservation,"id"|"version">{
@@ -108,7 +126,7 @@ const scheduleRows=(c:AnalyticsContext)=>c.rows.filter(r=>r.schedule);
 const measuredLatency=(c:AnalyticsContext)=>c.operations.filter(o=>o.latency!==null);
 function latency(c:AnalyticsContext,p:number,min:number){const values=measuredLatency(c);if(values.length<min)return missing(c,"Requires at least "+min+" valid terminal operation duration sample(s); "+values.length+" available.");const sorted=values.map(o=>o.latency!).sort((a,b)=>a-b);return result(c,sorted[Math.ceil(p*sorted.length)-1],values.map(o=>o.record),"Nearest-rank percentile of retained succeeded/failed external operation durations; not model TTFT.",c.operations.length,values.length<c.operations.length?"partial":undefined);}
 function tokens(c:AnalyticsContext,key:"inputTokens"|"outputTokens"){const measured=c.usage.filter(u=>number(u.usage[key]));if(!measured.length)return missing(c,"No numeric provider-reported "+(key==="inputTokens"?"input":"output")+" counts in the selected receipts. Unknown is not zero.");const total=measured.reduce((n,u)=>n+u.usage[key]!,0);return Number.isSafeInteger(total)?result(c,total,measured.map(u=>u.record),"Deduplicated retained receipt stages; not all requests.",c.usage.length,measured.length<c.usage.length?"partial":undefined):missing(c,"Aggregate exceeds the safe numeric range.");}
-const def=(id:string,dimension:DimensionId,label:string,unit:MetricUnit,source:string,definition:string,aggregation:MetricDefinition["aggregation"],window:MetricDefinition["window"],read:MetricDefinition["read"]):MetricDefinition=>({id,dimension,label,unit,source,definition,aggregation,window,read});
+const def=(id:string,dimension:DimensionId,label:string,unit:MetricUnit,source:string,definition:string,aggregation:MetricDefinition["aggregation"],window:MetricDefinition["window"],read:MetricDefinition["read"]):MetricDefinition=>({id,version:1,dimension,label,unit,source,definition,aggregation,window,scope:"owner",freshness:id==="time.read"?"read_age":id.startsWith("resources.")?"60_second_heartbeat":"recorded",applicableWorlds:Object.keys(NEXUS_WORLD_DIMENSIONS).filter(w=>NEXUS_WORLD_DIMENSIONS[w].includes(dimension)),read});
 export const NEXUS_METRICS:readonly MetricDefinition[]=[
  def("model.receipts","D1","Recorded model receipts","count","usage","Unique retained operation/stage receipts in window","count","events",c=>c.usage.length?result(c,c.usage.length,c.usage.map(u=>u.record),"Reported model metadata, not answer quality."):missing(c,"No retained model receipts in this window.")),
  def("model.helpers","D1","Helper receipts","count","usage","Receipts explicitly attributed to helpers","count","events",c=>c.usage.some(u=>u.usage.role!==null)?result(c,c.usage.filter(u=>u.usage.role==="helper").length,c.usage.filter(u=>u.usage.role==="helper").map(u=>u.record),"Only explicit helper attribution.",c.usage.length,c.usage.some(u=>u.usage.role===null)?"partial":undefined,c.usage.filter(u=>u.usage.role!==null).length):missing(c,"Helper attribution was not recorded.")),
@@ -148,7 +166,7 @@ export const NEXUS_METRICS:readonly MetricDefinition[]=[
  def("resources.capacity","D10","Worker capacity","count","worker capacity instrumentation","Requires authoritative capacity and utilization counters","latest","snapshot",c=>missing(c,"No worker capacity counter is exposed by current dashboard sources.","unsupported"))
 ];
 export function evaluateNexusMetrics(ctx:AnalyticsContext,registry:readonly MetricDefinition[]=NEXUS_METRICS):MetricObservation[]{
- const ids=new Set<string>();return registry.map(d=>{if(ids.has(d.id))throw Error("Duplicate metric ID: "+d.id);ids.add(d.id);const x=d.read(ctx);if(typeof x.value==="number"&&!known(x.value))return {id:d.id,version:1,...missing(ctx,"Invalid numeric result.")};return {id:d.id,version:1,...x};});
+ const ids=new Set<string>();return registry.map(d=>{if(ids.has(d.id))throw Error("Duplicate metric ID: "+d.id);ids.add(d.id);const x=d.read(ctx);const world=NEXUS_WORLD_DIMENSIONS[ctx.input.selection]?ctx.input.selection:ctx.input.records.find(r=>r.id===ctx.input.selection)?.world;if(x.value===null&&world&&!d.applicableWorlds.includes(world)&&ctx.selectionAvailable)return {id:d.id,version:1,...missing(ctx,"No applicable measurement for this world and current selection.","not_applicable")};if(typeof x.value==="number"&&!known(x.value))return {id:d.id,version:1,...missing(ctx,"Invalid numeric result.")};return {id:d.id,version:1,...x};});
 }
 export function analyticsTimeline(ctx:AnalyticsContext,limit=30){
  const entries=[...ctx.operations.map(o=>({id:"op:"+o.operation.id,recordId:o.record.id,at:new Date(o.at).toISOString(),name:"External operation",state:o.operation.state,source:"run.externalOperation"})),...ctx.usage.map(u=>({id:"usage:"+u.usage.key,recordId:u.record.id,at:u.record.at!,name:"Model receipt · "+(u.usage.reportedModel??"unreported model"),state:u.usage.outcome??"unknown",source:u.record.source??"Usage metadata"})),...ctx.rows.filter(r=>!r.usage&&!r.operation&&inWindow(time(r.at),ctx)).map(r=>({id:r.id,recordId:r.id,at:r.at!,name:r.name,state:r.state,source:r.source??"Recorded metadata"}))];

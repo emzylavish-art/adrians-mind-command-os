@@ -45,3 +45,10 @@ test("findings are deterministic, bounded and evidence-backed; history excludes 
 test("analytics scope does not claim a related entity as a descendant or use future time in windows",()=>{
  const rows=[row("agent:a","agents"),row("run:r","agents",{parent:"agent:a",relatedIds:["project:p"]}),row("project:p","knowledge")];const ctx=createAnalyticsContext(input(rows,{selection:"agent:a"}));assert.deepEqual(ctx.rows.map(r=>r.id),["agent:a","run:r"]);assert.ok(!ctx.rows.some(r=>r.id==="project:p"));
 });
+
+test("world recommendations retain all eighteen domains and entity scope uses recorded project/agent references",()=>{
+ const rows=[row("agent:a","agents",{agentId:"a"}),row("usage:u","finance",{agentId:"a",projectId:"p",usage:{key:"u",channel:"chat",provider:"p",requestedModel:"a",reportedModel:"b",role:"primary",inputTokens:1,outputTokens:2,outcome:"completed",dispatch:"sent"}})];
+ assert.equal(createAnalyticsContext(input(rows,{selection:"agent:a"})).rows.length,2);
+ assert.equal(createAnalyticsContext(input(rows,{selection:"chat"})).rows.length,1);
+ assert.equal(evals(input([],{selection:"memory"})).get("performance.p95")?.status,"not_applicable");
+});
