@@ -24,7 +24,8 @@ describe("cloud connection records", () => {
     const owner = "owner-a";
     assert.equal(hasCloudConnectionRecord(owner, "google_drive"), false);
     assert.equal(cloudConnectionStatus(owner, "google_drive", {}).state, "not_connected");
-    assert.match(cloudConnectionStatus(owner, "google_drive", {}).detail, /ServiceBoard/);
+    assert.match(cloudConnectionStatus(owner, "google_drive", {}).detail, /Connections/);
+    assert.doesNotMatch(cloudConnectionStatus(owner, "google_drive", {}).detail, /ServiceBoard|MCP Integration/);
 
     const hashDir = join(dir, createHash("sha256").update(owner).digest("hex"));
     mkdirSync(hashDir, { recursive: true });
@@ -162,5 +163,25 @@ describe("drive list/fetch helpers", () => {
     });
     assert.equal(fetched.ok, true);
     if (fetched.ok) assert.equal(fetched.kind, "image");
+  });
+
+  it("does not call a refused Drive token a ServiceBoard problem", async () => {
+    const listed = await listGoogleDriveFiles({
+      token: "t",
+      fetchImpl: async () => ({
+        ok: false,
+        status: 401,
+        headers: { get: () => null },
+        json: async () => ({}),
+        arrayBuffer: async () => new ArrayBuffer(0),
+        text: async () => "",
+      }),
+    });
+    assert.equal(listed.ok, false);
+    if (!listed.ok) {
+      assert.equal(listed.state, "not_connected");
+      assert.match(listed.error, /Nothing was listed/);
+      assert.doesNotMatch(listed.error, /ServiceBoard|MCP Integration/);
+    }
   });
 });

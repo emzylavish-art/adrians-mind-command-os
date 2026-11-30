@@ -97,7 +97,8 @@ export async function handleCloudList(request: Request): Promise<Response> {
     pageToken: url.searchParams.get("pageToken") || undefined,
     query: url.searchParams.get("q") || undefined,
   });
-  return json({ ...listed, source, state: status.state });
+  const verified = verifiedDriveStatus(status, listed);
+  return json({ ...listed, source, state: verified.state, detail: verified.detail });
 }
 
 export async function handleCloudFetch(request: Request): Promise<Response> {
