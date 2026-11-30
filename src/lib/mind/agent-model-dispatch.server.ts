@@ -53,7 +53,8 @@ export function createBudgetedAgentModel(input: {
   const guard = async (messages: AgentMessage[], signal: AbortSignal, revalidateContext?: () => Promise<void>): Promise<GuardResult> => {
     if (signal.aborted) return { ok: false, error: "The agent was stopped before the next model request." };
     try {
-      const halted = await (deps.halt ?? (await import("./halt.server.ts")).readHaltState)(input.ownerId);
+      const readHalt = deps.halt ?? (await import("./halt.server.ts")).readHaltState;
+      const halted = await readHalt(input.ownerId);
       if (halted !== "off") return { ok: false, error: halted === "on" ? "Emergency stop is on. No new model action can run." : "The current emergency-stop state is unavailable. No new model action can run." };
       const usedSavedContext = messages.some(message => message.role === "tool" && ["search_notes", "list_projects", "list_chats"].includes(message.name));
       const memory = await (deps.memory ?? (await import("./memory/policy.server.ts")).assertOwnerMemoryDispatch)(input.ownerId, usedSavedContext);
@@ -68,6 +69,11 @@ export function createBudgetedAgentModel(input: {
       // This must run again after reservation, after the other asynchronous guards.
       if (usedSavedContext && !revalidateContext) return { ok: false, error: "Saved planner context could not be revalidated. No new model request was sent." };
       await revalidateContext?.();
+      // Context refresh can await storage after its own stop check. Re-read the
+      // authoritative stop state as the last asynchronous authorization gate.
+      // This is a pre-send fence, not a recall of requests already transmitted.
+      const finalHalt = await readHalt(input.ownerId);
+      if (finalHalt !== "off") return { ok: false, error: finalHalt === "on" ? "Emergency stop is on. No new model action can run." : "The current emergency-stop state is unavailable. No new model action can run." };
       const keyed = readKey();
       if (!keyed.ok) return { ok: false, error: keyed.error };
       if (keyed.key !== input.apiKey) return { ok: false, error: "The configured provider credential changed during this agent attempt. Start a new reviewed run; nothing was substituted." };
