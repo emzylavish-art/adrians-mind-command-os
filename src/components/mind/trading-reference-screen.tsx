@@ -33,8 +33,8 @@ const glyphs:Record<string,string> = {
 export function TradingGlyph({name,filled=false}:{name:string;filled?:boolean}) {
   return <svg className="at-glyph" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill={filled?"currentColor":"none"} stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={glyphs[name]??glyphs.system}/></svg>;
 }
-const formatter=new Intl.NumberFormat("en-US",{maximumFractionDigits:4});
-const moneyFormatter=new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:4});
+const formatter=new Intl.NumberFormat("en-US",{maximumFractionDigits:8});
+const moneyFormatter=new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:8});
 const pctFormatter=new Intl.NumberFormat("en-US",{maximumFractionDigits:1});
 function numeric(v:unknown):v is number{return typeof v==="number"&&Number.isFinite(v);}
 const n=(v:unknown)=>numeric(v)?formatter.format(v):"—";
@@ -52,16 +52,16 @@ export function TradingFrame({page,pages,onNavigate,book,freshness,receivedAt,ex
         <nav className="at-nav" aria-label="Trading sections">{pages.map(p=><button type="button" key={p.id} aria-current={page===p.id?"page":undefined} onClick={()=>onNavigate(p.id)}><TradingGlyph name={p.id}/><span>{p.label}</span></button>)}</nav>
         <div className="at-rail-foot"><WorkspaceEmblem id="adrian"/><div><strong>Trading workspace</strong><span>Paper environment</span></div></div>
       </aside>
-      <main className="at-main">
+      <div className="at-main">
         <header className="at-topbar"><div className="at-heading"><TradingGlyph name="markets"/><h1 id="trading-desk-title">Paper trading desk</h1><span className="at-lock"><TradingGlyph name="lock"/>Live trading locked</span></div>
-          <div className="at-actions"><button type="button" className="at-button at-primary" onClick={onShare} disabled={!canShare||waiting||halted}><TradingGlyph name="share"/>{waiting?"Sharing…":book?"Refresh shared book":"Share paper book"}</button>{waiting?<button type="button" className="at-button" onClick={onCancel}>Cancel sharing</button>:authLink}{book&&<button type="button" className="at-button" onClick={onClear}>Clear</button>}</div>
+          <div className="at-actions"><button type="button" className="at-button at-primary" onClick={onShare} disabled={!canShare||waiting||halted}><TradingGlyph name="share"/>{waiting?"Sharing…":book?"Refresh shared book":"Share paper book"}</button>{waiting?<button type="button" className="at-button" onClick={onCancel}>Cancel sharing</button>:authLink}{book&&<button type="button" className="at-button" onClick={onClear}>Clear shared book</button>}</div>
         </header>
         <div className="at-statusbar"><div className="at-status-text"><span className={"at-dot "+(book?.bridgeFresh===true&&!halted?"at-dot-recent":"")}/><strong>{freshness}</strong>{receivedAt!==undefined&&<span>Shared {new Date(receivedAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})} · expires {expiresAt!==undefined?new Date(expiresAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):"—"}</span>}</div><details className="at-status-details"><summary>Data & privacy</summary><p>{book?.generatedAt?"Book recorded "+new Date(book.generatedAt).toLocaleString()+". ":""}One-time, consent-based data; not live quotes. Requested answers may remain in conversation history.</p></details></div>
         {notice&&<p className="at-notice" role="status">{notice}</p>}
         {page!=="overview"&&<div className="at-page-title"><TradingGlyph name={page}/><div><h2>{pages.find(p=>p.id===page)?.label}</h2><p>{pages.find(p=>p.id===page)?.description}</p></div></div>}
         <div className="at-content">{children}</div>
         {footer&&<div className="at-footer">{footer}</div>}
-      </main>
+      </div>
     </div>
   </section>;
 }
