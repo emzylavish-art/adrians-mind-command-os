@@ -185,12 +185,12 @@ export function ReferenceOverview({book,onNavigate,watchlist,onWatch,mode,range,
         <button type="button" className="at-button at-wide" onClick={()=>onNavigate("markets")}>Manage watchlist <TradingGlyph name="arrow"/></button><p className="at-micro">Recorded open-position marks only. No live exchange quote or 24h change feed.</p>
       </Panel>
     </div>
-    <section className="at-mobile-directory" aria-label="Trading category shortcuts">
-      <div className="at-mobile-directory-title"><strong>Explore Trading</strong><span>Choose a category</span></div>
+    <details className="at-mobile-directory" aria-label="Trading category shortcuts">
+      <summary className="at-mobile-directory-title"><strong>Explore all categories</strong><span>6 views <TradingGlyph name="arrow"/></span></summary>
       <div className="at-mobile-directory-grid">
         {([{id:"markets",label:"Markets & watchlist"},{id:"operations",label:"Positions & decisions"},{id:"fleet",label:"AI fleet"},{id:"risk",label:"Risk & protection"},{id:"accounts",label:"Accounts & capital"},{id:"system",label:"System"}] as const).map(item=><button key={item.id} type="button" onClick={()=>onNavigate(item.id)}><TradingGlyph name={item.id}/><span>{item.label}</span><TradingGlyph name="arrow"/></button>)}
       </div>
-    </section>
+    </details>
     <div className="at-bottom">
       <Panel name="fleet" title="AI fleet" action={<Jump onClick={()=>onNavigate("fleet")}>Manage fleet</Jump>}>{agents.map(a=>{const row=book?.agents?.find(r=>r.name===a.name);const value=row?workerReading(row,book?.bridgeFresh??null):"Not shared";return <div className="at-service-row" key={a.name}><span className="at-service-icon"><TradingGlyph name={a.glyph}/></span><div><strong>{a.label}</strong><small>{a.desc}</small></div><StateLabel value={value==="Recent at snapshot"?"Recent":value} description={value} good={value==="Recent at snapshot"}/></div>})}</Panel>
       <Panel name="risk" title="Risk & protection" action={<Jump onClick={()=>onNavigate("risk")}>Open</Jump>}><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="graduation"/></span><div><strong>Graduation evidence</strong><small>{n(book?.elapsedDays)} full paper days</small></div><StateLabel value={status(book?.gateMet)} good={book?.gateMet===true}/></div><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="lock"/></span><div><strong>Live trading gate</strong><small>Paper-only runtime</small></div><StateLabel value="Locked" tone="locked"/></div><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="receipt"/></span><div><strong>Control receipts</strong><small>Recorded command history</small></div><StateLabel value={book?.actions?book.actions.length+" shared":"Not shared"}/></div></Panel>
