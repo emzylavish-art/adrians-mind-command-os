@@ -1271,6 +1271,30 @@ try {
           const after=await canvas.screenshot();
           assert.notEqual(createHash("sha256").update(before).digest("hex"),createHash("sha256").update(after).digest("hex"),"Zoom must change the rendered canvas");
           await scene.getByRole("button",{name:"Reset camera",exact:true}).click();
+          await shot.waitForTimeout(350);
+          if(!device.touch){
+            const host=scene.getByTestId("nexus-canvas");
+            const initialTarget=await host.getAttribute("data-camera-target");
+            await scene.getByRole("button",{name:"Pan camera",exact:true}).click();
+            const rect=await canvas.boundingBox();assert.ok(rect);
+            await shot.mouse.move(rect.x+rect.width*.12,rect.y+rect.height*.14);await shot.mouse.down();
+            await shot.mouse.move(rect.x+rect.width*.21,rect.y+rect.height*.20,{steps:8});await shot.mouse.up();
+            await shot.waitForFunction(({initialTarget})=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.cameraTarget!==initialTarget,{initialTarget});
+            assert.equal(await scene.getByRole("button",{name:"Automatic rotation",exact:true}).isEnabled(),false);
+            await scene.getByRole("button",{name:"Pan camera",exact:true}).click();
+            await scene.getByRole("button",{name:"Reset camera",exact:true}).click();await shot.waitForTimeout(350);
+            assert.equal(await host.getAttribute("data-camera-target"),"0.000,0.000,0.000");
+            const initialPosition=await host.getAttribute("data-camera-position");
+            await scene.getByRole("button",{name:"Automatic rotation",exact:true}).click();
+            await shot.waitForFunction(({initialPosition})=>{const node=document.querySelector('[data-testid="nexus-canvas"]');return node?.dataset.autoRotation==="true"&&node.dataset.cameraPosition!==initialPosition;},{initialPosition});
+            await scene.getByRole("button",{name:"Automatic rotation",exact:true}).click();
+            await shot.waitForFunction(()=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.autoRotation==="false");
+            await scene.getByRole("button",{name:"Reset camera",exact:true}).click();await shot.waitForTimeout(350);
+            await shot.emulateMedia({reducedMotion:"reduce"});
+            await shot.waitForFunction(()=>document.querySelector('[aria-label="Automatic rotation"]')?.disabled===true);
+            await shot.emulateMedia({reducedMotion:"no-preference"});
+            await scene.screenshot({path:resolve(output,"nexus-desktop-camera-controls.png")});
+          }
           const target=scene.getByTestId("nexus-spatial-node-infrastructure");
           for(let p=0;p<3&&!(await target.isVisible());p++){const next=scene.getByRole("button",{name:"Next scene page",exact:true});if(!(await next.isVisible())||!(await next.isEnabled()))break;await next.click();await shot.waitForTimeout(450);}
 
@@ -1283,7 +1307,7 @@ try {
           await shot.screenshot({path:resolve(output,"nexus-"+device.name+"-world-viewport.png")});
           await nexus.getByTestId("nexus-back").click();
           await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
-          return {device:device.name,webglCanvas:true,zoomChangedPixels:true,worldNavigation:true,projectedSpatialClick:true,mobileSectorPaging:device.touch,fixture:"Synthetic development records; not production/private data"};
+          return {device:device.name,webglCanvas:true,zoomChangedPixels:true,worldNavigation:true,projectedSpatialClick:true,mobileSectorPaging:device.touch,cameraPanAndAutoRotation:!device.touch,reducedMotionAutoRotationBlocked:!device.touch,fixture:"Synthetic development records; not production/private data"};
         });
       } finally {await capture.close();}
     }

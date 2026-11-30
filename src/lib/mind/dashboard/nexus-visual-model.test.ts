@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";import {test} from "node:test";
 import {makeNexusScene} from "./nexus-data.ts";
-import {nexusPositions,nexusPage,nexusCameraDistance,nexusLinkPulse,nexusRecentActive,nexusRoomCameraDistance,nexusRoomCamera,nexusOverviewBranches,placeNexusLabels} from "./nexus-visual-model.ts";
+import {nexusPositions,nexusPage,nexusCameraDistance,nexusLinkPulse,nexusRecentActive,nexusRoomCameraDistance,nexusRoomCamera,nexusOverviewBranches,placeNexusLabels,nexusZoomPose,nexusAutomaticOrbit} from "./nexus-visual-model.ts";
 test("mobile sectors expose all 18 worlds exactly once and preserve the core",()=>{
  const root=makeNexusScene([],"nexus");const pages=[0,1,2].map(i=>nexusPage(root,true,390,i));
  assert.equal(pages[0].pages,3);assert.equal(pages[0].scene.nodes.length,7);
@@ -38,4 +38,14 @@ test("projected secondary labels never cover a primary mesh or another label",()
  const result=placeNexusLabels(targets,340,370);
  assert.ok(result.has("agents"));
  for(const [id,p] of result){const n=targets.find(t=>t.id===id)!;const rect={l:p.left-n.width/2,r:p.left+n.width/2,t:p.top,b:p.top+n.height};for(const other of targets){const x=Math.max(rect.l,Math.min(rect.r,other.x)),y=Math.max(rect.t,Math.min(rect.b,other.y));assert.ok(Math.hypot(x-other.x,y-other.y)>=other.radius+2.99,"Label "+id+" covers mesh "+other.id);}}
+});
+
+test("zoom preserves a panned inspection target and clamps camera distance",()=>{
+ const pose={position:{x:100,y:20,z:400},target:{x:100,y:20,z:0}};
+ assert.deepEqual(nexusZoomPose(pose,.5),{position:{x:100,y:20,z:200},target:pose.target});
+ assert.equal(nexusZoomPose(pose,.01).position.z,85);assert.equal(nexusZoomPose(pose,100).position.z,1500);assert.equal(nexusZoomPose(pose,NaN),pose);
+});
+test("automatic orbit is strictly opt-in and respects motion preference, pan, input and transitions",()=>{
+ assert.equal(nexusAutomaticOrbit(true,true,false,false,false,false),true);
+ for(const flags of [[false,true,false,false,false,false],[true,false,false,false,false,false],[true,true,true,false,false,false],[true,true,false,true,false,false],[true,true,false,false,true,false],[true,true,false,false,false,true]])assert.equal(nexusAutomaticOrbit(...flags as [boolean,boolean,boolean,boolean,boolean,boolean]),false);
 });

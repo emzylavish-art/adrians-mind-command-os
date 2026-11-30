@@ -13,6 +13,7 @@ import type { HaltSnapshot } from "@/lib/mind/halt.server";
 import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath,nexusWorldState,type NexusInventory,type NexusRecord,type NexusState,type NexusRelationship } from "@/lib/mind/dashboard/nexus-data";
 import { useDashboardStatus } from "./dashboard-3d/use-dashboard-status";
 import { useWorkspaceGraph } from "./dashboard-3d/use-workspace-graph";
+import type { NexusCameraPose } from "@/lib/mind/dashboard/nexus-visual-model";
 import { NexusCanvas } from "./dashboard-3d/nexus-canvas";
 import { useNexusWatch } from "./dashboard-3d/use-nexus-watch";
 import { NexusAnalyticsPanel,NexusAnalyticsSummary } from "./dashboard-3d/nexus-analytics-panel";
@@ -203,7 +204,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   };
 
 
-  const positions=useRef(new Map<string,{x:number;y:number;z:number}>());
+  const positions=useRef(new Map<string,NexusCameraPose>());
   const heading=useRef<HTMLHeadingElement>(null);
   const [visited,setVisited]=useState(false);
   const [paperclip,setPaperclip]=useState<Awaited<ReturnType<typeof paperclipStatus>>|null>(null),[paperclipBusy,setPaperclipBusy]=useState(false);

@@ -1,7 +1,7 @@
 import { useEffect,useMemo,useRef,useState,type MutableRefObject } from "react";
 import type { NexusNode,NexusRecord,NexusScene } from "@/lib/mind/dashboard/nexus-data";
-import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,nexusNodeRadius,placeNexusLabels,NEXUS_STATE_COLORS,type NexusVector,type NexusLabelTarget } from "@/lib/mind/dashboard/nexus-visual-model";
-import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch } from "lucide-react";
+import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,nexusNodeRadius,placeNexusLabels,nexusZoomPose,nexusAutomaticOrbit,NEXUS_STATE_COLORS,type NexusVector,type NexusCameraPose,type NexusLabelTarget } from "@/lib/mind/dashboard/nexus-visual-model";
+import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch,Hand,RotateCw } from "lucide-react";
 import type * as Three from "three";
 import type { OrbitControls as Orbit } from "three/examples/jsm/controls/OrbitControls.js";
 type Vector=NexusVector;
@@ -11,33 +11,34 @@ type MotionLink={curve:Three.QuadraticBezierCurve3;particles:Three.Mesh[];source
 type Art=ReturnType<typeof import("./nexus-scene-art").createNexusArt>;
 const stateLabels={observed:"Observed",active:"Recorded active",attention:"Review",unavailable:"Unavailable",unknown:"Unverified",saved:"Saved"};
 const origin={x:0,y:0,z:0};
-export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositions}:{scene:NexusScene;records?:readonly NexusRecord[];onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,Vector>>}){
- const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),preview=useRef(onPreview),orbitRef=useRef(true);
- const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true),[branches,setBranches]=useState(true);
+export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositions}:{scene:NexusScene;records?:readonly NexusRecord[];onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,NexusCameraPose>>}){
+ const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),preview=useRef(onPreview),orbitRef=useRef(true),panRef=useRef(false),autoRef=useRef(false);
+ const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true),[branches,setBranches]=useState(true),[pan,setPan]=useState(false),[autoRotate,setAutoRotate]=useState(false),[motionReduced,setMotionReduced]=useState(false);
  const worldSeen=useRef(world);const effectivePage=worldSeen.current===world?page:0;
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const shownScene=useMemo(()=>nexusOverviewBranches(pageData.scene,records,size.width,branches&&world==="nexus"),[pageData.scene,records,size.width,branches,world]);
  const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":size.width<1150?"medium":"wide")+"#"+(branches&&size.width>=880?"branches":"plain");
  const view=useMemo<View>(()=>({scene:shownScene,key,world}),[shownScene,key,world]);
- const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;
+ const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;panRef.current=pan;autoRef.current=autoRotate;
  const labels=useRef(new Map<string,HTMLElement>());
  const layoutCache=useRef(new Map<string,{ids:string;positions:Map<string,Vector>}>());
- const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean)=>void}|null>(null);
+ const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean,pan:boolean)=>void}|null>(null);
  useEffect(()=>{if(worldSeen.current!==world){worldSeen.current=world;setPage(0);setHover("");}},[world]);
  useEffect(()=>{if(page>=pageData.pages)setPage(pageData.pages-1);},[page,pageData.pages]);
- useEffect(()=>{controller.current?.setOrbit(orbit);},[orbit]);
+ useEffect(()=>{controller.current?.setOrbit(orbit,pan);},[orbit,pan]);
+ useEffect(()=>{const media=window.matchMedia("(prefers-reduced-motion: reduce)");const update=()=>{const value=media.matches||document.documentElement.dataset.adrianMotion==="reduce";setMotionReduced(value);if(value)setAutoRotate(false);};update();media.addEventListener?.("change",update);const observer=new MutationObserver(update);observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-adrian-motion"]});return()=>{observer.disconnect();media.removeEventListener?.("change",update);};},[]);
  useEffect(()=>{
   const element=host.current;if(!element)return;const mount:HTMLDivElement=element;
   let disposed=false,failed=false,renderer:Three.WebGLRenderer|null=null,controls:Orbit|null=null,scene3:Three.Scene|null=null,camera:Three.PerspectiveCamera|null=null;
   let observer:ResizeObserver|null=null,frame=0,enterTimer:ReturnType<typeof setTimeout>|null=null,previousKey="",preSavedKey="",dirty=true,lastDraw=0;
   let art:Art|null=null,environment:{group:Three.Group;dispose:()=>void}|null=null,environmentKey="";
   const nodes=new Map<string,SceneNode>();let edges:Three.Group|null=null,motions:MotionLink[]=[];
-  let edgeSignature="",hoverId="",tween:{from:Three.Vector3;to:Three.Vector3;start:number;duration:number}|null=null;
+  let edgeSignature="",hoverId="",tween:{from:Three.Vector3;to:Three.Vector3;fromTarget:Three.Vector3;toTarget:Three.Vector3;start:number;duration:number}|null=null,interacting=false,lastFrame=0;
   let removeListeners:(()=>void)|null=null;
   const media=window.matchMedia("(prefers-reduced-motion: reduce)");
   const reduced=()=>media.matches||document.documentElement.dataset.adrianMotion==="reduce";
   const clearEnter=()=>{if(enterTimer)clearTimeout(enterTimer);enterTimer=null;};
-  const saveCamera=(k:string)=>{if(camera&&k)viewPositions.current.set(k,{x:camera.position.x,y:camera.position.y,z:camera.position.z});};
+  const saveCamera=(k:string)=>{if(camera&&controls&&k){const p=camera.position,t=controls.target;viewPositions.current.set(k,{position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}});}};
   const cleanEdges=()=>{if(edges){scene3?.remove(edges);edges.traverse(o=>{const m=o as Three.Mesh;if(m.isMesh){m.geometry.dispose();(Array.isArray(m.material)?m.material:[m.material]).forEach(mat=>mat.dispose());}});edges=null;}motions=[];edgeSignature="";};
   const cleanup=()=>{
    observer?.disconnect();observer=null;clearEnter();cancelAnimationFrame(frame);frame=0;removeListeners?.();removeListeners=null;
@@ -54,9 +55,9 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    const gl=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:"low-power"});renderer=gl;
    gl.setClearColor(0x050716,1);gl.outputColorSpace=T.SRGBColorSpace;gl.toneMapping=T.ACESFilmicToneMapping;gl.toneMappingExposure=1.35;
    gl.domElement.setAttribute("aria-hidden","true");gl.domElement.style.display="block";gl.domElement.style.width="100%";gl.domElement.style.height="100%";mount.replaceChildren(gl.domElement);
-   const orbitControl=new OrbitControls(perspective,gl.domElement);controls=orbitControl;orbitControl.enablePan=false;orbitControl.enableDamping=!reduced();orbitControl.dampingFactor=.10;orbitControl.enabled=orbitRef.current;orbitControl.minDistance=80;orbitControl.maxDistance=1500;orbitControl.rotateSpeed=.65;orbitControl.zoomSpeed=.85;
+   const orbitControl=new OrbitControls(perspective,gl.domElement);controls=orbitControl;orbitControl.enablePan=true;orbitControl.enableRotate=!panRef.current;orbitControl.autoRotateSpeed=.45;orbitControl.mouseButtons.LEFT=panRef.current?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panRef.current?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.enableDamping=!reduced();orbitControl.dampingFactor=.10;orbitControl.enabled=orbitRef.current;orbitControl.minDistance=80;orbitControl.maxDistance=1500;orbitControl.rotateSpeed=.65;orbitControl.zoomSpeed=.85;
    orbitControl.target.set(0,0,0);perspective.position.set(0,0,350);orbitControl.update();
-   const changed=()=>{dirty=true;};const startOrbit=()=>{tween=null;dirty=true;};orbitControl.addEventListener("change",changed);orbitControl.addEventListener("start",startOrbit);
+   const changed=()=>{dirty=true;};const startOrbit=()=>{tween=null;interacting=true;dirty=true;};const endOrbit=()=>{interacting=false;dirty=true;};orbitControl.addEventListener("change",changed);orbitControl.addEventListener("start",startOrbit);orbitControl.addEventListener("end",endOrbit);
    const projectVector=new T.Vector3(),raycaster=new T.Raycaster(),pointer=new T.Vector2();
    function projectLabels(){
     const width=mount.clientWidth,height=mount.clientHeight,targets:NexusLabelTarget[]=[];
@@ -77,7 +78,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     const positions=placeNexusLabels(targets,width,height);
     for(const [id,el] of labels.current){const position=positions.get(id),item=nodes.get(id);el.style.visibility=position?"visible":"hidden";if(!position||!item)continue;el.style.left=position.left.toFixed(1)+"px";el.style.top=position.top.toFixed(1)+"px";el.style.zIndex=String(item.node.kind==="world"?7:item.node.kind==="core"?6:item.node.preview?2:5);}
    }
-   function transition(target:Vector,duration:number){if(!duration){perspective.position.set(target.x,target.y,target.z);orbitControl.target.set(0,0,0);orbitControl.update();tween=null;dirty=true;return;}tween={from:perspective.position.clone(),to:new T.Vector3(target.x,target.y,target.z),start:performance.now(),duration};dirty=true;}
+   function transition(position:Vector,duration:number,target:Vector=origin){if(!duration){perspective.position.set(position.x,position.y,position.z);orbitControl.target.set(target.x,target.y,target.z);orbitControl.update();tween=null;dirty=true;return;}tween={from:perspective.position.clone(),to:new T.Vector3(position.x,position.y,position.z),fromTarget:orbitControl.target.clone(),toTarget:new T.Vector3(target.x,target.y,target.z),start:performance.now(),duration};dirty=true;}
    function fit(v:View,ms=0){
     const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));
     const d=v.world==="nexus"?nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov):nexusRoomCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov);
@@ -86,17 +87,20 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    function draw(now:number){
     frame=0;if(disposed||failed||document.hidden)return;
     const step=mount.clientWidth<570?1000/30:1000/60;
-    if(tween){const t=Math.max(0,Math.min(1,(now-tween.start)/tween.duration)),e=1-Math.pow(1-t,3);perspective.position.lerpVectors(tween.from,tween.to,e);if(t>=1)tween=null;dirty=true;}
-    const moving=orbitControl.update();
+    if(tween){const t=Math.max(0,Math.min(1,(now-tween.start)/tween.duration)),e=1-Math.pow(1-t,3);perspective.position.lerpVectors(tween.from,tween.to,e);orbitControl.target.lerpVectors(tween.fromTarget,tween.toTarget,e);if(t>=1)tween=null;dirty=true;}
+    const delta=lastFrame?Math.min(.05,(now-lastFrame)/1000):0;lastFrame=now;
+    orbitControl.autoRotate=nexusAutomaticOrbit(autoRef.current,orbitRef.current,panRef.current,reduced(),interacting,Boolean(tween)||Boolean(enterTimer));
+    mount.dataset.autoRotation=String(orbitControl.autoRotate);
+    const moving=orbitControl.update(delta);
     let movingLinks=false;
     for(const link of motions){const enabled=!reduced()&&nexusLinkPulse("relationship",link.source,link.target,Date.now());for(let i=0;i<link.particles.length;i++){const p=link.particles[i];if(p.visible!==enabled){p.visible=enabled;dirty=true;}if(enabled){p.position.copy(link.curve.getPoint((now/3200+i*.5)%1));movingLinks=true;}}}
-    if((dirty||moving||movingLinks)&&now-lastDraw>=step){gl.render(worldScene,perspective);projectLabels();mount.dataset.geometryCount=String(nodes.size);dirty=false;lastDraw=now;}
+    if((dirty||moving||movingLinks)&&now-lastDraw>=step){gl.render(worldScene,perspective);projectLabels();mount.dataset.geometryCount=String(nodes.size);mount.dataset.cameraTarget=orbitControl.target.toArray().map(v=>v.toFixed(3)).join(",");mount.dataset.cameraPosition=perspective.position.toArray().map(v=>v.toFixed(3)).join(",");dirty=false;lastDraw=now;}
     else if(dirty)projectLabels();
     frame=requestAnimationFrame(draw);
    }
    function startFrame(){if(!frame&&!document.hidden&&!disposed&&!failed){dirty=true;frame=requestAnimationFrame(draw);}}
-   const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=0;}else startFrame();};
-   const motionChange=()=>{orbitControl.enableDamping=!reduced();dirty=true;startFrame();};
+   const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=0;lastFrame=0;}else startFrame();};
+   const motionChange=()=>{orbitControl.enableDamping=!reduced();if(reduced())orbitControl.autoRotate=false;dirty=true;startFrame();};
    const pointerAt=(event:PointerEvent)=>{
     const rect=gl.domElement.getBoundingClientRect();if(!rect.width||!rect.height)return null;
     pointer.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(pointer,perspective);
@@ -109,17 +113,17 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     const current=latest.current;saveCamera(current.key);preSavedKey=current.key;
     if(reduced()){enter.current(id);return;}
     const c=perspective.position,p=item.mesh.position;
-    transition({x:c.x*.72+p.x*.28,y:c.y*.72+p.y*.28,z:c.z*.72+p.z*.28},170);
+    transition({x:c.x*.72+p.x*.28,y:c.y*.72+p.y*.28,z:c.z*.72+p.z*.28},170,{x:p.x*.28,y:p.y*.28,z:p.z*.28});
     enterTimer=setTimeout(()=>{enterTimer=null;if(!disposed&&latest.current.key===current.key)enter.current(id);},180);
    }
-   let down:{x:number;y:number;id:number;time:number}|null=null;
-   const pointerDown=(e:PointerEvent)=>{if(e.isPrimary&&e.button===0)down={x:e.clientX,y:e.clientY,id:e.pointerId,time:performance.now()};};
-   const pointerUp=(e:PointerEvent)=>{const start=down;down=null;if(!start||start.id!==e.pointerId||Math.hypot(start.x-e.clientX,start.y-e.clientY)>8||performance.now()-start.time>700)return;const id=pointerAt(e);if(id)onNodeClick(id);};
-   const pointerCancel=()=>{down=null;};
+   let down:{x:number;y:number;id:number;time:number}|null=null;const touches=new Set<number>();
+   const pointerDown=(e:PointerEvent)=>{if(e.pointerType==="touch"){touches.add(e.pointerId);if(touches.size>1){down=null;return;}}if(e.isPrimary&&e.button===0&&!panRef.current)down={x:e.clientX,y:e.clientY,id:e.pointerId,time:performance.now()};};
+   const pointerUp=(e:PointerEvent)=>{touches.delete(e.pointerId);const start=down;down=null;if(panRef.current||!start||start.id!==e.pointerId||Math.hypot(start.x-e.clientX,start.y-e.clientY)>8||performance.now()-start.time>700)return;const id=pointerAt(e);if(id)onNodeClick(id);};
+   const pointerCancel=(e:PointerEvent)=>{touches.delete(e.pointerId);down=null;};
    const pointerMove=(e:PointerEvent)=>{if(e.pointerType==="touch"||down)return;const id=pointerAt(e)??"";if(id===hoverId)return;hoverId=id;const item=nodes.get(id);setHover(item?item.node.name+" · "+stateLabels[item.node.state]:"");if(item&&item.node.kind!=="core")preview.current?.(item.node.id);gl.domElement.style.cursor=item?"pointer":orbitRef.current?"grab":"default";};
    const leave=()=>{hoverId="";setHover("");};
    gl.domElement.addEventListener("pointerdown",pointerDown);gl.domElement.addEventListener("pointerup",pointerUp);gl.domElement.addEventListener("pointercancel",pointerCancel);gl.domElement.addEventListener("pointermove",pointerMove);gl.domElement.addEventListener("pointerleave",leave);gl.domElement.addEventListener("webglcontextlost",lost,false);document.addEventListener("visibilitychange",visibility);media.addEventListener?.("change",motionChange);
-   removeListeners=()=>{gl.domElement.removeEventListener("pointerdown",pointerDown);gl.domElement.removeEventListener("pointerup",pointerUp);gl.domElement.removeEventListener("pointercancel",pointerCancel);gl.domElement.removeEventListener("pointermove",pointerMove);gl.domElement.removeEventListener("pointerleave",leave);gl.domElement.removeEventListener("webglcontextlost",lost,false);document.removeEventListener("visibilitychange",visibility);media.removeEventListener?.("change",motionChange);orbitControl.removeEventListener("change",changed);orbitControl.removeEventListener("start",startOrbit);};
+   removeListeners=()=>{gl.domElement.removeEventListener("pointerdown",pointerDown);gl.domElement.removeEventListener("pointerup",pointerUp);gl.domElement.removeEventListener("pointercancel",pointerCancel);gl.domElement.removeEventListener("pointermove",pointerMove);gl.domElement.removeEventListener("pointerleave",leave);gl.domElement.removeEventListener("webglcontextlost",lost,false);document.removeEventListener("visibilitychange",visibility);media.removeEventListener?.("change",motionChange);orbitControl.removeEventListener("change",changed);orbitControl.removeEventListener("start",startOrbit);orbitControl.removeEventListener("end",endOrbit);};
    function rebuildEdges(v:View){
     const signature=v.scene.links.map(l=>l.source+">"+l.target+":"+l.kind).join("|")+"#"+[...nodes].map(([id,n])=>id+":"+n.node.color+":"+n.mesh.position.toArray().map(x=>x.toFixed(3)).join(",")).join("|");
     if(signature===edgeSignature){for(const m of motions){m.source=nodes.get(m.source.id)?.node??m.source;m.target=nodes.get(m.target.id)?.node??m.target;}return;}
@@ -155,7 +159,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     const envKey=v.key+"#"+Math.round(environmentRadius/5)+"#"+v.scene.nodes[0].color;
     if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],environmentRadius);worldScene.add(environment.group);environmentKey=envKey;}
     rebuildEdges(v);
-    if(changedWorld){const saved=viewPositions.current.get(v.key);if(saved)transition(saved,reduced()||!previousKey?0:380);else fit(v,reduced()||!previousKey?0:380);previousKey=v.key;}
+    if(changedWorld){const saved=viewPositions.current.get(v.key);if(saved)transition(saved.position,reduced()||!previousKey?0:380,saved.target);else fit(v,reduced()||!previousKey?0:380);previousKey=v.key;}
     dirty=true;startFrame();
    }
    function resize(){
@@ -163,7 +167,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     gl.setPixelRatio(Math.min(window.devicePixelRatio||1,width<570?1.35:1.7));gl.setSize(width,height,false);perspective.aspect=width/height;perspective.updateProjectionMatrix();
     setSize(prev=>prev.width===width&&prev.height===height?prev:{width,height});dirty=true;startFrame();
    }
-   controller.current={paint,reset:()=>{clearEnter();fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,len=p.length()||1,scale=Math.max(85,Math.min(1500,len*factor))/len;transition({x:p.x*scale,y:p.y*scale,z:p.z*scale},reduced()?0:180);},enter:onNodeClick,setOrbit:enabled=>{orbitControl.enabled=enabled;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;}};
+   controller.current={paint,reset:()=>{clearEnter();fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,t=orbitControl.target,pose=nexusZoomPose({position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}},factor);transition(pose.position,reduced()?0:180,pose.target);},enter:onNodeClick,setOrbit:(enabled,panning)=>{orbitControl.enabled=enabled;orbitControl.enableRotate=!panning;orbitControl.enablePan=true;orbitControl.mouseButtons.LEFT=panning?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panning?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.touches.TWO=T.TOUCH.DOLLY_PAN;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;}};
    resize();paint(latest.current);observer=new ResizeObserver(resize);observer.observe(mount);startFrame();setStatus("ready");
   }).catch(()=>{if(!disposed){failed=true;cleanup();setStatus("unavailable");}});
   return()=>{disposed=true;saveCamera(previousKey);cleanup();};
@@ -173,7 +177,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
  useEffect(()=>{if(status==="ready")controller.current?.paint(latest.current);},[status]);
  const movePage=(delta:number)=>setPage(p=>Math.max(0,Math.min(pageData.pages-1,p+delta)));
  return <div className="nexus-scene" data-nexus-state={status}>
-   <div className="nexus-scene-top"><span className="nexus-scene-title"><span className="nexus-live-dot"/>{world==="nexus"?"SYSTEM TOPOLOGY":"OPERATIONAL WORLD"}</span><span>{pageData.total? pageData.scene.nodes.length-1+" / "+pageData.total+" visible"+(shownScene.nodes.length>pageData.scene.nodes.length?" · "+(shownScene.nodes.length-pageData.scene.nodes.length)+" linked records":""):"No child records loaded"}</span><span className="nexus-scene-hint">Orbit · pinch / scroll · tap</span></div>
+   <div className="nexus-scene-top"><span className="nexus-scene-title"><span className="nexus-live-dot"/>{world==="nexus"?"SYSTEM TOPOLOGY":"OPERATIONAL WORLD"}</span><span>{pageData.total? pageData.scene.nodes.length-1+" / "+pageData.total+" visible"+(shownScene.nodes.length>pageData.scene.nodes.length?" · "+(shownScene.nodes.length-pageData.scene.nodes.length)+" linked records":""):"No child records loaded"}</span><span className="nexus-scene-hint">{pan?"Drag to pan · pinch / scroll · select labels":"Orbit · pinch / scroll · tap"}</span></div>
    <div className="nexus-stage">
     <div ref={host} className={"nexus-canvas "+(!orbit?"nexus-orbit-off":"")} role="region" aria-label="360 degree interactive Command Nexus" data-testid="nexus-canvas"/>
     {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={n.name+" · "+stateLabels[n.state]} aria-label={"Enter "+n.name} onFocus={()=>preview.current?.(n.id)} onPointerEnter={e=>{if(e.pointerType!=="touch")preview.current?.(n.id);}} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
@@ -181,6 +185,6 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    </div>
    <div className="nexus-scene-bottom">
    {pageData.pages>1&&<div className="nexus-sector-nav" aria-label="Scene pages"><button type="button" aria-label="Previous scene page" disabled={pageData.index===0} onClick={()=>movePage(-1)}><ChevronLeft size={16}/></button><span><strong>{pageData.label}</strong><small>{pageData.index+1} of {pageData.pages} · all worlds in directory</small></span><button type="button" aria-label="Next scene page" disabled={pageData.index+1>=pageData.pages} onClick={()=>movePage(1)}><ChevronRight size={16}/></button></div>}
-   <div className="nexus-scene-footer"><span aria-live="polite">{hover||"Select a world or record"}</span><div className="nexus-buttons"><button type="button" aria-label="Zoom in" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(.82)}><Plus size={16}/></button><button type="button" aria-label="Zoom out" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(1.22)}><Minus size={16}/></button><button type="button" aria-label="Reset camera" disabled={status!=="ready"} onClick={()=>controller.current?.reset()}><RotateCcw size={15}/> Fit</button>{world==="nexus"&&size.width>=880&&<button type="button" aria-pressed={branches} aria-label="Toggle linked record branches" onClick={()=>setBranches(v=>!v)}><GitBranch size={15}/> Branches</button>}<button type="button" aria-pressed={orbit} onClick={()=>setOrbit(v=>!v)}><Move3D size={15}/>{orbit?"Orbit on":"Orbit off"}</button></div></div>
+   <div className="nexus-scene-footer"><span aria-live="polite">{hover||"Select a world or record"}</span><div className="nexus-buttons"><button type="button" aria-label="Zoom in" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(.82)}><Plus size={16}/></button><button type="button" aria-label="Zoom out" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(1.22)}><Minus size={16}/></button><button type="button" aria-label="Reset camera" disabled={status!=="ready"} onClick={()=>controller.current?.reset()}><RotateCcw size={15}/> Fit</button>{world==="nexus"&&size.width>=880&&<button type="button" aria-pressed={branches} aria-label="Toggle linked record branches" onClick={()=>setBranches(v=>!v)}><GitBranch size={15}/> Branches</button>}<button type="button" aria-label="Pan camera" aria-pressed={pan} disabled={status!=="ready"||!orbit} onClick={()=>{setPan(v=>!v);setAutoRotate(false);}}><Hand size={15}/> Pan</button><button type="button" aria-label="Automatic rotation" aria-pressed={autoRotate} disabled={status!=="ready"||!orbit||pan||motionReduced} title={motionReduced?"Automatic rotation disabled by reduced-motion preference":"Optional decorative camera rotation"} onClick={()=>setAutoRotate(v=>!v)}><RotateCw size={15}/> Auto</button><button type="button" aria-pressed={orbit} onClick={()=>{setOrbit(v=>!v);setAutoRotate(false);}}><Move3D size={15}/>{orbit?"Orbit on":"Orbit off"}</button></div></div>
  </div></div>;
 }

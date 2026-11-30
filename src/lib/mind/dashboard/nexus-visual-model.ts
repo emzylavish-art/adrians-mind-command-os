@@ -1,5 +1,14 @@
 import type { NexusNode,NexusRecord,NexusScene,NexusState } from "./nexus-data.ts";
 export type NexusVector={x:number;y:number;z:number};
+export type NexusCameraPose={position:NexusVector;target:NexusVector};
+/** Zoom around the actual inspection target instead of the world origin after panning. */
+export function nexusZoomPose(pose:NexusCameraPose,factor:number):NexusCameraPose{
+ const {position:p,target:t}=pose,dx=p.x-t.x,dy=p.y-t.y,dz=p.z-t.z,length=Math.hypot(dx,dy,dz);
+ if(!Number.isFinite(factor)||factor<=0||!Number.isFinite(length)||length<.001)return pose;
+ const scale=Math.max(85,Math.min(1500,length*factor))/length;
+ return {position:{x:t.x+dx*scale,y:t.y+dy*scale,z:t.z+dz*scale},target:{...t}};
+}
+export function nexusAutomaticOrbit(requested:boolean,enabled:boolean,pan:boolean,reduced:boolean,interacting:boolean,transitioning:boolean){return requested&&enabled&&!pan&&!reduced&&!interacting&&!transitioning;}
 const sectorOrder=["agents","connections","knowledge","memory","trading","voice","models","chat","intelligence","build","browser","automations","media","social","finance","infrastructure","activity","controls"];
 export const NEXUS_SECTORS=["Core operations","Intelligence & work","System services"] as const;
 export const NEXUS_STATE_COLORS:Record<NexusState,string>={observed:"#51e5b0",active:"#69ddff",attention:"#ffc66f",unavailable:"#ff7996",unknown:"#a2acc7",saved:"#8ca8ff"};
