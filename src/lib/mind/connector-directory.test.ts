@@ -96,3 +96,11 @@ test("provider logos are assigned by publisher host rather than an arbitrary con
   assert.equal(knownBrandLogo("unknown.example"), "");
   assert.equal(NEMOTRON_TEST_MODEL, "nvidia/nemotron-3.5-lightning:free");
 });
+
+
+test("MCP registry does not trust unrelated GitHub-hosted artwork",()=>{
+ const bad={server:{name:"io.github.publisher/demo",icons:[{src:"https://raw.githubusercontent.com/other/repo/main/logo.svg"}]},_meta:meta};
+ const good={server:{name:"io.github.publisher/demo",icons:[{src:"https://raw.githubusercontent.com/publisher/repo/main/logo.svg"}]},_meta:meta};
+ assert.equal(parseRegistryPage({servers:[bad]}).items[0].logo,"");
+ assert.match(parseRegistryPage({servers:[good]}).items[0].logo,/publisher\/repo/);
+});

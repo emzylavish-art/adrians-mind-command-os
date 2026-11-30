@@ -70,7 +70,7 @@ export function groupApiListings(items: readonly ApiListing[]) {
     groups.set(domain, existing);
   }
   return [...groups].map(([domain, specifications]) => ({
-    domain, specifications, logo: specifications.find(row => row.logo)?.logo || "",
+    domain, specifications, logo: knownBrandLogo(domain) || specifications.find(row => row.logo)?.logo || "",
   }));
 }
 export const curatedConnectors = [
@@ -129,8 +129,13 @@ function registryLogo(raw: unknown, id: string) {
     if (!src) continue;
     const host = new URL(src).hostname;
     const publisherHosted = namespace.includes(".") && (host === namespace || host.endsWith("." + namespace));
-    const assetHost = ["raw.githubusercontent.com", "avatars.githubusercontent.com", "cdn.jsdelivr.net", "github.com"].includes(host);
-    if (publisherHosted || assetHost) return src;
+    const githubNamespace = /^io\.github\.([a-z0-9-]+)\//i.exec(id)?.[1]?.toLowerCase();
+    const segments = new URL(src).pathname.toLowerCase().split("/").filter(Boolean);
+    const githubAsset = Boolean(githubNamespace) && (
+      (host === "raw.githubusercontent.com" || host === "github.com") && segments[0] === githubNamespace
+      || host === "cdn.jsdelivr.net" && segments[0] === "gh" && segments[1] === githubNamespace
+    );
+    if (publisherHosted || githubAsset) return src;
   }
   return "";
 }
@@ -156,7 +161,7 @@ export function parseRegistryPage(value: unknown): { items: RemoteListing[]; cur
     items.push({
       id, title: text(server.title, 160) || id, description: text(server.description, 320),
       website: publicUrl(server.websiteUrl) || publicUrl(record(server.repository).url),
-      logo: registryLogo(server.icons, id), endpoints: [...endpoints],
+      logo: registryLogo(server.icons, id) || knownBrandLogo(id.split("/")[0].split(".").reverse().join(".")), endpoints: [...endpoints],
     });
   }
   return { items, cursor: text(record(response.metadata).nextCursor, 600) };
