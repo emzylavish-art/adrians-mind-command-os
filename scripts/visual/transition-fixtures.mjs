@@ -1215,6 +1215,63 @@ try {
   });
   report.fleetTransport = fleetTransport.summary(); await fleetContext.close();
 
+  // Capture the actual WebGL canvas as well as its keyboard-accessible list.
+  // This isolated software-WebGL browser exercises the production UI with
+  // deliberately synthetic, read-only development records, never a live account.
+  const nexusBrowser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
+    headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  try {
+    for (const device of [{name:"desktop",width:1440,height:900,touch:false},{name:"mobile",width:390,height:844,touch:true}]) {
+      const capture = await nexusBrowser.newContext({viewport:{width:device.width,height:device.height},isMobile:device.touch,hasTouch:device.touch,deviceScaleFactor:1,serviceWorkers:"block"});
+      await installVisualFixture(capture, origin, "chat-interrupted");
+      const sample = [
+        {id:"dashboard",name:"Dashboard lane",health:"healthy"},
+        {id:"grok-build",name:"Build lane",health:"idle"},
+        {id:"voice-integration",name:"Voice lane",health:"stalled"},
+        {id:"mcp-integration",name:"Integration lane",health:"healthy"},
+        {id:"merge-gate",name:"Release lane",health:"blocked"}
+      ].map(row=>({...row,lock:null,branch:null,lastActivityAt:null,commits:[],notes:"",reason:"Synthetic development fixture"}));
+      await capture.route((url)=>url.origin===origin&&url.pathname==="/api/mind/dashboard/status",(route)=>route.fulfill({json:{
+        ok:true,generatedAt:new Date().toISOString(),bots:sample,commits:[],projects:null,constellations:[],constellationEdges:[
+          {from:"dashboard",to:"grok-build"},{from:"dashboard",to:"voice-integration"},{from:"dashboard",to:"mcp-integration"},{from:"dashboard",to:"merge-gate"}
+        ],notionGraph:{available:false,pages:[],edges:[],botPageMap:{}},sources:{gitOk:false,locksOk:false,commitsSource:"none"},spend:{available:false}
+      }}));
+      const shot=await capture.newPage();
+      try {
+        await shot.goto(fleetPath,{waitUntil:"domcontentloaded"});
+        await check(shot,"nexus-3d-"+device.name,async()=>{
+          const nexus=shot.getByTestId("command-nexus");
+          await nexus.waitFor({timeout:30000});
+          const scene=nexus.locator(".nexus-scene");
+          const canvas=scene.locator("canvas").first();
+          await canvas.waitFor({state:"visible",timeout:30000});
+          await shot.waitForFunction(()=>{const b=document.querySelector('[aria-label="Zoom in"]');return b&&!b.disabled;},undefined,{timeout:30000});
+          await shot.waitForTimeout(1300);
+          // Capture unmodified actual viewport and the real rendered 3D scene.
+          await shot.screenshot({path:resolve(output,"nexus-"+device.name+"-initial-viewport.png")});
+          await scene.scrollIntoViewIfNeeded();
+          await scene.screenshot({path:resolve(output,"nexus-"+device.name+"-overview-3d.png")});
+          const before=await canvas.screenshot();
+          await scene.getByRole("button",{name:"Zoom in",exact:true}).click();
+          await shot.waitForTimeout(650);
+          const after=await canvas.screenshot();
+          assert.notEqual(createHash("sha256").update(before).digest("hex"),createHash("sha256").update(after).digest("hex"),"Zoom must change the rendered canvas");
+          await scene.getByRole("button",{name:"Reset camera",exact:true}).click();
+          await nexus.getByTestId("nexus-enter-infrastructure").click();
+          await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
+          await scene.scrollIntoViewIfNeeded();
+          await shot.waitForTimeout(900);
+          await scene.screenshot({path:resolve(output,"nexus-"+device.name+"-world-3d.png")});
+          await shot.screenshot({path:resolve(output,"nexus-"+device.name+"-world-viewport.png")});
+          await nexus.getByTestId("nexus-back").click();
+          await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+          return {device:device.name,webglCanvas:true,zoomChangedPixels:true,worldNavigation:true,fixture:"Synthetic development records; not production/private data"};
+        });
+      } finally {await capture.close();}
+    }
+  } finally {await nexusBrowser.close();}
+
+
   for (const outcome of ["rejected", "accepted"]) {
     const videoContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
     const videoTransport = await installVisualFixture(videoContext, origin, "chat-interrupted");
