@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CONVERSATION_ACTIONS, type ConversationAction } from "@/lib/mind/conversation-actions";
-import { finishMenu, MenuCluster, MenuMotion, MenuShelf, menuChip } from "@/components/mind/menu-material";
+import { finishMenu, MenuCluster, MenuMotion, MenuShelf, menuChip, placeNear } from "@/components/mind/menu-material";
 
 const GROUPS: { label: string; ids: ConversationAction[] }[] = [
   { label: "Move", ids: ["project"] },
@@ -56,22 +56,9 @@ export function ActionsButton({ label, onOpen }: { label: string; onOpen: () => 
 }
 
 function placeCard(card: HTMLElement) {
-  const margin = 12;
-  const width = Math.min(520, window.innerWidth - margin * 2);
-  card.style.setProperty("width", `${width}px`, "important");
-  const height = card.getBoundingClientRect().height || 360;
-  const anchor = anchorRect;
-  let top = anchor ? anchor.bottom + 8 : Math.max(margin, window.innerHeight - height - 24);
-  let left = anchor ? anchor.right - width : (window.innerWidth - width) / 2;
-  if (top + height > window.innerHeight - margin) top = Math.max(margin, (anchor?.top ?? window.innerHeight) - height - 8);
-  if (left < margin) left = margin;
-  if (left + width > window.innerWidth - margin) left = window.innerWidth - width - margin;
-  card.style.setProperty("position", "fixed", "important");
-  card.style.setProperty("top", `${top}px`, "important");
-  card.style.setProperty("left", `${left}px`, "important");
-  card.style.setProperty("right", "auto", "important");
-  card.style.setProperty("bottom", "auto", "important");
-  card.style.setProperty("margin", "0", "important");
+  const viewport = window.visualViewport;
+  const fallback = new DOMRect((viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) / 2, (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) / 2, 0, 0);
+  placeNear(card, anchorRect ?? fallback, 520, "end");
 }
 
 export function ActionOverlay({
@@ -116,10 +103,17 @@ export function ActionOverlay({
       }
     };
     document.addEventListener("keydown", onKey);
-    const observer = new ResizeObserver(() => placeCard(node));
-    observer.observe(node);
+    const position = () => placeCard(node);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(position) : null;
+    observer?.observe(node);
+    window.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("scroll", position);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
+      window.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("scroll", position);
       document.removeEventListener("keydown", onKey);
       if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
     };

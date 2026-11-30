@@ -36,3 +36,10 @@ test("updating a file requires the current revision, branch and replacement cont
   await assert.rejects(runGithubAction(action, "fixture", signal, async () => new Response(null, { status: 409 })), /409/);
   await assert.rejects(runGithubAction(action, "fixture", signal, async () => Response.json({})), /receipt/);
 });
+
+
+test("the recorded natural connection-access question routes to a read-only repository list", () => {
+  assert.deepEqual(githubAction("can you access my connection my github"), { kind: "repos" });
+  assert.deepEqual(githubAction("Could you access my connection to GitHub?"), { kind: "repos" });
+  assert.equal(githubAction("Can you access my GitHub and delete a file?"), null);
+});

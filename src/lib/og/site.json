@@ -1,4 +1,10 @@
 {
-  "title": "Adrian's Mind",
-  "card": "custom"
+  "title": "Adrian’s Mind OS",
+  "card": "custom",
+  "description": "Adrian’s personal AI workspace for connected apps, models, agents and tools.",
+  "canonicalHost": "adrians-mind.vercel.app",
+  "shareImage": "/brand/logo-mark.jpg",
+  "shareImageWidth": 1024,
+  "shareImageHeight": 1024,
+  "twitterCard": "summary"
 }

@@ -16,6 +16,63 @@ export type ApiListing = {
 };
 
 export const registryOrigin = "https://registry.modelcontextprotocol.io";
+export type DirectoryOauthName = "Notion" | "GitHub" | "Vercel" | "Gmail" | "Google Drive" | "Google Calendar" | "YouTube";
+export type DirectoryModelName = "OpenAI" | "Gemini" | "OpenRouter" | "Claude" | "Grok" | "Nemotron";
+
+/** Explicitly selectable discovery entry, not a credential or a silent replacement for older selections. */
+export const NEMOTRON_TEST_MODEL = "nvidia/nemotron-3.5-lightning:free";
+
+/** Match publisher host identity, not a user-editable display label. */
+export function knownBrandLogo(host: string | undefined): string {
+  if (!host) return "";
+  let name: string;
+  try { name = new URL(host.includes("://") ? host : "https://" + host).hostname.toLowerCase(); } catch { return ""; }
+  const brands: Record<string, string> = {
+    "api.openai.com": "openai", "openai.com": "openai", "chatgpt.com": "openai",
+    "api.anthropic.com": "claude", "anthropic.com": "claude", "claude.ai": "claude",
+    "api.x.ai": "grok", "x.ai": "grok", "grok.com": "grok",
+    "generativelanguage.googleapis.com": "gemini", "aistudio.google.com": "gemini", "gemini.google.com": "gemini",
+    "openrouter.ai": "openrouter", "api.github.com": "github", "github.com": "github",
+    "api.notion.com": "notion", "notion.so": "notion", "www.notion.so": "notion",
+    "mcp.vercel.com": "vercel", "api.vercel.com": "vercel", "vercel.com": "vercel",
+    "mcp.supabase.com": "supabase", "supabase.com": "supabase",
+    "mcp.cloudflare.com": "cloudflare", "api.cloudflare.com": "cloudflare", "cloudflare.com": "cloudflare",
+    "gmail.googleapis.com": "gmail", "drive.google.com": "drive", "calendar.google.com": "calendar",
+    "www.googleapis.com": "", "slack.com": "slack", "api.slack.com": "slack",
+    "youtube.com": "youtube", "www.youtube.com": "youtube", "nvidia.com": "nvidia", "www.nvidia.com": "nvidia",
+  };
+  const mark = Object.hasOwn(brands, name) ? brands[name] : undefined;
+  return mark ? "/brand/logos/" + mark + ".svg" : "";
+}
+
+/** Published endpoints, not installed connectors. Both providers require their own OAuth setup. */
+export const publisherConnectors = [
+  { title: "Canva", keywords: "design presentation graphic creative", category: "Creativity", logo: "https://static.canva.com/static/images/favicon.ico", endpoint: "https://api.canva.com/connect/v1/mcp", website: "https://www.canva.dev/docs/apps/mcp/access/", description: "Search, create and edit designs. Canva requires a registered developer app and individual authorization." },
+  { title: "Higgsfield", keywords: "creative image video generation media", category: "Creativity", logo: "https://raw.githubusercontent.com/higgsfield-ai/cursor-plugin/develop/assets/logo.png", endpoint: "https://mcp.higgsfield.ai/mcp", website: "https://higgsfield.ai/mcp", description: "Generate images and videos using your Higgsfield account. Provider authorization and credits are required." },
+] as const;
+
+export function normalizeDirectoryQuery(query: string) {
+  return query.trim().toLowerCase().replace(/\bsuperbase\b/g, "supabase").replace(/\s+/g, " ");
+}
+export function directoryMatches(query: string, ...fields: string[]) {
+  const text = fields.join(" ").toLowerCase();
+  return normalizeDirectoryQuery(query).split(" ").every(term => text.includes(term));
+}
+export function apiCategoryNames(category: string) {
+  return [...new Set(category.split(",").map(value => value.trim()).filter(value => value.length > 1))];
+}
+export function groupApiListings(items: readonly ApiListing[]) {
+  const groups = new Map<string, ApiListing[]>();
+  for (const item of items) {
+    const domain = item.id.split(":")[0].toLowerCase();
+    const existing = groups.get(domain) || [];
+    existing.push(item);
+    groups.set(domain, existing);
+  }
+  return [...groups].map(([domain, specifications]) => ({
+    domain, specifications, logo: specifications.find(row => row.logo)?.logo || "",
+  }));
+}
 export const curatedConnectors = [
   { title: "Supabase", keywords: "superbase database postgres", logo: "supabase", description: "Inspect database projects with a scoped access token.", endpoint: "https://mcp.supabase.com/mcp?read_only=true", website: "https://supabase.com/docs/guides/ai-tools/mcp" },
   { title: "Vercel", keywords: "hosting deployments web", logo: "vercel", description: "Browse deployments and projects. Vercel requires an OAuth client.", endpoint: "", website: "https://vercel.com/docs/agent-resources/vercel-mcp" },
@@ -23,10 +80,19 @@ export const curatedConnectors = [
   { title: "OpenAI API", keywords: "chatgpt models api key model provider", logo: "openai", description: "Choose a model using your OpenAI API account.", endpoint: "", website: "https://platform.openai.com/api-keys" },
   { title: "GitHub", keywords: "git repository source control branches pull requests", logo: "github", description: "Grant access to selected repositories and review what the account can read or change.", endpoint: "", website: "https://docs.github.com/apps/oauth-apps" },
   { title: "Notion", keywords: "workspace pages knowledge productivity", logo: "notion", description: "Select a Notion workspace and authorize the pages you want to use.", endpoint: "", website: "https://developers.notion.com/docs/authorization" },
+  { title: "Gmail", keywords: "communication email inbox messages", logo: "gmail", description: "Authorize your mailbox to use supported mail operations.", endpoint: "", website: "https://developers.google.com/workspace/gmail/api/guides" },
+  { title: "Google Drive", keywords: "workspace productivity documents files storage", logo: "drive", description: "Choose an account to access supported Drive operations.", endpoint: "", website: "https://developers.google.com/workspace/drive/api/guides/about-sdk" },
+  { title: "Google Calendar", keywords: "workspace productivity scheduling events meetings", logo: "calendar", description: "Authorize access to your calendar.", endpoint: "", website: "https://developers.google.com/workspace/calendar/api/guides/overview" },
+  { title: "YouTube", keywords: "creative video media search", logo: "youtube", description: "Connect your Google account for supported YouTube operations.", endpoint: "", website: "https://developers.google.com/youtube/v3" },
+  { title: "Gemini", keywords: "google ai studio models free provider developer", logo: "gemini", description: "Use a Gemini API key from an eligible free-tier project. Model access depends on quota and billing.", endpoint: "", website: "https://aistudio.google.com/apikey" },
+  { title: "OpenRouter", keywords: "model provider free api openrouter", logo: "openrouter", description: "Connect your own OpenRouter key and select a supported free model.", endpoint: "", website: "https://openrouter.ai/settings/keys" },
+  { title: "Nemotron", keywords: "nvidia nemotron free model openrouter reasoning coding tools", logo: "nvidia", description: "NVIDIA Nemotron 3.5 Lightning via OpenRouter. Free quota and provider data terms apply; use non-sensitive test prompts.", endpoint: "", website: "https://openrouter.ai/nvidia/nemotron-3.5-lightning:free" },
+  { title: "Claude", keywords: "anthropic language model provider api", logo: "claude", description: "Connect your own Anthropic API credential and select a supported model.", endpoint: "", website: "https://console.anthropic.com/settings/keys" },
+  { title: "Grok", keywords: "xai x.ai model provider api", logo: "grok", description: "Connect a separate xAI API credential. Your chat subscription does not supply API credit.", endpoint: "", website: "https://console.x.ai/" },
 ] as const;
 
 export function registryPageUrl(query: string, cursor = "") {
-  query = query.trim().replace(/\bsuperbase\b/gi, "supabase");
+  query = normalizeDirectoryQuery(query);
   const url = new URL("/v0.1/servers", registryOrigin);
   url.searchParams.set("version", "latest");
   url.searchParams.set("limit", "20");

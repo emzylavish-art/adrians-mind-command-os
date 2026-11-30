@@ -5,6 +5,7 @@ import * as provider_usage from "./provider-usage.ts";
 import * as provider_dependencies from "./provider-dependencies.ts";
 import * as model_capabilities from "./model-capabilities.ts";
 import * as provider_catalog from "./provider-catalog.ts";
+import { knownBrandLogo } from "./connector-directory.ts";
 import * as provider_receipt from "./provider-receipt.ts";
 import * as stream from "./stream.ts";
 import assert from "node:assert/strict";
@@ -181,6 +182,7 @@ test("C5 AA003 rendered Plugins badges distinguish sign-in, unavailable and a co
       "@/lib/mind/connectors/oauth-return": { rememberOAuthReturn: () => undefined },
       "lucide-react": { AudioLines: () => null, Image: () => null, Monitor: () => null, Search: () => null, Cpu: () => null },
       "./connector-directory": { ConnectorDirectory: () => null },
+      "@/lib/mind/connector-directory": { knownBrandLogo },
       "./focus-connection": { focusConnection: () => undefined },
       "./notion-workspaces": { NotionWorkspaces: () => null },
       "@/components/mind/kimi-device-connect": { KimiDeviceConnect: () => null },

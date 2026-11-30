@@ -20,7 +20,8 @@ test("tool calls require valid bounded JSON and recipes cannot create arbitrary 
 
 test("Chat and Build can name any advertised tool without capturing ordinary work", () => {
   assert.equal(operatorTool("Run the tests and fix the login form"), null);
-  assert.equal(operatorTool("call mcp tool list_issues")?.kind, undefined);
+  assert.equal(operatorTool("call mcp tool list_issues")?.kind, "connected");
+  assert.equal(operatorTool("call mcp tool list_issues on server 11111111-1111-1111-1111-111111111111")?.kind, undefined);
   const named = operatorTool('call tool list_issues on GitHub {"state":"open"}');
   assert.equal(named?.kind, "connected");
   if (named?.kind !== "connected") return;
@@ -43,4 +44,15 @@ test("shared surfaces recognize explicit browsing and common live public questio
   for (const query of ["What is the latest news about my workspace?", "Explain how to search online", "What's the weather in Lagos? Don't browse."]) {
     assert.equal(operatorTool(query), null);
   }
+});
+
+
+test("native provider reads use a shared intent with no implicit write", () => {
+  assert.deepEqual(operatorTool("Can you search my Google Drive for invoices?"), { kind: "native-read", request: { connector: "google_drive", query: "invoices" } });
+  assert.deepEqual(operatorTool("List my Google Calendar events"), { kind: "native-read", request: { connector: "google_calendar", query: "" } });
+  assert.deepEqual(operatorTool("Search my Notion for update notes"), { kind: "native-read", request: { connector: "notion", query: "update notes" } });
+  assert.deepEqual(operatorTool("Show my Gmail inbox"), { kind: "native-read", request: { connector: "gmail", query: "in:inbox" } });
+  assert.equal(operatorTool("Delete my Gmail messages"), null);
+  assert.equal(operatorTool("Send an email to my team"), null);
+  assert.equal(reusableCommand("Search my Gmail for invoices"), false);
 });

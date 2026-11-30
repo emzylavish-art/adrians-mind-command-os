@@ -15,7 +15,7 @@ import { catalogCapabilities, imageCapabilityBlockReason, readModelCapabilityReg
 import type { Sql } from "../db.ts";
 import { connectorTokenSecretStatus, encryptSecret, decryptSecret } from "./connectors/crypto.ts";
 import { isLocalHostname, isPrivateAddressLiteral, pinnedHttpFetch, resolveAndPinMcpHostname } from "./mcp/http-dns-pin.ts";
-import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, rankCatalogModels, normalizeCatalogModels, modelCompatibility, type CatalogModelProfile, type ModelExecution, validCatalogModelId } from "./provider-catalog.ts";
+import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, rankCatalogModels, normalizeCatalogModels, modelCompatibility, textModelBlockReason, type CatalogModelProfile, type ModelExecution, validCatalogModelId } from "./provider-catalog.ts";
 import { normalizeProviderReceipt } from "./provider-receipt.ts";
 import { reportedModel } from "./stream.ts";
 
@@ -399,6 +399,8 @@ function customPolicyError(row: StoredProvider, model: string, freeOnly?: boolea
     return "Free-only mode requires a route that enforces zero-price execution. Nothing was sent.";
   }
   const profile = asProfiles(row.model_profiles).find((item) => item.id === model);
+  const textBlock = textModelBlockReason(publicRow(row).host, model, profile);
+  if (textBlock) return textBlock;
   const compatibility = modelCompatibility(profile, {
     input: messages.some((message) => message.images?.length) ? ["text", "image"] : ["text"], output: ["text"],
     estimatedInputTokens: Math.ceil(messages.reduce((total, message) => total + message.content.length, 0) / 3),

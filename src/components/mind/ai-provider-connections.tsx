@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActionOverlay, rememberMenuAnchor } from "@/components/mind/conversation-menu";
-import { customProviderBlockReason } from "@/lib/mind/provider-catalog";
+import { knownBrandLogo, NEMOTRON_TEST_MODEL } from "@/lib/mind/connector-directory";
+import { customProviderBlockReason, modelPurpose, textModelBlockReason } from "@/lib/mind/provider-catalog";
 import { getBearerToken, signOut } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { OwnerRequestGate } from "@/lib/mind/owner-request-gate";
@@ -28,14 +29,8 @@ const PROVIDER_LOGOS: Partial<Record<ProviderKind, string>> = {
   gemini: "/brand/logos/gemini.svg",
 };
 
-function providerLogo(label: string) {
-  const name = label.toLowerCase();
-  if (name.includes("openrouter")) return PROVIDER_LOGOS.openrouter;
-  if (name.includes("anthropic") || name.includes("claude")) return PROVIDER_LOGOS.anthropic;
-  if (name.includes("gemini")) return PROVIDER_LOGOS.gemini;
-  if (name.includes("xai") || name.includes("grok")) return PROVIDER_LOGOS.xai;
-  if (name.includes("openai")) return PROVIDER_LOGOS.openai;
-  return null;
+function providerLogo(host: string) {
+  return knownBrandLogo(host) || null;
 }
 
 async function api(action: Record<string, unknown> | null, ownerId: string): Promise<Record<string, unknown>> {
@@ -72,6 +67,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   const [apiKey, setApiKey] = useState("");
   const [initialModel, setInitialModel] = useState("");
   const [manual, setManual] = useState<Record<string, string>>({});
+  const [modelQuery, setModelQuery] = useState<Record<string, string>>({});
   const [replacementKeys, setReplacementKeys] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
@@ -112,14 +108,14 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   useEffect(() => {
     const open = (event: Event) => {
       const name = (event as CustomEvent<{ name?: string }>).detail?.name;
-      const kindByName: Record<string, ProviderKind> = { OpenAI: "openai", Claude: "anthropic", Gemini: "gemini", OpenRouter: "openrouter" };
+      const kindByName: Record<string, ProviderKind> = { OpenAI: "openai", Claude: "anthropic", Gemini: "gemini", OpenRouter: "openrouter", Nemotron: "openrouter", Grok: "xai" };
       const next = name ? kindByName[name] : undefined;
       if (!next) return;
       setKind(next);
       setApiKey("");
-      setInitialModel("");
+      setInitialModel(name === "Nemotron" ? NEMOTRON_TEST_MODEL : "");
       setBaseUrl(PRESETS[next]);
-      setLabel(next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : "Gemini");
+      setLabel(name === "Nemotron" ? "OpenRouter · Nemotron" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "xai" ? "xAI" : "Gemini");
       window.setTimeout(() => document.getElementById("owner-api-key")?.focus(), 50);
     };
     window.addEventListener("adrian-open-connect", open);
@@ -180,6 +176,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
       <h3 className="font-semibold">Custom AI APIs and models</h3>
       <p className="mt-1 text-muted">Connect OpenAI-compatible, Anthropic or Gemini APIs, discover supported models, then choose a model from chat. Your key is encrypted on the server. Some providers require a manually entered model ID.</p>
       <EnvironmentModelCatalogPanel catalogs={environmentCatalogs} busy={loading} onRefresh={provider => { void run({ action: "discover-environment", provider }, "Provider model metadata refreshed. No inference was run; your selected model was preserved."); }} />
+      {kind === "openrouter" && <p className="mt-3 text-sm text-muted">Use a free model ID ending in :free. <a className="text-accent underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Manage OpenRouter API keys</a>. Free NVIDIA endpoints can retain data; use non-confidential, non-personal test prompts.</p>}
       <div className="provider-identity mt-4" aria-live="polite">
         {PROVIDER_LOGOS[kind] ? <img src={PROVIDER_LOGOS[kind]} alt="" width={28} height={28} /> : <span className="provider-identity__custom" aria-hidden="true">API</span>}
         <div><p className="font-semibold">{label || "Custom API"}</p><p className="text-xs text-muted">Select a provider, then add only the credentials you intend to use.</p></div>
@@ -234,7 +231,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
             key={row.id}
             id={`provider-${row.id}`}
             tabIndex={-1}
-            className="adrian-layer rounded-panel border border-line p-3"
+            className="adrian-layer min-w-0 rounded-panel border border-line p-3"
             onPointerDown={(event) => {
               if ((event.target as HTMLElement).closest("button, select, input")) return;
               const button = event.currentTarget.querySelector<HTMLButtonElement>("[data-provider-actions]");
@@ -247,7 +244,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
             onPointerCancel={(event) => window.clearTimeout(Number(event.currentTarget.dataset.hold))}
           >
             <div className="flex min-w-0 flex-wrap items-start gap-3">
-              {providerLogo(`${row.label} ${row.host}`) ? <img className="size-7 shrink-0 rounded" src={providerLogo(`${row.label} ${row.host}`)!} alt="" width={28} height={28} /> : <span className="provider-identity__custom shrink-0" aria-hidden="true">API</span>}
+              {providerLogo(row.host) ? <img className="size-7 shrink-0 rounded" src={providerLogo(row.host)!} alt="" width={28} height={28} /> : <span className="provider-identity__custom shrink-0" aria-hidden="true">API</span>}
               <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <p className="font-semibold">{row.label}</p>
                 <p className="text-xs text-muted">{row.host} · {row.status.replaceAll("_", " ")} · {row.models.length} model(s)</p>
@@ -260,38 +257,40 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
             <details className="mt-2 text-xs text-muted"><summary>Implemented capabilities</summary><p>Text answers: implemented; image adapter: {row.capabilities?.images || "unknown"}; streaming adapter: {row.capabilities?.streaming || "unknown"}. Transcription: {row.capabilities?.transcription || "unknown"}; speech: {row.capabilities?.speech || "unknown"}. A catalogue listing does not prove account access or a successful answer.</p></details>
             {row.lastError && <p role="status" className="mt-2 text-xs text-muted">{row.lastError}</p>}
             {row.models.length > 0 && <label className="mt-3 block text-sm">Default model
-              <select disabled={loading} value={row.defaultModel || ""} className="mt-1 block min-h-11 w-full rounded-panel border border-line bg-bg px-2" onChange={(event) => void run({ action: "model", id: row.id, model: event.target.value }, "Default model updated.")}>
+              <select disabled={loading} value={row.defaultModel || ""} className="mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-panel border border-line bg-bg px-2" onChange={(event) => void run({ action: "model", id: row.id, model: event.target.value }, "Default model updated.")}>
                 <option value="" disabled>Choose a model</option>
-                {[...new Set([...(row.defaultModel ? [row.defaultModel] : []), ...row.models])].map((id) => <option key={id} value={id}>{id}</option>)}
+                {[...new Set([...(row.defaultModel ? [row.defaultModel] : []), ...row.models])].map((id) => <option key={id} value={id}>{id.replace(/^models\//, "")} · {modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))}</option>)}
               </select>
             </label>}
             {row.models.length > 0 && (
-              <div className="mt-3">
-                <p className="text-xs text-muted">{row.models.length} models. Free text models are first. The list is not shortened.</p>
+              <details className="mt-3 min-w-0 rounded-panel border border-line p-2" open={rows.length === 1 ? true : undefined}>
+                <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">Browse {row.models.length} models</summary>
+                <input aria-label={`Search ${row.label} models`} value={modelQuery[row.id] || ""} onChange={event => setModelQuery(old => ({ ...old, [row.id]: event.target.value }))} placeholder="Search models" className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-3 text-sm" />
+                <p className="mt-2 text-xs text-muted">Specialized image, audio, video and embedding models remain listed separately from chat-capable models.</p>
                 <ul aria-label={row.label + " models"} className="mt-2 grid max-h-64 gap-2 overflow-y-auto p-1" style={{ overflowX: "hidden" }}>
-                  {row.models.map((id, index) => (
-                    <li key={id} className="flex items-center gap-2">
+                  {row.models.filter(id => (id + " " + modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))).toLowerCase().includes((modelQuery[row.id] || "").trim().toLowerCase())).map((id, index) => (
+                    <li key={id} className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
                       <button
                         type="button"
-                        className="adrian-row flex min-h-11 w-full items-center gap-3 rounded-2xl border border-line px-3 text-left text-xs"
+                        className="adrian-row flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-2xl border border-line px-3 text-left text-xs"
                         aria-pressed={row.defaultModel === id}
                         onClick={() => void run({ action: "model", id: row.id, model: id }, "Default model updated.")}
                       >
                         <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-surface text-[0.7rem]">{index + 1}</span>
-                        <span className="min-w-0 flex-1 break-all">{id}<span className="block text-muted">Images: {row.modelCapabilities?.[id]?.imageInput || "unconfirmed"} · {row.modelCapabilities?.[id]?.source?.replaceAll("_", " ") || "capability not discovered"}</span></span>
+                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{id.replace(/^models\//, "")}<span className="block font-semibold text-muted">{modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))}</span><span className="block text-muted">Images: {row.modelCapabilities?.[id]?.imageInput || "unconfirmed"} · {row.modelCapabilities?.[id]?.source?.replaceAll("_", " ") || "capability not discovered"}</span></span>
                         {id.endsWith(":free") ? <span className="shrink-0 rounded-full border border-line px-2 py-1">free</span> : null}
                       </button>
                       {onUseModel && (
-                        <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-3 text-xs" disabled={Boolean(customProviderBlockReason({ ...row, model: id }))} title={customProviderBlockReason({ ...row, model: id }) ?? undefined} aria-label={`Use ${row.label} ${id} in chat`} onClick={() => onUseModel(`custom:${row.id}:${encodeURIComponent(id)}`)}>
+                        <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-3 text-xs" disabled={Boolean(customProviderBlockReason({ ...row, model: id }) || textModelBlockReason(row.host, id, row.modelProfiles?.find(item => item.id === id)))} title={customProviderBlockReason({ ...row, model: id }) ?? textModelBlockReason(row.host, id, row.modelProfiles?.find(item => item.id === id)) ?? undefined} aria-label={`Use ${row.label} ${id} in chat`} onClick={() => onUseModel(`custom:${row.id}:${encodeURIComponent(id)}`)}>
                           Use in chat
                         </button>
                       )}
                     </li>
                   ))}
                 </ul>
-              </div>
+              </details>
             )}
-            <form className="mt-3 flex gap-2" onSubmit={(event) => {
+            <form className="mt-3 flex flex-wrap gap-2" onSubmit={(event) => {
               event.preventDefault();
               void run({ action: "model", id: row.id, model: manual[row.id] || "" }, "Model added and selected.");
             }}>

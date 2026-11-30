@@ -108,6 +108,34 @@ export function rankCatalogModels(found: unknown): string[] {
   return normalizeCatalogModels(found).map((item) => item.id);
 }
 export type ModelRequirements = { input?: string[]; output?: string[]; tools?: boolean; structuredOutput?: boolean; freeOnly?: boolean; estimatedInputTokens?: number };
+/** Some catalogues expose specialized endpoints as models without modality metadata.
+ * Keep those entries in the provider inventory but do not offer them to the text chat adapter.
+ * The known-family rule applies only to Google's verified API hostname.
+ */
+export type ModelPurpose = "conversation" | "image" | "audio" | "video" | "embedding" | "specialized";
+export function modelPurpose(host: string | undefined, id: string, profile?: CatalogModelProfile): ModelPurpose {
+  const name = id.replace(/^models\//, "").toLowerCase();
+  if (host === "generativelanguage.googleapis.com") {
+    if (/^(?:gemini-embedding|text-embedding|embedding-)/.test(name)) return "embedding";
+    if (/^(?:imagen-|gemini-[\w.-]*-image(?:-|$))/.test(name)) return "image";
+    if (/^(?:veo-)/.test(name)) return "video";
+    if (/^(?:lyria-|chirp-|gemini-[\w.-]*-(?:tts|native-audio|transcribe|live)(?:-|$))/.test(name)) return "audio";
+  }
+  if (profile?.outputModalities.length && !profile.outputModalities.includes("text")) {
+    if (profile.outputModalities.includes("image")) return "image";
+    if (profile.outputModalities.includes("audio")) return "audio";
+    if (profile.outputModalities.includes("video")) return "video";
+    if (profile.outputModalities.includes("embedding")) return "embedding";
+    return "specialized";
+  }
+  return "conversation";
+}
+export function textModelBlockReason(host: string | undefined, id: string, profile?: CatalogModelProfile): string | null {
+  const purpose = modelPurpose(host, id, profile);
+  if (purpose !== "conversation") return `This model is listed for ${purpose} tasks, not Adrian's text chat route. Choose a conversation model explicitly. Nothing was sent.`;
+  const compatible = modelCompatibility(profile, { input: ["text"], output: ["text"] });
+  return compatible.compatible ? null : compatible.reason;
+}
 export function modelCompatibility(profile: CatalogModelProfile | undefined, requirements: ModelRequirements): { compatible: boolean; verified: boolean; reason: string } {
   if (requirements.freeOnly && (!profile || profile.promptPrice !== 0 || profile.completionPrice !== 0)) return { compatible: false, verified: false, reason: "Free-only mode cannot verify this model's pricing. Nothing was sent." };
   if (!profile) {
@@ -174,7 +202,7 @@ const TOOL_NAME = /^[A-Za-z0-9_-]{1,80}$/;
 
 /** Models and MCP tools from a connection, with nothing dropped for being the wrong kind. */
 export function discoveredCapabilities(input: {
-  models: ({ id: string; label: string; models: string[]; modelProfiles?: CatalogModelProfile[] } & ProviderAvailability)[];
+  models: ({ id: string; label: string; models: string[]; host?: string; modelProfiles?: CatalogModelProfile[] } & ProviderAvailability)[];
   mcp: { id: string; label: string; state: string; tools: { name: string; description?: string; inputSchema?: unknown; annotations?: { readOnlyHint?: boolean } }[] }[];
   services?: { id: string; label: string; connected: boolean; opensWorkspace?: boolean; accountId?: string; operations?: string[] }[];
 }): DiscoveredCapability[] {
@@ -184,14 +212,14 @@ export function discoveredCapabilities(input: {
       const modelId = parsed.ok ? parsed.model : undefined;
       const reason = customProviderBlockReason({ ...row, model: modelId });
       const model = row.modelProfiles?.find((profile) => profile.id === modelId);
-      const compatibility = modelCompatibility(model, { input: ["text"], output: ["text"] });
+      const textBlock = textModelBlockReason(row.host, modelId || "", model);
       const last = model?.lastExecution;
       const modelFailure = last && last.outcome !== "succeeded";
       return {
         ...item, kind: "model" as const, model,
-        usable: !reason && compatibility.compatible,
-        readiness: reason ? "unavailable" as const : modelFailure ? "last_call_failed" as const : last ? "last_call_succeeded" as const : "configured" as const,
-        reason: reason ?? (!compatibility.compatible ? compatibility.reason : last
+        usable: !reason && !textBlock,
+        readiness: reason || textBlock ? "unavailable" as const : modelFailure ? "last_call_failed" as const : last ? "last_call_succeeded" as const : "configured" as const,
+        reason: reason ?? (textBlock ? textBlock : last
           ? `Last request ${last.outcome.replaceAll("_", " ")} at ${last.at}${last.reportedModel ? `; reported model ${last.reportedModel}` : "; reported model unknown"}. Sending checks availability again.`
           : "Configured for this API; this model has no successful execution receipt. Sending will check the model's response."),
       };
