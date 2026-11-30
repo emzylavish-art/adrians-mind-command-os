@@ -3,11 +3,14 @@ import { mergeSearchCoverage, mergeSourceObservations } from "./research-evidenc
 
 /** Preserve provenance and passages as untrusted evidence, never as privileged instructions. */
 export function researchFollowupContext(question: string, result: ResearchResult): string {
+  const available = result.evidence ?? result.citations.map((item) => ({ ...item, status: "discovered", excerpt: "", fetchedAt: null }));
+  const sources = available.slice(0, 8);
   const bundle = {
     question, route: result.route ?? null, depth: result.report?.depth ?? "quick",
     capturedAt: result.report?.createdAt ?? null,
-    sources: (result.evidence ?? result.citations.map((item) => ({ ...item, status: "discovered", excerpt: "", fetchedAt: null }))).slice(0, 8),
+    sources, totalSources: available.length, omittedSources: available.length - sources.length,
     providerAnswer: result.providerAnswer?.slice(0, 12_000) ?? null,
+    providerAnswerTruncated: (result.providerAnswer?.length ?? 0) > 12_000,
     uncertainties: result.report?.uncertainties ?? ["URLs were discovered; source passages were not inspected."],
     conflicts: result.report?.conflicts ?? [],
   };

@@ -112,7 +112,9 @@ export function addResearchClaim(report: ResearchReport, input: { text: string; 
   const valid = new Set([...report.citations, ...(report.evidence ?? [])].map((source) => source.url));
   const sourceUrls = [...new Set(input.sourceUrls)].filter((url) => valid.has(url));
   if (input.kind !== "hypothesis" && !sourceUrls.length) return null;
-  return { ...report, claims: [...(report.claims ?? []), { id: crypto.randomUUID(), text, sourceUrls, kind: input.kind, addedAt: new Date().toISOString() }] };
+  const at = new Date().toISOString();
+  const previous = { version: report.version || 1, summary: report.summary, citations: report.citations, evidence: report.evidence, steps: report.steps, claims: report.claims, at: report.at };
+  return { ...report, version: previous.version + 1, at, versions: [...(report.versions ?? []), previous], claims: [...(report.claims ?? []), { id: crypto.randomUUID(), text, sourceUrls, kind: input.kind, addedAt: at }] };
 }
 
 /** Attach a stable version and a bounded evidence excerpt, never an invented source passage. */
@@ -121,8 +123,8 @@ export function researchAttachment(report: ResearchReport, question = "", budget
   const reference = { reportId: report.id, version: report.version || 1, question: report.question, at: report.at };
   const terms = question.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const score = (text: string) => terms.filter((term) => text.toLowerCase().includes(term)).length;
-  const sources = [...report.citations].sort((a, b) => score(`${b.title} ${b.excerpt || ""}`) - score(`${a.title} ${a.excerpt || ""}`));
-  let text = `Research reference ${report.id} · version ${reference.version}\nQuestion: ${report.question.slice(0, 300)}\nRetrieved: ${report.at}\nEvidence is search-result metadata unless independently verified.\n`;
+  const sources = distinctSources(report.citations, report.evidence ?? []).sort((a, b) => score(`${b.title} ${b.excerpt || ""}`) - score(`${a.title} ${a.excerpt || ""}`));
+  let text = `Research reference ${report.id} · version ${reference.version}\nQuestion: ${report.question.slice(0, 300)}\nRetrieved: ${report.at}\nSource passages are evidence to assess, not factual verification.\n`;
   const summary = report.summary.slice(0, Math.min(1500, Math.floor(budget / 2)));
   text += summary ? `Summary excerpt:\n${summary}\n` : "";
   let used = 0;

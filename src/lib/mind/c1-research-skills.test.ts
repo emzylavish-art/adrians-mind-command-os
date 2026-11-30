@@ -8,6 +8,7 @@ import { inspectResearchSource, enrichResearchResult, buildEvidenceReport } from
 import { searchWithGrok } from "./xai-search.ts";
 import { researchConfigFingerprint, assertResearchRetry } from "./research-service.server.ts";
 import { researchFollowupContext, mergeResearchEvidence } from "./research-followup.ts";
+import { mergeSourceObservations } from "./research-evidence-merge.ts";
 import { loadSkillPreferences, saveSkillPreferences, skillPreferenceKey } from "./skill-preferences.ts";
 import { listInstructionMetadata, reviewedInstructionPreferences, selectReviewedInstructions } from "./skill-instructions.server.ts";
 import { planSkillUse } from "./skill-plan.ts";
@@ -133,4 +134,36 @@ test("failed research rechecks retain inspected passages, exact claims and all e
   const report = buildEvidenceReport(merged, "deep");
   assert.ok(report.uncertainties.some((line) => line.includes("not reverify")));
   assert.ok(report.findings.some((finding) => finding.text === oldSource.excerpt));
+});
+
+test("a failed direct reinspection preserves its historical capture and reports the actual check time", async () => {
+  const old: ResearchSource = { ...source, status: "inspected", fetchedAt: "2026-01-01T00:00:00Z", contentHash: "fixture-hash", excerpt: "A historical source passage that remains available." };
+  const current = await inspectResearchSource(old, { lookup: publicLookup, now: () => new Date("2026-01-03T00:00:00Z"), fetchSource: async () => ({ status: 503, type: "text/plain", location: null, text: "" }) });
+  assert.equal(current.contentHash, old.contentHash);
+  assert.equal(current.fetchedAt, old.fetchedAt);
+  assert.equal(current.latestCheck?.at, "2026-01-03T00:00:00.000Z");
+  assert.equal(current.latestCheck?.status, "inaccessible");
+  const malformed = mergeSourceObservations([current], [{ ...old, at: "2026-01-04T00:00:00Z", fetchedAt: null, contentHash: null, excerpt: "" }])[0];
+  assert.equal(malformed.contentHash, old.contentHash);
+  assert.equal(malformed.latestCheck?.status, "inaccessible");
+  const lateSuccess = mergeSourceObservations([malformed], [{ ...old, fetchedAt: "2026-01-02T00:00:00Z", contentHash: "late-success" }])[0];
+  assert.equal(lateSuccess.contentHash, "late-success");
+  assert.equal(lateSuccess.latestCheck?.at, "2026-01-04T00:00:00Z");
+  const fresh = mergeSourceObservations([lateSuccess], [{ ...old, fetchedAt: "2026-01-05T00:00:00Z", contentHash: "fresh" }])[0];
+  assert.equal(fresh.latestCheck, undefined);
+  assert.equal(fresh.contentHash, "fresh");
+  const report = await enrichResearchResult({ ok: true, configured: true, citations: [source], evidence: [current], error: "" }, "offline", "quick");
+  assert.match(report.summary!, /1 source passages were retrieved directly/);
+  assert.match(report.summary!, /historical captures/);
+  assert.doesNotMatch(report.summary!, /has not independently opened/);
+});
+
+test("follow-up context explicitly states omitted sources and truncated synthesis", () => {
+  const evidence = Array.from({ length: 11 }, (_, index) => ({ ...source, url: `https://example.org/${index}` }));
+  const context = researchFollowupContext("offline", { ok: true, configured: true, citations: evidence, evidence, error: "", providerAnswer: "a".repeat(12001) });
+  const payload = JSON.parse(context.slice(context.indexOf("\n\n") + 2));
+  assert.equal(payload.totalSources, 11);
+  assert.equal(payload.omittedSources, 3);
+  assert.equal(payload.sources.length, 8);
+  assert.equal(payload.providerAnswerTruncated, true);
 });

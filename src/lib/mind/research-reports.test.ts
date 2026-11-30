@@ -121,3 +121,14 @@ it("saved research revisions preserve older inspections and permit explicit clai
   assert.equal(next.versions?.at(-1)?.evidence?.[0].status, "inspected");
   assert.ok(addResearchClaim(next, { text: "A reviewed interpretation", sourceUrls: [observed.url], kind: "interpretation" }));
 });
+
+it("adding a claim creates a new immutable report version", () => {
+  const report = initial();
+  const next = addResearchClaim(report, { text: "New interpretation", kind: "interpretation", sourceUrls: [report.citations[0].url] })!;
+  assert.equal(next.version, report.version + 1);
+  assert.equal(next.versions?.at(-1)?.version, report.version);
+  assert.equal(next.versions?.at(-1)?.claims?.length ?? 0, 0);
+  assert.equal(next.claims?.length, 1);
+  const reference = researchAttachment(report).reference;
+  assert.equal(researchReferencesInText(`Research reference ${reference.reportId} · version ${reference.version}`, [next])[0]?.version, report.version);
+});

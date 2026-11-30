@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { resolveAndPinMcpHostname, type DnsLookupFn } from "./mcp/http-dns-pin.ts";
-import type { ResearchDepth, ResearchEvidenceReport, ResearchResult, ResearchSource } from "./research.ts";
+import { researchSummary, type ResearchDepth, type ResearchEvidenceReport, type ResearchResult, type ResearchSource } from "./research.ts";
+import { isInspectedSource, mergeSourceObservations } from "./research-evidence-merge.ts";
 
 const MAX_SOURCE_BYTES = 128_000;
 type SourceResponse = { status: number; type: string; location: string | null; text: string };
@@ -64,18 +65,20 @@ export async function inspectResearchSource(source: ResearchSource, options: {
       if (Buffer.byteLength(response.text) > MAX_SOURCE_BYTES) throw new Error("Source exceeds the inspection size limit.");
       const excerpt = sourcePassage(response.text, source.query);
       if (excerpt.length < 35) throw new Error("No readable supporting passage was found.");
-      return { ...source, status: "inspected", excerpt, fetchedAt: (options.now?.() ?? new Date()).toISOString(), contentHash: createHash("sha256").update(response.text).digest("hex"), finalUrl: url.href, error: undefined };
+      const at = (options.now?.() ?? new Date()).toISOString();
+      return { ...source, status: "inspected", excerpt, at, fetchedAt: at, contentHash: createHash("sha256").update(response.text).digest("hex"), finalUrl: url.href, error: undefined, latestCheck: undefined };
     }
     throw new Error("Source redirected too many times.");
   } catch (error) {
-    return { ...source, status: "inaccessible", error: error instanceof Error ? error.message : "Source inspection failed.", fetchedAt: null, contentHash: null };
+    const failed: ResearchSource = { ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(), error: error instanceof Error ? error.message : "Source inspection failed.", fetchedAt: null, contentHash: null, latestCheck: undefined };
+    return mergeSourceObservations([source], [failed])[0];
   }
 }
 
 /** Extractive report: evidence and unresolved conflicts remain explicit; no model verification is invented. */
 export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth, createdAt = new Date().toISOString()): ResearchEvidenceReport {
   const evidence = result.evidence ?? [];
-  const inspected = evidence.filter((item) => item.status === "inspected");
+  const inspected = evidence.filter(isInspectedSource);
   const findings: ResearchEvidenceReport["findings"] = inspected.map((source) => ({ text: source.excerpt, sourceUrls: [source.url], status: "source-excerpt" }));
   // Preserve the answer without implying every returned link supports every sentence.
   if (result.providerAnswer) findings.push({ text: result.providerAnswer, sourceUrls: [], status: "provider-synthesis" });
@@ -93,7 +96,7 @@ export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth
     attemptedQueries: steps.filter((step) => step.status !== "unattempted").length,
     unattemptedQueries: steps.filter((step) => step.status === "unattempted").length,
     uncertainties: [
-      ...(evidence.some((source) => source.status !== "inspected") ? ["Some sources are discovered links, search snippets, or inaccessible pages; their claims are not verified."] : []),
+      ...(evidence.some((source) => !isInspectedSource(source)) ? ["Some sources are discovered links, search snippets, or inaccessible pages; their claims are not verified."] : []),
       ...(evidence.some((source) => source.latestCheck) ? ["Some passages are retained from earlier checks. A later lookup did not reverify them; inspect the original capture and latest check separately."] : []),
       ...(result.attempts?.some((step) => !step.ok) ? ["Failed research attempts are retained separately from earlier successful search coverage."] : []),
       ...(result.providerAnswer ? ["Provider synthesis is preserved separately from source excerpts. Only explicit provider-cited claims carry links; those links have not been independently verified as supporting the claim."] : []),
@@ -117,6 +120,6 @@ export async function enrichResearchResult(result: ResearchResult, query: string
   }
   const displayedUrls = new Set(evidence.map(item => item.url));
   evidence.push(...(result.evidence ?? []).filter(item => !displayedUrls.has(item.url)));
-  const enriched = { ...result, evidence };
-  return { ...enriched, report: buildEvidenceReport(enriched, depth) };
+  const enriched = { ...result, evidence: mergeSourceObservations([], evidence) };
+  return { ...enriched, summary: enriched.ok ? researchSummary(enriched) : enriched.summary, report: buildEvidenceReport(enriched, depth) };
 }

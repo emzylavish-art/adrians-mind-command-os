@@ -1,29 +1,45 @@
 import type { ResearchSource, ResearchStep } from "./research.ts";
 
-/** A failed or weaker recheck must not erase the last successfully inspected passage.
- * Revisions retain older successful captures; a newer successful inspection can replace the current view.
+function validDate(value: string | null | undefined): number | null {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : null;
+}
+
+export function isInspectedSource(source: ResearchSource): boolean {
+  return source.status === "inspected" && validDate(source.fetchedAt) !== null && Boolean(source.contentHash && source.excerpt);
+}
+
+function normalizeObservation(source: ResearchSource): ResearchSource {
+  if (source.status !== "inspected" || isInspectedSource(source)) return source;
+  return { ...source, status: "inaccessible", fetchedAt: null, contentHash: null,
+    error: "Inspection metadata was incomplete; this observation is not verified as a retrieved passage." };
+}
+
+/** Keep the last valid captured passage and the latest weaker check separately.
+ * A late-arriving successful capture cannot clear a newer recorded failure.
  */
 export function mergeSourceObservations(before: ResearchSource[], after: ResearchSource[]): ResearchSource[] {
   const rows = new Map<string, ResearchSource>();
-  for (const item of [...before, ...after]) {
+  for (const raw of [...before, ...after]) {
+    const item = normalizeObservation(raw);
     const previous = rows.get(item.url);
     if (!previous) { rows.set(item.url, item); continue; }
-    const inspected = previous.status === "inspected" && Boolean(previous.fetchedAt && previous.contentHash && previous.excerpt);
-    const newInspection = item.status === "inspected" && Boolean(item.fetchedAt && item.contentHash && item.excerpt);
-    if (newInspection) {
-      if (!inspected || Date.parse(item.fetchedAt!) >= Date.parse(previous.fetchedAt!)) rows.set(item.url, { ...item, latestCheck: undefined });
+    const inspected = isInspectedSource(previous);
+    if (isInspectedSource(item)) {
+      if (!inspected || validDate(item.fetchedAt)! >= validDate(previous.fetchedAt)!) {
+        const checks = [previous.latestCheck, item.latestCheck].filter((check): check is NonNullable<ResearchSource["latestCheck"]> =>
+          Boolean(check && validDate(check.at) !== null && validDate(check.at)! >= validDate(item.fetchedAt)!));
+        checks.sort((a, b) => validDate(b.at)! - validDate(a.at)!);
+        rows.set(item.url, { ...item, latestCheck: checks[0] });
+      }
       continue;
     }
-    if (inspected && item.status !== "inspected") {
-      const at = item.latestCheck?.at ?? item.fetchedAt ?? item.at ?? item.retrievedAt ?? null;
-      const latest = previous.latestCheck?.at ?? previous.fetchedAt;
-      if (at && latest && Date.parse(at) < Date.parse(latest)) continue;
-      rows.set(item.url, { ...previous, latestCheck: { status: item.status, at, ...(item.error ? { error: item.error } : {}) } });
-      continue;
-    }
-    // A provider snippet is retained when a subsequent lookup yields no new passage.
-    if (previous.status === "snippet" && previous.excerpt && (item.status === "inaccessible" || item.status === "discovered")) {
-      rows.set(item.url, { ...previous, latestCheck: { status: item.status, at: item.at ?? item.retrievedAt ?? null, ...(item.error ? { error: item.error } : {}) } });
+    const at = item.at ?? item.retrievedAt ?? null;
+    const latest = previous.latestCheck?.at ?? previous.fetchedAt ?? previous.at ?? previous.retrievedAt;
+    if (validDate(at) !== null && validDate(latest) !== null && validDate(at)! < validDate(latest)!) continue;
+    const weakerStatus = item.status === "inspected" ? "inaccessible" : item.status;
+    if (inspected || (previous.status === "snippet" && previous.excerpt && (weakerStatus === "inaccessible" || weakerStatus === "discovered"))) {
+      rows.set(item.url, { ...previous, latestCheck: { status: weakerStatus, at, ...(item.error ? { error: item.error } : {}) } });
     } else rows.set(item.url, item);
   }
   return [...rows.values()];
