@@ -76,6 +76,32 @@ function listen(handler: http.RequestListener) {
 }
 
 describe("shared durable registry", { concurrency: false }, () => {
+  it("rejects inconsistent authentication or invalid reviewed fields before any registry write or request", async () => {
+    resetRegistryStoreForTests();
+    const db = memoryDb();
+    let calls = 0;
+    const fetch = async () => {
+      calls += 1;
+      throw new Error("No external request is authorized for an invalid setup");
+    };
+    try {
+      for (const input of [
+        { kind: "mcp" as const, auth: "none" as const, token: "hidden-secret" },
+        { kind: "mcp" as const, auth: "bearer" as const, token: " ".repeat(3) },
+        { kind: "http" as const, fields: ["q", "q"] },
+        { kind: "http" as const, fields: ["__proto__"] },
+        { kind: "http" as const, fields: ["valid", "invalid field"] },
+      ]) {
+        const result = await saveCustomConnection(db, "owner", { label: "Fixture", url: "https://fixture.example/status", ...input }, { fetch });
+        assert.equal(result.ok, false);
+        assert.equal(db.rows.length, 0);
+        assert.equal(calls, 0);
+      }
+    } finally {
+      resetRegistryStoreForTests();
+    }
+  });
+
   it("saves, reloads, lists, and reads through the same rows", async () => {
     resetRegistryStoreForTests();
     process.env.CONNECTOR_TOKEN_SECRET = SECRET;
