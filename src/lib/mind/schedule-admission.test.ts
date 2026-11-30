@@ -210,3 +210,58 @@ test("V-002 worker target follows explicit identity instead of misleading legacy
   const ignored = tickFleet(saved, { now: NOW, workerId: "browser", environment: "browser" });
   assert.deepEqual(ignored.runs, saved.runs);
 });
+
+test("V-003: terminal completion cannot erase pending history admission after normalized restart", () => {
+  const { ws, run } = setup({ missedPolicy: "latest", lastQueuedRunId: "prior" });
+  const prior = run("prior", { state: "completed", updatedAt: NOW, result: "Fixture result", verification: { state: "verified", detail: "Synthetic result" } });
+  const history = [prior, ...Array.from({ length: 199 }, (_, i) => run("old-" + i, { state: "completed" }))];
+  const due = roundtrip(runDueSchedules({ ...ws, runs: history }, NOW, "hosted-worker"));
+  assert.match(due.schedules[0]?.lastAdmissionError ?? "", /history is full/);
+  const stepped = tickFleet(due, { now: NOW, workerId: "fixture", environment: "hosted-worker" });
+  const job = stepped.schedules[0]!;
+  assert.equal(job.lastStatus, "ran");
+  assert.equal(job.lastVerification, "verified");
+  assert.equal(job.lastExecutionError, "");
+  assert.match(job.lastError, /history is full/);
+  assert.match(job.lastAdmissionError ?? "", /history is full/);
+  assert.equal(job.nextRunAt, NOW);
+  assert.equal(stepped.runs.length, 200);
+  const restarted = roundtrip(stepped);
+  assert.equal(restarted.schedules[0]?.lastAdmissionError, job.lastAdmissionError);
+  assert.equal(tickFleet(restarted, { now: NOW, workerId: "fixture", environment: "hosted-worker" }), restarted);
+  const resumed = runDueSchedules(clearFinishedRuns(restarted, ["old-0"]), NOW, "hosted-worker");
+  assert.equal(resumed.schedules[0]?.lastAdmissionError, "");
+  assert.equal(resumed.schedules[0]?.lastError, "");
+  assert.equal(resumed.schedules[0]?.nextRunAt, at(13));
+  assert.equal(resumed.runs.length, 200);
+});
+
+test("V-003: prior failed execution and unresolved next admission retain separate evidence", () => {
+  const { ws, job, run } = setup({ lastQueuedRunId: "prior" });
+  const prior = run("prior", { state: "failed", error: "Fixture execution failure", updatedAt: NOW });
+  const uncertain = run("uncertain", { state: "failed", scheduleId: job.id, stopDispatchOutcome: "outcome_unknown" });
+  const due = runDueSchedules({ ...ws, runs: [prior, uncertain] }, NOW, "hosted-worker");
+  const stepped = tickFleet(roundtrip(due), { now: NOW, workerId: "fixture", environment: "hosted-worker" });
+  const saved = stepped.schedules[0]!;
+  assert.match(saved.lastAdmissionError ?? "", /unresolved outcome/);
+  assert.match(saved.lastError, /unresolved outcome/);
+  assert.equal(saved.lastExecutionError, "Fixture execution failure");
+  assert.equal(saved.lastStatus, "failed");
+  assert.equal(saved.nextRunAt, DUE);
+  assert.equal(stepped.runs.length, 2);
+});
+
+test("V-003: a successful policy skip clears prior admission status; legacy status is not relabeled", () => {
+  const { ws, job, run } = setup({ overlapPolicy: "skip", lastAdmissionError: "Waiting for the previous scheduled run.", lastError: "Waiting for the previous scheduled run." });
+  const active = run("active", { state: "running", scheduleId: job.id });
+  const skipped = runDueSchedules({ ...ws, runs: [active] }, NOW, "hosted-worker");
+  assert.equal(skipped.schedules[0]?.lastAdmissionError, "");
+  assert.equal(skipped.schedules[0]?.lastError, "");
+  assert.equal(skipped.schedules[0]?.occurrences?.[0]?.state, "skipped");
+  const prior = run("legacy-prior", { state: "completed", updatedAt: NOW });
+  const legacy = roundtrip({ ...ws, schedules: [{ ...job, lastAdmissionError: undefined, lastExecutionError: undefined, lastError: "Historical saved status", lastQueuedRunId: prior.id }], runs: [prior] });
+  const stepped = tickFleet(legacy, { now: NOW, workerId: "fixture", environment: "hosted-worker" });
+  assert.equal(stepped.schedules[0]?.lastError, "Historical saved status");
+  assert.equal(stepped.schedules[0]?.lastAdmissionError, undefined);
+  assert.equal(stepped.schedules[0]?.lastExecutionError, "");
+});

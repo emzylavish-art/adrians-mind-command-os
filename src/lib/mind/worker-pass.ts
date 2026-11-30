@@ -37,12 +37,12 @@ export function claimSchedules(jobs: ScheduleJob[], now: string, workerId: strin
     const due = Date.parse(job.nextRunAt);
     if (!Number.isFinite(due)) {
       skipped.push(job.id);
-      return { ...job, enabled: false, lastError: "The schedule has an invalid due time. Nothing was dispatched." };
+      return { ...job, enabled: false, lastAdmissionError: "The schedule has an invalid due time. Nothing was dispatched.", lastError: "The schedule has an invalid due time. Nothing was dispatched." };
     }
     if (due > nowMs) return job;
     if (job.clockHour != null && !clockZone(job.timeZone).ok) {
       skipped.push(job.id);
-      return { ...job, enabled: false, lastError: "Enter a valid time zone." };
+      return { ...job, enabled: false, lastAdmissionError: "Enter a valid time zone.", lastError: "Enter a valid time zone." };
     }
     if (job.leaseWorker && (!job.leaseUntil || !Number.isFinite(Date.parse(job.leaseUntil)) || Date.parse(job.leaseUntil) > nowMs)) {
       skipped.push(job.id);
@@ -53,7 +53,7 @@ export function claimSchedules(jobs: ScheduleJob[], now: string, workerId: strin
     if (job.clockHour != null && (!Number.isInteger(job.clockHour) || job.clockHour < 0 || job.clockHour > 23 ||
       !Number.isInteger(job.clockMinute ?? 0) || (job.clockMinute ?? 0) < 0 || (job.clockMinute ?? 0) > 59)) {
       skipped.push(job.id);
-      return { ...job, enabled: false, lastError: "Enter a valid clock hour and minute." };
+      return { ...job, enabled: false, lastAdmissionError: "Enter a valid clock hour and minute.", lastError: "Enter a valid clock hour and minute." };
     }
     claimed.push(job.id);
     return { ...job, leaseWorker: workerId, leaseUntil: later(now, 1) };
@@ -100,7 +100,7 @@ export async function runWorkerPass(
         if (!outcome || job.leaseWorker !== workerId || job.leaseUntil !== leases.get(job.id)) return job;
         completed.add(job.id);
         const failed = !outcome.ok;
-        return { ...job, nextRunAt: advance(job, now), lastAttemptAt: now, lastRunAt: failed ? job.lastRunAt : now, lastError: failed ? outcome.detail : "", lastStatus: failed ? "failed" as const : "ran" as const, leaseWorker: null, leaseUntil: null };
+        return { ...job, nextRunAt: advance(job, now), lastAttemptAt: now, lastRunAt: failed ? job.lastRunAt : now, lastAdmissionError: "", lastExecutionError: failed ? outcome.detail : "", lastError: failed ? outcome.detail : "", lastStatus: failed ? "failed" as const : "ran" as const, leaseWorker: null, leaseUntil: null };
       });
       const entries = audit.filter((entry) => completed.has(entry.target));
       return { result: undefined, workspace: entries.length ? { ...current, schedules, audit: [...entries, ...current.audit].slice(0, 200) } : undefined };
