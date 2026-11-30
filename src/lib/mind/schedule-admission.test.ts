@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addAgentFromTemplate, addSchedule, clearFinishedRuns, enqueueRun, runDueSchedules, type AgentRun, type ScheduleJob } from "./fleet.ts";
+import { addAgentFromTemplate, addSchedule, clearFinishedRuns, enqueueRun, runDueSchedules, tickFleet, type AgentRun, type ScheduleJob } from "./fleet.ts";
 import { emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
 
 const NOW = "2026-11-30T12:00:00.000Z";
@@ -134,4 +134,79 @@ test("schedule guards: latest and skip retain original meaning", () => {
   assert.equal(skipped.runs.length, 1);
   assert.equal(skipped.schedules[0]?.occurrences?.[0]?.state, "skipped");
   assert.equal(skipped.schedules[0]?.nextRunAt, at(13));
+});
+
+test("V-002 legacy deterministic root keeps capacity and unresolved outcome after cursor advancement and restart", () => {
+  const { ws, job, run } = setup({ maxParallel: 1 });
+  for (const id of ["scheduled:" + job.id + ":" + at(7), "scheduled:" + job.id + ":2026-11-30T08:00:00+01:00"]) {
+    const root = run(id, { state: "running" });
+    const busy = runDueSchedules(roundtrip({ ...ws, runs: [root] }), NOW, "hosted-worker");
+    assert.equal(busy.runs.length, 1);
+    assert.equal(busy.schedules[0]?.nextRunAt, DUE);
+    const uncertain = runDueSchedules(roundtrip({ ...ws, runs: [{ ...root, state: "canceled", stopDispatchOutcome: "outcome_unknown" }] }), NOW, "hosted-worker");
+    assert.equal(uncertain.runs.length, 1);
+    assert.match(uncertain.schedules[0]?.lastError ?? "", /unresolved outcome/);
+  }
+});
+
+test("V-002 orphan legacy child fences its occurrence; active child holds one slot after root completion", () => {
+  const { ws, job, run } = setup({ overlapPolicy: "queue" });
+  const rootId = "scheduled:" + job.id + ":" + at(7);
+  const child = run("legacy-child", { parentId: rootId, depth: 1, state: "running" });
+  const busy = runDueSchedules(roundtrip({ ...ws, runs: [run(rootId, { state: "completed" }), child] }), NOW, "hosted-worker");
+  assert.equal(busy.runs.length, 2);
+  assert.equal(busy.schedules[0]?.nextRunAt, DUE);
+  const uncertain = runDueSchedules(roundtrip({ ...ws, runs: [{ ...child, state: "canceled", stopDispatchOutcome: "outcome_unknown" }] }), NOW, "hosted-worker");
+  assert.equal(uncertain.runs.length, 1);
+  assert.match(uncertain.schedules[0]?.lastError ?? "", /unresolved outcome/);
+});
+
+test("V-002 explicit identity wins, malformed dates and unrelated prefixes do not consume capacity", () => {
+  const { ws, job, run } = setup({ maxParallel: 1 });
+  const unrelated = [
+    run("scheduled:" + job.id + "-other:" + at(7), { state: "running" }),
+    run("scheduled:" + job.id + ":invalid", { state: "canceled", stopDispatchOutcome: "outcome_unknown" }),
+    run("scheduled:" + job.id + ":2026-02-30T08:00:00.000Z", { state: "canceled", stopDispatchOutcome: "outcome_unknown" }),
+    run("scheduled:" + job.id + ":" + at(6), { scheduleId: "other", state: "completed" }),
+    run("foreign-child", { parentId: "scheduled:" + job.id + ":" + at(6), depth: 1, state: "canceled", stopDispatchOutcome: "outcome_unknown" }),
+  ];
+  const result = runDueSchedules(roundtrip({ ...ws, runs: unrelated }), NOW, "hosted-worker");
+  assert.equal(result.runs.length, unrelated.length + 1);
+  assert.equal(result.schedules[0]?.nextRunAt, at(9));
+});
+
+test("V-002 deterministic ID with conflicting explicit ownership is never adopted", () => {
+  const { ws, job, run } = setup({ overlapPolicy: "queue" });
+  const collision = run("scheduled:" + job.id + ":" + DUE, { scheduleId: "other", state: "running" });
+  const result = runDueSchedules(roundtrip({ ...ws, runs: [collision] }), NOW, "hosted-worker");
+  assert.equal(result.runs.length, 1);
+  assert.equal(result.schedules[0]?.nextRunAt, DUE);
+  assert.equal(result.schedules[0]?.occurrences?.length, 0);
+  assert.match(result.schedules[0]?.lastError ?? "", /identity conflicts/);
+});
+
+test("V-002 ambiguous receipt ownership fences admission and worker execution", () => {
+  const { ws, job, run } = setup({ overlapPolicy: "queue" });
+  const legacy = run("ambiguous-root", { state: "queued" });
+  const saved = roundtrip({ ...ws, runs: [legacy], schedules: [
+    { ...job, lastQueuedRunId: legacy.id },
+    { ...job, id: "other", enabled: false, lastQueuedRunId: legacy.id },
+  ] });
+  const result = runDueSchedules(saved, NOW, "hosted-worker");
+  assert.equal(result.runs.length, 1);
+  assert.match(result.schedules[0]?.lastError ?? "", /ownership is ambiguous/);
+  for (const environment of ["browser", "local-worker", "hosted-worker"] as const) {
+    const ignored = tickFleet(saved, { now: NOW, workerId: "fixture", environment });
+    assert.deepEqual(ignored.runs, saved.runs);
+  }
+});
+
+test("V-002 worker target follows explicit identity instead of misleading legacy prefix", () => {
+  const { ws, job, run } = setup({ executionTarget: "browser" });
+  const root = run("scheduled:" + job.id + ":" + at(7), { scheduleId: "other", state: "queued" });
+  const saved = roundtrip({ ...ws, runs: [root], schedules: [
+    job, { ...job, id: "other", enabled: false, executionTarget: "hosted-worker" },
+  ] });
+  const ignored = tickFleet(saved, { now: NOW, workerId: "browser", environment: "browser" });
+  assert.deepEqual(ignored.runs, saved.runs);
 });
