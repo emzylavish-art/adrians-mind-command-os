@@ -1530,7 +1530,9 @@ export function reviewMissedSchedule(ws: Workspace, id: string, runLatest: boole
   }) };
 }
 
-export function runDueSchedules(ws: Workspace, now: string, environment: NonNullable<ScheduleJob["executionTarget"]> = "browser"): Workspace {
+/** Per-pass admission events, not historical execution outcomes. */
+export type ScheduleAdmissionOutcome = "queued" | "reconciled" | "rejected" | "deferred" | "review" | "skipped";
+export function runDueSchedules(ws: Workspace, now: string, environment: NonNullable<ScheduleJob["executionTarget"]> = "browser", report?: (outcome: ScheduleAdmissionOutcome) => void): Workspace {
   const nowMs = Date.parse(now);
   const dueForTarget = (job: ScheduleJob) => job.enabled && (job.executionTarget ?? "browser") === environment &&
     (!Number.isFinite(Date.parse(job.nextRunAt)) || Date.parse(job.nextRunAt) <= nowMs);
@@ -1539,39 +1541,52 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
   const jobs = ws.schedules.map(job => {
     if (!dueForTarget(job)) return job;
     if (!Number.isFinite(Date.parse(job.nextRunAt))) {
+      report?.("rejected");
       return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "The schedule has an invalid due time. Nothing was queued.", lastError: "The schedule has an invalid due time. Nothing was queued." };
     }
     if (job.chatId && !next.chats.some(chat => chat.id === job.chatId && !chat.temporary && !chat.archived)) {
+      report?.("rejected");
       return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "The scheduled conversation is unavailable.", lastError: "The scheduled conversation is unavailable." };
     }
     const agent = next.agents.find(item => item.id === job.agentId && !item.archived);
-    if (!agent) return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "That agent is not on this device. Nothing was queued.", lastError: "That agent is not on this device. Nothing was queued." };
+    if (!agent) {
+      report?.("rejected");
+      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "That agent is not on this device. Nothing was queued.", lastError: "That agent is not on this device. Nothing was queued." };
+    }
     if (job.clockHour != null && !clockZone(job.timeZone).ok) {
+      report?.("rejected");
       return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "Enter a valid time zone.", lastError: "Enter a valid time zone." };
     }
     let recovery: ReturnType<typeof scheduleOccurrences>;
     try {
       recovery = scheduleOccurrences(job.recoveryApprovalFor === job.nextRunAt ? { ...job, missedPolicy: "latest" } : job, now);
     } catch {
+      report?.("rejected");
       return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "The next schedule occurrence is invalid. Nothing was queued.", lastError: "The next schedule occurrence is invalid. Nothing was queued." };
     }
-    if (recovery.needsReview) return { ...job, enabled: false, recoveryPending: true, missedOccurrences: recovery.missed, lastAttemptAt: now, lastAdmissionError: "This schedule missed its time. Review the missed occurrence before resuming.", lastError: "This schedule missed its time. Review the missed occurrence before resuming." };
+    if (recovery.needsReview) {
+      report?.("review");
+      return { ...job, enabled: false, recoveryPending: true, missedOccurrences: recovery.missed, lastAttemptAt: now, lastAdmissionError: "This schedule missed its time. Review the missed occurrence before resuming.", lastError: "This schedule missed its time. Review the missed occurrence before resuming." };
+    }
     const occurrences = [...(job.occurrences ?? [])];
     const recoveredIds = new Set(recovery.occurrences.map(due => "scheduled:" + job.id + ":" + due));
     // Recover legacy ownership even after the display receipt and cursor moved on.
     const belongsToSchedule = (run: AgentRun) => scheduleOwnerId(run, next.schedules, next.runs) === job.id;
     // Ambiguous receipt ownership cannot authorize another dispatch for either affected schedule.
     if (next.runs.some(run => scheduleClaimsReceipt(job, run) && !scheduleOwnerId(run, next.schedules, next.runs) && (!TERMINAL.has(run.state) || hasUnresolvedRunOutcome(run)))) {
+      report?.("review");
       return { ...job, lastAdmissionError: "Saved occurrence ownership is ambiguous. Review its run before continuing.", lastError: "Saved occurrence ownership is ambiguous. Review its run before continuing.", lastAttemptAt: now };
     }
     // An active child keeps its occurrence occupied, without counting twice.
     const active = new Set(next.runs.filter(run => belongsToSchedule(run) && !TERMINAL.has(run.state)).map(run => run.parentId || run.id));
     if (next.runs.some(run => belongsToSchedule(run) && hasUnresolvedRunOutcome(run))) {
+      report?.("review");
       return { ...job, lastAdmissionError: "A previous scheduled action has an unresolved outcome. Review its saved run before continuing.", lastError: "A previous scheduled action has an unresolved outcome. Review its saved run before continuing.", lastAttemptAt: now };
     }
     const replay = next.runs.some(run => recoveredIds.has(run.id));
     const skipOverlap = active.size > 0 && job.overlapPolicy === "skip" && !replay;
     if (skipOverlap || !recovery.occurrences.length) {
+      report?.("skipped");
       occurrences.push({ id: job.id + ":" + job.nextRunAt, dueAt: job.nextRunAt, updatedAt: now, state: "skipped", detail: "Skipped by schedule policy.", missedCount: recovery.missed });
       return { ...job, nextRunAt: recovery.nextRunAt, lastAttemptAt: now, lastAdmissionError: "", lastError: "", missedOccurrences: recovery.missed, skippedCount: (job.skippedCount ?? 0) + Math.max(1, recovery.missed + 1), occurrences: occurrences.slice(-100) };
     }
@@ -1589,16 +1604,24 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     for (const occurrence of recovery.occurrences) {
       const occurrenceId = "scheduled:" + job.id + ":" + occurrence;
       const existing = next.runs.find(run => run.id === occurrenceId);
-      if (existing && (existing.parentId || !belongsToSchedule(existing))) return progress(occurrence, "Saved occurrence identity conflicts with this schedule. Review its run before continuing.");
+      if (existing && (existing.parentId || !belongsToSchedule(existing))) {
+        report?.("review");
+        return progress(occurrence, "Saved occurrence identity conflicts with this schedule. Review its run before continuing.");
+      }
       // An already admitted run may need its receipt repaired even at capacity.
-      if (!existing && activeCount >= capacity) return progress(occurrence, "Waiting for the previous scheduled run.");
+      if (!existing && activeCount >= capacity) {
+        report?.("deferred");
+        return progress(occurrence, "Waiting for the previous scheduled run.");
+      }
       const queued = existing ? { ok: true as const, ws: next, run: existing } : enqueueRun(next, agent.id, job.instruction || job.name, now, null, 0, occurrenceId);
       if (!queued.ok) {
         // Retain the storage safety limit and every existing receipt. Full history
         // is backpressure, not grounds for permanently disabling a recurring job.
         const historyFull = queued.error === "Too many runs are stored on this device.";
+        report?.(historyFull ? "deferred" : "rejected");
         return progress(occurrence, historyFull ? "Saved run history is full. Export and explicitly clear finished history to resume; the next occurrence remains pending." : queued.error, historyFull);
       }
+      report?.(existing ? "reconciled" : "queued");
       if (!existing) activeCount++;
       next = existing ? queued.ws : { ...queued.ws, runs: queued.ws.runs.map(run => run.id === queued.run.id ? { ...run, chatId: job.chatId, scheduleId: job.id } : run) };
       lastQueuedRunId = queued.run.id;

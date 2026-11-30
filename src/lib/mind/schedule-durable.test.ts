@@ -125,3 +125,54 @@ test("V-002 hosted and local workers share legacy identity, preserve foreign lea
     assert.deepEqual(normalizeWorkspace(await readSnapshot(sql, "isolated-owner")).runs, initial.runs);
   } finally { await db.close(); }
 });
+
+
+test("V-003 WORKER-SUMMARY separates fresh admission decisions, heartbeat and terminal transitions", async () => {
+  const db = await PGlite.create();
+  try {
+    for (const name of ["0002_mind.sql", "0003_fleet.sql", "0020_c1_device_coordination.sql"]) {
+      await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+    }
+    const sql = sqlAdapter(db);
+    const now = "2026-11-30T12:00:00.000Z";
+    const future = "2026-11-30T13:00:00.000Z";
+    const made = addAgentFromTemplate(emptyWorkspace(), "Documents", now);
+    if (!made.ok) throw new Error(made.error);
+    made.agent.tools = ["list_projects"];
+    const saved = addSchedule(made.ws, "List projects", made.agent.id, 60, now);
+    if (!saved.ok) throw new Error(saved.error);
+    const job = { ...saved.ws.schedules[0]!, executionTarget: "hosted-worker" as const, overlapPolicy: "queue" as const, nextRunAt: now };
+    const seeded = enqueueRun(saved.ws, made.agent.id, "List projects", now, null, 0, "previous");
+    if (!seeded.ok) throw new Error(seeded.error);
+    const previous: AgentRun = { ...seeded.run, scheduleId: job.id, state: "failed", error: "Historical failure" };
+    const snapshots = [
+      ["historical", { ...saved.ws, schedules: [{ ...job, nextRunAt: future, lastError: previous.error, lastExecutionError: previous.error, lastQueuedRunId: previous.id }], runs: [previous] }],
+      ["waiting", { ...saved.ws, schedules: [job], runs: [{ ...previous, state: "running", workerId: "foreign", leaseUntil: future }] }],
+      ["review", { ...saved.ws, schedules: [job], runs: [{ ...previous, stopDispatchOutcome: "outcome_unknown" }] }],
+      ["rejected", { ...saved.ws, schedules: [{ ...job, agentId: "missing-agent" }], runs: [] }],
+      ["success", { ...saved.ws, schedules: [job], runs: [] }],
+      ["isolated", { ...saved.ws, schedules: [job], runs: [] }],
+    ] as const;
+    for (const [owner, workspace] of snapshots) {
+      await sql.query("insert into mind_snapshot (user_id,payload) values ($1,$2::jsonb)", [owner, JSON.stringify(workspace)]);
+    }
+    const pass = (at: string) => runLocalSchedulePass(sql, at, "fixture-worker", async owner => owner === "isolated" ? "unknown" : "off", "hosted-worker");
+    const first = await pass(now);
+    assert.equal(first.failed, 1);
+    assert.deepEqual(first.admission, { queued: 1, reconciled: 0, rejected: 1, deferred: 1, review: 1, skipped: 0 });
+    const next = "2026-11-30T12:00:30.000Z";
+    const second = await pass(next);
+    assert.equal(second.failed, 0);
+    assert.equal(second.admission?.rejected, 0);
+    assert.equal(second.admission?.deferred, 1);
+    assert.equal(second.admission?.review, 1);
+    assert.equal(first.ran + second.ran, 1);
+    const read = async (owner: string) => normalizeWorkspace(await readSnapshot(sql, owner));
+    assert.equal((await read("historical")).schedules[0]?.workerHeartbeatAt, next);
+    assert.equal((await read("waiting")).runs[0]?.workerId, "foreign");
+    assert.equal((await read("review")).runs.length, 1);
+    assert.equal((await read("rejected")).schedules[0]?.enabled, false);
+    assert.equal((await read("isolated")).runs.length, 0);
+    assert.equal((await read("isolated")).schedules[0]?.workerHeartbeatAt, undefined);
+  } finally { await db.close(); }
+});

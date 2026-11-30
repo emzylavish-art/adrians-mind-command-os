@@ -1,12 +1,19 @@
 import type { Sql } from "../db.ts";
-import { haltFleet, runDueSchedules, scheduleOwnerId, tickFleet, type AgentRun, type ScheduleJob } from "./fleet.ts";
+import { haltFleet, runDueSchedules, scheduleOwnerId, tickFleet, type AgentRun, type ScheduleAdmissionOutcome, type ScheduleJob } from "./fleet.ts";
 import { clockZone } from "./schedule-clock.ts";
 import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 import { updateOwnerWorkspace } from "./store.ts";
 import type { AuditEntry } from "./types.ts";
 
-export type WorkerPass = { owners: number; ran: number; skipped: number; failed: number; recovered: number };
+export type WorkerPass = {
+  owners: number; ran: number; skipped: number; failed: number; recovered: number;
+  /** Local/hosted admission events in this pass, separate from terminal root transitions.
+   * Queue/reconciliation counts are per occurrence; other counts are decisions per schedule.
+   * A partial batch can queue an occurrence and defer the remainder in one pass.
+   */
+  admission?: Record<ScheduleAdmissionOutcome, number>;
+};
 
 export type Claim = { jobs: ScheduleJob[]; claimed: string[]; skipped: string[]; recovered: string[] };
 
@@ -114,7 +121,9 @@ export async function runWorkerPass(
 export async function runLocalSchedulePass(sql: Sql, now: string, workerId: string, readStop = readHaltState, environment: "local-worker" | "hosted-worker" = "local-worker"): Promise<WorkerPass> {
   if (!sql.transaction) throw new Error("A schedule pass requires transactional storage.");
   const owners = await sql<{ user_id: string }>`select user_id from mind_snapshot`;
-  const summary: WorkerPass = { owners: owners.length, ran: 0, failed: 0, skipped: 0, recovered: 0 };
+  const emptyAdmission = (): Record<ScheduleAdmissionOutcome, number> => ({ queued: 0, reconciled: 0, rejected: 0, deferred: 0, review: 0, skipped: 0 });
+  const admission = emptyAdmission();
+  const summary: WorkerPass = { owners: owners.length, ran: 0, failed: 0, skipped: 0, recovered: 0, admission };
   for (const owner of owners) {
     const stop = await readStop(owner.user_id);
     if (stop === "unknown") {
@@ -133,12 +142,13 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
       }
       if (current.halted || stop === "on" || sharedStop) {
         const pending = current.schedules.some((job) => job.enabled) || current.runs.some((run) => !["completed", "failed", "canceled"].includes(run.state));
-        if (!pending) return { result: { ran: 0, failed: 0 } };
+        if (!pending) return { result: { ran: 0, failed: 0, admission: emptyAdmission() } };
         const stopped = haltFleet({ ...current, halted: true }, now);
-        return { workspace: { ...stopped, schedules: stopped.schedules.map((job) => ({ ...job, enabled: false })) }, result: { ran: 0, failed: 0 } };
+        return { workspace: { ...stopped, schedules: stopped.schedules.map((job) => ({ ...job, enabled: false })) }, result: { ran: 0, failed: 0, admission: emptyAdmission() } };
       }
       const heartbeat = { ...current, schedules: current.schedules.map(job => job.enabled && job.executionTarget === environment ? { ...job, workerId, workerHeartbeatAt: now } : job) };
-      const due = runDueSchedules(heartbeat, now, environment);
+      const passAdmission = emptyAdmission();
+      const due = runDueSchedules(heartbeat, now, environment, outcome => { passAdmission[outcome]++; });
       // Use the same explicit/legacy ownership resolver as admission and tickFleet.
       // Keep other targets and unresolved identities outside this worker's lease set.
       const owned = (run: AgentRun) => {
@@ -147,21 +157,22 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
       };
       const scheduledRuns = due.runs.filter(owned);
       const active = scheduledRuns.some((run) => run.state === "queued" || run.state === "running");
-      const justAttempted = due.schedules.some((job, i) => job !== current.schedules[i]);
-      if (!active && !justAttempted) return { result: { ran: 0, failed: 0 } };
+      const justAttempted = due.schedules.some((job, i) => job !== heartbeat.schedules[i]);
+      const heartbeatChanged = heartbeat.schedules.some((job, i) => job !== current.schedules[i]);
+      if (!active && !justAttempted && !heartbeatChanged) return { result: { ran: 0, failed: 0, admission: passAdmission } };
       const stepped = tickFleet({ ...due, runs: scheduledRuns }, { workerId, now, runtime: "scheduled-local", environment });
       const changed = stepped.runs.filter((run) => !run.parentId && current.runs.find(old => old.id === run.id)?.state !== run.state);
-      const failed = due.schedules.filter((job, i) => job !== current.schedules[i] && job.lastError).length;
       // This local step finished inside the owner snapshot transaction. A later one-shot
       // process can safely take the next step as soon as the transaction commits.
       const released = stepped.runs.map((run) => run.workerId === workerId ? { ...run, workerId: null, leaseUntil: null } : run);
       return {
         workspace: { ...stepped, runs: [...released, ...due.runs.filter((run) => !owned(run))] },
-        result: { ran: changed.filter((r) => r.state === "completed").length, failed: failed + changed.filter((r) => r.state === "failed").length },
+        result: { ran: changed.filter((r) => r.state === "completed").length, failed: passAdmission.rejected + changed.filter((r) => r.state === "failed").length, admission: passAdmission },
       };
     });
     summary.ran += result.ran;
     summary.failed += result.failed;
+    for (const outcome of Object.keys(admission) as ScheduleAdmissionOutcome[]) admission[outcome] += result.admission[outcome];
   }
   return summary;
 }
