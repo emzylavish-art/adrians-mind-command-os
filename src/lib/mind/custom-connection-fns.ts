@@ -38,7 +38,7 @@ export const saveCustomConnectionFn = createServerFn({ method: "POST" })
     const { getSql } = await import("@/lib/db");
     const db = databaseConfigured() ? await getSql() : null;
     const { saveCustomConnection } = await import("./custom-connection");
-    return saveCustomConnection(db, context.userId, { ...data, kind: data.kind === "http" ? "http" : "mcp", method: data.method === "POST" ? "POST" : "GET", auth: reviewed.auth, token: reviewed.token, fields: reviewed.fields });
+    return saveCustomConnection(db, context.userId, { ...data, kind: data.kind === "http" ? "http" : "mcp", method: data.method === "POST" ? "POST" : "GET", auth: reviewed.auth, token: reviewed.token, fields: reviewed.fields }, { isHalted: haltIsOn });
   });
 
 export const callCustomConnectionFn = createServerFn({ method: "POST" })
@@ -78,7 +78,7 @@ export const refreshCustomConnectionFn = createServerFn({ method: "POST" })
     const { getSql } = await import("@/lib/db");
     const db = databaseConfigured() ? await getSql() : null;
     const { refreshMcp } = await import("./custom-connection");
-    return { ok: true as const, connection: await refreshMcp(db, context.userId, data.id, {}) };
+    return { ok: true as const, connection: await refreshMcp(db, context.userId, data.id, { isHalted: haltIsOn }) };
   });
 
 /** Read-only metadata review; never invokes the documented endpoint or accepts a token. */
