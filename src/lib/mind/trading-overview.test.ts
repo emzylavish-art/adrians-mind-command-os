@@ -97,7 +97,10 @@ test("explicit trading queries route to read-only receipts without accepting wri
   assert.equal(tradingReadIntent("What are the latest trading forecasts?"), "forecasts");
   assert.equal(tradingReadIntent("Why did trading Risk reject a trade?"), "risk");
   assert.equal(tradingReadIntent("Trading architecture"), "architecture");
-  for (const input of ["Buy BTC", "Place a trading order", "Build a trading bot", "Change trading risk", "What is a trading strategy?"]) {
+  assert.equal(tradingReadIntent("Check my trading runtime"), "health");
+  assert.equal(tradingReadIntent("Which trades are open?"), "positions");
+  assert.equal(tradingReadIntent("Show trading control receipts"), "controls");
+  for (const input of ["Buy BTC", "Place a trading order", "Build a trading bot", "Change trading risk", "What is a trading strategy?", "How does stock trading work?", "Explain trading in general", "What are fleet management best practices?"]) {
     assert.equal(tradingReadIntent(input), null);
   }
   clearSharedBook();
