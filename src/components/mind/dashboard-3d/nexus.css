@@ -161,3 +161,5 @@
 @container nexus (max-width:700px){.nexus-root[data-world=nexus] .nexus-canvas{height:clamp(310px,44dvh,420px)}.nexus-root .nexus-core-label strong{font-size:12px}}
 
 .nexus-draft-fields{display:grid;gap:8px;margin:8px 0}.nexus-draft-fields label{display:grid;gap:4px}.nexus-draft-fields input{width:100%;min-height:38px;border:1px solid #4c5473;border-radius:8px;padding:7px 9px;background:#101426;color:#f3f1ff;font:inherit}.nexus-draft-fields input:focus-visible{outline:2px solid #b4a0ff;outline-offset:2px}
+
+.nexus-queue-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:7px 0}.nexus-queue-counts>div{padding:6px;background:#15182e;border:1px solid #383b58;border-radius:7px}.nexus-queue-counts span{display:block;font-size:9px;text-transform:capitalize;color:#a6b2cf}.nexus-queue-counts strong{font-size:16px;font-variant-numeric:tabular-nums}.nexus-root .nexus-due-row{display:grid;gap:4px;text-align:left;justify-items:start;width:100%;margin:4px 0}.nexus-due-row small{color:#aab5cc;font-size:10px}

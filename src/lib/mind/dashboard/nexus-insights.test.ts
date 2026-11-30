@@ -1,5 +1,5 @@
 import {test} from "node:test";import assert from "node:assert/strict";
-import {nexusEvidence,nexusFilter,nexusHistoryBins,nexusCoverage,nexusFreshness} from "./nexus-insights.ts";
+import {nexusEvidence,nexusFilter,nexusHistoryBins,nexusCoverage,nexusFreshness,nexusQueueSummary} from "./nexus-insights.ts";
 import {makeNexusScene} from "./nexus-data.ts";
 test("evidence counters never imply health for absent records",()=>{assert.equal(nexusEvidence([]).observed,0);assert.equal(nexusEvidence([{id:"x",world:"agents",name:"Unknown",state:"unknown",detail:"",at:null}]).unknown,1);});
 test("filter retains core and removes dangling links",()=>{const scene=makeNexusScene([{id:"x",world:"agents",name:"X",state:"attention",detail:"",at:null}],"nexus");const filtered=nexusFilter(scene,"attention");assert.deepEqual(filtered.nodes.map(n=>n.id),["nexus","agents"]);assert.equal(filtered.links.length,1);});
@@ -13,3 +13,5 @@ test("coverage distinguishes observed evidence, saved rows and unavailable or om
 test("freshness never infers that a missing or future timestamp is live",()=>{
  const now=Date.parse("2026-11-30T12:00:00Z");assert.equal(nexusFreshness(null,now),"unmeasured");assert.equal(nexusFreshness("2026-11-30T12:00:01Z",now),"unmeasured");assert.equal(nexusFreshness("2026-11-30T11:59:55Z",now),"recent");assert.equal(nexusFreshness("2026-11-30T11:57:00Z",now),"stale");
 });
+
+test("queue summary distinguishes unresolved work from running work and due dates from execution",()=>{const rows=[{id:"run:a",world:"agents",name:"A",state:"active" as const,detail:"",at:null,runState:"running"},{id:"run:b",world:"agents",name:"B",state:"attention" as const,detail:"",at:null,runState:"paused"},{id:"schedule:s",world:"automations",name:"S",state:"saved" as const,detail:"",at:null,schedule:{enabled:true,dueAt:"2026-11-30T12:00:00Z",review:false,environment:"device"}}];const result=nexusQueueSummary(rows);assert.equal(result.categories.running,1);assert.equal(result.categories.review,1);assert.equal(result.schedules.enabled,1);assert.equal(result.schedules.upcoming[0].id,"schedule:s");});

@@ -30,3 +30,21 @@ export function nexusFreshness(at:string|null|undefined,now=Date.now()):"unmeasu
  if(!Number.isFinite(time)||age<0)return "unmeasured";
  return age<=30000?"recent":age<=120000?"older":"stale";
 }
+
+/** Queue and schedule counts reflect the loaded owner metadata, never guessed worker execution. */
+export function nexusQueueSummary(records:readonly NexusRecord[],agentId?:string){
+ const runs=records.filter(r=>r.runState&&(!agentId||r.parent===agentId));
+ const categories={queued:0,running:0,review:0,paused:0,terminal:0,unknown:0};
+ for(const r of runs){
+  if(r.state==="attention"&&r.runState!=="failed")categories.review++;
+  else if(r.runState==="queued")categories.queued++;
+  else if(r.runState==="running")categories.running++;
+  else if(r.runState==="paused")categories.paused++;
+  else if(["completed","failed","canceled"].includes(r.runState!))categories.terminal++;
+  else if(["waiting_approval","waiting_external"].includes(r.runState!))categories.review++;
+  else categories.unknown++;
+ }
+ const schedules=records.filter(r=>r.schedule&&(!agentId||r.parent===agentId));
+ const upcoming=schedules.filter(r=>r.schedule?.enabled&&!r.schedule.review&&r.schedule.dueAt).sort((a,b)=>a.schedule!.dueAt!.localeCompare(b.schedule!.dueAt!));
+ return {categories,runs:runs.filter(r=>!["completed","failed","canceled"].includes(r.runState!)).slice(0,6),schedules:{enabled:schedules.filter(r=>r.schedule?.enabled).length,disabled:schedules.filter(r=>!r.schedule?.enabled).length,review:schedules.filter(r=>r.schedule?.review).length,upcoming:upcoming.slice(0,4)},loadedRuns:runs.length,loadedSchedules:schedules.length};
+}

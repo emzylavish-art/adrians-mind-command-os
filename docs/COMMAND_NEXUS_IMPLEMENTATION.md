@@ -16,3 +16,9 @@ The integration chat owns the combined merge, production schema preparation and 
 
 ## Evidence
 GitHub CI runs the original production-verification and browser suites plus the targeted real WebGL desktop/mobile captures, raycast, paging, reviewed command, emergency, and synthetic change-stream checks. The REA offline scanner was executed on dashboard rendering and dashboard data directories (100 and 93 files at the first scan); its markers are inventory hints, not vulnerability findings. The fixture artifact includes REA JSON and Blender asset evidence. Follow the latest exact-head workflow results, not an earlier green revision.
+
+## Follow-up acceptance audit
+- Expanded the graph with real, bounded child-record branches, stronger central geometry and collision-aware projected labels. The node inspector, world pins, retained login-scoped navigation, missing-record placeholders and queue/automation panels are connected to actual metadata.
+- Added reviewed run-approval revocation, missed-schedule review, dependency-checked task transitions, disabled automation draft creation, project archive/restore, memory archive and one-way chat/file retrieval restrictions. No automatic replay or widening of context permissions is introduced.
+- Coalesced source reads across polling, notifications, visibility and manual refresh. Private snapshot/search/receipt surfaces fail closed on identity mismatches. Temporary and tombstoned records are excluded from projection and retained search.
+- Actual runtime artwork is generated procedurally and includes the reviewed Blender geometry. The expanded browser fixture records additional world screenshots; these remain synthetic-account evidence, not concept mockups or live production data.

@@ -47,6 +47,7 @@ async function attach(context){
    assert.ok(body.includes(owner)&&body.includes("reviewed"),"Reviewed command must bind fixture owner");
    reviewed.push(body);
    if(body.includes("pause_run")&&body.includes("research-run")){run.state="paused";revision="b".repeat(64);return rpc(route,{ok:true,message:"Fixture run pause acknowledged.",recordId:"run:research-run"});}
+   if(body.includes("create_schedule_draft")&&body.includes("research")){assert.ok(body.includes("Fixture review")&&body.includes("List projects"));workspace.schedules.push({id:"draft-created",name:"Fixture review",agentId:"research",enabled:false,intervalMinutes:60,nextRunAt:new Date(Date.now()+3600000).toISOString(),executionEnvironment:"device",timeZone:"UTC"});revision="d".repeat(64);return rpc(route,{ok:true,message:"Fixture automation draft saved disabled.",recordId:"schedule:draft-created"});}
    if(body.includes("pause_provider_requests")&&body.includes("dispatch")){policyPaused=true;policyRevision++;return rpc(route,{ok:true,message:"Fixture dispatch pause acknowledged.",recordId:"finance:dispatch"});}
    return rpc(route,{ok:false,error:"Fixture command refused."});
   }
@@ -120,6 +121,34 @@ try{
   await control.getByRole("button",{name:"Confirm command",exact:true}).click();
   await nexus.getByText("Pause provider requests · acknowledged",{exact:true}).waitFor({timeout:15000});
   return {ownerReviewed:true,nativePolicyFixtureAcknowledged:true};
+ });
+ await runCheck(page,"nexus-owner-automation-draft",async()=>{
+  const nexus=page.getByTestId("command-nexus");
+  await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Research agent");
+  await nexus.getByTestId("nexus-enter-agent:research").click();
+  await nexus.getByRole("heading",{name:"Research agent · fixture World",exact:true}).waitFor();
+  const control=nexus.getByTestId("nexus-record-controls"),before=reviewed.length;
+  await control.getByRole("button",{name:"Create automation draft",exact:true}).click();
+  assert.equal(reviewed.length,before);
+  await control.getByRole("textbox",{name:"Automation name"}).fill("Fixture review");
+  await control.getByRole("spinbutton",{name:"Automation interval"}).fill("60");
+  await control.getByRole("textbox",{name:"Task instruction"}).fill("List projects");
+  await control.getByRole("button",{name:"Confirm command",exact:true}).click();
+  await nexus.getByText("Create automation draft · acknowledged",{exact:true}).waitFor({timeout:15000});
+  assert.equal(workspace.schedules.find(s=>s.id==="draft-created").enabled,false);
+  assert.equal(reviewed.length,before+1);
+  return {reviewedDraft:true,disabled:true};
+ });
+ await runCheck(page,"nexus-owner-world-gallery",async()=>{
+  const nexus=page.getByTestId("command-nexus"),screenshots=[];
+  for(const [id,name] of [["automations","Automations"],["models","AI models"],["knowledge","Knowledge"],["voice","Voice"],["controls","Safety & controls"]]){
+   await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill(name);
+   await nexus.getByTestId("nexus-enter-"+id).click();
+   await nexus.getByRole("heading",{name:name+" World",exact:true}).waitFor();
+   await page.waitForTimeout(550);
+   const file="nexus-owner-world-"+id;await snap(page,file);screenshots.push(file+".png");
+  }
+  return {screenshots};
  });
  await runCheck(page,"nexus-owner-safety",async()=>{
   const nexus=page.getByTestId("command-nexus");

@@ -46,3 +46,5 @@ test("privacy controls are metadata only and disabled retrieval never offers sil
  assert.ok(data.records.find(r=>r.id==="file:f2")?.actions?.includes("exclude_file_retrieval"));
  assert.ok(data.records.find(r=>r.id==="memory:m")?.actions?.includes("archive_memory"));assert.ok(!JSON.stringify(data).includes("DO_NOT_EXPOSE"));
 });
+
+test("temporary-derived records cannot appear in the dashboard or exact lookup",()=>{const ws={chats:[{id:"temp",temporary:true,title:"TEMP"}],runs:[{id:"r",chatId:"temp",state:"running"}],files:[{id:"f",sourceChatId:"temp",name:"TEMP"}],memories:[{id:"m",chatId:"temp",scope:"chat",text:"TEMP"}]};assert.equal(projectNexusWorkspace(ws,true).records.length,0);assert.equal(projectNexusWorkspace(ws,true,{query:"",exactId:"file:f"}).matches,0);});
