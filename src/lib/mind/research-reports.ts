@@ -1,4 +1,5 @@
 import type { ResearchCitation, ResearchResult } from "./research.ts";
+import { mergeSearchCoverage, mergeSourceObservations } from "./research-evidence-merge.ts";
 
 export type ResearchClaim = { id: string; text: string; sourceUrls: string[]; kind: "direct-evidence" | "interpretation" | "hypothesis" | "provider-cited"; addedAt: string };
 export type ResearchReportVersion = { version: number; summary: string; citations: ResearchCitation[]; steps?: ResearchResult["steps"]; evidence?: ResearchResult["evidence"]; at: string; claims?: ResearchClaim[] };
@@ -24,16 +25,14 @@ function distinctSources(before: ResearchCitation[], after: ResearchCitation[]) 
 
 /** Recovery adds evidence; a completion counter never replaces substantive findings. */
 export function makeResearchReport(question: string, result: ResearchResult, previous?: ResearchReport, at = new Date().toISOString()): ResearchReport {
-  const steps = previous?.steps ? previous.steps.map((step) => result.steps?.find((next) => next.query === step.query) ?? step) : result.steps;
-  const additions = (result.steps ?? []).filter((step) => !steps?.some((current) => current.query === step.query));
-  const allSteps = steps ? [...steps, ...additions] : undefined;
+  const allSteps = previous?.steps || result.steps ? mergeSearchCoverage(previous?.steps ?? [], result.steps ?? []) : undefined;
   const before = previous?.summary.trim() || "";
   const after = result.summary?.trim() || "";
   const summary = before && after && before !== after ? `${before}\n\nRecovered evidence:\n${after}` : before || after;
   const version = (previous?.version ?? (previous ? 1 : 0)) + 1;
   const citations = distinctSources(previous?.citations ?? [], result.citations.map((source) => ({ ...source, retrievedAt: source.retrievedAt || at, query: source.query || question, verification: source.verification || "search-result-only" })));
-  const evidence = [...new Map([...(previous?.evidence ?? []), ...(result.evidence ?? [])].map((source) => [source.url, source])).values()];
-  const sourceUrls = new Set(citations.map((source) => source.url));
+  const evidence = mergeSourceObservations(previous?.evidence ?? [], result.evidence ?? []);
+  const sourceUrls = new Set([...citations, ...evidence].map((source) => source.url));
   const claims = [...(previous?.claims ?? [])];
   for (const claim of result.claims ?? []) {
     const urls = claim.sourceUrls.filter((url) => sourceUrls.has(url));
@@ -110,7 +109,7 @@ export function loadResearchReports(storage: Pick<Storage, "getItem">, owner: st
 export function addResearchClaim(report: ResearchReport, input: { text: string; sourceUrls: string[]; kind: ResearchClaim["kind"] }): ResearchReport | null {
   const text = input.text.trim();
   if (!text || text.length > 4000) return null;
-  const valid = new Set(report.citations.map((source) => source.url));
+  const valid = new Set([...report.citations, ...(report.evidence ?? [])].map((source) => source.url));
   const sourceUrls = [...new Set(input.sourceUrls)].filter((url) => valid.has(url));
   if (input.kind !== "hypothesis" && !sourceUrls.length) return null;
   return { ...report, claims: [...(report.claims ?? []), { id: crypto.randomUUID(), text, sourceUrls, kind: input.kind, addedAt: new Date().toISOString() }] };

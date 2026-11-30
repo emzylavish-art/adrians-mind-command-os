@@ -112,3 +112,25 @@ test("provider synthesis never assigns all discovered links to every claim", () 
   assert.deepEqual(report.findings.map(({ text, sourceUrls }) => ({ text, sourceUrls })), [{ text: "Unattributed synthesis.", sourceUrls: [] }, { text: "A provider-cited statement.", sourceUrls: [first.url] }]);
   assert.ok(report.findings.every((finding) => finding.status === "provider-synthesis"));
 });
+
+
+test("failed research rechecks retain inspected passages, exact claims and all evidence beyond display limits", () => {
+  const oldSource: ResearchSource = { ...source, status: "inspected", fetchedAt: "2026-01-01T00:00:00Z", contentHash: "fixture-hash", excerpt: "The original inspected passage." };
+  const extras = Array.from({ length: 30 }, (_, index): ResearchSource => ({ ...source, url: `https://example.org/${index}` }));
+  const previous = { ok: true, configured: true, citations: [oldSource, ...extras.slice(0, 23)], evidence: [oldSource, ...extras], error: "", providerAnswer: "Original answer.", claims: [{ text: "Original claim", sourceUrls: [oldSource.url], kind: "provider-cited" as const }], steps: [{ query: "q", ok: true, count: 24 }] };
+  const next = { ok: false, configured: true, citations: [], evidence: [{ ...oldSource, status: "inaccessible" as const, fetchedAt: null, contentHash: null, excerpt: "", error: "Source unavailable", at: "2026-01-02T00:00:00Z" }], error: "Search failed", steps: [{ query: "q", ok: false, count: 0 }] };
+  const merged = mergeResearchEvidence(previous, next);
+  assert.equal(merged.citations.length, 24);
+  assert.equal(merged.evidence?.length, 31);
+  assert.equal(merged.evidence?.[0].contentHash, "fixture-hash");
+  assert.equal(merged.evidence?.[0].latestCheck?.status, "inaccessible");
+  assert.equal(merged.claims?.[0].text, "Original claim");
+  assert.equal(merged.providerAnswer, "Original answer.");
+  assert.equal(merged.steps?.[0].ok, true);
+  assert.equal(merged.attempts?.length, 2);
+  assert.equal(merged.attempts?.[1].ok, false);
+  assert.equal(merged.partial, true);
+  const report = buildEvidenceReport(merged, "deep");
+  assert.ok(report.uncertainties.some((line) => line.includes("not reverify")));
+  assert.ok(report.findings.some((finding) => finding.text === oldSource.excerpt));
+});

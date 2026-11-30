@@ -13,6 +13,8 @@ export type ResearchSource = ResearchCitation & {
   query: string; status: "discovered" | "snippet" | "inspected" | "inaccessible";
   excerpt: string; fetchedAt: string | null; contentHash: string | null;
   error?: string; finalUrl?: string; at?: string; providerId?: string; routeFingerprint?: string;
+  /** A later weaker observation must not erase an inspected passage or imply it was reverified. */
+  latestCheck?: { status: "discovered" | "snippet" | "inaccessible"; at: string | null; error?: string };
 };
 export type ResearchRoute = {
   provider: "configured-search" | "xai-web-search";
@@ -79,6 +81,8 @@ export type ResearchResult = {
   error: string;
   /** Present when deep research ran multiple searches. */
   steps?: ResearchStep[];
+  /** Retained per-query attempts, including failures; steps are the latest successful coverage where available. */
+  attempts?: ResearchStep[];
   evidence?: ResearchSource[];
   report?: ResearchEvidenceReport;
   route?: ResearchRoute;

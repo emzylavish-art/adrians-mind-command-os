@@ -109,3 +109,15 @@ it("retains all deep-search sources, per-query answers and route identity in the
   });
   assert.equal(retry.steps?.length, 1);
 });
+
+
+it("saved research revisions preserve older inspections and permit explicit claims from retained off-list evidence", () => {
+  const first = initial();
+  const observed = { title: "Retained page", url: "https://example.org/retained", query: "storage", status: "inspected" as const, excerpt: "Verified as a retrieved passage, not a true claim.", fetchedAt: "2026-01-01T00:00:00Z", contentHash: "fixture-hash" };
+  const saved = makeResearchReport(first.question, { ok: true, configured: true, error: "", citations: first.citations, evidence: [observed] }, first);
+  const next = makeResearchReport(first.question, { ok: false, configured: true, error: "Unavailable", citations: [], evidence: [{ ...observed, status: "inaccessible", excerpt: "", fetchedAt: null, contentHash: null, at: "2026-01-02T00:00:00Z" }] }, saved);
+  assert.equal(next.evidence?.[0].contentHash, "fixture-hash");
+  assert.equal(next.evidence?.[0].latestCheck?.status, "inaccessible");
+  assert.equal(next.versions?.at(-1)?.evidence?.[0].status, "inspected");
+  assert.ok(addResearchClaim(next, { text: "A reviewed interpretation", sourceUrls: [observed.url], kind: "interpretation" }));
+});

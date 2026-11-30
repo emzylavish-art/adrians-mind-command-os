@@ -79,7 +79,7 @@ export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth
   const findings: ResearchEvidenceReport["findings"] = inspected.map((source) => ({ text: source.excerpt, sourceUrls: [source.url], status: "source-excerpt" }));
   // Preserve the answer without implying every returned link supports every sentence.
   if (result.providerAnswer) findings.push({ text: result.providerAnswer, sourceUrls: [], status: "provider-synthesis" });
-  const citationUrls = new Set(result.citations.map((citation) => citation.url));
+  const citationUrls = new Set([...result.citations, ...evidence].map((citation) => citation.url));
   for (const claim of result.claims ?? []) {
     const sourceUrls = [...new Set(claim.sourceUrls.filter((url) => citationUrls.has(url)))];
     if (claim.text.trim() && sourceUrls.length) findings.push({ text: claim.text, sourceUrls, status: "provider-synthesis" });
@@ -94,6 +94,8 @@ export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth
     unattemptedQueries: steps.filter((step) => step.status === "unattempted").length,
     uncertainties: [
       ...(evidence.some((source) => source.status !== "inspected") ? ["Some sources are discovered links, search snippets, or inaccessible pages; their claims are not verified."] : []),
+      ...(evidence.some((source) => source.latestCheck) ? ["Some passages are retained from earlier checks. A later lookup did not reverify them; inspect the original capture and latest check separately."] : []),
+      ...(result.attempts?.some((step) => !step.ok) ? ["Failed research attempts are retained separately from earlier successful search coverage."] : []),
       ...(result.providerAnswer ? ["Provider synthesis is preserved separately from source excerpts. Only explicit provider-cited claims carry links; those links have not been independently verified as supporting the claim."] : []),
       ...(conflicts.length ? ["Qualifying or conflicting passages require review; matching wording is not proof that two sources contradict each other."] : []),
       "Different domains do not establish independent evidence. No exhaustive contradiction assessment or factual verification is claimed.",

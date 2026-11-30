@@ -18,6 +18,7 @@ export function ResearchEvidence({ result }: { result: ResearchResult }) {
     {result.persistence?.saved === false && <p role="alert" className="text-sm text-amber-200">{result.persistence.error}</p>}
     <button onClick={exportEvidence} className="text-xs underline">Export complete evidence</button>
     {result.providerAnswer && <details><summary className="cursor-pointer text-sm">Provider synthesis · source support requires review</summary><p className="mt-2 whitespace-pre-wrap text-sm text-white/80">{result.providerAnswer}</p></details>}
+    {!!result.claims?.length && <details><summary className="cursor-pointer text-sm">Provider-cited claims · not independently fact-checked</summary><ul className="mt-2 space-y-2 text-sm">{result.claims.map((claim, index) => <li key={index}><p>{claim.text}</p>{[...new Set(claim.sourceUrls)].filter((url) => /^https?:\/\//i.test(url) && (result.citations.some((source) => source.url === url) || result.evidence?.some((source) => source.url === url))).map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block break-all text-xs underline">{url}</a>)}</li>)}</ul></details>}
     {(result.evidence ?? []).map((source) => <details key={source.url} className="text-sm">
       <summary className="cursor-pointer">{source.title} <span className="text-white/50">· {source.status}</span></summary>
       <div className="mt-2 space-y-2 pl-3 text-white/70">
@@ -25,6 +26,7 @@ export function ResearchEvidence({ result }: { result: ResearchResult }) {
         {source.excerpt && <blockquote className="border-l border-white/20 pl-3">{source.excerpt}</blockquote>}
         <p className="text-xs">{source.fetchedAt ? `Inspected ${new Date(source.fetchedAt).toLocaleString()}. This passage is evidence to assess, not verified fact.` : "Page contents have not been verified."}</p>
         {source.error && <p className="text-xs text-amber-200">{source.error}</p>}
+        {source.latestCheck && <p className="text-xs text-amber-200">Later lookup: {source.latestCheck.status}{source.latestCheck.at ? ` · ${new Date(source.latestCheck.at).toLocaleString()}` : ""}. Earlier evidence retained, not reverified.</p>}
       </div>
     </details>)}
     {!!result.report?.conflicts.length && <details><summary className="cursor-pointer text-sm">Qualifying passages requiring review ({result.report.conflicts.length})</summary><ul className="mt-2 list-disc space-y-2 pl-5 text-sm text-white/70">{result.report.conflicts.map((item, index) => <li key={index}>{item.text}</li>)}</ul></details>}
