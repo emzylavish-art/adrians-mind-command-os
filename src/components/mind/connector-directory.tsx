@@ -71,12 +71,13 @@ function PageControls({page,pageCount,onPage}: {page:number;pageCount:number;onP
     <button type="button" disabled={page+1>=pageCount} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-40" onClick={()=>onPage(page+1)}>Next</button>
   </nav> : null;
 }
-function ComponentResults({query}: {query:string}) {
+function ComponentResults({query,choose,openProvider,oauthAction}: {query:string;choose?:RemoteSetup;openProvider:(name:DirectoryModelName)=>void;oauthAction:(name:DirectoryOauthName)=>ReactNode}) {
   const [catalog,setCatalog] = useState<{commit:string;tree:string;entries:ComponentRecord[]}|null>(null);
   const [error,setError] = useState(false);
   const [retry,setRetry] = useState(0);
   const [category,setCategory] = useState("");
-  const [paging,setPaging] = useState({query,category,page:0});
+  const [supportedOnly,setSupportedOnly] = useState(false);
+  const [paging,setPaging] = useState({query,category,supportedOnly,page:0});
   const deferredQuery = useDeferredValue(query);
   useEffect(()=>{
     const abort = new AbortController();
@@ -90,18 +91,25 @@ function ComponentResults({query}: {query:string}) {
     return ()=>{active=false;abort.abort()};
   },[retry]);
   const categories = useMemo(()=>[...new Set(catalog?.entries.map(row=>row.category)||[])].sort(),[catalog]);
-  const matches = useMemo(()=>filterComponents(catalog?.entries||[],deferredQuery,category),[catalog,deferredQuery,category]);
-  const page = catalogPage(matches,paging.query===deferredQuery&&paging.category===category?paging.page:0);
+  const matches = useMemo(()=>filterComponents(catalog?.entries||[],deferredQuery,category,supportedOnly),[catalog,deferredQuery,category,supportedOnly]);
+  const page = catalogPage(matches,paging.query===deferredQuery&&paging.category===category&&paging.supportedOnly===supportedOnly?paging.page:0);
   if(error)return <p role="status" className="text-sm text-muted">The component catalogue could not be loaded. <button type="button" className="min-h-11 text-accent" onClick={()=>setRetry(value=>value+1)}>Retry</button></p>;
   if(!catalog)return <p role="status" className="text-sm text-muted">Loading source-backed component library…</p>;
   return <div className="space-y-3 min-w-0">
-    <p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {catalog.entries.length.toLocaleString()} component packages · Discovery only</p>
+    <p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {catalog.entries.length.toLocaleString()} component packages · Source discovery; supported native setups are separate</p>
     <label className="flex flex-wrap items-center gap-2 text-sm">Component category <select className="min-h-11 max-w-full rounded-panel border border-line bg-surface px-3" value={category} onChange={event=>setCategory(event.target.value)}><option value="">All categories</option>{categories.map(name=><option key={name}>{name}</option>)}</select></label>
+    <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={supportedOnly} onChange={event=>{setSupportedOnly(event.target.checked);setPaging({query:deferredQuery,category,supportedOnly:event.target.checked,page:0});}}/>Show only supported native setups</label>
     {!matches.length && <p className="text-sm text-muted">No matching component packages.</p>}
     <div className="connector-catalog-grid">{page.items.map(row=><article key={row.slug} className="connector-catalog-card min-w-0 flex items-start gap-3">
-      <BrandImage src={row.logo}/><div className="min-w-0 flex-1"><h5 className="font-semibold break-words">{row.title}</h5><p className="text-xs text-muted break-all">{row.slug} · {row.category}</p><p className="text-xs text-muted">Adapter and authorization required</p><a href={row.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-sm text-accent">View component source ↗</a></div>
+      <BrandImage src={row.logo}/><div className="min-w-0 flex-1"><h5 className="font-semibold break-words">{row.title}</h5><p className="text-xs text-muted break-all">{row.slug} · {row.category}</p>
+      {row.description&&<p className="mt-1 text-sm text-muted">{row.description}</p>}
+      <p className="mt-1 text-xs text-muted">{row.setup?"Native setup available · component code not installed":"Discovery only · adapter and authorization required"}</p>
+      {row.setup?.kind==="oauth"&&oauthAction(row.setup.name)}
+      {row.setup?.kind==="provider"&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="provider")openProvider(row.setup.name)}}>Set up API key</button>}
+      {row.setup?.kind==="remote"&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="remote")choose(row.setup.name,row.setup.endpoint)}}>Set up connection</button>}
+      <a href={row.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-sm text-accent">View component source ↗</a></div>
     </article>)}</div>
-    <PageControls page={page.page} pageCount={page.pageCount} onPage={next=>setPaging({query:deferredQuery,category,page:next})}/>
+    <PageControls page={page.page} pageCount={page.pageCount} onPage={next=>setPaging({query:deferredQuery,category,supportedOnly,page:next})}/>
     <details className="text-xs text-muted"><summary>Catalog provenance</summary>Public Pipedream repository · pinned source commit {catalog.commit} · metadata only; no external component code imported or executed. <a className="text-accent" href="https://pipedream.com/apps" target="_blank" rel="noreferrer">Publisher directory ↗</a></details>
   </div>;
 }
@@ -208,6 +216,6 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
     </section>}
     {(mode === "MCP servers" || mode === "All") && <section className="space-y-2" aria-label="Discover MCP servers"><h4 className="font-semibold">MCP servers</h4>{needle.length > 0 && needle.length < 3 ? <p className="text-sm text-muted">Enter at least three characters to search the MCP Registry.</p> : <RemoteResults key={needle} query={needle} choose={choose} />}</section>}
     {(mode === "API directory" || mode === "All") && <section className="space-y-2" aria-label="Discover API specifications"><h4 className="font-semibold">API directory</h4><ApiResults query={query} /></section>}
-    {(mode === "Component library" || mode === "All") && <section className="space-y-2" aria-label="Discover source components"><h4 className="font-semibold">Component library</h4><ComponentResults query={query}/></section>}
+    {(mode === "Component library" || mode === "All") && <section className="space-y-2" aria-label="Discover source components"><h4 className="font-semibold">Component library</h4><ComponentResults query={query} choose={choose} openProvider={openProvider} oauthAction={oauthAction}/></section>}
   </section>;
 }
