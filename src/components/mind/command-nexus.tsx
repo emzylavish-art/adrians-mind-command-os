@@ -3,7 +3,7 @@ import { Activity,ArrowLeft,ArrowUpRight,Bot,Box,BrainCircuit,CalendarClock,Char
 import { nexusEvidence, nexusHistoryBins, nexusFilter, type NexusFilter } from "@/lib/mind/dashboard/nexus-insights";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { getBearerToken } from "@/lib/auth/client";
-import { ownerConnections,nexusCommand,type DashboardConnection } from "@/lib/mind/dashboard/owner-connections";
+import { ownerConnections,nexusCommand,searchNexusMetadata,type DashboardConnection } from "@/lib/mind/dashboard/owner-connections";
 import { setExecutionHalt,paperclipStatus } from "@/lib/mind/server";
 import { notifyNexusChanged } from "@/lib/mind/dashboard/nexus-notify";
 import { isResourceAction,startsWork,type NexusAction } from "@/lib/mind/dashboard/nexus-actions";
@@ -136,9 +136,38 @@ function NexusWorkspace({ownerId,localBridge}:{ownerId:string|null;localBridge?:
   const publicData=fleet.state.status==="ready"?fleet.state.data:null;
   const [navigation,setNavigation]=useState<string[]>(["nexus"]),[query,setQuery]=useState(""),[graphics,setGraphics]=useState(true);
   const [filter,setFilter]=useState<NexusFilter>("all"),[expanded,setExpanded]=useState(false);
+  const [metadata,setMetadata]=useState<{query:string;records:NexusRecord[];matches:number;nextOffset:number|null;revision:string}|null>(null),[metadataBusy,setMetadataBusy]=useState(false),[metadataError,setMetadataError]=useState("");
+  const [selectedMetadata,setSelectedMetadata]=useState<{record:NexusRecord;revision:string}|null>(null);
+  const searchGeneration=useRef(0);
   const [supportOpen,setSupportOpen]=useState(true);
   const safetyRef=useRef<HTMLDivElement>(null);
   const destination=navigation[navigation.length-1]??"nexus";
+  const searchText=query.trim().slice(0,120);
+  const metadataCurrent=metadata?.query===searchText?metadata:null;
+  useEffect(()=>{
+    const generation=++searchGeneration.current;
+    setMetadataError("");
+    if(!ownerId||searchText.length<2){setMetadataBusy(false);return;}
+    setMetadataBusy(true);
+    const timer=setTimeout(()=>void searchNexusMetadata({data:{ownerId,query:searchText,offset:0}}).then(result=>{
+      if(searchGeneration.current!==generation)return;
+      if(!result.ok||result.ownerId!==ownerId){setMetadata(null);setMetadataError(result.ok?"Account changed during search.":result.error);return;}
+      setMetadata({query:searchText,records:result.records,matches:result.matches,nextOffset:result.nextOffset,revision:result.revision});
+    }).catch(()=>{if(searchGeneration.current===generation){setMetadata(null);setMetadataError("Saved metadata search unavailable.");}}).finally(()=>{if(searchGeneration.current===generation)setMetadataBusy(false);}),450);
+    return()=>{clearTimeout(timer);if(searchGeneration.current===generation)searchGeneration.current++;};
+  },[ownerId,searchText]);
+  const moreMetadata=async()=>{
+    if(!ownerId||metadataBusy||metadataCurrent?.nextOffset==null)return;
+    const generation=searchGeneration.current,offset=metadataCurrent.nextOffset;setMetadataBusy(true);
+    try{const result=await searchNexusMetadata({data:{ownerId,query:searchText,offset}});if(searchGeneration.current!==generation)return;if(!result.ok||result.ownerId!==ownerId){setMetadataError(result.ok?"Account changed during search.":result.error);return;}setMetadata(old=>old&&old.query===searchText?{query:searchText,records:old.revision===result.revision?[...new Map([...old.records,...result.records].map(row=>[row.id,row])).values()].slice(0,200):result.records,matches:result.matches,nextOffset:old.records.length>=150?null:result.nextOffset,revision:result.revision}:old);}catch{if(searchGeneration.current===generation)setMetadataError("More saved metadata could not be loaded.");}finally{if(searchGeneration.current===generation)setMetadataBusy(false);}
+  };
+  useEffect(()=>{
+    if(!ownerId||!selectedMetadata||destination!==selectedMetadata.record.id||!snapshot?.workspaceRevision||snapshot.workspaceRevision===selectedMetadata.revision)return;
+    let active=true;
+    void searchNexusMetadata({data:{ownerId,query:"",exactId:destination}}).then(result=>{if(!active)return;if(result.ok&&result.ownerId===ownerId&&result.records[0]?.id===destination)setSelectedMetadata({record:result.records[0],revision:result.revision});else if(result.ok)setSelectedMetadata(null);}).catch(()=>{});
+    return()=>{active=false;};
+  },[ownerId,destination,snapshot?.workspaceRevision,selectedMetadata?.revision]);
+
   const positions=useRef(new Map<string,{x:number;y:number;z:number}>());
   const heading=useRef<HTMLHeadingElement>(null);
   const [visited,setVisited]=useState(false);
@@ -147,6 +176,7 @@ function NexusWorkspace({ownerId,localBridge}:{ownerId:string|null;localBridge?:
   const refreshPaperclip=async()=>{if(!ownerId||paperclipBusy)return;setPaperclipBusy(true);try{const result=await paperclipStatus();if(paperclipGuard.current)setPaperclip(result);}catch{if(paperclipGuard.current)setPaperclip({state:"unavailable",message:"Paperclip status was not confirmed.",agents:[],runs:[],checkedAt:new Date().toISOString()});}finally{if(paperclipGuard.current)setPaperclipBusy(false);}};
   const records=useMemo(()=>{
     const rows:NexusRecord[]=[...(snapshot?.supplement??[]),...(snapshot?.inventory?.records??[])];
+    if(selectedMetadata?.record.id===destination&&selectedMetadata.revision===snapshot?.workspaceRevision&&!rows.some(row=>row.id===selectedMetadata.record.id))rows.push(selectedMetadata.record);
     for(const c of snapshot?.connections??[]){
       const provider=c.id.startsWith("provider/"),isNotion=c.id.startsWith("notion/"),isMcp=c.id.startsWith("mcp/");
       rows.push({id:"connection:"+c.id,world:provider?"models":isNotion?"knowledge":"connections",name:c.name,state:/attention|error|failed|expired|disabled|missing|unavailable/i.test(c.status)?"attention":"saved",detail:c.status+" · "+c.detail+" · Saved configuration is not runtime proof.",at:null,href:provider?"/?section=connected#owner-api-connect":isMcp?"/?section=tools":"/?section="+c.section+"#connection-"+encodeURIComponent(isNotion?"notion":c.id)});
@@ -172,8 +202,8 @@ function NexusWorkspace({ownerId,localBridge}:{ownerId:string|null;localBridge?:
       for(const [world,name,href] of links)rows.push({id:"feature:"+href,world,name,state:"unknown",detail:"Native feature link; live capability is not verified by this record.",at:null,href});
     }
     const seen=new Set<string>();return rows.filter(r=>{if(seen.has(r.id))return false;seen.add(r.id);return true;});
-  },[snapshot,publicData,ownerId,notion.scope,notion.graph,paperclip]);
-  const totals=useMemo(()=>{const result={...(snapshot?.inventory?.totals??{})};const initialIds=new Set(snapshot?.inventory?.records.map(r=>r.id)??[]);for(const r of records)if(!initialIds.has(r.id))result[r.world]=(result[r.world]??0)+1;return result;},[records,snapshot]);
+  },[snapshot,publicData,ownerId,notion.scope,notion.graph,paperclip,selectedMetadata,destination]);
+  const totals=useMemo(()=>{const result={...(snapshot?.inventory?.totals??{})};const initialIds=new Set(snapshot?.inventory?.records.map(r=>r.id)??[]);for(const r of records)if(!initialIds.has(r.id)&&r.id!==selectedMetadata?.record.id)result[r.world]=(result[r.world]??0)+1;return result;},[records,snapshot,selectedMetadata]);
   const relationships=useMemo<NexusRelationship[]>(()=>[
     ...(publicData?.constellationEdges??[]).map(e=>({source:"lane:"+e.from,target:"lane:"+e.to})),
     ...(ownerId&&notion.scope&&notion.graph?notion.graph.edges.map(e=>({source:"notion:"+e.from,target:"notion:"+e.to})):[]),
@@ -185,15 +215,15 @@ function NexusWorkspace({ownerId,localBridge}:{ownerId:string|null;localBridge?:
   const scene=useMemo(()=>makeNexusScene(records,current,totals,relationships),[records,current,totals,relationships]);
   const root=scene.nodes[0];const isRoot=current==="nexus";
   const visualScene=useMemo(()=>nexusFilter(scene,filter),[scene,filter]);
-  const navigate=(id:string)=>{const p=nexusPath(records,id);const next=p[p.length-1];if(next===current&&!missing)return;setNavigation(prev=>next==="nexus"?["nexus"]:prev.includes(next)?prev.slice(0,prev.indexOf(next)+1):[...prev,next]);setQuery("");setFilter("all");setVisited(true);};
+  const navigate=(id:string)=>{const found=metadataCurrent?.records.find(row=>row.id===id);const catalog=found?[...records,found]:records;const p=nexusPath(catalog,id);const next=p[p.length-1];if(found&&metadataCurrent&&!records.some(row=>row.id===id)){setSelectedMetadata({record:found,revision:metadataCurrent.revision});}else if(next!==selectedMetadata?.record.id)setSelectedMetadata(null);if(next===current&&!missing)return;setNavigation(prev=>next==="nexus"?["nexus"]:prev.includes(next)?prev.slice(0,prev.indexOf(next)+1):[...prev,next]);setQuery("");setFilter("all");setVisited(true);};
   const back=()=>{setNavigation(prev=>prev.length>1?prev.slice(0,-1):["nexus"]);setQuery("");setFilter("all");setVisited(true);};
   useEffect(()=>{if(visited)heading.current?.focus({preventScroll:true});},[current,visited]);
   useEffect(()=>{const handler=(event:KeyboardEvent)=>{if(event.key==="Escape"&&navigation.length>1&&!(event.target instanceof HTMLInputElement)&&!(event.target instanceof HTMLTextAreaElement)&&!document.querySelector("[data-nexus-review]"))back();};document.addEventListener("keydown",handler);return()=>document.removeEventListener("keydown",handler);},[navigation.length]);
   const filtered=useMemo(()=>{
     const q=query.trim().toLowerCase();
-    const source=q?[...makeNexusScene(records,"nexus",totals,relationships).nodes.slice(1),...records]:isRoot?scene.nodes.slice(1):NEXUS_WORLDS.some(w=>w.id===current)?records.filter(r=>r.world===current):scene.nodes.slice(1);
-    return source.filter(r=>(filter==="all"||(filter==="attention"?(r.state==="attention"||r.state==="unavailable"):r.state===filter))&&(!q||(r.name+" "+r.detail+" "+r.id).toLowerCase().includes(q))).slice(0,100);
-  },[query,records,current,isRoot,scene,totals,relationships,filter]);
+    const source=q?[...new Map([...makeNexusScene(records,"nexus",totals,relationships).nodes.slice(1),...records,...(metadataCurrent?.records??[])].map(row=>[row.id,row])).values()]:isRoot?scene.nodes.slice(1):NEXUS_WORLDS.some(w=>w.id===current)?records.filter(r=>r.world===current):scene.nodes.slice(1);
+    return source.filter(r=>(filter==="all"||(filter==="attention"?(r.state==="attention"||r.state==="unavailable"):r.state===filter))&&(!q||(r.name+" "+r.detail+" "+r.id).toLowerCase().includes(q))).slice(0,q?200:100);
+  },[query,records,current,isRoot,scene,totals,relationships,filter,metadataCurrent]);
   const metrics=snapshot?.health?.metrics;const readable=snapshot?.inventory?.readable===true;
   const evidence=nexusEvidence(records);
   const counts=[
@@ -210,15 +240,16 @@ function NexusWorkspace({ownerId,localBridge}:{ownerId:string|null;localBridge?:
   const notionCount=ownerId&&notion.scope&&notion.graph?.available?notion.graph.pages.length:null;
   const finance=records.find(r=>r.id==="finance:budget");
   const opsBins=nexusHistoryBins(snapshot?.health?.history??[],snapshot?.health?.generatedAt);
-  const renderRecords=()=> <section className="nexus-panel nexus-record-panel" aria-label="World directory"><div className="nexus-panel-head"><h2><Network size={16}/>{query?"Search results":isRoot?"Explore worlds":"World directory"}</h2><span className="nexus-small">{filtered.length} shown</span></div>
+  const renderRecords=()=> <section className="nexus-panel nexus-record-panel" aria-label="World directory"><div className="nexus-panel-head"><h2><Network size={16}/>{query?"Search results":isRoot?"Explore worlds":"World directory"}</h2><span className="nexus-small">{filtered.length} shown</span></div>{query&&ownerId&&<p className="nexus-muted" role="status">{metadataBusy?"Searching retained metadata…":metadataError|| (metadataCurrent?metadataCurrent.matches+" retained saved-metadata matches · private bodies excluded":"Search at least two characters for retained metadata.")}</p>}
     {!isRoot&&!query&&<p className="nexus-muted">{(totals[current]??0)>filtered.length?totals[current]+" retained source records · ":""}Up to 48 objects in 3D. Open native controls for complete history.</p>}
     <div className="nexus-records">{filtered.map(row=>{const Icon=worldIcon(row.world);return <button type="button" className="nexus-record" key={row.id} onClick={()=>navigate(row.id)} data-testid={"nexus-enter-"+row.id}><span className="nexus-record-icon"><Icon size={19}/></span><span className="nexus-record-copy"><span className="nexus-record-title">{row.name}</span><small><i className="nexus-indicator" style={{background:colors[row.state]}}/>{stateNames[row.state]}{"count" in row&&typeof row.count==="number"?" · "+row.count+" records":""}</small></span><ArrowUpRight size={13} aria-hidden="true" className="nexus-record-arrow"/></button>})}</div>
+    {query&&metadataCurrent?.nextOffset!=null&&<button type="button" disabled={metadataBusy} onClick={()=>void moreMetadata()}>Load more saved matches</button>}
     {!filtered.length&&<p className="nexus-muted">{query||filter!=="all"?"No loaded records match.":"No additional records available from current sources. Open the native workspace for unsupported or unmeasured data."}</p>}
   </section>;
   return <section className="nexus-root" data-testid="command-nexus" data-world={current}><div className="nexus-frame">
     <header className="nexus-header"><div className="nexus-heading"><div className="nexus-emblem"><RootIcon size={26} strokeWidth={1.8}/></div><div><div className="nexus-kicker">ADRIAN'S MIND OS / COMMAND CENTER</div><h1 ref={heading} tabIndex={-1}>{isRoot?"Command Nexus":root.name+" World"}</h1><p className="nexus-muted">{isRoot?"See the system. Enter a world. Take control.":root.detail}</p></div></div><div className="nexus-head-status"><span className="nexus-status-pill" data-connected={watchMode==="connected"}><span className="nexus-live-dot"/>{updateLabel}</span><span className="nexus-small">{ownerId?"Private account view":"Public development view"}</span></div></header>
     <div className="nexus-toolbar"><nav className="nexus-crumbs" aria-label="World navigation">{path.length>1&&<button type="button" className="nexus-back" onClick={back} data-testid="nexus-back"><ArrowLeft size={16}/> Back</button>}{path.map((id,i)=><span key={id}>{i>0?<span className="nexus-slash">/</span>:null}{i===path.length-1?<strong>{id==="nexus"?"Nexus":missing?"Record unavailable":root.name}</strong>:<button type="button" onClick={()=>navigate(id)}>{id==="nexus"?"Nexus":NEXUS_WORLDS.find(w=>w.id===id)?.name??records.find(r=>r.id===id)?.name??"Record"}</button>}</span>)}</nav>
-      <label className="nexus-search-wrap"><Search size={16}/><input className="nexus-search" aria-label="Search worlds and records" placeholder="Search worlds, agents, tools…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="Clear search" onClick={()=>setQuery("")}>×</button>}</label>
+      <label className="nexus-search-wrap"><Search size={16}/><input className="nexus-search" aria-label="Search worlds and records" placeholder="Search worlds, agents, tools…" maxLength={120} value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="Clear search" onClick={()=>setQuery("")}>×</button>}</label>
       <div className="nexus-buttons nexus-toolbar-actions"><label className="nexus-select"><span className="sr-only">Filter by evidence</span><select aria-label="Filter by evidence" value={filter} onChange={e=>setFilter(e.target.value as NexusFilter)}><option value="all">All states</option><option value="attention">Attention</option><option value="active">Recorded active</option><option value="observed">Observed</option><option value="saved">Saved</option><option value="unknown">Unverified</option></select></label><button type="button" disabled={busy||fleet.refreshing} onClick={()=>{refresh();void fleet.refresh();if(ownerId)notion.refresh();}}><RefreshCw size={16}/>{busy||fleet.refreshing?"Checking…":"Refresh"}</button><button type="button" aria-pressed={!graphics} onClick={()=>setGraphics(v=>!v)}>{graphics?<List size={16}/>:<Network size={16}/>} {graphics?"List mode":"3D mode"}</button>{graphics&&<button type="button" aria-pressed={expanded} onClick={()=>setExpanded(v=>!v)} title={expanded?"Restore panels":"Expand 3D scene"} aria-label={expanded?"Restore panels":"Expand 3D scene"}>{expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>}{ownerId&&<button type="button" className="nexus-stop" onClick={()=>{setExpanded(false);setSupportOpen(true);requestAnimationFrame(()=>{safetyRef.current?.scrollIntoView({block:"center"});safetyRef.current?.querySelector("button")?.focus({preventScroll:true});});}}><ShieldAlert size={16}/> Safety</button>}</div>
     </div>
     {missing&&<p role="alert" className="nexus-alert">The selected record is no longer in the loaded sources. Use Back or refresh; its data has not been fabricated.</p>}

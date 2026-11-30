@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-87 routes · 127 HTTP method contracts · 69 RPC exports.
+87 routes · 127 HTTP method contracts · 70 RPC exports.
 
 ## Shared policies
 
@@ -129,6 +129,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/mind/dashboard/owner-connections.ts#nexusCommand` | POST | owner_rpc | Owner, exact reviewed command, snapshot revision, transactional account halt check and existing fleet transitions; no provider dispatch. |
 | `src/lib/mind/dashboard/owner-connections.ts#ownerConnections` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/dashboard/owner-connections.ts#ownerNotionGraph` | POST | owner_rpc | The verified owner supplies the active workspace grant. Shared demo users are rejected and the public dashboard never receives this response. |
+| `src/lib/mind/dashboard/owner-connections.ts#searchNexusMetadata` | POST | owner_rpc | Owner-authenticated bounded retained metadata search; exact account match, no model calls or content bodies. |
 | `src/lib/mind/dashboard/require-dashboard-user.ts#requireDashboardUser` | GET | session_probe | Verified actual session and configured owner gate; signed-out redirects, disallowed owner returns forbidden. |
 | `src/lib/mind/notion-workspaces.ts#listNotionWorkspaces` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/notion-workspaces.ts#selectNotionWorkspace` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |

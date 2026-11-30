@@ -3,7 +3,8 @@ import type { NexusAction } from "./nexus-actions.ts";
 export type NexusState = "observed" | "active" | "attention" | "unavailable" | "unknown" | "saved";
 export type NexusProgress = {position:number;total:number;recorded:number;steps:readonly {label:string;state:"recorded"|"current"|"unrecorded"}[]};
 export type NexusRecord = { id: string; world: string; name: string; state: NexusState; detail: string; at: string | null; href?: string; parent?: string; actions?: readonly NexusAction[]; controlVersion?:string; progress?:NexusProgress; facts?:readonly {label:string;value:string}[] };
-export type NexusInventory = { records: NexusRecord[]; totals: Record<string, number>; readable: boolean };
+export type NexusInventory = { records: NexusRecord[]; totals: Record<string, number>; readable: boolean; matches?:number; nextOffset?:number|null };
+export type NexusMetadataQuery={query:string;offset?:number;exactId?:string};
 export type NexusWorld = { id: string; name: string; description: string; href?: string; color: string };
 export const NEXUS_WORLDS: readonly NexusWorld[] = [
   { id: "agents", name: "Agents", description: "Saved bots, delegated runs and execution evidence", href: "/?section=agents", color: "#b49aff" },
@@ -55,7 +56,7 @@ export function nexusRunProgress(row:Record<string,unknown>):NexusProgress|undef
 }
 
 /** Never return message bodies, memory text, credentials, run goals/results, URLs or raw workspace data. */
-export function projectNexusWorkspace(input: unknown, readable: boolean): NexusInventory {
+export function projectNexusWorkspace(input: unknown, readable: boolean, search?:NexusMetadataQuery): NexusInventory {
   const ws = object(input);
   const inventory: NexusInventory = { records: [], totals: {}, readable };
   if (!readable) return inventory;
@@ -96,7 +97,9 @@ export function projectNexusWorkspace(input: unknown, readable: boolean): NexusI
   });
   collection("audit",(r,id)=>({id:"audit:"+id,world:"activity",name:string(r.action)||"Audit event",state:"saved",detail:"Retained audit metadata; open activity to inspect.",at:date(r.at),href:"/?section=activity"}));
   collection("runEvents",(r,id)=>({id:"run-event:"+id,world:"activity",name:string(r.kind)||"Run event",state:"saved",detail:"Recorded run event",at:date(r.at),href:"/?section=runs"}));
-  for (const rows of byWorld.values()) inventory.records.push(...rows.sort((a,b)=>(b.at??"").localeCompare(a.at??"")||a.id.localeCompare(b.id)).slice(0,NEXUS_LIMIT));
+  const compare=(a:NexusRecord,b:NexusRecord)=>priority[b.state]-priority[a.state]||(b.at??"").localeCompare(a.at??"")||a.id.localeCompare(b.id);
+  if(search){const q=search.query.trim().toLowerCase();const all=[...byWorld.values()].flat().filter(row=>search.exactId?row.id===search.exactId:q.length>=2&&(row.name+" "+row.detail+" "+row.id).toLowerCase().includes(q)).sort(compare);const offset=Math.max(0,Math.min(10000,Math.floor(search.offset??0)));inventory.matches=all.length;inventory.records=all.slice(offset,offset+50);inventory.nextOffset=offset+50<all.length?offset+50:null;return inventory;}
+  for (const rows of byWorld.values()) inventory.records.push(...rows.sort(compare).slice(0,NEXUS_LIMIT));
   return inventory;
 }
 

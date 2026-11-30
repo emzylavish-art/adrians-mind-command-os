@@ -98,3 +98,25 @@ export const nexusCommand = createServerFn({ method: "POST" })
       });
     }catch{return {ok:false as const,error:"Command acknowledgment unavailable. Refresh the saved record before retrying."};}
   });
+
+/** On-demand search of saved owner metadata beyond the bounded dashboard overview.
+ * No model call, message body, memory body or provider secret is returned.
+ */
+export const searchNexusMetadata = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input:unknown)=>input)
+  .handler(async ({data,context})=>{
+    const fail=(error:string)=>({ok:false as const,ownerId:context.userId,error});
+    const row=data&&typeof data==="object"&&!Array.isArray(data)?data as Record<string,unknown>:null;
+    if(!row||row.ownerId!==context.userId||context.userId==="dev-user")return fail("Verify the current account before searching.");
+    const query=typeof row.query==="string"?row.query.trim():"",exactId=typeof row.exactId==="string"?row.exactId:undefined;
+    const offset=typeof row.offset==="number"&&Number.isSafeInteger(row.offset)?row.offset:0;
+    if(query.length>120||(!exactId&&query.length<2)||exactId&&(exactId.length>200||/[\u0000-\u001f\u007f]/.test(exactId))||offset<0||offset>10000)return fail("Search at least two characters of saved metadata.");
+    const {allowMindRequest}=await import("../limits");if(!allowMindRequest("nexus_metadata_search",context.userId,20))return fail("Wait before searching again.");
+    try{
+      const {getSql}=await import("@/lib/db");const {readSnapshot,snapshotRevision}=await import("../store");const {projectNexusWorkspace}=await import("./nexus-data");
+      const raw=await readSnapshot(await getSql(),context.userId);
+      const result=projectNexusWorkspace(raw,true,{query,offset,exactId});
+      return {ok:true as const,ownerId:context.userId,query,exactId:exactId??null,records:result.records,matches:result.matches??0,nextOffset:result.nextOffset??null,revision:snapshotRevision(raw)};
+    }catch{return fail("Saved metadata could not be searched. The loaded dashboard remains available.");}
+  });
