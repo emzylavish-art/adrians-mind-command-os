@@ -70,7 +70,7 @@ export const nexusCommand = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((input: unknown) => input)
   .handler(async ({ data, context }) => {
-    const { parseNexusCommand, applyNexusCommand, startsWork } = await import("./nexus-actions");
+    const { parseNexusCommand, applyNexusCommand, startsWork, isResourceCommand } = await import("./nexus-actions");
     const input = parseNexusCommand(data);
     if (!input || input.ownerId !== context.userId || context.userId === "dev-user") return {ok:false as const,error:"Verify the current account, saved revision and exact reviewed action."};
     const { allowMindRequest } = await import("../limits");
@@ -81,6 +81,7 @@ export const nexusCommand = createServerFn({ method: "POST" })
       const { readHaltState } = await import("../halt.server");
       const { randomUUID } = await import("node:crypto");
       const sql=await getSql(), owner=context.userId;
+      if(isResourceCommand(input)){const {executeNexusResource}=await import("./nexus-resource-actions.server");return executeNexusResource(sql,owner,input);}
       const stop=startsWork(input.action)?await readHaltState(owner):"unknown";
       return await updateOwnerWorkspace<import("./nexus-actions").NexusCommandResult>(sql,owner,async(current,raw,tx)=>{
         if (!raw || snapshotRevision(raw)!==input.revision) return {result:{ok:false,error:"Saved workspace changed. Refresh and review the command again."}};

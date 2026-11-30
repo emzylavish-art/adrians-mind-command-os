@@ -6,7 +6,7 @@ import { getBearerToken } from "@/lib/auth/client";
 import { ownerConnections,nexusCommand,type DashboardConnection } from "@/lib/mind/dashboard/owner-connections";
 import { setExecutionHalt,paperclipStatus } from "@/lib/mind/server";
 import { notifyNexusChanged } from "@/lib/mind/dashboard/nexus-notify";
-import type { NexusAction } from "@/lib/mind/dashboard/nexus-actions";
+import { isResourceAction,startsWork,type NexusAction } from "@/lib/mind/dashboard/nexus-actions";
 import type { OperationalHealth } from "@/lib/mind/dashboard/operational-health";
 import type { HaltSnapshot } from "@/lib/mind/halt.server";
 import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath,type NexusInventory,type NexusRecord,type NexusState,type NexusRelationship } from "@/lib/mind/dashboard/nexus-data";
@@ -91,30 +91,31 @@ function EmergencyControl({ownerId,control,onRefresh}:{ownerId:string;control:Ha
 }
 
 
-const commandNames:Record<NexusAction,string>={queue_agent:"Queue new task",pause_run:"Pause run",resume_run:"Resume run",cancel_run:"Cancel run",disable_schedule:"Disable schedule",enable_schedule:"Enable schedule"};
+const commandNames:Record<NexusAction,string>={queue_agent:"Queue new task",pause_run:"Pause run",resume_run:"Resume run",cancel_run:"Cancel run",disable_schedule:"Disable schedule",enable_schedule:"Enable schedule",pause_provider_requests:"Pause provider requests",resume_provider_requests:"Resume provider requests",cancel_build_job:"Cancel Build job",stop_browser:"Stop browser",takeover_browser:"Take manual control",handback_browser:"Return managed control",recover_browser:"Recover browser state"};
 function RecordCommands({record,ownerId,revision,control,onRefresh}:{record:NexusRecord;ownerId:string;revision:string|null;control:HaltSnapshot|null;onRefresh:()=>void}){
-  const [review,setReview]=useState<{action:NexusAction;revision:string}|null>(null),[goal,setGoal]=useState(""),[pending,setPending]=useState(false),[notice,setNotice]=useState("");
-  const mounted=useRef(true);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
-  const positive=(action:NexusAction)=>["queue_agent","resume_run","enable_schedule"].includes(action);
-  const blocked=(action:NexusAction)=>!revision||pending||positive(action)&&control?.state!=="off";
-  async function submit(){
-    if(!review||blocked(review.action)||review.revision!==revision)return;
-    setPending(true);setNotice("");
-    try{
-      const result=await nexusCommand({data:{ownerId,revision:review.revision,action:review.action,id:record.id.slice(record.id.indexOf(":")+1),goal:review.action==="queue_agent"?goal:undefined,confirmation:"reviewed"}});
-      if(!mounted.current)return;
-      if(!result.ok){setNotice(result.error);setReview(null);return;}
-      setNotice(result.message);setGoal("");setReview(null);notifyNexusChanged();
-    }catch{if(mounted.current){setNotice("No command acknowledgment received. Refresh and reconcile before retrying.");setReview(null);}}
-    finally{if(mounted.current){setPending(false);onRefresh();}}
-  }
-  return <div className="nexus-panel" data-testid="nexus-record-controls"><h2>Operational controls</h2><p className="nexus-muted">Commands change the saved workspace through its existing owner and revision policies. New provider calls and external approvals are not bypassed.</p>
-    <div className="nexus-buttons">{record.actions?.map(action=><button type="button" key={action} disabled={blocked(action)} onClick={()=>{if(revision){setReview({action,revision});setNotice("");}}}>{commandNames[action]}</button>)}</div>
-    {!revision&&<p className="nexus-muted">Refresh the saved revision to issue commands.</p>}
-    {review&&<div className="nexus-confirm" data-nexus-review role="group" aria-label="Review command"><strong>{commandNames[review.action]} · {record.name}</strong>{review.action==="queue_agent"&&<label className="nexus-muted">Task instruction<textarea aria-label="Task instruction" value={goal} maxLength={2000} onChange={e=>setGoal(e.target.value)} rows={4}/></label>}
-    <p className="nexus-muted">{review.revision!==revision?"The saved workspace changed. Cancel and review again.":"Review the exact action. Existing authorization, budgets, stop and execution policies remain in effect."}</p>
-    <div className="nexus-buttons"><button type="button" disabled={blocked(review.action)||review.revision!==revision||review.action==="queue_agent"&&!goal.trim()} onClick={()=>void submit()}>{pending?"Awaiting acknowledgment…":"Confirm command"}</button><button type="button" disabled={pending} onClick={()=>setReview(null)}>Cancel</button></div></div>}
-    {notice&&<p className="nexus-muted" role="status">{notice}</p>}</div>;
+ const [review,setReview]=useState<{action:NexusAction;version:string}|null>(null),[goal,setGoal]=useState(""),[pending,setPending]=useState(false),[notice,setNotice]=useState("");
+ const mounted=useRef(true);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+ const version=(action:NexusAction)=>isResourceAction(action)?record.controlVersion??null:revision;
+ const blocked=(action:NexusAction)=>!version(action)||pending||startsWork(action)&&control?.state!=="off";
+ async function submit(){
+  if(!review||blocked(review.action)||review.version!==version(review.action))return;
+  setPending(true);setNotice("");
+  try{
+   const action=review.action,id=record.id.slice(record.id.indexOf(":")+1);
+   const data={ownerId,action,id,confirmation:"reviewed",...(isResourceAction(action)?{controlVersion:review.version}:{revision:review.version,goal:action==="queue_agent"?goal:undefined})};
+   const result=await nexusCommand({data});
+   if(!mounted.current)return;
+   if(!result.ok){setNotice(result.error);setReview(null);return;}
+   setNotice(result.message);setGoal("");setReview(null);notifyNexusChanged();
+  }catch{if(mounted.current){setNotice("No command acknowledgment received. Refresh and reconcile before retrying.");setReview(null);}}
+  finally{if(mounted.current){setPending(false);onRefresh();}}
+ }
+ return <div className="nexus-panel" data-testid="nexus-record-controls"><h2><ShieldAlert size={16}/> Operational controls</h2><p className="nexus-muted">Reviewed commands use existing account permissions and native execution policies. New paid calls are not initiated here.</p>
+  <div className="nexus-buttons">{record.actions?.map(action=><button type="button" key={action} disabled={blocked(action)} onClick={()=>{const v=version(action);if(v!==null){setReview({action,version:v});setNotice("");}}}>{commandNames[action]}</button>)}</div>
+  {review&&<div className="nexus-confirm" data-nexus-review role="group" aria-label="Review command"><strong>{commandNames[review.action]} · {record.name}</strong>{review.action==="queue_agent"&&<label className="nexus-muted">Task instruction<textarea aria-label="Task instruction" value={goal} maxLength={2000} onChange={e=>setGoal(e.target.value)} rows={4}/></label>}
+  <p className="nexus-muted">{review.version!==version(review.action)?"The reviewed resource changed. Cancel and review again.":"Confirm the exact action. Existing permissions, budgets and cancellation boundaries stay in effect."}</p>
+  <div className="nexus-buttons"><button type="button" disabled={blocked(review.action)||review.version!==version(review.action)||review.action==="queue_agent"&&!goal.trim()} onClick={()=>void submit()}>{pending?"Awaiting acknowledgment…":"Confirm command"}</button><button type="button" disabled={pending} onClick={()=>setReview(null)}>Cancel</button></div></div>}
+  {notice&&<p className="nexus-muted" role="status">{notice}</p>}</div>;
 }
 
 function NexusWorkspace({ownerId}:{ownerId:string|null}){
@@ -222,8 +223,9 @@ function NexusWorkspace({ownerId}:{ownerId:string|null}){
         <button type="button" className="nexus-support-toggle" aria-expanded={supportOpen} onClick={()=>setSupportOpen(v=>!v)}><Layers3 size={16}/> Support panels <ChevronDown size={16}/></button>
         <div className="nexus-support-body">
         <section className="nexus-panel nexus-weather"><div className="nexus-panel-head"><h2><Cloud size={17}/> System weather</h2><span className="nexus-tag" data-state={attention.length?"attention":!ownerId?"unknown":evidence.observed?"observed":"unknown"}>{attention.length?"Review":evidence.observed?"Evidence":"Unverified"}</span></div><p className="nexus-muted">{attention.length?attention.length+" loaded records need review.":evidence.observed?"Observed evidence is available. Other services remain unverified.":"No verified runtime status available yet."}</p><div className="nexus-state-bar" aria-label="Loaded evidence distribution">{Object.entries(colors).map(([s,color])=><span key={s} style={{background:color,flex:evidence[s as NexusState]}} title={stateNames[s as NexusState]+": "+evidence[s as NexusState]}/>)}</div><div className="nexus-weather-foot"><span>Observed {evidence.observed}</span><span>Active {evidence.active}</span><span>Unknown {evidence.unknown}</span></div></section>
-        {!isRoot&&<section className="nexus-panel"><div className="nexus-panel-head"><h2><RootIcon size={17}/> World information</h2></div><p className="nexus-muted">{root.detail}</p><p className="nexus-muted">{stateNames[root.state]} · Last record time {fmt(root.at)}</p>{root.href&&ownerId&&<a href={root.href} className="nexus-action nexus-primary">Open native controls <ArrowUpRight size={15}/></a>}</section>}
+        {!isRoot&&<section className="nexus-panel"><div className="nexus-panel-head"><h2><RootIcon size={17}/> World information</h2></div><p className="nexus-muted">{root.detail}</p><p className="nexus-muted">{stateNames[root.state]} · Last record time {fmt(root.at)}</p>{root.facts?.length?<dl className="nexus-facts">{root.facts.map(f=><div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>:null}{root.href&&ownerId&&<a href={root.href} className="nexus-action nexus-primary">Open native controls <ArrowUpRight size={15}/></a>}</section>}
         {!ownerId&&<section className="nexus-panel nexus-signin"><h2><ShieldAlert size={17}/> Private operations</h2><p className="nexus-muted">Sign in to load account records and enable controls.</p><a className="nexus-action nexus-primary" href="/login?next=%2Fdashboard">Sign in to unlock operations</a></section>}
+        {root.progress&&<section className="nexus-panel"><div className="nexus-panel-head"><h2><Activity size={16}/> Workflow progress</h2><span className="nexus-small">{root.progress.recorded}/{root.progress.total} receipts</span></div><div className="nexus-progress-track" role="progressbar" aria-label="Recorded step receipts" aria-valuenow={root.progress.recorded} aria-valuemin={0} aria-valuemax={root.progress.total}><i style={{width:root.progress.recorded/Math.max(1,root.progress.total)*100+"%"}}/></div><p className="nexus-micro">Recorded cursor {root.progress.position} of {root.progress.total}. Receipt presence is not objective verification.</p><div className="nexus-step-list">{root.progress.steps.map((step,i)=><div key={i} data-state={step.state}><i/>{step.label}<small>{step.state==="recorded"?"Receipt":step.state==="current"?"Current":"No receipt"}</small></div>)}</div></section>}
         {ownerId&&root.actions?.length?<RecordCommands key={root.id} record={root} ownerId={ownerId} revision={snapshot?.workspaceRevision??null} control={snapshot?.control??null} onRefresh={refresh}/>:null}
         {ownerId&&<div ref={safetyRef}><EmergencyControl ownerId={ownerId} control={snapshot?.control??null} onRefresh={refresh}/></div>}
         <section className="nexus-panel"><div className="nexus-panel-head"><h2><FolderOpen size={17}/> Knowledge</h2><button type="button" className="nexus-icon-button" aria-label="Enter Knowledge world" onClick={()=>navigate("knowledge")}><ArrowUpRight size={16}/></button></div><strong className="nexus-panel-number">{notionCount===null?"—":notionCount}</strong><span className="nexus-small"> granted Notion pages loaded</span><p className="nexus-muted">{ownerId&&notion.summary?notion.summary:"Notion visibility depends on an authorised workspace."}</p></section>

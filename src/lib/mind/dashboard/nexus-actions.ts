@@ -1,22 +1,41 @@
 import type { Workspace } from "../types.ts";
 import { cancelRun, enqueueRun, pauseRun, resumeRun, setScheduleEnabled } from "../fleet.ts";
 
-export const NEXUS_ACTIONS = ["queue_agent","pause_run","resume_run","cancel_run","disable_schedule","enable_schedule"] as const;
+export const NEXUS_WORKSPACE_ACTIONS = ["queue_agent","pause_run","resume_run","cancel_run","disable_schedule","enable_schedule"] as const;
+export const NEXUS_RESOURCE_ACTIONS = ["pause_provider_requests","resume_provider_requests","cancel_build_job","stop_browser","takeover_browser","handback_browser","recover_browser"] as const;
+export const NEXUS_ACTIONS = [...NEXUS_WORKSPACE_ACTIONS,...NEXUS_RESOURCE_ACTIONS] as const;
+export type NexusWorkspaceAction = typeof NEXUS_WORKSPACE_ACTIONS[number];
+export type NexusResourceAction = typeof NEXUS_RESOURCE_ACTIONS[number];
 export type NexusAction = typeof NEXUS_ACTIONS[number];
-export type NexusCommand = { ownerId:string; revision:string; action:NexusAction; id:string; goal?:string; confirmation:"reviewed" };
+type BaseCommand = {ownerId:string;id:string;confirmation:"reviewed"};
+export type NexusWorkspaceCommand = BaseCommand & {revision:string;action:NexusWorkspaceAction;goal?:string};
+export type NexusResourceCommand = BaseCommand & {controlVersion:string;action:NexusResourceAction};
+export type NexusCommand = NexusWorkspaceCommand | NexusResourceCommand;
+export function isResourceAction(action:NexusAction):action is NexusResourceAction {return (NEXUS_RESOURCE_ACTIONS as readonly string[]).includes(action);}
+export function isResourceCommand(input:NexusCommand):input is NexusResourceCommand {return isResourceAction(input.action);}
 export type NexusCommandResult = {ok:true;message:string;recordId:string} | {ok:false;error:string};
 export function parseNexusCommand(value:unknown):NexusCommand|null {
   if(!value||typeof value!=="object"||Array.isArray(value))return null;
   const r=value as Record<string,unknown>;
-  if(typeof r.ownerId!=="string"||!r.ownerId||r.ownerId.length>160||typeof r.revision!=="string"||!/^[a-f0-9]{64}$/.test(r.revision)||typeof r.id!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(r.id)||!NEXUS_ACTIONS.includes(r.action as NexusAction)||r.confirmation!=="reviewed")return null;
+  if(typeof r.ownerId!=="string"||!r.ownerId||r.ownerId.length>160||typeof r.id!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(r.id)||!NEXUS_ACTIONS.includes(r.action as NexusAction)||r.confirmation!=="reviewed")return null;
   const action=r.action as NexusAction;
+  const base={ownerId:r.ownerId,id:r.id,confirmation:"reviewed" as const};
+  if(isResourceAction(action)){
+    if(typeof r.controlVersion!=="string"||r.controlVersion.length>80)return null;
+    if(action==="cancel_build_job"){if(!Number.isFinite(Date.parse(r.controlVersion)))return null;}
+    else if(!/^\d{1,10}$/.test(r.controlVersion))return null;
+    if((action==="pause_provider_requests"||action==="resume_provider_requests")&&r.id!=="dispatch")return null;
+    return {...base,action,controlVersion:r.controlVersion};
+  }
+  if(typeof r.revision!=="string"||!/^[a-f0-9]{64}$/.test(r.revision))return null;
   if(action==="queue_agent"&&(typeof r.goal!=="string"||!r.goal.trim()||r.goal.trim().length>2000))return null;
-  return {ownerId:r.ownerId,revision:r.revision,action,id:r.id,confirmation:"reviewed",...(action==="queue_agent"?{goal:(r.goal as string).trim()}:{})};
+  return {...base,revision:r.revision,action,...(action==="queue_agent"?{goal:(r.goal as string).trim()}:{})};
 }
-export function startsWork(action:NexusAction){return action==="queue_agent"||action==="resume_run"||action==="enable_schedule";}
+export function startsWork(action:NexusAction){return action==="queue_agent"||action==="resume_run"||action==="enable_schedule"||action==="resume_provider_requests"||action==="takeover_browser"||action==="handback_browser";}
 /** Reuses existing fleet transitions. No provider dispatch, tool approval or trade is executed here. */
 export function applyNexusCommand(ws:Workspace,input:NexusCommand,stop:"on"|"off"|"unknown",now:string):{workspace?:Workspace;result:NexusCommandResult}{
   const deny=(error:string)=>({result:{ok:false as const,error}});
+  if(isResourceCommand(input))return deny("This command requires the native resource handler.");
   if(startsWork(input.action)&&(stop!=="off"||ws.halted))return deny("Emergency protection is engaged or unverified. Nothing was queued or enabled.");
   if(input.action==="queue_agent"){
     const result=enqueueRun(ws,input.id,input.goal??"",now);

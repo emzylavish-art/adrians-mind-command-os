@@ -1,6 +1,8 @@
 /** Owner-scoped, bounded, content-free projection for Command Nexus. */
+import type { NexusAction } from "./nexus-actions.ts";
 export type NexusState = "observed" | "active" | "attention" | "unavailable" | "unknown" | "saved";
-export type NexusRecord = { id: string; world: string; name: string; state: NexusState; detail: string; at: string | null; href?: string; parent?: string; actions?: readonly ("queue_agent"|"pause_run"|"resume_run"|"cancel_run"|"disable_schedule"|"enable_schedule")[] };
+export type NexusProgress = {position:number;total:number;recorded:number;steps:readonly {label:string;state:"recorded"|"current"|"unrecorded"}[]};
+export type NexusRecord = { id: string; world: string; name: string; state: NexusState; detail: string; at: string | null; href?: string; parent?: string; actions?: readonly NexusAction[]; controlVersion?:string; progress?:NexusProgress; facts?:readonly {label:string;value:string}[] };
 export type NexusInventory = { records: NexusRecord[]; totals: Record<string, number>; readable: boolean };
 export type NexusWorld = { id: string; name: string; description: string; href?: string; color: string };
 export const NEXUS_WORLDS: readonly NexusWorld[] = [
@@ -39,6 +41,19 @@ const stateFor = (value: unknown): NexusState => {
 };
 const share = (section: string, key: string, id: string) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(id) ? "/?section=" + section + "&" + key + "=" + encodeURIComponent(id) : "/?section=" + section;
 
+const KNOWN_TOOLS:Record<string,string>={list_projects:"Read projects",list_chats:"Read conversations",search_notes:"Search saved notes",web_search:"Web search",browser:"Browser",gmail_read:"Read mail",gmail_send:"Send mail",model:"Model request",delegate:"Delegation"};
+/** Expose only approved tool labels, numeric progress and receipt presence. No goals, prompts or results. */
+export function nexusRunProgress(row:Record<string,unknown>):NexusProgress|undefined {
+ const raw=Array.isArray(row.plan)?row.plan.slice(0,24):[];
+ const position=typeof row.step==="number"&&Number.isInteger(row.step)&&row.step>=0?row.step:0;
+ const total=raw.length|| (typeof row.maxSteps==="number"&&Number.isInteger(row.maxSteps)&&row.maxSteps>0?Math.min(24,row.maxSteps):0);
+ if(!total)return;
+ const receipts=new Set((Array.isArray(row.stepResults)?row.stepResults:[]).flatMap(item=>{const r=object(item);return r&&(r.status==="success"||r.status==="empty")&&typeof r.stepId==="string"?[r.stepId]:[];}));
+ const steps=raw.map((item,i)=>{const step=object(item);const label=typeof step?.tool==="string"?KNOWN_TOOLS[step.tool]??"Workflow step":"Workflow step";
+   return {label,state:typeof step?.id==="string"&&receipts.has(step.id)?"recorded" as const:i===position&&["queued","running","waiting_approval","waiting_external"].includes(String(row.state))?"current" as const:"unrecorded" as const};});
+ return {position:Math.min(total,position),total,recorded:steps.filter(s=>s.state==="recorded").length,steps};
+}
+
 /** Never return message bodies, memory text, credentials, run goals/results, URLs or raw workspace data. */
 export function projectNexusWorkspace(input: unknown, readable: boolean): NexusInventory {
   const ws = object(input);
@@ -62,16 +77,16 @@ export function projectNexusWorkspace(input: unknown, readable: boolean): NexusI
       const record = fn(row, id); if (record) add(record);
     }
   }
-  collection("agents", (r,id) => ({ id: "agent:"+id, world:"agents", name:string(r.name)||"Saved agent", state:"saved", detail:r.archived===true?"Archived agent":"Saved agent definition; execution shown separately", actions:r.archived===true?[]:["queue_agent"], at:date(r.updatedAt), href:share("agents","bot",id) }));
-  collection("runs", (r,id) => ({ id:"run:"+id, world:"agents", name:"Run · "+(string(r.state)||"unknown"), state:stateFor(r.state), detail:"Recorded state: "+(string(r.state)||"unavailable")+(Number.isInteger(r.step)&&Number.isInteger(r.maxSteps)?" · Step "+r.step+" / "+r.maxSteps:"")+". Completion is not objective verification.", at:date(r.updatedAt), href:"/?section=runs", actions:r.state==="paused"||r.state==="waiting_external"?["resume_run","cancel_run"]:r.state==="running"||r.state==="queued"||r.state==="waiting_approval"?["pause_run","cancel_run"]:[], parent:typeof r.agentId==="string"?"agent:"+r.agentId:undefined }));
-  collection("chats", (r,id) => r.temporary===true ? null : ({ id:"chat:"+id,world:"chat",name:string(r.title)||"Conversation",state:"saved",detail:r.archived===true?"Archived conversation":"Retained conversation metadata",at:date(r.updatedAt),href:share("chat","chat",id) }));
+  collection("agents", (r,id) => ({ id: "agent:"+id, world:"agents", name:string(r.name)||"Saved agent", state:"saved", detail:r.archived===true?"Archived agent":"Saved agent definition; execution shown separately", actions:r.archived===true?[]:["queue_agent"], facts:[{label:"Role",value:string(r.role)||"Not recorded"},{label:"Saved tool permissions",value:String(Array.isArray(r.tools)?r.tools.filter(v=>typeof v==="string"&&v in KNOWN_TOOLS).length:0)}], at:date(r.updatedAt), href:share("agents","bot",id),parent:typeof r.projectId==="string"?"project:"+r.projectId:undefined }));
+  collection("runs", (r,id) => ({ id:"run:"+id, world:"agents", name:"Run · "+(string(r.state)||"unknown"), state:stateFor(r.state), detail:"Recorded state: "+(string(r.state)||"unavailable")+(Number.isInteger(r.step)&&Number.isInteger(r.maxSteps)?" · Step "+r.step+" / "+r.maxSteps:"")+". Completion is not objective verification.", progress:nexusRunProgress(r),facts:[{label:"Run state",value:string(r.state)||"Unknown"},{label:"Objective verification",value:string(object(r.verification)?.state)||"Unverified"}], at:date(r.updatedAt), href:"/?section=runs", actions:r.state==="paused"||r.state==="waiting_external"?["resume_run","cancel_run"]:r.state==="running"||r.state==="queued"||r.state==="waiting_approval"?["pause_run","cancel_run"]:[], parent:typeof r.agentId==="string"?"agent:"+r.agentId:undefined }));
+  collection("chats", (r,id) => r.temporary===true ? null : ({ id:"chat:"+id,world:"chat",name:string(r.title)||"Conversation",state:"saved",detail:r.archived===true?"Archived conversation":"Retained conversation metadata",at:date(r.updatedAt),href:share("chat","chat",id),parent:typeof r.agentId==="string"?"agent:"+r.agentId:typeof r.projectId==="string"?"project:"+r.projectId:undefined }));
   collection("projects",(r,id)=>{
     if(Array.isArray(r.tasks))for(const item of r.tasks){const task=object(item);const tid=string(task?.id,120);if(!task||!tid)continue;add({id:"task:"+id+":"+tid,world:"knowledge",name:string(task.title)||"Project task",state:task.status==="done"?"observed":task.status==="doing"?"active":"saved",detail:"Saved project task · "+(string(task.status)||"unknown"),at:date(task.updatedAt),href:share("projects","project",id),parent:"project:"+id});}
     return {id:"project:"+id,world:"knowledge",name:string(r.name)||"Project",state:"saved",detail:"Project · "+(string(r.lifecycle)||"saved"),at:date(r.updatedAt),href:share("projects","project",id)};
   });
   collection("files",(r,id)=>({id:"file:"+id,world:"knowledge",name:string(r.name)||"Library file",state:"saved",detail:r.archived===true?"Archived library record":"Library metadata",at:date(r.updatedAt??r.createdAt),href:share("files","file",id),parent:typeof r.projectId==="string"?"project:"+r.projectId:undefined}));
   collection("memories",(r,id)=>({id:"memory:"+id,world:"memory",name:"Memory · "+(string(r.scope)||"unknown scope"),state:"saved",detail:(r.archived===true?"Archived":"Retained")+" · "+(string(r.authority)||"authority not recorded"),at:date(r.updatedAt),href:"/?section=memory"}));
-  collection("schedules",(r,id)=>({id:"schedule:"+id,world:"automations",name:string(r.name)||"Scheduled job",state:r.lastStatus==="failed"?"attention":"saved",detail:(r.enabled===true?"Enabled":"Disabled")+(date(r.nextRunAt)?" · Next recorded due: "+date(r.nextRunAt):"")+"; worker execution is separate.",at:date(r.lastRunAt),href:"/?section=scheduled",actions:r.enabled===true?["disable_schedule"]:["enable_schedule"]}));
+  collection("schedules",(r,id)=>({id:"schedule:"+id,world:"automations",name:string(r.name)||"Scheduled job",state:r.lastStatus==="failed"?"attention":"saved",detail:(r.enabled===true?"Enabled":"Disabled")+(date(r.nextRunAt)?" · Next recorded due: "+date(r.nextRunAt):"")+"; worker execution is separate.",at:date(r.lastRunAt),href:"/?section=scheduled",actions:r.enabled===true?["disable_schedule"]:["enable_schedule"],parent:typeof r.agentId==="string"?"agent:"+r.agentId:undefined,facts:[{label:"Schedule",value:r.enabled===true?"Enabled":"Disabled"},{label:"Execution target",value:string(r.executionTarget)||"Not recorded"},{label:"Time zone",value:string(r.timeZone)||"Not recorded"}]}));
   collection("browserSessions",(r,id)=>({id:"browser:"+id,world:"browser",name:"Browser session",state:stateFor(r.status),detail:"Last recorded state: "+(string(r.status)||"unknown")+"; not a live session check.",at:date(r.updatedAt),href:"/?section=settings&pane=browser"}));
   collection("deployments",(r,id)=>({id:"deployment:"+id,world:"infrastructure",name:"Agent deployment",state:r.state==="external-required"?"attention":"saved",detail:"Recorded target: "+(string(r.target)||"unknown")+" · "+(string(r.state)||"unverified"),at:date(r.heartbeatAt),href:"/?section=agents"}));
   collection("connections",(r,id)=>({id:"saved-model:"+id,world:"models",name:string(r.label)||string(r.provider)||"Model",state:"saved",detail:"Workspace configuration: "+(string(r.status)||"unverified"),at:null,href:"/?section=connected#owner-api-connect"}));

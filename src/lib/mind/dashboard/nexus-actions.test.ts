@@ -34,3 +34,5 @@ test("reviewed native fleet commands queue, pause, resume, and cancel a real fix
  const resumed=applyNexusCommand(paused.workspace,parse("resume_run",run.id),"off",now);assert.ok(resumed.result.ok);assert.ok(resumed.workspace);assert.equal(resumed.workspace.runs[0].state,"queued");
  const canceled=applyNexusCommand(resumed.workspace,parse("cancel_run",run.id),"unknown",now);assert.ok(canceled.result.ok);assert.equal(canceled.workspace?.runs[0].state,"canceled");
 });
+
+test("resource commands require their own reviewed version instead of a workspace revision",()=>{assert.equal(parseNexusCommand({ownerId,action:"pause_provider_requests",id:"dispatch",confirmation:"reviewed",revision}),null);const input=parseNexusCommand({ownerId,action:"pause_provider_requests",id:"dispatch",confirmation:"reviewed",controlVersion:"7"});assert.ok(input);assert.equal(applyNexusCommand(emptyWorkspace(),input,"off",now).result.ok,false);assert.equal(parseNexusCommand({ownerId,action:"cancel_build_job",id:"j",confirmation:"reviewed",controlVersion:"invalid"}),null);});
