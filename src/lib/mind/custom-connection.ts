@@ -230,7 +230,7 @@ function redact(text: string, token: string): string {
 const HTTP_TIMEOUT_MS = 15_000;
 const HTTP_MAX_BYTES = 1_000_000;
 
-async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string }> {
+async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string }> {
   const checked = endpointProblem(url);
   if (!checked.ok) return { ok: false, status: "incompatible", httpStatus: 0, error: checked.error };
   const parsed = new URL(checked.url);
@@ -246,27 +246,32 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
       reject(new Error("timeout"));
     }, timeoutMs);
   });
-  const timed = { ...init, redirect: "manual" as const, signal: controller.signal };
+  const signal=deps.signal?AbortSignal.any([deps.signal,controller.signal]):controller.signal;
+  const timed = { ...init, redirect: "manual" as const, signal };
   const fail = (status: CallStatus, error: string, httpStatus = 0) => ({ ok: false as const, status, httpStatus, error });
   const operation = async () => {
     let response: Awaited<ReturnType<FetchLike>>;
+    signal.throwIfAborted();
     if (!isLocalHostname(parsed.hostname)) {
       const pin = await resolveAndPinMcpHostname(parsed.hostname, deps.lookup);
-      controller.signal.throwIfAborted();
+      signal.throwIfAborted();
       if (!pin.ok) return fail("error", `${pin.error} Nothing was called.`);
+      deps.onDispatch?.();
       response = deps.fetch
         ? await deps.fetch(checked.url, timed)
         : await pinnedHttpFetch(parsed, pin.pinnedAddress, pin.hostname, timed);
     } else {
       const fetchImpl = deps.fetch ?? (globalThis.fetch as FetchLike);
+      signal.throwIfAborted();
+      deps.onDispatch?.();
       response = await fetchImpl(checked.url, timed);
     }
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     if (response.status === 401 || response.status === 403) return fail("unauthorized", `The server returned ${response.status}. Nothing was accepted.`, response.status);
     if (response.status >= 300 && response.status < 400) return fail("error", "Redirects are not followed. Nothing was called.", response.status);
     if (!response.ok) return fail("error", `The server returned ${response.status}. Nothing was called.`, response.status);
     const body = await readCappedBody(response, maxBytes);
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     if (!body.ok) {
       controller.abort();
       return fail("error", `The response was larger than ${maxBytes} bytes and was dropped. Nothing was retried.`, response.status);
@@ -457,6 +462,8 @@ export async function callCustomConnection(input: {
   lookup?: DnsLookupFn;
   timeoutMs?: number;
   maxBytes?: number;
+  signal?: AbortSignal;
+  onDispatch?: () => void;
 }): Promise<{ ok: boolean; status: CallStatus; text: string; connection: PublicConnection | null; transport: McpCallTransport | null; rpc: McpCallRpc }> {
   const started = Date.now();
   const loaded = await loadRegistry(input.userId, input.db);
@@ -470,7 +477,7 @@ export async function callCustomConnection(input: {
   async function stillReviewed() {
     try {
       const latest = (await loadRegistry(input.userId, input.db)).servers.find((item) => item.id === input.id);
-      return Boolean(latest?.enabled && connectionRevision(latest) === revision && !(input.isHalted && await input.isHalted(input.userId)));
+      return Boolean(!input.signal?.aborted && latest?.enabled && connectionRevision(latest) === revision && !(input.isHalted && await input.isHalted(input.userId)));
     } catch { return false; }
   }
 

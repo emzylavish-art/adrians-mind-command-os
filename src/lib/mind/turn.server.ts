@@ -1,5 +1,6 @@
 import { readHaltState } from "./halt.server.ts";
 import { nativeConnectorLabels, nativeReadRequest } from "./native-connector-read.ts";
+import { savedReadIntent } from "./operator-tools.ts";
 import { writeUsageReceipt, trackUsageResponse } from "./usage-ledger.server.ts";
 import type { UsageReceipt } from "./usage-ledger.ts";
 import { providerRequestId } from "./provider-usage.ts";
@@ -508,6 +509,17 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const result=await readAuthorizedNativeConnector(userId,nativeRead,scope.workspaceId,request.signal,()=>{if(!anyDispatched)markDispatched();});
     if(!result.ok)return json({ok:false,provider:label,error:result.text},409);
     const done={text:result.text,provider:label,model:label+" API",usage:null,usedIds:[],requestId:null};
+    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store"}});
+  }
+  const savedRead=typeof body.text==="string"&&!sanitizeAttachments(body.images).length?savedReadIntent(body.text):null;
+  if(savedRead){
+    const permission=await assertCurrentMemoryContext(userId,body);
+    if(!permission.ok)return json(permission,409);
+    const {runAuthorizedSavedRead}=await import("./saved-connector-read.server.ts");
+    if(usage){usage.provider="Connected tools";usage.model="Saved connector";delete usage.requestedModel;}
+    const result=await runAuthorizedSavedRead(userId,savedRead,request.signal,()=>{if(!anyDispatched)markDispatched();});
+    if(!result.ok)return json({ok:false,provider:result.label,error:result.text},409);
+    const done={text:result.text,provider:result.label,model:"Saved connector",usage:null,usedIds:[],requestId:null};
     return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store"}});
   }
   const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL;

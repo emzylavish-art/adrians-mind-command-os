@@ -123,3 +123,32 @@ export function describeConnectedTools(connections: readonly ConnectedCandidate[
  const matches=rows.filter(row=>terms.every(term=>(row.connection+" "+row.tool).toLowerCase().includes(term)));
  return {total:rows.length,matched:matches.length,rows:matches.slice(0,24)};
 }
+
+/** Direct backend turns may perform explicit saved HTTP reads or metadata discovery.
+ * A model-generated instruction, POST or MCP write never becomes an approved action here.
+ */
+export type SavedReadIntent = Extract<OperatorTool,{kind:"connections"|"http"|"connected"|"invalid"}>;
+export function savedReadIntent(raw:string):SavedReadIntent|null {
+ const action=operatorTool(raw);
+ return action&&(action.kind==="connections"||action.kind==="http"||action.kind==="connected"||action.kind==="invalid")?action:null;
+}
+export function selectSavedHttpRead(action:Extract<SavedReadIntent,{kind:"http"|"connected"}>,connections:ConnectedCandidate[]) {
+ if(action.kind==="connected"){
+   const match=selectConnectedTool(action,connections);
+   if(!match.ok)return match;
+   if(!match.readOnly)return {ok:false as const,message:"This operation requires the existing exact tool review and approval. Open Tools to review it. Nothing was called."};
+   if(!match.row.revision)return {ok:false as const,message:"Refresh the saved connection before running it."};
+   return {ok:true as const,row:match.row,operation:match.operation,args:action.args};
+ }
+ const enabled=connections.filter(row=>row.enabled!==false&&row.kind==="http");
+ const byLabel=enabled.filter(row=>row.label.toLowerCase()===action.name.toLowerCase());
+ const byTool=enabled.filter(row=>row.operations.some(op=>op.compatible!==false&&op.name.toLowerCase()===action.name.toLowerCase()));
+ const rows=byLabel.length?byLabel:byTool;
+ if(rows.length!==1)return {ok:false as const,message:"Choose one exact enabled HTTP connection. Nothing was called."};
+ const row=rows[0];
+ if(row.method!=="GET")return {ok:false as const,message:"This operation requires explicit write review in Tools. Nothing was called."};
+ const exact=row.operations.filter(op=>op.compatible!==false&&op.name.toLowerCase()===action.name.toLowerCase());
+ const candidates=exact.length?exact:byLabel.length?row.operations.filter(op=>op.compatible!==false):[];
+ if(candidates.length!==1||!row.revision)return {ok:false as const,message:"Choose one compatible tool and refresh its saved definition. Nothing was called."};
+ return {ok:true as const,row,operation:candidates[0],args:action.args};
+}
