@@ -15,7 +15,7 @@ export const NEXUS_WORLDS: readonly NexusWorld[] = [
   { id: "voice", name: "Voice", description: "Recorded speech operations; microphone readiness is device-specific", href: "/?section=settings&pane=voice", color: "#d79de9" },
   { id: "browser", name: "Browser", description: "Saved browser session records; not a live browser screenshot", href: "/?section=settings&pane=browser", color: "#73b6f5" },
   { id: "intelligence", name: "Intelligence", description: "Orchestration and research evidence", href: "/?section=code", color: "#9c93f3" },
-  { id: "trading", name: "Trading", description: "Trading desk access; financial telemetry is not implied", href: "/?section=trading", color: "#5ad8af" },
+  { id: "trading", name: "Trading", description: "Paper-trading workspace; private desk authentication is separate and market/trade data is not inferred", href: "/?section=trading", color: "#5ad8af" },
   { id: "media", name: "Media", description: "Saved image and video operation receipts; open Chat for creation controls", href: "/?section=chat", color: "#b9a2f9" },
   { id: "social", name: "Social", description: "Social workspace access; publication must be independently verified", href: "/?section=social", color: "#edabce" },
   { id: "finance", name: "Usage & spend", description: "Recorded usage; unmeasured costs must remain unknown", href: "/?section=settings&pane=usage", color: "#e9c67b" },

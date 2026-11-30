@@ -1,6 +1,8 @@
 import type { Sql } from "@/lib/db";
 import type { NexusRecord } from "./nexus-data";
 import { readUsageLedger } from "../usage-ledger.server";
+import { readFinancialSnapshot } from "../financial-policy.server";
+import { readDispatchPolicy } from "../dispatch-controls.server";
 import { projectNexusWorkspace } from "./nexus-data";
 
 const stamp=(v:unknown)=>{const d=v instanceof Date?v:typeof v==="string"?new Date(v):null;return d&&Number.isFinite(d.getTime())?d.toISOString():null;};
@@ -15,6 +17,24 @@ export async function readNexusSupplement(sql:Sql,owner:string,now:number){
       const ledger=await readUsageLedger(sql,owner,{limit:160});
       const p=projectNexusWorkspace({usage:ledger.entries},true);
       return {records:p.records.map(r=>({...r,detail:r.detail.replace("Retained workspace receipt","Durable usage receipt")})),partial:ledger.nextOffset!==null};
+    }],
+    ["Financial policy and ledger",async()=>{
+      const [financial,dispatch]=await Promise.all([readFinancialSnapshot(owner,sql,now),readDispatchPolicy(owner,sql,now)]);
+      const usd=(value:number)=>Number.isFinite(value)?"$"+(value/1_000_000).toFixed(2):"Unmeasured";
+      const records:NexusRecord[]=[
+        {id:"finance:budget",world:"finance",name:"Accounted budget exposure",state:financial.totals.unknownCount>0?"attention":"saved",detail:"UTC day "+usd(financial.totals.dayMicros)+" · Week "+usd(financial.totals.weekMicros)+" · Month "+usd(financial.totals.monthMicros)+" · "+financial.totals.unknownCount+" uncertain operations. Reservations and actual amounts are distinct; this is not an invoice.",at:null,href:"/?section=settings&pane=usage"},
+        {id:"finance:dispatch",world:"controls",name:"Provider request policy",state:dispatch.paused?"attention":"saved",detail:(dispatch.paused?"New requests paused":"Policy permits eligible requests")+" · "+dispatch.usedToday+" / "+dispatch.dailyLimit+" UTC daily request allowance; monetary policy separately enforced.",at:null,href:"/?section=settings&pane=usage"},
+        ...financial.ledger.slice(0,60).map(r=>({id:"financial:"+r.id,world:"finance",name:txt(r.provider)+" · "+txt(r.model),state:r.state==="unknown"?"attention" as const:r.state==="settled"?"observed" as const:"saved" as const,detail:r.state+" · Reserved "+usd(r.reservedMicros)+" · Actual "+(r.actualMicros==null?"unknown":usd(r.actualMicros))+" · "+r.costBasis,at:r.updatedAt,href:"/?section=settings&pane=usage"})),
+        ...financial.approvals.slice(0,20).map(r=>({id:"financial-review:"+r.id,world:"finance",name:"Financial review · "+txt(r.provider),state:r.state==="pending"?"attention" as const:"saved" as const,detail:r.state+" · Maximum reviewed amount "+usd(r.ceilingMicros)+" · approval remains in native controls",at:null,href:"/?section=settings&pane=usage"}))
+      ];
+      return {records,partial:financial.incompleteHistory||financial.ledger.length>60||financial.approvals.length>20};
+    }],
+    ["Research and skill receipts",async()=>{
+      const [reports,skills]=await Promise.all([
+        sql.query<Row>("select report_id as id,case when archived then 'archived' else 'saved' end as status,updated_at as at from mind_research_report where owner_id=$1 order by updated_at desc limit 81",[owner]),
+        sql.query<Row>("select execution_id as id,skill_id as label,status,created_at as at from mind_skill_execution where owner_id=$1 order by created_at desc limit 81",[owner])
+      ]);
+      return {records:[...rows(reports.slice(0,80),"intelligence","research:","Research report","/?section=research"),...rows(skills.slice(0,80),"connections","skill:","Skill receipt","/?section=skills")],partial:reports.length>80||skills.length>80};
     }],
     ["Paired device heartbeats",async()=>{
       const result=await sql.query<Row>("select agent_id as id, record->>'label' as label,last_seen_at as at from mind_pc_agents where owner_id=$1 order by last_seen_at desc limit 81",[owner]);

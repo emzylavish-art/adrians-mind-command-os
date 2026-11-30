@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
-import {nexusChannel,nexusWatchUrl} from "./nexus-watch.server.ts";
+import {nexusChannel,nexusWatchUrl} from "./nexus-watch-contract.ts";
 test("notification channel is owner-specific and cannot contain SQL syntax",()=>{
  assert.match(nexusChannel("owner'); drop table x;--"),/^adrian_nexus_[a-f0-9]{32}$/);
  assert.notEqual(nexusChannel("a"),nexusChannel("b"));

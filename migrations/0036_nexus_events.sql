@@ -26,7 +26,10 @@ begin
     ['mind_notion_workspaces','owner_id'],['mind_pc_agents','owner_id'],
     ['mind_pc_jobs','owner_id'],['mind_managed_browser_control','user_id'],
     ['mind_kimi_session','user_id'],['mind_kimi_runtime','user_id'],
-    ['mind_media_jobs','owner_id']
+    ['mind_media_jobs','owner_id'],['mind_dispatch_policy','user_id'],
+    ['mind_financial_policy','user_id'],['mind_financial_ledger','user_id'],
+    ['mind_financial_approval','user_id'],['mind_research_report','owner_id'],
+    ['mind_skill_preferences','owner_id'],['mind_skill_execution','owner_id']
   ] loop
     if to_regclass('public.' || target[1]) is not null then
       execute format('drop trigger if exists adrian_nexus_change on public.%I',target[1]);

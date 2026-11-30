@@ -2,7 +2,7 @@ import { useCallback,useEffect,useMemo,useRef,useState } from "react";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { getBearerToken } from "@/lib/auth/client";
 import { ownerConnections,nexusCommand,type DashboardConnection } from "@/lib/mind/dashboard/owner-connections";
-import { setExecutionHalt } from "@/lib/mind/server";
+import { setExecutionHalt,paperclipStatus } from "@/lib/mind/server";
 import { notifyNexusChanged } from "@/lib/mind/dashboard/nexus-notify";
 import type { NexusAction } from "@/lib/mind/dashboard/nexus-actions";
 import type { OperationalHealth } from "@/lib/mind/dashboard/operational-health";
@@ -124,6 +124,9 @@ function NexusWorkspace({ownerId}:{ownerId:string|null}){
   const positions=useRef(new Map<string,{x:number;y:number;z:number}>());
   const heading=useRef<HTMLHeadingElement>(null);
   const [visited,setVisited]=useState(false);
+  const [paperclip,setPaperclip]=useState<Awaited<ReturnType<typeof paperclipStatus>>|null>(null),[paperclipBusy,setPaperclipBusy]=useState(false);
+  const paperclipGuard=useRef(true);useEffect(()=>{paperclipGuard.current=true;return()=>{paperclipGuard.current=false;};},[]);
+  const refreshPaperclip=async()=>{if(!ownerId||paperclipBusy)return;setPaperclipBusy(true);try{const result=await paperclipStatus();if(paperclipGuard.current)setPaperclip(result);}catch{if(paperclipGuard.current)setPaperclip({state:"unavailable",message:"Paperclip status was not confirmed.",agents:[],runs:[],checkedAt:new Date().toISOString()});}finally{if(paperclipGuard.current)setPaperclipBusy(false);}};
   const records=useMemo(()=>{
     const rows:NexusRecord[]=[...(snapshot?.supplement??[]),...(snapshot?.inventory?.records??[])];
     for(const c of snapshot?.connections??[]){
@@ -139,12 +142,19 @@ function NexusWorkspace({ownerId}:{ownerId:string|null}){
     if(ownerId&&notion.scope&&notion.graph){
       for(const page of notion.graph.pages)rows.push({id:"notion:"+page.id,world:"knowledge",name:page.title||"Notion page",state:"saved",detail:"Granted Notion "+page.kind+" metadata",at:page.lastEdited,href:"/?section=connected#connection-notion",parent:page.parentId?"notion:"+page.parentId:undefined});
     }
+    if(ownerId&&paperclip){
+      rows.push({id:"paperclip:status",world:"agents",name:"Paperclip runtime",state:paperclip.state==="connected"?"observed":paperclip.state==="unavailable"?"unavailable":"unknown",detail:paperclip.message+" · On-demand read, not continuous health.",at:paperclip.checkedAt,href:"/?section=agents"});
+      if(paperclip.state==="connected"){
+        for(const agent of paperclip.agents)rows.push({id:"paperclip-agent:"+agent.id,world:"agents",name:agent.name,state:agent.status==="running"?"active":agent.status==="error"?"attention":"saved",detail:"Paperclip recorded state: "+agent.status+" · "+agent.role,at:paperclip.checkedAt,href:"/?section=agents"});
+        for(const run of paperclip.runs)rows.push({id:"paperclip-run:"+run.id,world:"agents",name:"Paperclip heartbeat · "+run.status,state:run.status==="running"?"active":run.status==="failed"?"attention":run.status==="succeeded"?"observed":"saved",detail:"Heartbeat status: "+run.status,at:run.finishedAt??run.startedAt,parent:"paperclip-agent:"+run.agentId,href:"/?section=agents"});
+      }
+    }
     if(ownerId){
       const links=[["connections","Tools","/?section=tools"],["connections","Skills","/?section=skills"],["intelligence","Research","/?section=research"],["intelligence","Intelligence workspace","/?section=code"],["models","GPT wrapper","/gpt-wrapper"],["controls","Account settings","/?section=settings"],["knowledge","Library","/?section=files"]];
       for(const [world,name,href] of links)rows.push({id:"feature:"+href,world,name,state:"unknown",detail:"Native feature link; live capability is not verified by this record.",at:null,href});
     }
     const seen=new Set<string>();return rows.filter(r=>{if(seen.has(r.id))return false;seen.add(r.id);return true;});
-  },[snapshot,publicData,ownerId,notion.scope,notion.graph]);
+  },[snapshot,publicData,ownerId,notion.scope,notion.graph,paperclip]);
   const totals=useMemo(()=>{const result={...(snapshot?.inventory?.totals??{})};const initialIds=new Set(snapshot?.inventory?.records.map(r=>r.id)??[]);for(const r of records)if(!initialIds.has(r.id))result[r.world]=(result[r.world]??0)+1;return result;},[records,snapshot]);
   const relationships=useMemo<NexusRelationship[]>(()=>[
     ...(publicData?.constellationEdges??[]).map(e=>({source:"lane:"+e.from,target:"lane:"+e.to})),
@@ -182,6 +192,7 @@ function NexusWorkspace({ownerId}:{ownerId:string|null}){
       {!filtered.length&&<p className="nexus-muted">{query?"No loaded records match.": "No additional records available from current sources. Open the native workspace for unsupported or unmeasured data."}</p>}</div>
     </div><aside className="nexus-side">
       <div className="nexus-panel"><h2>{isRoot?"Operational visibility":"World information"}</h2><p className="nexus-muted">{isRoot?"Colour indicates observed, saved, unavailable or unverified evidence, not simulated traffic.":root.detail}</p>{!isRoot&&<p className="nexus-muted">{stateNames[root.state]} · Last record time {fmt(root.at)}</p>}{root.href&&ownerId&&<a href={root.href} className="nexus-action">Open native controls</a>}{isRoot&&ownerId&&<div className="nexus-buttons"><a className="nexus-action" href="/?section=agents">Manage agents</a><a className="nexus-action" href="/?section=scheduled">Schedules</a><a className="nexus-action" href="/?section=connected">Connections</a></div>}</div>
+      {ownerId&&root.world==="agents"&&<div className="nexus-panel"><h2>Paperclip runtime</h2><p className="nexus-muted">{paperclip?paperclip.message+" · "+fmt(paperclip.checkedAt):"On-demand check of the explicitly authorised Paperclip company. No inference or task is started."}</p><button type="button" disabled={paperclipBusy} onClick={()=>void refreshPaperclip()}>{paperclipBusy?"Checking…":"Check Paperclip"}</button></div>}
       {ownerId&&root.actions?.length? <RecordCommands key={root.id} record={root} ownerId={ownerId} revision={snapshot?.workspaceRevision??null} control={snapshot?.control??null} onRefresh={refresh}/>:null}
       {ownerId&&<EmergencyControl ownerId={ownerId} control={snapshot?.control??null} onRefresh={refresh}/>}
       <div className="nexus-panel"><h2>Attention</h2><div className="nexus-list">{records.filter(r=>r.state==="attention"||r.state==="unavailable").slice(0,12).map(row=><button type="button" key={row.id} onClick={()=>navigate(row.id)} style={{justifyContent:"flex-start",textAlign:"left"}}><i className="nexus-indicator" style={{background:colors[row.state]}}/>{row.name}</button>)}{!records.some(r=>r.state==="attention"||r.state==="unavailable")&&<p className="nexus-muted">No alerts in the loaded records. Unmeasured services may still need attention.</p>}</div></div>

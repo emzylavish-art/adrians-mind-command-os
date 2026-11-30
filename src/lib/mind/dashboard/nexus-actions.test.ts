@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {emptyWorkspace} from "../workspace.ts";
+import {addAgentFromTemplate} from "../fleet.ts";
 import {parseNexusCommand,applyNexusCommand} from "./nexus-actions.ts";
 const ownerId="owner-a",revision="a".repeat(64),now="2026-11-30T09:00:00Z";
 test("unknown or unreviewed commands never become a mutation",()=>{
@@ -22,4 +23,14 @@ test("schedule and run controls refuse missing resources without making a new re
   const input=parseNexusCommand({ownerId,revision,action,id:"foreign",confirmation:"reviewed"})!;
   assert.equal(applyNexusCommand(emptyWorkspace(),input,"off",now).workspace,undefined);
  }
+});
+
+test("reviewed native fleet commands queue, pause, resume, and cancel a real fixture run",()=>{
+ const fixture=addAgentFromTemplate(emptyWorkspace(),"Personal assistant",now);assert.ok(fixture.ok);
+ const parse=(action:string,id:string,goal?:string)=>parseNexusCommand({ownerId,revision,action,id,goal,confirmation:"reviewed"})!;
+ const queued=applyNexusCommand(fixture.ws,parse("queue_agent",fixture.agent.id,"List projects"),"off",now);assert.ok(queued.result.ok);assert.ok(queued.workspace);const run=queued.workspace.runs[0];assert.equal(run.state,"queued");
+ const paused=applyNexusCommand(queued.workspace,parse("pause_run",run.id),"unknown",now);assert.ok(paused.result.ok);assert.ok(paused.workspace);assert.equal(paused.workspace.runs[0].state,"paused");
+ assert.equal(applyNexusCommand(paused.workspace,parse("resume_run",run.id),"on",now).result.ok,false);
+ const resumed=applyNexusCommand(paused.workspace,parse("resume_run",run.id),"off",now);assert.ok(resumed.result.ok);assert.ok(resumed.workspace);assert.equal(resumed.workspace.runs[0].state,"queued");
+ const canceled=applyNexusCommand(resumed.workspace,parse("cancel_run",run.id),"unknown",now);assert.ok(canceled.result.ok);assert.equal(canceled.workspace?.runs[0].state,"canceled");
 });
