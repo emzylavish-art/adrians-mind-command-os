@@ -1,10 +1,10 @@
-import type { NexusNode,NexusScene,NexusState } from "./nexus-data.ts";
+import type { NexusNode,NexusRecord,NexusScene,NexusState } from "./nexus-data.ts";
 export type NexusVector={x:number;y:number;z:number};
 const sectorOrder=["agents","connections","knowledge","memory","trading","voice","models","chat","intelligence","build","browser","automations","media","social","finance","infrastructure","activity","controls"];
 export const NEXUS_SECTORS=["Core operations","Intelligence & work","System services"] as const;
 export const NEXUS_STATE_COLORS:Record<NexusState,string>={observed:"#51e5b0",active:"#69ddff",attention:"#ffc66f",unavailable:"#ff7996",unknown:"#a2acc7",saved:"#8ca8ff"};
 export function nexusPageSize(width:number,root:boolean){return width<570?6:root?width>=1150?18:12:8;}
-export function nexusNodeRadius(n:Pick<NexusNode,"kind">){return n.kind==="core"?33:n.kind==="world"?14.2:14.5;}
+export function nexusNodeRadius(n:Pick<NexusNode,"kind">&Partial<Pick<NexusNode,"preview"|"world">>){return n.preview?6.2:n.kind==="core"?n.world==="nexus"?42:32:n.kind==="world"?16:14.5;}
 export function nexusPage(scene:NexusScene,root:boolean,width:number,page:number){
  const core=scene.nodes[0];const children=scene.nodes.slice(1);
  const sorted=root?[...children].sort((a,b)=>sectorOrder.indexOf(a.id)-sectorOrder.indexOf(b.id)):children;
@@ -12,28 +12,48 @@ export function nexusPage(scene:NexusScene,root:boolean,width:number,page:number
  const nodes=[core,...sorted.slice(index*size,index*size+size)].filter(Boolean),ids=new Set(nodes.map(n=>n.id));
  return {scene:{nodes,links:scene.links.filter(e=>ids.has(e.source)&&ids.has(e.target))},pages,index,total:sorted.length,label:root&&size===6&&sorted.length===18?NEXUS_SECTORS[index]:"Page "+(index+1)};
 }
+
+/** Add actual retained-record satellites only to the overview's visible domain page.
+ * They are navigable, never invented and never counted as additional domains or live traffic.
+ */
+export function nexusOverviewBranches(scene:NexusScene,records:readonly NexusRecord[],width:number,enabled:boolean):NexusScene{
+ if(!enabled||width<880||scene.nodes[0]?.id!=="nexus")return scene;
+ const visible=scene.nodes.filter(n=>n.kind==="world");
+ const priority:Record<NexusState,number>={unavailable:6,attention:5,active:4,observed:3,saved:2,unknown:1};
+ const children:NexusNode[]=[];
+ for(const world of visible){
+  const options=records.filter(r=>r.world===world.id&&!r.id.startsWith("feature:")&&!r.id.startsWith("unavailable:")&&r.id!==world.id);
+  const chosen=[...options].sort((a,b)=>priority[b.state]-priority[a.state]||(b.at??"").localeCompare(a.at??"")||a.id.localeCompare(b.id))[0];
+  if(chosen)children.push({...chosen,kind:"record",preview:true,parent:world.id,color:world.color});
+ }
+ const selected=children.sort((a,b)=>priority[b.state]-priority[a.state]||a.id.localeCompare(b.id)).slice(0,width>=1150?10:7);
+ return {nodes:[...scene.nodes,...selected],links:[...scene.links,...selected.map(n=>({source:n.parent!,target:n.id,kind:"contains" as const}))]};
+}
+
 /** Stable facing-plane orbit, with depth and physical coordinates for free 360° rotation. */
 export function nexusPositions(nodes:readonly NexusNode[],root:boolean,aspect=1){
  const result=new Map<string,NexusVector>();if(!nodes.length)return result;result.set(nodes[0].id,{x:0,y:0,z:0});
- const count=nodes.length-1;
+ const main=nodes.slice(1).filter(n=>!n.preview);
+ const count=main.length;
  if(!root){
   const radius=count<=4?91:count<=6?108:135,stretch=Math.min(1.38,Math.max(1,aspect*.78));
-  for(let i=0;i<count;i++){const a=Math.PI*2*i/Math.max(1,count)+Math.PI/Math.max(1,count);result.set(nodes[i+1].id,{x:Math.cos(a)*radius*stretch,y:0,z:Math.sin(a)*radius});}
+  for(let i=0;i<count;i++){const a=Math.PI*2*i/Math.max(1,count)+Math.PI/Math.max(1,count);result.set(main[i].id,{x:Math.cos(a)*radius*stretch,y:0,z:Math.sin(a)*radius});}
   return result;
  }
- const radius=count<=6?86:count<=12?126:158;
+ const radius=count<=6?92:count<=12?133:166;
  const inner=count>12?6:0;
  for(let i=0;i<count;i++){
   const isInner=i<inner,ringCount=isInner?inner:count-inner,j=isInner?i:i-inner;
-  const r=isInner?87:radius,angle=Math.PI/2-j*Math.PI*2/Math.max(1,ringCount)+(inner&&!isInner?Math.PI/ringCount:0);
-  result.set(nodes[i+1].id,{x:Math.cos(angle)*r*Math.min(1.52,Math.max(1,aspect*.84)),y:Math.sin(angle)*r*(count>12?.80:.88),z:Math.sin(angle*2)*(root?8:13)+(isInner?8:0)});
+  const r=isInner?91:radius,angle=Math.PI/2-j*Math.PI*2/Math.max(1,ringCount)+(inner&&!isInner?Math.PI/ringCount:0);
+  result.set(main[i].id,{x:Math.cos(angle)*r*Math.min(1.62,Math.max(1,aspect*.86)),y:Math.sin(angle)*r*(count>12?.78:.86),z:Math.sin(angle*2)*8+(isInner?8:0)});
  }
+ for(const n of nodes.filter(n=>n.preview)){const p=n.parent?result.get(n.parent):undefined;if(!p)continue;const mag=Math.hypot(p.x,p.y)||1;const side=p.y>=0?1:-1;result.set(n.id,{x:p.x+p.x/mag*34-p.y/mag*9*side,y:p.y+p.y/mag*34+p.x/mag*9*side,z:p.z+6});}
  return result;
 }
 export function nexusCameraDistance(nodes:readonly NexusNode[],positions:ReadonlyMap<string,NexusVector>,width:number,height:number,fov=50){
  const aspect=Math.max(.3,width/Math.max(1,height)),t=Math.tan(fov*Math.PI/360);
  let boundX=45,boundY=45,depth=0;
- for(const node of nodes){const p=positions.get(node.id);if(!p)continue;const r=nexusNodeRadius(node)+6;boundX=Math.max(boundX,Math.abs(p.x)+r);boundY=Math.max(boundY,Math.abs(p.y)+r+15);depth=Math.max(depth,Math.abs(p.z));}
+ for(const node of nodes){const p=positions.get(node.id);if(!p)continue;const r=nexusNodeRadius(node)+6;boundX=Math.max(boundX,Math.abs(p.x)+r);boundY=Math.max(boundY,Math.abs(p.y)+r+(node.preview?10:15));depth=Math.max(depth,Math.abs(p.z));}
  return Math.max(145,Math.max(boundY/t,boundX/(t*aspect))*1.12+depth);
 }
 /** A pulse means a recent recorded operation on an explicit relation, never invented network traffic. */

@@ -150,3 +150,12 @@
 .nexus-capabilities{display:grid;gap:7px;margin:10px 0}.nexus-capabilities>div,.nexus-peek-links{display:flex;gap:6px;flex-wrap:wrap}.nexus-capabilities>div>span{font-size:10px;padding:4px 8px;border:1px solid #4a476a;border-radius:20px;background:#252343;color:#e4deff}
 .nexus-peek{border-color:#7764c8}.nexus-peek-links{margin:8px 0}.nexus-root .nexus-peek-links button{min-height:32px;padding:5px 8px}
 @container nexus (max-width:700px){.nexus-toolbar-actions{display:flex!important;flex-wrap:wrap!important;justify-content:flex-start!important}.nexus-root .nexus-coverage .nexus-coverage-row{min-height:44px}.nexus-root .nexus-favorites button{min-height:44px}.nexus-freshness{display:none}}
+
+/* Rich overview art remains secondary to readable, real node labels. */
+.nexus-root .nexus-node-label.nexus-satellite{min-height:24px;max-width:112px;padding:3px 7px;gap:1px;background:#0a0d20dd;border-color:#585779;font-size:9px;border-radius:14px;opacity:.93}
+.nexus-root .nexus-node-label.nexus-satellite strong{font-size:10px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nexus-root .nexus-node-label.nexus-satellite small{display:none}
+.nexus-root[data-world=nexus] .nexus-canvas{height:clamp(420px,54dvh,640px)}
+.nexus-root .nexus-core-label{border-color:#aa91ff;background:linear-gradient(150deg,#211a47f5,#14132bdf);box-shadow:0 0 26px #8d6aff35,inset 0 1px 0 #baa2ff55}
+.nexus-root .nexus-core-label strong{font-size:14px;line-height:1.15}
+@container nexus (max-width:700px){.nexus-root[data-world=nexus] .nexus-canvas{height:clamp(310px,44dvh,420px)}.nexus-root .nexus-core-label strong{font-size:12px}}

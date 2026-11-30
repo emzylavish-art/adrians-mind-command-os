@@ -119,7 +119,7 @@ export function projectNexusWorkspace(input: unknown, readable: boolean, search?
   return inventory;
 }
 
-export type NexusNode = NexusRecord & { kind: "core" | "world" | "record"; color: string; count?: number };
+export type NexusNode = NexusRecord & { kind: "core" | "world" | "record"; color: string; count?: number; preview?: boolean };
 export type NexusRelationship = { source:string; target:string };
 export type NexusScene = { nodes: NexusNode[]; links: { source: string; target: string; kind: "contains" | "relationship" }[] };
 const colors: Record<NexusState,string> = { observed:"#34d399",active:"#67e8f9",attention:"#fbbf24",unavailable:"#fb7185",unknown:"#94a3b8",saved:"#78a9ff" };

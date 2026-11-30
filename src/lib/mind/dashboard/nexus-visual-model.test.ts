@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";import {test} from "node:test";
 import {makeNexusScene} from "./nexus-data.ts";
-import {nexusPositions,nexusPage,nexusCameraDistance,nexusLinkPulse,nexusRecentActive,nexusRoomCameraDistance,nexusRoomCamera} from "./nexus-visual-model.ts";
+import {nexusPositions,nexusPage,nexusCameraDistance,nexusLinkPulse,nexusRecentActive,nexusRoomCameraDistance,nexusRoomCamera,nexusOverviewBranches} from "./nexus-visual-model.ts";
 test("mobile sectors expose all 18 worlds exactly once and preserve the core",()=>{
  const root=makeNexusScene([],"nexus");const pages=[0,1,2].map(i=>nexusPage(root,true,390,i));
  assert.equal(pages[0].pages,3);assert.equal(pages[0].scene.nodes.length,7);
@@ -19,3 +19,16 @@ test("only recent recorded active relationship evidence permits motion",()=>{
 });
 
 test("inner worlds use a physical room floor and perspective camera, not the overview plane",()=>{const scene=makeNexusScene([{id:"a",world:"agents",name:"Agent A",state:"saved",detail:"",at:null},{id:"b",world:"agents",name:"Agent B",state:"active",detail:"",at:null}],"agents");const room=nexusPositions(scene.nodes,false,1.5);assert.ok([...room.values()].every(p=>p.y===0));assert.ok([...room.values()].some(p=>p.z!==0));const d=nexusRoomCameraDistance(scene.nodes,room,800,440),c=nexusRoomCamera(d);assert.ok(c.y>0&&c.z>0);assert.ok(Math.abs(Math.hypot(c.x,c.y,c.z)-d)<.0001);});
+
+test("overview satellites are bounded, real and linked only to visible domains",()=>{
+ const records=Array.from({length:20},(_,i)=>({id:"agent:"+i,world:"agents",name:"Agent "+i,state:i===19?"attention" as const:"saved" as const,detail:"",at:null}));
+ const scene=makeNexusScene(records,"nexus");
+ const page=nexusPage(scene,true,1000,0).scene;
+ const augmented=nexusOverviewBranches(page,records,1000,true);
+ const previews=augmented.nodes.filter(n=>n.preview);
+ assert.equal(previews.length,1);assert.equal(previews[0].id,"agent:19");
+ assert.ok(augmented.links.some(e=>e.source==="agents"&&e.target==="agent:19"&&e.kind==="contains"));
+ const pos=nexusPositions(augmented.nodes,true,1.8),a=pos.get("agents")!,b=pos.get("agent:19")!;
+ assert.ok(Math.hypot(b.x,b.y)>Math.hypot(a.x,a.y));assert.equal(nexusOverviewBranches(page,records,390,true),page);
+ assert.equal(nexusOverviewBranches(page,records,1000,false),page);
+});

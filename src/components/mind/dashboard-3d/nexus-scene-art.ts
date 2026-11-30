@@ -30,10 +30,22 @@ function canvasTexture(w:number,h:number,draw:(ctx:CanvasRenderingContext2D)=>vo
  const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;const ctx=canvas.getContext("2d");if(!ctx)throw Error("2D texture rendering unavailable");draw(ctx);const t=new T.CanvasTexture(canvas);t.colorSpace=T.SRGBColorSpace;return t;
 }
 function background(){
- return canvasTexture(1024,768,ctx=>{
-  ctx.fillStyle="#050716";ctx.fillRect(0,0,1024,768);
-  for(const [x,y,r,c] of [[510,340,460,"rgba(55,35,123,.44)"],[70,650,360,"rgba(19,44,104,.40)"],[970,95,320,"rgba(47,22,96,.29)"]] as const){const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,c);g.addColorStop(1,"rgba(5,7,22,0)");ctx.fillStyle=g;ctx.fillRect(0,0,1024,768);}
-  const random=rand(91213);for(let i=0;i<380;i++){const x=random()*1024,y=random()*768,r=random()>.96?1.2:.45;ctx.fillStyle="rgba(170,193,255,"+(.12+random()*.42)+")";ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+ return canvasTexture(1536,1024,ctx=>{
+  const w=1536,h=1024;ctx.fillStyle="#030510";ctx.fillRect(0,0,w,h);
+  const random=rand(91213);
+  // Static artwork is decoration; status and motion remain separate evidence-driven layers.
+  for(const [x,y,r,c] of [[790,485,490,"rgba(72,39,168,.43)"],[180,810,470,"rgba(26,58,155,.42)"],[1390,120,430,"rgba(93,42,162,.34)"],[1270,920,350,"rgba(22,64,145,.25)"]] as const){
+   const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,c);g.addColorStop(.4,c.replace(/\.\d+\)/,".13)"));g.addColorStop(1,"rgba(3,5,16,0)");ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+  }
+  ctx.save();ctx.globalCompositeOperation="screen";
+  for(let i=0;i<135;i++){
+   const t=i/134,x=t*w,y=h*.82-t*h*.68+Math.sin(t*9)*82+(random()-.5)*106,r=22+random()*145;
+   const g=ctx.createRadialGradient(x,y,0,x,y,r);const blue=random()>.58;
+   g.addColorStop(0,blue?"rgba(53,95,233,.045)":"rgba(125,66,237,.052)");g.addColorStop(.55,blue?"rgba(37,48,150,.025)":"rgba(89,42,179,.03)");g.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);
+  }
+  for(let i=0;i<920;i++){const x=random()*w,y=random()*h,r=random()>.975?1.55:.32+random()*.48;ctx.fillStyle="rgba(182,203,255,"+(.12+random()*.48)+")";ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();if(r>1.4){ctx.strokeStyle="rgba(156,181,255,.18)";ctx.beginPath();ctx.moveTo(x-4,y);ctx.lineTo(x+4,y);ctx.moveTo(x,y-4);ctx.lineTo(x,y+4);ctx.stroke();}}
+  ctx.restore();
+  const vignette=ctx.createRadialGradient(w*.5,h*.49,Math.min(w,h)*.23,w*.5,h*.49,w*.67);vignette.addColorStop(0,"rgba(0,0,0,0)");vignette.addColorStop(1,"rgba(1,2,9,.73)");ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
  });
 }
 function glowTexture(){return canvasTexture(128,128,ctx=>{const g=ctx.createRadialGradient(64,64,2,64,64,64);g.addColorStop(0,"rgba(255,255,255,.70)");g.addColorStop(.42,"rgba(255,255,255,.22)");g.addColorStop(1,"rgba(255,255,255,0)");ctx.fillStyle=g;ctx.fillRect(0,0,128,128);});}
@@ -47,8 +59,10 @@ void main(){
  float sheen=pow(max(0.,dot(normalize(vN),normalize(vec3(-.55,.68,.72)))),12.);
  float bands=.5+.5*sin(13.*vP.y+4.*sin(8.*vP.x)+3.*vP.z);
  float lattice=pow(abs(sin(vP.x*12.)*sin(vP.y*13.)*sin(vP.z*11.)),5.)*isCore;
- vec3 base=vec3(.006,.009,.025)+tint*(.12+isCore*.06+bands*.025);
- vec3 col=base+tint*(rim*1.12+thin*.95+lattice*.21)+vec3(.66,.75,1.)*sheen*.38;
+ vec3 base=vec3(.003,.004,.018)+tint*(.065+isCore*.075+bands*.035);
+ float cloud=.5+.5*sin(vP.x*18.+sin(vP.y*13.)*2.1+cos(vP.z*11.)*2.3);
+ float speck=pow(abs(sin(vP.x*83.)*sin(vP.y*79.)*sin(vP.z*89.)),18.);
+ vec3 col=base+tint*(rim*1.34+thin*1.22+lattice*.27+cloud*.13*isCore)+vec3(.73,.80,1.)*(sheen*.47+speck*.42*isCore);
  gl_FragColor=vec4(col,1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
@@ -118,21 +132,22 @@ export function createNexusArt(){
  const bg=background(),glow=glowTexture(),iconCache=new Map<string,T.Texture>();
  const glyph=(k:string)=>{const cached=iconCache.get(k);if(cached)return cached;const t=iconTexture(k);iconCache.set(k,t);return t;};
  function node(n:NexusNode,overview:boolean){
-  const isCore=n.kind==="core",r=nexusNodeRadius(n),color=new T.Color(n.kind==="record"?"#8e8de7":n.color),g=new T.Group();
+  const isCore=n.kind==="core",r=nexusNodeRadius(n),color=new T.Color(n.color),g=new T.Group();
+  if(n.preview){const shell=new T.Mesh(new T.SphereGeometry(r,20,14),new T.MeshBasicMaterial({color:NEXUS_STATE_COLORS[n.state]}));g.add(shell);const bloom=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:.36,blending:T.AdditiveBlending,depthWrite:false}));bloom.scale.set(r*4,r*4,1);g.add(bloom);return {mesh:g,radius:r,dispose:()=>disposeGroup(g)};}
   if(!overview){
    // The first mesh is the actual raycast hit volume, not a visible placeholder.
    const hit=new T.Mesh(new T.SphereGeometry(r,12,10),new T.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false}));g.add(hit);
    const key=symbolFor(n);studioModel(key,r,color,g);
    const badge=new T.Sprite(new T.SpriteMaterial({map:glyph(key),transparent:true,depthWrite:false,depthTest:false}));badge.scale.set(r*.50,r*.50,1);badge.position.set(r*.61,r*.72,0);badge.renderOrder=4;g.add(badge);
    const state=new T.Mesh(new T.SphereGeometry(Math.max(1.4,r*.085),12,8),new T.MeshBasicMaterial({color:NEXUS_STATE_COLORS[n.state]}));state.position.set(-r*.64,r*.68,r*.22);g.add(state);
-   const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:isCore?.35:.17,blending:T.AdditiveBlending,depthWrite:false}));halo.scale.set(r*2.9,r*2.9,1);halo.position.z=-r*.35;g.add(halo);
+   const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:isCore?.48:.24,blending:T.AdditiveBlending,depthWrite:false}));halo.scale.set(r*2.9,r*2.9,1);halo.position.z=-r*.35;g.add(halo);
    return {mesh:g,radius:r,dispose:()=>disposeGroup(g)};
   }
   const shell=new T.Mesh(new T.SphereGeometry(r,36,24),new T.ShaderMaterial({uniforms:{tint:{value:color},isCore:{value:isCore?1:0}},vertexShader:sphereVertex,fragmentShader:sphereFragment}));g.add(shell);
-  const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:isCore?.57:.32,blending:T.AdditiveBlending,depthWrite:false}));halo.scale.set(r*3.2,r*3.2,1);halo.position.z=-.7;g.add(halo);
-  const icon=new T.Sprite(new T.SpriteMaterial({map:glyph(symbolFor(n)),transparent:true,depthTest:false,depthWrite:false}));icon.scale.set(r*(isCore?1.08:1.22),r*(isCore?1.08:1.22),1);icon.position.y=isCore?2:0;icon.renderOrder=5;g.add(icon);
+  const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:isCore?.79:.43,blending:T.AdditiveBlending,depthWrite:false}));halo.scale.set(r*3.2,r*3.2,1);halo.position.z=-.7;g.add(halo);
+  const icon=new T.Sprite(new T.SpriteMaterial({map:glyph(symbolFor(n)),transparent:true,depthTest:false,depthWrite:false}));icon.scale.set(r*(isCore?.82:1.05),r*(isCore?.82:1.05),1);icon.position.y=isCore?2:0;icon.renderOrder=5;g.add(icon);
   const accent=ring(r*1.055,isCore?.5:.24,color,.92);accent.rotation.y=.13;accent.rotation.z=.22;g.add(accent);
-  if(isCore){const collar=blenderCollar(r*1.22,color);collar.rotation.x=Math.PI/2;collar.rotation.z=.23;g.add(collar);for(let i=0;i<2;i++){const orbit=ring(r*(1.23+i*.18),.22,color,.33);orbit.rotation.set(.7+i*.7,.3+i*.9,i*.4);g.add(orbit);}}
+  if(isCore){const luminous=ring(r*1.02,.72,0xc2b2ff,.95);luminous.rotation.y=.08;g.add(luminous);const collar=blenderCollar(r*1.22,color);collar.rotation.x=Math.PI/2;collar.rotation.z=.23;g.add(collar);for(let i=0;i<2;i++){const orbit=ring(r*(1.23+i*.18),.22,color,.33);orbit.rotation.set(.7+i*.7,.3+i*.9,i*.4);g.add(orbit);}}
   if(n.kind!=="core"||n.world!=="nexus"){const state=new T.Mesh(new T.SphereGeometry(isCore?2.7:2.15,12,8),new T.MeshBasicMaterial({color:NEXUS_STATE_COLORS[n.state]}));state.position.set(r*.73,r*.77,r*.36);g.add(state);}
   if(!overview)addStation(g,n.world,r,color);
   return {mesh:g,radius:r,dispose:()=>disposeGroup(g)};
@@ -145,7 +160,9 @@ export function createNexusArt(){
    const geo=new T.BufferGeometry();geo.setAttribute("position",new T.Float32BufferAttribute(points,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x6978d3,size:.55,transparent:true,opacity:.55,depthWrite:false})));
   }else{
    const floorY=-42,floorRadius=radius*1.19;
-   const floor=new T.Mesh(new T.CircleGeometry(floorRadius,72),new T.MeshStandardMaterial({color:0x202843,emissive:0x141d3a,emissiveIntensity:.40,metalness:.58,roughness:.46,transparent:true,opacity:.96}));floor.rotation.x=-Math.PI/2;floor.position.y=floorY;group.add(floor);
+   const roof=ring(floorRadius*.90,.9,tint,.30);roof.rotation.x=Math.PI/2;roof.position.y=radius*.38;group.add(roof);
+   const roofInner=ring(floorRadius*.83,.32,0x9a8bff,.20);roofInner.rotation.x=Math.PI/2;roofInner.position.y=radius*.39;group.add(roofInner);
+   const floor=new T.Mesh(new T.CircleGeometry(floorRadius,72),new T.MeshStandardMaterial({color:0x202843,emissive:0x141d3a,emissiveIntensity:.37,metalness:.72,roughness:.34,transparent:true,opacity:.96}));floor.rotation.x=-Math.PI/2;floor.position.y=floorY;group.add(floor);
    const outer=new T.Mesh(new T.CylinderGeometry(floorRadius,floorRadius*.96,4,72),new T.MeshStandardMaterial({color:0x0d142a,metalness:.7,roughness:.34,emissive:tint,emissiveIntensity:.07}));outer.position.y=floorY-2.5;group.add(outer);
    for(let i=0;i<4;i++){const rr=ring(floorRadius*(.26+i*.24),i===3?.63:.24,tint,i===3?.65:.26);rr.rotation.x=Math.PI/2;rr.position.y=floorY+.6;group.add(rr);}
    // Architectural rear panels follow the domain's visual theme, while all records remain independent.

@@ -20,7 +20,8 @@ export function nexusCoverage(records:readonly NexusRecord[],worlds:readonly str
  return worlds.map(world=>{
   const rows=records.filter(r=>r.world===world&&!r.id.startsWith("feature:"));
   const evidence=nexusEvidence(rows),loaded=rows.length,reported=totals[world];
-  const known=typeof reported==="number"?Math.max(loaded,reported):loaded;
+  const placeholders=records.filter(r=>r.world===world&&r.id.startsWith("feature:")).length;
+  const known=typeof reported==="number"?Math.max(loaded,reported-placeholders):loaded;
   return {world,loaded,known,observed:evidence.observed,active:evidence.active,attention:evidence.attention+evidence.unavailable,saved:evidence.saved,unknown:evidence.unknown};
  });
 }

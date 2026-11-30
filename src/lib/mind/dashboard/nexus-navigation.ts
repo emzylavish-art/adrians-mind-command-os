@@ -2,7 +2,7 @@ import { NEXUS_WORLDS,type NexusRecord } from "./nexus-data.ts";
 
 const worldIds=new Set(NEXUS_WORLDS.map(w=>w.id));
 export const isNexusWorld=(id:string)=>id==="nexus"||worldIds.has(id);
-const recordId=(id:unknown):id is string=>typeof id==="string"&&id.length<=200&&/^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._:/#&=?%-]*$/.test(id);
+const recordId=(id:unknown):id is string=>typeof id==="string"&&id.length<=200&&(/^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._:/#&=?%-]*$/.test(id)||/^feature:\/\?section=[a-z-]+$/.test(id)||id==="feature:/gpt-wrapper");
 export type NexusViewState={trail:string[];graphics:boolean;support:boolean;favorites:string[]};
 export const DEFAULT_NEXUS_VIEW:NexusViewState={trail:["nexus"],graphics:true,support:true,favorites:[]};
 export function nexusViewStorageKey(ownerId:string|null,epoch:string|null|undefined){

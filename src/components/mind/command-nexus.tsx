@@ -223,7 +223,7 @@ function NexusWorkspace({ownerId,localBridge,sessionEpoch}:{ownerId:string|null;
     }).catch(()=>{});
     return()=>{active=false;if(exactRequestKey.current===key)exactRequestKey.current="";};
   },[ownerId,destination,snapshot?.workspaceRevision,loadedSelection]);
-  const missingRecord=unavailableSelection(navigation,records);
+  const missingRecord=useMemo(()=>unavailableSelection(navigation,records),[navigation,records]);
   const missing=Boolean(missingRecord);
   const current=missing?destination:nexusPath(records,destination).at(-1)??"nexus";
   const path=navigation;
@@ -231,7 +231,7 @@ function NexusWorkspace({ownerId,localBridge,sessionEpoch}:{ownerId:string|null;
   const root=scene.nodes[0];const isRoot=current==="nexus";
   const visualScene=useMemo(()=>nexusFilter(scene,filter),[scene,filter]);
   const [previewId,setPreviewId]=useState<string|null>(null);
-  const preview=previewId?scene.nodes.find(n=>n.id===previewId):null;
+  const preview=useMemo(()=>{if(!previewId)return null;const direct=scene.nodes.find(n=>n.id===previewId);if(direct)return direct;const record=records.find(n=>n.id===previewId);return record?{...record,kind:"record" as const,color:colors[record.state]}:null;},[previewId,scene,records]);
   const previewRecords=preview?.kind==="world"?records.filter(r=>r.world===preview.id&&!r.id.startsWith("feature:")).slice(0,5):preview?records.filter(r=>r.parent===preview.id||r.relatedIds?.includes(preview.id)).slice(0,5):[];
   useEffect(()=>setPreviewId(null),[current]);
   const navigate=(id:string)=>{const found=metadataCurrent?.records.find(row=>row.id===id);const catalog=found?[...records,found]:records;const p=nexusPath(catalog,id);const next=p[p.length-1];if(found&&metadataCurrent&&!records.some(row=>row.id===id)){setSelectedMetadata({record:found,revision:metadataCurrent.revision});if(metadataCurrent.revision!==snapshot?.workspaceRevision)refresh();}else if(next!==selectedMetadata?.record.id)setSelectedMetadata(null);if(next===current&&!missing)return;setNavigation(prev=>advanceNexusTrail(prev,p));setQuery("");setFilter("all");setVisited(true);};
@@ -280,7 +280,7 @@ function NexusWorkspace({ownerId,localBridge,sessionEpoch}:{ownerId:string|null;
     <div className="nexus-grid" data-expanded={expanded&&graphics} data-support={supportOpen}>
       <div className="nexus-main">
         {query&&renderRecords()}
-        {graphics&&<NexusCanvas scene={visualScene} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions}/>}
+        {graphics&&<NexusCanvas scene={visualScene} records={records} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions}/>}
         {preview&&preview.id!==current&&<section className="nexus-panel nexus-peek" aria-label="Node preview"><div className="nexus-panel-head"><h2><Eye size={16}/> {preview.name}</h2><button type="button" className="nexus-icon-button" aria-label="Close node preview" onClick={()=>setPreviewId(null)}>×</button></div><p className="nexus-muted">{preview.detail} · {stateNames[preview.state]}</p><div className="nexus-peek-links">{previewRecords.map(row=><button key={row.id} type="button" onClick={()=>navigate(row.id)}>{row.name}<ArrowUpRight size={12}/></button>)}</div><div className="nexus-buttons"><button type="button" className="nexus-primary" onClick={()=>navigate(preview.id)}>Enter world <ArrowUpRight size={14}/></button>{preview.kind==="world"&&<button type="button" aria-pressed={favorites.includes(preview.id)} onClick={()=>toggleFavorite(preview.id)}>{favorites.includes(preview.id)?"Unpin world":"Pin world"}</button>}</div></section>}
         <div className="nexus-stats" aria-label="Operational metrics">{counts.map(({name,value,detail,Icon,tone})=><div className="nexus-stat" data-tone={tone} key={name}><span className="nexus-stat-icon"><Icon size={19}/></span><div><span className="nexus-small">{name}</span><strong>{value}</strong><span className="nexus-micro">{detail}</span></div></div>)}</div>
         {!query&&renderRecords()}
