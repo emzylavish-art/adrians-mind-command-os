@@ -27,7 +27,7 @@
   container: trading / inline-size;
 }
 .at-shell * { box-sizing: border-box; }
-.at-shell button, .at-shell input, .at-shell select { font: inherit; }
+.at-shell :where(button, input, select) { font: inherit; }
 .at-shell button { cursor: pointer; }
 .at-shell button:disabled { opacity: .48; cursor: not-allowed; }
 .at-shell button:focus-visible, .at-shell a:focus-visible, .at-shell input:focus-visible,
@@ -267,3 +267,8 @@ html[data-theme="light"] .at-decision, html[data-theme="light"] .at-watch-label 
 @media (prefers-reduced-motion: reduce) {
   .at-shell * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+.at-chart-reading { position: absolute; top: 3px; right: 8px; display: grid; gap: 2px; padding: 6px 9px; border: 1px solid var(--at-line); border-radius: 8px; background: var(--at-panel2); color: var(--at-fg); pointer-events: none; font-size: 11px; box-shadow: 0 3px 12px #0002; }
+.at-chart-reading strong { font-weight: 600; }
+.at-chart-reading span { color: var(--at-muted); font-size: 9px; }
+@container trading-main (max-width: 420px) { .at-chart-reading { position: static; align-self: end; margin-top: 4px; } .at-plot { flex-direction: column; align-items: stretch; } .at-watch-label { font-size: 9px; } }

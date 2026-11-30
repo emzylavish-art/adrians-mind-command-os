@@ -71,7 +71,7 @@ export function TradingFrame({page,pages,onNavigate,book,freshness,receivedAt,ex
                 <span>{halted?"Emergency stop on":!book?"Not connected":book.role==="member"?"Separate account":book.bridgeFresh===true?"Recent snapshot":book.bridgeFresh===false?"Historical snapshot":"Unverified snapshot"}</span>
               </summary>
               <div className="at-status-popover">
-                <p>{freshness}</p>
+                <p>Status: {freshness}</p>
                 {receivedAt!==undefined&&<p>Shared {new Date(receivedAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})} · expires {expiresAt!==undefined?new Date(expiresAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):"—"}</p>}
                 <p>{book?.generatedAt?"Book recorded "+new Date(book.generatedAt).toLocaleString()+". ":""}One-time, consent-based data; not live quotes. Requested answers may remain in conversation history.</p>
                 <div className="at-actions">{authLink}{book&&<button type="button" className="at-button" onClick={onClear}>Clear shared book</button>}</div>
@@ -101,6 +101,7 @@ function Chart({book,mode,range,onMode,onRange,selected,onSelected}:{book?:Paper
   const values=points.filter(p=>numeric(p[mode]));
   const chosen=values.find(p=>p.date===selected)??values[values.length-1];
   const fmt=mode==="drawdown"?pct:n;
+  const selectedValue=chosen?fmt(chosen[mode]):null;
   const nums=values.map(p=>p[mode] as number);
   const low=nums.length?Math.min(...nums,...(mode==="equity"?[]:[0])):0;
   const high=nums.length?Math.max(...nums,...(mode==="equity"?[]:[0])):1;
@@ -127,7 +128,7 @@ function Chart({book,mode,range,onMode,onRange,selected,onSelected}:{book?:Paper
       {mode!=="net"&&segments.filter(v=>v.length===1).map(v=><circle key={v[0].date} cx={x(v[0].date)} cy={y(v[0][mode] as number)} r="3" fill="#65d9ad"/>)}
       {chosen&&<g><line x1={x(chosen.date)} x2={x(chosen.date)} y1="20" y2="168" className="at-axis"/><circle cx={x(chosen.date)} cy={y(chosen[mode] as number)} r="4" fill="#d6bb8c" stroke="#10221c" strokeWidth="1.5"/></g>}
       {axisDates.map(p=><text key={p.date} x={x(p.date)} y="185" textAnchor={p===points[0]?"start":p===points[points.length-1]?"end":"middle"} className="at-chart-text">{p.date.slice(5)}</text>)}
-    </svg>{!values.length&&<div className="at-chart-empty"><TradingGlyph name="markets"/><strong>{book?"No valid recorded observations":"Share your paper book"}</strong><span>{book?"No line is drawn for unavailable data.":"Portfolio history will appear here after consent."}</span></div>}</div>
+    </svg>{chosen&&<div className="at-chart-reading" aria-live="polite"><strong>{selectedValue}{mode==="drawdown"?"":" USDT"}</strong><span>{chosen.date} · recorded</span></div>}{!values.length&&<div className="at-chart-empty"><TradingGlyph name="markets"/><strong>{book?"No valid recorded observations":"Share your paper book"}</strong><span>{book?"No line is drawn for unavailable data.":"Portfolio history will appear here after consent."}</span></div>}</div>
     <div className="at-chart-footer">{chosen?<><label>Recorded day <select aria-label="Inspect recorded day" value={chosen.date} onChange={e=>onSelected(e.target.value)}>{values.map(p=><option key={p.date} value={p.date}>{p.date}</option>)}</select></label><strong>{fmt(chosen[mode])}{mode!=="drawdown"?" USDT":""}</strong></>:<span>No simulated or placeholder market series.</span>}<span>Daily ledger · {values.length} readings</span></div>
   </Panel>;
 }
