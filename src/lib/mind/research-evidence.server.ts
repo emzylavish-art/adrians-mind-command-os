@@ -77,7 +77,13 @@ export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth
   const evidence = result.evidence ?? [];
   const inspected = evidence.filter((item) => item.status === "inspected");
   const findings: ResearchEvidenceReport["findings"] = inspected.map((source) => ({ text: source.excerpt, sourceUrls: [source.url], status: "source-excerpt" }));
-  if (result.providerAnswer) findings.push({ text: result.providerAnswer, sourceUrls: result.citations.map((citation) => citation.url), status: "provider-synthesis" });
+  // Preserve the answer without implying every returned link supports every sentence.
+  if (result.providerAnswer) findings.push({ text: result.providerAnswer, sourceUrls: [], status: "provider-synthesis" });
+  const citationUrls = new Set(result.citations.map((citation) => citation.url));
+  for (const claim of result.claims ?? []) {
+    const sourceUrls = [...new Set(claim.sourceUrls.filter((url) => citationUrls.has(url)))];
+    if (claim.text.trim() && sourceUrls.length) findings.push({ text: claim.text, sourceUrls, status: "provider-synthesis" });
+  }
   const conflicts: ResearchEvidenceReport["conflicts"] = inspected.filter((source) => /\b(?:however|contrary|disput|inconsistent|conflict|limitation|not supported)\w*/i.test(source.excerpt))
     .map((source) => ({ text: source.excerpt, sourceUrls: [source.url], status: "requires-review" }));
   const steps = result.steps ?? [{ query: "", ok: result.ok, count: result.citations.length, status: "succeeded" as const }];
@@ -88,7 +94,7 @@ export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth
     unattemptedQueries: steps.filter((step) => step.status === "unattempted").length,
     uncertainties: [
       ...(evidence.some((source) => source.status !== "inspected") ? ["Some sources are discovered links, search snippets, or inaccessible pages; their claims are not verified."] : []),
-      ...(result.providerAnswer ? ["Provider synthesis is preserved with its attribution; source support has not been independently verified claim by claim."] : []),
+      ...(result.providerAnswer ? ["Provider synthesis is preserved separately from source excerpts. Only explicit provider-cited claims carry links; those links have not been independently verified as supporting the claim."] : []),
       ...(conflicts.length ? ["Qualifying or conflicting passages require review; matching wording is not proof that two sources contradict each other."] : []),
       "Different domains do not establish independent evidence. No exhaustive contradiction assessment or factual verification is claimed.",
       ...steps.filter((step) => !step.ok).map((step) => `${step.status === "unattempted" ? "Not attempted" : "Unresolved search"}: ${step.query}`),

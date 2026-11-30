@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fairResearchCitations, performDeepResearch, type ResearchSource } from "./research.ts";
-import { inspectResearchSource, enrichResearchResult } from "./research-evidence.server.ts";
+import { inspectResearchSource, enrichResearchResult, buildEvidenceReport } from "./research-evidence.server.ts";
 import { searchWithGrok } from "./xai-search.ts";
 import { researchConfigFingerprint, assertResearchRetry } from "./research-service.server.ts";
 import { researchFollowupContext, mergeResearchEvidence } from "./research-followup.ts";
@@ -102,4 +102,13 @@ test("AA035 multi-skill planning is bounded, explains dependencies, and grants n
   const disabled = planSkillUse("projects and notes", { automatic: { notes: false } });
   assert(!disabled.steps.some((step) => step.skillId === "notes")); assert(disabled.omitted.some((item) => item.includes("disabled")));
   const external = planSkillUse("Use Gmail and Notion"); assert(external.steps.every((step) => step.status === "blocked"));
+});
+
+
+test("provider synthesis never assigns all discovered links to every claim", () => {
+  const first = { title: "First", url: "https://example.com/first" };
+  const second = { title: "Second", url: "https://example.com/second" };
+  const report = buildEvidenceReport({ ok: true, configured: true, citations: [first, second], error: "", providerAnswer: "Unattributed synthesis.", claims: [{ text: "A provider-cited statement.", sourceUrls: [first.url, first.url, "https://example.com/unreturned"], kind: "provider-cited" }] }, "quick");
+  assert.deepEqual(report.findings.map(({ text, sourceUrls }) => ({ text, sourceUrls })), [{ text: "Unattributed synthesis.", sourceUrls: [] }, { text: "A provider-cited statement.", sourceUrls: [first.url] }]);
+  assert.ok(report.findings.every((finding) => finding.status === "provider-synthesis"));
 });
