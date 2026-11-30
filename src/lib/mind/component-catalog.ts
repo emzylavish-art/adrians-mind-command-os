@@ -1,6 +1,35 @@
 /** Source-backed discovery records. A package is neither an installed app nor an executable tool. */
-import { directoryMatches } from "./connector-directory.ts";
-export type ComponentRecord = { slug: string; title: string; category: string; logo: string; tree: string; sourceUrl: string };
+import { curatedConnectors, directoryMatches, publisherConnectors, type DirectoryModelName, type DirectoryOauthName } from "./connector-directory.ts";
+export type ComponentSetup =
+  | { kind: "oauth"; name: DirectoryOauthName }
+  | { kind: "provider"; name: DirectoryModelName }
+  | { kind: "remote"; name: string; endpoint: string };
+export type ComponentRecord = { slug: string; title: string; category: string; logo: string; tree: string; sourceUrl: string; description?: string; setup?: ComponentSetup };
+/** Only explicitly reviewed native integrations can be routed from a source package.
+ * Never infer executable capability, authentication, or an endpoint from upstream package metadata.
+ */
+const oauthPackages: Record<string, DirectoryOauthName> = {
+  github:"GitHub", notion:"Notion", gmail:"Gmail", google_drive:"Google Drive", google_calendar:"Google Calendar", youtube:"YouTube", vercel:"Vercel",
+};
+const modelPackages: Record<string, {name: DirectoryModelName; title: string}> = {
+  openai:{name:"OpenAI",title:"OpenAI API"}, anthropic:{name:"Claude",title:"Claude"}, google_gemini:{name:"Gemini",title:"Gemini"}, openrouter:{name:"OpenRouter",title:"OpenRouter"}, xai:{name:"Grok",title:"Grok"},
+};
+const remotePackages: Record<string,string> = {supabase:"Supabase",cloudflare:"Cloudflare"};
+export function componentNativeSetup(slug:string): {setup:ComponentSetup;description:string}|undefined {
+  if(Object.hasOwn(oauthPackages,slug)){
+    const name=oauthPackages[slug],service=curatedConnectors.find(row=>row.title===name);
+    if(service)return {setup:{kind:"oauth",name},description:service.description};
+  }
+  if(Object.hasOwn(modelPackages,slug)){
+    const {name,title}=modelPackages[slug],service=curatedConnectors.find(row=>row.title===title);
+    if(service)return {setup:{kind:"provider",name},description:service.description};
+  }
+  if(Object.hasOwn(remotePackages,slug)){
+    const name=remotePackages[slug],service=curatedConnectors.find(row=>row.title===name);
+    if(service?.endpoint)return {setup:{kind:"remote",name,endpoint:service.endpoint},description:service.description};
+  }
+  return undefined;
+}
 const sourceRepo = "https://github.com/PipedreamHQ/pipedream";
 const reviewed: Record<string, readonly [string,string,string]> = {
   "github": [
@@ -97,13 +126,15 @@ export function parseComponentCatalog(input: unknown) {
     const tree = typeof row.tree === "string" ? row.tree : "";
     if (!/^[a-zA-Z0-9_.-]{1,100}$/.test(slug) || slug === "." || slug === ".." || !/^[a-f0-9]{40}$/.test(tree) || entries.has(slug)) throw new Error("Malformed or duplicate component");
     const mark = Object.hasOwn(reviewed,slug) ? reviewed[slug] : undefined;
-    entries.set(slug,{slug, title: mark?.[2] || slug.replace(/^_/, "").replace(/[_-]+/g," "), category: mark?.[1] || "Uncategorized", logo: mark ? "/brand/logos/"+mark[0]+".svg" : "",tree,sourceUrl: sourceRepo+"/tree/"+raw.commit+"/components/"+encodeURIComponent(slug)});
+    const native=componentNativeSetup(slug);
+    const description=native?.description ?? (mark ? publisherConnectors.find(row=>row.title===mark[2])?.description : undefined);
+    entries.set(slug,{slug, title: mark?.[2] || slug.replace(/^_/, "").replace(/[_-]+/g," "), category: mark?.[1] || "Uncategorized", logo: mark ? "/brand/logos/"+mark[0]+".svg" : "",tree,sourceUrl: sourceRepo+"/tree/"+raw.commit+"/components/"+encodeURIComponent(slug), ...(description?{description}:{}),...(native?{setup:native.setup}:{})});
   }
   if (!entries.size) throw new Error("Empty component catalogue");
   return {commit:raw.commit,tree:raw.tree,entries:[...entries.values()]};
 }
-export function filterComponents(rows: readonly ComponentRecord[], query: string, category: string) {
-  return rows.filter(row => (!category || row.category === category) && directoryMatches(query,row.slug,row.title,row.category));
+export function filterComponents(rows: readonly ComponentRecord[], query: string, category: string, supportedOnly = false) {
+  return rows.filter(row => (!supportedOnly || Boolean(row.setup)) && (!category || row.category === category) && directoryMatches(query,row.slug,row.title,row.category,row.description || ""));
 }
 /** Keep UI rendering bounded even when the indexed collection has 100,000 records. */
 export function catalogPage<T>(rows: readonly T[], page: number, size = 12) {
