@@ -1091,11 +1091,27 @@ export function hasUnresolvedRunOutcome(run: AgentRun): boolean {
     || run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain";
 }
 
-/** Clear only explicitly selected terminal records; unresolved dispatches and active parents retain evidence. */
+/** Clear only explicitly selected terminal records; active or unresolved delegation groups retain evidence. */
 export function clearFinishedRuns(ws: Workspace, ids: string[]): Workspace {
   const selected = new Set(ids);
-  const active = new Set(ws.runs.filter(run => !TERMINAL.has(run.state)).map(run => run.id));
-  const removed = new Set(ws.runs.filter(run => selected.has(run.id) && TERMINAL.has(run.state) && !hasUnresolvedRunOutcome(run) && (!run.parentId || !active.has(run.parentId))).map(run => run.id));
+  // Keep a delegation group intact while any member can still execute or has
+  // an uncertain outcome. In particular, deleting a terminal legacy parent
+  // can erase the only schedule-ownership receipt for an unresolved child.
+  const links = new Map<string, string[]>();
+  const link = (from: string, to: string) => links.set(from, [...(links.get(from) ?? []), to]);
+  for (const run of ws.runs) if (run.parentId) {
+    link(run.id, run.parentId);
+    link(run.parentId, run.id);
+  }
+  const pending = ws.runs.filter(run => !TERMINAL.has(run.state) || hasUnresolvedRunOutcome(run)).map(run => run.id);
+  const protectedIds = new Set(pending);
+  for (let index = 0; index < pending.length; index++) {
+    for (const id of links.get(pending[index]!) ?? []) if (!protectedIds.has(id)) {
+      protectedIds.add(id);
+      pending.push(id);
+    }
+  }
+  const removed = new Set(ws.runs.filter(run => selected.has(run.id) && TERMINAL.has(run.state) && !protectedIds.has(run.id)).map(run => run.id));
   return { ...ws,
     runs: ws.runs.filter(run => !removed.has(run.id)),
     runEvents: ws.runEvents.filter(event => !removed.has(event.runId)),

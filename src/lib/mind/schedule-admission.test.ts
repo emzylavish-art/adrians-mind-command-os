@@ -265,3 +265,36 @@ test("V-003: a successful policy skip clears prior admission status; legacy stat
   assert.equal(stepped.schedules[0]?.lastAdmissionError, undefined);
   assert.equal(stepped.schedules[0]?.lastExecutionError, "");
 });
+
+test("V-003 / AA112: cleanup preserves legacy ownership and unresolved delegated work", () => {
+  const { ws, run } = setup({ lastQueuedRunId: "legacy-root", overlapPolicy: "queue", missedPolicy: "latest" });
+  const root = run("legacy-root", { state: "completed" });
+  const child = run("legacy-child", { state: "failed", parentId: root.id, depth: 1, stopDispatchOutcome: "outcome_unknown" });
+  const sibling = run("known-sibling", { state: "completed", parentId: root.id, depth: 1 });
+  const unrelated = run("unrelated", { state: "completed" });
+  const initial = roundtrip({ ...ws, runs: [root, child, sibling, unrelated] });
+  const cleaned = clearFinishedRuns(initial, [root.id, child.id, sibling.id, unrelated.id]);
+  assert.deepEqual(cleaned.runs.map(item => item.id), [root.id, child.id, sibling.id]);
+  assert.equal(cleaned.schedules[0]?.lastQueuedRunId, root.id);
+  const due = runDueSchedules(roundtrip(cleaned), NOW, "hosted-worker");
+  assert.equal(due.runs.length, 3);
+  assert.match(due.schedules[0]?.lastAdmissionError ?? "", /unresolved outcome/);
+  assert.equal(due.schedules[0]?.nextRunAt, DUE);
+});
+
+test("V-003 / AA112: active child and unresolved parent protect the connected delegation group", () => {
+  const { ws, run } = setup();
+  const root = run("root", { state: "completed" });
+  const child = run("child", { parentId: root.id, depth: 1, state: "running" });
+  const sibling = run("sibling", { parentId: root.id, depth: 1, state: "completed" });
+  const other = run("other", { state: "completed" });
+  const active = { ...ws, runs: [root, child, sibling, other] };
+  assert.deepEqual(clearFinishedRuns(active, [root.id, sibling.id, other.id]).runs.map(item => item.id), [root.id, child.id, sibling.id]);
+  const unknownParent = { ...active, runs: [
+    { ...root, state: "failed" as const, modelOperation: { id: "fixture-model", state: "uncertain" as const, provider: "fixture" } },
+    { ...child, state: "completed" as const }, sibling, other,
+  ] };
+  assert.deepEqual(clearFinishedRuns(unknownParent, [child.id, sibling.id, other.id]).runs.map(item => item.id), [root.id, child.id, sibling.id]);
+  const resolved = { ...active, runs: [root, { ...child, state: "completed" as const }, sibling, other] };
+  assert.deepEqual(clearFinishedRuns(resolved, [root.id, child.id, sibling.id]).runs.map(item => item.id), [other.id]);
+});
