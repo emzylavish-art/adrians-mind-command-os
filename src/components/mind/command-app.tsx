@@ -6808,7 +6808,7 @@ ${message.content}`;
       {!speakStageOpen && operator.field}
       {showGlobalMicrophoneBanner({ taskRecording, dictating: dictation.phase === "recording", voiceListening, voiceMuted }) && <p role="status" className="fixed top-2 right-3 z-[180] rounded-panel bg-surface px-3 py-2 text-sm">Microphone in use</p>}
       <MenuMotion />
-      {navOpen ? <button type="button" className="fixed inset-0 md:hidden" aria-label="Close menu" style={{ zIndex: 150, background: "transparent" }} onClick={() => setNavOpen(false)} /> : null}
+      {navOpen ? <button type="button" data-at-drawer-backdrop className="fixed inset-0 md:hidden" aria-label="Close menu" style={{ zIndex: 150, background: "transparent" }} onClick={() => setNavOpen(false)} /> : null}
       <WorkspaceShortcuts key={draftOwner ?? "guest"} collapsed={railCollapsed} onToggle={() => setRailCollapsed(value => !value)} items={[
         { id: "command", label: "Home", icon: Home, current: view === "command", open: () => setView("command") },
         { id: "speak", label: "Speak", icon: Volume2, current: speakStageOpen, open: openSpeakStage },
@@ -6837,10 +6837,10 @@ ${message.content}`;
           >
             <Search size={20} strokeWidth={1.75} />
           </button>
-          <button ref={navCloseRef} type="button" className="grid size-11 place-items-center rounded-full bg-white/8 md:hidden" aria-label="Close menu" onClick={() => setNavOpen(false)}>
+          <button ref={navCloseRef} type="button" data-at-host-close className="grid size-11 place-items-center rounded-full bg-white/8 md:hidden" aria-label="Close menu" onClick={() => setNavOpen(false)}>
             <span className="icon-x" aria-hidden="true" />
           </button>
-          <button type="button" className="hidden size-11 place-items-center rounded-full bg-white/8 md:grid" aria-label="Collapse sidebar" onClick={() => {
+          <button type="button" data-at-host-collapse className="hidden size-11 place-items-center rounded-full bg-white/8 md:grid" aria-label="Collapse sidebar" onClick={() => {
             setRailCollapsed(true);
             requestAnimationFrame(() => document.getElementById("workspace-sidebar-visibility")?.focus());
           }}>
@@ -7075,7 +7075,7 @@ ${message.content}`;
       <main ref={pinMainColumn} className="main-stage page-enter flex min-h-0 min-w-0 flex-1 flex-col" inert={navOpen}>
         <h1 className="sr-only">Adrian’s Mind OS</h1>
         <header className="topbar flex flex-nowrap items-center gap-2 px-3 py-3 md:gap-3 md:px-5" ref={(node) => { if (view !== "chat" && view !== "command") node?.style.setProperty("overflow", "visible", "important"); else node?.style.removeProperty("overflow"); }}>
-         <button type="button" className="grid size-11 shrink-0 place-items-center rounded-panel border border-line md:hidden" aria-label="Open menu" onClick={openNav}>
+         <button type="button" data-at-host-menu className="grid size-11 shrink-0 place-items-center rounded-panel border border-line md:hidden" aria-label="Open menu" onClick={openNav}>
            <Menu className="size-4" />
          </button>
           <div className="surface-switch relative shrink-0">
