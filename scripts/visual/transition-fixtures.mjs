@@ -650,6 +650,72 @@ try {
     }
     return { privateReadsBeforeConsent: 0, nativeCategories: 7, groupedDestinations: 16, commands: 0 };
   });
+
+  await check(embeddedPage, "trading-compact-category-navigation", async () => {
+    const oldSize = embeddedPage.viewportSize();
+    const desk = embeddedPage.getByRole("region", { name: "Paper trading desk" });
+    const nav = desk.getByRole("navigation", { name: "Trading sections" });
+    const captures = [];
+    try {
+      for (const width of [390, 320, 768]) {
+        await embeddedPage.setViewportSize({ width, height: width === 768 ? 1024 : 844 });
+        await nav.getByRole("button", { name: "Overview", exact: true }).click();
+        await desk.getByTestId("trading-reference-overview").waitFor();
+        const overview = desk.getByTestId("trading-reference-overview");
+        assert.equal(await overview.locator(".at-panel:visible").count(), 1, "Only portfolio chart is shown in compact overview");
+        assert.equal(await overview.locator(".at-kpi:visible").count(), 4);
+        assert.equal(await overview.locator(".at-mobile-directory").getAttribute("open"), null);
+        assert.ok(await overview.evaluate(node => node.scrollWidth <= node.clientWidth + 1), "Compact overview overflow");
+        const overviewHeight = await overview.evaluate(node => Math.round(node.getBoundingClientRect().height));
+        assert.ok(overviewHeight < 1250, "Compact overview is too tall: "+overviewHeight);
+        const moreMenu=nav.getByRole("combobox", { name: "More Trading sections" });
+        await moreMenu.selectOption("risk");
+        const risk=desk.getByRole("combobox", { name: "Risk view" });
+        await risk.waitFor();
+        assert.equal(await desk.locator('[data-at-group="controls"]:visible').count(), 1);
+        await risk.selectOption("graduation");
+        assert.equal(await desk.locator('[data-at-group="graduation"]:visible').count(), 1);
+        assert.equal(await desk.locator('[data-at-group="controls"]:visible').count(), 0);
+        await risk.selectOption("limits");
+        assert.equal(await desk.locator('[data-at-group="limits"]:visible').count(), 1);
+        await risk.selectOption("receipts");
+        assert.equal(await desk.locator('[data-at-group="receipts"]:visible').count(), 1);
+        for (const [page,label,group] of [["fleet","Fleet view","architecture"],["accounts","Accounts view","capital"],["system","System view","recovery"]]) {
+          await moreMenu.selectOption(page);
+          const chooser=desk.getByRole("combobox",{name:label});
+          await chooser.selectOption(group);
+          assert.equal(await desk.locator('[data-at-group="'+group+'"]:visible').count(),1);
+          assert.equal(await desk.locator(".at-group:visible").count(),1);
+        }
+        await nav.getByRole("button",{name:"Operations",exact:true}).click();
+        await desk.getByRole("combobox",{name:"Operations view"}).selectOption("decisions");
+        assert.equal(await desk.locator('[data-at-group="decisions"]:visible').count(),1);
+        await nav.getByRole("button",{name:"Markets & research",exact:true}).click();
+        await desk.getByRole("combobox",{name:"Markets view"}).selectOption("forecasts");
+        await desk.getByRole("combobox",{name:"Market instrument"}).selectOption("SOL-MEME");
+        assert.equal(await desk.getByRole("heading",{name:"SOL-MEME · forecast history",exact:true}).count(),1);
+        await nav.getByRole("button",{name:"Overview",exact:true}).click();
+        await overview.locator(".at-mobile-directory > summary").click();
+        assert.equal(await overview.locator(".at-mobile-directory-grid button:visible").count(),6);
+        await overview.locator(".at-mobile-directory-grid").getByRole("button",{name:"AI fleet",exact:true}).click();
+        await desk.getByRole("combobox",{name:"Fleet view"}).waitFor();
+        await nav.getByRole("button",{name:"Overview",exact:true}).click();
+        captures.push({width,overviewHeight});
+        await embeddedPage.screenshot({path:resolve(output,"trading-compact-"+width+".png"),fullPage:false});
+      }
+    } finally {
+      if(oldSize)await embeddedPage.setViewportSize(oldSize);
+    }
+    await nav.getByRole("button",{name:"Overview",exact:true}).click();
+    assert.equal(await desk.locator(".at-panel:visible").count(),7);
+    await embeddedPage.locator("[data-at-host-menu]").click();
+    const drawer=embeddedPage.locator('#workspace-sidebar[aria-modal="true"]');
+    await drawer.waitFor();
+    await drawer.locator("[data-at-host-close]").click();
+    await drawer.waitFor({state:"hidden"});
+    assert.equal(await embeddedPage.locator("#workspace-sidebar:visible").count(),0);
+    return {compactWidths:captures,allCategoryViews:true,desktopPanels:7,hostMenuRestored:true};
+  });
   await navigate(embeddedPage, embeddedChat, "chat");
   await check(embeddedPage, "social-shared-workspace-entry-exit-and-resize", async () => {
     const message = embeddedPage.locator("form.thread-composer").getByRole("textbox", { name: "Message", exact: true });
