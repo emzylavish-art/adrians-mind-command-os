@@ -1249,6 +1249,19 @@ try {
           await shot.waitForTimeout(1300);
           // Capture unmodified actual viewport and the real rendered 3D scene.
           await shot.screenshot({path:resolve(output,"nexus-"+device.name+"-initial-viewport.png")});
+          assert.equal(await scene.getAttribute("data-nexus-state"),"ready");
+          assert.ok(await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).isVisible());
+          // Every graph-world button is a real projected hit target in the 3D renderer.
+          const spatial=scene.getByTestId("nexus-spatial-node-agents");
+          await spatial.waitFor({state:"visible",timeout:10000});
+          if(device.touch){
+            assert.ok(await scene.getByRole("button",{name:"Next scene page",exact:true}).isVisible());
+            await scene.getByRole("button",{name:"Next scene page",exact:true}).tap();
+            await scene.getByTestId("nexus-spatial-node-models").waitFor({state:"visible",timeout:10000});
+            await scene.getByRole("button",{name:"Previous scene page",exact:true}).tap();
+            await spatial.waitFor({state:"visible",timeout:10000});
+          }
+
           await scene.scrollIntoViewIfNeeded();
           await scene.screenshot({path:resolve(output,"nexus-"+device.name+"-overview-3d.png")});
           const before=await canvas.screenshot();
@@ -1257,7 +1270,14 @@ try {
           const after=await canvas.screenshot();
           assert.notEqual(createHash("sha256").update(before).digest("hex"),createHash("sha256").update(after).digest("hex"),"Zoom must change the rendered canvas");
           await scene.getByRole("button",{name:"Reset camera",exact:true}).click();
-          await nexus.getByTestId("nexus-enter-infrastructure").click();
+          if(device.touch){
+            // Use the real page navigation to reach the third sector, then tap its projected label.
+            await scene.getByRole("button",{name:"Next scene page",exact:true}).tap();
+            await scene.getByRole("button",{name:"Next scene page",exact:true}).tap();
+          }
+          const target=scene.getByTestId("nexus-spatial-node-infrastructure");
+          await target.waitFor({state:"visible",timeout:10000});
+          if(device.touch)await target.tap();else await target.click();
           await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
           await scene.scrollIntoViewIfNeeded();
           await shot.waitForTimeout(900);
@@ -1265,7 +1285,7 @@ try {
           await shot.screenshot({path:resolve(output,"nexus-"+device.name+"-world-viewport.png")});
           await nexus.getByTestId("nexus-back").click();
           await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
-          return {device:device.name,webglCanvas:true,zoomChangedPixels:true,worldNavigation:true,fixture:"Synthetic development records; not production/private data"};
+          return {device:device.name,webglCanvas:true,zoomChangedPixels:true,worldNavigation:true,projectedSpatialClick:true,mobileSectorPaging:device.touch,fixture:"Synthetic development records; not production/private data"};
         });
       } finally {await capture.close();}
     }

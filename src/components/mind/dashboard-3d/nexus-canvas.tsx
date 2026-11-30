@@ -30,7 +30,7 @@ type Point={node:Positioned;radius:number};
 const origin={x:0,y:0,z:0};
 export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScene;onEnter:(id:string)=>void;world:string;viewPositions:MutableRefObject<Map<string,Vector>>}){
  const host=useRef<HTMLDivElement>(null),api=useRef<GraphApi|null>(null),enter=useRef(onEnter),orbitRef=useRef(true);
- const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true);
+ const [size,setSize]=useState({width:typeof window!=="undefined"&&window.innerWidth<700?390:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true);
  const worldSeen=useRef(world);const effectivePage=worldSeen.current===world?page:0;
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":"wide");
@@ -43,7 +43,7 @@ export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScen
  useEffect(()=>{if(page>=pageData.pages)setPage(pageData.pages-1);},[page,pageData.pages]);
  useEffect(()=>{if(api.current){api.current.controls().enabled=orbit;}},[orbit]);
  useEffect(()=>{
-  const mount=host.current;if(!mount)return;
+  const element=host.current;if(!element)return;const mount:HTMLDivElement=element;
   let disposed=false,failed=false,instance:GraphApi|null=null,observer:ResizeObserver|null=null,frame=0,enterTimer:ReturnType<typeof setTimeout>|null=null,previousKey="",preSavedKey="";
   let environment:{group:import("three").Group;dispose:()=>void}|null=null;
   let environmentKey="",art:ReturnType<typeof import("./nexus-scene-art").createNexusArt>|null=null;

@@ -123,3 +123,11 @@
 .nexus-sector-nav small{color:#a5aec9;font-size:9px}
 .nexus-root .nexus-sector-nav button{min-width:35px;min-height:33px;padding:5px}
 @container nexus (max-width:700px){.nexus-root .nexus-node-label{min-height:27px;max-width:92px;padding:3px 5px}.nexus-root .nexus-node-label strong{font-size:10px}.nexus-node-label small{font-size:8px}.nexus-root .nexus-core-label strong{font-size:11px}.nexus-root .nexus-sector-nav button{min-width:44px;min-height:44px}.nexus-scene-hint{display:none}.nexus-canvas{height:clamp(290px,44dvh,390px)}}
+
+/* Override workspace heading defaults only inside Command Nexus, including 200% zoom. */
+.nexus-root .nexus-heading h1{font-size:clamp(22px,2.4vw,31px)!important;font-weight:650!important;line-height:1.14!important}
+.nexus-root .nexus-panel h2,.nexus-root .nexus-panel h3{font-size:13px!important;font-weight:650!important;line-height:1.3!important}
+.nexus-root .nexus-muted{font-size:12px!important;line-height:1.45!important}
+.nexus-root .nexus-search{font-size:12px!important;min-height:36px!important}
+.nexus-root .nexus-toolbar-actions{justify-content:flex-start}
+@container nexus (max-width:430px){.nexus-root .nexus-heading h1{font-size:21px!important}.nexus-root .nexus-heading .nexus-muted{font-size:11px!important}.nexus-toolbar-actions{display:grid;grid-template-columns:minmax(100px,1fr) auto auto 44px;gap:5px}.nexus-toolbar-actions>button:last-child:not([aria-label]){grid-column:auto}.nexus-toolbar-actions .nexus-select select{width:100%;max-width:none}.nexus-toolbar-actions button{gap:5px}.nexus-root .nexus-toolbar-actions button{font-size:11px!important}.nexus-root .nexus-node-label{min-height:31px}.nexus-frame{padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}}
