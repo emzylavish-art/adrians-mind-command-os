@@ -70,7 +70,11 @@
           "file": "src/lib/mind/agent-run.server.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideFetchSite",
+            "read.body.expectedOwnerId !== userId",
+            "await readAuthorizedAgentContext(userId, read.body)",
+            "readAuthorizedNativeConnector(userId, native",
+            "await haltIsOn(userId)"
           ]
         }
       ]
@@ -2541,18 +2545,19 @@
           "file": "src/lib/mind/native-connector-read.server.ts",
           "requires": [
             "stillAuthorized",
-            "redirect: \"error\""
+            "redirect: \"error\"",
+            "allowSharedMindRequest(\"operator-native-read\", ownerId, 8)",
+            "readHaltState(ownerId)",
+            "resolveOAuthAccessToken({ ownerId",
+            "latest.grant.grantGeneration === grant.grant.grantGeneration",
+            "latest.token === grant.token"
           ]
         }
       ],
       "requiredInExport": [
         ".middleware([authMiddleware])",
         "data.owner !== context.userId",
-        "allowMindRequest(\"operator-native-read\", context.userId, 8)",
-        "readHaltState(context.userId)",
-        "resolveOAuthAccessToken({ ownerId: context.userId",
-        "latest.grant.grantGeneration === grant.grant.grantGeneration",
-        "latest.token === grant.token"
+        "readAuthorizedNativeConnector(context.userId, data.request, data.notionWorkspaceId)"
       ]
     },
     {

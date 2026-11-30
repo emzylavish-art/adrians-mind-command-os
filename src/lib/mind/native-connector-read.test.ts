@@ -29,3 +29,12 @@ test("Notion search always uses the fixed read-only search endpoint; query text 
   }});
   assert.equal(result.ok, true); assert.match(result.text, /Blueprint/); assert.equal(calls, 1);
 });
+
+ test("A canceled native connector request performs no network read", async () => {
+  const controller = new AbortController(); controller.abort();
+  let sent = 0;
+  const result = await executeNativeRead(owner, { connector: "google_drive", query: "invoice" }, fixture("google_drive", "https://www.googleapis.com/auth/drive.readonly"), "fixture-secret", {
+    signal: controller.signal, stillAuthorized: async () => true, fetch: async () => { sent++; return Response.json({}); }
+  });
+  assert.equal(result.ok, false); assert.equal(sent, 0);
+ });

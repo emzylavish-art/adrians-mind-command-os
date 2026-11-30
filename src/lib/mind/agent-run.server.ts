@@ -14,6 +14,7 @@ import { resolveDatabaseUrl } from "../env.server.ts";
 import { governedModelCall } from "./resource-governor.server.ts";
 import { normalizeProviderReceipt } from "./provider-call.ts";
 import { readAuthorizedAgentContext } from "./memory/dispatch-policy.server.ts";
+import { nativeReadRequest } from "./native-connector-read.ts";
 
 const MAX_BODY = 2_500_000;
 
@@ -50,7 +51,10 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   const body: { goal?: unknown; projects?: unknown; chats?: unknown; notes?: unknown; modelTier?: unknown; images?: unknown; operationId?: unknown; projectId?: unknown; taskId?: unknown } = read.body;
   if (body.operationId !== undefined && (typeof body.operationId !== "string" || !/^[A-Za-z0-9:_-]{1,180}$/.test(body.operationId))) return json({ ok: false, dispatched: false, error: "The agent operation identity is invalid. Nothing was sent.", log: [] }, 400);
   if ([['projectId', 160], ['taskId', 240]].some(([key, max]) => { const value = read.body[String(key)]; return value != null && (typeof value !== "string" || !value.trim() || value.length > Number(max) || /\p{Cc}/u.test(value)); })) return json({ ok: false, dispatched: false, error: "The agent project or task scope is invalid. Nothing was sent.", log: [] }, 400);
-  if (read.body.freeOnly === true) return json({ ok: false, error: "Free-only mode prevents use of the paid agent runtime.", log: [] }, 403);
+  if (read.body.expectedOwnerId !== undefined && read.body.expectedOwnerId !== userId) return json({ ok: false, error: "The signed-in account changed. Nothing was called.", log: [], dispatched: false, retryable: false }, 409);
+  const goal = typeof body.goal === "string" ? body.goal : "";
+  const native = (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? nativeReadRequest(goal) : null;
+  if (read.body.freeOnly === true && !native) return json({ ok: false, error: "Free-only mode prevents use of the paid agent runtime.", log: [] }, 403);
   const tierField = parseModelTierField(body.modelTier);
   if (!tierField.ok) return json({ ok: false, error: tierField.error, log: [] }, 400);
   const { haltIsOn } = await import("./halt.server");
@@ -65,13 +69,20 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     mindRef: process.env.MIND_SUPABASE_PROJECT_REF,
   });
   if (!gate.ok) return json({ ok: false, error: gate.error, log: [] });
+  const currentContext = await readAuthorizedAgentContext(userId, read.body);
+  if (!currentContext.ok) return json({ ...currentContext, log: [] }, 409);
+  // Explicit connector reads do not need a language model. Never send saved workspace
+  // context to a connector; use only the recognized command and its selected grant.
+  if (native) {
+    const { readAuthorizedNativeConnector } = await import("./native-connector-read.server.ts");
+    const result = await readAuthorizedNativeConnector(userId, native, read.body.notionWorkspaceId, request.signal);
+    return json({ ok: result.ok, text: result.ok ? result.text : "", ...(result.ok ? {} : { error: result.text }),
+      operationId: body.operationId, retryable: false, modelRounds: [], log: [{ step: 1, tool: native.connector, ok: result.ok, detail: result.ok ? "Authorized read completed; no model called." : "Read not completed." }] });
+  }
   const keyed = resolveXaiInferenceApiKey(process.env);
   if (!keyed.ok) return json({ ok: false, error: keyed.error, log: [] });
   const apiKey = keyed.key;
-  const currentContext = await readAuthorizedAgentContext(userId, read.body);
-  if (!currentContext.ok) return json({ ...currentContext, log: [] }, 409);
   const ws = currentContext.workspace;
-  const goal = typeof body.goal === "string" ? body.goal : "";
   const tier = resolveModelTier(tierField.tier, goal || (Array.isArray(body.images) && body.images.length ? "image" : ""), process.env);
   const images = sanitizeAttachments(body.images);
   const bound = boundAbortSignal(request.signal, agentRunTimeoutMs());
