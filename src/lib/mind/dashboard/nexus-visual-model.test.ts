@@ -1,0 +1,19 @@
+import assert from "node:assert/strict";import {test} from "node:test";
+import {makeNexusScene} from "./nexus-data.ts";
+import {nexusPositions,nexusPage,nexusCameraDistance,nexusLinkPulse,nexusRecentActive} from "./nexus-visual-model.ts";
+test("mobile sectors expose all 18 worlds exactly once and preserve the core",()=>{
+ const root=makeNexusScene([],"nexus");const pages=[0,1,2].map(i=>nexusPage(root,true,390,i));
+ assert.equal(pages[0].pages,3);assert.equal(pages[0].scene.nodes.length,7);
+ assert.equal(new Set(pages.flatMap(p=>p.scene.nodes.slice(1).map(n=>n.id))).size,18);
+ assert.ok(pages.every(p=>p.scene.links.every(e=>p.scene.nodes.some(n=>n.id===e.source)&&p.scene.nodes.some(n=>n.id===e.target))));
+ const desktop=nexusPage(root,true,850,0);assert.equal(desktop.scene.nodes.length,19);
+});
+test("3D positions are deterministic and camera fit responds to portrait aspect",()=>{
+ const scene=makeNexusScene([],"nexus"),a=nexusPositions(scene.nodes,true),b=nexusPositions(scene.nodes,true);assert.deepEqual(a,b);
+ assert.equal(new Set([...a.values()].map(p=>JSON.stringify(p))).size,scene.nodes.length);
+ assert.ok(nexusCameraDistance(scene.nodes,a,350,450)>nexusCameraDistance(scene.nodes,a,800,450));
+});
+test("only recent recorded active relationship evidence permits motion",()=>{
+ const now=Date.parse("2026-11-30T12:00:00Z"),active={state:"active" as const,at:new Date(now-1000).toISOString()},old={...active,at:new Date(now-121000).toISOString()};
+ assert.equal(nexusRecentActive(active,now),true);assert.equal(nexusRecentActive(old,now),false);assert.equal(nexusLinkPulse("contains",active,undefined,now),false);assert.equal(nexusLinkPulse("relationship",active,undefined,now),true);assert.equal(nexusLinkPulse("relationship",old,undefined,now),false);
+});
