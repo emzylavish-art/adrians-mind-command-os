@@ -48,15 +48,37 @@ export function TradingFrame({page,pages,onNavigate,book,freshness,receivedAt,ex
   return <section className="at-shell" aria-labelledby="trading-desk-title">
     <div className="at-layout">
       <aside className="at-sidebar">
-        <div className="at-brand"><WorkspaceEmblem id="trading"/><div><strong>Adrian Trading</strong><span>Adrian’s Mind OS</span></div></div>
+        <div className="at-brand"><img className="at-brand-mark" src="/trading/trading-welcome.webp" width="65" height="65" alt="" decoding="async"/><div><strong>Adrian Trading</strong><span>Adrian’s Mind OS</span></div></div>
         <nav className="at-nav" aria-label="Trading sections">{pages.map(p=><button type="button" key={p.id} aria-current={page===p.id?"page":undefined} onClick={()=>onNavigate(p.id)}><TradingGlyph name={p.id}/><span>{p.label}</span></button>)}</nav>
         <div className="at-rail-foot"><WorkspaceEmblem id="adrian"/><div><strong>Trading workspace</strong><span>Paper environment</span></div></div>
       </aside>
       <div className="at-main">
-        <header className="at-topbar"><div className="at-heading"><TradingGlyph name="markets"/><h1 id="trading-desk-title">Paper trading desk</h1><span className="at-lock"><TradingGlyph name="lock"/>Live trading locked</span></div>
-          <div className="at-actions"><button type="button" className="at-button at-primary" onClick={onShare} disabled={!canShare||waiting||halted}><TradingGlyph name="share"/>{waiting?"Sharing…":book?"Refresh shared book":"Share paper book"}</button>{waiting?<button type="button" className="at-button" onClick={onCancel}>Cancel sharing</button>:authLink}{book&&<button type="button" className="at-button" onClick={onClear}>Clear shared book</button>}</div>
+        <header className="at-topbar">
+          <div className="at-heading">
+            <TradingGlyph name="markets"/>
+            <h1 id="trading-desk-title">Paper trading desk</h1>
+            <span className="at-lock"><TradingGlyph name="lock"/>Live trading locked</span>
+          </div>
+          <div className="at-actions">
+            <button type="button" className="at-button at-primary" onClick={onShare} disabled={!canShare||waiting||halted}>
+              <TradingGlyph name="share"/>{waiting?"Sharing…":"Share paper book"}
+            </button>
+            {waiting?<button type="button" className="at-button" onClick={onCancel}>Cancel sharing</button>:
+              <button type="button" className="at-button" onClick={onShare} disabled={!book||!canShare||halted} aria-label="Refresh shared book"><TradingGlyph name="refresh"/>Refresh</button>}
+            <details className="at-status-details">
+              <summary className="at-button" aria-label="Data and privacy: account connection status">
+                <span className={"at-dot "+(book?.bridgeFresh===true&&!halted?"at-dot-recent":"")}/>
+                <span>{halted?"Emergency stop on":!book?"Not connected":book.role==="member"?"Separate account":book.bridgeFresh===true?"Recent snapshot":book.bridgeFresh===false?"Historical snapshot":"Unverified snapshot"}</span>
+              </summary>
+              <div className="at-status-popover">
+                <p>{freshness}</p>
+                {receivedAt!==undefined&&<p>Shared {new Date(receivedAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})} · expires {expiresAt!==undefined?new Date(expiresAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):"—"}</p>}
+                <p>{book?.generatedAt?"Book recorded "+new Date(book.generatedAt).toLocaleString()+". ":""}One-time, consent-based data; not live quotes. Requested answers may remain in conversation history.</p>
+                <div className="at-actions">{authLink}{book&&<button type="button" className="at-button" onClick={onClear}>Clear shared book</button>}</div>
+              </div>
+            </details>
+          </div>
         </header>
-        <div className="at-statusbar"><div className="at-status-text"><span className={"at-dot "+(book?.bridgeFresh===true&&!halted?"at-dot-recent":"")}/><strong>{freshness}</strong>{receivedAt!==undefined&&<span>Shared {new Date(receivedAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})} · expires {expiresAt!==undefined?new Date(expiresAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):"—"}</span>}</div><details className="at-status-details"><summary>Data & privacy</summary><p>{book?.generatedAt?"Book recorded "+new Date(book.generatedAt).toLocaleString()+". ":""}One-time, consent-based data; not live quotes. Requested answers may remain in conversation history.</p></details></div>
         {notice&&<p className="at-notice" role="status">{notice}</p>}
         {page!=="overview"&&<div className="at-page-title"><TradingGlyph name={page}/><div><h2>{pages.find(p=>p.id===page)?.label}</h2><p>{pages.find(p=>p.id===page)?.description}</p></div></div>}
         <div className="at-content">{children}</div>
@@ -84,8 +106,9 @@ function Chart({book,mode,range,onMode,onRange,selected,onSelected}:{book?:Paper
   const high=nums.length?Math.max(...nums,...(mode==="equity"?[]:[0])):1;
   const first=points.length?Date.parse(points[0].date+"T00:00:00Z"):0;
   const last=points.length?Date.parse(points[points.length-1].date+"T00:00:00Z"):0;
-  const x=(date:string)=>last===first?314:64+(Date.parse(date+"T00:00:00Z")-first)/(last-first)*500;
-  const y=(v:number)=>high===low?114:192-(v-low)/(high-low)*156;
+  const x=(date:string)=>last===first?330:58+(Date.parse(date+"T00:00:00Z")-first)/(last-first)*544;
+  const y=(v:number)=>high===low?92:168-(v-low)/(high-low)*148;
+  const axisDates=points.filter((_,i)=>i===0||i===points.length-1||i%Math.max(1,Math.ceil((points.length-1)/7))===0);
   const segments:typeof values[]=[];
   for(const p of values){
     const prev=segments[segments.length-1];
@@ -94,16 +117,16 @@ function Chart({book,mode,range,onMode,onRange,selected,onSelected}:{book?:Paper
   const line=(p:typeof values)=>p.map((v,i)=>(i?"L":"M")+x(v.date)+" "+y(v[mode] as number)).join(" ");
   return <Panel name="markets" title="Portfolio analytics" className="at-chart-panel">
     <div className="at-chart-controls"><div className="at-segment" role="group" aria-label="Chart metric">{chartModes.map(v=><button key={v.id} type="button" aria-pressed={mode===v.id} onClick={()=>onMode(v.id)}>{v.label}</button>)}</div><div className="at-segment" role="group" aria-label="Recorded date range">{ranges.map(r=><button key={r} type="button" aria-pressed={r===range} onClick={()=>onRange(r)}>{r==="all"?"All":r+"D"}</button>)}</div></div>
-    <div className="at-plot"><svg viewBox="0 0 590 222" role="img" aria-label={values.length?chartModes.find(v=>v.id===mode)?.label+" from "+values[0].date+" to "+values[values.length-1].date:"No shared chart data"}>
+    <div className="at-plot" data-selectable={values.length>0}><svg viewBox="0 0 615 193" onClick={event=>{if(!values.length)return;const rect=event.currentTarget.getBoundingClientRect();const sx=(event.clientX-rect.left)/rect.width*615;const closest=values.reduce((a,b)=>Math.abs(x(b.date)-sx)<Math.abs(x(a.date)-sx)?b:a);onSelected(closest.date);}} role="img" aria-label={values.length?chartModes.find(v=>v.id===mode)?.label+" from "+values[0].date+" to "+values[values.length-1].date:"No shared chart data"}>
       <defs><linearGradient id="at-equity-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#56cb9d" stopOpacity=".25"/><stop offset="1" stopColor="#56cb9d" stopOpacity=".015"/></linearGradient></defs>
-      {[36,75,114,153,192].map((t,i)=><g key={t}><line x1="64" y1={t} x2="564" y2={t} className="at-grid-line"/>{values.length>0&&<text x="58" y={t+4} textAnchor="end" className="at-chart-text">{fmt(high-(high-low)*i/4)}</text>}</g>)}
-      {[64,164,264,364,464,564].map(t=><line key={t} x1={t} y1="36" x2={t} y2="192" className="at-grid-line"/>)}
-      {values.length>0&&mode==="equity"&&segments.filter(v=>v.length>1).map((v,i)=><path key={i} d={line(v)+" L "+x(v[v.length-1].date)+" 192 L "+x(v[0].date)+" 192 Z"} fill="url(#at-equity-fill)"/>)}
-      {values.length>0&&mode!=="equity"&&<line x1="64" x2="564" y1={y(0)} y2={y(0)} className="at-axis"/>}
+      {[20,49.6,79.2,108.8,138.4,168].map((t,i)=><g key={t}><line x1="58" y1={t} x2="602" y2={t} className="at-grid-line"/>{values.length>0&&<text x="52" y={t+4} textAnchor="end" className="at-chart-text">{fmt(high-(high-low)*i/5)}</text>}</g>)}
+      {[58,126,194,262,330,398,466,534,602].map(t=><line key={t} x1={t} y1="20" x2={t} y2="168" className="at-grid-line"/>)}
+      {values.length>0&&mode==="equity"&&segments.filter(v=>v.length>1).map((v,i)=><path key={i} d={line(v)+" L "+x(v[v.length-1].date)+" 168 L "+x(v[0].date)+" 168 Z"} fill="url(#at-equity-fill)"/>)}
+      {values.length>0&&mode!=="equity"&&<line x1="58" x2="602" y1={y(0)} y2={y(0)} className="at-axis"/>}
       {mode==="net"?values.map(p=><line key={p.date} x1={x(p.date)} x2={x(p.date)} y1={y(0)} y2={y(p.net!)} stroke={p.net!<0?"#d88c86":"#66d9ad"} strokeWidth="5" vectorEffect="non-scaling-stroke"/>):segments.map((v,i)=><path key={i} d={line(v)} fill="none" stroke={mode==="drawdown"?"#d9b57d":"#65d9ad"} strokeWidth="2" vectorEffect="non-scaling-stroke"/>)}
       {mode!=="net"&&segments.filter(v=>v.length===1).map(v=><circle key={v[0].date} cx={x(v[0].date)} cy={y(v[0][mode] as number)} r="3" fill="#65d9ad"/>)}
-      {chosen&&<g><line x1={x(chosen.date)} x2={x(chosen.date)} y1="36" y2="192" className="at-axis"/><circle cx={x(chosen.date)} cy={y(chosen[mode] as number)} r="4" fill="#d6bb8c" stroke="#10221c" strokeWidth="1.5"/></g>}
-      {points.length>0&&<><text x="64" y="210" className="at-chart-text">{points[0].date.slice(5)}</text><text x="564" y="210" textAnchor="end" className="at-chart-text">{points[points.length-1].date.slice(5)}</text></>}
+      {chosen&&<g><line x1={x(chosen.date)} x2={x(chosen.date)} y1="20" y2="168" className="at-axis"/><circle cx={x(chosen.date)} cy={y(chosen[mode] as number)} r="4" fill="#d6bb8c" stroke="#10221c" strokeWidth="1.5"/></g>}
+      {axisDates.map(p=><text key={p.date} x={x(p.date)} y="185" textAnchor={p===points[0]?"start":p===points[points.length-1]?"end":"middle"} className="at-chart-text">{p.date.slice(5)}</text>)}
     </svg>{!values.length&&<div className="at-chart-empty"><TradingGlyph name="markets"/><strong>{book?"No valid recorded observations":"Share your paper book"}</strong><span>{book?"No line is drawn for unavailable data.":"Portfolio history will appear here after consent."}</span></div>}</div>
     <div className="at-chart-footer">{chosen?<><label>Recorded day <select aria-label="Inspect recorded day" value={chosen.date} onChange={e=>onSelected(e.target.value)}>{values.map(p=><option key={p.date} value={p.date}>{p.date}</option>)}</select></label><strong>{fmt(chosen[mode])}{mode!=="drawdown"?" USDT":""}</strong></>:<span>No simulated or placeholder market series.</span>}<span>Daily ledger · {values.length} readings</span></div>
   </Panel>;
@@ -119,7 +142,9 @@ function recordedMark(book:PaperBook|undefined,symbol:string){
 }
 const services=[{name:"Cloudflare",desc:"Private desk & snapshot",logo:"/brand/logos/cloudflare.svg",glyph:"system"},{name:"Supabase",desc:"Identity & paper accounts",logo:"/brand/logos/supabase.svg",glyph:"accounts"},{name:"FastAPI",desc:"Private trading runtime",logo:null,glyph:"spark"},{name:"SQLite",desc:"Recorded paper ledger",logo:null,glyph:"database"}] as const;
 const agents=[{name:"kronos",label:"Kronos",desc:"Forecast observations",glyph:"markets"},{name:"judges",label:"Judges",desc:"Decision consensus",glyph:"operations"},{name:"risk",label:"Risk",desc:"Capital & exposure protection",glyph:"risk"}];
-function StateLabel({value,good=false}:{value:string;good?:boolean}){return <span className={"at-state "+(good?"at-state-good":"")}>{value}</span>;}
+function StateLabel({value,good=false,tone}:{value:string;good?:boolean;tone?:"short"|"locked"}) {
+  return <span className={["at-state",good&&"at-state-good",tone&&"at-state-"+tone].filter(Boolean).join(" ")}>{value}</span>;
+}
 export function ReferenceOverview({book,onNavigate,watchlist,onWatch,mode,range,onMode,onRange,selected,onSelected}:{book?:PaperBook;onNavigate:(page:TradingPage)=>void;watchlist:readonly MarketSymbol[];onWatch:(symbol:MarketSymbol)=>void;mode:ChartMode;range:ChartRange;onMode:(mode:ChartMode)=>void;onRange:(range:ChartRange)=>void;selected:string;onSelected:(date:string)=>void}){
   const exposure=positionExposure(book?.positions,book?.openPositions);
   const complete=exposure?.complete===true&&numeric(exposure.gross)&&exposure.gross>0;
@@ -140,18 +165,18 @@ export function ReferenceOverview({book,onNavigate,watchlist,onWatch,mode,range,
           <p className="at-micro">{complete?"Share of recorded gross exposure":exposure?.entries.length?"Partial recorded notionals (USDT); percentage withheld":"Gross size × recorded mark"}</p>
         </Panel>
         <Panel name="receipt" title="Recent decisions" action={<Jump onClick={()=>onNavigate("operations")}>View all</Jump>}>
-          {decisions?.length?<div className="at-rows">{decisions.map((d,i)=><div key={i} className="at-decision"><strong>{str(d.details.symbol)}</strong><StateLabel value={str(d.details.direction)}/><span>{str(d.details.status)}</span></div>)}</div>:<p className="at-empty">{decisions?"No recorded decisions.":"Decisions not shared."}</p>}
+          {decisions?.length?<div className="at-rows">{decisions.map((d,i)=><div key={i} className="at-decision"><strong>{str(d.details.symbol)}</strong><StateLabel value={str(d.details.direction)} good={d.details.direction==="long"} tone={d.details.direction==="short"?"short":undefined}/><span>{str(d.details.status)}</span></div>)}</div>:<p className="at-empty">{decisions?"No recorded decisions.":"Decisions not shared."}</p>}
         </Panel>
       </div>
       <Panel name="markets" title="Markets & watchlist" action={<Jump onClick={()=>onNavigate("markets")}>View all</Jump>} className="at-watch-panel">
-        <div className="at-watch-label"><span>Configured instrument</span><span>Recorded mark</span></div>
-        {instruments.map(s=><div className="at-watch-row" key={s}><button type="button" className="at-star" aria-label={(watchlist.includes(s)?"Remove ":"Add ")+s+(watchlist.includes(s)?" from watchlist":" to watchlist")} aria-pressed={watchlist.includes(s)} onClick={()=>onWatch(s)}><TradingGlyph name="star" filled={watchlist.includes(s)}/></button><MarketIcon symbol={s}/><strong>{s}</strong><span>{n(recordedMark(book,s))}</span></div>)}
+        <div className="at-watch-label"><span>Symbol</span><span>Recorded mark</span><span>24h change</span></div>
+        {instruments.map(s=><div className="at-watch-row" key={s}><button type="button" className="at-star" aria-label={(watchlist.includes(s)?"Remove ":"Add ")+s+(watchlist.includes(s)?" from watchlist":" to watchlist")} aria-pressed={watchlist.includes(s)} onClick={()=>onWatch(s)}><TradingGlyph name="star" filled={watchlist.includes(s)}/></button><MarketIcon symbol={s}/><strong>{s}</strong><span>{n(recordedMark(book,s))}</span><span aria-label="24 hour change unavailable">—</span></div>)}
         <button type="button" className="at-button at-wide" onClick={()=>onNavigate("markets")}>Manage watchlist <TradingGlyph name="arrow"/></button><p className="at-micro">Recorded open-position marks only. No live exchange quote or 24h change feed.</p>
       </Panel>
     </div>
     <div className="at-bottom">
       <Panel name="fleet" title="AI fleet" action={<Jump onClick={()=>onNavigate("fleet")}>Manage fleet</Jump>}>{agents.map(a=>{const row=book?.agents?.find(r=>r.name===a.name);const value=row?workerReading(row,book?.bridgeFresh??null):"Not shared";return <div className="at-service-row" key={a.name}><span className="at-service-icon"><TradingGlyph name={a.glyph}/></span><div><strong>{a.label}</strong><small>{a.desc}</small></div><StateLabel value={value} good={value==="Recent at snapshot"}/></div>})}</Panel>
-      <Panel name="risk" title="Risk & protection" action={<Jump onClick={()=>onNavigate("risk")}>Open</Jump>}><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="graduation"/></span><div><strong>Graduation evidence</strong><small>{n(book?.elapsedDays)} full paper days</small></div><StateLabel value={status(book?.gateMet)} good={book?.gateMet===true}/></div><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="lock"/></span><div><strong>Live trading gate</strong><small>Paper-only runtime</small></div><StateLabel value="Locked"/></div><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="receipt"/></span><div><strong>Control receipts</strong><small>Recorded command history</small></div><StateLabel value={book?.actions?book.actions.length+" shared":"Not shared"}/></div></Panel>
+      <Panel name="risk" title="Risk & protection" action={<Jump onClick={()=>onNavigate("risk")}>Open</Jump>}><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="graduation"/></span><div><strong>Graduation evidence</strong><small>{n(book?.elapsedDays)} full paper days</small></div><StateLabel value={status(book?.gateMet)} good={book?.gateMet===true}/></div><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="lock"/></span><div><strong>Live trading gate</strong><small>Paper-only runtime</small></div><StateLabel value="Locked" tone="locked"/></div><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="receipt"/></span><div><strong>Control receipts</strong><small>Recorded command history</small></div><StateLabel value={book?.actions?book.actions.length+" shared":"Not shared"}/></div></Panel>
       <Panel name="system" title="System infrastructure" action={<Jump onClick={()=>onNavigate("system")}>All services</Jump>}>{services.map(s=><div className="at-service-row" key={s.name}><span className="at-service-icon">{s.logo?<img src={s.logo} alt="" width="22" height="22" loading="lazy" decoding="async"/>:<TradingGlyph name={s.glyph}/>}</span><div><strong>{s.name}</strong><small>{s.desc}</small></div><StateLabel value="Configured"/></div>)}<p className="at-micro">Architecture, not verified connectivity.</p></Panel>
     </div>
   </div>;

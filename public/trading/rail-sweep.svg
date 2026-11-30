@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 244 944" preserveAspectRatio="none">
+<defs>
+<linearGradient id="bg" x2=".7" y2="1"><stop stop-color="#0c1815"/><stop offset=".42" stop-color="#091413"/><stop offset=".72" stop-color="#132b27"/><stop offset="1" stop-color="#091614"/></linearGradient>
+<radialGradient id="light"><stop stop-color="#355b50" stop-opacity=".46"/><stop offset="1" stop-color="#223b34" stop-opacity="0"/></radialGradient>
+<linearGradient id="ribbon" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#203d34" stop-opacity=".05"/><stop offset=".6" stop-color="#456450" stop-opacity=".6"/><stop offset="1" stop-color="#244b40" stop-opacity=".3"/></linearGradient>
+<linearGradient id="gold"><stop stop-color="#b19a60" stop-opacity="0"/><stop offset=".55" stop-color="#e1bd83" stop-opacity=".75"/><stop offset=".78" stop-color="#ffe5b3"/><stop offset="1" stop-color="#b19a60" stop-opacity="0"/></linearGradient>
+<filter id="blur"><feGaussianBlur stdDeviation="8"/></filter>
+</defs>
+<path fill="url(#bg)" d="M0 0H244V944H0Z"/>
+<ellipse cx="47" cy="552" rx="220" ry="280" fill="url(#light)"/>
+<path fill="url(#ribbon)" d="M0 803C85 719 173 720 244 589V663C184 770 77 777 0 839Z"/>
+<path d="M-8 804C77 721 172 716 252 595" fill="none" stroke="url(#gold)" stroke-width="8" opacity=".5" filter="url(#blur)"/>
+<path d="M-8 804C77 721 172 716 252 595" fill="none" stroke="url(#gold)" stroke-width="1.25"/>
+<path d="M0 840C95 767 189 780 244 663" fill="none" stroke="#91b39d" stroke-opacity=".26" stroke-width=".6"/>
+</svg>
