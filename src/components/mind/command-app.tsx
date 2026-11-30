@@ -8875,7 +8875,7 @@ ${message.content}`;
                   <img src="/brand/logo-mark.jpg" alt="" className="size-8 rounded-lg" />
                   <div>
                     <h2 className="font-display text-3xl font-bold">Research</h2>
-                    <p className="text-sm text-muted">Search uses the Grok key saved on this computer. Citations appear only when the search returns real links.</p>
+                    <p className="text-sm text-muted">Search uses the configured server provider. Citations appear only when the search returns real links.</p>
                   </div>
                 </div>
               </div>

@@ -140,7 +140,7 @@ export function ModelTierPicker({
   return (
     <fieldset className="space-y-2">
      <legend className="text-sm font-semibold">Mode</legend>
-      <p className="text-xs text-muted">These modes use the Grok key already saved on this computer.</p>
+      <p className="text-xs text-muted">These modes use the configured server Grok key. Nothing is sent until you submit.</p>
       {MODEL_TIERS.map((item) => {
         const readiness = tierCatalog.find(row => row.id === item);
         const blocked = readiness && !["unverified", "catalogued"].includes(readiness.availability);
