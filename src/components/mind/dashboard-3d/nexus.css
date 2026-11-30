@@ -137,3 +137,6 @@
 .nexus-root .nexus-core-label{max-width:160px;min-width:124px}.nexus-root .nexus-core-label strong{white-space:normal;line-height:1.15}.nexus-root .nexus-scene-footer .nexus-buttons button{flex:none}
 
 .nexus-root[data-world]:not([data-world=nexus]) .nexus-stage{background:radial-gradient(ellipse at 50% 25%,#191a42,#060816 65%)}.nexus-root[data-world]:not([data-world=nexus]) .nexus-canvas{height:clamp(350px,50dvh,620px)}@container nexus (max-width:700px){.nexus-root[data-world]:not([data-world=nexus]) .nexus-canvas{height:clamp(310px,43dvh,420px)}}
+
+.nexus-scene-bottom{display:flex;align-items:stretch;border-top:1px solid #30354e;background:#11172b;min-width:0}.nexus-scene-bottom>.nexus-sector-nav{border-top:0;border-right:1px solid #30354e;flex:none;padding:5px 8px;gap:7px}.nexus-scene-bottom>.nexus-scene-footer{border-top:0;flex:1;min-width:0}.nexus-sector-nav span{min-width:95px}.nexus-root .nexus-scene-footer .nexus-buttons button{min-height:37px}.nexus-canvas{height:clamp(310px,43dvh,540px)}
+@container nexus (max-width:700px){.nexus-scene-bottom{display:grid}.nexus-scene-bottom>.nexus-sector-nav{border-right:0;border-bottom:1px solid #30354e}.nexus-root .nexus-scene-footer .nexus-buttons button{min-height:44px}.nexus-canvas{height:clamp(290px,44dvh,390px)}}

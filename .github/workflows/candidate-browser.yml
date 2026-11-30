@@ -73,7 +73,7 @@ jobs:
           FIXTURE_SCRIPT: scripts/visual/transition-fixtures.mjs
           VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/browser-transitions
       - name: Nexus offline REA and Blender asset verification
-        if: github.event.pull_request.head.ref == 'fix/dashboard-system-command-center'
+        if: ${{ always() && github.event.pull_request.head.ref == 'fix/dashboard-system-command-center' }}
         run: |
           mkdir -p "$RUNNER_TEMP/browser-transitions"
           python3 tools/rea/rea.py src/components/mind/dashboard-3d --json --out "$RUNNER_TEMP/browser-transitions/rea-dashboard.json"

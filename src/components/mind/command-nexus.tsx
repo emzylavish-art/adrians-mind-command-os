@@ -56,7 +56,7 @@ function useNexusSnapshot(ownerId:string|null){
     const visible=()=>{if(!document.hidden)void load();};
     let notifyTimer:ReturnType<typeof setTimeout>|null=null;
     let lastChangeCheck=0;
-    const changed=()=>{if(notifyTimer)clearTimeout(notifyTimer);const delay=Math.max(650,5500-(Date.now()-lastChangeCheck));notifyTimer=setTimeout(()=>{lastChangeCheck=Date.now();void load();},delay);};
+    const changed=()=>{if(notifyTimer)return;const delay=Math.max(350,5500-(Date.now()-lastChangeCheck));notifyTimer=setTimeout(()=>{notifyTimer=null;lastChangeCheck=Date.now();void load();},delay);};
     const channel=typeof BroadcastChannel==="function"?new BroadcastChannel(NEXUS_INVALIDATE):null;
     if(channel)channel.onmessage=changed;
     window.addEventListener(NEXUS_INVALIDATE,changed);window.addEventListener("focus",visible);document.addEventListener("visibilitychange",visible);
