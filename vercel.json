@@ -1,7 +1,8 @@
 {
   "git": {
     "deploymentEnabled": {
-      "fix/image-generation-receipts-20261127": false
+      "fix/image-generation-receipts-20261127": false,
+      "fix/hosted-build-mutation-serialization-20261130": false
     }
   },
   "installCommand": "npm install --include=dev --no-audit --no-fund",
