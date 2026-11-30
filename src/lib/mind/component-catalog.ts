@@ -84,6 +84,7 @@ const reviewed: Record<string, readonly [string,string,string]> = {
     "xAI"
   ]
 };
+Object.assign(reviewed, {"mastercard":["catalog/mastercard","Finance","MasterCard"],"apple":["catalog/apple","Technology","Apple"],"xero":["catalog/xero","Finance","Xero"],"vonage":["catalog/vonage","Communication","Vonage"],"ticketmaster":["catalog/ticketmaster","Entertainment","Ticketmaster"],"nasa":["catalog/nasa","Research","NASA"],"digitalocean":["catalog/digitalocean","Cloud infrastructure","DigitalOcean"],"airbyte":["catalog/airbyte","Data","Airbyte"],"telegram_bot_api":["catalog/telegram","Communication","Telegram"],"telegram":["catalog/telegram","Communication","Telegram"],"red_hat":["catalog/redhat","Developer","Red Hat"],"redhat":["catalog/redhat","Developer","Red Hat"]});
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 export function parseComponentCatalog(input: unknown) {
   const raw = record(input);

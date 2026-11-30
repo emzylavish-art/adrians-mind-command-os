@@ -1,0 +1,170 @@
+{
+  "source": "https://github.com/simple-icons/simple-icons/tree/2890d4bd37a8a7262442a0d558325cd040217522",
+  "note": "Reviewed Simple Icons brand marks and source URLs as recorded by the upstream project. SVG fill uses the listed brand color. Trademarks belong to their respective owners; marks identify services only.",
+  "assets": [
+    {
+      "slug": "mastercard",
+      "title": "MasterCard",
+      "domains": [
+        "mastercard.com"
+      ],
+      "components": [
+        "mastercard"
+      ],
+      "category": "Finance",
+      "hex": "EB001B",
+      "source": "https://www.mastercard.com/brandcenter/us/en/download-artwork.html",
+      "guidelines": "https://www.mastercard.com/brandcenter/us/en/brand-requirements/mastercard.html",
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/mastercard.svg"
+    },
+    {
+      "slug": "apple",
+      "title": "Apple",
+      "domains": [
+        "apple.com"
+      ],
+      "components": [
+        "apple"
+      ],
+      "category": "Technology",
+      "hex": "000000",
+      "source": "https://www.apple.com",
+      "guidelines": null,
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/apple.svg"
+    },
+    {
+      "slug": "xero",
+      "title": "Xero",
+      "domains": [
+        "xero.com"
+      ],
+      "components": [
+        "xero"
+      ],
+      "category": "Finance",
+      "hex": "13B5EA",
+      "source": "https://www.xero.com/uk/about/media/downloads",
+      "guidelines": null,
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/xero.svg"
+    },
+    {
+      "slug": "vonage",
+      "title": "Vonage",
+      "domains": [
+        "vonage.com"
+      ],
+      "components": [
+        "vonage"
+      ],
+      "category": "Communication",
+      "hex": "000000",
+      "source": "https://www.vonage.com",
+      "guidelines": null,
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/vonage.svg"
+    },
+    {
+      "slug": "ticketmaster",
+      "title": "Ticketmaster",
+      "domains": [
+        "ticketmaster.com"
+      ],
+      "components": [
+        "ticketmaster"
+      ],
+      "category": "Entertainment",
+      "hex": "026CDF",
+      "source": "https://design.ticketmaster.com/brand/overview/",
+      "guidelines": null,
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/ticketmaster.svg"
+    },
+    {
+      "slug": "nasa",
+      "title": "NASA",
+      "domains": [
+        "nasa.gov"
+      ],
+      "components": [
+        "nasa"
+      ],
+      "category": "Research",
+      "hex": "E03C31",
+      "source": "https://commons.wikimedia.org/wiki/File:NASA_Worm_logo.svg",
+      "guidelines": "https://www.nasa.gov/multimedia/guidelines/index.html",
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/nasa.svg"
+    },
+    {
+      "slug": "digitalocean",
+      "title": "DigitalOcean",
+      "domains": [
+        "digitalocean.com"
+      ],
+      "components": [
+        "digitalocean"
+      ],
+      "category": "Cloud infrastructure",
+      "hex": "0080FF",
+      "source": "https://www.digitalocean.com/press/",
+      "guidelines": "https://www.digitalocean.com/press/",
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/digitalocean.svg"
+    },
+    {
+      "slug": "airbyte",
+      "title": "Airbyte",
+      "domains": [
+        "airbyte.local",
+        "airbyte.com"
+      ],
+      "components": [
+        "airbyte"
+      ],
+      "category": "Data",
+      "hex": "615EFF",
+      "source": "https://airbyte.com",
+      "guidelines": null,
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/airbyte.svg"
+    },
+    {
+      "slug": "telegram",
+      "title": "Telegram",
+      "domains": [
+        "telegram.org"
+      ],
+      "components": [
+        "telegram_bot_api",
+        "telegram"
+      ],
+      "category": "Communication",
+      "hex": "26A5E4",
+      "source": "https://telegram.org/tour/screenshots",
+      "guidelines": null,
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/telegram.svg"
+    },
+    {
+      "slug": "redhat",
+      "title": "Red Hat",
+      "domains": [
+        "redhat.com",
+        "redhat.local"
+      ],
+      "components": [
+        "red_hat",
+        "redhat"
+      ],
+      "category": "Developer",
+      "hex": "EE0000",
+      "source": "https://www.redhat.com/en/about/brand/new-brand/details",
+      "guidelines": null,
+      "license": null,
+      "upstream": "https://github.com/simple-icons/simple-icons/blob/2890d4bd37a8a7262442a0d558325cd040217522/icons/redhat.svg"
+    }
+  ]
+}

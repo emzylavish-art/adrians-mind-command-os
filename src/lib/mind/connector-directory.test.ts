@@ -104,3 +104,16 @@ test("MCP registry does not trust unrelated GitHub-hosted artwork",()=>{
  assert.equal(parseRegistryPage({servers:[bad]}).items[0].logo,"");
  assert.match(parseRegistryPage({servers:[good]}).items[0].logo,/publisher\/repo/);
 });
+
+
+test("reviewed catalog logos are local publisher assets with recorded upstream provenance",()=>{
+ const manifest=JSON.parse(readFileSync(new URL("../../../public/brand/logos/catalog/provenance.json",import.meta.url),"utf8"));
+ assert.ok(manifest.assets.length>=1);
+ for(const asset of manifest.assets){
+   const svg=readFileSync(new URL("../../../public/brand/logos/catalog/"+asset.slug+".svg",import.meta.url),"utf8");
+   assert.match(svg,/<path/);
+   assert.doesNotMatch(svg,/<script|<foreignObject|onload=/i);
+   for(const domain of asset.domains)assert.equal(knownBrandLogo(domain),"/brand/logos/catalog/"+asset.slug+".svg");
+   assert.match(asset.upstream,/^https:\/\/github\.com\/simple-icons\/simple-icons\/blob\/[a-f0-9]{40}\/icons\//);
+ }
+});

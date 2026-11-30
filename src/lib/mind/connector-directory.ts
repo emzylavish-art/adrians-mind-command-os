@@ -41,6 +41,7 @@ export function knownBrandLogo(host: string | undefined): string {
     "www.googleapis.com": "", "slack.com": "slack", "api.slack.com": "slack",
     "youtube.com": "youtube", "www.youtube.com": "youtube", "nvidia.com": "nvidia", "www.nvidia.com": "nvidia",
   };
+  Object.assign(brands, {"mastercard.com":"catalog/mastercard","apple.com":"catalog/apple","xero.com":"catalog/xero","vonage.com":"catalog/vonage","ticketmaster.com":"catalog/ticketmaster","nasa.gov":"catalog/nasa","digitalocean.com":"catalog/digitalocean","airbyte.local":"catalog/airbyte","airbyte.com":"catalog/airbyte","telegram.org":"catalog/telegram","redhat.com":"catalog/redhat","redhat.local":"catalog/redhat"});
   const mark = Object.hasOwn(brands, name) ? brands[name] : undefined;
   return mark ? "/brand/logos/" + mark + ".svg" : "";
 }
