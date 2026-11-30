@@ -653,7 +653,11 @@ export function imageGenerationFailure(input: {
   const server = oneLine(input.serverError || "");
   const caught = oneLine(input.caughtMessage || "");
   let message: string;
-  if (server && classifyHonestFailure(server) === "image_generation_failed") {
+  const serverKind = server ? classifyHonestFailure(server) : null;
+  // A missing session, stop, or local refusal is not an xAI permission error.
+  if (server && (serverKind === "auth_required" || serverKind === "emergency_stop_active" || serverKind === "forbidden_cross_site" || /not configured|Free-only mode|could not be verified|Sign in|session expired|session verification|Emergency stop/i.test(server))) {
+    message = server;
+  } else if (server && serverKind === "image_generation_failed") {
     message = server;
   } else if (typeof input.status === "number" && input.status > 0) {
     message = mapImagineHttpErrorCopy(input.status, server || caught);

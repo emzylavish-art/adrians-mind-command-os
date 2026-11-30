@@ -14,7 +14,10 @@ export const Route = createFileRoute("/api/mind/dispatch-policy")({ server: { ha
       if (expectedOwner !== null && expectedOwner !== owner) return reply({ ok: false, error: "The account changed. Reload its monetary evidence." }, 403);
       if (query.get("section") === "financial") return reply({ ok: true, financial: await readFinancialSnapshot(owner) });
       return reply({ ok: true, policy: await readDispatchPolicy(owner) });
-    } catch (error) { return reply({ ok: false, error: "Account request limits or monetary evidence could not be read." }, sessionErrorStatus(error)); }
+    } catch (error) {
+      const status = sessionErrorStatus(error);
+      return reply({ ok: false, error: status === 401 ? "Sign in is required." : "Account request limits or monetary evidence could not be read." }, status);
+    }
   },
   POST: async ({ request }) => {
     const origin = assertSameOrigin(request); if (!origin.ok) return reply({ ok: false, error: origin.error }, 403);
