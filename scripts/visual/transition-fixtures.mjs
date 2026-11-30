@@ -1282,8 +1282,10 @@ try {
             await shot.waitForFunction(({initialTarget})=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.cameraTarget!==initialTarget,{initialTarget});
             assert.equal(await scene.getByRole("button",{name:"Automatic rotation",exact:true}).isEnabled(),false);
             await scene.getByRole("button",{name:"Pan camera",exact:true}).click();
-            await scene.getByRole("button",{name:"Reset camera",exact:true}).click();await shot.waitForTimeout(350);
-            assert.equal(await host.getAttribute("data-camera-target"),"0.000,0.000,0.000");
+            await scene.getByRole("button",{name:"Reset camera",exact:true}).click();
+            await shot.waitForFunction(()=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.cameraTarget?.split(",").every(v=>Math.abs(Number(v))<.001));
+            await shot.waitForTimeout(550);
+            assert.ok((await host.getAttribute("data-camera-target")).split(",").every(v=>Math.abs(Number(v))<.001),"Camera target must remain reset after inertia settles");
             const initialPosition=await host.getAttribute("data-camera-position");
             await scene.getByRole("button",{name:"Automatic rotation",exact:true}).click();
             await shot.waitForFunction(({initialPosition})=>{const node=document.querySelector('[data-testid="nexus-canvas"]');return node?.dataset.autoRotation==="true"&&node.dataset.cameraPosition!==initialPosition;},{initialPosition});

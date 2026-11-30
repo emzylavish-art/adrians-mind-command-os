@@ -57,7 +57,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    gl.domElement.setAttribute("aria-hidden","true");gl.domElement.style.display="block";gl.domElement.style.width="100%";gl.domElement.style.height="100%";mount.replaceChildren(gl.domElement);
    const orbitControl=new OrbitControls(perspective,gl.domElement);controls=orbitControl;orbitControl.enablePan=true;orbitControl.enableRotate=!panRef.current;orbitControl.autoRotateSpeed=.45;orbitControl.mouseButtons.LEFT=panRef.current?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panRef.current?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.enableDamping=!reduced();orbitControl.dampingFactor=.10;orbitControl.enabled=orbitRef.current;orbitControl.minDistance=80;orbitControl.maxDistance=1500;orbitControl.rotateSpeed=.65;orbitControl.zoomSpeed=.85;
    orbitControl.target.set(0,0,0);perspective.position.set(0,0,350);orbitControl.update();
-   const changed=()=>{dirty=true;};const startOrbit=()=>{tween=null;interacting=true;dirty=true;};const endOrbit=()=>{interacting=false;dirty=true;};orbitControl.addEventListener("change",changed);orbitControl.addEventListener("start",startOrbit);orbitControl.addEventListener("end",endOrbit);
+   const changed=()=>{dirty=true;};const startOrbit=()=>{tween=null;orbitControl.enableDamping=!reduced();interacting=true;dirty=true;};const endOrbit=()=>{interacting=false;dirty=true;};orbitControl.addEventListener("change",changed);orbitControl.addEventListener("start",startOrbit);orbitControl.addEventListener("end",endOrbit);
    const projectVector=new T.Vector3(),raycaster=new T.Raycaster(),pointer=new T.Vector2();
    function projectLabels(){
     const width=mount.clientWidth,height=mount.clientHeight,targets:NexusLabelTarget[]=[];
@@ -78,7 +78,14 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     const positions=placeNexusLabels(targets,width,height);
     for(const [id,el] of labels.current){const position=positions.get(id),item=nodes.get(id);el.style.visibility=position?"visible":"hidden";if(!position||!item)continue;el.style.left=position.left.toFixed(1)+"px";el.style.top=position.top.toFixed(1)+"px";el.style.zIndex=String(item.node.kind==="world"?7:item.node.kind==="core"?6:item.node.preview?2:5);}
    }
-   function transition(position:Vector,duration:number,target:Vector=origin){if(!duration){perspective.position.set(position.x,position.y,position.z);orbitControl.target.set(target.x,target.y,target.z);orbitControl.update();tween=null;dirty=true;return;}tween={from:perspective.position.clone(),to:new T.Vector3(position.x,position.y,position.z),fromTarget:orbitControl.target.clone(),toTarget:new T.Vector3(target.x,target.y,target.z),start:performance.now(),duration};dirty=true;}
+   function transition(position:Vector,duration:number,target:Vector=origin){
+    // OrbitControls can retain damped pan and rotation offsets after pointer-up.
+    // Flush those offsets before starting an explicit camera movement; do not
+    // let inertia mutate the reviewed target during fit, zoom or Back.
+    orbitControl.autoRotate=false;orbitControl.enableDamping=false;orbitControl.update();
+    if(!duration){perspective.position.set(position.x,position.y,position.z);orbitControl.target.set(target.x,target.y,target.z);orbitControl.update();orbitControl.enableDamping=!reduced();tween=null;dirty=true;return;}
+    tween={from:perspective.position.clone(),to:new T.Vector3(position.x,position.y,position.z),fromTarget:orbitControl.target.clone(),toTarget:new T.Vector3(target.x,target.y,target.z),start:performance.now(),duration};dirty=true;
+   }
    function fit(v:View,ms=0){
     const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));
     const d=v.world==="nexus"?nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov):nexusRoomCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov);
@@ -87,10 +94,10 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    function draw(now:number){
     frame=0;if(disposed||failed||document.hidden)return;
     const step=mount.clientWidth<570?1000/30:1000/60;
-    if(tween){const t=Math.max(0,Math.min(1,(now-tween.start)/tween.duration)),e=1-Math.pow(1-t,3);perspective.position.lerpVectors(tween.from,tween.to,e);orbitControl.target.lerpVectors(tween.fromTarget,tween.toTarget,e);if(t>=1)tween=null;dirty=true;}
+    if(tween){const t=Math.max(0,Math.min(1,(now-tween.start)/tween.duration)),e=1-Math.pow(1-t,3);perspective.position.lerpVectors(tween.from,tween.to,e);orbitControl.target.lerpVectors(tween.fromTarget,tween.toTarget,e);if(t>=1){tween=null;orbitControl.enableDamping=!reduced();}dirty=true;}
     const delta=lastFrame?Math.min(.05,(now-lastFrame)/1000):0;lastFrame=now;
     orbitControl.autoRotate=nexusAutomaticOrbit(autoRef.current,orbitRef.current,panRef.current,reduced(),interacting,Boolean(tween)||Boolean(enterTimer));
-    mount.dataset.autoRotation=String(orbitControl.autoRotate);
+    if(mount.dataset.autoRotation!==String(orbitControl.autoRotate))mount.dataset.autoRotation=String(orbitControl.autoRotate);
     const moving=orbitControl.update(delta);
     let movingLinks=false;
     for(const link of motions){const enabled=!reduced()&&nexusLinkPulse("relationship",link.source,link.target,Date.now());for(let i=0;i<link.particles.length;i++){const p=link.particles[i];if(p.visible!==enabled){p.visible=enabled;dirty=true;}if(enabled){p.position.copy(link.curve.getPoint((now/3200+i*.5)%1));movingLinks=true;}}}
@@ -100,7 +107,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    }
    function startFrame(){if(!frame&&!document.hidden&&!disposed&&!failed){dirty=true;frame=requestAnimationFrame(draw);}}
    const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=0;lastFrame=0;}else startFrame();};
-   const motionChange=()=>{orbitControl.enableDamping=!reduced();if(reduced())orbitControl.autoRotate=false;dirty=true;startFrame();};
+   const motionChange=()=>{orbitControl.enableDamping=!tween&&!reduced();if(reduced())orbitControl.autoRotate=false;dirty=true;startFrame();};
    const pointerAt=(event:PointerEvent)=>{
     const rect=gl.domElement.getBoundingClientRect();if(!rect.width||!rect.height)return null;
     pointer.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(pointer,perspective);
