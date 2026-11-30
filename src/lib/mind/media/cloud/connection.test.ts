@@ -11,6 +11,7 @@ import {
   readCloudConnectionRecord,
   resolveCloudAccessToken,
   setCloudConnectorDirectory,
+  verifiedDriveStatus,
 } from "./connection.ts";
 import { packageCloudFetchForComposer } from "./attach.ts";
 import { isDriveImageMime, isDriveTextMime, listGoogleDriveFiles, fetchGoogleDriveFile } from "./drive.ts";
@@ -42,6 +43,11 @@ describe("cloud connection records", () => {
     assert.equal(status.state, "connected");
     assert.equal(status.accountLabel, "drive@example.com");
     assert.equal(readCloudConnectionRecord(owner, "google_drive")?.accessToken, "ya29.test-token");
+    assert.equal(
+      verifiedDriveStatus(status, { ok: false, error: "Google Drive refused the token. Reconnect on ServiceBoard." }).state,
+      "not_connected",
+    );
+    assert.equal(verifiedDriveStatus(status, { ok: true, files: [] }).detail, "Google Drive accepted the stored token.");
   });
 
   it("resolves plaintext tokens and stubs OneDrive", async () => {
