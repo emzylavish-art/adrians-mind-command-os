@@ -5,6 +5,8 @@ import {
   Workflow, X,
 } from "lucide-react";
 import { OwnerDashboard } from "./owner-dashboard";
+import { SystemOverview } from "./system-overview";
+import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { OperationalHealthCenter } from "./operational-health-center";
 import { selectedBotFromSnapshot, telemetryDisplay } from "@/lib/mind/dashboard/telemetry-display";
 import { useDashboardStatus } from "@/components/mind/dashboard-3d/use-dashboard-status";
@@ -64,17 +66,16 @@ function AgentRow({ bot, onSelect }: { bot: BotNode; onSelect: (bot: BotNode) =>
 }
 
 export function AgentCommandCenter() {
-  const [operations, setOperations] = useState(true);
+  const { user, isPending } = useCurrentUserState();
+  const [choice, setChoice] = useState<"system" | "fleet" | "evidence" | null>(null);
+  const view = choice ?? (user && !user.isDevFallback ? "system" : "fleet");
+  const tabs = [{ id: "system" as const, name: "System overview" }, { id: "fleet" as const, name: "3D world & fleet" }, { id: "evidence" as const, name: "Operational evidence" }];
   return <div className="h-full overflow-y-auto bg-bg text-fg">
-    <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-4 px-4 py-4 md:px-6">
-      <h1 className="font-display text-3xl font-bold">Dashboard</h1>
-      <button type="button" className="min-h-11 rounded-panel border border-line px-3" aria-expanded={operations} onClick={() => setOperations((open) => !open)}>
-        {operations ? "Hide fleet activity" : "Show fleet activity"}
-      </button>
-    </div>
-    {operations && <PublicOperations />}
-    <OwnerDashboard />
-    <OperationalHealthCenter />
+    <header className="mx-auto max-w-[1500px] px-4 pt-5 md:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted">Adrian's Mind OS</p><h1 className="font-display text-3xl font-bold">Dashboard</h1></div><a href="/" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm">AI workspace</a></div>
+      <nav className="mt-4 flex flex-wrap gap-2 border-b border-line pb-3" aria-label="Dashboard views">{tabs.map(tab => <button key={tab.id} type="button" onClick={() => setChoice(tab.id)} aria-current={view === tab.id ? "page" : undefined} className={"min-h-11 rounded-panel border px-3 text-sm " + (view === tab.id ? "border-accent font-semibold text-accent" : "border-line text-muted")}>{tab.name}</button>)}</nav>
+    </header>
+    {isPending && !choice ? <p className="p-6 text-sm text-muted" role="status">Checking account session…</p> : view === "system" ? <SystemOverview/> : view === "fleet" ? <PublicOperations/> : <><OperationalHealthCenter/><OwnerDashboard/></>}
   </div>;
 }
 

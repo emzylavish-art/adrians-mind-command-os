@@ -29,6 +29,6 @@ export const Route = createFileRoute("/api/mind/dashboard/health")({
     let worker: WorkerFile | null = null;
     try { worker = JSON.parse(readFileSync(".data/worker-status.json", "utf8")) as WorkerFile; } catch { /* No heartbeat is not proof of a hosted worker. */ }
     const health = buildOperationalHealth({ now, runs: readFleet(payload).runs, storageReadable, snapshotUpdatedAt, worker: { ...interpretWorkerHealth(worker, now, 90_000), heartbeatAt: worker?.heartbeatAt ?? null }, revision: process.env.VERCEL_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || null });
-    return reply({ ok: true, health });
+    return reply({ ok: true, ownerId: owner, health });
   } } },
 });

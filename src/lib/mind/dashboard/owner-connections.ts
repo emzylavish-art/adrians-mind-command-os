@@ -37,7 +37,7 @@ export const ownerConnections = createServerFn({ method: "POST" })
     } catch {
       unavailable.push("Custom connections");
     }
-    return { connections, unavailable };
+    return { ownerId: context.userId, connections, unavailable };
   });
 
 /** Private overlay. The public fleet endpoint must never load an owner's grants. */
