@@ -1674,8 +1674,11 @@ export function completeFleetModelStep(ws: Workspace, request: FleetModelRequest
       return { ...run, stopDispatchOutcome: outcome.dispatched === false ? (run.stepResults?.length ? "confirmed_result" as const : "not_dispatched" as const) : "outcome_unknown" as const, modelOperation: outcome.dispatched === false ? undefined : { ...run.modelOperation, state: "uncertain" as const },
         error: outcome.dispatched === false ? "Stopped before dispatch." : "Stopped while a provider outcome was pending; no new work started." };
     }
-    if (!outcome.ok || outcome.provider !== request.provider || !outcome.text?.trim()) return { ...run, modelOperation: outcome.dispatched === false ? undefined : { ...run.modelOperation, state: "uncertain" as const }, state: "waiting_external" as const, error: outcome.error || "The requested provider result could not be verified. It was not retried." };
+    // A receipt can arrive after an owner paused this exact run. Preserve the
+    // latest pause while settling the operation, rather than queueing new work.
+    const paused = run.state === "paused";
+    if (!outcome.ok || outcome.provider !== request.provider || !outcome.text?.trim()) return { ...run, modelOperation: outcome.dispatched === false ? undefined : { ...run.modelOperation, state: "uncertain" as const }, state: paused ? "paused" as const : "waiting_external" as const, updatedAt: now, error: outcome.error || "The requested provider result could not be verified. It was not retried." };
     const updated = recordStep(run, run.plan[run.step]!, now, outcome.text, [], false, { provider: outcome.provider, model: outcome.model, operationId: request.operationId });
-    return { ...updated, state: "queued" as const, error: "", updatedAt: now, modelOperation: { ...run.modelOperation, state: "completed" as const, model: outcome.model } };
+    return { ...updated, state: paused ? "paused" as const : "queued" as const, error: "", updatedAt: now, modelOperation: { ...run.modelOperation, state: "completed" as const, model: outcome.model } };
   }) };
 }
