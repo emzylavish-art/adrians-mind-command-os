@@ -33,3 +33,19 @@ export async function runGithubAction(action: NonNullable<ReturnType<typeof gith
   } else throw new Error("GitHub did not return a supported text file or operation receipt.");
   return { text, requestId: response.headers.get("x-github-request-id") };
 }
+
+/** A refused token must not stay labeled connected on the next status read. */
+export async function recordGithubTokenRefusal(ownerId: string, error: unknown) {
+  if (!(error instanceof Error) || error.message !== "Reconnect GitHub in Connections.") return;
+  const { hasDurableOAuthStore, readDurableConnection } = await import("./connectors/durable-oauth.server.ts");
+  const { readConnection } = await import("./connectors/store.ts");
+  const { saveOAuthRecovery } = await import("./connectors/recovery.ts");
+  const connection = hasDurableOAuthStore() ? await readDurableConnection(ownerId, "github") : readConnection(ownerId, "github");
+  if (!connection?.connectedAt) return;
+  await saveOAuthRecovery(ownerId, "github", {
+    connectionAt: connection.connectedAt,
+    status: "reconnect_required",
+    detail: "GitHub refused the saved token. Reconnect GitHub in Connections.",
+    at: new Date().toISOString(),
+  });
+}
