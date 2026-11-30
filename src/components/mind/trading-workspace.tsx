@@ -56,12 +56,14 @@ function Records({ data, columns, empty = "No records in this shared book." }: {
   </div>;
 }
 function EquityChart({ book }: { book: PaperBook | undefined }) {
-  const points = (book?.curve ?? []).filter(row => typeof row.equity === "number" && typeof row.date === "string");
+  const [rangeChoice, setRangeChoice] = useState("all");
+  const observations = (book?.curve ?? []).filter(row => typeof row.equity === "number" && typeof row.date === "string");
+  const points = rangeChoice === "all" ? observations : observations.slice(-Number(rangeChoice));
   if (points.length < 2) return <p className="text-sm text-muted">{book?.curve ? "At least two recorded equity observations are needed for a chart." : "Equity history is not available."}</p>;
   const y = points.map(p => p.equity as number);
   const min = Math.min(...y), max = Math.max(...y), range = max - min;
   const path = y.map((n, i) => (i ? "L" : "M") + (12 + i / (y.length - 1) * 576).toFixed(2) + " " + (range ? 114 - (n - min) / range * 94 : 67).toFixed(2)).join(" ");
-  return <figure className="min-w-0">
+  return <figure className="min-w-0"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><label className="text-xs text-muted">Recorded observations <select className="ml-2 min-h-11 rounded-lg border border-line bg-bg px-2" value={rangeChoice} onChange={e => setRangeChoice(e.target.value)}><option value="all">All</option><option value="30">Last 30</option><option value="7">Last 7</option></select></label><span className="text-xs text-muted">{points.length} observations</span></div><dl className="mb-3 grid grid-cols-2 gap-2"><Metric label="Observed low" reading={amount(min)}/><Metric label="Observed high" reading={amount(max)}/></dl>
     <svg viewBox="0 0 600 134" className="block h-auto w-full" role="img" aria-label={"Recorded paper equity from " + value(y[0]) + " to " + value(y[y.length - 1]) + " USDT"}>
       {[20, 67, 114].map(t => <line key={t} x1="12" x2="588" y1={t} y2={t} stroke="currentColor" opacity=".13" />)}
       <path d={path} fill="none" stroke="currentColor" strokeWidth="2.5" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />
@@ -70,7 +72,7 @@ function EquityChart({ book }: { book: PaperBook | undefined }) {
     <p className="mt-2 text-xs text-muted">Recorded observations, evenly spaced by observation; not a continuous price feed.</p>
   </figure>;
 }
-const portraitFiles: Record<string, string> = { doorman: "doorman", risk: "risk", kronos: "kronos", solana_sensor: "sensor", judges: "judge", critic: "critic", execution: "execution", reporter: "reporter", memory: "memory", news: "news", book: "book", brain: "brain", watch: "watch", ledger: "ledger", gate: "gate" };
+const portraitFiles: Record<string, string> = { doorman: "door", risk: "risk", kronos: "kronos", solana_sensor: "sensor", judges: "judge", critic: "critic", execution: "execution", reporter: "reporter", memory: "memory", news: "news", book: "book", brain: "brain", watch: "watch", ledger: "ledger", gate: "gate" };
 const roleLabels: Record<string, string> = { doorman: "Routing & coordination", risk: "Risk veto & limits", kronos: "Forecasting", solana_sensor: "Solana market sensor", judges: "Decision consensus", critic: "Independent criticism", execution: "Simulated fills", reporter: "Reporting", memory: "Loss review", telegram: "Messaging runtime", api: "Private desk API" };
 function AgentList({ data }: { data: Row[] | null | undefined }) {
   if (!data?.length) return <p className="text-sm text-muted">{data ? "No worker records in the shared book." : "Share an owner paper book to see recorded worker readings."}</p>;
