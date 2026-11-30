@@ -455,6 +455,10 @@ export const inspectWebPage = createServerFn({ method: "POST" })
     if (!/^https?:\/\/\S+$/i.test(data.url) || data.url.includes("@")) {
       return { ok: false as const, title: "", excerpt: "", error: "Only an http(s) page without credentials can be opened. No page was opened." };
     }
+    if (process.env.VERCEL) {
+      const { inspectHostedPage } = await import("./inspect-hosted-page");
+      return inspectHostedPage(data.url);
+    }
     const { spawnSync } = await import("node:child_process");
     const result = spawnSync(process.execPath, ["scripts/mind-browser.mjs", data.url], {
       cwd: process.cwd(),

@@ -348,7 +348,7 @@ export function toolCatalog(): { id: FleetTool; name: string; available: boolean
     { id: "list_projects", name: "List projects", available: true, reason: "Reads projects already stored in this browser." },
     { id: "list_chats", name: "List chats", available: true, reason: "Reads chats already stored in this browser." },
     { id: "search_notes", name: "Search notes", available: true, reason: "Reads notes already stored in this browser." },
-    { id: "web_search", name: "Web search", available: false, reason: "No search provider is configured. Nothing is searched." },
+    { id: "web_search", name: "Web search", available: false, reason: "This worker does not search the web. Research uses the server search provider. Nothing is searched from this tool." },
     { id: "browser", name: "Browser", available: false, reason: "The worker does not open a page unless a driver is attached and the action is approved." },
     { id: "gmail_read", name: "Gmail read", available: false, reason: "No Gmail account is connected." },
     { id: "gmail_send", name: "Gmail send", available: false, reason: "No Gmail account is connected. A send still asks first." },

@@ -969,7 +969,7 @@ export function FleetPanel({
           <img src="/brand/logo-mark.jpg" alt="" className="size-8 rounded-lg" />
           <div>
             <h2 className="font-display text-3xl font-bold">Tools</h2>
-            <p className="text-sm text-muted">Local reads run in the worker. Page inspect uses the browser driver only when you press Open page. Image, video, and model calls are not made here.</p>
+            <p className="text-sm text-muted">Local reads run in the worker. Open page reads one public page and does not sign in. Image, video, and model calls are not made here.</p>
           </div>
         </div>
       </div>
