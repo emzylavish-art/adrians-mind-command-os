@@ -101,7 +101,7 @@ export function CustomConnections({ halted }: { halted: boolean }) {
           </select>
         ) : null}
         <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com/mcp" className="mt-2 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm" />
-        <select aria-label="Authentication" value={auth} onChange={(event) => setAuth(event.target.value === "bearer" ? "bearer" : "none")} className="mt-2 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm">
+        <select aria-label="Authentication" value={auth} onChange={(event) => { setToken(""); setAuth(event.target.value === "bearer" ? "bearer" : "none"); }} className="mt-2 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm">
           <option value="none">No auth</option>
           <option value="bearer">Bearer token on the server</option>
         </select>
