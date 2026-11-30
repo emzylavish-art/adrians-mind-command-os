@@ -1,3 +1,4 @@
+import { clearSharedBook, tradingReadIntent, tradingReadReceipt } from "@/lib/mind/trading-overview";
 import { useEffect, useRef, useState } from "react";
 import { CONSULT_MODEL_KEY, type ConsultModule } from "@/lib/mind/model-consult";
 import { getBearerToken } from "@/lib/auth/client";
@@ -81,6 +82,17 @@ export function useEveControl(options: {
   const [selection, setSelection] = useState<{ owner: typeof options.owner; names: string[] } | null>(null);
   const live = useRef(options);
   live.current = options;
+  useEffect(() => {
+    clearSharedBook();
+    const clear = () => clearSharedBook();
+    window.addEventListener("adrian-auth-changed", clear);
+    window.addEventListener("pagehide", clear);
+    return () => {
+      clear();
+      window.removeEventListener("adrian-auth-changed", clear);
+      window.removeEventListener("pagehide", clear);
+    };
+  }, [options.owner, options.halted]);
   async function runTool(action: NonNullable<ReturnType<typeof operatorTool>>) {
     if (action.kind === "invalid") return action.message;
     const owner = options.owner;
@@ -128,6 +140,8 @@ export function useEveControl(options: {
   }
 
   async function execute(raw: string): Promise<string | null> {
+    const trading = tradingReadIntent(raw);
+    if (trading) return tradingReadReceipt(trading, options.owner, options.halted);
     const create = /^create (?:a )?tool ([a-z0-9][a-z0-9 -]{0,59}) (?:to|using) (.+)$/i.exec(raw.trim());
     const saved = /^(?:use|run) (?:saved|my) tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
     const forget = /^remove saved tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
@@ -322,7 +336,7 @@ export function useEveControl(options: {
         if (target) { setSelection(null); options.open(target); }
       }}>{name}</button>)}</div> : null;
   }
-  return { execute, isToolRequest: (text: string) => Boolean(readDestination(text) || operatorTool(text) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
+  return { execute, isToolRequest: (text: string) => Boolean(tradingReadIntent(text) || readDestination(text) || operatorTool(text) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
     {selection.names.map((name, index) => <button key={index} className="min-h-11 rounded-panel border border-line px-3" onClick={() => {
       const target = operatorDestination(name); setSelection(null); if (target) options.open(target);
     }}>{name}</button>)}
