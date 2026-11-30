@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";import {test} from "node:test";
 import {makeNexusScene} from "./nexus-data.ts";
-import {nexusPositions,nexusPage,nexusCameraDistance,nexusLinkPulse,nexusRecentActive} from "./nexus-visual-model.ts";
+import {nexusPositions,nexusPage,nexusCameraDistance,nexusLinkPulse,nexusRecentActive,nexusRoomCameraDistance,nexusRoomCamera} from "./nexus-visual-model.ts";
 test("mobile sectors expose all 18 worlds exactly once and preserve the core",()=>{
  const root=makeNexusScene([],"nexus");const pages=[0,1,2].map(i=>nexusPage(root,true,390,i));
  assert.equal(pages[0].pages,3);assert.equal(pages[0].scene.nodes.length,7);
@@ -17,3 +17,5 @@ test("only recent recorded active relationship evidence permits motion",()=>{
  const now=Date.parse("2026-11-30T12:00:00Z"),active={state:"active" as const,at:new Date(now-1000).toISOString()},old={...active,at:new Date(now-121000).toISOString()};
  assert.equal(nexusRecentActive(active,now),true);assert.equal(nexusRecentActive(old,now),false);assert.equal(nexusLinkPulse("contains",active,undefined,now),false);assert.equal(nexusLinkPulse("relationship",active,undefined,now),true);assert.equal(nexusLinkPulse("relationship",old,undefined,now),false);
 });
+
+test("inner worlds use a physical room floor and perspective camera, not the overview plane",()=>{const scene=makeNexusScene([{id:"a",world:"agents",name:"Agent A",state:"saved",detail:"",at:null},{id:"b",world:"agents",name:"Agent B",state:"active",detail:"",at:null}],"agents");const room=nexusPositions(scene.nodes,false,1.5);assert.ok([...room.values()].every(p=>p.y===0));assert.ok([...room.values()].some(p=>p.z!==0));const d=nexusRoomCameraDistance(scene.nodes,room,800,440),c=nexusRoomCamera(d);assert.ok(c.y>0&&c.z>0);assert.ok(Math.abs(Math.hypot(c.x,c.y,c.z)-d)<.0001);});

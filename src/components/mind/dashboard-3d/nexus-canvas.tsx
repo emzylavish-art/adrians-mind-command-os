@@ -1,6 +1,6 @@
 import { useEffect,useMemo,useRef,useState,type MutableRefObject } from "react";
 import type { NexusNode,NexusScene } from "@/lib/mind/dashboard/nexus-data";
-import { nexusPage,nexusPositions,nexusCameraDistance,nexusLinkPulse,nexusNodeRadius,NEXUS_STATE_COLORS,type NexusVector } from "@/lib/mind/dashboard/nexus-visual-model";
+import { nexusPage,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,nexusNodeRadius,NEXUS_STATE_COLORS,type NexusVector } from "@/lib/mind/dashboard/nexus-visual-model";
 import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D } from "lucide-react";
 import type * as Three from "three";
 import type { OrbitControls as Orbit } from "three/examples/jsm/controls/OrbitControls.js";
@@ -75,7 +75,8 @@ export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScen
    function transition(target:Vector,duration:number){if(!duration){perspective.position.set(target.x,target.y,target.z);orbitControl.target.set(0,0,0);orbitControl.update();tween=null;dirty=true;return;}tween={from:perspective.position.clone(),to:new T.Vector3(target.x,target.y,target.z),start:performance.now(),duration};dirty=true;}
    function fit(v:View,ms=0){
     const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));
-    transition({x:0,y:0,z:nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov)},ms);
+    const d=v.world==="nexus"?nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov):nexusRoomCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov);
+    transition(v.world==="nexus"?{x:0,y:0,z:d}:nexusRoomCamera(d),ms);
    }
    function draw(now:number){
     frame=0;if(disposed||failed||document.hidden)return;
@@ -122,7 +123,7 @@ export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScen
      const from=a.mesh.position.clone(),to=b.mesh.position.clone(),direction=to.clone().sub(from).normalize();
      from.addScaledVector(direction,a.radius*.87);to.addScaledVector(direction,-b.radius*.87);
      if(from.distanceTo(to)<1)continue;
-     const middle=from.clone().lerp(to,.5);middle.z+=link.kind==="relationship"?9:3;
+     const middle=from.clone().lerp(to,.5);if(v.world==="nexus")middle.z+=link.kind==="relationship"?9:3;else middle.y=-24;
      const curve=new T.QuadraticBezierCurve3(from,middle,to);
      const tint=new T.Color(link.kind==="relationship"?"#b6a6ff":b.node.color);
      const tube=new T.Mesh(new T.TubeGeometry(curve,16,link.kind==="relationship"?.67:.53,6,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:.92}));group.add(tube);
@@ -146,7 +147,7 @@ export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScen
      item.node=n;const p=cached.positions.get(n.id)??origin;item.mesh.position.set(p.x,p.y,p.z);
     }
     const envKey=v.key+"#"+v.scene.nodes.length;
-    if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,n.mesh.position.y))));worldScene.add(environment.group);environmentKey=envKey;}
+    if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,v.world==="nexus"?n.mesh.position.y:n.mesh.position.z))));worldScene.add(environment.group);environmentKey=envKey;}
     rebuildEdges(v);
     if(changedWorld){const saved=viewPositions.current.get(v.key);if(saved)transition(saved,reduced()||!previousKey?0:380);else fit(v,reduced()||!previousKey?0:380);previousKey=v.key;}
     dirty=true;startFrame();

@@ -3,7 +3,7 @@ export type NexusVector={x:number;y:number;z:number};
 const sectorOrder=["agents","connections","knowledge","memory","trading","voice","models","chat","intelligence","build","browser","automations","media","social","finance","infrastructure","activity","controls"];
 export const NEXUS_SECTORS=["Core operations","Intelligence & work","System services"] as const;
 export const NEXUS_STATE_COLORS:Record<NexusState,string>={observed:"#51e5b0",active:"#69ddff",attention:"#ffc66f",unavailable:"#ff7996",unknown:"#a2acc7",saved:"#8ca8ff"};
-export function nexusPageSize(width:number,root:boolean){return width<570?6:root&&width>=950?18:12;}
+export function nexusPageSize(width:number,root:boolean){return width<570?6:root?width>=950?18:12:8;}
 export function nexusNodeRadius(n:Pick<NexusNode,"kind">){return n.kind==="core"?33:n.kind==="world"?14.2:11.5;}
 export function nexusPage(scene:NexusScene,root:boolean,width:number,page:number){
  const core=scene.nodes[0];const children=scene.nodes.slice(1);
@@ -16,6 +16,11 @@ export function nexusPage(scene:NexusScene,root:boolean,width:number,page:number
 export function nexusPositions(nodes:readonly NexusNode[],root:boolean,aspect=1){
  const result=new Map<string,NexusVector>();if(!nodes.length)return result;result.set(nodes[0].id,{x:0,y:0,z:0});
  const count=nodes.length-1;
+ if(!root){
+  const radius=count<=4?91:count<=6?108:135,stretch=Math.min(1.38,Math.max(1,aspect*.78));
+  for(let i=0;i<count;i++){const a=Math.PI*2*i/Math.max(1,count)+Math.PI/Math.max(1,count);result.set(nodes[i+1].id,{x:Math.cos(a)*radius*stretch,y:0,z:Math.sin(a)*radius});}
+  return result;
+ }
  const radius=count<=6?86:count<=12?126:158;
  const inner=count>12?6:0;
  for(let i=0;i<count;i++){
@@ -38,3 +43,10 @@ export function nexusRecentActive(n:Pick<NexusNode,"state"|"at">|undefined,now=D
 export function nexusLinkPulse(kind:string,a:Pick<NexusNode,"state"|"at">|undefined,b:Pick<NexusNode,"state"|"at">|undefined,now=Date.now()){
  return kind==="relationship"&&(nexusRecentActive(a,now)||nexusRecentActive(b,now));
 }
+
+export function nexusRoomCameraDistance(nodes:readonly NexusNode[],positions:ReadonlyMap<string,NexusVector>,width:number,height:number,fov=48){
+ const radius=Math.max(90,...[...positions.values()].map(p=>Math.hypot(p.x,p.z))),aspect=Math.max(.3,width/Math.max(1,height)),t=Math.tan(fov*Math.PI/360);
+ const horizontal=radius*1.17+18,vertical=radius*.78+57;
+ return Math.max(220,Math.max(horizontal/(aspect*t),vertical/t)*1.14);
+}
+export function nexusRoomCamera(distance:number):NexusVector{return {x:0,y:distance*.64,z:distance*Math.sqrt(1-.64*.64)};}
