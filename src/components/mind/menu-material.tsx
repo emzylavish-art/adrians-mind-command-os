@@ -205,24 +205,73 @@ export function ComposerMore({ children, testId, onOpen }: { children: ReactNode
   </details>;
 }
 
+/** Keep a fixed card inside the actual visual viewport, including the iOS keyboard. */
 export function placeNear(card: HTMLElement, anchor: DOMRect, width = 320, align: "start" | "end" = "end") {
+  const viewport = window.visualViewport;
   const margin = 12;
-  const w = Math.min(width, Math.max(0, window.innerWidth - margin * 2));
+  const leftEdge = viewport?.offsetLeft ?? 0, topEdge = viewport?.offsetTop ?? 0;
+  const vw = viewport?.width ?? window.innerWidth, vh = viewport?.height ?? window.innerHeight;
+  const w = Math.max(0, Math.min(width, vw - margin * 2));
   card.style.setProperty("position", "fixed", "important");
+  card.style.setProperty("box-sizing", "border-box", "important");
   card.style.setProperty("width", `${w}px`, "important");
+  card.style.setProperty("max-width", `${w}px`, "important");
+  card.style.setProperty("min-width", "0", "important");
+  card.style.setProperty("max-height", `${Math.max(0, Math.min(512, vh - margin * 2))}px`, "important");
+  card.style.setProperty("overflow-x", "hidden", "important");
   card.style.setProperty("z-index", "1201", "important");
   card.style.setProperty("margin", "0", "important");
-  const height = card.offsetHeight || 240;
+  const height = card.offsetHeight;
   let top = anchor.bottom + 8;
   let left = align === "start" ? anchor.left : anchor.right - w;
-  if (top + height > window.innerHeight - margin) top = anchor.top - height - 8;
-  top = Math.max(margin, Math.min(top, window.innerHeight - height - margin));
-  if (left < margin) left = margin;
-  if (left + w > window.innerWidth - margin) left = window.innerWidth - w - margin;
+  if (top + height > topEdge + vh - margin) top = anchor.top - height - 8;
+  top = Math.max(topEdge + margin, Math.min(top, topEdge + vh - height - margin));
+  left = Math.max(leftEdge + margin, Math.min(left, leftEdge + vw - w - margin));
   card.style.setProperty("top", `${top}px`, "important");
   card.style.setProperty("left", `${left}px`, "important");
   card.style.setProperty("right", "auto", "important");
   card.style.setProperty("bottom", "auto", "important");
+}
+
+type ModuleChoice = { id: string; label: string; connected: boolean };
+const moduleLogos: Record<string, string> = { grok: "grok", openai: "openai", claude: "claude", anthropic: "claude", gemini: "gemini", openrouter: "openrouter", nemotron: "nvidia" };
+export function ModulePickerGroups({ items, selected, onChoose, consultation = false }: { items: readonly ModuleChoice[]; selected: string; onChoose: (id: string) => void; consultation?: boolean }) {
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const ready = items.filter(item => item.connected);
+  const needle = query.trim().toLowerCase();
+  const matches = ready.filter(item => !needle || item.label.toLowerCase().includes(needle));
+  const groups = new Map<string, { label: string; items: ModuleChoice[] }>();
+  for (const item of matches) {
+    if (!item.id.startsWith("custom:")) continue;
+    const key = item.id.split(":").slice(0, 2).join(":");
+    const group = groups.get(key) ?? { label: item.label.split(": ")[0], items: [] };
+    group.items.push(item); groups.set(key, group);
+  }
+  const row = (item: ModuleChoice, compact = false) => {
+    const mark = moduleLogos[item.id] || moduleLogos[item.label.split(": ")[0].toLowerCase()];
+    return <button key={item.id} type="button" role={consultation ? "menuitem" : "menuitemradio"} aria-checked={consultation ? undefined : selected === item.id} aria-pressed={consultation ? selected === item.id : undefined} data-testid={consultation ? "consult-model" : `control-module-${item.id}`} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-xl px-2 text-left text-sm" onClick={() => onChoose(item.id)}>
+      {!compact && mark ? <img src={`/brand/logos/${mark}.svg`} alt="" className="size-5 shrink-0 object-contain" /> : null}
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{compact ? item.label.slice(item.label.indexOf(": ") + 2).replace(/^models\//, "") : item.label}</span>
+      {selected === item.id ? <span className="shrink-0 text-xs text-accent">Selected</span> : null}
+    </button>;
+  };
+  return <div className="grid w-full min-w-0 gap-2">
+    {ready.length > 6 ? <input aria-label={consultation ? "Search answer models" : "Search model providers"} placeholder="Search providers or models" value={query} onChange={event => setQuery(event.target.value)} className="min-h-11 w-full min-w-0 rounded-xl border border-line bg-transparent px-3 text-sm" /> : null}
+    {!matches.length ? <p className="px-2 text-xs text-muted">{ready.length ? "No matching models." : "No model module is configured."}</p> : null}
+    {matches.filter(item => !item.id.startsWith("custom:")).map(item => row(item))}
+    {Array.from(groups, ([key, group]) => {
+      const mark = moduleLogos[group.label.toLowerCase()];
+      const open = expanded[key] ?? (Boolean(needle) || group.items.some(item => item.id === selected));
+      return <section key={key} className="min-w-0 rounded-xl border border-line">
+        <button type="button" aria-expanded={open} className="flex min-h-11 w-full min-w-0 items-center gap-2 px-2 text-left text-sm" onClick={() => setExpanded(previous => ({ ...previous, [key]: !open }))}>
+          {mark ? <img src={`/brand/logos/${mark}.svg`} alt="" className="size-5 shrink-0 object-contain" /> : null}
+          <span className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">{group.label}</span><span className="shrink-0 text-xs text-muted">{group.items.length} models {open ? "−" : "+"}</span>
+        </button>
+        {open ? <div className="max-h-48 overflow-y-auto overflow-x-hidden border-t border-line p-1">{group.items.map(item => row(item, true))}</div> : null}
+      </section>;
+    })}
+  </div>;
 }
 
 export function AnchoredCard({
@@ -258,16 +307,22 @@ export function AnchoredCard({
     finishMenu(node, phase);
     const position = () => {
       const target = trigger?.current?.getBoundingClientRect() ?? anchor;
-      if (target) placeNear(node, target, width, align);
+      const viewport = window.visualViewport;
+      const fallback = new DOMRect((viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) / 2, (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) / 2, 0, 0);
+      placeNear(node, target ?? fallback, width, align);
     };
     position();
     const observer = trigger && typeof ResizeObserver !== "undefined" ? new ResizeObserver(position) : null;
     observer?.observe(node);
     if (trigger?.current) observer?.observe(trigger.current);
-    if (trigger) window.addEventListener("resize", position);
+    window.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("scroll", position);
     return () => {
       observer?.disconnect();
-      if (trigger) window.removeEventListener("resize", position);
+      window.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("scroll", position);
     };
   }, [anchor, align, width, trigger, phase]);
 

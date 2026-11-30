@@ -1,5 +1,6 @@
 import { AudioLines, Image, Monitor, Search, Cpu } from "lucide-react";
 import { ConnectorDirectory } from "./connector-directory";
+import { knownBrandLogo } from "@/lib/mind/connector-directory";
 import { rememberOAuthReturn } from "@/lib/mind/connectors/oauth-return";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
@@ -113,7 +114,7 @@ export function ServiceBoard({
 }: {
   grokConfigured: boolean | null;
   providers?: { id: string; label: string; defaultModel: string; host: string; hasKey: boolean; status: string }[];
-  savedMcp?: { id: string; label: string; state: string; tools: { name: string }[] }[];
+  savedMcp?: { id: string; label: string; host?: string; state: string; tools: { name: string }[] }[];
   onSetup: (message: string) => void;
   notion?: { state: string; detail: string } | null;
   mcp?: { state: string; detail: string } | null;
@@ -135,6 +136,7 @@ export function ServiceBoard({
   const [mcpStorage, setMcpStorage] = useState<{ state: "checking" | "ready" | "error"; detail: string } | null>(null);
   const [showWaiting, setShowWaiting] = useState(false);
   const [catalogQuery, setCatalogQuery] = useState("");
+  const [browseOpen, setBrowseOpen] = useState(false);
   const inFlight = useRef(new Map<string, AbortController>());
 
   const refreshOne = useCallback((name: string) => {
@@ -307,17 +309,11 @@ export function ServiceBoard({
         .filter((band) => band.items.length > 0);
       return (
         <>
-          <div className="flex flex-wrap gap-2">
-            <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} placeholder="Search plugins, providers and APIs" className="min-h-11 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm" />
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" aria-expanded={browseOpen} aria-controls="adrian-connector-browse" onClick={() => setBrowseOpen(value => !value)}>{browseOpen ? "Close browse" : "Browse"}</button>
+            <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => { setCatalogQuery(event.target.value); if (event.target.value.trim()) setBrowseOpen(true); }} placeholder="Search apps, plugins, MCP servers and APIs" className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm" />
             <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => onOpenConnect?.("MCP")}>Add custom MCP</button>
           </div>
-          <ConnectorDirectory query={catalogQuery} choose={onChooseRemote} openProvider={() => onOpenConnect?.("OpenAI")} oauthAction={(name) => {
-            const status = oauthByName[name];
-            if (!status || isStatusUnavailable(status)) return <button type="button" className="min-h-11 text-accent" disabled={refreshing === name} onClick={() => refreshOne(name)}>Check status</button>;
-            if (status.state === "connected") return <button type="button" className="min-h-11 text-accent" onClick={() => openSavedRow(`connection-${OAUTH_BOARD[name].connector}`)}>Review connection</button>;
-            if (status.state !== "not_connected") return <span className="text-xs text-muted">{status.detail}</span>;
-            return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy === name} onClick={() => connectOauth(name)}>Connect</button>;
-          }} />
           {note && temporaryDraft && <p role="status" className="text-sm text-muted">{note.text}</p>}
           <section className="intelligence-group" aria-label="Connected" data-testid="connected-services">
             <h3>Saved connections</h3>
@@ -325,16 +321,23 @@ export function ServiceBoard({
             <div id="owner-service-board" className="service-board plugin-links">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
-                <div className="plugin-link__main"><ServiceMark name="MCP" /><div><p className="font-semibold">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
+                <div className="plugin-link__main">{knownBrandLogo(server.host) ? <img className="service-mark shrink-0" src={knownBrandLogo(server.host)} alt="" width={28} height={28} /> : null}<div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
                 <button className="min-h-11 text-accent" onClick={() => openSavedRow("connection-" + server.id)}>Review tools</button>
               </article>)}
             </div>
           </section>
+          <div id="adrian-connector-browse" hidden={!browseOpen && !needle} className="min-w-0">{(browseOpen || needle) && <ConnectorDirectory query={catalogQuery} choose={onChooseRemote} openProvider={(name) => onOpenConnect?.(name)} oauthAction={(name) => {
+            const status = oauthByName[name];
+            if (!status || isStatusUnavailable(status)) return <button type="button" className="min-h-11 text-accent" disabled={refreshing === name} onClick={() => refreshOne(name)}>Check status</button>;
+            if (status.state === "connected") return <button type="button" className="min-h-11 text-accent" onClick={() => openSavedRow(`connection-${OAUTH_BOARD[name].connector}`)}>Review connection</button>;
+            if (status.state !== "not_connected") return <span className="text-xs text-muted">{status.detail}</span>;
+            return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy === name} onClick={() => connectOauth(name)}>Connect</button>;
+          }} />}</div>
           <section className="intelligence-group" aria-label="Model providers">
             <h3>Model providers</h3>
             {matchesSearch(grok) && <p className="text-sm">{grok.name} · {grok.state}</p>}
             {foundProviders.map((provider) => <article key={provider.id} className="plugin-link">
-              <div><p className="font-semibold">{provider.label}</p><p className="text-sm text-muted">{provider.hasKey ? "Key saved" : "Key missing"} · {provider.defaultModel || "No model selected"} · {provider.status}</p></div>
+              <div className="plugin-link__main">{knownBrandLogo(provider.host) ? <img className="service-mark shrink-0" src={knownBrandLogo(provider.host)} alt="" width={28} height={28} /> : null}<div className="min-w-0"><p className="font-semibold break-words">{provider.label}</p><p className="text-sm text-muted [overflow-wrap:anywhere]">{provider.hasKey ? "Key saved" : "Key missing"} · {provider.defaultModel || "No model selected"} · {provider.status}</p></div></div>
               <button className="min-h-11 text-accent" onClick={() => openSavedRow("provider-" + provider.id)}>Manage provider</button>
             </article>)}
             <button className="min-h-11 text-accent" onClick={() => openSavedRow("owner-api-connect")}>Add model provider</button>

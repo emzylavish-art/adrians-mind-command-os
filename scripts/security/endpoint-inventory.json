@@ -5,13 +5,22 @@
     {
       "file": "src/routes/api/mind/account-photo.ts",
       "path": "/api/mind/account-photo",
-      "methods": ["GET", "POST"],
+      "methods": [
+        "GET",
+        "POST"
+      ],
       "policy": "owner_origin",
       "notes": "Reads bind to the verified account. Same-origin edits require the account and saved photo revision.",
       "evidence": [
         {
           "file": "src/routes/api/mind/account-photo.ts",
-          "requires": ["assertSameOrigin(request)", "requireUserId", "searchParams.get(\"owner\") !== owner", "body.owner !== owner", "saveAccountPhoto(await getSql(), owner"]
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "searchParams.get(\"owner\") !== owner",
+            "body.owner !== owner",
+            "saveAccountPhoto(await getSql(), owner"
+          ]
         }
       ]
     },
@@ -61,7 +70,11 @@
           "file": "src/lib/mind/agent-run.server.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideFetchSite",
+            "read.body.expectedOwnerId !== userId",
+            "await readAuthorizedAgentContext(userId, read.body)",
+            "readAuthorizedNativeConnector(userId, native",
+            "await haltIsOn(userId)"
           ]
         }
       ]
@@ -2445,6 +2458,34 @@
     },
     {
       "file": "src/lib/mind/server.ts",
+      "name": "readConnectorRegistryPage",
+      "method": "GET",
+      "policy": "owner_rpc",
+      "notes": "Authenticated, rate-limited public catalog discovery at a fixed registry origin; no provider credentials or execution authority.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/connector-directory.server.ts",
+          "requires": [
+            "registryPageUrl",
+            "redirect: \"error\""
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])",
+        "allowMindRequest(\"mcp-public-directory\", context.userId, 40)",
+        "fetchPublicRegistryPage(data.query, data.cursor)"
+      ]
+    },
+    {
+      "file": "src/lib/mind/server.ts",
       "name": "readExecutionControl",
       "method": "GET",
       "policy": "owner_rpc",
@@ -2484,6 +2525,39 @@
         "readHaltState(context.userId)",
         "allowMindRequest(\"operator-github\"",
         "ownerId: context.userId"
+      ]
+    },
+    {
+      "file": "src/lib/mind/server.ts",
+      "name": "readOperatorService",
+      "method": "POST",
+      "policy": "owner_rpc",
+      "notes": "Owner-bound native connector reads; validate connector/query, resolve scoped grant, recheck grant identity and halt before each request and return, rate-limit dispatch.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/native-connector-read.server.ts",
+          "requires": [
+            "stillAuthorized",
+            "redirect: \"error\"",
+            "allowSharedMindRequest(\"operator-native-read\", ownerId, 8)",
+            "readHaltState(ownerId)",
+            "resolveOAuthAccessToken({ ownerId",
+            "latest.grant.grantGeneration === grant.grant.grantGeneration",
+            "latest.token === grant.token"
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])",
+        "data.owner !== context.userId",
+        "readAuthorizedNativeConnector(context.userId, data.request, data.notionWorkspaceId)"
       ]
     },
     {

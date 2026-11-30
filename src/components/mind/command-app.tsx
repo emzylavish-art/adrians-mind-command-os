@@ -60,7 +60,7 @@ import { projectInstructionsForChat, removeProject } from "@/lib/mind/project-wo
 import { loadVoiceStages } from "@/lib/mind/voice/provider-selection";
 import { VoiceProviderSettings } from "@/components/mind/voice-provider-settings";
 import { ModelResponseSettings } from "@/components/mind/model-response-settings";
-import { canRetryAgentRequest, snapshotAgentRequest, summarizeAgentModelRounds, type AgentRequestSnapshot } from "@/lib/mind/agent-request";
+import { canRetryAgentRequest, isNativeAgentRead, snapshotAgentRequest, summarizeAgentModelRounds, type AgentRequestSnapshot } from "@/lib/mind/agent-request";
 import { loadModelControls, supportsTierReasoning } from "@/lib/mind/model-tiers";
 import { LibraryDocumentPreview } from "@/components/mind/library-document-preview";
 import { accountOriginalFileStore, prepareLibraryDocument, readAccountOriginal, saveLibraryDocument, updateLibraryDocument } from "@/lib/mind/library-documents";
@@ -292,7 +292,7 @@ import {
 import { describeFile } from "@/lib/mind/files-read";
 import { extractPdfText, selectPdfChunks } from "@/lib/mind/pdf-text";
 import { ModelTierChip } from "@/components/mind/model-tier-chip";
-import { AnchoredCard, MenuCluster, MenuGroup, MenuMotion, MenuShelf, ComposerMore, finishMenu, menuChip, pinShelf } from "@/components/mind/menu-material";
+import { AnchoredCard, MenuCluster, MenuGroup, MenuMotion, MenuShelf, ComposerMore, ModulePickerGroups, finishMenu, menuChip, pinShelf } from "@/components/mind/menu-material";
 import { MODEL_TIERS, type ConcreteModelTier, type ModelTier, type modelTierCatalog } from "@/lib/mind/model-tiers";
 import { catalogForProvider, environmentModelReadiness, type EnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog";
 import { chosenProvider, failover, providerChoicesWithKeys } from "@/lib/mind/providers";
@@ -3620,12 +3620,20 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       }
       // Recheck after every asynchronous preparation, including the request hash.
       // A changed workspace during validation cannot lend its approval to this payload.
-      const reviewed = wsRef.current;
-      const privacy = await validateMemoryDispatch(reviewed, request.body);
+      let reviewed = wsRef.current;
+      let privacy = await validateMemoryDispatch(reviewed, request.body);
+      // React can commit our own delivery metadata or an unrelated workspace update
+      // while the async privacy hash is being calculated. Validate the new snapshot,
+      // without sending or relaxing any policy. A real permission change still stops.
+      for (let attempt = 0; attempt < 4 && privacy.ok && reviewed !== wsRef.current; attempt++) {
+        if (generation !== turnGen.current || turnOwner.current !== draftOwner || signal.aborted || wsRef.current.halted || !checkMemorySendRevision(wsRef.current, chat.id, memoryRevision)) break;
+        reviewed = wsRef.current;
+        privacy = await validateMemoryDispatch(reviewed, request.body);
+      }
       if (generation !== turnGen.current || turnOwner.current !== draftOwner || signal.aborted) return null;
       if (wsRef.current.halted || reviewed !== wsRef.current || !privacy.ok || !checkMemorySendRevision(wsRef.current, chat.id, memoryRevision)) {
         markDelivery(options?.request ? "unconfirmed" : "failed");
-        setError("Memory or project access changed, or execution stopped. Review the current conversation before a new send.");
+        setError(!privacy.ok ? `Memory or project access changed. ${privacy.error}` : wsRef.current.halted ? "Memory or project access changed, or execution stopped. Emergency stop is active; nothing was sent." : reviewed !== wsRef.current && checkMemorySendRevision(wsRef.current, chat.id, memoryRevision) ? "The workspace changed while preparing this message. Nothing was sent. Retry from the current conversation." : "Memory or project access changed, or execution stopped. Review the current conversation before a new send.");
         return null;
       }
       dispatchStarted = true;
@@ -4000,7 +4008,7 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const receipt = await operator.execute(text);
+      const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
       if (receipt !== null) {
         setDraft(""); setNotice(receipt);
         if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
@@ -4143,7 +4151,6 @@ ${message.content}`;
   }
 
   async function runPlanner(replay?: AgentRequestSnapshot) {
-    if (currentFreeOnly.current) { setAgentNote("Free-only mode is on. This action uses a separate xAI provider that may charge."); return; }
     if (ws.halted || agentBusy) return;
     if (!draftOwner || (replay && replay.ownerId !== draftOwner)) return;
     const goal = replay?.goal ?? agentGoal.trim();
@@ -4151,12 +4158,15 @@ ${message.content}`;
       setAgentNote("Write what the agent should do.");
       return;
     }
-    const plannerScope = active ? workspaceForChat(ws, active) : emptyWorkspace();
     const plannerImages = replay ? [] : pendingImages;
+    const native = isNativeAgentRead(goal, plannerImages.length, !!replay);
+    if (currentFreeOnly.current && !native) { setAgentNote("Free-only mode is on. This action uses a separate xAI provider that may charge. Explicit connected-account reads do not use a model."); return; }
+    const plannerScope = !native && active && !active.temporary ? workspaceForChat(ws, active) : emptyWorkspace();
     let requestSnapshot: AgentRequestSnapshot;
     try {
       requestSnapshot = replay ?? snapshotAgentRequest(draftOwner, `agent:${crypto.randomUUID()}`, {
-        goal, modelTier, projectId: active?.projectId ?? null, freeOnly: currentFreeOnly.current,
+        goal, modelTier, projectId: active && !active.temporary ? active.projectId ?? null : null, freeOnly: currentFreeOnly.current,
+        chatId: active && !active.temporary ? active.id : undefined, notionWorkspaceId: active?.notionWorkspaceId,
         projects: plannerScope.projects.map(project => project.name), chats: plannerScope.chats.map(chat => chat.title), notes: plannerScope.memories.map(note => note.text),
         images: plannerImages.map(image => ({ dataUrl: image.dataUrl, name: image.name, origin: image.origin })),
       });
@@ -4366,7 +4376,7 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const receipt = await operator.execute(text);
+      const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
       if (receipt !== null) {
         setDraft(""); setNotice(receipt);
         if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
@@ -5374,7 +5384,7 @@ ${message.content}`;
       setNotice("That Intelligence thread is gone. Open a new one.");
       return false;
     }
-    const receipt = await operator.execute(text);
+    const receipt = await operator.execute(text, { notionWorkspaceId: chat.notionWorkspaceId });
     if (receipt !== null) { if (!/\bmcp tools?\b/i.test(text)) recordToolTurn(chat, text, receipt); setNotice(receipt); return true; }
     setActiveId(id);
     setView("code");
@@ -5447,10 +5457,10 @@ ${message.content}`;
   async function speakChatTurn(transcript: string, options?: { stay?: boolean; provider?: string; taskId?: string; answerRequest?: SpeakRetryParams["answerRequest"] }) {
     const scope = pinnedSpeakScope?.owner === draftOwner ? pinnedSpeakScope : null;
     if (!options?.answerRequest) {
-      const receipt = await operator.execute(transcript);
+      const pinnedThread = wsRef.current.chats.find(item => item.id === (scope ? scope.chatId ?? liveThread.current?.id : activeId));
+      const receipt = await operator.execute(transcript, { notionWorkspaceId: pinnedThread?.notionWorkspaceId });
       if (receipt !== null) {
-        const thread = scope ? wsRef.current.chats.find(item => item.id === (scope.chatId ?? liveThread.current?.id)) : active;
-        if (thread && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(thread, transcript, receipt);
+        if (pinnedThread && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(pinnedThread, transcript, receipt);
         return { ok: true as const, text: receipt };
       }
     }
@@ -7301,23 +7311,7 @@ ${message.content}`;
                   </button>
                 </MenuCluster>
                 <MenuCluster label="Use a module" wide>
-                  {consultModules.filter((item) => item.connected).length === 0 ? (
-                    <p className="px-3 text-xs text-muted">No model module is configured.</p>
-                  ) : consultModules.filter((item) => item.connected).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={providerChoice === item.id}
-                      data-testid={`control-module-${item.id}`}
-                      className="flex min-h-11 items-center justify-between rounded-2xl px-3 text-left text-sm"
-                      style={menuChip}
-                      onClick={() => selectProviderInChat(item.id)}
-                    >
-                      <span className="min-w-0 break-words">{item.label}</span>
-                      <span className="text-xs text-muted">{providerChoice === item.id ? "Selected" : "Configured"}</span>
-                    </button>
-                  ))}
+                  <ModulePickerGroups items={consultModules} selected={effectiveProvider} onChoose={selectProviderInChat} />
                 </MenuCluster>
                 <MenuCluster label="Work">
                   <button
@@ -7332,22 +7326,8 @@ ${message.content}`;
                     <span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span>
                   </button>
                   {composerEffort === "orchestrator" ? (
-                    <div className="flex w-full flex-wrap gap-1" data-testid="orchestrator-models">
-                      {consultModules.filter((item) => item.connected).map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          role="menuitem"
-                          data-testid="consult-model"
-                          aria-pressed={consultModel === item.id}
-                          className="flex min-h-11 items-center justify-between rounded-2xl px-3 text-left text-sm"
-                          style={menuChip}
-                          onClick={() => chooseConsultModel(item.id)}
-                        >
-                          <span className="min-w-0 break-words">{item.label}</span>
-                          <span className="text-xs text-muted">Configured</span>
-                        </button>
-                      ))}
+                    <div className="w-full min-w-0" data-testid="orchestrator-models">
+                      <ModulePickerGroups items={consultModules} selected={consultModel} onChoose={chooseConsultModel} consultation />
                     </div>
                   ) : null}
                 </MenuCluster>
@@ -8646,7 +8626,7 @@ ${message.content}`;
           {view === "runs" && <FleetPanel key="runs" mode="runs" ws={ws} setWs={setWs} initialAgentId={botDestinationId} focusRunId={focusRunId} />}
           {view === "connected" && (
             <section className="page-shell">
-              <div className="page-hero mb-4 flex items-center gap-3"><img src="/brand/marks/plugins.png" alt="" className="size-8 rounded-lg" /><div><h2 className="font-display text-3xl font-bold">Connected</h2><p className="text-sm text-muted">Setup explains what is missing. A service is connected only after the server says so.</p></div></div>
+              <div className="page-hero mb-4 flex items-center gap-3"><img src="/brand/marks/plugins.png" alt="" className="size-8 rounded-lg" /><div><h2 className="font-display text-3xl font-bold">Plugins &amp; connections</h2><p className="text-sm text-muted">Browse apps, authorize accounts and manage your AI providers.</p></div></div>
               {statusSignedIn === false ? <div className="sign-in-summary" role="status">Sign in to check your connections. <Link to="/login" search={{ next: loginReturnPath() }}>Sign in</Link></div> : null}
               <ServiceBoard onChooseRemote={chooseDirectoryRemote} key={account?.id ?? "guest"}
                 temporaryDraft={(pluginOrigin === "chat" && active?.temporary) || (pluginOrigin === "command" && temporary)}
@@ -8666,7 +8646,7 @@ ${message.content}`;
                     setNotice("Slack stays off. No Slack login was started.");
                     return;
                   }
-                  const target = name === "MCP" ? "owner-mcp-connect" : name === "Notion" ? "owner-notion-search" : name === "OpenAI" || name === "Claude" || name === "Gemini" || name === "OpenRouter" ? "owner-api-connect" : null;
+                  const target = name === "MCP" ? "owner-mcp-connect" : name === "Notion" ? "owner-notion-search" : ["OpenAI", "Claude", "Gemini", "OpenRouter", "Nemotron", "Grok"].includes(name) ? "owner-api-connect" : null;
                   if (!target) return;
                   window.dispatchEvent(new CustomEvent("adrian-open-connect", { detail: { name } }));
                   const node = document.getElementById(target);
@@ -9163,6 +9143,7 @@ ${message.content}`;
                   onOpenConnect={(name) => {
                     setView("connected");
                     setCardFocus({ id: name === "Notion" ? "connection-notion" : name === "MCP" ? "owner-mcp-connect" : "owner-api-connect" });
+                    window.setTimeout(() => window.dispatchEvent(new CustomEvent("adrian-open-connect", { detail: { name } })), 100);
                   }}
                 />
                 <p className="mt-4 rounded-panel border border-line p-3 text-sm">Workspace storage: {databasePill}. {databaseDetail}</p>
@@ -9947,7 +9928,7 @@ ${message.content}`;
         stopOverlayMic={() => void listen({ mode: "stop" })}
         onUserTranscript={async (text) => {
           appendLiveTranscript("user", text);
-          const receipt = await operator.execute(text);
+          const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
           if (receipt && currentVoiceScope.current === voiceScope) {
             appendLiveTranscript("assistant", receipt, undefined, "local-tool", "workspace");
             setNotice(receipt);

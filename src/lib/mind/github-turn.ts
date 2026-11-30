@@ -1,6 +1,8 @@
 /** Parse only the user's current message. Repository contents never trigger another operation. */
 export function githubAction(text: string) {
   const query = text.trim();
+  // Natural access questions are read-only. Do not infer a repository write from prose.
+  if (/^(?:can you|could you|are you able to) (?:access|see|check|open|list) (?:my |the )?(?:connection(?: to)? )?(?:my )?github(?: account| profile| repositories| repos| connection)?[.!?]*$/i.test(query)) return { kind: "repos" as const };
   if (/^(?:can you (?:access|see|check)|do you have access to|(?:please )?(?:access|open|check|show|list|go to)) (?:my |the )?github(?: account| profile| repos(?:itories)?)?[.!?]*$/i.test(query) || /^\/github(?: repos)?$/i.test(query)) return { kind: "repos" as const };
   const normalized = text.trimStart().replace(/^(?:please )?read github /i, "/github read ");
   const match = /^\/github (read|update) ([\w.-]+\/[\w.-]+) ([\w./-]+) ([\w./-]+)(?: ([a-f0-9]{40})\n([\s\S]+))?$/i.exec(normalized);

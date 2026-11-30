@@ -548,3 +548,15 @@ test("vite plugin bakes og identity as a virtual module", () => {
   assert.match(plugin, /virtual:grok-og-identity/);
   assert.match(plugin, /snapshotOgIdentity/);
 });
+
+
+test("Adrian canonical Vercel alias uses its explicit brand asset rather than the generic platform preview", () => {
+  const out = injectGrokPwaHead("<html><head><title>Adrian</title></head></html>", {
+    host: "internal-preview.vercel.app",
+    site: { title: "Adrian’s Mind OS", canonicalHost: "adrians-mind.vercel.app", shareImage: "/brand/logo-mark.jpg", shareImageWidth: 1024, shareImageHeight: 1024, twitterCard: "summary" },
+  });
+  assert.match(out, /property="og:image" content="https:\/\/adrians-mind\.vercel\.app\/brand\/logo-mark\.jpg"/);
+  assert.match(out, /property="og:image:width" content="1024"/);
+  assert.match(out, /name="twitter:card" content="summary"/);
+  assert.doesNotMatch(out, /og\.grok\.me/);
+});

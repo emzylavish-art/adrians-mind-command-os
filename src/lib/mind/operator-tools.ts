@@ -1,8 +1,10 @@
 import { githubAction } from "./github-turn.ts";
+import { nativeReadRequest, type NativeRead } from "./native-connector-read.ts";
 
 export type OperatorTool =
   | { kind: "github"; text: string }
   | { kind: "web"; query: string }
+  | { kind: "native-read"; request: NativeRead }
   | { kind: "connections" }
   | { kind: "invalid"; message: string }
   | { kind: "http"; name: string; args: Record<string, unknown> }
@@ -12,6 +14,8 @@ export function operatorTool(text: string): OperatorTool | null {
   const request = text.trim();
   const github = githubAction(request);
   if (github) return { kind: "github", text: request };
+  const native = nativeReadRequest(request);
+  if (native) return { kind: "native-read", request: native };
   const web = /^(?:(?:can|could) you )?(?:please )?(?:(?:search|browse|check) (?:the )?(?:web|internet)(?: for)?|search online for|look up online|look online for) (.{1,300})$/i.exec(request);
   if (web) return { kind: "web", query: web[1] };
   // Route common public, time-sensitive questions from all four operator surfaces.
@@ -21,7 +25,7 @@ export function operatorTool(text: string): OperatorTool | null {
     return { kind: "web", query: request };
   }
   if (/^(?:list|show)(?: my| available)? (?:connected tools|tools|api tools)[.!?]?$/i.test(request)) return { kind: "connections" };
-  const connected = connectedToolRequest(request);
+  const connected = connectedToolRequest(/\bon server [0-9a-f-]{36}\b/i.test(request) ? request : request.replace(/^(confirm\s+)?(use|call|run) mcp tool\s+/i, (_, confirmation: string | undefined, verb: string) => `${confirmation || ""}${verb} tool `));
   if (connected) return connected;
   const api = /^(?:call|use|run) (?:api|http tool) (.{1,80}?)(?: (\{[\s\S]*\}))?$/i.exec(request);
   if (!api) return null;

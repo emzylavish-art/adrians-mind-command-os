@@ -28,7 +28,7 @@ export const Route = createFileRoute("/api/mind/sessions")({ server: { handlers:
       return reply({
         ok: true, source: "Better Auth",
         passkeys: passkeyConfiguration(process.env)?.origin === origin,
-        passwordAuthenticator: credential ? result.session.user.twoFactorEnabled === true : null,
+        passwordAuthenticator: credential && "twoFactorEnabled" in result.session.user && typeof result.session.user.twoFactorEnabled === "boolean" ? result.session.user.twoFactorEnabled : null,
         recoveryEmail: credential && accountMailConfiguration(process.env)?.origin === origin
           ? { address: result.session.user.email, verified: result.session.user.emailVerified } : null,
         pin: {

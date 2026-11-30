@@ -44,7 +44,7 @@ function deferred() {
 }
 
 /** Executes the checked-in deliver handler, not a copy of its privacy decision. */
-function harness(options: { pause?: "prepare" | "fingerprint"; uncertainFirst?: boolean } = {}) {
+function harness(options: { pause?: "prepare" | "fingerprint" | "validate"; uncertainFirst?: boolean } = {}) {
   const created = createChat(emptyWorkspace(), { memory: "on", autonomy: "ask", temporary: false, projectId: null });
   const initial = addMemory(created.ws, { scope: "global", text: "SYNTHETIC_PRIVATE_MARKER blue preference", source: "fixture", projectId: null, chatId: null });
   initial.memories[0].alwaysApply = true;
@@ -98,7 +98,11 @@ function harness(options: { pause?: "prepare" | "fingerprint"; uncertainFirst?: 
     chatTurnBody, loadModeInstructions, memoriesForChat, relevantMemories, boundAbortSignal, historyForDeliver, resolveChatMessages, shouldBlockForEmergencyStop, snapshotImages, respondedRouteLabel, shouldStoreReply, STOPPED_REPLY,
     sha256: async (text: string) => { if (options.pause === "fingerprint") { reached.resolve(); await release.promise; } return sha256(text); },
     prepareTurn: (url: string, headers: HeadersInit, signal: AbortSignal) => prepareTurn(url, headers, signal, fetchImpl),
-    ensureChatMedia: async (chat: Chat) => chat, effectiveContextPolicy, memoryPolicyRevision, validateMemoryDispatch, conversationRecall, retrieveProjectPassages,
+    ensureChatMedia: async (chat: Chat) => chat, effectiveContextPolicy, memoryPolicyRevision,
+    validateMemoryDispatch: async (...args: Parameters<typeof validateMemoryDispatch>) => {
+      if (options.pause === "validate") { reached.resolve(); await release.promise; }
+      return validateMemoryDispatch(...args);
+    }, conversationRecall, retrieveProjectPassages,
     currentFreeOnly: { current: false }, researchReferencesInText: () => [], researchHistory: [], preferenceStorage: null, enabledSkills: [],
     collectAccountSkillApplications: () => [], loadModelControls: () => ({}), projectInstructionsForChat: () => "",
     requestAnimationFrame: (callback: () => void) => { callback(); return 1; }, cancelAnimationFrame: noop,
@@ -141,6 +145,25 @@ describe("C5 memory privacy at the actual send boundary", () => {
       });
     }
   }
+  it("revalidates a new workspace object caused by unrelated delivery or synchronization metadata", async () => {
+    const h = harness({ pause: "validate" });
+    const pending = h.start();
+    await h.reached;
+    h.setWs({ ...h.ws() });
+    h.release();
+    await pending;
+    assert.equal(h.posts.length, 1, h.errors.join(" "));
+  });
+  it("still rejects a real note revocation while asynchronous validation is in progress", async () => {
+    const h = harness({ pause: "validate" });
+    const pending = h.start();
+    await h.reached;
+    const ws = h.ws();
+    h.setWs(deleteMemory(ws, ws.memories[0].id));
+    h.release();
+    await pending;
+    assert.equal(h.posts.length, 0);
+  });
   it("unchanged context reaches the transport normally", async () => {
     const h = harness(); await h.start();
     assert.equal(h.posts.length, 1); assert.ok(JSON.stringify(h.posts[0].body).includes("SYNTHETIC_PRIVATE_MARKER"));

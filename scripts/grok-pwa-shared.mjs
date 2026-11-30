@@ -65,6 +65,7 @@ export function appNameFromHost(hostHeader) {
     .trim()
     .split(":")[0]
     .toLowerCase();
+  if (host === "adrians-mind.vercel.app") return "Adrian’s Mind OS";
   if (!host.endsWith(".grok.me")) {
     return DEFAULT_APP_NAME;
   }
@@ -347,11 +348,20 @@ export function grokOgHeadTags({
   cwd = process.cwd(),
 } = {}) {
   const title = resolveOgTitle(site, appName, host, documentTitle);
-  const publicHost = resolvePublicHost(host);
+  // The static site configuration, not an untrusted forwarded host, may name a canonical Vercel alias.
+  const canonical = String(site.canonicalHost ?? "").trim().toLowerCase();
+  const publicHost = /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(canonical) ? canonical : resolvePublicHost(host);
+  const squareCard = site.twitterCard === "summary";
   const tags = [
-    `<meta name="twitter:card" content="summary_large_image">`,
+    `<meta name="twitter:card" content="${squareCard ? "summary" : "summary_large_image"}">`,
     `<meta property="og:title" content="${escapeHtml(title)}">`,
   ];
+  if (canonical && publicHost === canonical) {
+    tags.push(`<meta property="og:site_name" content="${escapeHtml(title)}">`);
+    tags.push(`<meta property="og:url" content="https://${escapeHtml(canonical)}/">`);
+    tags.push(`<meta property="og:type" content="website">`);
+    tags.push(`<meta name="twitter:title" content="${escapeHtml(title)}">`);
+  }
   const description = String(site.description ?? "").trim();
   if (description) {
     tags.push(`<meta property="og:description" content="${escapeHtml(description)}">`);
@@ -360,7 +370,9 @@ export function grokOgHeadTags({
     tags.push(`<meta property="og:type" content="x:game">`);
   }
   if (publicHost) {
-    const asset = resolveOgCardAsset(site, cwd);
+    const configuredImage = String(site.shareImage ?? "");
+    const declaredImage = /^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)$/.test(configuredImage) && canonical && publicHost === canonical;
+    const asset = declaredImage ? configuredImage : resolveOgCardAsset(site, cwd);
     const custom = Boolean(asset);
     let image = custom
       ? `https://${publicHost}${asset.startsWith("/") ? asset : `/${asset}`}`
@@ -368,8 +380,11 @@ export function grokOgHeadTags({
     const color = !custom ? placeholderCardColor(site) : "";
     if (color) image += `&color=${encodeURIComponent(color)}`;
     tags.push(`<meta property="og:image" content="${escapeHtml(image)}">`);
-    tags.push(`<meta property="og:image:width" content="1200">`);
-    tags.push(`<meta property="og:image:height" content="630">`);
+    const imageWidth = declaredImage && Number.isSafeInteger(site.shareImageWidth) && site.shareImageWidth > 0 ? site.shareImageWidth : 1200;
+    const imageHeight = declaredImage && Number.isSafeInteger(site.shareImageHeight) && site.shareImageHeight > 0 ? site.shareImageHeight : 630;
+    tags.push(`<meta property="og:image:width" content="${imageWidth}">`);
+    tags.push(`<meta property="og:image:height" content="${imageHeight}">`);
+    if (canonical && publicHost === canonical) tags.push(`<meta name="twitter:image" content="${escapeHtml(image)}">`);
     const banner = String(site.banner ?? "").trim();
     if (banner) {
       const bannerUrl = `https://${publicHost}${banner.startsWith("/") ? banner : `/${banner}`}`;
