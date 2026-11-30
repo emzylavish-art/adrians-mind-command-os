@@ -117,3 +117,6 @@ test("reviewed catalog logos are local publisher assets with recorded upstream p
    assert.match(asset.upstream,/^https:\/\/github\.com\/simple-icons\/simple-icons\/blob\/[a-f0-9]{40}\/icons\//);
  }
 });
+
+
+test("catalogue source tabs and explicit component discovery remain mounted",()=>{const source=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");assert.match(source,/Component library/);assert.match(source,/catalogPage\(groups/);assert.match(source,/catalogPage\(matches/);assert.match(source,/useDeferredValue\(query\)/);});

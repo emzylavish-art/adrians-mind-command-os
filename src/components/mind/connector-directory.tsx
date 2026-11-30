@@ -44,7 +44,7 @@ function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup 
     setItems([]); setNext(""); setState("loading"); setPageIndex(index);
   }
   return <div className="space-y-2">
-    <p className="text-xs text-muted">Official MCP Registry · Page {pageIndex + 1} · {items.length.toLocaleString()} results. Only this page is rendered. Listings are not proof of authorization or working tools.</p>
+    <p className="text-xs text-muted">Official MCP Registry · Page {pageIndex + 1} · {items.length.toLocaleString()} results</p>
     {items.map(item => <details key={item.id} className="rounded-panel border border-line p-3">
       <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={item.logo} /><span className="min-w-0"><strong className="block break-words">{item.title}</strong><span className="block text-xs text-muted">{item.endpoints.length ? "Review connection setup" : "Publisher setup required"}</span></span></span></summary>
       <div className="mt-2 space-y-2 break-words text-sm">
@@ -94,7 +94,7 @@ function ComponentResults({query}: {query:string}) {
   if(error)return <p role="status" className="text-sm text-muted">The component catalogue could not be loaded. <button type="button" className="min-h-11 text-accent" onClick={()=>setRetry(value=>value+1)}>Retry</button></p>;
   if(!catalog)return <p role="status" className="text-sm text-muted">Loading source-backed component library…</p>;
   return <div className="space-y-3 min-w-0">
-    <p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {catalog.entries.length.toLocaleString()} source component packages. These are development references, not connected services. Duplicate identities across directories are not counted as new connected apps.</p>
+    <p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {catalog.entries.length.toLocaleString()} component packages · Discovery only</p>
     <label className="flex flex-wrap items-center gap-2 text-sm">Component category <select className="min-h-11 max-w-full rounded-panel border border-line bg-surface px-3" value={category} onChange={event=>setCategory(event.target.value)}><option value="">All categories</option>{categories.map(name=><option key={name}>{name}</option>)}</select></label>
     {!matches.length && <p className="text-sm text-muted">No matching component packages.</p>}
     <div className="grid gap-2 sm:grid-cols-2">{page.items.map(row=><article key={row.slug} className="min-w-0 flex items-start gap-3 rounded-panel border border-line p-3">
@@ -145,7 +145,7 @@ function ApiResults({ query }: { query: string }) {
         {categories.map(name => <option key={name} value={name}>{name}</option>)}
       </select>
     </label>
-    <p role="status" className="text-sm text-muted">{groups.length.toLocaleString()} matching publisher domains · {matches.length.toLocaleString()} of {rows.length.toLocaleString()} API specifications from APIs.guru. An API contract is a discovery entry, not a working connection.</p>
+    <p role="status" className="text-sm text-muted">{groups.length.toLocaleString()} publishers · {matches.length.toLocaleString()} of {rows.length.toLocaleString()} API contracts · Discovery only</p>
     {omitted > 0 && <p role="status" className="text-xs text-muted">{omitted} invalid or duplicate catalog entries were omitted.</p>}
     {!groups.length && <p className="text-sm text-muted">No API publisher matches this search and category.</p>}
     {page.items.map(group=><ApiGroup key={group.domain} group={group}/>)}
@@ -174,15 +174,15 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
   const needle = normalizeDirectoryQuery(query);
   const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
   const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
-  return <section className="intelligence-group space-y-4" aria-label="Connector directory">
-    <header><h3>Browse connections</h3><p className="mt-1 text-sm text-muted">Discover apps, MCP servers and API contracts. Connect supported services with your own account.</p></header>
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Browse connector sources">
+  return <section className="intelligence-group min-w-0 space-y-4" aria-label="Connector directory">
+    <header><h3>Browse connections</h3><p className="mt-1 text-sm text-muted">Discover apps and tools. Connect supported services using your account.</p></header>
+    <div className="flex min-w-0 flex-wrap gap-2" role="group" aria-label="Browse connector sources">
       {(["All", "Featured", "MCP servers", "API directory", "Component library"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
         className={`min-h-11 rounded-full border border-line px-3 text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}
     </div>
     {(mode === "Featured" || mode === "All") && <section className="space-y-3" aria-label="Featured connections">
       <h4 className="font-semibold">Featured apps</h4>
-      <div role="group" aria-label="App categories" className="flex gap-2 overflow-x-auto pb-1">
+      <div role="group" aria-label="App categories" className="flex min-w-0 flex-wrap gap-2 pb-1">
         {categories.map(name => <button type="button" key={name} aria-pressed={category === name} className={`min-h-11 shrink-0 rounded-full border border-line px-3 text-sm ${category === name ? "bg-accent text-accent-ink" : ""}`} onClick={() => setCategory(name)}>{name}</button>)}
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -193,13 +193,13 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
               {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
               {modelSetupName(item.title) && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => { const name = modelSetupName(item.title); if (name) openProvider(name); }}>Set up API key</button>}
               {isNativeOauth(item.title) && oauthAction(item.title)}
-              <a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a>
+              <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Details</summary><a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
             </div>
           </div>
         </article>)}
         {publishers.map(item => <article key={item.title} className="flex min-w-0 items-start gap-3 rounded-panel border border-line p-3">
           <BrandImage src={item.logo} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
-          <p className="mt-1 text-xs">Provider OAuth adapter required in Adrian</p>
+          <p className="mt-1 text-xs text-muted">Account setup required</p>
           <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup</summary><p className="break-all text-xs text-muted">{item.endpoint}</p><a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Official setup guide ↗</a></details></div>
         </article>)}
       </div>
@@ -207,6 +207,6 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
     </section>}
     {(mode === "MCP servers" || mode === "All") && <section className="space-y-2" aria-label="Discover MCP servers"><h4 className="font-semibold">MCP servers</h4>{needle.length > 0 && needle.length < 3 ? <p className="text-sm text-muted">Enter at least three characters to search the MCP Registry.</p> : <RemoteResults key={needle} query={needle} choose={choose} />}</section>}
     {(mode === "API directory" || mode === "All") && <section className="space-y-2" aria-label="Discover API specifications"><h4 className="font-semibold">API directory</h4><ApiResults query={query} /></section>}
-    {(mode === "Component library" || mode === "All") && <section className="space-y-2" aria-label="Discover source components"><h4 className="font-semibold">Component library</h4><ComponentResults query={query}/></section>
+    {(mode === "Component library" || mode === "All") && <section className="space-y-2" aria-label="Discover source components"><h4 className="font-semibold">Component library</h4><ComponentResults query={query}/></section>}
   </section>;
 }
