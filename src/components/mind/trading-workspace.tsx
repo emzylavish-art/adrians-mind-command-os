@@ -1,3 +1,4 @@
+import { TradingGroups, TradingPager } from "./trading-groups";
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, ShieldCheck, LayoutDashboard, CandlestickChart, ClipboardList, Network, Wallet, Server, Search } from "lucide-react";
 import { ADRIAN_TRADING_ORIGIN, FLEET_ORIGIN, BOOK_TTL_MS, readPaperBook, shareBook, sharedBook, clearSharedBook, subscribeSharedBook, type PaperBook } from "@/lib/mind/trading-overview";
@@ -69,58 +70,106 @@ function ReceiptPanel({book}:{book:PaperBook|undefined}){
 function OperationsPanel({book}:{book:PaperBook|undefined}){
   const [scope,setScope]=useState("all");
   const [decisionFilter,setDecisionFilter]=useState("");
+  const [decisionPage,setDecisionPage]=useState(0);
   const positions=book?.positions?.filter(row=>scope==="all"||row.status===scope)??book?.positions;
   const decisions=book?.decisions?.filter(d=>[d.details.symbol,d.details.status,d.details.riskStatus,d.details.direction].some(v=>String(v??"").toLowerCase().includes(decisionFilter.trim().toLowerCase())));
+  const decisionCount=decisions?.length??0;
+  const currentDecisionPage=Math.min(decisionPage,Math.max(0,Math.ceil(decisionCount/6)-1));
   return <>
-    <Section title="Position book" caption="Base-unit sizes, recorded paper entry/mark, and recorded P/L. Closed records do not imply an exchange fill.">
+    <TradingGroups label="Operations" groups={[
+      {id:"positions",label:"Positions",content:<>
+<Section title="Position book" caption="Base-unit sizes, recorded paper entry/mark, and recorded P/L. Closed records do not imply an exchange fill.">
       <div className="flex flex-wrap gap-1" role="group" aria-label="Position state">{["all","open","closed"].map(s=><button key={s} type="button" aria-pressed={scope===s} onClick={()=>setScope(s)} className={"min-h-11 rounded-lg border px-3 text-sm "+(scope===s?"border-line bg-fg/5":"border-transparent text-muted")}>{prettyKey(s)}</button>)}</div>
       <Records searchable data={positions} empty="No matching positions in this shared book." columns={[["symbol","Symbol"],["side","Side",prettyKey],["status","State",prettyKey],["size","Base size"],["entry","Entry",money],["mark","Recorded mark",money],["pnl","Unrealized P/L",money],["openedAt","Opened"],["closedAt","Closed"]]}/>
     </Section>
-    <ExposurePanel book={book}/>
-    <Section title="Decision intelligence" caption="The underlying stored forecast status, votes, critic and risk verdict are shown when available.">
-      {book?.decisions&&<input aria-label="Search decisions" placeholder="Filter symbol, direction or state" className="min-h-11 w-full rounded-lg border border-line bg-bg px-3 text-sm" value={decisionFilter} onChange={e=>setDecisionFilter(e.target.value)}/>}
-      {decisions?.length?decisions.map((d,i)=><details key={i} className="rounded-lg border border-line p-3"><summary className="cursor-pointer break-words text-sm font-medium">{reading(d.details.symbol)} · {prettyKey(d.details.direction)} · {prettyKey(d.details.status)}</summary><div className="mt-3 grid gap-2 border-t border-line pt-2"><Records data={[d.details]} columns={[["timestamp","Timestamp"],["confidence","Confidence",percent],["size","Proposed quote size",money],["riskStatus","Risk",prettyKey],["riskReason","Recorded reason"],["critic","Critic verdict"],["forecastStatus","Forecast state"],["forecastRefusal","Forecast refusal"]]}/><h3 className="text-xs font-medium text-muted">Judge votes</h3><Records data={d.judges} columns={[["role","Judge"],["direction","Vote",prettyKey],["confidence","Confidence",percent]]}/></div></details>):<p className="text-sm text-muted">{book?.decisions?"No matching recorded decisions.":"Decision records are unavailable."}</p>}
+</>},
+      {id:"exposure",label:"Open exposure",content:<>
+<ExposurePanel book={book}/>
+</>},
+      {id:"decisions",label:"Decisions",content:<>
+<Section title="Decision intelligence" caption="The underlying stored forecast status, votes, critic and risk verdict are shown when available.">
+      {book?.decisions&&<input aria-label="Search decisions" placeholder="Filter symbol, direction or state" className="min-h-11 w-full rounded-lg border border-line bg-bg px-3 text-sm" value={decisionFilter} onChange={e=>{setDecisionFilter(e.target.value);setDecisionPage(0);}}/>}
+      {decisions?.length?decisions.slice(currentDecisionPage*6,(currentDecisionPage+1)*6).map((d,i)=><details key={currentDecisionPage*6+i} className="rounded-lg border border-line p-3"><summary className="cursor-pointer break-words text-sm font-medium">{reading(d.details.symbol)} · {prettyKey(d.details.direction)} · {prettyKey(d.details.status)}</summary><div className="mt-3 grid gap-2 border-t border-line pt-2"><Records data={[d.details]} columns={[["timestamp","Timestamp"],["confidence","Confidence",percent],["size","Proposed quote size",money],["riskStatus","Risk",prettyKey],["riskReason","Recorded reason"],["critic","Critic verdict"],["forecastStatus","Forecast state"],["forecastRefusal","Forecast refusal"]]}/><h3 className="text-xs font-medium text-muted">Judge votes</h3><Records data={d.judges} columns={[["role","Judge"],["direction","Vote",prettyKey],["confidence","Confidence",percent]]}/></div></details>):<p className="text-sm text-muted">{book?.decisions?"No matching recorded decisions.":"Decision records are unavailable."}</p>}
+      <TradingPager page={currentDecisionPage} count={decisionCount} size={6} onChange={setDecisionPage} label="Decisions"/>
     </Section>
-    <Section title="Fleet performance readings"><dl className="grid grid-cols-2 gap-2 sm:grid-cols-3"><Metric label="Drawdown" value={percent(book?.metrics?.drawdown)}/><Metric label="Paper fees total" value={money(book?.metrics?.fees)}/><Metric label="Paper fees today" value={money(book?.metrics?.feesToday)}/><Metric label="Risk veto rate" value={percent(book?.metrics?.riskVetoRate)}/><Metric label="Forecast-to-fill samples" value={reading(book?.metrics?.forecastToFillSamples)}/><Metric label="Forecast-to-fill mean" value={book?.metrics?.forecastToFillMs==null?"—":reading(book.metrics.forecastToFillMs)+" ms"}/></dl></Section>
-    <LedgerAnalytics book={book}/>
+</>},
+      {id:"performance",label:"Performance & fees",content:<>
+<Section title="Fleet performance readings"><dl className="grid grid-cols-2 gap-2 sm:grid-cols-3"><Metric label="Drawdown" value={percent(book?.metrics?.drawdown)}/><Metric label="Paper fees total" value={money(book?.metrics?.fees)}/><Metric label="Paper fees today" value={money(book?.metrics?.feesToday)}/><Metric label="Risk veto rate" value={percent(book?.metrics?.riskVetoRate)}/><Metric label="Forecast-to-fill samples" value={reading(book?.metrics?.forecastToFillSamples)}/><Metric label="Forecast-to-fill mean" value={book?.metrics?.forecastToFillMs==null?"—":reading(book.metrics.forecastToFillMs)+" ms"}/></dl></Section>
+</>},
+      {id:"analytics",label:"Portfolio analytics",content:<>
+<LedgerAnalytics book={book}/>
+</>}
+    ]}/>
   </>;
 }
 function RiskPanel({book}:{book:PaperBook|undefined}){
   return <>
     <Editorial asset="risk" title="Protection before execution" description="Inspect the actual recorded limits, paper gate, worker evidence and private control path. The live-order lock is intentionally not configurable here."/>
-    <Section title="Paper control center" caption="All write actions remain inside the separately authenticated desk. These links open a control screen; no action is submitted.">
+    <TradingGroups label="Risk" groups={[
+      {id:"controls",label:"Paper controls",content:<>
+<Section title="Paper control center" caption="All write actions remain inside the separately authenticated desk. These links open a control screen; no action is submitted.">
       <dl className="grid grid-cols-2 gap-2"><Metric label="Paper paused" value={reading(book?.paused)}/><Metric label="Human alert" value={reading(book?.humanAlert)}/></dl>
       {book?.pauseReason&&<p className="text-sm">Recorded pause reason: {book.pauseReason}</p>}
       <div className="grid gap-2 sm:grid-cols-2">{[...destinations.risk.filter(d=>d[0]==="/override"||d[0]==="/mode"||d[0]==="/risk"),destinations.operations[0]].map(d=><ControlLink key={d[0]} item={d} scope="Fleet owner authentication required"/>)}</div>
       <p className="text-xs text-muted">Adrian's emergency stop blocks its own operator reads and actions. It is not confirmation that the independent fleet has paused.</p>
     </Section>
-    <GatePanel book={book}/>
-    <Section title="Recorded risk limits"><Records data={book?.risk?.map(row=>({...row,display:typeof row.value==="number"&&typeof row.name==="string"&&(/fraction|confidence/.test(row.name))?percent(row.value):reading(row.value)}))??book?.risk} columns={[["name","Limit",prettyKey],["display","Recorded setting"]]}/><p className="text-xs text-muted">Changes remain governed by the risk service, not the displayed snapshot.</p></Section>
-    <ReceiptPanel book={book}/>
+</>},
+      {id:"graduation",label:"Graduation evidence",content:<>
+<GatePanel book={book}/>
+</>},
+      {id:"limits",label:"Risk limits",content:<>
+<Section title="Recorded risk limits"><Records data={book?.risk?.map(row=>({...row,display:typeof row.value==="number"&&typeof row.name==="string"&&(/fraction|confidence/.test(row.name))?percent(row.value):reading(row.value)}))??book?.risk} columns={[["name","Limit",prettyKey],["display","Recorded setting"]]}/><p className="text-xs text-muted">Changes remain governed by the risk service, not the displayed snapshot.</p></Section>
+</>},
+      {id:"receipts",label:"Control receipts",content:<>
+<ReceiptPanel book={book}/>
+</>}
+    ]}/>
   </>;
 }
 function AccountsPanel({book,clear}:{book:PaperBook|undefined;clear:()=>void}){
   return <>
-    <Section title="Identity and session" caption="Your Adrian account and private Trading account are separate authorization boundaries.">
+    <TradingGroups label="Accounts" groups={[
+      {id:"identity",label:"Account & session",content:<>
+<Section title="Identity and session" caption="Your Adrian account and private Trading account are separate authorization boundaries.">
       <dl className="grid grid-cols-2 gap-2"><Metric label="Shared Trading role" value={book?.role?prettyKey(book.role):"Not verified"}/><Metric label="Paper book available" value={book?reading(book.hasSnapshot):"Not shared"}/></dl>
       <div className="flex flex-wrap gap-2"><DeskLink path="/login" label="Sign in / recovery" onClick={clear}/><DeskLink path="/signup" label="Create paper account" onClick={clear}/><DeskLink path="/" label="Open private desk / sign out" onClick={clear}/></div>
       <p className="text-xs text-muted">Sign out inside the private desk to end that browser session. Clearing a shared book removes only the active Adrian copy. Previous requested answers may remain in conversation history.</p>
     </Section>
-    <dl className="grid grid-cols-2 gap-2"><Metric label="Paper equity" value={money(book?.equity)}/><Metric label="Paper cash" value={money(book?.cash)}/></dl>
+</>},
+      {id:"capital",label:"Paper capital & history",content:<>
+<dl className="grid grid-cols-2 gap-2"><Metric label="Paper equity" value={money(book?.equity)}/><Metric label="Paper cash" value={money(book?.cash)}/></dl>
     <Section title="Paper capital management" caption="No real funds, withdrawal addresses or wallet connections are supported by this workspace."><ControlLink item={destinations.accounts[0]} scope="Authenticated paper cash controls"/><Records searchable data={book?.transactions} columns={[["kind","Movement",prettyKey],["amount","Paper amount",money],["status","Recorded state",prettyKey],["timestamp","Time"]]}/></Section>
-    <Section title="Preferences and data"><div className="grid gap-2 sm:grid-cols-2">{destinations.accounts.slice(1).map(d=><ControlLink key={d[0]} item={d}/>)}</div></Section>
+</>},
+      {id:"preferences",label:"Preferences & data",content:<>
+<Section title="Preferences and data"><div className="grid gap-2 sm:grid-cols-2">{destinations.accounts.slice(1).map(d=><ControlLink key={d[0]} item={d}/>)}</div></Section>
+</>}
+    ]}/>
   </>;
 }
 function SystemPanel({book}:{book:PaperBook|undefined}){
   return <>
-    <Section title="Service architecture" caption="These are the configured service boundaries; their presence does not prove connectivity.">
+    <TradingGroups label="System" groups={[
+      {id:"services",label:"Services",content:<>
+<Section title="Service architecture" caption="These are the configured service boundaries; their presence does not prove connectivity.">
       <div className="grid gap-2 sm:grid-cols-2">{[["Cloudflare Workers","Private desk and authenticated snapshot interface"],["Supabase","Trading identity and separate paper-account records"],["Doorman / FastAPI","Private trading runtime and risk enforcement"],["SQLite ledger","Authoritative recorded paper events, decisions and positions"]].map(([name,desc])=><article key={name} className="rounded-lg border border-line p-3"><h3 className="text-sm font-semibold">{name}</h3><p className="mt-1 text-xs text-muted">{desc}</p></article>)}</div>
     </Section>
-    <Section title="Runtime diagnostics"><dl className="grid grid-cols-2 gap-2 sm:grid-cols-3"><Metric label="Events per minute" value={reading(book?.metrics?.eventsPerMinute)}/><Metric label="Mean decision latency" value={book?.metrics?.decisionLatency==null?"—":reading(book.metrics.decisionLatency)+" ms"}/><Metric label="Bridge age at sharing" value={book?.bridgeAgeMs==null?"—":reading(Math.floor(book.bridgeAgeMs/1000))+" s"}/></dl><p className="text-xs text-muted">The Trading service can be offline while Adrian remains usable. A stored book is never presented as a continuous connection.</p></Section>
-    <Section title="Infrastructure and recovery evidence"><Records searchable data={book?.checks?.map(row=>({...row,result:row.ok===true?"Met":row.ok===false?"Not met":"Not asserted"}))??book?.checks} columns={[["name","Check",prettyKey],["result","Recorded state"],["reason","Evidence / limitation"]]}/></Section>
-    <ReceiptPanel book={book}/>
-    <Section title="Ledger audit"><Records searchable data={book?.audit} columns={[["action","Action",prettyKey],["timestamp","Time"],["live","Live order"]]}/></Section>
-    <Section title="Infrastructure controls"><div className="grid gap-2 sm:grid-cols-2">{destinations.system.map(d=><ControlLink key={d[0]} item={d}/>)}</div></Section>
+</>},
+      {id:"runtime",label:"Runtime diagnostics",content:<>
+<Section title="Runtime diagnostics"><dl className="grid grid-cols-2 gap-2 sm:grid-cols-3"><Metric label="Events per minute" value={reading(book?.metrics?.eventsPerMinute)}/><Metric label="Mean decision latency" value={book?.metrics?.decisionLatency==null?"—":reading(book.metrics.decisionLatency)+" ms"}/><Metric label="Bridge age at sharing" value={book?.bridgeAgeMs==null?"—":reading(Math.floor(book.bridgeAgeMs/1000))+" s"}/></dl><p className="text-xs text-muted">The Trading service can be offline while Adrian remains usable. A stored book is never presented as a continuous connection.</p></Section>
+</>},
+      {id:"recovery",label:"Recovery evidence",content:<>
+<Section title="Infrastructure and recovery evidence"><Records searchable data={book?.checks?.map(row=>({...row,result:row.ok===true?"Met":row.ok===false?"Not met":"Not asserted"}))??book?.checks} columns={[["name","Check",prettyKey],["result","Recorded state"],["reason","Evidence / limitation"]]}/></Section>
+</>},
+      {id:"receipts",label:"Control receipts",content:<>
+<ReceiptPanel book={book}/>
+</>},
+      {id:"audit",label:"Ledger audit",content:<>
+<Section title="Ledger audit"><Records searchable data={book?.audit} columns={[["action","Action",prettyKey],["timestamp","Time"],["live","Live order"]]}/></Section>
+</>},
+      {id:"controls",label:"Infrastructure controls",content:<>
+<Section title="Infrastructure controls"><div className="grid gap-2 sm:grid-cols-2">{destinations.system.map(d=><ControlLink key={d[0]} item={d}/>)}</div></Section>
+</>}
+    ]}/>
   </>;
 }
 const prompts=["Trading overview","Trading positions","Trading decisions","Trading risk","Trading forecasts","Trading performance","Trading agents","Trading health","Trading controls","Trading architecture"];
@@ -197,7 +246,7 @@ export default function TradingWorkspace({ownerId,halted=false}:{ownerId?:string
       {page==="risk"&&<RiskPanel book={book}/>}
       {page==="accounts"&&<AccountsPanel book={book} clear={clear}/>}
       {page==="system"&&<SystemPanel book={book}/>}
-      {page!=="overview"&&destinations[page].length>0&&<Section title="Private desk sections"><div className="flex flex-wrap gap-2">{destinations[page].map(([path,label])=><DeskLink key={path} path={path} label={label}/>)}</div><p className="text-xs text-muted">Authenticated pages open separately. No financial command is sent from this workspace.</p></Section>}
+      {page!=="overview"&&destinations[page].length>0&&<details className="at-section-links rounded-xl border border-line p-3"><summary className="cursor-pointer text-sm font-medium">Private desk sections ({destinations[page].length})</summary><div className="mt-3 flex flex-wrap gap-2">{destinations[page].map(([path,label])=><DeskLink key={path} path={path} label={label}/>)}</div><p className="mt-2 text-xs text-muted">Authenticated pages open separately. No financial command is sent from this workspace.</p></details>}
     </TradingFrame>
   </div>;
 }
