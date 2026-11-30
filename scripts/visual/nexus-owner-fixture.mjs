@@ -175,6 +175,10 @@ try{
   await analytics.getByRole("combobox",{name:"Compare with world"}).selectOption("finance");
   await analytics.getByText("Same metric, unit and event window",{exact:false}).waitFor();
   await snap(page,"nexus-analytics-economics");
+  await analytics.getByText("Cross-dimensional comparison",{exact:true}).click();
+  const matrix=analytics.getByTestId("nexus-cross-matrix");await matrix.waitFor();await matrix.getByRole("region",{name:"Cross-dimensional values"}).waitFor();
+  await matrix.getByRole("img",{name:"Two-feature scatter plot of measured values"}).waitFor();
+  await matrix.scrollIntoViewIfNeeded();await snap(page,"nexus-analytics-matrix");
   await analytics.getByRole("combobox",{name:"Dependency starting entity"}).selectOption("agent:research");
   await analytics.getByText("Owns run",{exact:true}).first().waitFor();
   await analytics.getByText("Stale device heartbeat",{exact:true}).waitFor();
@@ -190,7 +194,7 @@ try{
   await analytics.getByText("Owns run",{exact:true}).first().waitFor();
   await analytics.locator(".nxa-lower").scrollIntoViewIfNeeded();await snap(page,"nexus-analytics-dependencies");
   await mode.getByRole("button",{name:"Spatial",exact:true}).click();
-  return {tenDomains:true,measuredTokenZero:true,windowFilter:true,worldComparison:true,dependencyTrace:true,linkedSpatial:true,noExternalCalls:true,analyticsModeMs,measurement:"Synthetic headless Chromium click to visible analytics panel; not physical-device latency"};
+  return {tenDomains:true,measuredTokenZero:true,windowFilter:true,worldComparison:true,dependencyTrace:true,crossDomainMatrix:true,rawProjection:true,linkedSpatial:true,noExternalCalls:true,analyticsModeMs,measurement:"Synthetic headless Chromium click to visible analytics panel; not physical-device latency"};
  });
  await runCheck(page,"nexus-owner-safety",async()=>{
   const nexus=page.getByTestId("command-nexus");

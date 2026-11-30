@@ -10,7 +10,7 @@ import { notifyNexusChanged } from "@/lib/mind/dashboard/nexus-notify";
 import { isResourceAction,startsWork,type NexusAction } from "@/lib/mind/dashboard/nexus-actions";
 import type { OperationalHealth } from "@/lib/mind/dashboard/operational-health";
 import type { HaltSnapshot } from "@/lib/mind/halt.server";
-import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath,type NexusInventory,type NexusRecord,type NexusState,type NexusRelationship } from "@/lib/mind/dashboard/nexus-data";
+import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath,nexusWorldState,type NexusInventory,type NexusRecord,type NexusState,type NexusRelationship } from "@/lib/mind/dashboard/nexus-data";
 import { useDashboardStatus } from "./dashboard-3d/use-dashboard-status";
 import { useWorkspaceGraph } from "./dashboard-3d/use-workspace-graph";
 import { NexusCanvas } from "./dashboard-3d/nexus-canvas";
@@ -266,7 +266,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const root=scene.nodes[0];const isRoot=current==="nexus";
   const scopedFilter=useMemo(()=>({...analysisFilter,state:filter}),[analysisFilter,filter]);
   const filteredRecords=useMemo(()=>analysisFilter.provider||analysisFilter.project||analysisFilter.agent?records.filter(r=>matchNexusAnalytics(r,{...scopedFilter,state:"all"})):records,[records,scopedFilter,analysisFilter.provider,analysisFilter.project,analysisFilter.agent]);
-  const visualScene=useMemo(()=>{const visual=nexusFilter(scene,filter);if(filteredRecords===records)return visual;const ids=new Set(filteredRecords.map(r=>r.id)),worlds=new Set(filteredRecords.map(r=>r.world));const nodes=visual.nodes.filter(n=>n.kind==="core"||(n.kind==="world"?worlds.has(n.id):ids.has(n.id))).map(n=>n.kind==="world"?{...n,count:filteredRecords.filter(r=>r.world===n.id).length}:n);const visible=new Set(nodes.map(n=>n.id));return {nodes,links:visual.links.filter(l=>visible.has(l.source)&&visible.has(l.target))};},[scene,filter,filteredRecords,records]);
+  const visualScene=useMemo(()=>{const visual=nexusFilter(scene,filter);if(filteredRecords===records)return visual;const ids=new Set(filteredRecords.map(r=>r.id)),worlds=new Set(filteredRecords.map(r=>r.world));const nodes=visual.nodes.filter(n=>n.kind==="core"||(n.kind==="world"?worlds.has(n.id):ids.has(n.id))).map(n=>n.kind==="world"?{...n,count:filteredRecords.filter(r=>r.world===n.id).length,state:nexusWorldState(filteredRecords.filter(r=>r.world===n.id))}:n);const visible=new Set(nodes.map(n=>n.id));return {nodes,links:visual.links.filter(l=>visible.has(l.source)&&visible.has(l.target))};},[scene,filter,filteredRecords,records]);
   const analyticInput=useMemo<NexusAnalyticsInput>(()=>({records,relationships,selection:current,filter:scopedFilter,now:Date.now(),checkedAt:snapshot?.checkedAt??null,readable:snapshot?.inventory?.readable===true,unavailable:snapshot?.unavailable??[],partial:snapshot?.partial??[],halt:snapshot?.control?.state??"unknown",totals}),[records,relationships,current,scopedFilter,snapshot,totals]);
   const [previewId,setPreviewId]=useState<string|null>(null);
   const preview=useMemo(()=>{if(!previewId)return null;const direct=scene.nodes.find(n=>n.id===previewId);if(direct)return direct;const record=records.find(n=>n.id===previewId);return record?{...record,kind:"record" as const,color:colors[record.state]}:null;},[previewId,scene,records]);
@@ -279,8 +279,9 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const filtered=useMemo(()=>{
     const q=query.trim().toLowerCase();
     const source=q?[...new Map([...makeNexusScene(records,"nexus",totals,relationships).nodes.slice(1),...records,...(metadataCurrent?.records??[])].map(row=>[row.id,row])).values()]:isRoot?scene.nodes.slice(1):NEXUS_WORLDS.some(w=>w.id===current)?records.filter(r=>r.world===current):scene.nodes.slice(1);
-    return source.filter(r=>(filter==="all"||(filter==="attention"?(r.state==="attention"||r.state==="unavailable"):r.state===filter))&&(!q||(r.name+" "+r.detail+" "+r.id).toLowerCase().includes(q))).slice(0,q?200:100);
-  },[query,records,current,isRoot,scene,totals,relationships,filter,metadataCurrent]);
+    const visibleIds=new Set(filteredRecords.map(r=>r.id)),visibleWorlds=new Set(filteredRecords.map(r=>r.world));
+    return source.filter(r=>(q||filteredRecords===records||(NEXUS_WORLDS.some(w=>w.id===r.id)?visibleWorlds.has(r.id):visibleIds.has(r.id)))&&(filter==="all"||(filter==="attention"?(r.state==="attention"||r.state==="unavailable"):r.state===filter))&&(!q||(r.name+" "+r.detail+" "+r.id).toLowerCase().includes(q))).slice(0,q?200:100);
+  },[query,records,current,isRoot,scene,totals,relationships,filter,metadataCurrent,filteredRecords]);
   const metrics=snapshot?.health?.metrics;const readable=snapshot?.inventory?.readable===true;
   const evidence=nexusEvidence(records);
   const queueSummary=nexusQueueSummary(records,current.startsWith("agent:")?current:undefined);
@@ -317,7 +318,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     {favorites.length>0&&<div className="nexus-favorites" aria-label="Pinned worlds">{favorites.map(id=>{const w=NEXUS_WORLDS.find(world=>world.id===id)!;return <button key={id} type="button" onClick={()=>navigate(id)}><span style={{background:w.color}}/>{w.name}</button>})}</div>}
     {identityRejected&&<div className="nexus-panel" role="alert">Private sources were cleared after an account verification mismatch. <button type="button" onClick={refresh}>Recheck account</button></div>}
     {missing&&<p role="alert" className="nexus-alert">The selected record is no longer in the loaded sources. Use Back or refresh; its data has not been fabricated.</p>}
-    {(analysisFilter.provider||analysisFilter.project||analysisFilter.agent)&&<div className="nxa-filter-notice">Analytical entity filters are linked to the spatial scene. <button type="button" onClick={()=>setAnalysisFilter({...DEFAULT_ANALYSIS_FILTER,state:filter})}>Clear entity filters</button></div>}
+    {(analysisFilter.provider||analysisFilter.project||analysisFilter.agent)&&<div className="nxa-filter-notice">Analytical entity filters are linked to the spatial scene. Global search can still find any authorized record. <button type="button" onClick={()=>setAnalysisFilter({...DEFAULT_ANALYSIS_FILTER,state:filter})}>Clear entity filters</button></div>}
     <div className="nexus-grid" data-expanded={expanded&&graphics&&!analysis} data-support={supportOpen} data-analysis={analysis}>
       <div className="nexus-main">
         {query&&renderRecords()}

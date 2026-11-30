@@ -20,3 +20,16 @@ Every metric carries source, version, unit, definition, aggregation, window, obs
 
 ## Integration limits
 No migration beyond existing 0036_nexus_events.sql, no production action or new paid service. Actual voice device metrics, live trading/social telemetry, provider latency outside retained external-operation receipts, capacity, continuous uptime, indexing lag, complete historical query/pagination and signed-in physical-device performance require owning source integrations or additional instrumentation. Do not fabricate these values. The visual reference is a target, not proof of a deployed interface.
+
+## Cross-dimensional interaction
+The spatial side panel links directly to all ten domains. Analytics is a mode of the same dashboard, not another route. The current world and owner context are retained. Entity filters constrain the spatial map/directory and analytics; global search still reaches authorized retained records. Event-time filters affect recorded events, not current-state snapshot counts. Comparisons apply identical definitions/units and filters to selected worlds or entities. The optional matrix exposes up to twelve selected measurements and a bounded set of scopes; its two-feature scatter uses raw axes, omits null observations and retains the exact-value table.
+
+## Additional deterministic investigation rules
+- Unknown external outcome: review rather than retry.
+- Repeated recorded failures: at least three, same recorded provider, selected window capped at 24 hours.
+- Latency candidate: latest same-provider valid duration at least one second and greater than twice the median of at least twenty earlier retained durations in the last 24 hours. Different workloads may explain the difference.
+- Saved task prerequisite unavailable while linked task requires review: recorded association only.
+These rules do not independently diagnose causes or execute recovery. Each finding identifies its supporting record IDs and the rule/version.
+
+## Security and scale
+Aggregate health excludes temporary/deleted-chat-derived runs using the same privacy boundary as the graph. Structured receipt projections exclude raw messages, memory bodies, request IDs, prompts, secrets and tool results. The durable usage projection requires a readable privacy-exclusion snapshot. Registry extension and 5,000-row bounds are covered by unit tests; the actual dashboard loads the existing much smaller bounded source inventory. UI comparisons run against existing in-memory owner-scoped records, not a full historical warehouse.

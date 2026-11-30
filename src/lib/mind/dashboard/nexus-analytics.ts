@@ -115,11 +115,11 @@ function missing(ctx:AnalyticsContext,reason:string,status:MetricStatus="unmeasu
 function countRows(ctx:AnalyticsContext,rows:readonly NexusRecord[],predicate:(r:NexusRecord)=>boolean,reason:string){
  if(!ctx.selectionAvailable)return missing(ctx,"Selected record is unavailable.","unavailable");
  if(!rows.length)return missing(ctx,"No applicable records are loaded for this selection. "+reason,ctx.input.unavailable.length?"unavailable":"unmeasured");
- const matched=rows.filter(predicate);return result(ctx,matched.length,matched,reason,rows.length,undefined,rows.length);
+ const matched=rows.filter(predicate);return result(ctx,matched.length,matched.length?matched:rows,reason+" Eligible loaded records: "+rows.length+".",rows.length,undefined,rows.length);
 }
 function opCount(ctx:AnalyticsContext,p:(op:OperationRow)=>boolean,reason:string){
  if(!ctx.operations.length)return missing(ctx,"No valid retained connected-operation timing evidence in this window.");
- const matched=ctx.operations.filter(p);return result(ctx,matched.length,matched.map(x=>x.record),reason,ctx.operations.length,undefined,ctx.operations.length);
+ const matched=ctx.operations.filter(p);return result(ctx,matched.length,(matched.length?matched:ctx.operations).map(x=>x.record),reason+" Eligible retained operations: "+ctx.operations.length+".",ctx.operations.length,undefined,ctx.operations.length);
 }
 const runRows=(c:AnalyticsContext)=>c.rows.filter(r=>r.runState);
 const scheduleRows=(c:AnalyticsContext)=>c.rows.filter(r=>r.schedule);
@@ -197,9 +197,27 @@ export function nexusFindings(c:AnalyticsContext):NexusFinding[]{
  const latencyByProvider=new Map<string,OperationRow[]>();for(const o of c.operations){if(!o.operation.provider||o.latency===null||o.at<c.input.now-86400000)continue;const a=latencyByProvider.get(o.operation.provider)??[];a.push(o);latencyByProvider.set(o.operation.provider,a);}
  for(const [provider,rows] of latencyByProvider){if(rows.length<21)continue;const [newest,...baseline]=rows.sort((a,b)=>b.at-a.at);const samples=baseline.map(o=>o.latency!).sort((a,b)=>a-b),median=samples[Math.ceil(samples.length/2)-1];if(newest.latency!>=1000&&newest.latency!>Math.max(1000,median*2))add("latency:"+provider,"latency-candidate/v1","Unusually long recorded operation","Latest duration "+newest.latency+" ms exceeds twice the median ("+median+" ms) of "+samples.length+" earlier same-provider retained operations in the last 24 hours. Workloads may differ.",[newest.record,...baseline.slice(0,11).map(o=>o.record)],"Compare operation type, workload and timing evidence before diagnosing a cause.");}
  const byId=new Map(c.input.records.map(r=>[r.id,r]));for(const edge of c.edges){if(edge.relation!=="task_dependency")continue;const source=byId.get(edge.source),target=c.rows.find(r=>r.id===edge.target);if(source?.state==="unavailable"&&target?.state==="attention")add("prerequisite:"+edge.target,"dependency-review/v1","Recorded prerequisite unavailable","A saved prerequisite is unavailable while its linked task needs attention. This association is not a proven cause.",[source,target],"Review the prerequisite and task in the native project.");}
- return out.slice(0,40);
+ return [...new Map(out.map(f=>[f.id,f])).values()].slice(0,40);
 }
 export function analyticsOptions(records:readonly NexusRecord[]){
  const values=(items:(string|null|undefined)[])=>[...new Set(items.filter((v):v is string=>Boolean(v)))].sort().slice(0,100);
  return {providers:values(records.map(r=>r.usage?.provider??r.operation?.provider??r.recordedProvider??(!r.usage&&!r.operation?r.configuredProvider:null))),projects:values(records.flatMap(r=>[r.projectId])),agents:values(records.flatMap(r=>[r.agentId]))};
+}
+
+/** Cross-domain matrix: the same versioned definition and filter for each authorized scope.
+ * Bounded display selection is independent of registry size; never normalize missing values.
+ */
+export function nexusMetricMatrix(input:NexusAnalyticsInput,requestedScopes:readonly string[],metricIds:readonly string[],registry:readonly MetricDefinition[]=NEXUS_METRICS){
+ const validScopes=new Set(["nexus",...NEXUS_WORLDS.map(w=>w.id),...input.records.map(r=>r.id)]);
+ const scopes=[...new Set([input.selection,...requestedScopes])].filter(id=>validScopes.has(id)).slice(0,4);
+ const requested=new Set(metricIds.slice(0,12)),definitions=registry.filter(d=>requested.has(d.id));
+ const columns=scopes.map(selection=>({selection,values:evaluateNexusMetrics(createAnalyticsContext({...input,selection}),definitions)}));
+ return {definitions,columns};
+}
+export function nexusProjection(matrix:ReturnType<typeof nexusMetricMatrix>,xId:string,yId:string){
+ const x=matrix.definitions.find(m=>m.id===xId),y=matrix.definitions.find(m=>m.id===yId);
+ const numeric=(m:MetricDefinition|undefined)=>m&&["count","ms","percent","tokens","USD"].includes(m.unit);
+ if(!x||!y||xId===yId||!numeric(x)||!numeric(y))return {points:[],omitted:matrix.columns.length};
+ const points=matrix.columns.flatMap(c=>{const a=c.values.find(v=>v.id===xId),b=c.values.find(v=>v.id===yId);return typeof a?.value==="number"&&typeof b?.value==="number"&&known(a.value)&&known(b.value)?[{selection:c.selection,x:a.value,y:b.value,partial:a.status==="partial"||b.status==="partial"}]:[];});
+ return {points,omitted:matrix.columns.length-points.length};
 }

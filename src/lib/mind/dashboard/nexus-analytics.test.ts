@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";import {test} from "node:test";
 import {projectNexusWorkspace,NEXUS_WORLDS,type NexusRecord} from "./nexus-data.ts";
-import {NEXUS_DIMENSIONS,NEXUS_METRICS,DEFAULT_ANALYSIS_FILTER,createAnalyticsContext,evaluateNexusMetrics,analyticsEdges,traceNexusDependencies,nexusFindings,analyticsTimeline,analyticsHistory,matchNexusAnalytics,type NexusAnalyticsInput} from "./nexus-analytics.ts";
+import {NEXUS_DIMENSIONS,NEXUS_METRICS,DEFAULT_ANALYSIS_FILTER,createAnalyticsContext,evaluateNexusMetrics,analyticsEdges,traceNexusDependencies,nexusFindings,analyticsTimeline,analyticsHistory,matchNexusAnalytics,nexusMetricMatrix,nexusProjection,type NexusAnalyticsInput} from "./nexus-analytics.ts";
 const now=Date.parse("2026-11-30T12:00:00Z"),at=(ms:number)=>new Date(now+ms).toISOString();
 const row=(id:string,world:string,extra:Partial<NexusRecord>={}):NexusRecord=>({id,world,name:id,state:"saved",detail:"",at:at(-1000),...extra});
 const input=(records:NexusRecord[],extra:Partial<NexusAnalyticsInput>={}):NexusAnalyticsInput=>({records,relationships:[],selection:"nexus",filter:DEFAULT_ANALYSIS_FILTER,now,checkedAt:at(-1000),readable:true,unavailable:[],partial:[],halt:"off",totals:{},...extra});
@@ -62,4 +62,14 @@ test("latency finding requires sufficient same-provider baseline and reports ass
  const rows=Array.from({length:21},(_,i)=>row("run:"+i,"agents",{operation:{id:"op"+i,provider:"p",state:"succeeded",startedAt:at(-60000-i*60000-(i===0?5000:100)),finishedAt:at(-60000-i*60000)}}));
  const result=nexusFindings(createAnalyticsContext(input(rows)));assert.ok(result.some(f=>f.rule==="latency-candidate/v1"));
  assert.ok(!nexusFindings(createAnalyticsContext(input(rows.slice(0,20)))).some(f=>f.rule==="latency-candidate/v1"));
+});
+
+test("cross-domain matrix and projection use identical definitions, bounded unique scopes and never impute missing data",()=>{
+ const u={key:"u",provider:"p",reportedModel:"model",requestedModel:"model",role:"primary" as const,inputTokens:0,outputTokens:8,outcome:"completed",dispatch:"sent" as const};
+ const rows=[row("usage:u","finance",{usage:u})];
+ const m=nexusMetricMatrix(input(rows),["finance","finance","agents","missing"],["economics.input","economics.output","performance.p95"]);
+ assert.deepEqual(m.columns.map(c=>c.selection),["nexus","finance","agents"]);assert.equal(m.definitions.length,3);
+ const projection=nexusProjection(m,"economics.input","economics.output");assert.equal(projection.points.length,2);assert.equal(projection.points[0].x,0);assert.equal(projection.omitted,1);
+ assert.equal(nexusProjection(m,"economics.input","performance.p95").points.length,0);
+ assert.equal(nexusProjection(m,"economics.input","economics.input").points.length,0);
 });
