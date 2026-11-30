@@ -1,7 +1,7 @@
 import { modelExecutionPlan, type ModelExecutionPlan } from "./execution-plan.ts";
 import type { ModelUsage } from "./stream.ts";
 /** Bounded, explicit multi-model help for the selected orchestrator. */
-import { customProviderBlockReason, isOpenRouterFreeModel, modelCompatibility, type CatalogModelProfile, type ProviderAvailability } from "./provider-catalog.ts";
+import { customProviderBlockReason, isOpenRouterFreeModel, textModelBlockReason, type CatalogModelProfile, type ProviderAvailability } from "./provider-catalog.ts";
 import type { ProviderReceipt } from "./provider-receipt.ts";
 
 import { eveInstructions } from "./eve-operator.ts";
@@ -72,7 +72,7 @@ export function customModules(rows: ({ id: string; label: string; models: string
     for (const model of row.models) {
       if (!MODEL_ID.test(model) || customProviderBlockReason({ ...row, model })) continue;
       const profile = row.modelProfiles?.find((item) => item.id === model);
-      if (!modelCompatibility(profile, { input: ["text"], output: ["text"] }).compatible) continue;
+      if (textModelBlockReason(row.host, model, profile)) continue;
       const canonicalHost: Record<string, string> = { "api.x.ai": "xai", "api.openai.com": "openai", "api.anthropic.com": "anthropic", "generativelanguage.googleapis.com": "gemini", "openrouter.ai": "openrouter" };
       const provider = row.host ? canonicalHost[row.host] : undefined;
       const routeKey = provider ? `${provider}:${provider === "gemini" ? model.replace(/^models\//, "") : model}` : `custom:${row.id}:${model}`;

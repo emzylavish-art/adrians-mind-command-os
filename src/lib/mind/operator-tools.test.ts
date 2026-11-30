@@ -20,7 +20,8 @@ test("tool calls require valid bounded JSON and recipes cannot create arbitrary 
 
 test("Chat and Build can name any advertised tool without capturing ordinary work", () => {
   assert.equal(operatorTool("Run the tests and fix the login form"), null);
-  assert.equal(operatorTool("call mcp tool list_issues")?.kind, undefined);
+  assert.equal(operatorTool("call mcp tool list_issues")?.kind, "connected");
+  assert.equal(operatorTool("call mcp tool list_issues on server 11111111-1111-1111-1111-111111111111")?.kind, undefined);
   const named = operatorTool('call tool list_issues on GitHub {"state":"open"}');
   assert.equal(named?.kind, "connected");
   if (named?.kind !== "connected") return;

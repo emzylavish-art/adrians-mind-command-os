@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ActionOverlay, rememberMenuAnchor } from "@/components/mind/conversation-menu";
-import { customProviderBlockReason } from "@/lib/mind/provider-catalog";
+import { customProviderBlockReason, modelPurpose, textModelBlockReason } from "@/lib/mind/provider-catalog";
 import { getBearerToken, signOut } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { OwnerRequestGate } from "@/lib/mind/owner-request-gate";
@@ -72,6 +72,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   const [apiKey, setApiKey] = useState("");
   const [initialModel, setInitialModel] = useState("");
   const [manual, setManual] = useState<Record<string, string>>({});
+  const [modelQuery, setModelQuery] = useState<Record<string, string>>({});
   const [replacementKeys, setReplacementKeys] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
@@ -234,7 +235,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
             key={row.id}
             id={`provider-${row.id}`}
             tabIndex={-1}
-            className="adrian-layer rounded-panel border border-line p-3"
+            className="adrian-layer min-w-0 rounded-panel border border-line p-3"
             onPointerDown={(event) => {
               if ((event.target as HTMLElement).closest("button, select, input")) return;
               const button = event.currentTarget.querySelector<HTMLButtonElement>("[data-provider-actions]");
@@ -260,38 +261,40 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
             <details className="mt-2 text-xs text-muted"><summary>Implemented capabilities</summary><p>Text answers: implemented; image adapter: {row.capabilities?.images || "unknown"}; streaming adapter: {row.capabilities?.streaming || "unknown"}. Transcription: {row.capabilities?.transcription || "unknown"}; speech: {row.capabilities?.speech || "unknown"}. A catalogue listing does not prove account access or a successful answer.</p></details>
             {row.lastError && <p role="status" className="mt-2 text-xs text-muted">{row.lastError}</p>}
             {row.models.length > 0 && <label className="mt-3 block text-sm">Default model
-              <select disabled={loading} value={row.defaultModel || ""} className="mt-1 block min-h-11 w-full rounded-panel border border-line bg-bg px-2" onChange={(event) => void run({ action: "model", id: row.id, model: event.target.value }, "Default model updated.")}>
+              <select disabled={loading} value={row.defaultModel || ""} className="mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-panel border border-line bg-bg px-2" onChange={(event) => void run({ action: "model", id: row.id, model: event.target.value }, "Default model updated.")}>
                 <option value="" disabled>Choose a model</option>
-                {[...new Set([...(row.defaultModel ? [row.defaultModel] : []), ...row.models])].map((id) => <option key={id} value={id}>{id}</option>)}
+                {[...new Set([...(row.defaultModel ? [row.defaultModel] : []), ...row.models])].map((id) => <option key={id} value={id}>{id.replace(/^models\//, "")} · {modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))}</option>)}
               </select>
             </label>}
             {row.models.length > 0 && (
-              <div className="mt-3">
-                <p className="text-xs text-muted">{row.models.length} models. Free text models are first. The list is not shortened.</p>
+              <details className="mt-3 min-w-0 rounded-panel border border-line p-2" open={rows.length === 1 ? true : undefined}>
+                <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">Browse {row.models.length} models</summary>
+                <input aria-label={`Search ${row.label} models`} value={modelQuery[row.id] || ""} onChange={event => setModelQuery(old => ({ ...old, [row.id]: event.target.value }))} placeholder="Search models" className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-3 text-sm" />
+                <p className="mt-2 text-xs text-muted">Specialized image, audio, video and embedding models remain listed separately from chat-capable models.</p>
                 <ul aria-label={row.label + " models"} className="mt-2 grid max-h-64 gap-2 overflow-y-auto p-1" style={{ overflowX: "hidden" }}>
-                  {row.models.map((id, index) => (
-                    <li key={id} className="flex items-center gap-2">
+                  {row.models.filter(id => (id + " " + modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))).toLowerCase().includes((modelQuery[row.id] || "").trim().toLowerCase())).map((id, index) => (
+                    <li key={id} className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
                       <button
                         type="button"
-                        className="adrian-row flex min-h-11 w-full items-center gap-3 rounded-2xl border border-line px-3 text-left text-xs"
+                        className="adrian-row flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-2xl border border-line px-3 text-left text-xs"
                         aria-pressed={row.defaultModel === id}
                         onClick={() => void run({ action: "model", id: row.id, model: id }, "Default model updated.")}
                       >
                         <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-surface text-[0.7rem]">{index + 1}</span>
-                        <span className="min-w-0 flex-1 break-all">{id}<span className="block text-muted">Images: {row.modelCapabilities?.[id]?.imageInput || "unconfirmed"} · {row.modelCapabilities?.[id]?.source?.replaceAll("_", " ") || "capability not discovered"}</span></span>
+                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{id.replace(/^models\//, "")}<span className="block font-semibold text-muted">{modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))}</span><span className="block text-muted">Images: {row.modelCapabilities?.[id]?.imageInput || "unconfirmed"} · {row.modelCapabilities?.[id]?.source?.replaceAll("_", " ") || "capability not discovered"}</span></span>
                         {id.endsWith(":free") ? <span className="shrink-0 rounded-full border border-line px-2 py-1">free</span> : null}
                       </button>
                       {onUseModel && (
-                        <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-3 text-xs" disabled={Boolean(customProviderBlockReason({ ...row, model: id }))} title={customProviderBlockReason({ ...row, model: id }) ?? undefined} aria-label={`Use ${row.label} ${id} in chat`} onClick={() => onUseModel(`custom:${row.id}:${encodeURIComponent(id)}`)}>
+                        <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-3 text-xs" disabled={Boolean(customProviderBlockReason({ ...row, model: id }) || textModelBlockReason(row.host, id, row.modelProfiles?.find(item => item.id === id)))} title={customProviderBlockReason({ ...row, model: id }) ?? textModelBlockReason(row.host, id, row.modelProfiles?.find(item => item.id === id)) ?? undefined} aria-label={`Use ${row.label} ${id} in chat`} onClick={() => onUseModel(`custom:${row.id}:${encodeURIComponent(id)}`)}>
                           Use in chat
                         </button>
                       )}
                     </li>
                   ))}
                 </ul>
-              </div>
+              </details>
             )}
-            <form className="mt-3 flex gap-2" onSubmit={(event) => {
+            <form className="mt-3 flex flex-wrap gap-2" onSubmit={(event) => {
               event.preventDefault();
               void run({ action: "model", id: row.id, model: manual[row.id] || "" }, "Model added and selected.");
             }}>

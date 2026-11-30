@@ -57,3 +57,19 @@ it("C2 AA110–113: profiles retain metadata and explicit routing rejects incomp
   assert.equal(found[0].model?.contextTokens, 8192);
   assert.equal(found[1].tool?.readOnly, true);
 });
+
+
+it("specialized Gemini models remain discoverable but are not admitted to text chat", async () => {
+  const { modelPurpose, textModelBlockReason, discoveredCapabilities } = await import("./provider-catalog.ts");
+  const host = "generativelanguage.googleapis.com";
+  for (const [id, purpose] of [["models/gemini-2.5-flash-image", "image"], ["models/gemini-2.5-flash-preview-tts", "audio"], ["models/gemini-2.5-flash-native-audio-preview", "audio"], ["models/lyria-3-pro-preview", "audio"], ["models/gemini-embedding-001", "embedding"], ["models/veo-3.1-generate-preview", "video"]] as const) {
+    assert.equal(modelPurpose(host, id), purpose);
+    assert.match(textModelBlockReason(host, id)!, /Choose a conversation model explicitly/);
+  }
+  assert.equal(textModelBlockReason(host, "models/gemini-2.5-flash"), null);
+  assert.equal(textModelBlockReason("custom.example", "my-image-processor"), null);
+  const discovered = discoveredCapabilities({ models: [{ id: "12345678-1234-4234-8234-123456789abc", label: "Gemini", host, models: ["models/gemini-2.5-flash-image", "models/gemini-2.5-flash"], hasKey: true, status: "catalogued" }], mcp: [] });
+  assert.equal(discovered.length, 2);
+  assert.equal(discovered[0].usable, false);
+  assert.equal(discovered[1].usable, true);
+});
