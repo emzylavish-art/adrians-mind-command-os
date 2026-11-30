@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { NEMOTRON_FREE_MODEL } from "./provider-catalog.ts";
 import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, knownBrandLogo, NEMOTRON_TEST_MODEL, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl } from "./connector-directory.ts";
 
 const meta = { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true } };
@@ -94,7 +95,7 @@ test("provider logos are assigned by publisher host rather than an arbitrary con
   assert.equal(knownBrandLogo("openrouter.ai"), "/brand/logos/openrouter.svg");
   assert.equal(knownBrandLogo("api.openai.com.evil.example"), "");
   assert.equal(knownBrandLogo("unknown.example"), "");
-  assert.equal(NEMOTRON_TEST_MODEL, "nvidia/nemotron-3.5-lightning:free");
+  assert.equal(NEMOTRON_TEST_MODEL, NEMOTRON_FREE_MODEL);
 });
 
 

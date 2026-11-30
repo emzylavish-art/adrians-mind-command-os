@@ -9,9 +9,11 @@ const str=(x:unknown,n=120)=>typeof x==="string"?x.replace(/[\u0000-\u001f\u007f
 function resolveLocal(root:Record<string,unknown>,value:unknown) {
   let row=obj(value);
   if(!("$ref" in row))return row;
-  if(typeof row.$ref!=="string"||!/^#\/(?:[^~/%]+\/?)+$/.test(row.$ref)||row.$ref.length>300)return null;
+  if(typeof row.$ref!=="string"||row.$ref.length>300||!row.$ref.startsWith("#/"))return null;
+  const keys=row.$ref.slice(2).split("/");
+  if(keys.some(key=>!key||/[~%/]/.test(key)))return null;
   let item:unknown=root;
-  for(const key of row.$ref.slice(2).split("/")) {if(!Object.hasOwn(obj(item),key))return null;item=obj(item)[key];}
+  for(const key of keys) {if(!Object.hasOwn(obj(item),key))return null;item=obj(item)[key];}
   row=obj(item);
   return "$ref" in row?null:row;
 }

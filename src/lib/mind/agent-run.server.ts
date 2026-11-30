@@ -74,8 +74,10 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   // Explicit connector reads do not need a language model. Never send saved workspace
   // context to a connector; use only the recognized command and its selected grant.
   if (native) {
-    const { readAuthorizedNativeConnector } = await import("./native-connector-read.server.ts");
-    const result = await readAuthorizedNativeConnector(userId, native, read.body.notionWorkspaceId, request.signal);
+    const { readAuthorizedNativeConnector, nativeNotionScope } = await import("./native-connector-read.server.ts");
+    const scope = native.connector === "notion" ? await nativeNotionScope(userId, read.body.chatId, read.body.notionWorkspaceId) : {ok:true as const,workspaceId:undefined};
+    if(!scope.ok)return json({ok:false,error:scope.error,log:[],retryable:false},409);
+    const result = await readAuthorizedNativeConnector(userId, native, scope.workspaceId, request.signal);
     return json({ ok: result.ok, text: result.ok ? result.text : "", ...(result.ok ? {} : { error: result.text }),
       operationId: body.operationId, retryable: false, modelRounds: [], log: [{ step: 1, tool: native.connector, ok: result.ok, detail: result.ok ? "Authorized read completed; no model called." : "Read not completed." }] });
   }
