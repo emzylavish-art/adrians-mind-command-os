@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { listProviders, saveProvider, setBuildDirectory } from "./build-store.ts";
+import { HOSTED_BUILD_STORAGE_ERROR } from "./build-storage-error.ts";
 
 describe("hosted Build storage", () => {
   const original = mkdtempSync(join(tmpdir(), "mind-build-ok-"));
@@ -12,9 +13,9 @@ describe("hosted Build storage", () => {
     rmSync(original, { recursive: true, force: true });
   });
 
-  it("lists nothing instead of throwing when the server directory cannot be created", () => {
+  it("reports unreadable storage instead of an empty inventory", () => {
     setBuildDirectory("/dev/null/mind-build");
-    assert.deepEqual(listProviders("owner"), []);
+    assert.throws(() => listProviders("owner"), new RegExp(HOSTED_BUILD_STORAGE_ERROR));
   });
 
   it("does not save a provider into an unwritable directory", () => {
