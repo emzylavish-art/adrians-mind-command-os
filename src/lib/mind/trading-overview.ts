@@ -55,3 +55,126 @@ export function readPaperOverview(message: unknown, nonce: string): PaperOvervie
     elapsedDays: present && s.role === "owner" ? count(s.elapsedDays) : null,
   };
 }
+
+export const BOOK_MESSAGE = "adrian-paper-book-v2";
+export const BOOK_TTL_MS = 10 * 60 * 1000;
+type Row = Record<string, string | number | boolean | null>;
+type Decision = Row & { judges: Row[] | null };
+export type PaperBook = PaperOverview & {
+  positions: Row[] | null;
+  decisions: Decision[] | null;
+  agents: Row[] | null;
+  curve: Row[] | null;
+  transactions: Row[] | null;
+  risk: Row[] | null;
+  gate: Row | null;
+  metrics: Row | null;
+  audit: Row[] | null;
+  forecasts: Row[] | null;
+};
+const schema = {
+  position: { symbol: "s", side: "s", status: "s", size: "n", entry: "n", mark: "n", pnl: "n", openedAt: "s", closedAt: "s" },
+  decision: { symbol: "s", direction: "s", status: "s", riskStatus: "s", confidence: "n", size: "n", timestamp: "s", critic: "s", riskReason: "s" },
+  judge: { role: "s", direction: "s", confidence: "n" },
+  agent: { name: "s", loaded: "b", heartbeatAge: "n" },
+  curve: { date: "s", equity: "n" },
+  transaction: { kind: "s", amount: "n", timestamp: "s" },
+  risk: { name: "s", value: "n" },
+  gate: { reason: "s", closedTrades: "n", approval: "b", expectancy: "b", soakMet: "b", promotionAllowed: "b" },
+  metrics: { drawdown: "n", fees: "n", riskVetoRate: "n", eventsPerMinute: "n", decisionLatency: "n" },
+  audit: { action: "s", timestamp: "s", live: "b" },
+  forecast: { symbol: "s", timestamp: "s", modelStatus: "s", method: "s" },
+} as const;
+type Shape = Record<string, "s" | "n" | "b">;
+function project(value: unknown, shape: Shape): Row | null {
+  if (!record(value)) return null;
+  return Object.fromEntries(Object.entries(shape).map(([key, kind]) => {
+    const raw = value[key];
+    return [key, kind === "s" ? typeof raw === "string" ? raw.slice(0, 240).replace(/[\u0000-\u001f\u007f]/g, " ") : null : kind === "n" ? finite(raw) : bool(raw)];
+  }));
+}
+function rows(value: unknown, limit: number, shape: Shape): Row[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.slice(0, limit).map(item => project(item, shape)).filter((item): item is Row => item !== null);
+}
+export function readPaperBook(message: unknown, nonce: string): PaperBook | null {
+  if (!record(message) || message.type !== BOOK_MESSAGE || !record(message.summary)) return null;
+  const base = readPaperOverview({ ...message, type: OVERVIEW_MESSAGE }, nonce);
+  if (!base) return null;
+  const s = message.summary;
+  const owner = base.hasSnapshot && base.role === "owner";
+  const decisions = owner && Array.isArray(s.decisions) ? s.decisions.slice(0, 40).filter(record).map(d => ({ ...project(d, schema.decision)!, judges: rows(d.judges, 12, schema.judge) }) as Decision) : null;
+  return {
+    ...base, positions: owner ? rows(s.positions, 100, schema.position) : null, decisions,
+    agents: owner ? rows(s.agents, 40, schema.agent) : null, curve: owner ? rows(s.curve, 180, schema.curve) : null,
+    transactions: base.hasSnapshot ? rows(s.transactions, 40, schema.transaction) : null,
+    risk: owner ? rows(s.risk, 20, schema.risk) : null, gate: owner ? project(s.gate, schema.gate) : null,
+    metrics: owner ? project(s.metrics, schema.metrics) : null, audit: owner ? rows(s.audit, 40, schema.audit) : null,
+    forecasts: owner ? rows(s.forecasts, 20, schema.forecast) : null,
+  };
+}
+
+export type SharedBook = { book: PaperBook; receivedAt: number };
+let active: (SharedBook & { owner: string }) | null = null;
+export function clearSharedBook() { active = null; }
+export function shareBook(owner: string, book: PaperBook, now = Date.now()) {
+  if (!owner || owner === "dev-user") return false;
+  active = { owner, book, receivedAt: now };
+  return true;
+}
+export function sharedBook(owner: string | null | undefined, now = Date.now()): SharedBook | null {
+  if (active && (now < active.receivedAt || now - active.receivedAt >= BOOK_TTL_MS)) active = null;
+  if (!active || !owner || active.owner !== owner) return null;
+  return { book: active.book, receivedAt: active.receivedAt };
+}
+export type TradingRead = "overview" | "positions" | "decisions" | "agents" | "risk" | "forecasts" | "performance" | "audit" | "capital" | "architecture" | "tools";
+export function tradingReadIntent(input: string): TradingRead | null {
+  const t = input.trim().toLowerCase().replace(/[.!?]+$/, "");
+  const explicit = /^\/?trading\s+(overview|positions|decisions|agents|risk|forecasts|performance|audit|capital|architecture|tools)$/.exec(t);
+  if (explicit) return explicit[1] as TradingRead;
+  if (!/^(?:please |eve[, ]+)?(?:what|which|why|how|is|are|show|list|read|check|explain|describe|tell me)\b/.test(t)) return null;
+  if (/\b(?:place|execute|buy|sell|deposit|withdraw|unlock|change|delete|write|modify|send|create|build|implement)\b/.test(t)) return null;
+  if (!/\b(?:trading|paper account|paper positions|paper trades|paper equity|paper balance|fleet|risk veto|trading gate)\b/.test(t)) return null;
+  if (/architecture|interface|schema|integration|technical|api|diagnostic/.test(t)) return "architecture";
+  if (/tools|capabilities/.test(t)) return "tools";
+  if (/forecasts?|predictions?/.test(t)) return "forecasts";
+  if (/gate|risk|drawdown|veto|reject/.test(t)) return "risk";
+  if (/agents?|bots?|workers?/.test(t)) return "agents";
+  if (/decisions?|votes?|last trading cycle/.test(t)) return "decisions";
+  if (/open|closed|positions?|trades?/.test(t)) return "positions";
+  if (/performance|profit|pnl|fees|strategy/.test(t)) return "performance";
+  if (/audit|logs?/.test(t)) return "audit";
+  if (/balance|capital|cash|transactions?/.test(t)) return "capital";
+  return "overview";
+}
+const renderValue = (value: unknown): string => value === null || value === undefined ? "unavailable" : typeof value === "boolean" ? value ? "yes" : "no" : String(value);
+const fields = (row: Row) => Object.entries(row).map(([key, value]) => key + ": " + renderValue(value)).join(" · ");
+function renderRows(label: string, list: Row[] | null, limit = 12): string {
+  if (list === null) return label + ": unavailable or not shared for this account.";
+  if (!list.length) return label + ": no records in the shared snapshot.";
+  return label + " (showing " + Math.min(limit, list.length) + " of " + list.length + " shared):\n" + list.slice(0, limit).map(row => "- " + fields(row)).join("\n");
+}
+export function tradingReadReceipt(intent: TradingRead, owner: string | null | undefined, halted: boolean, now = Date.now()): string {
+  if (halted) return "Emergency stop is on. No Trading read ran.";
+  if (!owner || owner === "dev-user") return "Sign in to Adrian’s Mind OS before reading Trading.";
+  if (intent === "tools") return "Trading read-only tools: trading overview, trading positions, trading decisions, trading agents, trading risk, trading forecasts, trading performance, trading audit, trading capital, trading architecture. Private records require explicit sharing from the Trading workspace. No order or wallet commands are available.";
+  if (intent === "architecture") return "Trading architecture: private FastAPI doorman → authenticated bridge → Cloudflare desk → consent-bound, allowlisted paper book → temporary Adrian session → EVE operator reads in Chat, Build, Speak and Intelligence. The desk retains its own authentication and paper controls. Trading is hard-locked against live orders. No credentials or arbitrary command interfaces are shared. This describes the implemented branch contract, not a live connectivity check.";
+  const current = sharedBook(owner, now);
+  if (!current) return "Trading data is not shared or has expired. Open Trading, sign into the private desk and choose Share paper book. I cannot infer balances or current fleet status. No order was sent.";
+  const b = current.book;
+  const header = "Source: authenticated Trading desk; " + b.role + " paper book. Shared " + new Date(current.receivedAt).toISOString() + ". Snapshot timestamp: " + renderValue(b.generatedAt) + ". " + (b.bridgeFresh === true ? "Bridge reported reachable at sharing; current health is unverified." : b.bridgeFresh === false ? "Last saved book; bridge reported unavailable." : "Bridge health unavailable or not applicable.") + " Paper only; live locked. Not a live feed.";
+  if (!b.hasSnapshot) return header + "\nNo account book was available.";
+  let body: string;
+  switch (intent) {
+    case "positions": body = renderRows("Positions", b.positions); break;
+    case "decisions": body = b.decisions === null ? "Decisions: unavailable for this book." : b.decisions.length ? b.decisions.slice(0, 5).map(({ judges, ...d }) => fields(d) + "\n" + renderRows("Judge votes", judges, 12)).join("\n\n") : "No decisions in this snapshot."; break;
+    case "agents": body = renderRows("Worker readings at snapshot time", b.agents); break;
+    case "risk": body = "Paused: " + renderValue(b.paused) + " · Gate met: " + renderValue(b.gateMet) + " · Full paper days: " + renderValue(b.elapsedDays) + "\n" + (b.gate ? fields(b.gate) : "Gate detail unavailable.") + "\n" + renderRows("Risk limits", b.risk); break;
+    case "forecasts": body = renderRows("Recorded forecast events (not current prices)", b.forecasts); break;
+    case "performance": body = (b.metrics ? fields(b.metrics) : "Performance metrics unavailable.") + "\n" + renderRows("Recent equity observations", b.curve?.slice(-12) ?? null); break;
+    case "audit": body = renderRows("Ledger audit", b.audit); break;
+    case "capital": body = "Paper equity (USDT): " + renderValue(b.equity) + " · Paper cash (USDT): " + renderValue(b.cash) + "\n" + renderRows("Paper cash movements", b.transactions); break;
+    default: body = "Paper equity (USDT): " + renderValue(b.equity) + " · Paper cash (USDT): " + renderValue(b.cash) + " · Open positions: " + renderValue(b.openPositions) + " · Paused: " + renderValue(b.paused) + " · Gate met: " + renderValue(b.gateMet);
+  }
+  return header + "\n" + body;
+}
