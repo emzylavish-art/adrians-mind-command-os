@@ -6,6 +6,7 @@ import { accountKnowledgeStore } from "./knowledge-index";
 import { clearAccountDrafts } from "./use-composer-draft";
 import { createWorkspaceCheckpoint } from "./workspace-checkpoint";
 import { loadMindCopy, saveMindChanges, loadAccountAttachment, saveAccountAttachment } from "./server";
+import { notifyNexusChanged } from "./dashboard/nexus-notify";
 import { planWorkspaceChanges, validateWorkspaceChanges } from "./workspace-changes";
 import { chooseServerSync } from "./sync";
 import { ACCOUNT_ATTACHMENT_ID, prepareAccountAttachments } from "./media/attachment-integrity";
@@ -73,7 +74,7 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
       const checked = validateWorkspaceChanges(changes);
       if (!checked.ok) return checked;
       const result = await saveMindChanges({ data: { changes: checked.changes, ownerId: userId, expectedRevision: scope.serverRevision } });
-      if (result.ok) { scope.serverRevision = result.revision; scope.acknowledgedClient = storedWorkspace; }
+      if (result.ok) { scope.serverRevision = result.revision; scope.acknowledgedClient = storedWorkspace; if(activeScope.current===scope&&gen===persistGen.current) notifyNexusChanged(); }
       else if ("conflict" in result && result.conflict && activeScope.current === scope && gen === persistGen.current) {
         followServer.current = false;
         setServerHeld(true);

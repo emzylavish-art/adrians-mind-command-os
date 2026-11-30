@@ -1864,6 +1864,25 @@
     },
     {
       "file": "src/lib/mind/dashboard/owner-connections.ts",
+      "name": "nexusCommand",
+      "method": "POST",
+      "policy": "owner_rpc",
+      "notes": "Owner, exact reviewed command, snapshot revision, transactional account halt check and existing fleet transitions; no provider dispatch.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])"
+      ]
+    },
+    {
+      "file": "src/lib/mind/dashboard/owner-connections.ts",
       "name": "ownerConnections",
       "method": "POST",
       "policy": "owner_rpc",

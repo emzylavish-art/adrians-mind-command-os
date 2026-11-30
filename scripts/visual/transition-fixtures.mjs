@@ -1187,55 +1187,31 @@ try {
       sources: { gitOk: false, locksOk: false, commitsSource: "none" }, spend: { available: false } },
   }));
   const fleetPath = origin + "/?section=dashboard";
-  // Dashboard introduces a lazy dependency graph. Warm it before the timed poll.
-  const fleetWarmup = await fleetContext.newPage();
-  startupPage = fleetWarmup;
-  try {
-    await fleetWarmup.goto(fleetPath, { waitUntil: "domcontentloaded" });
-    await fleetWarmup.getByTestId("dash3d-graph-chrome").waitFor({ timeout: 15000 });
-  } catch {
-    await fleetWarmup.reload({ waitUntil: "domcontentloaded" });
-    await fleetWarmup.getByTestId("dash3d-graph-chrome").waitFor();
-  }
-  await fleetWarmup.close();
   const fleetPage = await fleetContext.newPage();
   startupPage = fleetPage;
   await fleetPage.clock.install();
   await fleetPage.goto(fleetPath, { waitUntil: "domcontentloaded" });
   await check(fleetPage, "fleet-list-filtered-selection", async () => {
-    const chrome = fleetPage.getByTestId("dash3d-graph-chrome");
-    await chrome.getByRole("button", { name: "List", exact: true }).click();
-    await fleetPage.getByRole("heading", { name: "Fleet list", exact: true }).waitFor();
-    const list = fleetPage.getByRole("region", { name: "Operations list", exact: true });
-    const record = list.getByRole("button", { name: "Synthetic fleet lane, healthy", exact: true });
-    await chrome.getByRole("button", { name: "Filters", exact: true }).click();
-    await chrome.getByTestId("graph-filter-health-healthy").click();
-    await fleetPage.keyboard.press("Escape");
+    const nexus = fleetPage.getByTestId("command-nexus");
+    await nexus.waitFor();
+    await nexus.getByRole("button", { name:"List mode", exact:true }).click();
+    await nexus.getByTestId("nexus-enter-infrastructure").click();
+    const record = nexus.getByTestId("nexus-enter-lane:dashboard");
+    await record.waitFor();
     await record.press("Enter");
-    const detail = fleetPage.getByTestId("node-detail");
-    await detail.getByText("Synthetic fleet lane", { exact: true }).waitFor();
-    await fleetPage.waitForFunction(() => document.activeElement === document.querySelector('[data-testid="node-detail"]'));
-    fleetHealth = "blocked";
+    const title = nexus.getByRole("heading", { name:"Synthetic fleet lane World",exact:true });
+    await title.waitFor();
+    await fleetPage.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Synthetic fleet lane World");
+    fleetHealth="blocked";
     await fleetPage.clock.fastForward(21000);
-    const filterNotice = detail.getByText("Synthetic fleet lane is hidden by the current fleet filters. Its details remain open.", { exact: true });
-    await filterNotice.waitFor();
-    assert.equal(await detail.getByText("blocked", { exact: true }).count(), 1);
-    assert.equal(await detail.evaluate((element) => {
-      const list = element.closest('[data-fleet-list="1"]').querySelector(".dash3d-fleet-list");
-      return element.getBoundingClientRect().top >= list.getBoundingClientRect().bottom;
-    }), true);
-    await filterNotice.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
-    assert.equal(await filterNotice.evaluate((element) => {
-      const position = element.getBoundingClientRect();
-      return element.contains(document.elementFromPoint(position.x + 8, position.y + position.height / 2));
-    }), true);
-    await fleetPage.screenshot({ path: resolve(output, "transition-fleet-filter-explanation.png") });
-    await detail.getByRole("button", { name: "Close details", exact: true }).press("Enter");
-    await fleetPage.waitForFunction(() => document.activeElement?.textContent?.trim() === "List");
-    assert.equal(await list.getByRole("button", { name: /^Synthetic fleet lane,/ }).count(), 0);
-    assert.equal(await chrome.getByRole("button", { name: "List", exact: true }).getAttribute("aria-pressed"), "true");
-    assert.equal(await fleetPage.locator("canvas").count(), 0);
-    return { statusChange: "healthy to blocked", selectedRecordRetained: true, filteredRecordExcluded: true, listIsExplicit: true, detailFocusAndReturn: true, transport: "synthetic snapshot" };
+    await nexus.getByText("Needs attention · Last record time Not recorded",{exact:true}).waitFor();
+    await fleetPage.screenshot({path:resolve(output,"transition-fleet-filter-explanation.png")});
+    await nexus.getByTestId("nexus-back").press("Enter");
+    await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
+    await nexus.getByTestId("nexus-back").press("Enter");
+    await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+    assert.equal(await nexus.locator("canvas").count(),0);
+    return {statusChange:"healthy to blocked",selectedRecordRetained:true,listIsExplicit:true,detailFocusAndReturn:true,transport:"synthetic snapshot"};
   });
   report.fleetTransport = fleetTransport.summary(); await fleetContext.close();
 

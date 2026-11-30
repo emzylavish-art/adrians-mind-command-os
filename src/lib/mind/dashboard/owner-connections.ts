@@ -46,6 +46,13 @@ export const ownerConnections = createServerFn({ method: "POST" })
         connections.push({ section: "connected", id: "provider/" + provider.id, name: provider.label, detail, status });
       }
     } catch { unavailable.push("AI provider registry"); }
+    try {
+      if (!durable) throw new Error("Registry storage unavailable");
+      const { listRegistryServers } = await import("../mcp/registry");
+      for (const server of await listRegistryServers(context.userId, await getSql())) {
+        connections.push({section:"tools",id:"mcp/"+server.id,name:server.label,detail:"Saved "+server.kind+" registry entry; no tool called",status:server.enabled?"Authorization/configuration saved":"Disabled"});
+      }
+    } catch { unavailable.push("MCP registry"); }
     return { ownerId: context.userId, connections, unavailable };
   });
 
@@ -56,4 +63,37 @@ export const ownerNotionGraph = createServerFn({ method: "POST" })
     if (context.userId === "dev-user") throw new Error("Sign in to see your workspace graph.");
     const { readOwnerNotionGraph } = await import("./owner-notion-graph.server");
     return { ownerId: context.userId, ...await readOwnerNotionGraph(context.userId) };
+  });
+
+/** Same owner middleware and transaction contract as native fleet operations. */
+export const nexusCommand = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: unknown) => input)
+  .handler(async ({ data, context }) => {
+    const { parseNexusCommand, applyNexusCommand, startsWork } = await import("./nexus-actions");
+    const input = parseNexusCommand(data);
+    if (!input || input.ownerId !== context.userId || context.userId === "dev-user") return {ok:false as const,error:"Verify the current account, saved revision and exact reviewed action."};
+    const { allowMindRequest } = await import("../limits");
+    if (!allowMindRequest("nexus_command",context.userId,8)) return {ok:false as const,error:"Wait before issuing another command."};
+    try {
+      const { getSql } = await import("@/lib/db");
+      const { snapshotRevision, updateOwnerWorkspace } = await import("../store");
+      const { readHaltState } = await import("../halt.server");
+      const { randomUUID } = await import("node:crypto");
+      const sql=await getSql(), owner=context.userId;
+      const stop=startsWork(input.action)?await readHaltState(owner):"unknown";
+      return await updateOwnerWorkspace<import("./nexus-actions").NexusCommandResult>(sql,owner,async(current,raw,tx)=>{
+        if (!raw || snapshotRevision(raw)!==input.revision) return {result:{ok:false,error:"Saved workspace changed. Refresh and review the command again."}};
+        let authoritative=stop;
+        if(startsWork(input.action)){
+          await tx.query("insert into mind_control(user_id,halted) values($1,false) on conflict do nothing",[owner]);
+          const [row]=await tx.query<{halted:boolean}>("select halted from mind_control where user_id=$1 for update",[owner]);
+          authoritative=stop==="off"&&row?.halted===false?"off":"unknown";
+        }
+        const at=new Date().toISOString();
+        const next=applyNexusCommand(current,input,authoritative,at);
+        if(!next.workspace||!next.result.ok)return {result:next.result};
+        return {workspace:{...next.workspace,audit:[{id:randomUUID(),at,action:"nexus_"+input.action,target:input.id,result:next.result.message},...next.workspace.audit].slice(0,200)},result:next.result};
+      });
+    }catch{return {ok:false as const,error:"Command acknowledgment unavailable. Refresh the saved record before retrying."};}
   });

@@ -1,0 +1,50 @@
+import type { Sql } from "@/lib/db";
+import type { NexusRecord } from "./nexus-data";
+import { readUsageLedger } from "../usage-ledger.server";
+import { projectNexusWorkspace } from "./nexus-data";
+
+const stamp=(v:unknown)=>{const d=v instanceof Date?v:typeof v==="string"?new Date(v):null;return d&&Number.isFinite(d.getTime())?d.toISOString():null;};
+const txt=(v:unknown,max=120)=>typeof v==="string"?v.replace(/[\u0000-\u001f\u007f]/g," ").slice(0,max):"";
+const state=(s:unknown):NexusRecord["state"]=>/^(running|managed|dispatching)$/.test(String(s))?"active":/^(failed|error|timeout|uncertain|cancel_requested)$/.test(String(s))?"attention":/^(completed|done|succeeded)$/.test(String(s))?"observed":"saved";
+type Row={id:string;label?:string;status?:string;at?:string|Date;kind?:string;parent?:string};
+const rows=(data:Row[],world:string,prefix:string,name:string,href:string):NexusRecord[]=>data.map(r=>({id:prefix+r.id,world,name:txt(r.label)||name,state:state(r.status),detail:"Durable record · "+(txt(r.status)||"status unverified"),at:stamp(r.at),href,parent:r.parent?prefix==="pc-job:"?"device:"+r.parent:undefined:undefined}));
+/** Bounded, owner-filtered read adapters. Never select secrets, prompts, shell commands or browser URLs. */
+export async function readNexusSupplement(sql:Sql,owner:string,now:number){
+  const sources = [
+    ["Durable usage ledger",async()=>{
+      const ledger=await readUsageLedger(sql,owner,{limit:160});
+      const p=projectNexusWorkspace({usage:ledger.entries},true);
+      return {records:p.records.map(r=>({...r,detail:r.detail.replace("Retained workspace receipt","Durable usage receipt")})),partial:ledger.nextOffset!==null};
+    }],
+    ["Paired device heartbeats",async()=>{
+      const result=await sql.query<Row>("select agent_id as id, record->>'label' as label,last_seen_at as at from mind_pc_agents where owner_id=$1 order by last_seen_at desc limit 81",[owner]);
+      return {records:result.slice(0,80).map(r=>{
+        const at=stamp(r.at),age=at?now-Date.parse(at):Infinity;
+        return {id:"device:"+r.id,world:"infrastructure",name:txt(r.label)||"Paired device",state:age>=0&&age<=60_000?"observed" as const:"unknown" as const,detail:age>=0&&age<=60_000?"Heartbeat observed within the last minute; individual capabilities unverified.":"No recent verified heartbeat.",at,href:"/?section=tools"};
+      }),partial:result.length>80};
+    }],
+    ["Device and Build jobs",async()=>{
+      const result=await sql.query<Row>("select job_id as id,agent_id as parent,status,record->>'kind' as kind,updated_at as at from mind_pc_jobs where owner_id=$1 order by updated_at desc limit 81",[owner]);
+      return {records:result.slice(0,80).flatMap(r=>rows([r],r.kind==="kimi-acp"?"build":"infrastructure","pc-job:",r.kind==="kimi-acp"?"Build job":"Device job",r.kind==="kimi-acp"?"/?section=build":"/?section=tools")),partial:result.length>80};
+    }],
+    ["Build sessions and runtime",async()=>{
+      const [sessions,runtime]=await Promise.all([
+        sql.query<Row>("select id,status,updated_at as at from mind_kimi_session where user_id=$1 order by updated_at desc limit 81",[owner]),
+        sql.query<Row>("select id,status,updated_at as at from mind_kimi_runtime where user_id=$1 order by updated_at desc limit 21",[owner])
+      ]);
+      return {records:[...rows(sessions.slice(0,80),"build","build-session:","Build session","/?section=build"),...rows(runtime.slice(0,20),"build","build-runtime:","Build runtime","/?section=build")],partial:sessions.length>80||runtime.length>20};
+    }],
+    ["Managed browser",async()=>{
+      const result=await sql.query<Row>("select session_id::text as id,phase as status,pending_at as at from mind_managed_browser_control where user_id=$1 order by expires_at desc limit 81",[owner]);
+      return {records:rows(result.slice(0,80),"browser","managed-browser:","Managed browser session","/?section=settings&pane=browser"),partial:result.length>80};
+    }],
+    ["Media operations",async()=>{
+      const result=await sql.query<Row>("select operation_id::text as id,state as status,model as label,updated_at as at from mind_media_jobs where owner_id=$1 and temporary=false order by updated_at desc limit 81",[owner]);
+      return {records:rows(result.slice(0,80),"media","media-job:","Media job","/?section=chat"),partial:result.length>80};
+    }],
+  ] as const;
+  const result=await Promise.allSettled(sources.map(([,run])=>run()));
+  const records:NexusRecord[]=[],unavailable:string[]=[],partial:string[]=[];
+  result.forEach((entry,i)=>{const name=sources[i][0];if(entry.status==="rejected")unavailable.push(name);else{records.push(...entry.value.records);if(entry.value.partial)partial.push(name);}});
+  return {records,unavailable,partial};
+}
