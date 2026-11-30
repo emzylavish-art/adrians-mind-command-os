@@ -1,4 +1,5 @@
 import * as T from "three";
+import collarMesh from "./nexus-station-collar.json";
 import type { NexusNode } from "@/lib/mind/dashboard/nexus-data";
 import { NEXUS_STATE_COLORS,nexusNodeRadius } from "@/lib/mind/dashboard/nexus-visual-model";
 
@@ -63,6 +64,11 @@ function addStation(group:T.Group,key:string,r:number,color:T.Color){
  else if(key==="agents"){const head=panelBox(r*.45,r*.37,r*.38,color);head.position.set(r*.8,-r+2.5,-r*.5);group.add(head);const body=panelBox(r*.30,r*.34,r*.32,0x33405e);body.position.copy(head.position).add(new T.Vector3(0,-r*.32,0));group.add(body);}
  else if(key==="voice"||key==="activity"){for(let i=0;i<5;i++){const b=panelBox(1.1,2+Math.sin(i*1.6)*2+2,1.4,color);b.position.set(r*.58+i*1.5,-r+2,-r*.6);group.add(b);}}
 }
+/** Actual Blender 5.0.1 exported mesh; exact asset provenance is covered by a hash test. */
+function blenderCollar(radius:number,tint:T.Color){
+ const geometry=new T.BufferGeometry();geometry.setAttribute("position",new T.Float32BufferAttribute(collarMesh.positions,3));geometry.setIndex(collarMesh.indices);geometry.computeVertexNormals();
+ const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({color:0x323654,metalness:.70,roughness:.28,emissive:tint,emissiveIntensity:.26,side:T.DoubleSide}));mesh.scale.setScalar(radius);return mesh;
+}
 /** Subsystem architecture is decorative; only the status lamps and receipt links carry evidence. */
 function studioModel(key:string,r:number,tint:T.Color,g:T.Group){
  const metal=0x232d53,dark=0x0d152d;
@@ -72,6 +78,7 @@ function studioModel(key:string,r:number,tint:T.Color,g:T.Group){
  const disk=(radius:number,y:number,opacity=.8)=>{const rr=ring(radius,.22,tint,opacity);rr.rotation.x=Math.PI/2;rr.position.y=y;g.add(rr);};
  const stationY=-r*.80;
  cylinder(r*1.06,r*1.18,r*.18,0,stationY,0,dark);
+ const collar=blenderCollar(r*1.13,tint);collar.position.y=stationY+r*.15;g.add(collar);
  disk(r*1.02,stationY+r*.10,.9);disk(r*1.23,stationY-r*.06,.26);
  if(key==="agents"){
    const torso=new T.Mesh(new T.CapsuleGeometry(r*.30,r*.46,5,20),new T.MeshStandardMaterial({color:metal,metalness:.76,roughness:.26,emissive:tint,emissiveIntensity:.09}));torso.position.y=-r*.08;g.add(torso);
@@ -125,7 +132,7 @@ export function createNexusArt(){
   const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:isCore?.57:.32,blending:T.AdditiveBlending,depthWrite:false}));halo.scale.set(r*3.2,r*3.2,1);halo.position.z=-.7;g.add(halo);
   const icon=new T.Sprite(new T.SpriteMaterial({map:glyph(symbolFor(n)),transparent:true,depthTest:false,depthWrite:false}));icon.scale.set(r*(isCore?1.08:1.22),r*(isCore?1.08:1.22),1);icon.position.y=isCore?2:0;icon.renderOrder=5;g.add(icon);
   const accent=ring(r*1.055,isCore?.5:.24,color,.92);accent.rotation.y=.13;accent.rotation.z=.22;g.add(accent);
-  if(isCore){for(let i=0;i<2;i++){const orbit=ring(r*(1.23+i*.18),.22,color,.33);orbit.rotation.set(.7+i*.7,.3+i*.9,i*.4);g.add(orbit);}}
+  if(isCore){const collar=blenderCollar(r*1.22,color);collar.rotation.x=Math.PI/2;collar.rotation.z=.23;g.add(collar);for(let i=0;i<2;i++){const orbit=ring(r*(1.23+i*.18),.22,color,.33);orbit.rotation.set(.7+i*.7,.3+i*.9,i*.4);g.add(orbit);}}
   if(n.kind!=="core"||n.world!=="nexus"){const state=new T.Mesh(new T.SphereGeometry(isCore?2.7:2.15,12,8),new T.MeshBasicMaterial({color:NEXUS_STATE_COLORS[n.state]}));state.position.set(r*.73,r*.77,r*.36);g.add(state);}
   if(!overview)addStation(g,n.world,r,color);
   return {mesh:g,radius:r,dispose:()=>disposeGroup(g)};

@@ -13,7 +13,8 @@ const owner="fixture-owner",at=new Date().toISOString(),user={id:owner,email:"fi
 const base=VISUAL_FIXTURES["chat-interrupted"].workspace();
 const agents=[{id:"research",name:"Research agent · fixture",role:"research",archived:false,tools:["list_projects","search_notes","model"],updatedAt:at},{id:"build",name:"Build agent · fixture",role:"coding",tools:["list_projects"],updatedAt:at},{id:"ops",name:"Operations agent · fixture",role:"manager",tools:["list_projects","delegate"],updatedAt:at}];
 const run={id:"research-run",agentId:"research",state:"running",step:1,maxSteps:3,createdAt:at,updatedAt:at,plan:[{id:"inspect",tool:"list_projects"},{id:"analyze",tool:"model"},{id:"report",tool:"search_notes"}],stepResults:[{stepId:"inspect",status:"success"}],verification:{state:"unverified"},externalOperation:{id:"op1",state:"succeeded",stepId:"inspect",startedAt:new Date(Date.now()-2000).toISOString(),finishedAt:at}};
-const workspace={...base,agents,runs:[run,{id:"run-build",agentId:"build",state:"paused",step:0,maxSteps:1,createdAt:at,updatedAt:at,plan:[{id:"step",tool:"list_projects"}],stepResults:[]}],projects:[{id:"project-demo",name:"Research workspace · fixture",lifecycle:"active",createdAt:at,updatedAt:at,tasks:[{id:"task",title:"Review evidence",status:"doing",updatedAt:at}]}],schedules:[{id:"daily",name:"Daily review · fixture",agentId:"ops",enabled:true,nextRunAt:new Date(Date.now()+600000).toISOString(),lastStatus:"ran",lastRunAt:at,executionTarget:"hosted-worker",timeZone:"UTC"}]};
+const archivedChats=Array.from({length:85},(_,i)=>({id:"recent-"+i,title:"Recent fixture conversation "+i,updatedAt:at,temporary:false,messages:[]}));
+const workspace={...base,chats:[...base.chats,...archivedChats,{id:"archive-only",title:"Archive-only record · fixture",updatedAt:"2024-01-01T00:00:00Z",temporary:false,messages:[{content:"PRIVATE_FIXTURE_MESSAGE_NOT_FOR_DASHBOARD"}]}],agents,runs:[run,{id:"run-build",agentId:"build",state:"paused",step:0,maxSteps:1,createdAt:at,updatedAt:at,plan:[{id:"step",tool:"list_projects"}],stepResults:[]}],projects:[{id:"project-demo",name:"Research workspace · fixture",lifecycle:"active",createdAt:at,updatedAt:at,tasks:[{id:"task",title:"Review evidence",status:"doing",updatedAt:at}]}],schedules:[{id:"daily",name:"Daily review · fixture",agentId:"ops",enabled:true,nextRunAt:new Date(Date.now()+600000).toISOString(),lastStatus:"ran",lastRunAt:at,executionTarget:"hosted-worker",timeZone:"UTC"}]};
 let revision="a".repeat(64),halted=false,haltRevision="1".repeat(64),policyPaused=false,policyRevision=4,healthReads=0;
 const reviewed=[];
 const rpc=(route,result)=>route.fulfill({json:{result,context:{}}});
@@ -41,7 +42,7 @@ async function attach(context){
   const body=route.request().postData()||"";
   if(/^ownerConnections(?:_|$)/.test(name))return rpc(route,{ownerId:owner,connections:[{id:"provider/fixture-a",section:"connected",name:"Model provider · fixture",detail:"Saved synthetic key metadata",status:"Key saved"},{id:"notion/workspace",section:"connected",name:"Notion · fixture",detail:"Synthetic grant",status:"Selected workspace"},{id:"mcp/tool",section:"tools",name:"MCP registry · fixture",detail:"Synthetic registry",status:"Authorization saved"}],unavailable:[]});
   if(/^ownerNotionGraph(?:_|$)/.test(name))return rpc(route,{ownerId:owner,summary:"Synthetic granted workspace",graph:{available:true,mode:"live",generatedAt:at,pages:[{id:"p1",title:"Research knowledge · fixture",url:"https://example.invalid",kind:"page",parentId:null,lastEdited:at,excerpt:""},{id:"p2",title:"Project notes · fixture",url:"https://example.invalid",kind:"page",parentId:"p1",lastEdited:at,excerpt:""}],edges:[{from:"p1",to:"p2",kind:"parent"}],botPageMap:{},stats:{pages:2,edges:1,botsMapped:0}}});
-  if(/^searchNexusMetadata(?:_|$)/.test(name)){assert.ok(body.includes(owner));const result=projectNexusWorkspace(workspace,true,{query:body.includes("Research")?"Research":"fixture"});return rpc(route,{ok:true,ownerId:owner,query:"Research",exactId:null,records:result.records,matches:result.matches,nextOffset:null,revision});}
+  if(/^searchNexusMetadata(?:_|$)/.test(name)){assert.ok(body.includes(owner));const query=body.includes("Archive-only record")?"Archive-only record":"Research";const exactId=body.includes("chat:archive-only")?"chat:archive-only":undefined;const result=projectNexusWorkspace(workspace,true,{query,exactId});return rpc(route,{ok:true,ownerId:owner,query,exactId:exactId??null,records:result.records,matches:result.matches,nextOffset:result.nextOffset,revision});}
   if(/^nexusCommand(?:_|$)/.test(name)){
    assert.ok(body.includes(owner)&&body.includes("reviewed"),"Reviewed command must bind fixture owner");
    reviewed.push(body);
@@ -101,6 +102,24 @@ try{
   assert.equal(await page.evaluate(()=>window.__nexusPush?.()),true,"Synthetic stream must still be open");
   await nexus.getByRole("heading",{name:"Run · queued World",exact:true}).waitFor({timeout:12000});
   assert.ok(healthReads>before);return {changeNotification:true,withoutManualRefresh:true};
+ });
+ await runCheck(page,"nexus-owner-retained-search",async()=>{
+  const nexus=page.getByTestId("command-nexus");assert.ok(!response().inventory.records.some(r=>r.id==="chat:archive-only"));
+  await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Archive-only record");
+  await nexus.getByText("1 retained saved-metadata matches · private bodies excluded",{exact:true}).waitFor({timeout:15000});
+  await nexus.getByTestId("nexus-enter-chat:archive-only").click();
+  await nexus.getByRole("heading",{name:"Archive-only record · fixture World",exact:true}).waitFor({timeout:15000});
+  assert.equal(await nexus.getByText("PRIVATE_FIXTURE_MESSAGE_NOT_FOR_DASHBOARD",{exact:true}).count(),0);
+  return {olderMetadataFound:true,privateBodyExcluded:true};
+ });
+ await runCheck(page,"nexus-owner-provider-control",async()=>{
+  const nexus=page.getByTestId("command-nexus");await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Provider request policy");
+  await nexus.getByTestId("nexus-enter-finance:dispatch").click();
+  const control=nexus.getByTestId("nexus-record-controls"),before=reviewed.length;
+  await control.getByRole("button",{name:"Pause provider requests",exact:true}).click();assert.equal(reviewed.length,before);
+  await control.getByRole("button",{name:"Confirm command",exact:true}).click();
+  await nexus.getByText("Pause provider requests · acknowledged",{exact:true}).waitFor({timeout:15000});
+  return {ownerReviewed:true,nativePolicyFixtureAcknowledged:true};
  });
  await runCheck(page,"nexus-owner-safety",async()=>{
   const nexus=page.getByTestId("command-nexus");

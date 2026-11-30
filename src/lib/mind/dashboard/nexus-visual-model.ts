@@ -3,8 +3,8 @@ export type NexusVector={x:number;y:number;z:number};
 const sectorOrder=["agents","connections","knowledge","memory","trading","voice","models","chat","intelligence","build","browser","automations","media","social","finance","infrastructure","activity","controls"];
 export const NEXUS_SECTORS=["Core operations","Intelligence & work","System services"] as const;
 export const NEXUS_STATE_COLORS:Record<NexusState,string>={observed:"#51e5b0",active:"#69ddff",attention:"#ffc66f",unavailable:"#ff7996",unknown:"#a2acc7",saved:"#8ca8ff"};
-export function nexusPageSize(width:number,root:boolean){return width<570?6:root?width>=950?18:12:8;}
-export function nexusNodeRadius(n:Pick<NexusNode,"kind">){return n.kind==="core"?33:n.kind==="world"?14.2:11.5;}
+export function nexusPageSize(width:number,root:boolean){return width<570?6:root?width>=1150?18:12:8;}
+export function nexusNodeRadius(n:Pick<NexusNode,"kind">){return n.kind==="core"?33:n.kind==="world"?14.2:14.5;}
 export function nexusPage(scene:NexusScene,root:boolean,width:number,page:number){
  const core=scene.nodes[0];const children=scene.nodes.slice(1);
  const sorted=root?[...children].sort((a,b)=>sectorOrder.indexOf(a.id)-sectorOrder.indexOf(b.id)):children;
@@ -47,6 +47,6 @@ export function nexusLinkPulse(kind:string,a:Pick<NexusNode,"state"|"at">|undefi
 export function nexusRoomCameraDistance(nodes:readonly NexusNode[],positions:ReadonlyMap<string,NexusVector>,width:number,height:number,fov=48){
  const radius=Math.max(90,...[...positions.values()].map(p=>Math.hypot(p.x,p.z))),aspect=Math.max(.3,width/Math.max(1,height)),t=Math.tan(fov*Math.PI/360);
  const horizontal=radius*1.17+18,vertical=radius*.78+57;
- return Math.max(220,Math.max(horizontal/(aspect*t),vertical/t)*1.14);
+ return Math.max(220,Math.max(horizontal/(aspect*t),vertical/t)*1.08);
 }
 export function nexusRoomCamera(distance:number):NexusVector{return {x:0,y:distance*.64,z:distance*Math.sqrt(1-.64*.64)};}

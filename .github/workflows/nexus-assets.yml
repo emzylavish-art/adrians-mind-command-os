@@ -20,7 +20,7 @@ jobs:
       - name: Install free Blender from runner distribution
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends blender
+          sudo apt-get install -y --no-install-recommends blender python3-numpy
           blender --version
       - name: Build original reusable low-poly mesh in headless Blender
         run: |
