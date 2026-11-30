@@ -26,3 +26,11 @@ export function oauthStatusFailure(error: unknown): {
     },
   };
 }
+
+type StoredGrant = { state: string; detail: string };
+
+/** A saved Google grant is not a working Drive connection until a file list is accepted. */
+export function applyDriveListResult<T extends StoredGrant>(stored: T, listed: { ok: true } | { ok: false; error: string }): T {
+  if (stored.state !== "connected" || listed.ok) return stored;
+  return { ...stored, state: "not_connected", detail: listed.error };
+}
