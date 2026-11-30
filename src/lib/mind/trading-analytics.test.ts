@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { TradingRow } from "./trading-overview.ts";
 import { equityObservations, equityRange, ledgerWindow, positionExposure, receiptState, workerReading } from "./trading-analytics.ts";
 
 test("observations sort by actual calendar day, exclude invalid and duplicate rows and preserve zero", () => {
-  const rows = [{date:"2026-11-30",equity:8,realized:0},{date:"2026-11-25",equity:10},{date:"2026-11-29",equity:0},{date:"2026-02-30",equity:50},{date:"2026-11-28",equity:100},{date:"2026-11-28",equity:99}];
+  const rows: TradingRow[] = [{date:"2026-11-30",equity:8,realized:0},{date:"2026-11-25",equity:10},{date:"2026-11-29",equity:0},{date:"2026-02-30",equity:50},{date:"2026-11-28",equity:100},{date:"2026-11-28",equity:99}];
   const points = equityObservations(rows)!;
   assert.deepEqual(points.map(p=>p.equity),[10,0,8]);
   assert.equal(points[1].drawdown,1);
@@ -20,7 +21,7 @@ test("unknown drawdown or zero baseline is never divided", () => {
   assert.equal(equityRange(points)?.changeFraction,null);
 });
 test("exposure uses recorded base size and mark; incomplete snapshots do not invent totals", () => {
-  const rows=[{symbol:"BTC-USDT",status:"open",size:0.01,mark:100},{symbol:"SOL-MEME",status:"open",size:2,mark:3},{symbol:"BTC-USDT",status:"closed",size:99,mark:500}];
+  const rows: TradingRow[]=[{symbol:"BTC-USDT",status:"open",size:0.01,mark:100},{symbol:"SOL-MEME",status:"open",size:2,mark:3},{symbol:"BTC-USDT",status:"closed",size:99,mark:500}];
   assert.equal(positionExposure(rows,2)?.gross,7);
   assert.equal(positionExposure(rows,3)?.gross,null);
   assert.equal(positionExposure([...rows,{symbol:"X",status:"open",size:1,mark:null}],3)?.gross,null);
