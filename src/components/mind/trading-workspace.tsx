@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, ShieldCheck, LayoutDashboard, CandlestickChart, ClipboardList, Network, Wallet, Server, Search, RefreshCw, ArrowRight, AlertCircle } from "lucide-react";
+import { ExternalLink, ShieldCheck, LayoutDashboard, CandlestickChart, ClipboardList, Network, Wallet, Server, Search } from "lucide-react";
 import { ADRIAN_TRADING_ORIGIN, FLEET_ORIGIN, BOOK_TTL_MS, readPaperBook, shareBook, sharedBook, clearSharedBook, subscribeSharedBook, type PaperBook } from "@/lib/mind/trading-overview";
 import { receiptState } from "@/lib/mind/trading-analytics";
 import { Section, Records, Metric, LedgerAnalytics, ExposurePanel, money, percent, prettyKey, reading } from "./trading-analytics-panel";
-import { Editorial, MarketsPanel, FleetPanel } from "./trading-research-fleet";
+import { Editorial, MarketsPanel, FleetPanel, useTradingWatchlist } from "./trading-research-fleet";
+import { ReferenceOverview, TradingFrame, type ChartMode, type ChartRange } from "./trading-reference-screen";
+import "./trading-reference-screen.css";
 
 const pages = [
   { id:"overview",label:"Overview",icon:LayoutDashboard,description:"Portfolio and important readings" },
@@ -63,20 +65,6 @@ function ReceiptPanel({book}:{book:PaperBook|undefined}){
     <p className="text-xs text-muted">Open the private audit or control page to inspect a newer receipt before repeating an action.</p>
     <div className="flex flex-wrap gap-2"><DeskLink path="/audit" label="Open private audit"/><DeskLink path="/override" label="Open paper controls"/></div>
   </Section>;
-}
-function OverviewPanel({book,open}:{book:PaperBook|undefined;open:(p:Page)=>void}){
-  return <>
-    <dl className="grid min-w-0 grid-cols-2 gap-2 xl:grid-cols-4">
-      <Metric label="Paper equity" value={money(book?.equity)} description="Simulated capital"/><Metric label="Paper cash" value={money(book?.cash)}/><Metric label="Open positions" value={reading(book?.openPositions)}/><Metric label="Full paper days" value={reading(book?.elapsedDays)}/>
-    </dl>
-    {book?.humanAlert===true&&<div role="status" className="flex items-start gap-2 rounded-lg border border-line p-3 text-sm"><AlertCircle aria-hidden="true" size={18} className="shrink-0"/><div><strong>Human attention recorded</strong><p className="mt-1 text-xs text-muted">{book.pauseReason||"Review the private risk and alert records."}</p></div></div>}
-    <LedgerAnalytics book={book}/>
-    <div className="grid gap-3 xl:grid-cols-2">
-      <Section title="Risk & runtime" caption="Only recorded readings; current runtime activity is unverified."><dl className="grid grid-cols-2 gap-2"><Metric label="Paper decisions paused" value={reading(book?.paused)}/><Metric label="Gate met" value={reading(book?.gateMet)}/><Metric label="Risk drawdown" value={percent(book?.metrics?.drawdown)}/><Metric label="Bridge age at sharing" value={book?.bridgeAgeMs==null?"—":reading(Math.floor(book.bridgeAgeMs/1000))+" s"}/></dl><button type="button" onClick={()=>open("risk")} className={buttonClass}>Inspect risk evidence <ArrowRight size={15}/></button></Section>
-      <Section title="Latest recorded decisions"><Records data={book?.decisions?.slice(0,3).map(d=>d.details)??book?.decisions?.map(d=>d.details)} columns={[["symbol","Symbol"],["direction","Direction",prettyKey],["status","State",prettyKey]]}/><button type="button" onClick={()=>open("operations")} className={buttonClass}>Review operations <ArrowRight size={15}/></button></Section>
-    </div>
-    <Section title="Explore your workspace" caption="Use the Trading sections to review data, or EVE for a scoped read of the same shared book."><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{pages.filter(p=>p.id!=="overview").map(p=><button key={p.id} type="button" onClick={()=>open(p.id)} className="grid min-w-0 gap-1.5 rounded-lg border border-line p-3 text-left hover:bg-fg/5"><p.icon size={20} aria-hidden="true"/><span className="text-sm font-medium">{p.label}</span><span className="text-xs text-muted">{p.description}</span></button>)}</div></Section>
-  </>;
 }
 function OperationsPanel({book}:{book:PaperBook|undefined}){
   const [scope,setScope]=useState("all");
@@ -141,6 +129,12 @@ function IntelligenceGuide(){
 }
 export default function TradingWorkspace({ownerId,halted=false}:{ownerId?:string|null;halted?:boolean}){
   const [page,setPage]=useState<Page>("overview");
+  const [chartMode,setChartMode]=useState<ChartMode>("equity");
+  const [chartRange,setChartRange]=useState<ChartRange>(30);
+  const [chartDate,setChartDate]=useState("");
+  const watchlist=useTradingWatchlist();
+  const workspaceRoot=useRef<HTMLDivElement>(null);
+  function navigate(next:Page){setPage(next);requestAnimationFrame(()=>{const parent=workspaceRoot.current?.closest(".overflow-auto");if(parent)parent.scrollTop=0;});}
   const [directoryQuery,setDirectoryQuery]=useState("");
   const [notice,setNotice]=useState("");
   const [waiting,setWaiting]=useState(false);
@@ -190,37 +184,20 @@ export default function TradingWorkspace({ownerId,halted=false}:{ownerId?:string
     }catch{setNotice("The sharing window could not open. Allow pop-ups or use the private desk.");}
   }
   const freshness=halted?"Emergency stop on":!book?"Not connected":book.role==="member"?"Separate paper account":!book.hasSnapshot?"No saved fleet book":book.bridgeFresh===true?"Bridge reachable when shared · current health unverified":book.bridgeFresh===false?"Last saved book · bridge unavailable":"Bridge freshness unverified";
-  const currentPage=pages.find(p=>p.id===page)!;
   const matches=(item:Destination,group:string)=>(group+" "+item.join(" ")).toLowerCase().includes(directoryQuery.trim().toLowerCase());
-  return <section aria-labelledby="trading-desk-title" className="mx-auto grid w-full min-w-0 max-w-7xl gap-4 px-3 py-4 sm:px-5 sm:py-6">
-    <header className="flex min-w-0 flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
-      <div className="flex min-w-0 items-center gap-3"><img src="/trading/adrian-mark.svg" width={52} height={52} alt="" className="size-[52px] shrink-0"/><div className="min-w-0"><p className="text-xs uppercase tracking-wider text-muted">Adrian / Trading</p><h1 id="trading-desk-title" className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">Paper trading desk</h1><p className="mt-1 text-xs text-muted sm:text-sm">Portfolio · intelligence · protection</p></div></div>
-      <span className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-xs"><ShieldCheck aria-hidden="true" size={15}/> Live trading locked</span>
-    </header>
-    <div className="grid min-w-0 gap-3 rounded-xl border border-line bg-surface/50 p-3 sm:p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0"><p className="text-sm font-semibold">{freshness}</p><p className="mt-1 text-xs text-muted">{receivedAt!==undefined?"Shared "+new Date(receivedAt).toLocaleString()+" · expires "+new Date(receivedAt+BOOK_TTL_MS).toLocaleTimeString():"No private trading data has been shared."}</p>{book?.generatedAt&&<p className="text-xs text-muted">Book timestamp: {new Date(book.generatedAt).toLocaleString()}</p>}</div>
-        <div className="flex flex-wrap gap-2"><button type="button" className={buttonClass} onClick={connect} disabled={waiting||halted||!ownerId||ownerId==="dev-user"}><RefreshCw aria-hidden="true" size={15}/>{book?"Refresh shared book":"Share paper book"}</button>{waiting&&<button type="button" className={buttonClass} onClick={()=>{cancel();setNotice("Sharing cancelled. Any previous valid book is unchanged.");}}>Cancel sharing</button>}{book&&<button type="button" className={buttonClass} onClick={clear}>Clear shared book</button>}<DeskLink path="/login" label="Sign in to Trading" onClick={clear}/></div>
-      </div>
-      <p role="status" className="text-xs leading-relaxed text-muted">{notice||"A shared book is a one-time read, not a live connection. Requested Chat or Build answers may remain in normal conversation history."}</p>
-    </div>
-    <div className="grid min-w-0 gap-4 lg:grid-cols-[205px_minmax(0,1fr)]">
-      <nav aria-label="Trading sections" className="grid grid-cols-2 content-start gap-1.5 sm:grid-cols-3 lg:grid-cols-1">
-        {pages.map(p=><button key={p.id} type="button" aria-current={page===p.id?"page":undefined} onClick={()=>setPage(p.id)} className={"flex min-h-11 min-w-0 items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium sm:text-sm "+(page===p.id?"border-line bg-fg/5":"border-transparent text-muted hover:bg-fg/5")}><p.icon aria-hidden="true" className="shrink-0" size={17}/><span className="break-words">{p.label}</span></button>)}
-      </nav>
-      <div className="grid min-w-0 content-start gap-4">
-        <div className="flex items-center gap-2 border-b border-line pb-2"><currentPage.icon aria-hidden="true" size={18}/><div><h2 className="text-base font-semibold">{currentPage.label}</h2><p className="text-xs text-muted">{currentPage.description}</p></div></div>
-        {page==="overview"&&<OverviewPanel book={book} open={setPage}/>}
-        {page==="markets"&&<MarketsPanel book={book}/>}
-        {page==="operations"&&<OperationsPanel book={book}/>}
-        {page==="fleet"&&<FleetPanel book={book}/>}
-        {page==="risk"&&<RiskPanel book={book}/>}
-        {page==="accounts"&&<AccountsPanel book={book} clear={clear}/>}
-        {page==="system"&&<SystemPanel book={book}/>}
-        {destinations[page].length>0&&<Section title="Private desk sections"><div className="flex flex-wrap gap-2">{destinations[page].map(([path,label])=><DeskLink key={path} path={path} label={label}/>)}</div><p className="text-xs text-muted">Authenticated pages open separately. No financial command is sent from this workspace.</p></Section>}
-        <IntelligenceGuide/>
-      </div>
-    </div>
+  return <div ref={workspaceRoot} className="min-w-0 w-full">
+    <TradingFrame page={page} pages={pages} onNavigate={navigate} book={book} freshness={freshness} receivedAt={receivedAt} expiresAt={receivedAt===undefined?undefined:receivedAt+BOOK_TTL_MS} notice={notice||watchlist.notice} waiting={waiting} halted={halted} canShare={!!ownerId&&ownerId!=="dev-user"} onShare={connect} onCancel={()=>{cancel();setNotice("Sharing cancelled. Any previous valid book is unchanged.");}} onClear={clear} authLink={<DeskLink path="/login" label="Sign in to Trading" onClick={clear}/>} footer={<>
+      <IntelligenceGuide/>
     <details className="rounded-xl border border-line p-3"><summary className="cursor-pointer text-sm font-medium">All 16 private desk destinations</summary><label className="mt-3 grid gap-1 text-xs text-muted">Search private desk destinations<span className="flex items-center gap-2 rounded-lg border border-line px-3"><Search size={16} aria-hidden="true"/><input value={directoryQuery} onChange={e=>setDirectoryQuery(e.target.value)} placeholder="Search sections or controls" className="min-h-11 min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:ring-1"/></span></label><div role="region" aria-label="Workspace directory" className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">{pages.filter(p=>destinations[p.id].some(d=>matches(d,p.label))).map(p=><div key={p.id}><h3 className="mb-2 text-xs font-semibold text-muted">{p.label}</h3><div className="grid gap-2">{destinations[p.id].filter(d=>matches(d,p.label)).map(d=><ControlLink key={d[0]} item={d}/>)}</div></div>)}{!pages.some(p=>destinations[p.id].some(d=>matches(d,p.label)))&&<p className="text-sm text-muted">No matching private desk sections.</p>}</div></details>
-  </section>;
+    </>}>
+      {page==="overview"&&<ReferenceOverview book={book} onNavigate={navigate} watchlist={watchlist.saved} onWatch={watchlist.toggle} mode={chartMode} range={chartRange} onMode={setChartMode} onRange={r=>{setChartRange(r);setChartDate("");}} selected={chartDate} onSelected={setChartDate}/>}
+      {page==="markets"&&<MarketsPanel book={book} watchlist={watchlist}/>}
+      {page==="operations"&&<OperationsPanel book={book}/>}
+      {page==="fleet"&&<FleetPanel book={book}/>}
+      {page==="risk"&&<RiskPanel book={book}/>}
+      {page==="accounts"&&<AccountsPanel book={book} clear={clear}/>}
+      {page==="system"&&<SystemPanel book={book}/>}
+      {page!=="overview"&&destinations[page].length>0&&<Section title="Private desk sections"><div className="flex flex-wrap gap-2">{destinations[page].map(([path,label])=><DeskLink key={path} path={path} label={label}/>)}</div><p className="text-xs text-muted">Authenticated pages open separately. No financial command is sent from this workspace.</p></Section>}
+    </TradingFrame>
+  </div>;
 }
