@@ -921,3 +921,38 @@ export const readOperatorGithub = createServerFn({ method: "POST" })
       return error instanceof Error && /^(GitHub|Reconnect GitHub)/.test(error.message) ? error.message : "GitHub's response could not be verified.";
     }
   });
+
+
+/** One authenticated read-only connector path used by Chat, Speak, Build and Intelligence. */
+export const readOperatorService = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: { owner: string; request: import("./native-connector-read").NativeRead; notionWorkspaceId?: string }) => input)
+  .handler(async ({ data, context }) => {
+    const request = data.request;
+    if (data.owner !== context.userId || !request || !["notion", "gmail", "google_drive", "google_calendar"].includes(request.connector) || typeof request.query !== "string" || request.query.length > 200) return { ok: false, text: "Invalid or changed account request. Nothing was called." };
+    const { readHaltState } = await import("./halt.server");
+    if (await readHaltState(context.userId) !== "off") return { ok: false, text: "Execution is stopped or unavailable. Nothing was called." };
+    if (!await allowMindRequest("operator-native-read", context.userId, 8)) return { ok: false, text: "Too many connector requests. Try again shortly." };
+    const { resolveOAuthAccessToken } = await import("./connectors/token-refresh");
+    const workspaceId = request.connector === "notion" && typeof data.notionWorkspaceId === "string" ? data.notionWorkspaceId : undefined;
+    const grant = await resolveOAuthAccessToken({ ownerId: context.userId, connector: request.connector, workspaceId });
+    if (!grant.ok) return { ok: false, text: grant.error + " Open Plugins to review this connection." };
+    const { executeNativeRead } = await import("./native-connector-read.server");
+    const result = await executeNativeRead(context.userId, request, grant.grant, grant.token, {
+      fetch: globalThis.fetch,
+      stillAuthorized: async () => {
+        if (await readHaltState(context.userId) !== "off") return false;
+        const latest = await resolveOAuthAccessToken({ ownerId: context.userId, connector: request.connector, workspaceId });
+        return latest.ok && latest.grant.ownerId === context.userId && latest.grant.connectedAt === grant.grant.connectedAt &&
+          latest.grant.grantGeneration === grant.grant.grantGeneration && latest.grant.externalAccountId === grant.grant.externalAccountId &&
+          latest.grant.workspaceId === grant.grant.workspaceId && latest.token === grant.token;
+      },
+    });
+    try {
+      const { randomUUID } = await import("node:crypto");
+      const { writeToolRun } = await import("./notion-record");
+      const { getSql } = await import("../db");
+      await writeToolRun(await getSql(), context.userId, { id: randomUUID(), tool: request.connector, action: "read", ok: result.ok, detail: result.ok ? "Read completed." : "Read not completed." });
+    } catch { /* Return the actual result; never include query text or private records in the audit. */ }
+    return result;
+  });

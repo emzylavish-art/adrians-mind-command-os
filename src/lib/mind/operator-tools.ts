@@ -1,8 +1,10 @@
 import { githubAction } from "./github-turn.ts";
+import { nativeReadRequest, type NativeRead } from "./native-connector-read.ts";
 
 export type OperatorTool =
   | { kind: "github"; text: string }
   | { kind: "web"; query: string }
+  | { kind: "native-read"; request: NativeRead }
   | { kind: "connections" }
   | { kind: "invalid"; message: string }
   | { kind: "http"; name: string; args: Record<string, unknown> }
@@ -12,6 +14,8 @@ export function operatorTool(text: string): OperatorTool | null {
   const request = text.trim();
   const github = githubAction(request);
   if (github) return { kind: "github", text: request };
+  const native = nativeReadRequest(request);
+  if (native) return { kind: "native-read", request: native };
   const web = /^(?:(?:can|could) you )?(?:please )?(?:(?:search|browse|check) (?:the )?(?:web|internet)(?: for)?|search online for|look up online|look online for) (.{1,300})$/i.exec(request);
   if (web) return { kind: "web", query: web[1] };
   // Route common public, time-sensitive questions from all four operator surfaces.

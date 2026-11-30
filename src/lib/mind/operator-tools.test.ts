@@ -45,3 +45,14 @@ test("shared surfaces recognize explicit browsing and common live public questio
     assert.equal(operatorTool(query), null);
   }
 });
+
+
+test("native provider reads use a shared intent with no implicit write", () => {
+  assert.deepEqual(operatorTool("Can you search my Google Drive for invoices?"), { kind: "native-read", request: { connector: "google_drive", query: "invoices" } });
+  assert.deepEqual(operatorTool("List my Google Calendar events"), { kind: "native-read", request: { connector: "google_calendar", query: "" } });
+  assert.deepEqual(operatorTool("Search my Notion for update notes"), { kind: "native-read", request: { connector: "notion", query: "update notes" } });
+  assert.deepEqual(operatorTool("Show my Gmail inbox"), { kind: "native-read", request: { connector: "gmail", query: "in:inbox" } });
+  assert.equal(operatorTool("Delete my Gmail messages"), null);
+  assert.equal(operatorTool("Send an email to my team"), null);
+  assert.equal(reusableCommand("Search my Gmail for invoices"), false);
+});

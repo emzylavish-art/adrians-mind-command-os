@@ -7,6 +7,8 @@ import { operatorDestination, readDestination, describeDestination, operatorCard
 import { SETTINGS_PANES, type SettingsPane } from "@/lib/mind/app-location";
 
 import { OPERATOR_RECIPES_KEY, operatorTool, readOperatorRecipes, reusableCommand, selectConnectedTool } from "@/lib/mind/operator-tools";
+import { readOperatorService } from "@/lib/mind/server";
+import { nativeReadCommands } from "@/lib/mind/native-connector-read";
 import type { PublicAiProvider } from "@/lib/mind/ai-provider-config.server";
 import type { PreferenceStorage } from "@/lib/mind/account-preferences";
 
@@ -81,18 +83,23 @@ export function useEveControl(options: {
   const [selection, setSelection] = useState<{ owner: typeof options.owner; names: string[] } | null>(null);
   const live = useRef(options);
   live.current = options;
-  async function runTool(action: NonNullable<ReturnType<typeof operatorTool>>) {
+  async function runTool(action: NonNullable<ReturnType<typeof operatorTool>>, notionWorkspaceId?: string) {
     if (action.kind === "invalid") return action.message;
     const owner = options.owner;
     if (!owner || owner === "dev-user") return "Sign in to use workspace tools.";
     try {
       if (action.kind === "github") return await options.github(action.text, owner);
       if (action.kind === "web") return await options.web(action.query);
+      if (action.kind === "native-read") {
+        const result = await readOperatorService({ data: { owner, request: action.request, notionWorkspaceId } });
+        return result.text;
+      }
       const { connections } = await listCustomConnectionsFn();
       if (owner !== live.current.owner || live.current.halted) return "Workspace access changed.";
       if (action.kind === "connections") {
         return ["Built in: GitHub, Web Search, and every saved connection. Say call tool NAME, or call tool NAME on CONNECTION. Confirm a write before it runs.",
           "GitHub: access my GitHub; /github read owner/repo branch path; /github update owner/repo branch path sha then the file text.",
+          "Native reads (require saved authorization): " + nativeReadCommands.join("; "),
           ...connections.map(row => row.label + " · " + (row.enabled === false ? "disabled" : row.state) + " · " + row.operations.map(tool => tool.compatible === false ? tool.name + " (not callable)" : tool.name).join(", "))].join("\n");
       }
       if (action.kind === "connected") {
@@ -127,7 +134,7 @@ export function useEveControl(options: {
     } catch { return "The tool response could not be verified. Check its connection and try again."; }
   }
 
-  async function execute(raw: string): Promise<string | null> {
+  async function execute(raw: string, scope?: { notionWorkspaceId?: string }): Promise<string | null> {
     const create = /^create (?:a )?tool ([a-z0-9][a-z0-9 -]{0,59}) (?:to|using) (.+)$/i.exec(raw.trim());
     const saved = /^(?:use|run) (?:saved|my) tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
     const forget = /^remove saved tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
@@ -137,7 +144,7 @@ export function useEveControl(options: {
       if (options.halted) return "Emergency stop is on.";
       const owner = options.owner;
       if (action) {
-        const result = await runTool(action);
+        const result = await runTool(action, scope?.notionWorkspaceId);
         return owner === live.current.owner ? result : "";
       }
       if (!owner || owner === "dev-user") return "Sign in to save or run reusable tools.";

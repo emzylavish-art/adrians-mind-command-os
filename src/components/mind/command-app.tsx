@@ -4008,7 +4008,7 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const receipt = await operator.execute(text);
+      const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
       if (receipt !== null) {
         setDraft(""); setNotice(receipt);
         if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
@@ -4374,7 +4374,7 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const receipt = await operator.execute(text);
+      const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
       if (receipt !== null) {
         setDraft(""); setNotice(receipt);
         if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
@@ -5382,7 +5382,7 @@ ${message.content}`;
       setNotice("That Intelligence thread is gone. Open a new one.");
       return false;
     }
-    const receipt = await operator.execute(text);
+    const receipt = await operator.execute(text, { notionWorkspaceId: chat.notionWorkspaceId });
     if (receipt !== null) { if (!/\bmcp tools?\b/i.test(text)) recordToolTurn(chat, text, receipt); setNotice(receipt); return true; }
     setActiveId(id);
     setView("code");
@@ -5455,7 +5455,8 @@ ${message.content}`;
   async function speakChatTurn(transcript: string, options?: { stay?: boolean; provider?: string; taskId?: string; answerRequest?: SpeakRetryParams["answerRequest"] }) {
     const scope = pinnedSpeakScope?.owner === draftOwner ? pinnedSpeakScope : null;
     if (!options?.answerRequest) {
-      const receipt = await operator.execute(transcript);
+      const pinnedThread = scope ? wsRef.current.chats.find(item => item.id === (scope.chatId ?? liveThread.current?.id)) : active;
+      const receipt = await operator.execute(transcript, { notionWorkspaceId: pinnedThread?.notionWorkspaceId });
       if (receipt !== null) {
         const thread = scope ? wsRef.current.chats.find(item => item.id === (scope.chatId ?? liveThread.current?.id)) : active;
         if (thread && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(thread, transcript, receipt);
@@ -9925,7 +9926,7 @@ ${message.content}`;
         stopOverlayMic={() => void listen({ mode: "stop" })}
         onUserTranscript={async (text) => {
           appendLiveTranscript("user", text);
-          const receipt = await operator.execute(text);
+          const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
           if (receipt && currentVoiceScope.current === voiceScope) {
             appendLiveTranscript("assistant", receipt, undefined, "local-tool", "workspace");
             setNotice(receipt);
