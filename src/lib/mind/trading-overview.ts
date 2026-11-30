@@ -59,7 +59,7 @@ export function readPaperOverview(message: unknown, nonce: string): PaperOvervie
 export const BOOK_MESSAGE = "adrian-paper-book-v2";
 export const BOOK_TTL_MS = 10 * 60 * 1000;
 type Row = Record<string, string | number | boolean | null>;
-type Decision = Row & { judges: Row[] | null };
+type Decision = { details: Row; judges: Row[] | null };
 export type PaperBook = PaperOverview & {
   positions: Row[] | null;
   decisions: Decision[] | null;
@@ -103,7 +103,7 @@ export function readPaperBook(message: unknown, nonce: string): PaperBook | null
   if (!base) return null;
   const s = message.summary;
   const owner = base.hasSnapshot && base.role === "owner";
-  const decisions = owner && Array.isArray(s.decisions) ? s.decisions.slice(0, 40).filter(record).map(d => ({ ...project(d, schema.decision)!, judges: rows(d.judges, 12, schema.judge) }) as Decision) : null;
+  const decisions = owner && Array.isArray(s.decisions) ? s.decisions.slice(0, 40).filter(record).map(d => ({ details: project(d, schema.decision)!, judges: rows(d.judges, 12, schema.judge) })) : null;
   return {
     ...base, positions: owner ? rows(s.positions, 100, schema.position) : null, decisions,
     agents: owner ? rows(s.agents, 40, schema.agent) : null, curve: owner ? rows(s.curve, 180, schema.curve) : null,
@@ -167,7 +167,7 @@ export function tradingReadReceipt(intent: TradingRead, owner: string | null | u
   let body: string;
   switch (intent) {
     case "positions": body = renderRows("Positions", b.positions); break;
-    case "decisions": body = b.decisions === null ? "Decisions: unavailable for this book." : b.decisions.length ? b.decisions.slice(0, 5).map(({ judges, ...d }) => fields(d) + "\n" + renderRows("Judge votes", judges, 12)).join("\n\n") : "No decisions in this snapshot."; break;
+    case "decisions": body = b.decisions === null ? "Decisions: unavailable for this book." : b.decisions.length ? b.decisions.slice(0, 5).map(({ judges, details }) => fields(details) + "\n" + renderRows("Judge votes", judges, 12)).join("\n\n") : "No decisions in this snapshot."; break;
     case "agents": body = renderRows("Worker readings at snapshot time", b.agents); break;
     case "risk": body = "Paused: " + renderValue(b.paused) + " · Gate met: " + renderValue(b.gateMet) + " · Full paper days: " + renderValue(b.elapsedDays) + "\n" + (b.gate ? fields(b.gate) : "Gate detail unavailable.") + "\n" + renderRows("Risk limits", b.risk); break;
     case "forecasts": body = renderRows("Recorded forecast events (not current prices)", b.forecasts); break;
