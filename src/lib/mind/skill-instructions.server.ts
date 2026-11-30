@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Sql } from "../db.ts";
+import { BUNDLED_SKILLS } from "./skill-catalog.generated.ts";
 
 export type InstructionMetadata = { id: string; name: string; description: string; revision: string; origin: string; body: string; category: "instruction" };
 export type InstructionPreference = { enabled: boolean; agents: string[]; reviewedRevision: string; reviewedBody: string; reviewedAt: string };
@@ -9,7 +10,12 @@ export type InstructionPreferences = Record<string, InstructionPreference>;
 export type LoadedInstruction = { id: string; revision: string; body: string; agentId: string };
 
 export async function listInstructionMetadata(directory = path.join(process.cwd(), "skills")): Promise<InstructionMetadata[]> {
-  const base = await realpath(directory);
+  let base: string;
+  try {
+    base = await realpath(directory);
+  } catch {
+    return BUNDLED_SKILLS.map((entry) => ({ ...entry }));
+  }
   const directories = (await readdir(base, { withFileTypes: true })).filter((entry) => entry.isDirectory()).slice(0, 100);
   const entries: InstructionMetadata[] = [];
   for (const entry of directories) {
