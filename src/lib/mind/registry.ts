@@ -171,6 +171,12 @@ export const CAPABILITIES: Capability[] = [
     why: "The server calls Notion only when NOTION_TOKEN is set. MCP is connected only after that server answers initialize and tools/list. No MCP URL is configured here.",
   },
   {
+    id: "trading.read",
+    name: "Trading paper book reads",
+    status: "configured",
+    why: "Native Trading and EVE share a consent-bound, temporary account snapshot. The private desk retains authentication and paper controls. Live end-to-end connection is not verified.",
+  },
+  {
     id: "build.workspace",
     name: "Adrian Build",
     status: "blocked",
