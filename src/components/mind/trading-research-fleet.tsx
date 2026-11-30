@@ -20,18 +20,22 @@ export function Editorial({asset,title,description}:{asset:"research"|"fleet"|"r
     <img src={"/trading/"+asset+"-atlas.svg"} alt="" width={480} height={240} loading="lazy" className="h-28 w-full object-cover sm:h-full"/>
   </div>;
 }
-export function MarketsPanel({book}:{book:PaperBook|undefined}){
+export function useTradingWatchlist(){
   const storage=useAccountPreferences();
   const [saved,setSaved]=useState<SymbolId[]>([]);
-  const [filter,setFilter]=useState<"all"|"watch">("all");
-  const [selected,setSelected]=useState<SymbolId>("BTC-USDT");
-  const [query,setQuery]=useState("");
   const [notice,setNotice]=useState("");
   useEffect(()=>{try{setSaved(watchlistFrom(storage.getItem(WATCH_KEY)));setNotice("");}catch{setSaved([]);setNotice("Watchlist storage is unavailable.");}},[storage]);
   function toggle(symbol:SymbolId){
     const next=saved.includes(symbol)?saved.filter(x=>x!==symbol):[...saved,symbol];
     try{storage.setItem(WATCH_KEY,JSON.stringify(next));setSaved(next);setNotice(storage.persistent?"Watchlist saved to this Adrian account's browser preferences.":"Watchlist saved for this session only.");}catch{setNotice("Could not save the watchlist.");}
   }
+  return {saved,notice,toggle};
+}
+export function MarketsPanel({book,watchlist}:{book:PaperBook|undefined;watchlist:ReturnType<typeof useTradingWatchlist>}){
+  const {saved,notice,toggle}=watchlist;
+  const [filter,setFilter]=useState<"all"|"watch">("all");
+  const [selected,setSelected]=useState<SymbolId>("BTC-USDT");
+  const [query,setQuery]=useState("");
   const visible=MARKET_SYMBOLS.filter(s=>(filter==="all"||saved.includes(s))&&s.toLowerCase().includes(query.trim().toLowerCase()));
   const forecasts=book?.forecasts?.filter(x=>x.symbol===selected)??book?.forecasts;
   const positions=book?.positions?.filter(x=>x.symbol===selected)??book?.positions;
