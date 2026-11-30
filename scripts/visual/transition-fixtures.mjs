@@ -607,6 +607,20 @@ try {
       assert.equal(await link.getAttribute("target"), "_blank");
       assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
     }
+    const search = desk.getByRole("textbox", { name: "Search private desk destinations" });
+    await search.fill("compliance");
+    assert.equal(await directory.getByRole("link").count(), 1);
+    assert.equal(await directory.getByRole("link").first().getAttribute("href"), fleet + "/compliance");
+    await search.fill("");
+    assert.equal(await directory.getByRole("link").count(), 16);
+    await nav.getByRole("button", { name: "Markets & research" }).click();
+    const watch = desk.getByRole("button", { name: "Add BTC-USDT to watchlist" });
+    await watch.click();
+    await desk.getByRole("button", { name: "Watchlist", exact: true }).click();
+    assert.equal(await desk.getByRole("button", { name: "Remove BTC-USDT from watchlist" }).getAttribute("aria-pressed"), "true");
+    await desk.getByRole("button", { name: "Remove BTC-USDT from watchlist" }).click();
+    assert.equal(await desk.getByRole("button", { name: "Remove BTC-USDT from watchlist" }).count(), 0);
+    await nav.getByRole("button", { name: "Overview", exact: true }).click();
     assert.equal(await desk.getByText("Live trading locked", { exact: true }).count(), 1);
     assert.equal(reads, 0);
     if (new URL(embeddedPage.url()).origin !== "https://adrians-mind.vercel.app") {
