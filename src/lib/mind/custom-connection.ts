@@ -234,7 +234,7 @@ export const MCP_DISCOVERY_MAX_TOOLS=4096;
 export const MCP_DISCOVERY_MAX_PAGES=128;
 const MCP_DISCOVERY_DEADLINE_MS=25000;
 
-async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string }> {
+async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void; authorizeDispatch?: () => Promise<boolean> }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string }> {
   const checked = endpointProblem(url);
   if (!checked.ok) return { ok: false, status: "incompatible", httpStatus: 0, error: checked.error };
   const parsed = new URL(checked.url);
@@ -260,12 +260,15 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
       const pin = await resolveAndPinMcpHostname(parsed.hostname, deps.lookup);
       signal.throwIfAborted();
       if (!pin.ok) return fail("error", `${pin.error} Nothing was called.`);
+      if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", "The connection or access changed. No further request was sent.");
+      signal.throwIfAborted();
       deps.onDispatch?.();
       response = deps.fetch
         ? await deps.fetch(checked.url, timed)
         : await pinnedHttpFetch(parsed, pin.pinnedAddress, pin.hostname, timed);
     } else {
       const fetchImpl = deps.fetch ?? (globalThis.fetch as FetchLike);
+      if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", "The connection or access changed. No further request was sent.");
       signal.throwIfAborted();
       deps.onDispatch?.();
       response = await fetchImpl(checked.url, timed);
@@ -349,7 +352,7 @@ export async function saveCustomConnection(db: ConnectionDb | null, userId: stri
   auth?: "none" | "bearer";
   token?: string;
   fields?: string[];
-}, deps: { fetch?: FetchLike; lookup?: DnsLookupFn } = {}): Promise<{ ok: true; connection: PublicConnection } | { ok: false; error: string; code?: "missing_config" }> {
+}, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; isHalted?: (owner: string) => boolean | Promise<boolean> } = {}): Promise<{ ok: true; connection: PublicConnection } | { ok: false; error: string; code?: "missing_config" }> {
   const checked = endpointProblem(input.url);
   if (!checked.ok) return checked;
   const label = input.label.trim().slice(0, 80) || checked.host;
@@ -394,15 +397,24 @@ async function publishDiscovery(db: ConnectionDb | null, owner: string, previous
   return (await writeRow(db, owner, { ...latest, operations: next.operations, state: next.state, error: next.error })).ok;
 }
 
-export async function refreshMcp(db: ConnectionDb | null, userId: string, id: string, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; signal?:AbortSignal }): Promise<PublicConnection> {
+export async function refreshMcp(db: ConnectionDb | null, userId: string, id: string, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; signal?:AbortSignal; isHalted?: (owner: string) => boolean | Promise<boolean> }): Promise<PublicConnection> {
   const deadline=AbortSignal.timeout(MCP_DISCOVERY_DEADLINE_MS);
   deps={...deps,signal:deps.signal?AbortSignal.any([deps.signal,deadline]):deadline};
   const loaded = await loadRegistry(userId, db);
   const row = loaded.servers.find((item) => item.id === id);
   if (!row?.url) return { id, label: "", kind: "mcp", host: "", method: "MCP", auth: "none", hasToken: false, state: "failed", operations: [], error: "That connection is not saved." };
   if (!row.enabled) return { ...toPublic(row)!, error: "This connection is disabled. No tools were refreshed." };
-  const publish = async (next: RegistryRecord, discoveryStatus?: CallStatus) => await publishDiscovery(db, userId, row, next) ? { ...toPublic(next)!, ...(discoveryStatus ? { discoveryStatus } : {}) }
-    : { ...toPublic(row)!, state: "failed" as const, operations: [], error: "The connection changed during discovery. Refresh its current state." };
+  const revision = connectionRevision(row);
+  const stillCurrent = async () => {
+    try {
+      if (deps.signal?.aborted || (deps.isHalted && await deps.isHalted(userId))) return false;
+      const latest = (await loadRegistry(userId, db)).servers.find(item => item.id === id);
+      return Boolean(!deps.signal?.aborted && latest?.enabled && connectionRevision(latest) === revision);
+    } catch { return false; }
+  };
+  const dispatchDeps = {...deps, authorizeDispatch: stillCurrent};
+  const publish = async (next: RegistryRecord, discoveryStatus?: CallStatus) => await stillCurrent() && await publishDiscovery(db, userId, row, next) ? { ...toPublic(next)!, ...(discoveryStatus ? { discoveryStatus } : {}) }
+    : { ...toPublic(row)!, state: "failed" as const, operations: [], error: "The connection or access changed during discovery. Refresh its current state." };
   const fail = (state: ConnectionState, error: string, status?: CallStatus) => publish({ ...row, state, error }, status);
   const credential = row.id.startsWith("oauth-vercel-")
     ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(userId, row)
@@ -413,7 +425,7 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
-  }, deps, token);
+  }, dispatchDeps, token);
   if (!opened.ok) return fail(opened.status === "unauthorized" ? "unauthorized" : "failed", opened.error, opened.status);
   if (!initialized(opened.text) && !opened.sessionId) return fail("failed", "The MCP initialize handshake failed. The connection is not connected.");
   const meta = rpcEnvelope(opened.text).result;
@@ -429,7 +441,7 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
       method: "POST",
       headers: { "content-type": "application/json", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
-    }, deps, token);
+    }, dispatchDeps, token);
     if (!notified.ok) return fail("failed", notified.error, notified.status);
   }
   const operations: PublicOperation[] = [];
@@ -441,7 +453,7 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),
-    }, deps, token);
+    }, dispatchDeps, token);
     if (!listed.ok) return fail(listed.status === "unauthorized" ? "unauthorized" : "failed", listed.error, listed.status);
     const data = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
     if (!Array.isArray(data?.tools)) return fail("failed", "Tool discovery returned an unreadable page.");
@@ -484,11 +496,14 @@ export async function callCustomConnection(input: {
   if (input.expectedRevision && input.expectedRevision !== revision) return stale();
   async function stillReviewed() {
     try {
+      if (input.signal?.aborted || (input.isHalted && await input.isHalted(input.userId))) return false;
       const latest = (await loadRegistry(input.userId, input.db)).servers.find((item) => item.id === input.id);
-      return Boolean(!input.signal?.aborted && latest?.enabled && connectionRevision(latest) === revision && !(input.isHalted && await input.isHalted(input.userId)));
+      return Boolean(!input.signal?.aborted && latest?.enabled && connectionRevision(latest) === revision);
     } catch { return false; }
   }
 
+  const dispatchDeps = {...input, authorizeDispatch: stillReviewed};
+  const withheld = (status: number) => ({ ok:false, status:"error" as const, text:"The request may have completed, but access changed before its result could be returned. No automatic retry was made.", connection:null, transport:{ok:true,status,ms:Date.now()-started}, rpc:null });
   if (input.operation.toLowerCase() === "model.generate") {
     return { ok: false, status: "incompatible", text: "model.generate is not a connectivity check. Nothing was called.", connection, transport: null, rpc: null };
   }
@@ -513,10 +528,10 @@ export async function callCustomConnection(input: {
   const token = credential.token;
   const headers: Record<string, string> = { accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
   async function recordAccess(state: "ready" | "unauthorized", error: string) {
-    if (!row || row.state === state) return;
+    if (!row || row.state === state || !await stillReviewed()) return;
     if (input.db) {
       await input.db.query(
-        "UPDATE mind_mcp_registry SET record = record || $3::jsonb WHERE user_id=$1 AND id=$2 AND record->>'url'=$4 AND record->>'tokenEnc' IS NOT DISTINCT FROM $5 AND record->>'state' IS NOT DISTINCT FROM $6",
+        "UPDATE mind_mcp_registry SET record = record || $3::jsonb WHERE user_id=$1 AND id=$2 AND record->>'url'=$4 AND record->>'tokenEnc' IS NOT DISTINCT FROM $5 AND record->>'state' IS NOT DISTINCT FROM $6 AND record->>'enabled'='true' AND record->>'deleted' IS DISTINCT FROM 'true'",
         [input.userId, row.id, JSON.stringify({ state, error }), row.url, row.tokenEnc ?? null, row.state ?? null],
       );
     } else {
@@ -532,23 +547,27 @@ export async function callCustomConnection(input: {
     if (!await stillReviewed()) return stale();
     const url = new URL(row.url ?? "");
     for (const [key, value] of Object.entries(checked.args)) url.searchParams.set(key, String(value));
-    const sent = await send(url.toString(), { method: "GET", headers }, input, token);
+    const sent = await send(url.toString(), { method: "GET", headers }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
+    if (!await stillReviewed()) return withheld(sent.status);
     await recordAccess("ready", "");
+    if (!await stillReviewed()) return withheld(sent.status);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http") {
     if (!await stillReviewed()) return stale();
-    const sent = await send(row.url ?? "", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(checked.args) }, input, token);
+    const sent = await send(row.url ?? "", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(checked.args) }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
+    if (!await stillReviewed()) return withheld(sent.status);
     await recordAccess("ready", "");
+    if (!await stillReviewed()) return withheld(sent.status);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   const opened = await send(row.url ?? "", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
-  }, input, token);
+  }, dispatchDeps, token);
   if (!opened.ok) return reportTransportFailure(opened);
   if (!initialized(opened.text)) return { ok: false, status: "error", text: safeReason("error"), connection, transport: { ok: true, status: opened.status, ms: Date.now() - started }, rpc: { isError: true, content: [{ type: "text", text: safeReason("error") }], structuredContent: null } };
   const reply = rpcEnvelope(opened.text).result;
@@ -560,7 +579,7 @@ export async function callCustomConnection(input: {
       method: "POST",
       headers: { ...headers, "content-type": "application/json", ...protocolHeaders },
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
-    }, input, token);
+    }, dispatchDeps, token);
     if (!ready.ok) return reportTransportFailure(ready);
   }
   // Recheck the advertised definition in this exact session before a consequential call.
@@ -572,7 +591,7 @@ export async function callCustomConnection(input: {
     const listed = await send(row.url ?? "", {
       method: "POST", headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders },
       body: JSON.stringify({ jsonrpc: "2.0", id: 10 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),
-    }, input, token);
+    }, dispatchDeps, token);
     if (!listed.ok) return reportTransportFailure(listed);
     const catalogue = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
     if (!Array.isArray(catalogue?.tools)) return stale();
@@ -603,8 +622,9 @@ export async function callCustomConnection(input: {
     method: "POST",
     headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders },
     body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: operation.name, arguments: checked.args } }),
-  }, input, token);
+  }, dispatchDeps, token);
   if (!called.ok) return reportTransportFailure(called);
+  if (!await stillReviewed()) return withheld(called.status);
   const parsed = rpcEnvelope(called.text);
   if (parsed.error) {
     const reason = safeReason("error");
@@ -618,6 +638,7 @@ export async function callCustomConnection(input: {
     };
   }
   await recordAccess("ready", "");
+  if (!await stillReviewed()) return withheld(called.status);
   const rpc = rpcFromResult(parsed.result, token);
   const text = rpc?.content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("\n") ?? "";
   const hasPayload = Boolean(text) || Boolean(rpc && (rpc.content.length > 0 || rpc.structuredContent != null));
