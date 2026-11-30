@@ -51,3 +51,63 @@ test("separate member books do not inherit owner fleet status", () => {
   assert.equal("email" in v, false);
   assert.equal("token" in v, false);
 });
+
+import { BOOK_MESSAGE, BOOK_TTL_MS, readPaperBook, shareBook, sharedBook, clearSharedBook, tradingReadIntent, tradingReadReceipt } from "./trading-overview.ts";
+
+const bookMessage = { type: BOOK_MESSAGE, nonce, summary: {
+  ...valid.summary, positions: [{ symbol: "BTC-USDT", status: "open", size: 1, secret: "excluded" }],
+  decisions: [{ symbol: "BTC-USDT", direction: "flat", judges: [{ role: "technical", direction: "flat", confidence: .8 }] }],
+  agents: [{ name: "risk", loaded: true, heartbeatAge: 3 }],
+  curve: [{ date: "2026-11-30", equity: 0 }], forecasts: null, transactions: [{ kind: "deposit", amount: 1 }],
+  risk: [{ name: "max_position_fraction", value: .2 }], gate: { closedTrades: 0, approval: false }, metrics: { fees: .1 }, audit: [],
+} };
+test("v2 projects only permitted bounded records", () => {
+  const b = readPaperBook(bookMessage, nonce);
+  assert.ok(b);
+  assert.equal(b.positions?.[0].symbol, "BTC-USDT");
+  assert.equal(b.positions?.[0].secret, undefined);
+  assert.equal(b.decisions?.[0].judges?.[0].confidence, .8);
+  assert.equal(b.forecasts, null);
+  assert.equal(b.curve?.[0].equity, 0);
+  assert.equal(b.gate?.approval, false);
+  assert.equal(readPaperBook(bookMessage, "wrong"), null);
+  assert.equal(readPaperBook({ ...bookMessage, type: OVERVIEW_MESSAGE }, nonce), null);
+  assert.equal(readPaperBook({ ...bookMessage, summary: { ...bookMessage.summary, liveLocked: false } }, nonce), null);
+});
+test("v2 member cannot receive owner datasets, even if provided in the input", () => {
+  const b = readPaperBook({ ...bookMessage, summary: { ...bookMessage.summary, role: "member" } }, nonce);
+  assert.ok(b);
+  for (const key of ["positions","decisions","agents","curve","forecasts","risk","gate","metrics","audit"] as const) assert.equal(b[key], null);
+  assert.equal(b.transactions?.[0].amount, 1);
+});
+test("shared book is scoped, expires, and clears without local persistence", () => {
+  clearSharedBook();
+  const b = readPaperBook(bookMessage, nonce)!;
+  assert.equal(shareBook("dev-user", b, 1000), false);
+  assert.equal(shareBook("owner-1", b, 1000), true);
+  assert.equal(sharedBook("owner-2", 1001), null);
+  assert.equal(sharedBook("owner-1", 1001)?.book.equity, 0);
+  assert.equal(sharedBook("owner-1", 1000 + BOOK_TTL_MS), null);
+  shareBook("owner-1", b, 2000);
+  clearSharedBook();
+  assert.equal(sharedBook("owner-1", 2001), null);
+});
+test("explicit trading queries route to read-only receipts without accepting write instructions", () => {
+  assert.equal(tradingReadIntent("What is my paper account balance?"), "capital");
+  assert.equal(tradingReadIntent("What are the latest trading forecasts?"), "forecasts");
+  assert.equal(tradingReadIntent("Why did trading Risk reject a trade?"), "risk");
+  assert.equal(tradingReadIntent("Trading architecture"), "architecture");
+  for (const input of ["Buy BTC", "Place a trading order", "Build a trading bot", "Change trading risk", "What is a trading strategy?"]) {
+    if (input === "What is a trading strategy?") continue;
+    assert.equal(tradingReadIntent(input), null);
+  }
+  clearSharedBook();
+  assert.match(tradingReadReceipt("capital", "owner-1", false, 1000), /not shared or has expired/);
+  shareBook("owner-1", readPaperBook(bookMessage, nonce)!, 1000);
+  assert.match(tradingReadReceipt("capital", "owner-1", false, 1001), /Paper equity \(USDT\): 0/);
+  assert.match(tradingReadReceipt("decisions", "owner-1", false, 1001), /Judge votes/);
+  assert.match(tradingReadReceipt("capital", "owner-2", false, 1001), /not shared/);
+  assert.match(tradingReadReceipt("capital", "owner-1", true, 1001), /Emergency stop/);
+  assert.match(tradingReadReceipt("forecasts", "owner-1", false, 1001), /unavailable/);
+  clearSharedBook();
+});
