@@ -11,14 +11,14 @@ type MotionLink={curve:Three.QuadraticBezierCurve3;particles:Three.Mesh[];source
 type Art=ReturnType<typeof import("./nexus-scene-art").createNexusArt>;
 const stateLabels={observed:"Observed",active:"Recorded active",attention:"Review",unavailable:"Unavailable",unknown:"Unverified",saved:"Saved"};
 const origin={x:0,y:0,z:0};
-export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScene;onEnter:(id:string)=>void;world:string;viewPositions:MutableRefObject<Map<string,Vector>>}){
- const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),orbitRef=useRef(true);
+export function NexusCanvas({scene,onEnter,onPreview,world,viewPositions}:{scene:NexusScene;onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,Vector>>}){
+ const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),preview=useRef(onPreview),orbitRef=useRef(true);
  const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true);
  const worldSeen=useRef(world);const effectivePage=worldSeen.current===world?page:0;
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":size.width<1150?"medium":"wide");
  const view=useMemo<View>(()=>({scene:pageData.scene,key,world}),[pageData.scene,key,world]);
- const latest=useRef(view);latest.current=view;enter.current=onEnter;orbitRef.current=orbit;
+ const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;
  const labels=useRef(new Map<string,HTMLElement>());
  const layoutCache=useRef(new Map<string,{ids:string;positions:Map<string,Vector>}>());
  const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean)=>void}|null>(null);
@@ -170,7 +170,7 @@ export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScen
    <div className="nexus-scene-top"><span className="nexus-scene-title"><span className="nexus-live-dot"/>{world==="nexus"?"SYSTEM TOPOLOGY":"OPERATIONAL WORLD"}</span><span>{pageData.total? pageData.scene.nodes.length-1+" / "+pageData.total+" visible":"No child records loaded"}</span><span className="nexus-scene-hint">Orbit · pinch / scroll · tap</span></div>
    <div className="nexus-stage">
     <div ref={host} className={"nexus-canvas "+(!orbit?"nexus-orbit-off":"")} role="region" aria-label="360 degree interactive Command Nexus" data-testid="nexus-canvas"/>
-    {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{pageData.scene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className="nexus-node-label" data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={n.name+" · "+stateLabels[n.state]} aria-label={"Enter "+n.name} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
+    {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{pageData.scene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className="nexus-node-label" data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={n.name+" · "+stateLabels[n.state]} aria-label={"Enter "+n.name} onFocus={()=>preview.current?.(n.id)} onPointerEnter={e=>{if(e.pointerType!=="touch")preview.current?.(n.id);}} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
     {status!=="ready"&&<div className="nexus-scene-message" role="status">{status==="loading"?"Opening 3D space…":"3D graphics unavailable. All worlds and controls remain accessible below."}{status==="unavailable"&&<button type="button" onClick={()=>setRetry(n=>n+1)}>Retry 3D</button>}</div>}
    </div>
    <div className="nexus-scene-bottom">
