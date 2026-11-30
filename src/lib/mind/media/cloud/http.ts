@@ -4,6 +4,7 @@ import {
   allCloudConnectionStatusesPersistent,
   cloudConnectionStatusPersistent,
   resolveCloudAccessToken,
+  verifiedDriveStatus,
 } from "./connection.ts";
 import { fetchGoogleDriveFile, listGoogleDriveFiles } from "./drive.ts";
 import { fetchOneDriveFile, listOneDriveFiles } from "./onedrive.ts";
@@ -47,7 +48,21 @@ export async function handleCloudStatus(request: Request): Promise<Response> {
   if (blocked) return blocked;
   try {
     const userId = await userIdFrom(request);
-    return json({ ok: true, sources: await allCloudConnectionStatusesPersistent(userId) });
+    const sources = await allCloudConnectionStatusesPersistent(userId);
+    const verified = [];
+    for (const source of sources) {
+      if (source.source !== "google_drive" || source.state !== "connected") {
+        verified.push(source);
+        continue;
+      }
+      const token = await resolveCloudAccessToken(userId, "google_drive");
+      if (!token.ok) {
+        verified.push({ ...source, state: "not_connected" as const, detail: token.error });
+        continue;
+      }
+      verified.push(verifiedDriveStatus(source, await listGoogleDriveFiles({ token: token.token, pageSize: 1 })));
+    }
+    return json({ ok: true, sources: verified });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
     return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
@@ -82,7 +97,8 @@ export async function handleCloudList(request: Request): Promise<Response> {
     pageToken: url.searchParams.get("pageToken") || undefined,
     query: url.searchParams.get("q") || undefined,
   });
-  return json({ ...listed, source, state: status.state });
+  const verified = verifiedDriveStatus(status, listed);
+  return json({ ...listed, source, state: verified.state, detail: verified.detail });
 }
 
 export async function handleCloudFetch(request: Request): Promise<Response> {

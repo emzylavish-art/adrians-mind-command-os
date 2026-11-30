@@ -455,6 +455,10 @@ export const inspectWebPage = createServerFn({ method: "POST" })
     if (!/^https?:\/\/\S+$/i.test(data.url) || data.url.includes("@")) {
       return { ok: false as const, title: "", excerpt: "", error: "Only an http(s) page without credentials can be opened. No page was opened." };
     }
+    if (process.env.VERCEL) {
+      const { inspectHostedPage } = await import("./inspect-hosted-page");
+      return inspectHostedPage(data.url);
+    }
     const { spawnSync } = await import("node:child_process");
     const result = spawnSync(process.execPath, ["scripts/mind-browser.mjs", data.url], {
       cwd: process.cwd(),
@@ -899,7 +903,7 @@ export const readOperatorGithub = createServerFn({ method: "POST" })
   .validator((input: { text: string; owner: string }) => input)
   .handler(async ({ data, context }) => {
     if (data.owner !== context.userId) return "The signed-in account changed. GitHub was not called.";
-    const { githubAction, runGithubAction } = await import("./github-turn");
+    const { githubAction, recordGithubTokenRefusal, runGithubAction } = await import("./github-turn");
     const action = typeof data.text === "string" && data.text.length <= 20000 ? githubAction(data.text) : null;
     if (!action || (action.kind === "update" && action.sha.length !== 40)) return "Use a repository listing, a file read, or an update with the current file SHA.";
     const { readHaltState } = await import("./halt.server");
@@ -913,6 +917,7 @@ export const readOperatorGithub = createServerFn({ method: "POST" })
       const result = await runGithubAction(action, grant.token, AbortSignal.timeout(12000));
       return result.text + (result.requestId ? "\n\nGitHub request ID " + result.requestId : "");
     } catch (error) {
+      await recordGithubTokenRefusal(context.userId, error).catch(() => undefined);
       return error instanceof Error && /^(GitHub|Reconnect GitHub)/.test(error.message) ? error.message : "GitHub's response could not be verified.";
     }
   });

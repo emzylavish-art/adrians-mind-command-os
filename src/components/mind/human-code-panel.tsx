@@ -1,4 +1,5 @@
 import { codeDraftScope, takeTemporaryCodeHandoff, MAX_CODE_HANDOFF_CHARS } from "@/lib/mind/code-handoff";
+import { workspaceStatusNote } from "@/lib/mind/kimi/workspace-note";
 import { useComposerDraft } from "@/lib/mind/use-composer-draft";
 import { useAccountPreferences } from "./account-preferences-context";
 import { useEffect, useRef, useState } from "react";
@@ -73,9 +74,7 @@ export function HumanCodePanel(props: {
         const nextFiles = Array.isArray(listed.files) ? listed.files.slice(0, 200) : [];
         setFiles(nextFiles);
         const status = typeof git.status === "string" ? git.status : "";
-        const branch = typeof git.branch === "string" && git.branch ? git.branch : "no branch";
-        const truncated = listed.truncated === true;
-        setGitNote(git.ok ? `${nextFiles.length} files indexed${truncated ? ". The workspace is larger than 200 files, so the rest were not loaded" : ", capped at 200"}. Branch ${branch}.` : "Build could not list the workspace. Discussion-only mode is still available.");
+        setGitNote(workspaceStatusNote(listed, git));
         const key = `adrian-human-git:${props.activeId || "none"}`;
         const previous = preferenceStorage.getItem(key);
         if (previous && previous !== status) setChangedNote("The workspace changed since this thread was last open.");

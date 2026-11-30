@@ -11,6 +11,7 @@ import {
   readCloudConnectionRecord,
   resolveCloudAccessToken,
   setCloudConnectorDirectory,
+  verifiedDriveStatus,
 } from "./connection.ts";
 import { packageCloudFetchForComposer } from "./attach.ts";
 import { isDriveImageMime, isDriveTextMime, listGoogleDriveFiles, fetchGoogleDriveFile } from "./drive.ts";
@@ -23,7 +24,8 @@ describe("cloud connection records", () => {
     const owner = "owner-a";
     assert.equal(hasCloudConnectionRecord(owner, "google_drive"), false);
     assert.equal(cloudConnectionStatus(owner, "google_drive", {}).state, "not_connected");
-    assert.match(cloudConnectionStatus(owner, "google_drive", {}).detail, /ServiceBoard/);
+    assert.match(cloudConnectionStatus(owner, "google_drive", {}).detail, /Connections/);
+    assert.doesNotMatch(cloudConnectionStatus(owner, "google_drive", {}).detail, /ServiceBoard|MCP Integration/);
 
     const hashDir = join(dir, createHash("sha256").update(owner).digest("hex"));
     mkdirSync(hashDir, { recursive: true });
@@ -42,6 +44,11 @@ describe("cloud connection records", () => {
     assert.equal(status.state, "connected");
     assert.equal(status.accountLabel, "drive@example.com");
     assert.equal(readCloudConnectionRecord(owner, "google_drive")?.accessToken, "ya29.test-token");
+    assert.equal(
+      verifiedDriveStatus(status, { ok: false, error: "Google Drive refused the token. Reconnect on ServiceBoard." }).state,
+      "not_connected",
+    );
+    assert.equal(verifiedDriveStatus(status, { ok: true, files: [] }).detail, "Google Drive accepted the stored token.");
   });
 
   it("resolves plaintext tokens and stubs OneDrive", async () => {
@@ -65,6 +72,8 @@ describe("cloud connection records", () => {
 
     const od = cloudConnectionStatus(owner, "onedrive", {});
     assert.equal(od.state, "unsupported");
+    assert.match(od.detail, /not available/);
+    assert.doesNotMatch(od.detail, /stubbed|ServiceBoard|MCP Integration/);
     assert.equal(listOneDriveFiles({}).ok, false);
     assert.equal(fetchOneDriveFile({ fileId: "x", name: "a" }).ok, false);
 
@@ -156,5 +165,25 @@ describe("drive list/fetch helpers", () => {
     });
     assert.equal(fetched.ok, true);
     if (fetched.ok) assert.equal(fetched.kind, "image");
+  });
+
+  it("does not call a refused Drive token a ServiceBoard problem", async () => {
+    const listed = await listGoogleDriveFiles({
+      token: "t",
+      fetchImpl: async () => ({
+        ok: false,
+        status: 401,
+        headers: { get: () => null },
+        json: async () => ({}),
+        arrayBuffer: async () => new ArrayBuffer(0),
+        text: async () => "",
+      }),
+    });
+    assert.equal(listed.ok, false);
+    if (!listed.ok) {
+      assert.equal(listed.state, "not_connected");
+      assert.match(listed.error, /Nothing was listed/);
+      assert.doesNotMatch(listed.error, /ServiceBoard|MCP Integration/);
+    }
   });
 });

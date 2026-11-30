@@ -8301,9 +8301,7 @@ ${message.content}`;
               systemStatus={systemStatusRail({
                 grokConfigured,
                 databaseConfigured,
-                searchConfigured: (CAPABILITIES.find((item) => item.id === "research")?.status === "configured"
-                  || CAPABILITIES.find((item) => item.id === "research")?.status === "ready"
-                  || CAPABILITIES.find((item) => item.id === "research")?.status === "live_verified") ?? false,
+                searchConfigured: !researchFreeOnly && searchProvider !== "Unavailable" && searchProvider !== "Checking search route",
                 signedIn: statusSignedIn,
               })}
               onViewAudit={(auditId) => {
@@ -8875,7 +8873,7 @@ ${message.content}`;
                   <img src="/brand/logo-mark.jpg" alt="" className="size-8 rounded-lg" />
                   <div>
                     <h2 className="font-display text-3xl font-bold">Research</h2>
-                    <p className="text-sm text-muted">Search uses the Grok key saved on this computer. Citations appear only when the search returns real links.</p>
+                    <p className="text-sm text-muted">Search uses the configured server provider. Citations appear only when the search returns real links.</p>
                   </div>
                 </div>
               </div>
@@ -9261,7 +9259,7 @@ ${message.content}`;
                   { id: "library", label: "Library", detail: "Text copies in this browser. Upload text or open a file you already attached.", mark: "/brand/marks/library.png", open: () => setView("files") },
                   { id: "projects", label: "Projects", detail: "Records on this device. Open chats or notes from a project card.", mark: "/brand/marks/projects.png", open: () => setView("projects") },
                   { id: "scheduled", label: "Scheduled", detail: "Review scheduled jobs, their approval, and the latest worker receipt.", mark: "/brand/marks/scheduled.png", open: () => setView("scheduled") },
-                  { id: "build", label: "Build", detail: "Adrian Build workspace. A task can edit the hosted workspace, or a paired computer when one is connected.", mark: "/brand/marks/build.png", open: () => setView("build") },
+                  { id: "build", label: "Build", detail: "Adrian Build workspace. A task edits files only when a hosted worker is configured or a paired computer is connected.", mark: "/brand/marks/build.png", open: () => setView("build") },
                   { id: "explore", label: "Explore", detail: "Filter local templates, save one, then open it in Chat.", mark: "/brand/marks/explore.png", open: () => window.location.assign("/explore") },
                   { id: "dashboard", label: "Dashboard", detail: "Opens the workspace map inside this app.", mark: "/brand/marks/activity.png", open: () => setView("dashboard") },
                   { id: "research", label: "Research", detail: "Opens the free-first research website.", mark: "/brand/marks/research.png", open: () => window.location.assign("/research") },
@@ -9636,7 +9634,7 @@ ${message.content}`;
                 </div>
               <div className="settings-card rounded-panel p-4 text-sm">
                 <p className="font-semibold">Requirement record</p>
-                <p className="mt-1 text-muted">Verified {counts.verified} · In the app {counts.implemented} · Blocked {counts.blocked} · Planned {counts.planned} · Deferred {counts.deferred}</p>
+                <p className="mt-1 text-muted">Development ledger, not a live provider check. Verified {counts.verified} · In the app {counts.implemented} · Blocked {counts.blocked} · Planned {counts.planned} · Deferred {counts.deferred}</p>
                 <ul className="mt-2 space-y-1 text-muted">
                   {REQUIREMENTS.filter((row) => row.status === "blocked" || row.status === "deferred").map((row) => (
                     <li key={row.id}>{row.text} — {row.note}</li>
@@ -10186,7 +10184,7 @@ function VoiceSettingsBlock({ onReset }: { onReset: () => void }) {
   return (
     <div className="settings-card card-texture rounded-panel p-4 text-sm" data-testid="voice-settings">
       <p className="font-semibold">Voice</p>
-      <p className="text-muted">Speak uses the voice key on this computer. These choices stay in this browser.</p>
+      <p className="text-muted">Speak uses the voice key configured on the server, not a key stored in this browser. These choices stay in this browser.</p>
       <div className="settings-row mt-3">
         <div>
           <p className="font-semibold">Personality</p>

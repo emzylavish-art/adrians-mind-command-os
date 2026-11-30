@@ -85,10 +85,15 @@ export function CloudPicker({ open, onClose, onAttach, onNotice, purpose = "chat
         ok?: boolean;
         files?: CloudFileItem[];
         error?: string;
+        state?: CloudConnectionPublic["state"];
       };
       if (epoch !== requestEpoch.current || !isOpen.current) return;
       if (!res.ok || !body.ok) {
-        setError(body.error || "Could not list cloud files.");
+        const message = body.error || "Could not list cloud files.";
+        if (body.state && body.state !== "connected") {
+          setSources((rows) => rows.map((row) => row.source === source ? { ...row, state: body.state!, detail: message } : row));
+        }
+        setError(message);
         return;
       }
       setFiles(body.files ?? []);
@@ -189,7 +194,7 @@ export function CloudPicker({ open, onClose, onAttach, onNotice, purpose = "chat
         )}
         {!connected && (
           <p className="mt-3 text-sm text-danger">
-            {current?.detail || "Not connected."} Use ServiceBoard → Setup/Connect for this source.
+            {current?.detail || "Not connected."} Connect or reconnect in Connections. No file was listed.
           </p>
         )}
         {connected && (

@@ -104,7 +104,7 @@ export const REQUIREMENTS: Requirement[] = [
     id: "R-MEDIA",
     text: "Image and video studios.",
     status: "blocked",
-    note: "Paid APIs. Not called.",
+    note: "Image generation has been used on the hosted account. Video was not started from this record. A missing dedicated media key uses the module key. This row is not a live balance.",
   },
   {
     id: "R-VOICE",
@@ -176,7 +176,7 @@ export const REQUIREMENTS: Requirement[] = [
     id: "R-RESEARCH",
     text: "Web research with citations.",
     status: "blocked",
-    note: "No search endpoint or key is configured. A check refuses instead of asking Grok. Mocked citation normalization is a separate row.",
+    note: "The Research page can name a server search provider. This row does not prove a cited search succeeded. No search was run from this record.",
   },
   {
     id: "R-RESEARCH-NORMALIZE",
@@ -230,7 +230,7 @@ export const REQUIREMENTS: Requirement[] = [
     id: "R-GMAIL-ACCOUNTS",
     text: "Multiple Gmail accounts can be connected and used.",
     status: "blocked",
-    note: "Records can be stored and stay not_connected. OAuth is not configured. Sends require approval and still do not send.",
+    note: "A Gmail authorization can be saved. This worker does not use it, and a send still asks first. Nothing was sent from this record.",
   },
   {
     id: "R-BROWSER-DRIVER",

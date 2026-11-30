@@ -332,7 +332,7 @@ export function EveWorkbench({
           <div className="rounded-panel border border-line bg-surface p-4" data-testid="computer-control">
             <p className="text-xs uppercase tracking-wide text-muted">Your computer</p>
             <p className="mt-2 text-xl font-semibold">{pairedComputer ? "Paired" : "Not paired"}</p>
-            <p className="mt-1 text-xs text-muted">Build on this site codes in the hosted workspace. No Windows install is required for that.</p>
+            <p className="mt-1 text-xs text-muted">Opening Build does not move a Windows PC. Coding runs only when Build shows a hosted worker or this computer is paired. Nothing was started from this status.</p>
             <p className="mt-2 text-xs text-muted">Blocked: {BLOCKED_CONTROL.join(", ")}. {pairedComputer ? `Approvable only by you: ${APPROVABLE_TODAY.join(", ")}.` : "Nothing on a Windows PC moves until that computer is paired and you approve the exact action."} EVE cannot approve or press the stop.</p>
           </div>
         </section>

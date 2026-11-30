@@ -53,4 +53,4 @@ export type CloudConnectionRecord = {
 };
 
 export const SERVICE_BOARD_HINT =
-  "Open ServiceBoard and connect this account there. Cloud OAuth is owned by MCP Integration — this app only browses after a connection record exists.";
+  "Open Connections and connect this account there. This page only lists files after the provider accepts the stored token.";

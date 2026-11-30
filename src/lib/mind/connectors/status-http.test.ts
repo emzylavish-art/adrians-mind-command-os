@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { oauthStatusFailure } from "./status-http.ts";
+import { applyDriveListResult, oauthStatusFailure } from "./status-http.ts";
 
 describe("OAuth status error sanitization", () => {
   it("returns a true 401 for an unauthenticated visitor", () => {
@@ -18,5 +18,12 @@ describe("OAuth status error sanitization", () => {
   it("does not treat unexpected exceptions as a 403 permission denial", () => {
     const status = oauthStatusFailure(new TypeError("socket disconnected"));
     assert.equal(status.status, 503);
+  });
+  it("does not leave a stored Drive grant connected after Google refuses the list", () => {
+    const stored = { state: "connected", detail: "Connected to the saved account." };
+    const next = applyDriveListResult(stored, { ok: false, error: "Google Drive refused the token. Reconnect on ServiceBoard." });
+    assert.equal(next.state, "not_connected");
+    assert.match(next.detail, /Reconnect on ServiceBoard/);
+    assert.equal(applyDriveListResult(stored, { ok: true }).state, "connected");
   });
 });

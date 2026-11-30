@@ -6,6 +6,7 @@ import {
   type CloudConnectionPublic,
   type CloudConnectionRecord,
   type CloudSource,
+  type CloudListResult,
 } from "./types.ts";
 import { getDurableAccessToken, hasDurableOAuthStore, readDurableConnection } from "../../connectors/durable-oauth.server.ts";
 import { localDataPath } from "../../../local-data.ts";
@@ -58,7 +59,7 @@ export async function resolveCloudAccessToken(
   if (source === "onedrive") {
     return {
       ok: false,
-      error: `OneDrive browse is stubbed until MCP Integration adds an OneDrive connection record. ${SERVICE_BOARD_HINT}`,
+      error: `OneDrive is not available in this app. Nothing was listed. ${SERVICE_BOARD_HINT}`,
     };
   }
   if (hasDurableOAuthStore()) {
@@ -100,7 +101,7 @@ export function cloudConnectionStatus(
     return {
       source,
       state: "unsupported",
-      detail: `OneDrive is stubbed. ${SERVICE_BOARD_HINT}`,
+      detail: `OneDrive is not available in this app. Nothing was listed. ${SERVICE_BOARD_HINT}`,
     };
   }
   const record = readCloudConnectionRecord(ownerId, source);
@@ -149,4 +150,11 @@ export function allCloudConnectionStatuses(
   env: Record<string, string | undefined> = process.env,
 ): CloudConnectionPublic[] {
   return (["google_drive", "onedrive"] as CloudSource[]).map((source) => cloudConnectionStatus(ownerId, source, env));
+}
+
+/** A stored token is not a working connection. Google has to accept a file list. */
+export function verifiedDriveStatus(stored: CloudConnectionPublic, listed: CloudListResult): CloudConnectionPublic {
+  if (stored.source !== "google_drive" || stored.state !== "connected") return stored;
+  if (listed.ok) return { ...stored, detail: "Google Drive accepted the stored token." };
+  return { ...stored, state: "not_connected", detail: listed.error };
 }

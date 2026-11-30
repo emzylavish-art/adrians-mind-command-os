@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { encryptSecret } from "../connectors/crypto.ts";
 import { localDataPath } from "../../local-data.ts";
+import { HOSTED_BUILD_STORAGE_ERROR } from "./build-storage-error.ts";
 
 export type BuildProject = {
   id: string;
@@ -48,7 +49,15 @@ export function setBuildDirectory(next: string) {
 }
 
 function ensure() {
-  mkdirSync(directory, { recursive: true });
+  try {
+    mkdirSync(directory, { recursive: true });
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "ENOENT" || code === "EACCES" || code === "EROFS" || code === "EPERM" || code === "ENOTDIR") {
+      throw new Error(HOSTED_BUILD_STORAGE_ERROR);
+    }
+    throw error;
+  }
 }
 
 function readAll<T>(prefix: string): T[] {

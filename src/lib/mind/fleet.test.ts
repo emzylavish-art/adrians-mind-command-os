@@ -237,6 +237,8 @@ describe("local agent worker", () => {
     assert.equal(made.agent.approval, "ask");
     assert.equal(made.agent.tools.includes("gmail_send"), true);
     assert.equal(toolCatalog().find((tool) => tool.id === "gmail_send")?.available, false);
+    assert.match(toolCatalog().find((tool) => tool.id === "gmail_read")?.reason ?? "", /does not use a saved Gmail authorization/);
+    assert.doesNotMatch(toolCatalog().find((tool) => tool.id === "gmail_send")?.reason ?? "", /No Gmail account is connected/);
     assert.equal(toolCatalog().find((tool) => tool.id === "list_projects")?.available, true);
   });
 

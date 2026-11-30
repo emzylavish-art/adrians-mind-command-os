@@ -42,7 +42,7 @@ export async function listGoogleDriveFiles(input: {
     return { ok: false, error: "Google Drive could not be reached. Nothing was listed." };
   }
   if (res.status === 401 || res.status === 403) {
-    return { ok: false, error: "Google Drive refused the token. Reconnect on ServiceBoard (MCP Integration owns OAuth).", state: "not_connected" };
+    return { ok: false, error: "Google Drive refused the stored token. Nothing was listed.", state: "not_connected" };
   }
   if (!res.ok) {
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was listed.` };
@@ -103,7 +103,7 @@ export async function fetchGoogleDriveFile(input: {
     return { ok: false, error: "Google Drive could not be reached. Nothing was downloaded." };
   }
   if (res.status === 401 || res.status === 403) {
-    return { ok: false, error: "Google Drive refused the token. Reconnect on ServiceBoard." };
+    return { ok: false, error: "Google Drive refused the stored token. Nothing was downloaded." };
   }
   if (!res.ok) return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
 
