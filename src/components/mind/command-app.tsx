@@ -4538,6 +4538,7 @@ ${message.content}`;
     try {
       const response = await fetch(`${prefix}/api/mind/media/generate`, {
         method: "POST",
+        credentials: "include",
         headers: {
           "content-type": "application/json",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -4725,6 +4726,7 @@ ${message.content}`;
     try {
       const response = await fetch(`${prefix}/api/mind/media/generate`, {
         method: "POST",
+        credentials: "include",
         headers: {
           "content-type": "application/json",
           ...(token ? { authorization: `Bearer ${token}` } : {}),

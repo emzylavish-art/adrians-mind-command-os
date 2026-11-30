@@ -226,6 +226,20 @@ describe("banner 4 image_generation_failed", () => {
     assert.equal(mapImagineHttpErrorCopy(400, "content moderation policy"), HONEST_FAILURE_MESSAGES.image_generation_moderation);
     assert.equal(mapImagineHttpErrorCopy(503, ""), HONEST_FAILURE_MESSAGES.image_generation_failed);
     assert.equal(mapImagineHttpErrorCopy(401, "nope"), HONEST_FAILURE_MESSAGES.image_generation_refused);
+    const signedOut = imageGenerationFailure({
+      mode: "generate",
+      prompt: "a red lighthouse",
+      status: 401,
+      serverError: "Sign in is required.",
+    });
+    assert.equal(signedOut.message, "Sign in is required.");
+    const stopped = imageGenerationFailure({
+      mode: "generate",
+      prompt: "a red lighthouse",
+      status: 403,
+      serverError: "Emergency stop is on or unavailable. Generation was blocked.",
+    });
+    assert.equal(stopped.message, "Emergency stop is on or unavailable. Generation was blocked.");
     const built = imageGenerationFailure({
       mode: "generate",
       prompt: "a red lighthouse",

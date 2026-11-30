@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireUserId } from "@/lib/auth/verify.server";
+import { sessionErrorStatus, SessionResolutionError } from "@/lib/auth/session-resolution";
 import { getSql } from "@/lib/db";
 import { deleteUsageBefore, previewUsageRetention, readUsageLedger } from "@/lib/mind/usage-ledger.server";
 import { usageRetentionCutoff } from "@/lib/mind/usage-ledger";
@@ -39,7 +40,12 @@ export async function usageHistory(request: Request): Promise<Response> {
       from: from ?? undefined, to: to ?? undefined,
     });
     return reply({ ok: true, ...result });
-  } catch { return reply({ ok: false, error: "Usage storage is unavailable. Reload history or review retention before retrying." }, 503); }
+  } catch (error) {
+    const status = sessionErrorStatus(error);
+    if (status === 401) return reply({ ok: false, error: "Sign in is required." }, 401);
+    if (error instanceof SessionResolutionError) return reply({ ok: false, error: error.message }, status);
+    return reply({ ok: false, error: "Usage storage is unavailable. Reload history or review retention before retrying." }, 503);
+  }
 }
 
 export const Route = createFileRoute("/api/mind/usage")({ server: { handlers: { GET: ({ request }) => usageHistory(request), DELETE: ({ request }) => usageHistory(request) } } });
