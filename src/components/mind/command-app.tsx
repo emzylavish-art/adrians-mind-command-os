@@ -3151,11 +3151,12 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
         return;
       }
       if (result.operationId ?? operationId) setWs((prev) => closeRecovery(prev, (result.operationId ?? operationId)!, "resolved"));
-      const lines = [result.error, ...result.pages.map((page) => `${page.title} — ${page.url}`), result.content].filter(Boolean);
+      const writeReceipt = result.verified && result.verifiedBlockId && result.operationId ? `Verified Notion append · Operation ${result.operationId} · Block ${result.verifiedBlockId}` : "";
+      const lines = [result.error, writeReceipt, ...result.pages.map((page) => `${page.title} — ${page.url}`), result.content].filter(Boolean);
       if (lines.length && epoch === notionEpoch.current) {
         setNotionPreview({ owner: draftOwner, chatId: chat.id, text: lines.join("\n") });
       }
-      recordToolTurn(chat, text, "Notion completed the request. Retrieved content is shown only in the current preview.", undefined, undefined, result.action === "read" && result.content ? "notion_read" : undefined);
+      recordToolTurn(chat, text, writeReceipt || result.error || "Notion completed the request. Retrieved content is shown only in the current preview.", undefined, undefined, result.action === "read" && result.content ? "notion_read" : undefined);
     } catch {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
@@ -3180,12 +3181,12 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     try {
       const result = await notionCommand({ data: { ownerId: owner, recoverOnly: true, confirmed: false, operationId: entry.operationId, workspaceId: entry.workspaceId, pageId: entry.pageId, text: entry.text, chatId: entry.chatId } });
       if (turnOwner.current !== owner) return "The account changed while the operation was being checked.";
-      const verified = result.ok && result.verified && result.operationId === entry.operationId && result.pages.some(page => page.id === entry.pageId);
-      const message = verified ? "Verified the saved write on the original Notion page." : result.error || "The operation is still unconfirmed. Keep its original reference for the next check.";
+      const verified = result.ok && result.verified && typeof result.verifiedBlockId === "string" && /^[A-Za-z0-9-]{1,80}$/.test(result.verifiedBlockId) && result.operationId === entry.operationId && result.pages.some(page => page.id === entry.pageId);
+      const message = verified ? `Verified the saved write on the original Notion page. Block ${result.verifiedBlockId}.` : result.error || "The operation is still unconfirmed. Keep its original reference for the next check.";
       setWs(current => {
         const latest = current.recovery?.find(item => item.id === entry.id && item.state === "open");
         if (!latest || latest.operationId !== entry.operationId || latest.workspaceId !== entry.workspaceId || latest.pageId !== entry.pageId) return current;
-        if (verified) return closeRecovery(current, entry.id, "resolved");
+        if (verified) return saveRecovery(current, { ...latest, message, outcome: "verified", state: "resolved" });
         return saveRecovery(current, { ...latest, message, outcome: result.outcome ?? latest.outcome });
       });
       return message;

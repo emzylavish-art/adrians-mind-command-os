@@ -28,6 +28,8 @@ test("long-page append verifies its returned block ID and retry only reads that 
   // Fresh request/store instance after a simulated reload reads the same durable operation.
   const recovered = await runNotionTurn({ ...input, confirmed: false, operationId: held.operationId });
   assert.equal(recovered.verified, true);
+  assert.equal(recovered.verifiedBlockId, "appended-51");
+  assert.equal(accepted.verifiedBlockId, undefined);
   assert.equal(calls.filter((call) => call.startsWith("PATCH")).length, 1);
   assert.equal(calls.some((call) => call.includes("children?page_size=50")), false);
 });
@@ -44,6 +46,7 @@ test("lost write acknowledgement becomes uncertain and cannot dispatch again", a
   const held = await runNotionTurn({ ...input, confirmed: false });
   const failed = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
   assert.equal(failed.outcome, "uncertain");
+  assert.equal(failed.verifiedBlockId, undefined);
   assert.doesNotMatch(failed.error, /Nothing was changed/);
   const again = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
   assert.equal(again.recovery, "verify_existing");
@@ -166,6 +169,26 @@ test("Notion 408 and multiple block identities cannot falsely verify or replay a
     assert.equal(result.outcome, status === 408 ? "uncertain" : "accepted");
     const again = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
     assert.equal(again.verified, false);
+    assert.equal(writes, 1);
+  }
+});
+
+
+test("Notion receipt never verifies archived, trashed, or malformed multi-result blocks", async () => {
+  for (const mode of ["archived", "trashed", "malformed-extra"] as const) {
+    let writes = 0;
+    const input = { token: "fixture", disabled: false, text, pageId: "p1", workspaceId: "A", operationStore: memoryStore().store, fetch: async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") { writes++; return { ok: true, status: 200, json: async () => ({ results: mode === "malformed-extra" ? [block("new note"), {}] : [block("new note")] }) }; }
+      if (url.endsWith("/pages/p1")) return { ok: true, status: 200, json: async () => page };
+      assert.ok(url.endsWith("/blocks/appended-51"));
+      return { ok: true, status: 200, json: async () => ({ ...block("new note"), archived: mode === "archived", in_trash: mode === "trashed" }) };
+    } };
+    const held = await runNotionTurn({ ...input, confirmed: false });
+    const result = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
+    assert.equal(result.verified, false);
+    assert.equal(result.verifiedBlockId, undefined);
+    const checked = await runNotionTurn({ ...input, confirmed: false, recoverOnly: true, operationId: held.operationId });
+    assert.equal(checked.verified, false);
     assert.equal(writes, 1);
   }
 });

@@ -44,6 +44,7 @@ function fixture(options: { loseWriteResponse?: boolean; denied?: boolean; omitB
   let lost = false;
   let lastError = "";
   let failureAction: string | undefined;
+  let toolReply = "";
   const notionSearchRequest = { current: { picker: 0 } };
   const currentVoiceScope = { current: "chat-a" };
   let finishPage: (() => void) | undefined;
@@ -65,7 +66,7 @@ function fixture(options: { loseWriteResponse?: boolean; denied?: boolean; omitB
     saveRecovery, closeRecovery,
     setWs: (update: (previous: ReturnType<typeof emptyWorkspace>) => ReturnType<typeof emptyWorkspace>) => { wsRef.current = update(wsRef.current); },
     setBusy: () => {}, setError: (error: string | null) => { lastError = error ?? ""; },
-    setNotion: () => {}, setNotionPreview: () => {}, recordToolTurn: () => {}, setNotionSelection: () => { pickedPageCount++; },
+    setNotion: () => {}, setNotionPreview: () => {}, recordToolTurn: (_chat: unknown, _text: string, reply: string) => { toolReply = reply; }, setNotionSelection: () => { pickedPageCount++; },
     setPending: (value: { run: () => void }) => { pending = value; },
     reportFailure: (message: string, _action: string, _target: string, callback: (() => void) | null, recoveryAction?: string) => { lastError = message; retry = callback; failureAction = recoveryAction; },
     mountFailure: (failure: { message: string }, callback: () => void) => ({ ...failure, retry: callback }),
@@ -96,6 +97,7 @@ function fixture(options: { loseWriteResponse?: boolean; denied?: boolean; omitB
     confirm: () => { assert.ok(pending); pending!.run(); },
     retry: () => { assert.ok(retry); retry!(); },
     allowRead: () => { readsAllowed = true; },
+    get toolReply() { return toolReply; },
     get writes() { return writes; }, get lastError() { return lastError; }, get retryAvailable() { return !!retry; }, get failureAction() { return failureAction; },
   };
 }
@@ -156,6 +158,7 @@ test("actual CommandApp confirmation and Retry preserve operation ID and never c
   assert.equal(app.requests[2]!.recoverOnly, true);
   assert.equal(app.requests[2]!.operationId, operationId);
   assert.equal(app.requests[2]!.workspaceId, "workspace-A");
+  assert.match(app.toolReply, /Verified Notion append.*Block new-block/);
   assert.equal(app.rows.size, 1);
   assert.equal(app.writes, 1);
 });

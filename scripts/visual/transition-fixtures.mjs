@@ -787,7 +787,7 @@ try {
     const payload = route.request().postData() || "";
     for (const value of ["recoverOnly", "fixture-notion-space", "fixture-notion-page", "fixture-notion-work"]) assert.ok(payload.includes(value));
     notionRecoveryCalls++;
-    return route.fulfill({ json: { result: { ok: true, verified: true, operationId: "fixture-notion-work", pages: [{ id: "fixture-notion-page" }], outcome: "verified" }, context: {} } });
+    return route.fulfill({ json: { result: { ok: true, verified: true, verifiedBlockId: "fixture-notion-new-block", operationId: "fixture-notion-work", pages: [{ id: "fixture-notion-page" }], outcome: "verified" }, context: {} } });
   });
   await handoffContext.route(url => url.origin === origin && url.pathname === "/api/mind/pc/status", route => route.fulfill({ json: {
     ok: true, onlineAgentIds: dropPairedAcknowledgement ? ["fixture-paired"] : [], agents: [],
@@ -910,7 +910,7 @@ try {
     await center.getByText("Page · fixture-notion-page", { exact: true }).waitFor();
     await handoffPage.screenshot({ path: resolve(output, "transition-control-center-exact-recovery.png") });
     await center.getByRole("button", { name: "Check saved Notion write" }).click();
-    await center.getByText("Verified the saved write on the original Notion page.").waitFor();
+    await center.getByText("Verified the saved write on the original Notion page. Block fixture-notion-new-block.").waitFor();
     assert.equal(notionRecoveryCalls, 1);
     await center.getByRole("button", { name: "Return to workspace" }).click();
     await handoffPage.getByRole("textbox", { name: "Target Git branch" }).waitFor();

@@ -32,6 +32,8 @@ export type NotionTurn = {
   error: string;
   wrote: boolean;
   verified: boolean;
+  /** Exact provider block ID, only supplied after its parent and contents were read back. */
+  verifiedBlockId?: string;
   operationId?: string;
   executionId?: string;
   errorCode?: "permission_required" | "reconnect_required" | "rate_limited" | "unavailable" | "not_found" | "storage_unavailable" | "selection_changed";
@@ -190,7 +192,9 @@ function failureTurn(action: NotionOperationKind, failed: NotionCallFailure, pag
 
 function returnedBlockIds(body: unknown): string[] {
   if (!body || typeof body !== "object" || !Array.isArray((body as { results?: unknown }).results)) return [];
-  return (body as { results: unknown[] }).results.flatMap((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string" ? [(row as { id: string }).id] : []).slice(0, 100);
+  const rows = (body as { results: unknown[] }).results;
+  if (rows.length > 100 || !rows.every((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string" && /^[A-Za-z0-9-]{1,80}$/.test((row as { id: string }).id))) return [];
+  return rows.map((row) => (row as { id: string }).id);
 }
 
 async function verifyAppend(input: { fetch: FetchLike; token: string; page: NotionPage; note: string; operation?: NotionOperation; store?: NotionOperationStore }): Promise<NotionTurn> {
@@ -198,13 +202,13 @@ async function verifyAppend(input: { fetch: FetchLike; token: string; page: Noti
   let verified = false;
   const ids = input.operation?.blockIds ?? [];
   let failure: NotionCallFailure | null = null;
-  if (ids.length === 1) {
+  if (ids.length === 1 && /^[A-Za-z0-9-]{1,80}$/.test(ids[0])) {
     for (const id of ids) {
       const result = await callNotion(input.fetch, input.token, `/blocks/${encodeURIComponent(id)}`, { method: "GET" });
       if (!result.ok) { failure = result; break; }
-      const block = result.body as { id?: string; parent?: { page_id?: string; block_id?: string } } | null;
+      const block = result.body as { id?: string; type?: string; archived?: boolean; in_trash?: boolean; parent?: { page_id?: string; block_id?: string } } | null;
       const parentId = block?.parent?.page_id ?? block?.parent?.block_id;
-      if (block?.id !== id || !parentId || parentId.replaceAll("-", "") !== input.page.id.replaceAll("-", "")) break;
+      if (block?.id !== id || block.type !== "paragraph" || block.archived === true || block.in_trash === true || typeof parentId !== "string" || parentId.replaceAll("-", "") !== input.page.id.replaceAll("-", "")) break;
       content += blockText({ results: [result.body] }) + "\n";
     }
     verified = !failure && content.trim() === input.note;
@@ -222,7 +226,7 @@ async function verifyAppend(input: { fetch: FetchLike; token: string; page: Noti
   return { ok: verified, state: "connected", action: "append", needsConfirmation: false, ambiguous: false, pages: [input.page], content,
     error: verified ? "" : failure?.error ?? "Notion accepted or may have accepted this write, but its text was not found during the bounded check. Check the existing operation; do not append it again.",
     wrote: input.operation?.state === "accepted" || input.operation?.state === "verified" || verified,
-    verified, operationId: input.operation?.id, outcome: verified ? "verified" : input.operation?.state === "accepted" ? "accepted" : "uncertain",
+    verified, ...(verified ? { verifiedBlockId: ids[0] } : {}), operationId: input.operation?.id, outcome: verified ? "verified" : input.operation?.state === "accepted" ? "accepted" : "uncertain",
     recovery: verified ? undefined : "verify_existing", errorCode: failure?.errorCode, httpStatus: failure?.httpStatus };
 }
 
