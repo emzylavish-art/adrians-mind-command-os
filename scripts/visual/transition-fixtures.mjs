@@ -217,8 +217,9 @@ try {
       const search=pane.getByRole("textbox",{name:"Search plugins",exact:true});
       await search.fill("github");
       await library.getByRole("heading",{name:"GitHub",exact:true}).waitFor();
-      const card=library.locator("article").filter({has:library.getByRole("heading",{name:"GitHub",exact:true})}).first();
+      const card=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"GitHub",exact:true})}).first();
       assert.equal(await card.locator("img").getAttribute("src"),"/brand/logos/github.svg");
+       assert.equal(await card.evaluate(node=>getComputedStyle(node).backgroundImage),"none","Catalogue rows must not inherit repeated decorative card textures.");
       const source=await card.getByRole("link",{name:/View component source/}).getAttribute("href");
       assert.match(source,/^https:\/\/github\.com\/PipedreamHQ\/pipedream\/tree\/[a-f0-9]{40}\/components\/github$/);
       await cataloguePage.screenshot({path:resolve(output,`connector-catalogue-${viewport.width}.png`)});

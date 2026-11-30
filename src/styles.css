@@ -7511,3 +7511,43 @@ html[data-theme="light"] .shell[data-view="help"] .page-shell button.text-left.m
 }
 
 nav[aria-label="Settings sections"] > .intelligence-group ~ .settings-search-empty { display: none; }
+
+/* Integration catalogue: neutral rows rather than repeated decorative dashboard textures.
+   Scoped to Browse and the saved-tool manager; no unrelated dashboard style changes. */
+.main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+  display: grid !important;
+  grid-template-columns: minmax(0,1fr);
+  gap: 0.5rem;
+  min-width: 0;
+}
+@media (min-width: 900px) {
+  .main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card,
+.main-stage .connector-tool-manager li.rounded-panel {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #323746 !important;
+  border-radius: 0.875rem !important;
+  background: #171c27 !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow-wrap: anywhere;
+}
+html[data-theme="light"] .main-stage [aria-label="Connector directory"] .connector-catalog-card,
+html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
+  background: #fff !important;
+  color: #141823;
+  border-color: #d5dbe8 !important;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card a,
+.main-stage [aria-label="Connector directory"] .connector-catalog-card button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

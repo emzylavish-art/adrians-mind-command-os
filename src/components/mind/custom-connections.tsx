@@ -49,7 +49,7 @@ export function CustomConnections({ halted }: { halted: boolean }) {
   const shown=rows.filter(row=>!term||[row.label,row.host,...row.operations.map(op=>op.name+" "+op.description)].join(" ").toLowerCase().includes(term));
 
   return (
-    <div className="mt-6 space-y-3">
+    <div className="mt-6 space-y-3 connector-tool-manager">
       <h3 className="font-semibold">Custom connections</h3>
       <p className="text-sm text-muted">Manage your saved API and MCP tools. Review an operation before calling it.</p>
       <details className="rounded-panel border border-line bg-surface"><summary className="cursor-pointer p-3 font-semibold">Add custom connection</summary>
@@ -158,7 +158,9 @@ export function CustomConnections({ halted }: { halted: boolean }) {
                     for (const [name, spec] of Object.entries(operation.inputSchema?.properties ?? {})) {
                       const raw = args[`${row.id}:${operation.name}:${name}`] ?? "";
                       if (!raw) continue;
-                      payload[name] = spec.type === "integer" || spec.type === "number" ? Number(raw) : spec.type === "boolean" ? raw === "true" : raw;
+                      if (spec.type === "boolean" && raw !== "true" && raw !== "false") { setNotice(name + " must be true or false. Nothing was called."); return; }
+                      if (spec.type === "integer" && (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)))) { setNotice(name + " must be a safe integer. Nothing was called."); return; }
+                      payload[name] = spec.type === "integer" ? Number(raw) : spec.type === "boolean" ? raw === "true" : raw;
                     }
                     setApproved(null);
                     const localAttemptId = crypto.randomUUID();

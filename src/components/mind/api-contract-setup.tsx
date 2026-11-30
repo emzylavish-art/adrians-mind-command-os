@@ -48,7 +48,7 @@ export function ApiContractSetup({item}:{item:ApiListing}) {
  }
  const matches=(operations||[]).filter(op=>[op.title,op.id].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
  const maxPage=Math.max(0,Math.ceil(matches.length/10)-1),currentPage=Math.min(page,maxPage);
- return <article className="rounded-panel border border-line px-3 py-2 text-sm min-w-0">
+ return <article className="connector-catalog-card text-sm min-w-0">
    <div className="flex flex-wrap items-center gap-2"><div className="min-w-0 flex-1"><strong className="block break-words">{item.title}</strong><span className="block text-xs text-muted break-all">{item.id}</span></div>
    <button type="button" aria-expanded={open} className="min-h-11 text-accent font-semibold" onClick={()=>{if(open){epoch.current++;setBusy(false);setToken("");setSelected(null);setReviewed(false)}setOpen(value=>!value)}}>{open?"Close":"Review API"}</button></div>
    {open&&<div className="space-y-2 border-t border-line pt-2">

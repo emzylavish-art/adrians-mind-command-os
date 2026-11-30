@@ -98,7 +98,7 @@ function ComponentResults({query}: {query:string}) {
     <p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {catalog.entries.length.toLocaleString()} component packages · Discovery only</p>
     <label className="flex flex-wrap items-center gap-2 text-sm">Component category <select className="min-h-11 max-w-full rounded-panel border border-line bg-surface px-3" value={category} onChange={event=>setCategory(event.target.value)}><option value="">All categories</option>{categories.map(name=><option key={name}>{name}</option>)}</select></label>
     {!matches.length && <p className="text-sm text-muted">No matching component packages.</p>}
-    <div className="grid gap-2 sm:grid-cols-2">{page.items.map(row=><article key={row.slug} className="min-w-0 flex items-start gap-3 rounded-panel border border-line p-3">
+    <div className="connector-catalog-grid">{page.items.map(row=><article key={row.slug} className="connector-catalog-card min-w-0 flex items-start gap-3">
       <BrandImage src={row.logo}/><div className="min-w-0 flex-1"><h5 className="font-semibold break-words">{row.title}</h5><p className="text-xs text-muted break-all">{row.slug} · {row.category}</p><p className="text-xs text-muted">Adapter and authorization required</p><a href={row.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-sm text-accent">View component source ↗</a></div>
     </article>)}</div>
     <PageControls page={page.page} pageCount={page.pageCount} onPage={next=>setPaging({query:deferredQuery,category,page:next})}/>
@@ -186,8 +186,8 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
       <div role="group" aria-label="App categories" className="flex min-w-0 flex-wrap gap-2 pb-1">
         {categories.map(name => <button type="button" key={name} aria-pressed={category === name} className={`min-h-11 shrink-0 rounded-full border border-line px-3 text-sm ${category === name ? "bg-accent text-accent-ink" : ""}`} onClick={() => setCategory(name)}>{name}</button>)}
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {featured.map(item => <article key={item.title} className="flex min-w-0 items-start gap-3 rounded-panel border border-line p-3">
+      <div className="connector-catalog-grid">
+        {featured.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
           <BrandImage src={`/brand/logos/${item.logo}.svg`} />
           <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
@@ -198,7 +198,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
             </div>
           </div>
         </article>)}
-        {publishers.map(item => <article key={item.title} className="flex min-w-0 items-start gap-3 rounded-panel border border-line p-3">
+        {publishers.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
           <BrandImage src={item.logo} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
           <p className="mt-1 text-xs text-muted">Account setup required</p>
           <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup</summary>{item.endpoint && <p className="break-all text-xs text-muted">{item.endpoint}</p>}<a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Official setup guide ↗</a></details></div>

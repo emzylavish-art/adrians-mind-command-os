@@ -59,7 +59,7 @@ function compileRegistryFixture(storage: Record<string, unknown>, dns: Record<st
     const module = { exports: {} };
     const code = ts.transpileModule(readFileSync(path, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     runInNewContext(code, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; },
-      fetch: async () => { throw Error("Native network is forbidden in this fixture"); }, URL, AbortController, Buffer, setTimeout, clearTimeout, ...globals });
+      fetch: async () => { throw Error("Native network is forbidden in this fixture"); }, URL, AbortController, AbortSignal, Buffer, setTimeout, clearTimeout, ...globals });
     return module.exports;
   };
   const custom = compile(new URL("../custom-connection.ts", import.meta.url), {
