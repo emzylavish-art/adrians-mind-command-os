@@ -17,7 +17,33 @@ export type ApiListing = {
 
 export const registryOrigin = "https://registry.modelcontextprotocol.io";
 export type DirectoryOauthName = "Notion" | "GitHub" | "Vercel" | "Gmail" | "Google Drive" | "Google Calendar" | "YouTube";
-export type DirectoryModelName = "OpenAI" | "Gemini";
+export type DirectoryModelName = "OpenAI" | "Gemini" | "OpenRouter" | "Claude" | "Grok" | "Nemotron";
+
+/** Explicitly selectable discovery entry, not a credential or a silent replacement for older selections. */
+export const NEMOTRON_TEST_MODEL = "nvidia/nemotron-3.5-lightning:free";
+
+/** Match publisher host identity, not a user-editable display label. */
+export function knownBrandLogo(host: string | undefined): string {
+  if (!host) return "";
+  let name: string;
+  try { name = new URL(host.includes("://") ? host : "https://" + host).hostname.toLowerCase(); } catch { return ""; }
+  const brands: Record<string, string> = {
+    "api.openai.com": "openai", "openai.com": "openai", "chatgpt.com": "openai",
+    "api.anthropic.com": "claude", "anthropic.com": "claude", "claude.ai": "claude",
+    "api.x.ai": "grok", "x.ai": "grok", "grok.com": "grok",
+    "generativelanguage.googleapis.com": "gemini", "aistudio.google.com": "gemini", "gemini.google.com": "gemini",
+    "openrouter.ai": "openrouter", "api.github.com": "github", "github.com": "github",
+    "api.notion.com": "notion", "notion.so": "notion", "www.notion.so": "notion",
+    "mcp.vercel.com": "vercel", "api.vercel.com": "vercel", "vercel.com": "vercel",
+    "mcp.supabase.com": "supabase", "supabase.com": "supabase",
+    "mcp.cloudflare.com": "cloudflare", "api.cloudflare.com": "cloudflare", "cloudflare.com": "cloudflare",
+    "gmail.googleapis.com": "gmail", "drive.google.com": "drive", "calendar.google.com": "calendar",
+    "www.googleapis.com": "", "slack.com": "slack", "api.slack.com": "slack",
+    "youtube.com": "youtube", "www.youtube.com": "youtube", "nvidia.com": "nvidia", "www.nvidia.com": "nvidia",
+  };
+  const mark = brands[name];
+  return mark ? "/brand/logos/" + mark + ".svg" : "";
+}
 
 /** Published endpoints, not installed connectors. Both providers require their own OAuth setup. */
 export const publisherConnectors = [
@@ -59,6 +85,10 @@ export const curatedConnectors = [
   { title: "Google Calendar", keywords: "workspace productivity scheduling events meetings", logo: "calendar", description: "Authorize access to your calendar.", endpoint: "", website: "https://developers.google.com/workspace/calendar/api/guides/overview" },
   { title: "YouTube", keywords: "creative video media search", logo: "youtube", description: "Connect your Google account for supported YouTube operations.", endpoint: "", website: "https://developers.google.com/youtube/v3" },
   { title: "Gemini", keywords: "google ai studio models free provider developer", logo: "gemini", description: "Use a Gemini API key from an eligible free-tier project. Model access depends on quota and billing.", endpoint: "", website: "https://aistudio.google.com/apikey" },
+  { title: "OpenRouter", keywords: "model provider free api openrouter", logo: "openrouter", description: "Connect your own OpenRouter key and select a supported free model.", endpoint: "", website: "https://openrouter.ai/settings/keys" },
+  { title: "Nemotron", keywords: "nvidia nemotron free model openrouter reasoning coding tools", logo: "nvidia", description: "NVIDIA Nemotron 3.5 Lightning via OpenRouter. Free quota and provider data terms apply; use non-sensitive test prompts.", endpoint: "", website: "https://openrouter.ai/nvidia/nemotron-3.5-lightning:free" },
+  { title: "Claude", keywords: "anthropic language model provider api", logo: "claude", description: "Connect your own Anthropic API credential and select a supported model.", endpoint: "", website: "https://console.anthropic.com/settings/keys" },
+  { title: "Grok", keywords: "xai x.ai model provider api", logo: "grok", description: "Connect a separate xAI API credential. Your chat subscription does not supply API credit.", endpoint: "", website: "https://console.x.ai/" },
 ] as const;
 
 export function registryPageUrl(query: string, cursor = "") {

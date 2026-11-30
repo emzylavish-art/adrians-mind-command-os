@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl } from "./connector-directory.ts";
+import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, knownBrandLogo, NEMOTRON_TEST_MODEL, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl } from "./connector-directory.ts";
 
 const meta = { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true } };
 test("registry search and cursor are scoped and encoded", () => {
@@ -85,4 +85,14 @@ test("directory search supports aliases and multiple terms without collapsing pu
   assert.equal(groups[1].logo, "");
   assert.equal(publisherConnectors.find(item => item.title === "Canva")?.endpoint, "https://api.canva.com/connect/v1/mcp");
   assert.equal(publisherConnectors.find(item => item.title === "Higgsfield")?.endpoint, "https://mcp.higgsfield.ai/mcp");
+});
+
+
+test("provider logos are assigned by publisher host rather than an arbitrary connection label", () => {
+  assert.equal(knownBrandLogo("api.openai.com"), "/brand/logos/openai.svg");
+  assert.equal(knownBrandLogo("mcp.supabase.com"), "/brand/logos/supabase.svg");
+  assert.equal(knownBrandLogo("openrouter.ai"), "/brand/logos/openrouter.svg");
+  assert.equal(knownBrandLogo("api.openai.com.evil.example"), "");
+  assert.equal(knownBrandLogo("unknown.example"), "");
+  assert.equal(NEMOTRON_TEST_MODEL, "nvidia/nemotron-3.5-lightning:free");
 });

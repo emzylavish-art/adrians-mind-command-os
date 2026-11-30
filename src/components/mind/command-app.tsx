@@ -5455,11 +5455,10 @@ ${message.content}`;
   async function speakChatTurn(transcript: string, options?: { stay?: boolean; provider?: string; taskId?: string; answerRequest?: SpeakRetryParams["answerRequest"] }) {
     const scope = pinnedSpeakScope?.owner === draftOwner ? pinnedSpeakScope : null;
     if (!options?.answerRequest) {
-      const pinnedThread = scope ? wsRef.current.chats.find(item => item.id === (scope.chatId ?? liveThread.current?.id)) : active;
+      const pinnedThread = wsRef.current.chats.find(item => item.id === (scope ? scope.chatId ?? liveThread.current?.id : activeId));
       const receipt = await operator.execute(transcript, { notionWorkspaceId: pinnedThread?.notionWorkspaceId });
       if (receipt !== null) {
-        const thread = scope ? wsRef.current.chats.find(item => item.id === (scope.chatId ?? liveThread.current?.id)) : active;
-        if (thread && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(thread, transcript, receipt);
+        if (pinnedThread && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(pinnedThread, transcript, receipt);
         return { ok: true as const, text: receipt };
       }
     }
@@ -8645,7 +8644,7 @@ ${message.content}`;
                     setNotice("Slack stays off. No Slack login was started.");
                     return;
                   }
-                  const target = name === "MCP" ? "owner-mcp-connect" : name === "Notion" ? "owner-notion-search" : name === "OpenAI" || name === "Claude" || name === "Gemini" || name === "OpenRouter" ? "owner-api-connect" : null;
+                  const target = name === "MCP" ? "owner-mcp-connect" : name === "Notion" ? "owner-notion-search" : ["OpenAI", "Claude", "Gemini", "OpenRouter", "Nemotron", "Grok"].includes(name) ? "owner-api-connect" : null;
                   if (!target) return;
                   window.dispatchEvent(new CustomEvent("adrian-open-connect", { detail: { name } }));
                   const node = document.getElementById(target);
@@ -9142,6 +9141,7 @@ ${message.content}`;
                   onOpenConnect={(name) => {
                     setView("connected");
                     setCardFocus({ id: name === "Notion" ? "connection-notion" : name === "MCP" ? "owner-mcp-connect" : "owner-api-connect" });
+                    window.setTimeout(() => window.dispatchEvent(new CustomEvent("adrian-open-connect", { detail: { name } })), 100);
                   }}
                 />
                 <p className="mt-4 rounded-panel border border-line p-3 text-sm">Workspace storage: {databasePill}. {databaseDetail}</p>

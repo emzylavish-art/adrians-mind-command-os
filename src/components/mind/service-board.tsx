@@ -1,5 +1,6 @@
 import { AudioLines, Image, Monitor, Search, Cpu } from "lucide-react";
 import { ConnectorDirectory } from "./connector-directory";
+import { knownBrandLogo } from "@/lib/mind/connector-directory";
 import { rememberOAuthReturn } from "@/lib/mind/connectors/oauth-return";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
@@ -113,7 +114,7 @@ export function ServiceBoard({
 }: {
   grokConfigured: boolean | null;
   providers?: { id: string; label: string; defaultModel: string; host: string; hasKey: boolean; status: string }[];
-  savedMcp?: { id: string; label: string; state: string; tools: { name: string }[] }[];
+  savedMcp?: { id: string; label: string; host?: string; state: string; tools: { name: string }[] }[];
   onSetup: (message: string) => void;
   notion?: { state: string; detail: string } | null;
   mcp?: { state: string; detail: string } | null;
@@ -320,7 +321,7 @@ export function ServiceBoard({
             <div id="owner-service-board" className="service-board plugin-links">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
-                <div className="plugin-link__main"><div><p className="font-semibold">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
+                <div className="plugin-link__main">{knownBrandLogo(server.host) ? <img className="service-mark shrink-0" src={knownBrandLogo(server.host)} alt="" width={28} height={28} /> : null}<div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
                 <button className="min-h-11 text-accent" onClick={() => openSavedRow("connection-" + server.id)}>Review tools</button>
               </article>)}
             </div>
@@ -336,7 +337,7 @@ export function ServiceBoard({
             <h3>Model providers</h3>
             {matchesSearch(grok) && <p className="text-sm">{grok.name} · {grok.state}</p>}
             {foundProviders.map((provider) => <article key={provider.id} className="plugin-link">
-              <div><p className="font-semibold">{provider.label}</p><p className="text-sm text-muted">{provider.hasKey ? "Key saved" : "Key missing"} · {provider.defaultModel || "No model selected"} · {provider.status}</p></div>
+              <div className="plugin-link__main">{knownBrandLogo(provider.host) ? <img className="service-mark shrink-0" src={knownBrandLogo(provider.host)} alt="" width={28} height={28} /> : null}<div className="min-w-0"><p className="font-semibold break-words">{provider.label}</p><p className="text-sm text-muted [overflow-wrap:anywhere]">{provider.hasKey ? "Key saved" : "Key missing"} · {provider.defaultModel || "No model selected"} · {provider.status}</p></div></div>
               <button className="min-h-11 text-accent" onClick={() => openSavedRow("provider-" + provider.id)}>Manage provider</button>
             </article>)}
             <button className="min-h-11 text-accent" onClick={() => openSavedRow("owner-api-connect")}>Add model provider</button>

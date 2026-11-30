@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ActionOverlay, rememberMenuAnchor } from "@/components/mind/conversation-menu";
+import { knownBrandLogo, NEMOTRON_TEST_MODEL } from "@/lib/mind/connector-directory";
 import { customProviderBlockReason, modelPurpose, textModelBlockReason } from "@/lib/mind/provider-catalog";
 import { getBearerToken, signOut } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
@@ -28,14 +29,8 @@ const PROVIDER_LOGOS: Partial<Record<ProviderKind, string>> = {
   gemini: "/brand/logos/gemini.svg",
 };
 
-function providerLogo(label: string) {
-  const name = label.toLowerCase();
-  if (name.includes("openrouter")) return PROVIDER_LOGOS.openrouter;
-  if (name.includes("anthropic") || name.includes("claude")) return PROVIDER_LOGOS.anthropic;
-  if (name.includes("gemini")) return PROVIDER_LOGOS.gemini;
-  if (name.includes("xai") || name.includes("grok")) return PROVIDER_LOGOS.xai;
-  if (name.includes("openai")) return PROVIDER_LOGOS.openai;
-  return null;
+function providerLogo(host: string) {
+  return knownBrandLogo(host) || null;
 }
 
 async function api(action: Record<string, unknown> | null, ownerId: string): Promise<Record<string, unknown>> {
@@ -113,14 +108,14 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   useEffect(() => {
     const open = (event: Event) => {
       const name = (event as CustomEvent<{ name?: string }>).detail?.name;
-      const kindByName: Record<string, ProviderKind> = { OpenAI: "openai", Claude: "anthropic", Gemini: "gemini", OpenRouter: "openrouter" };
+      const kindByName: Record<string, ProviderKind> = { OpenAI: "openai", Claude: "anthropic", Gemini: "gemini", OpenRouter: "openrouter", Nemotron: "openrouter", Grok: "xai" };
       const next = name ? kindByName[name] : undefined;
       if (!next) return;
       setKind(next);
       setApiKey("");
-      setInitialModel("");
+      setInitialModel(name === "Nemotron" ? NEMOTRON_TEST_MODEL : "");
       setBaseUrl(PRESETS[next]);
-      setLabel(next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : "Gemini");
+      setLabel(name === "Nemotron" ? "OpenRouter · Nemotron" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "xai" ? "xAI" : "Gemini");
       window.setTimeout(() => document.getElementById("owner-api-key")?.focus(), 50);
     };
     window.addEventListener("adrian-open-connect", open);
@@ -181,6 +176,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
       <h3 className="font-semibold">Custom AI APIs and models</h3>
       <p className="mt-1 text-muted">Connect OpenAI-compatible, Anthropic or Gemini APIs, discover supported models, then choose a model from chat. Your key is encrypted on the server. Some providers require a manually entered model ID.</p>
       <EnvironmentModelCatalogPanel catalogs={environmentCatalogs} busy={loading} onRefresh={provider => { void run({ action: "discover-environment", provider }, "Provider model metadata refreshed. No inference was run; your selected model was preserved."); }} />
+      {kind === "openrouter" && <p className="mt-3 text-sm text-muted">Use a free model ID ending in :free. <a className="text-accent underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Manage OpenRouter API keys</a>. Free NVIDIA endpoints can retain data; use non-confidential, non-personal test prompts.</p>}
       <div className="provider-identity mt-4" aria-live="polite">
         {PROVIDER_LOGOS[kind] ? <img src={PROVIDER_LOGOS[kind]} alt="" width={28} height={28} /> : <span className="provider-identity__custom" aria-hidden="true">API</span>}
         <div><p className="font-semibold">{label || "Custom API"}</p><p className="text-xs text-muted">Select a provider, then add only the credentials you intend to use.</p></div>
@@ -248,7 +244,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
             onPointerCancel={(event) => window.clearTimeout(Number(event.currentTarget.dataset.hold))}
           >
             <div className="flex min-w-0 flex-wrap items-start gap-3">
-              {providerLogo(`${row.label} ${row.host}`) ? <img className="size-7 shrink-0 rounded" src={providerLogo(`${row.label} ${row.host}`)!} alt="" width={28} height={28} /> : <span className="provider-identity__custom shrink-0" aria-hidden="true">API</span>}
+              {providerLogo(row.host) ? <img className="size-7 shrink-0 rounded" src={providerLogo(row.host)!} alt="" width={28} height={28} /> : <span className="provider-identity__custom shrink-0" aria-hidden="true">API</span>}
               <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <p className="font-semibold">{row.label}</p>
                 <p className="text-xs text-muted">{row.host} · {row.status.replaceAll("_", " ")} · {row.models.length} model(s)</p>

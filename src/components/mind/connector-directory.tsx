@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
+import { useEffect, useState, type ReactNode } from "react";
+import { readConnectorRegistryPage } from "@/lib/mind/server";
+import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, parseApiDirectory, publisherConnectors, registryPageAdvance, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
 type BrowseMode = "All" | "Featured" | "MCP servers" | "API directory";
 type RemoteSetup = (label: string, url: string) => void;
@@ -13,41 +14,36 @@ function BrandImage({ src }: { src: string }) {
 }
 
 function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup }) {
-  const [cursor, setCursor] = useState("");
+  const [trail, setTrail] = useState<string[]>([""]);
+  const [pageIndex, setPageIndex] = useState(0);
+  const cursor = trail[pageIndex] ?? "";
   const [next, setNext] = useState("");
   const [items, setItems] = useState<RemoteListing[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error" | "stalled">("loading");
-  const visited = useRef<string[]>([]);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
-    const deadline = window.setTimeout(() => controller.abort(), 12000);
     let mounted = true;
     const delay = window.setTimeout(async () => {
       try {
-        const response = await fetch(registryPageUrl(query, cursor), { credentials: "omit", referrerPolicy: "no-referrer", signal: controller.signal });
-        if (!response.ok) throw new Error("Registry unavailable");
-        const page = parseRegistryPage(await response.json());
+        const page = await readConnectorRegistryPage({ data: { query, cursor } });
+        if (!page.ok) throw new Error(page.error);
         if (!mounted) return;
-        setItems(previous => {
-          const merged = new Map(previous.map(item => [item.id, item]));
-          for (const item of page.items) merged.set(item.id, item);
-          return [...merged.values()];
-        });
-        const advance = registryPageAdvance(cursor, page.cursor, visited.current);
-        if (!visited.current.includes(cursor)) visited.current.push(cursor);
+        setItems([...new Map(page.items.map(item => [item.id, item])).values()]);
+        const advance = registryPageAdvance(cursor, page.cursor, trail.slice(0, pageIndex + 1));
         setNext(advance.cursor);
         setState(advance.repeated ? "stalled" : "ready");
       } catch {
         if (mounted) setState("error");
-      } finally {
-        window.clearTimeout(deadline);
       }
-    }, 300);
-    return () => { mounted = false; controller.abort(); window.clearTimeout(delay); window.clearTimeout(deadline); };
-  }, [query, cursor, attempt]);
+    }, 350);
+    return () => { mounted = false; window.clearTimeout(delay); };
+  }, [query, cursor, attempt, pageIndex, trail]);
+  function navigate(index: number, nextCursor?: string) {
+    if (nextCursor !== undefined) setTrail(previous => [...previous.slice(0, pageIndex + 1), nextCursor]);
+    setItems([]); setNext(""); setState("loading"); setPageIndex(index);
+  }
   return <div className="space-y-2">
-    <p className="text-xs text-muted">{items.length.toLocaleString()} loaded MCP listings. Publisher information and setup options are not evidence of authorization.</p>
+    <p className="text-xs text-muted">Official MCP Registry · Page {pageIndex + 1} · {items.length.toLocaleString()} results. Only this page is rendered. Listings are not proof of authorization or working tools.</p>
     {items.map(item => <details key={item.id} className="rounded-panel border border-line p-3">
       <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={item.logo} /><span className="min-w-0"><strong className="block break-words">{item.title}</strong><span className="block text-xs text-muted">{item.endpoints.length ? "Review connection setup" : "Publisher setup required"}</span></span></span></summary>
       <div className="mt-2 space-y-2 break-words text-sm">
@@ -60,9 +56,9 @@ function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup 
     </details>)}
     {state === "loading" && <p role="status" className="text-sm text-muted">Loading servers…</p>}
     {state === "error" && <p role="status" className="text-sm">The registry could not be loaded. <button type="button" className="min-h-11 text-accent" onClick={() => { setState("loading"); setAttempt(n => n + 1); }}>Retry</button></p>}
-    {state === "stalled" && <p role="status" className="text-sm">The registry repeated a page cursor. Earlier results are retained; the full catalog could not be verified. <button type="button" className="min-h-11 text-accent" onClick={() => { visited.current = []; setCursor(""); setNext(""); setState("loading"); setAttempt(n => n + 1); }}>Restart registry paging</button></p>}
+    {state === "stalled" && <p role="status" className="text-sm">The registry repeated a page cursor. The full catalog could not be verified. <button type="button" className="min-h-11 text-accent" onClick={() => { setTrail([""]); navigate(0); setAttempt(n => n + 1); }}>Restart registry paging</button></p>}
     {state === "ready" && items.length === 0 && <p className="text-sm text-muted">No active servers on the loaded pages.</p>}
-    {state === "ready" && next && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => { setState("loading"); setCursor(next); }}>Load more servers</button>}
+    <div className="flex flex-wrap gap-2">{pageIndex > 0 && <button type="button" disabled={state === "loading"} className="min-h-11 rounded-panel border border-line px-3" onClick={() => navigate(pageIndex - 1)}>Previous page</button>}{state === "ready" && next && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => navigate(pageIndex + 1, next)}>Next page of servers</button>}</div>
   </div>;
 }
 
@@ -111,9 +107,13 @@ const categories = ["All", "Communication", "Productivity", "Developer", "Creati
 function featuredCategory(title: string) {
   if (title === "Gmail") return "Communication";
   if (["Notion", "Google Drive", "Google Calendar"].includes(title)) return "Productivity";
-  if (["OpenAI API", "Gemini"].includes(title)) return "AI models";
+  if (["OpenAI API", "Gemini", "OpenRouter", "Nemotron", "Claude", "Grok"].includes(title)) return "AI models";
   if (title === "YouTube") return "Creativity";
   return "Developer";
+}
+function modelSetupName(name: string): DirectoryModelName | null {
+  if (name === "OpenAI API") return "OpenAI";
+  return ["Gemini", "OpenRouter", "Nemotron", "Claude", "Grok"].includes(name) ? name as DirectoryModelName : null;
 }
 function isNativeOauth(name: string): name is DirectoryOauthName {
   return ["Vercel", "GitHub", "Notion", "Gmail", "Google Drive", "Google Calendar", "YouTube"].includes(name);
@@ -141,7 +141,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
           <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
               {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
-              {(item.title === "OpenAI API" || item.title === "Gemini") && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => openProvider(item.title === "Gemini" ? "Gemini" : "OpenAI")}>Set up API key</button>}
+              {modelSetupName(item.title) && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => { const name = modelSetupName(item.title); if (name) openProvider(name); }}>Set up API key</button>}
               {isNativeOauth(item.title) && oauthAction(item.title)}
               <a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a>
             </div>
