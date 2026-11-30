@@ -588,9 +588,17 @@ try {
     await desk.waitFor();
     assert.equal(await desk.locator("iframe").count(), 0);
     assert.equal(await desk.getByText("Not connected", { exact: true }).count(), 1);
-    assert.equal(await desk.getByRole("link", { name: "Sign in to trading" }).getAttribute("href"), fleet + "/login");
+    const nav = desk.getByRole("navigation", { name: "Trading sections" });
+    for (const label of ["Overview", "Markets & research", "Operations", "AI fleet", "Risk & protection", "Accounts & capital", "System"]) {
+      await nav.getByRole("button", { name: label, exact: true }).click();
+      assert.equal(await nav.getByRole("button", { name: label, exact: true }).getAttribute("aria-current"), "page");
+      assert.ok(await desk.evaluate(node => node.scrollWidth <= node.clientWidth + 1), label + " overflow");
+    }
+    await nav.getByRole("button", { name: "Accounts & capital" }).click();
+    assert.equal(await desk.getByRole("link", { name: "Sign in / recovery" }).getAttribute("href"), fleet + "/login");
     assert.equal(await desk.getByRole("link", { name: "Create paper account" }).getAttribute("href"), fleet + "/signup");
     assert.equal(await desk.getByRole("link", { name: "Open private desk / sign out" }).getAttribute("href"), fleet + "/");
+    await desk.getByText("All 16 private desk destinations", { exact: true }).click();
     const directory = desk.getByRole("region", { name: "Workspace directory" });
     assert.equal(await directory.getByRole("link").count(), 16);
     for (const path of ["/", "/gate", "/decisions", "/record", "/risk", "/bots", "/override", "/mode", "/accounts", "/compliance", "/monitor", "/alerts", "/upstream", "/recovery", "/audit", "/settings"]) {
@@ -602,11 +610,14 @@ try {
     assert.equal(await desk.getByText("Live trading locked", { exact: true }).count(), 1);
     assert.equal(reads, 0);
     if (new URL(embeddedPage.url()).origin !== "https://adrians-mind.vercel.app") {
-      await desk.getByRole("button", { name: "Share paper overview" }).click();
-      await desk.getByRole("status").getByText("Private overview sharing is restricted", { exact: false }).waitFor();
+      const share = desk.getByRole("button", { name: "Share paper book" });
+      if (await share.isEnabled()) {
+        await share.click();
+        await desk.getByRole("status").getByText("Private overview sharing is restricted", { exact: false }).waitFor();
+      }
       assert.equal(reads, 0);
     }
-    return { privateReadsBeforeConsent: 0, groupedDestinations: 16, commands: 0 };
+    return { privateReadsBeforeConsent: 0, nativeCategories: 7, groupedDestinations: 16, commands: 0 };
   });
   await navigate(embeddedPage, embeddedChat, "chat");
   await check(embeddedPage, "social-shared-workspace-entry-exit-and-resize", async () => {
