@@ -25,7 +25,11 @@ async function owner(request: Request) {
 
 function fail(error: unknown) {
   const message = error instanceof Error ? error.message : "Unauthorized";
-  return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+  if (message === "Unauthorized") return json({ ok: false, error: "Sign in is required." }, 401);
+  if (/\/var\/task|ENOENT|EACCES|EROFS|no such file or directory/i.test(message) || message.startsWith("Hosted Build storage")) {
+    return json({ ok: false, error: "Hosted Build storage is not writable. Pair a computer. Nothing was saved." }, 503);
+  }
+  return json({ ok: false, error: message }, 403);
 }
 
 export async function handleKimiCapabilities(request: Request): Promise<Response> {
