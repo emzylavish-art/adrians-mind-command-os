@@ -22,3 +22,27 @@ test("ambiguous or consequential operations and cancellation never invoke the tr
  const result=await runSavedRead(discovery,{allowed:async()=>true,list:async()=>[row],run});
  assert.equal(result.ok,true);assert.match(result.text,/No external tool was called/);
 });
+
+test("completed transport does not disclose results after access loss, abort, or saved revision change",async()=>{
+ const action=savedReadIntent("call tool request on Fixture API");assert.ok(action);
+ for(const scenario of ["revoked","cancelled","disabled","replaced","removed"]){
+  let permitted=true,calls=0,rows:PublicConnection[]=[row];
+  const controller=new AbortController();
+  const result=await runSavedRead(action,{
+   allowed:async()=>permitted,
+   list:async()=>rows,
+   run:async()=>{
+    calls++;
+    if(scenario==="revoked")permitted=false;
+    if(scenario==="cancelled")controller.abort();
+    if(scenario==="disabled")rows=[{...row,enabled:false}];
+    if(scenario==="replaced")rows=[{...row,revision:"b".repeat(64)}];
+    if(scenario==="removed")rows=[];
+    return {ok:true,text:"PRIVATE FIXTURE DATA"};
+   }
+  },controller.signal);
+  assert.equal(calls,1,scenario);assert.equal(result.ok,false,scenario);
+  assert.doesNotMatch(result.text,/PRIVATE FIXTURE DATA/);
+  assert.match(result.text,/No automatic retry/);
+ }
+});
