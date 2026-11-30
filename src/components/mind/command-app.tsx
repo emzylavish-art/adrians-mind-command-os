@@ -60,7 +60,7 @@ import { projectInstructionsForChat, removeProject } from "@/lib/mind/project-wo
 import { loadVoiceStages } from "@/lib/mind/voice/provider-selection";
 import { VoiceProviderSettings } from "@/components/mind/voice-provider-settings";
 import { ModelResponseSettings } from "@/components/mind/model-response-settings";
-import { canRetryAgentRequest, snapshotAgentRequest, summarizeAgentModelRounds, type AgentRequestSnapshot } from "@/lib/mind/agent-request";
+import { canRetryAgentRequest, isNativeAgentRead, snapshotAgentRequest, summarizeAgentModelRounds, type AgentRequestSnapshot } from "@/lib/mind/agent-request";
 import { loadModelControls, supportsTierReasoning } from "@/lib/mind/model-tiers";
 import { LibraryDocumentPreview } from "@/components/mind/library-document-preview";
 import { accountOriginalFileStore, prepareLibraryDocument, readAccountOriginal, saveLibraryDocument, updateLibraryDocument } from "@/lib/mind/library-documents";
@@ -4151,7 +4151,6 @@ ${message.content}`;
   }
 
   async function runPlanner(replay?: AgentRequestSnapshot) {
-    if (currentFreeOnly.current) { setAgentNote("Free-only mode is on. This action uses a separate xAI provider that may charge."); return; }
     if (ws.halted || agentBusy) return;
     if (!draftOwner || (replay && replay.ownerId !== draftOwner)) return;
     const goal = replay?.goal ?? agentGoal.trim();
@@ -4159,12 +4158,15 @@ ${message.content}`;
       setAgentNote("Write what the agent should do.");
       return;
     }
-    const plannerScope = active ? workspaceForChat(ws, active) : emptyWorkspace();
     const plannerImages = replay ? [] : pendingImages;
+    const native = isNativeAgentRead(goal, plannerImages.length, !!replay);
+    if (currentFreeOnly.current && !native) { setAgentNote("Free-only mode is on. This action uses a separate xAI provider that may charge. Explicit connected-account reads do not use a model."); return; }
+    const plannerScope = !native && active && !active.temporary ? workspaceForChat(ws, active) : emptyWorkspace();
     let requestSnapshot: AgentRequestSnapshot;
     try {
       requestSnapshot = replay ?? snapshotAgentRequest(draftOwner, `agent:${crypto.randomUUID()}`, {
-        goal, modelTier, projectId: active?.projectId ?? null, freeOnly: currentFreeOnly.current,
+        goal, modelTier, projectId: active && !active.temporary ? active.projectId ?? null : null, freeOnly: currentFreeOnly.current,
+        chatId: active && !active.temporary ? active.id : undefined, notionWorkspaceId: active?.notionWorkspaceId,
         projects: plannerScope.projects.map(project => project.name), chats: plannerScope.chats.map(chat => chat.title), notes: plannerScope.memories.map(note => note.text),
         images: plannerImages.map(image => ({ dataUrl: image.dataUrl, name: image.name, origin: image.origin })),
       });

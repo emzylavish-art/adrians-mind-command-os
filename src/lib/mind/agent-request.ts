@@ -1,12 +1,18 @@
 import type { ModelTier } from "./model-tiers.ts";
+import { nativeReadRequest } from "./native-connector-read.ts";
+
+/** A fresh text-only explicit read can bypass inference; image tasks and retries cannot change routes. */
+export function isNativeAgentRead(goal: string, attachmentCount: number, replay: boolean): boolean {
+  return !replay && attachmentCount === 0 && nativeReadRequest(goal) !== null;
+}
 
 export type AgentRequestSnapshot = Readonly<{ ownerId: string; operationId: string; modelTier: ModelTier; goal: string; body: string }>;
-export type AgentRequestInput = { goal: string; modelTier: ModelTier; projectId: string | null; freeOnly: boolean; projects: string[]; chats: string[]; notes: string[]; images: { dataUrl: string; name?: string; origin?: string }[] };
+export type AgentRequestInput = { goal: string; modelTier: ModelTier; projectId: string | null; chatId?: string; notionWorkspaceId?: string; freeOnly: boolean; projects: string[]; chats: string[]; notes: string[]; images: { dataUrl: string; name?: string; origin?: string }[] };
 
 /** A known-unsent retry reuses complete original arguments, not the currently selected chat. */
 export function snapshotAgentRequest(ownerId: string, operationId: string, input: AgentRequestInput): AgentRequestSnapshot {
   if (!ownerId || !/^[A-Za-z0-9:_-]{1,160}$/.test(operationId)) throw new Error("A verified owner and valid agent operation identity are required.");
-  const body = JSON.stringify({ ...input, operationId, taskId: operationId });
+  const body = JSON.stringify({ ...input, expectedOwnerId: ownerId, operationId, taskId: operationId });
   if (new TextEncoder().encode(body).byteLength > 2_500_000) throw new Error("The complete agent request is too large. Reduce its attachments explicitly; nothing was sent or truncated.");
   return Object.freeze({ ownerId, operationId, modelTier: input.modelTier, goal: input.goal, body });
 }
