@@ -576,26 +576,37 @@ try {
   const social = embeddedPage.getByTestId("adrian-social-workspace");
   await embeddedPage.goto(embeddedChat, { waitUntil: "domcontentloaded" });
   await embeddedPage.locator("#message-fixture-message").waitFor();
-  await check(embeddedPage, "trading-snapshot-loads-only-on-request", async () => {
+  await check(embeddedPage, "trading-native-directory-and-private-data-boundary", async () => {
     let reads = 0;
-    const snapshot = "https://fleet-paper-desk.operation-beat-magnus.workers.dev/";
-    await embeddedPage.route(snapshot, route => {
+    const fleet = "https://fleet-control-desk.operation-beat-magnus.workers.dev";
+    await embeddedPage.route("https://*.operation-beat-magnus.workers.dev/**", route => {
       reads++;
-      return route.fulfill({ contentType: "text/html", body: "<h1>Synthetic published snapshot</h1>" });
+      return route.abort();
     });
     await embeddedPage.locator("#workspace-sidebar").getByRole("button", { name: "Trading", exact: true }).click();
     const desk = embeddedPage.getByRole("region", { name: "Paper trading desk" });
     await desk.waitFor();
+    assert.equal(await desk.locator("iframe").count(), 0);
+    assert.equal(await desk.getByText("Not connected", { exact: true }).count(), 1);
+    assert.equal(await desk.getByRole("link", { name: "Sign in to trading" }).getAttribute("href"), fleet + "/login");
+    assert.equal(await desk.getByRole("link", { name: "Create paper account" }).getAttribute("href"), fleet + "/signup");
+    assert.equal(await desk.getByRole("link", { name: "Open private desk / sign out" }).getAttribute("href"), fleet + "/");
+    const directory = desk.getByRole("region", { name: "Workspace directory" });
+    assert.equal(await directory.getByRole("link").count(), 16);
+    for (const path of ["/", "/gate", "/decisions", "/record", "/risk", "/bots", "/override", "/mode", "/accounts", "/compliance", "/monitor", "/alerts", "/upstream", "/recovery", "/audit", "/settings"]) {
+      const link = directory.locator('a[href="' + fleet + path + '"]');
+      assert.equal(await link.count(), 1);
+      assert.equal(await link.getAttribute("target"), "_blank");
+      assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+    }
+    assert.equal(await desk.getByText("Live trading locked", { exact: true }).count(), 1);
     assert.equal(reads, 0);
-    assert.equal(await desk.locator("iframe").count(), 0);
-    assert.equal(await desk.getByRole("link", { name: "Open private desk in new tab" }).getAttribute("href"), "https://fleet-control-desk.operation-beat-magnus.workers.dev/login");
-    await desk.getByRole("button", { name: "View published snapshot" }).click();
-    await desk.frameLocator("iframe").getByRole("heading", { name: "Synthetic published snapshot" }).waitFor();
-    assert.equal(reads, 1);
-    assert.equal(await desk.locator("iframe").getAttribute("sandbox"), "");
-    await desk.getByRole("button", { name: "Close snapshot" }).click();
-    assert.equal(await desk.locator("iframe").count(), 0);
-    return { externalReadsBeforeOpen: 0, syntheticReads: reads, commands: 0 };
+    if (new URL(embeddedPage.url()).origin !== "https://adrians-mind.vercel.app") {
+      await desk.getByRole("button", { name: "Share paper overview" }).click();
+      await desk.getByRole("status").getByText("Private overview sharing is restricted", { exact: false }).waitFor();
+      assert.equal(reads, 0);
+    }
+    return { privateReadsBeforeConsent: 0, groupedDestinations: 16, commands: 0 };
   });
   await navigate(embeddedPage, embeddedChat, "chat");
   await check(embeddedPage, "social-shared-workspace-entry-exit-and-resize", async () => {
