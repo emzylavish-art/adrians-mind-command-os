@@ -208,6 +208,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const [visited,setVisited]=useState(false);
   const [paperclip,setPaperclip]=useState<Awaited<ReturnType<typeof paperclipStatus>>|null>(null),[paperclipBusy,setPaperclipBusy]=useState(false);
   const paperclipGuard=useRef(true);useEffect(()=>{paperclipGuard.current=true;return()=>{paperclipGuard.current=false;};},[]);
+  useEffect(()=>{if(identityRejected){setMetadata(null);setSelectedMetadata(null);setPaperclip(null);setNavigation(["nexus"]);setQuery("");setFavorites([]);}},[identityRejected]);
   const refreshPaperclip=async()=>{if(!ownerId||paperclipBusy)return;setPaperclipBusy(true);try{const result=await paperclipStatus();if(paperclipGuard.current)setPaperclip(result);}catch{if(paperclipGuard.current)setPaperclip({state:"unavailable",message:"Paperclip status was not confirmed.",agents:[],runs:[],checkedAt:new Date().toISOString()});}finally{if(paperclipGuard.current)setPaperclipBusy(false);}};
   const records=useMemo(()=>{
     const rows:NexusRecord[]=[...(snapshot?.supplement??[]),...(snapshot?.inventory?.records??[])];
