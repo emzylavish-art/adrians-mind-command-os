@@ -64,7 +64,7 @@ export async function saveConnectedMcp(
     ...input,
     kind: "mcp",
     auth: input.token ? "bearer" : "none",
-  }, deps);
+  }, { ...deps, isHalted: (owner) => halted(owner, deps) });
   if (!saved.ok) return saved;
   const servers = await listConnectedMcp(db, userId);
   return { ok: true, servers, savedId: saved.connection.id };
