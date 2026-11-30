@@ -49,7 +49,7 @@ export function readPaperOverview(message: unknown, nonce: string): PaperOvervie
     generatedAt: present && typeof at === "string" && at.length <= 40 && Number.isFinite(Date.parse(at)) ? at : null,
     equity: present ? finite(s.equity) : null,
     cash: present ? finite(s.cash) : null,
-    openPositions: present ? count(s.openPositions) : null,
+    openPositions: present && s.role === "owner" ? count(s.openPositions) : null,
     paused: present && s.role === "owner" ? bool(s.paused) : null,
     gateMet: present && s.role === "owner" ? bool(s.gateMet) : null,
     elapsedDays: present && s.role === "owner" ? count(s.elapsedDays) : null,
@@ -58,7 +58,8 @@ export function readPaperOverview(message: unknown, nonce: string): PaperOvervie
 
 export const BOOK_MESSAGE = "adrian-paper-book-v2";
 export const BOOK_TTL_MS = 10 * 60 * 1000;
-type Row = Record<string, string | number | boolean | null>;
+export type TradingRow = Record<string, string | number | boolean | null>;
+type Row = TradingRow;
 type Decision = { details: Row; judges: Row[] | null };
 export type PaperBook = PaperOverview & {
   positions: Row[] | null;
@@ -71,19 +72,26 @@ export type PaperBook = PaperOverview & {
   metrics: Row | null;
   audit: Row[] | null;
   forecasts: Row[] | null;
+  actions: Row[] | null;
+  checks: Row[] | null;
+  clockStartedAt: string | null;
+  pauseReason: string | null;
+  humanAlert: boolean | null;
 };
 const schema = {
   position: { symbol: "s", side: "s", status: "s", size: "n", entry: "n", mark: "n", pnl: "n", openedAt: "s", closedAt: "s" },
-  decision: { symbol: "s", direction: "s", status: "s", riskStatus: "s", confidence: "n", size: "n", timestamp: "s", critic: "s", riskReason: "s" },
+  decision: { symbol: "s", direction: "s", status: "s", riskStatus: "s", confidence: "n", size: "n", timestamp: "s", critic: "s", riskReason: "s", forecastStatus: "s", forecastRefusal: "s" },
   judge: { role: "s", direction: "s", confidence: "n" },
-  agent: { name: "s", loaded: "b", heartbeatAge: "n" },
-  curve: { date: "s", equity: "n" },
-  transaction: { kind: "s", amount: "n", timestamp: "s" },
+  agent: { name: "s", loaded: "b", heartbeatAge: "n", lastHeartbeat: "s" },
+  curve: { date: "s", equity: "n", realized: "n", unrealized: "n", fees: "n", net: "n" },
+  transaction: { kind: "s", amount: "n", timestamp: "s", status: "s" },
   risk: { name: "s", value: "n" },
-  gate: { reason: "s", closedTrades: "n", approval: "b", expectancy: "b", soakMet: "b", promotionAllowed: "b" },
-  metrics: { drawdown: "n", fees: "n", riskVetoRate: "n", eventsPerMinute: "n", decisionLatency: "n" },
+  gate: { reason: "s", closedTrades: "n", approval: "b", expectancy: "b", soakMet: "b", promotionAllowed: "b", forecastDays: "n", requiredDays: "n", daysMet: "b", noRiskBreach: "b", closedTradesMet: "b", drawdownMet: "b", noCriticalCrash: "b", soakSeconds: "n", requiredSoakSeconds: "n" },
+  metrics: { drawdown: "n", fees: "n", riskVetoRate: "n", eventsPerMinute: "n", decisionLatency: "n", feesToday: "n", feesPerDay: "n", forecastToFillMs: "n", forecastToFillSamples: "n" },
   audit: { action: "s", timestamp: "s", live: "b" },
   forecast: { symbol: "s", timestamp: "s", modelStatus: "s", method: "s" },
+  action: { action: "s", state: "s", status: "n", timestamp: "s" },
+  check: { name: "s", ok: "b", reason: "s" },
 } as const;
 type Shape = Record<string, "s" | "n" | "b">;
 function project(value: unknown, shape: Shape): Row | null {
@@ -111,33 +119,47 @@ export function readPaperBook(message: unknown, nonce: string): PaperBook | null
     risk: owner ? rows(s.risk, 20, schema.risk) : null, gate: owner ? project(s.gate, schema.gate) : null,
     metrics: owner ? project(s.metrics, schema.metrics) : null, audit: owner ? rows(s.audit, 40, schema.audit) : null,
     forecasts: owner ? rows(s.forecasts, 20, schema.forecast) : null,
+    actions: owner ? rows(s.actions, 30, schema.action) : null,
+    checks: owner ? rows(s.checks, 20, schema.check) : null,
+    clockStartedAt: owner && typeof s.clockStartedAt === "string" && s.clockStartedAt.length <= 40 && Number.isFinite(Date.parse(s.clockStartedAt)) ? s.clockStartedAt : null,
+    pauseReason: owner && typeof s.pauseReason === "string" ? s.pauseReason.slice(0,240).replace(/[\u0000-\u001f\u007f]/g," ") : null,
+    humanAlert: owner ? bool(s.humanAlert) : null,
   };
 }
 
 export type SharedBook = { book: PaperBook; receivedAt: number };
 let active: (SharedBook & { owner: string }) | null = null;
-export function clearSharedBook() { active = null; }
+const sharedListeners = new Set<() => void>();
+function publishBookChange() { for (const listener of sharedListeners) listener(); }
+export function subscribeSharedBook(listener: () => void) { sharedListeners.add(listener); return () => { sharedListeners.delete(listener); }; }
+export function clearSharedBook() { if (active) { active = null; publishBookChange(); } }
 export function shareBook(owner: string, book: PaperBook, now = Date.now()) {
   if (!owner || owner === "dev-user") return false;
+  if (!Number.isFinite(now)) return false;
   active = { owner, book, receivedAt: now };
+  publishBookChange();
   return true;
 }
 export function sharedBook(owner: string | null | undefined, now = Date.now()): SharedBook | null {
-  if (active && (now < active.receivedAt || now - active.receivedAt >= BOOK_TTL_MS)) active = null;
+  if (active && (!Number.isFinite(now) || now < active.receivedAt || now - active.receivedAt >= BOOK_TTL_MS)) active = null;
   if (!active || !owner || active.owner !== owner) return null;
   return { book: active.book, receivedAt: active.receivedAt };
 }
-export type TradingRead = "overview" | "positions" | "decisions" | "agents" | "risk" | "forecasts" | "performance" | "audit" | "capital" | "architecture" | "tools";
+export type TradingRead = "overview" | "positions" | "decisions" | "agents" | "risk" | "forecasts" | "performance" | "audit" | "capital" | "architecture" | "tools" | "health" | "controls";
 export function tradingReadIntent(input: string): TradingRead | null {
   const t = input.trim().toLowerCase().replace(/[.!?]+$/, "");
-  const explicit = /^\/?trading\s+(overview|positions|decisions|agents|risk|forecasts|performance|audit|capital|architecture|tools)$/.exec(t);
+  const explicit = /^\/?trading\s+(overview|positions|decisions|agents|risk|forecasts|performance|audit|capital|architecture|tools|health|controls)$/.exec(t);
   if (explicit) return explicit[1] as TradingRead;
   if (/^(?:what is|what are|explain|describe) (?:a|an|the concept of)\b/.test(t)) return null;
   if (!/^(?:please |eve[, ]+)?(?:what|which|why|how|is|are|show|list|read|check|explain|describe|tell me)\b/.test(t)) return null;
   if (/\b(?:place|execute|buy|sell|deposit|withdraw|unlock|change|delete|write|modify|send|create|build|implement)\b/.test(t)) return null;
-  if (!/\b(?:trading|paper account|paper positions|paper trades|paper equity|paper balance|fleet|risk veto|trading gate)\b/.test(t)) return null;
+  const contextual = /^(?:what|which|why|how|is|are|show|list|read|check|explain|describe|tell me)\b.*\b(?:my|our|the|this)\b.*\b(?:trading|paper account|paper positions|paper trades|paper equity|paper balance|fleet|risk veto|trading gate)\b/.test(t) || /\b(?:trading|paper account|paper positions|paper trades|paper equity|paper balance|fleet|risk veto|trading gate)\b/.test(t);
+  const explicitAccountRead = /^(?:which trades are open|what trades are open|why did (?:the )?risk reject (?:a|the|this) trade|which agents are working|what is my paper account balance|what are the latest paper forecasts)$/.test(t);
+  if (!contextual && !explicitAccountRead) return null;
   if (/architecture|interface|schema|integration|technical|api|diagnostic/.test(t)) return "architecture";
   if (/tools|capabilities/.test(t)) return "tools";
+  if (/receipts?|control history|commands? status|pending controls/.test(t)) return "controls";
+  if (/health|online|offline|runtime|stale|broken|unavailable|alerts?|uptime|connection/.test(t)) return "health";
   if (/forecasts?|predictions?/.test(t)) return "forecasts";
   if (/gate|risk|drawdown|veto|reject/.test(t)) return "risk";
   if (/agents?|bots?|workers?/.test(t)) return "agents";
@@ -158,7 +180,7 @@ function renderRows(label: string, list: Row[] | null, limit = 12): string {
 export function tradingReadReceipt(intent: TradingRead, owner: string | null | undefined, halted: boolean, now = Date.now()): string {
   if (halted) return "Emergency stop is on. No Trading read ran.";
   if (!owner || owner === "dev-user") return "Sign in to Adrian’s Mind OS before reading Trading.";
-  if (intent === "tools") return "Trading read-only tools: trading overview, trading positions, trading decisions, trading agents, trading risk, trading forecasts, trading performance, trading audit, trading capital, trading architecture. Private records require explicit sharing from the Trading workspace. No order or wallet commands are available.";
+  if (intent === "tools") return "Trading read-only tools: trading overview, trading positions, trading decisions, trading agents, trading risk, trading forecasts, trading performance, trading audit, trading capital, trading health, trading controls, trading architecture. Private records require explicit sharing from the Trading workspace. No order or wallet commands are available.";
   if (intent === "architecture") return "Trading architecture: private FastAPI doorman → authenticated bridge → Cloudflare desk → consent-bound, allowlisted paper book → temporary Adrian session → EVE operator reads in Chat, Build, Speak and Intelligence. The desk retains its own authentication and paper controls. Trading is hard-locked against live orders. No credentials or arbitrary command interfaces are shared. This describes the implemented branch contract, not a live connectivity check.";
   const current = sharedBook(owner, now);
   if (!current) return "Trading data is not shared or has expired. Open Trading, sign into the private desk and choose Share paper book. I cannot infer balances or current fleet status. No order was sent.";
@@ -170,10 +192,12 @@ export function tradingReadReceipt(intent: TradingRead, owner: string | null | u
     case "positions": body = renderRows("Positions", b.positions); break;
     case "decisions": body = b.decisions === null ? "Decisions: unavailable for this book." : b.decisions.length ? b.decisions.slice(0, 5).map(({ judges, details }) => fields(details) + "\n" + renderRows("Judge votes", judges, 12)).join("\n\n") : "No decisions in this snapshot."; break;
     case "agents": body = renderRows("Worker readings at snapshot time", b.agents); break;
-    case "risk": body = "Paused: " + renderValue(b.paused) + " · Gate met: " + renderValue(b.gateMet) + " · Full paper days: " + renderValue(b.elapsedDays) + "\n" + (b.gate ? fields(b.gate) : "Gate detail unavailable.") + "\n" + renderRows("Risk limits", b.risk); break;
+    case "risk": body = "Pause reason: " + renderValue(b.pauseReason) + " · Paused: " + renderValue(b.paused) + " · Gate met: " + renderValue(b.gateMet) + " · Full paper days: " + renderValue(b.elapsedDays) + "\n" + (b.gate ? fields(b.gate) : "Gate detail unavailable.") + "\n" + renderRows("Risk limits", b.risk); break;
     case "forecasts": body = renderRows("Recorded forecast events (not current prices)", b.forecasts); break;
     case "performance": body = (b.metrics ? fields(b.metrics) : "Performance metrics unavailable.") + "\n" + renderRows("Recent equity observations", b.curve?.slice(-12) ?? null); break;
     case "audit": body = renderRows("Ledger audit", b.audit); break;
+    case "health": body = "Human alert: " + renderValue(b.humanAlert) + " · Pause reason: " + renderValue(b.pauseReason) + "\n" + renderRows("Worker readings", b.agents) + "\n" + renderRows("Infrastructure evidence", b.checks); break;
+    case "controls": body = renderRows("Paper control receipts (response recorded is not proof of runtime effect)", b.actions); break;
     case "capital": body = "Paper equity (USDT): " + renderValue(b.equity) + " · Paper cash (USDT): " + renderValue(b.cash) + "\n" + renderRows("Paper cash movements", b.transactions); break;
     default: body = "Paper equity (USDT): " + renderValue(b.equity) + " · Paper cash (USDT): " + renderValue(b.cash) + " · Open positions: " + renderValue(b.openPositions) + " · Paused: " + renderValue(b.paused) + " · Gate met: " + renderValue(b.gateMet);
   }
