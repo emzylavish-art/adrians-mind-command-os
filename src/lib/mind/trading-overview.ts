@@ -132,6 +132,7 @@ export function tradingReadIntent(input: string): TradingRead | null {
   const t = input.trim().toLowerCase().replace(/[.!?]+$/, "");
   const explicit = /^\/?trading\s+(overview|positions|decisions|agents|risk|forecasts|performance|audit|capital|architecture|tools)$/.exec(t);
   if (explicit) return explicit[1] as TradingRead;
+  if (/^(?:what is|what are|explain|describe) (?:a|an|the concept of)\b/.test(t)) return null;
   if (!/^(?:please |eve[, ]+)?(?:what|which|why|how|is|are|show|list|read|check|explain|describe|tell me)\b/.test(t)) return null;
   if (/\b(?:place|execute|buy|sell|deposit|withdraw|unlock|change|delete|write|modify|send|create|build|implement)\b/.test(t)) return null;
   if (!/\b(?:trading|paper account|paper positions|paper trades|paper equity|paper balance|fleet|risk veto|trading gate)\b/.test(t)) return null;
