@@ -49,7 +49,16 @@ export function TradingFrame({page,pages,onNavigate,book,freshness,receivedAt,ex
     <div className="at-layout">
       <aside className="at-sidebar">
         <div className="at-brand"><img className="at-brand-mark" src="/trading/trading-welcome.webp" width="65" height="65" alt="" decoding="async"/><div><strong>Adrian Trading</strong><span>Adrian’s Mind OS</span></div></div>
-        <nav className="at-nav" aria-label="Trading sections">{pages.map(p=><button type="button" key={p.id} aria-current={page===p.id?"page":undefined} onClick={()=>onNavigate(p.id)}><TradingGlyph name={p.id}/><span>{p.label}</span></button>)}</nav>
+        <nav className="at-nav" aria-label="Trading sections">
+          {pages.map(p=><button type="button" key={p.id} className={["overview","markets","operations"].includes(p.id)?"at-nav-primary":"at-nav-secondary"} aria-label={p.label} aria-current={page===p.id?"page":undefined} onClick={()=>onNavigate(p.id)}><TradingGlyph name={p.id}/><span className="at-nav-full">{p.label}</span><span aria-hidden="true" className="at-nav-short">{p.id==="markets"?"Markets":p.id==="operations"?"Operations":p.label}</span></button>)}
+          <label className="at-mobile-more" data-active={!["overview","markets","operations"].includes(page)}>
+            <TradingGlyph name="system"/>
+            <select aria-label="More Trading sections" value={["overview","markets","operations"].includes(page)?"":page} onChange={e=>{const target=pages.find(p=>p.id===e.target.value);if(target)onNavigate(target.id);}}>
+              <option value="" disabled>More</option>
+              {pages.filter(p=>!["overview","markets","operations"].includes(p.id)).map(p=><option key={p.id} value={p.id}>{p.id==="fleet"?"AI fleet":p.id==="risk"?"Risk":p.id==="accounts"?"Accounts":"System"}</option>)}
+            </select>
+          </label>
+        </nav>
         <div className="at-rail-foot"><WorkspaceEmblem id="adrian"/><div><strong>Trading workspace</strong><span>Paper environment</span></div></div>
       </aside>
       <div className="at-main">
@@ -175,6 +184,12 @@ export function ReferenceOverview({book,onNavigate,watchlist,onWatch,mode,range,
         <button type="button" className="at-button at-wide" onClick={()=>onNavigate("markets")}>Manage watchlist <TradingGlyph name="arrow"/></button><p className="at-micro">Recorded open-position marks only. No live exchange quote or 24h change feed.</p>
       </Panel>
     </div>
+    <section className="at-mobile-directory" aria-label="Trading category shortcuts">
+      <div className="at-mobile-directory-title"><strong>Explore Trading</strong><span>Choose a category</span></div>
+      <div className="at-mobile-directory-grid">
+        {([{id:"markets",label:"Markets & watchlist"},{id:"operations",label:"Positions & decisions"},{id:"fleet",label:"AI fleet"},{id:"risk",label:"Risk & protection"},{id:"accounts",label:"Accounts & capital"},{id:"system",label:"System"}] as const).map(item=><button key={item.id} type="button" onClick={()=>onNavigate(item.id)}><TradingGlyph name={item.id}/><span>{item.label}</span><TradingGlyph name="arrow"/></button>)}
+      </div>
+    </section>
     <div className="at-bottom">
       <Panel name="fleet" title="AI fleet" action={<Jump onClick={()=>onNavigate("fleet")}>Manage fleet</Jump>}>{agents.map(a=>{const row=book?.agents?.find(r=>r.name===a.name);const value=row?workerReading(row,book?.bridgeFresh??null):"Not shared";return <div className="at-service-row" key={a.name}><span className="at-service-icon"><TradingGlyph name={a.glyph}/></span><div><strong>{a.label}</strong><small>{a.desc}</small></div><StateLabel value={value==="Recent at snapshot"?"Recent":value} description={value} good={value==="Recent at snapshot"}/></div>})}</Panel>
       <Panel name="risk" title="Risk & protection" action={<Jump onClick={()=>onNavigate("risk")}>Open</Jump>}><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="graduation"/></span><div><strong>Graduation evidence</strong><small>{n(book?.elapsedDays)} full paper days</small></div><StateLabel value={status(book?.gateMet)} good={book?.gateMet===true}/></div><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="lock"/></span><div><strong>Live trading gate</strong><small>Paper-only runtime</small></div><StateLabel value="Locked" tone="locked"/></div><div className="at-service-row"><span className="at-service-icon"><TradingGlyph name="receipt"/></span><div><strong>Control receipts</strong><small>Recorded command history</small></div><StateLabel value={book?.actions?book.actions.length+" shared":"Not shared"}/></div></Panel>
