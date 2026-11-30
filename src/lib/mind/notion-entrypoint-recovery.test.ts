@@ -36,7 +36,7 @@ function fixture(options: { loseWriteResponse?: boolean; denied?: boolean; omitB
   };
   const chat = { id: "chat-a", notionWorkspaceId: "workspace-A" };
   const wsRef = { current: { ...emptyWorkspace(), chats: [chat] } as ReturnType<typeof emptyWorkspace> };
-  const requests: Array<{ confirmed: boolean; operationId?: string; workspaceId?: string; pageId?: string | null }> = [];
+  const requests: Array<{ confirmed: boolean; operationId?: string; workspaceId?: string; pageId?: string | null; ownerId?: string; recoverOnly?: boolean }> = [];
   let pending: { run: () => void } | undefined;
   let retry: (() => void) | null = null;
   let writes = 0;
@@ -71,7 +71,8 @@ function fixture(options: { loseWriteResponse?: boolean; denied?: boolean; omitB
     mountFailure: (failure: { message: string }, callback: () => void) => ({ ...failure, retry: callback }),
     emitFailure: (_channel: string, failure: { message: string; retry: () => void }) => { lastError = failure.message; retry = failure.retry; return true; },
     listNotionWorkspaces: async () => { throw new Error("An already-bound chat must not substitute its selected workspace."); },
-    notionCommand: async ({ data }: { data: { text: string; confirmed: boolean; operationId?: string; workspaceId?: string; pageId?: string | null; cursor?: string | null } }) => {
+    notionCommand: async ({ data }: { data: { text: string; confirmed: boolean; operationId?: string; workspaceId?: string; pageId?: string | null; cursor?: string | null; ownerId?: string; recoverOnly?: boolean } }) => {
+      assert.equal(data.ownerId, "owner-a", "the client request must retain the originating account");
       requests.push({ ...data });
       if (data.cursor) {
         await new Promise<void>(resolve => { finishPage = resolve; });
@@ -152,6 +153,7 @@ test("actual CommandApp confirmation and Retry preserve operation ID and never c
   app.retry();
   await until(() => app.wsRef.current.recovery?.[0]?.state === "resolved");
   assert.equal(app.requests[2]!.confirmed, false);
+  assert.equal(app.requests[2]!.recoverOnly, true);
   assert.equal(app.requests[2]!.operationId, operationId);
   assert.equal(app.requests[2]!.workspaceId, "workspace-A");
   assert.equal(app.rows.size, 1);
@@ -169,6 +171,7 @@ test("actual CommandApp network-error Retry checks the durable operation after a
   app.retry();
   await until(() => app.wsRef.current.recovery?.[0]?.state === "resolved");
   assert.equal(app.requests[2]!.confirmed, false);
+  assert.equal(app.requests[2]!.recoverOnly, true);
   assert.equal(app.requests[2]!.operationId, operationId);
   assert.equal(app.rows.size, 1);
   assert.equal(app.writes, 1);

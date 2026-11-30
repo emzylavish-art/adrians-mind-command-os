@@ -2385,7 +2385,7 @@
       "name": "notionCommand",
       "method": "POST",
       "policy": "owner_rpc",
-      "notes": "Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId.",
+      "notes": "Verified owner and isolation via authMiddleware; expected owner is required before grant lookup, and records/dispatch are scoped by context.userId.",
       "evidence": [
         {
           "file": "src/lib/auth/middleware.ts",
@@ -2396,7 +2396,8 @@
         }
       ],
       "requiredInExport": [
-        ".middleware([authMiddleware])"
+        ".middleware([authMiddleware])",
+        "!data.ownerId || data.ownerId !== context.userId"
       ]
     },
     {

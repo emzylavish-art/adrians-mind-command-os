@@ -283,9 +283,9 @@ export const notionCommand = createServerFn({ method: "POST" })
     pageId: typeof input.pageId === "string" ? input.pageId.slice(0, 80) : null,
   }))
   .handler(async ({ data, context }): Promise<NotionTurn> => {
-    if (data.recoverOnly && data.ownerId !== context.userId) return {
+    if (!data.ownerId || data.ownerId !== context.userId) return {
       ok: false, state: "disconnected", action: "none", needsConfirmation: false, ambiguous: false,
-      pages: [], content: "", error: "The signed-in account changed. Reopen the saved Notion operation.", wrote: false, verified: false,
+      pages: [], content: "", error: "The signed-in account changed. Reopen the Notion request in its original account.", wrote: false, verified: false,
     };
     if (data.recoverOnly && (!data.workspaceId || !data.pageId || !data.operationId)) return {
       ok: false, state: "connected", action: "none", needsConfirmation: false, ambiguous: false,

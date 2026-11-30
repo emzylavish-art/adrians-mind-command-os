@@ -3116,7 +3116,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
         return;
       }
       if (confirmed && operationId) setWs((prev) => saveRecovery(prev, { id: operationId, operationId, at: new Date().toISOString(), action: "notion_operation", target: "notion", chatId: chat.id, workspaceId, pageId, text, outcome: "uncertain", message: "Notion write outcome has not been confirmed. Check this existing operation before starting another write.", state: "open" }));
-      const result = await notionCommand({ data: { text, confirmed, pageId, workspaceId, operationId, cursor, chatId: chat.id } });
+      const result = await notionCommand({ data: { ownerId: draftOwner ?? undefined, text, confirmed, pageId, workspaceId, operationId, cursor, chatId: chat.id, recoverOnly: Boolean(operationId && !confirmed) } });
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (epoch !== notionEpoch.current || wsRef.current.chats.find((item) => item.id === chat.id)?.notionWorkspaceId !== workspaceId) return;
@@ -5155,7 +5155,7 @@ ${message.content}`;
     const current = () => request === notionSearchRequest.current.settings && epoch === notionEpoch.current && turnOwner.current === draftOwner;
     let message: string;
     try {
-      const result = await notionCommand({ data: { text: `Search my Notion for ${query}`, confirmed: false, pageId: null } });
+      const result = await notionCommand({ data: { ownerId: draftOwner ?? undefined, text: `Search my Notion for ${query}`, confirmed: false, pageId: null } });
       if (!current()) return;
       if (result.ok) {
         setNotionPages(result.pages);
