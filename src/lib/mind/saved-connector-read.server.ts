@@ -18,6 +18,11 @@ export async function runSavedRead(action:SavedReadIntent,deps:Deps,signal?:Abor
  if(!match.ok)return fail(match.message);
  if(!match.row.revision||!await deps.allowed()||signal?.aborted)return fail("The saved definition or access changed. Nothing was called.");
  const result=await deps.run({id:match.row.id,operation:match.operation.name,args:match.args,expectedRevision:match.row.revision,signal,onDispatch});
+ // A successful transport is not authorization to disclose a late result.
+ // Preserve the distinction between an earlier request and a new dispatch.
+ if(signal?.aborted||!await deps.allowed()||signal?.aborted)return fail("The connector request may have completed, but access or cancellation changed before its result could be returned. No automatic retry was made.");
+ const latest=(await deps.list()).find(row=>row.id===match.row.id);
+ if(signal?.aborted||!await deps.allowed()||signal?.aborted||!latest||latest.enabled===false||latest.revision!==match.row.revision)return fail("The saved connection changed before its result could be returned. No automatic retry was made.");
  return {ok:result.ok,label:match.row.label,text:result.text};
 }
 export async function runAuthorizedSavedRead(owner:string,action:SavedReadIntent,signal?:AbortSignal,onDispatch?:()=>void):Promise<SavedReadResult>{
