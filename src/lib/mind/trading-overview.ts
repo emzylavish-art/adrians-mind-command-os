@@ -153,13 +153,15 @@ export function tradingReadIntent(input: string): TradingRead | null {
   if (/^(?:what is|what are|explain|describe) (?:a|an|the concept of)\b/.test(t)) return null;
   if (!/^(?:please |eve[, ]+)?(?:what|which|why|how|is|are|show|list|read|check|explain|describe|tell me)\b/.test(t)) return null;
   if (/\b(?:place|execute|buy|sell|deposit|withdraw|unlock|change|delete|write|modify|send|create|build|implement)\b/.test(t)) return null;
-  const contextual = /^(?:what|which|why|how|is|are|show|list|read|check|explain|describe|tell me)\b.*\b(?:my|our|the|this)\b.*\b(?:trading|paper account|paper positions|paper trades|paper equity|paper balance|fleet|risk veto|trading gate)\b/.test(t) || /\b(?:trading|paper account|paper positions|paper trades|paper equity|paper balance|fleet|risk veto|trading gate)\b/.test(t);
+  const contextual = /\b(?:adrian(?:['’]s)? trading|trading fleet|trading desk|paper book|paper account|paper positions|paper trades|paper equity|paper balance|risk veto|trading gate)\b/.test(t)
+    || /\b(?:my|our|this)\b.*\b(?:trading|fleet)\b/.test(t)
+    || /\b(?:trading|fleet)\s+(?:forecasts?|positions?|decisions?|risk|agents?|workers?|bots?|audit|health|controls?|runtime|performance|balances?|receipts?|architecture|tools|gate)\b/.test(t);
   const explicitAccountRead = /^(?:which trades are open|what trades are open|why did (?:the )?risk reject (?:a|the|this) trade|which agents are working|what is my paper account balance|what are the latest paper forecasts)$/.test(t);
   if (!contextual && !explicitAccountRead) return null;
-  if (/architecture|interface|schema|integration|technical|api|diagnostic/.test(t)) return "architecture";
+  if (/architecture|interface|schema|integration|technical|api/.test(t)) return "architecture";
   if (/tools|capabilities/.test(t)) return "tools";
   if (/receipts?|control history|commands? status|pending controls/.test(t)) return "controls";
-  if (/health|online|offline|runtime|stale|broken|unavailable|alerts?|uptime|connection/.test(t)) return "health";
+  if (/health|online|offline|runtime|stale|broken|unavailable|alerts?|uptime|connection|diagnostics?/.test(t)) return "health";
   if (/forecasts?|predictions?/.test(t)) return "forecasts";
   if (/gate|risk|drawdown|veto|reject/.test(t)) return "risk";
   if (/agents?|bots?|workers?/.test(t)) return "agents";
