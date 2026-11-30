@@ -60,8 +60,7 @@ import { projectInstructionsForChat, removeProject } from "@/lib/mind/project-wo
 import { loadVoiceStages } from "@/lib/mind/voice/provider-selection";
 import { VoiceProviderSettings } from "@/components/mind/voice-provider-settings";
 import { ModelResponseSettings } from "@/components/mind/model-response-settings";
-import { canRetryAgentRequest, snapshotAgentRequest, summarizeAgentModelRounds, type AgentRequestSnapshot } from "@/lib/mind/agent-request";
-import { nativeReadRequest } from "@/lib/mind/native-connector-read";
+import { canRetryAgentRequest, isNativeAgentRead, snapshotAgentRequest, summarizeAgentModelRounds, type AgentRequestSnapshot } from "@/lib/mind/agent-request";
 import { loadModelControls, supportsTierReasoning } from "@/lib/mind/model-tiers";
 import { LibraryDocumentPreview } from "@/components/mind/library-document-preview";
 import { accountOriginalFileStore, prepareLibraryDocument, readAccountOriginal, saveLibraryDocument, updateLibraryDocument } from "@/lib/mind/library-documents";
@@ -4160,7 +4159,7 @@ ${message.content}`;
       return;
     }
     const plannerImages = replay ? [] : pendingImages;
-    const native = !replay && !plannerImages.length && nativeReadRequest(goal);
+    const native = isNativeAgentRead(goal, plannerImages.length, !!replay);
     if (currentFreeOnly.current && !native) { setAgentNote("Free-only mode is on. This action uses a separate xAI provider that may charge. Explicit connected-account reads do not use a model."); return; }
     const plannerScope = !native && active && !active.temporary ? workspaceForChat(ws, active) : emptyWorkspace();
     let requestSnapshot: AgentRequestSnapshot;

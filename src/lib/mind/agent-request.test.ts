@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { canRetryAgentRequest, snapshotAgentRequest, summarizeAgentModelRounds } from "./agent-request.ts";
+import { canRetryAgentRequest, isNativeAgentRead, snapshotAgentRequest, summarizeAgentModelRounds } from "./agent-request.ts";
 
 test("agent approval retry retains exact owner, task, project and bytes after selection changes", () => {
   const input = { goal: "Check the original synthetic project", modelTier: "Fast" as const, projectId: "original-project", chatId: "original-chat", notionWorkspaceId: "original-notion-workspace", freeOnly: false, projects: ["Original"], chats: ["Original chat"], notes: ["Original note"], images: [{ dataUrl: "data:image/png;base64,original", origin: "uploaded" }] };
@@ -60,3 +60,11 @@ test("planner receipts distinguish requested and returned models and never fill 
   assert.ok(server.indexOf("resolveXaiInferenceApiKey(process.env)") > call);
   assert.match(server, /retryable: false, modelRounds: \[\]/);
  });
+
+
+test("only a fresh explicit text-only connector read bypasses model routing", () => {
+  assert.equal(isNativeAgentRead("Search my Notion for release", 0, false), true);
+  assert.equal(isNativeAgentRead("Search my Notion for release", 1, false), false);
+  assert.equal(isNativeAgentRead("Search my Notion for release", 0, true), false);
+  assert.equal(isNativeAgentRead("Delete my Notion page", 0, false), false);
+});
