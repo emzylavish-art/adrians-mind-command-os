@@ -429,3 +429,13 @@ html[data-theme="light"] #mind-workspace[data-view="trading"]>.main-stage>.topba
   #mind-workspace[data-view="trading"]>[data-at-drawer-backdrop]{display:block!important;background:#0007!important;z-index:190!important}
   #mind-workspace[data-view="trading"]>#workspace-sidebar[aria-modal="true"]{position:fixed!important;display:flex!important;inset:0 auto 0 0!important;width:min(360px,95vw)!important;max-width:360px!important;height:100dvh!important;z-index:200!important;overflow:hidden!important;padding-bottom:max(12px,env(safe-area-inset-bottom))}
 }
+
+@container trading (max-width:930px){
+  .at-mobile-directory{display:block;border:1px solid var(--at-line);border-radius:10px;background:var(--at-panel2);padding:0 11px}
+  .at-mobile-directory-title{min-height:44px;cursor:pointer;list-style:none}
+  .at-mobile-directory-title::-webkit-details-marker{display:none}
+  .at-mobile-directory-title>span{display:flex;align-items:center;gap:5px}
+  .at-mobile-directory-title>span>.at-glyph{width:13px;height:13px;transition:transform .12s}
+  .at-mobile-directory[open] .at-mobile-directory-title>span>.at-glyph{transform:rotate(90deg)}
+  .at-mobile-directory-grid{padding:0 0 10px}
+}
