@@ -6,6 +6,8 @@ import { readFleet } from "@/lib/mind/fleet";
 import { interpretWorkerHealth, type WorkerFile } from "@/lib/mind/worker-health";
 import { buildOperationalHealth } from "@/lib/mind/dashboard/operational-health";
 import { readFileSync } from "node:fs";
+import { projectNexusWorkspace } from "@/lib/mind/dashboard/nexus-data";
+import { readHaltSnapshot } from "@/lib/mind/halt.server";
 
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" } });
 export const Route = createFileRoute("/api/mind/dashboard/health")({
@@ -29,6 +31,8 @@ export const Route = createFileRoute("/api/mind/dashboard/health")({
     let worker: WorkerFile | null = null;
     try { worker = JSON.parse(readFileSync(".data/worker-status.json", "utf8")) as WorkerFile; } catch { /* No heartbeat is not proof of a hosted worker. */ }
     const health = buildOperationalHealth({ now, runs: readFleet(payload).runs, storageReadable, snapshotUpdatedAt, worker: { ...interpretWorkerHealth(worker, now, 90_000), heartbeatAt: worker?.heartbeatAt ?? null }, revision: process.env.VERCEL_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || null });
-    return reply({ ok: true, ownerId: owner, health });
+    const inventory = projectNexusWorkspace(payload, storageReadable);
+    const control = await readHaltSnapshot(owner);
+    return reply({ ok: true, ownerId: owner, health, inventory, control });
   } } },
 });

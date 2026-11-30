@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {projectNexusWorkspace,makeNexusScene,nexusPath,NEXUS_LIMIT,NEXUS_WORLDS,NEXUS_REFRESH_MS} from "./nexus-data.ts";
+test("projection excludes temporary conversations, credentials, raw messages, memory and run content",()=>{
+ const input={chats:[{id:"a",title:"Project chat",messages:[{content:"DO_NOT_EXPOSE"}]},{id:"b",title:"Temporary",temporary:true}],memories:[{id:"m",scope:"global",text:"DO_NOT_EXPOSE"}],agents:[{id:"x",name:"Agent",instructions:"DO_NOT_EXPOSE"}],runs:[{id:"r",agentId:"x",state:"running",goal:"DO_NOT_EXPOSE",result:"DO_NOT_EXPOSE"}],apiKey:"DO_NOT_EXPOSE"};
+ const data=projectNexusWorkspace(input,true);assert.equal(data.records.length,4);assert.ok(!JSON.stringify(data).includes("DO_NOT_EXPOSE"));assert.equal(data.records.find(r=>r.id==="run:r")?.state,"active");assert.deepEqual(nexusPath(data.records,"run:r"),["nexus","agents","agent:x","run:r"]);
+});
+test("no source never becomes a healthy or measured world",()=>{
+ const result=projectNexusWorkspace({agents:[{id:"x",name:"X"}]},false);assert.equal(result.records.length,0);
+ const scene=makeNexusScene(result.records,"nexus");assert.equal(scene.nodes.length,NEXUS_WORLDS.length+1);assert.ok(scene.nodes.every(n=>n.state==="unknown"));
+});
+test("world and nested record scenes use only real records and valid edge endpoints",()=>{
+ const r=projectNexusWorkspace({agents:[{id:"a",name:"A"}],runs:[{id:"r",agentId:"a",state:"waiting_approval"}]},true).records;
+ const world=makeNexusScene(r,"agents");assert.equal(world.nodes[0].state,"attention");assert.ok(world.links.some(l=>l.source==="agent:a"&&l.target==="run:r"));
+ const child=makeNexusScene(r,"agent:a");assert.deepEqual(child.nodes.map(n=>n.id),["agent:a","run:r"]);assert.deepEqual(nexusPath(r,"removed"),["nexus"]);
+});
+test("bounded projection counts omitted rows, deduplicates and rejects invalid shares",()=>{
+ const rows=Array.from({length:100},(_,i)=>({id:"chat-"+i,title:"Chat "+i}));const data=projectNexusWorkspace({chats:[...rows,rows[0],{id:"/unsafe",title:"Bad id"}]},true);
+ assert.equal(data.totals.chat,101);assert.equal(data.records.length,NEXUS_LIMIT);assert.equal(makeNexusScene(data.records,"chat",data.totals).nodes.length,49);assert.equal(NEXUS_REFRESH_MS,20000);
+});

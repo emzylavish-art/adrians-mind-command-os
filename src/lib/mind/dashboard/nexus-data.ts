@@ -1,0 +1,118 @@
+/** Owner-scoped, bounded, content-free projection for Command Nexus. */
+export type NexusState = "observed" | "active" | "attention" | "unavailable" | "unknown" | "saved";
+export type NexusRecord = { id: string; world: string; name: string; state: NexusState; detail: string; at: string | null; href?: string; parent?: string };
+export type NexusInventory = { records: NexusRecord[]; totals: Record<string, number>; readable: boolean };
+export type NexusWorld = { id: string; name: string; description: string; href?: string; color: string };
+export const NEXUS_WORLDS: readonly NexusWorld[] = [
+  { id: "agents", name: "Agents", description: "Saved bots, delegated runs and execution evidence", href: "/?section=agents", color: "#b49aff" },
+  { id: "models", name: "AI models", description: "Provider configuration and recorded model operations", href: "/?section=connected#owner-api-connect", color: "#7da8ff" },
+  { id: "connections", name: "Integrations", description: "OAuth grants, plugins, MCP and custom tools", href: "/?section=connected", color: "#61bbff" },
+  { id: "knowledge", name: "Knowledge", description: "Notion pages, projects and library records", href: "/?section=projects", color: "#65c7e0" },
+  { id: "chat", name: "Chat", description: "Retained conversations, not their private messages", href: "/?section=chat", color: "#8daaff" },
+  { id: "memory", name: "Memory", description: "Saved memory metadata and review scope", href: "/?section=memory", color: "#b7a5ef" },
+  { id: "automations", name: "Automations", description: "Scheduled jobs and the worker's observed state", href: "/?section=scheduled", color: "#f2bc70" },
+  { id: "build", name: "Build", description: "Build execution receipts; open the native workspace for jobs", href: "/?section=build", color: "#69d5cd" },
+  { id: "voice", name: "Voice", description: "Recorded speech operations; microphone readiness is device-specific", href: "/?section=settings&pane=voice", color: "#d79de9" },
+  { id: "browser", name: "Browser", description: "Saved browser session records; not a live browser screenshot", href: "/?section=settings&pane=browser", color: "#73b6f5" },
+  { id: "intelligence", name: "Intelligence", description: "Orchestration and research evidence", href: "/?section=intelligence", color: "#9c93f3" },
+  { id: "trading", name: "Trading", description: "Trading desk access; financial telemetry is not implied", href: "/?section=trading", color: "#5ad8af" },
+  { id: "social", name: "Social", description: "Social workspace access; publication must be independently verified", href: "/?section=social", color: "#edabce" },
+  { id: "finance", name: "Usage & spend", description: "Recorded usage; unmeasured costs must remain unknown", href: "/?section=settings&pane=usage", color: "#e9c67b" },
+  { id: "infrastructure", name: "Infrastructure", description: "Storage, deployment revision and development activity", color: "#9ba8c4" },
+  { id: "activity", name: "Activity", description: "Retained operation and audit evidence", href: "/?section=activity", color: "#94c5e9" },
+  { id: "controls", name: "Safety & controls", description: "Authoritative emergency control and native safety settings", href: "/?section=settings&pane=safety", color: "#fb8d9c" },
+];
+export const NEXUS_LIMIT = 80;
+export const NEXUS_REFRESH_MS = 20_000;
+export const NEXUS_INVALIDATE = "adrian:nexus-invalidate";
+const object = (input: unknown): Record<string, unknown> | null => input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : null;
+const string = (value: unknown, max = 120) => typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max) : "";
+const date = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+const stateFor = (value: unknown): NexusState => {
+  if (typeof value !== "string") return "unknown";
+  if (/^(running|dispatching)$/.test(value)) return "active";
+  if (/^(failed|error|waiting_approval|waiting_external|cancel_requested|not_met|blocked|needs_attention|expired)$/.test(value)) return "attention";
+  if (/^(completed|succeeded|verified|observed)$/.test(value)) return "observed";
+  if (/^(unavailable|offline)$/.test(value)) return "unavailable";
+  return "saved";
+};
+const share = (section: string, key: string, id: string) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(id) ? "/?section=" + section + "&" + key + "=" + encodeURIComponent(id) : "/?section=" + section;
+
+/** Never return message bodies, memory text, credentials, run goals/results, URLs or raw workspace data. */
+export function projectNexusWorkspace(input: unknown, readable: boolean): NexusInventory {
+  const ws = object(input);
+  const inventory: NexusInventory = { records: [], totals: {}, readable };
+  if (!readable) return inventory;
+  const byWorld = new Map<string, NexusRecord[]>();
+  const seen = new Set<string>();
+  function add(record: NexusRecord) {
+    if (seen.has(record.id)) return;
+    seen.add(record.id);
+    inventory.totals[record.world] = (inventory.totals[record.world] ?? 0) + 1;
+    const rows = byWorld.get(record.world) ?? [];
+    rows.push(record); byWorld.set(record.world, rows);
+  }
+  function collection(key: string, fn: (r: Record<string, unknown>, id: string) => NexusRecord | null) {
+    const list = ws?.[key];
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      const row = object(item); if (!row) continue;
+      const id = string(row.id, 160); if (!id) continue;
+      const record = fn(row, id); if (record) add(record);
+    }
+  }
+  collection("agents", (r,id) => ({ id: "agent:"+id, world:"agents", name:string(r.name)||"Saved agent", state:"saved", detail:r.archived===true?"Archived agent":"Saved agent definition; execution shown separately", at:date(r.updatedAt), href:share("agents","bot",id) }));
+  collection("runs", (r,id) => ({ id:"run:"+id, world:"agents", name:"Run · "+(string(r.state)||"unknown"), state:stateFor(r.state), detail:"Recorded state: "+(string(r.state)||"unavailable")+(Number.isInteger(r.step)&&Number.isInteger(r.maxSteps)?" · Step "+r.step+" / "+r.maxSteps:"")+". Completion is not objective verification.", at:date(r.updatedAt), href:"/?section=runs", parent:typeof r.agentId==="string"?"agent:"+r.agentId:undefined }));
+  collection("chats", (r,id) => r.temporary===true ? null : ({ id:"chat:"+id,world:"chat",name:string(r.title)||"Conversation",state:"saved",detail:r.archived===true?"Archived conversation":"Retained conversation metadata",at:date(r.updatedAt),href:share("chat","chat",id) }));
+  collection("projects",(r,id)=>({id:"project:"+id,world:"knowledge",name:string(r.name)||"Project",state:"saved",detail:"Project · "+(string(r.lifecycle)||"saved"),at:date(r.updatedAt),href:share("projects","project",id)}));
+  collection("files",(r,id)=>({id:"file:"+id,world:"knowledge",name:string(r.name)||"Library file",state:"saved",detail:r.archived===true?"Archived library record":"Library metadata",at:date(r.updatedAt??r.createdAt),href:share("files","file",id),parent:typeof r.projectId==="string"?"project:"+r.projectId:undefined}));
+  collection("memories",(r,id)=>({id:"memory:"+id,world:"memory",name:"Memory · "+(string(r.scope)||"unknown scope"),state:"saved",detail:(r.archived===true?"Archived":"Retained")+" · "+(string(r.authority)||"authority not recorded"),at:date(r.updatedAt),href:"/?section=memory"}));
+  collection("schedules",(r,id)=>({id:"schedule:"+id,world:"automations",name:string(r.name)||"Scheduled job",state:r.lastStatus==="failed"?"attention":"saved",detail:(r.enabled===true?"Enabled":"Disabled")+(date(r.nextRunAt)?" · Next recorded due: "+date(r.nextRunAt):"")+"; worker execution is separate.",at:date(r.lastRunAt),href:"/?section=scheduled"}));
+  collection("browserSessions",(r,id)=>({id:"browser:"+id,world:"browser",name:"Browser session",state:stateFor(r.status),detail:"Last recorded state: "+(string(r.status)||"unknown")+"; not a live session check.",at:date(r.updatedAt),href:"/?section=settings&pane=browser"}));
+  collection("deployments",(r,id)=>({id:"deployment:"+id,world:"infrastructure",name:"Agent deployment",state:r.state==="external-required"?"attention":"saved",detail:"Recorded target: "+(string(r.target)||"unknown")+" · "+(string(r.state)||"unverified"),at:date(r.heartbeatAt),href:"/?section=agents"}));
+  collection("connections",(r,id)=>({id:"saved-model:"+id,world:"models",name:string(r.label)||string(r.provider)||"Model",state:"saved",detail:"Workspace configuration: "+(string(r.status)||"unverified"),at:null,href:"/?section=connected#owner-api-connect"}));
+  collection("usage",(r,id)=>{
+    const channel=string(r.channel); const world=channel==="speak"?"voice":channel==="build"?"build":channel==="orchestrator"?"intelligence":"finance";
+    return {id:"usage:"+id,world,name:string(r.model)||"Usage receipt",state:stateFor(r.outcome),detail:"Retained workspace receipt · "+(string(r.outcome)||"unconfirmed")+(typeof r.promptTokens==="number"&&typeof r.completionTokens==="number"?" · "+(r.promptTokens+r.completionTokens)+" recorded tokens":""),at:date(r.at),href:"/?section=settings&pane=usage"};
+  });
+  collection("audit",(r,id)=>({id:"audit:"+id,world:"activity",name:string(r.action)||"Audit event",state:"saved",detail:"Retained audit metadata; open activity to inspect.",at:date(r.at),href:"/?section=activity"}));
+  collection("runEvents",(r,id)=>({id:"run-event:"+id,world:"activity",name:string(r.kind)||"Run event",state:"saved",detail:"Recorded run event",at:date(r.at),href:"/?section=runs"}));
+  for (const rows of byWorld.values()) inventory.records.push(...rows.sort((a,b)=>(b.at??"").localeCompare(a.at??"")||a.id.localeCompare(b.id)).slice(0,NEXUS_LIMIT));
+  return inventory;
+}
+
+export type NexusNode = NexusRecord & { kind: "core" | "world" | "record"; color: string; count?: number };
+export type NexusScene = { nodes: NexusNode[]; links: { source: string; target: string; kind: "contains" | "relationship" }[] };
+const colors: Record<NexusState,string> = { observed:"#34d399",active:"#67e8f9",attention:"#fbbf24",unavailable:"#fb7185",unknown:"#94a3b8",saved:"#78a9ff" };
+const priority: Record<NexusState,number> = { unavailable:5,attention:4,active:3,observed:2,saved:1,unknown:0 };
+export function nexusWorldState(rows: readonly NexusRecord[]): NexusState {
+  return rows.reduce<NexusState>((best,r)=>priority[r.state]>priority[best]?r.state:best,"unknown");
+}
+export function makeNexusScene(records: readonly NexusRecord[], destination: string, totals: Record<string,number> = {}): NexusScene {
+  const world = NEXUS_WORLDS.find(w=>w.id===destination);
+  const chosen = records.find(r=>r.id===destination);
+  const makeRecord=(r:NexusRecord):NexusNode=>({...r,kind:"record",color:colors[r.state]});
+  if (!world && !chosen) {
+    const core:NexusNode={id:"nexus",world:"nexus",name:"Adrian's Mind OS",state:"unknown",detail:"Select a world to explore real records.",at:null,kind:"core",color:"#a78bfa"};
+    const nodes:NexusNode[]=[core,...NEXUS_WORLDS.map(w=>{
+      const rows=records.filter(r=>r.world===w.id);
+      return {id:w.id,world:w.id,name:w.name,state:nexusWorldState(rows),detail:w.description,at:null,kind:"world" as const,color:w.color,count:totals[w.id]??rows.length,href:w.href};
+    })];
+    return {nodes,links:nodes.slice(1).map(n=>({source:"nexus",target:n.id,kind:"contains"}))};
+  }
+  const root:NexusNode=world?{id:world.id,world:world.id,name:world.name,state:nexusWorldState(records.filter(r=>r.world===world.id)),detail:world.description,at:null,href:world.href,kind:"core",color:world.color}: {...makeRecord(chosen!),kind:"core"};
+  const rows=world?records.filter(r=>r.world===world.id):records.filter(r=>r.parent===chosen!.id);
+  // Prefer active/warning records on the visible scene, then most recent metadata.
+  const children=[...rows].sort((a,b)=>priority[b.state]-priority[a.state]||(b.at??"").localeCompare(a.at??"")||a.id.localeCompare(b.id)).slice(0,48);
+  const nodes=[root,...children.map(makeRecord)];
+  const ids=new Set(nodes.map(n=>n.id));
+  const links:NexusScene["links"]=children.map(r=>({source:r.parent&&ids.has(r.parent)&&r.parent!==r.id?r.parent:root.id,target:r.id,kind:r.parent&&ids.has(r.parent)&&r.parent!==r.id?"relationship":"contains"}));
+  return {nodes,links};
+}
+export function nexusPath(records: readonly NexusRecord[], destination: string): string[] {
+  if(destination==="nexus")return ["nexus"];
+  const world=NEXUS_WORLDS.find(w=>w.id===destination);if(world)return ["nexus",world.id];
+  const record=records.find(r=>r.id===destination);if(!record)return ["nexus"];
+  const path=["nexus",record.world];const parent=records.find(r=>r.id===record.parent&&r.world===record.world&&r.id!==record.id);
+  if(parent)path.push(parent.id);path.push(record.id);return path;
+}
