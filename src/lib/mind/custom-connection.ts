@@ -5,6 +5,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { haltIsOn } from "./halt.server.ts";
+import { reviewCustomConnectionInput } from "./custom-connection-input.ts";
 import { connectionRevision, toolDefinitionFingerprint } from "./mcp/approval-snapshot.ts";
 import {
   isLocalHostname,
@@ -352,11 +353,10 @@ export async function saveCustomConnection(db: ConnectionDb | null, userId: stri
   const checked = endpointProblem(input.url);
   if (!checked.ok) return checked;
   const label = input.label.trim().slice(0, 80) || checked.host;
-  const auth = input.auth === "bearer" ? "bearer" : "none";
-  const token = (input.token ?? "").slice(0, 500);
-  if (auth === "bearer" && !token) return { ok: false, code: "missing_config", error: "Bearer auth needs a token stored on the server. Nothing was saved." };
+  const reviewed = reviewCustomConnectionInput(input);
+  if (!reviewed.ok) return reviewed;
+  const { token, fields } = reviewed;
   const method = input.kind === "http" ? (input.method === "POST" ? "POST" : "GET") : "MCP";
-  const fields = (input.fields ?? []).map((field) => field.trim()).filter((field) => /^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(field)).slice(0, 12);
   const httpSchema: OperationSchema = {
     type: "object",
     properties: Object.fromEntries(fields.map((field) => [field, { type: "string" as const }])),
