@@ -308,16 +308,9 @@ export function ServiceBoard({
       return (
         <>
           <div className="flex flex-wrap gap-2">
-            <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} placeholder="Search plugins, providers and APIs" className="min-h-11 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm" />
+            <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} placeholder="Search apps, plugins, MCP servers and APIs" className="min-h-11 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm" />
             <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => onOpenConnect?.("MCP")}>Add custom MCP</button>
           </div>
-          <ConnectorDirectory query={catalogQuery} choose={onChooseRemote} openProvider={() => onOpenConnect?.("OpenAI")} oauthAction={(name) => {
-            const status = oauthByName[name];
-            if (!status || isStatusUnavailable(status)) return <button type="button" className="min-h-11 text-accent" disabled={refreshing === name} onClick={() => refreshOne(name)}>Check status</button>;
-            if (status.state === "connected") return <button type="button" className="min-h-11 text-accent" onClick={() => openSavedRow(`connection-${OAUTH_BOARD[name].connector}`)}>Review connection</button>;
-            if (status.state !== "not_connected") return <span className="text-xs text-muted">{status.detail}</span>;
-            return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy === name} onClick={() => connectOauth(name)}>Connect</button>;
-          }} />
           {note && temporaryDraft && <p role="status" className="text-sm text-muted">{note.text}</p>}
           <section className="intelligence-group" aria-label="Connected" data-testid="connected-services">
             <h3>Saved connections</h3>
@@ -325,11 +318,18 @@ export function ServiceBoard({
             <div id="owner-service-board" className="service-board plugin-links">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
-                <div className="plugin-link__main"><ServiceMark name="MCP" /><div><p className="font-semibold">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
+                <div className="plugin-link__main"><div><p className="font-semibold">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
                 <button className="min-h-11 text-accent" onClick={() => openSavedRow("connection-" + server.id)}>Review tools</button>
               </article>)}
             </div>
           </section>
+          <ConnectorDirectory query={catalogQuery} choose={onChooseRemote} openProvider={(name) => onOpenConnect?.(name)} oauthAction={(name) => {
+            const status = oauthByName[name];
+            if (!status || isStatusUnavailable(status)) return <button type="button" className="min-h-11 text-accent" disabled={refreshing === name} onClick={() => refreshOne(name)}>Check status</button>;
+            if (status.state === "connected") return <button type="button" className="min-h-11 text-accent" onClick={() => openSavedRow(`connection-${OAUTH_BOARD[name].connector}`)}>Review connection</button>;
+            if (status.state !== "not_connected") return <span className="text-xs text-muted">{status.detail}</span>;
+            return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy === name} onClick={() => connectOauth(name)}>Connect</button>;
+          }} />
           <section className="intelligence-group" aria-label="Model providers">
             <h3>Model providers</h3>
             {matchesSearch(grok) && <p className="text-sm">{grok.name} · {grok.state}</p>}

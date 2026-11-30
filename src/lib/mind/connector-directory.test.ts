@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { curatedConnectors, parseApiDirectory, parseRegistryPage, registryPageAdvance, registryPageUrl } from "./connector-directory.ts";
+import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl } from "./connector-directory.ts";
 
 const meta = { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true } };
 test("registry search and cursor are scoped and encoded", () => {
@@ -70,4 +70,19 @@ test("API directory counts unique valid specifications and omits unsafe or malfo
   const actual = parseApiDirectory(catalog);
   assert.equal(actual.items.length, catalog.entries.length);
   assert.equal(actual.omitted, 0);
+});
+
+
+test("directory search supports aliases and multiple terms without collapsing publisher identity", () => {
+  assert(directoryMatches("Superbase postgres", "Supabase", "database postgres"));
+  assert(!directoryMatches("Superbase calendar", "Supabase", "database postgres"));
+  assert.deepEqual(apiCategoryNames("developer_tools, collaboration, developer_tools"), ["developer_tools", "collaboration"]);
+  const base = { title: "Example", category: "developer_tools", specification: "https://api.apis.guru/v2/specs/example/1/openapi.json", logo: "" };
+  const groups = groupApiListings([{ ...base, id: "example.com:a" }, { ...base, id: "example.com:b", logo: "https://api.apis.guru/v2/cache/logo/example.png" }, { ...base, id: "other.com" }]);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].specifications.length, 2);
+  assert.equal(groups[0].logo, "https://api.apis.guru/v2/cache/logo/example.png");
+  assert.equal(groups[1].logo, "");
+  assert.equal(publisherConnectors.find(item => item.title === "Canva")?.endpoint, "https://api.canva.com/connect/v1/mcp");
+  assert.equal(publisherConnectors.find(item => item.title === "Higgsfield")?.endpoint, "https://mcp.higgsfield.ai/mcp");
 });

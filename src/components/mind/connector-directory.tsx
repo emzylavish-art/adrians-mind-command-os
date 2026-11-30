@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { curatedConnectors, parseApiDirectory, parseRegistryPage, registryPageAdvance, registryPageUrl, type ApiListing, type RemoteListing } from "@/lib/mind/connector-directory";
+import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
-type BrowseMode = "Featured" | "MCP servers" | "API directory";
+type BrowseMode = "All" | "Featured" | "MCP servers" | "API directory";
 type RemoteSetup = (label: string, url: string) => void;
 const pageSize = 12;
 
 function BrandImage({ src }: { src: string }) {
   const [failed, setFailed] = useState("");
-  if (!src || src === failed) return null;
+  if (!src || src === failed) return <span className="w-9 shrink-0 text-center text-[10px] leading-tight text-muted">No logo</span>;
   return <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" width={36} height={36}
     className="size-9 shrink-0 rounded-lg bg-white object-contain p-1" onError={() => setFailed(src)} />;
 }
@@ -47,9 +47,9 @@ function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup 
     return () => { mounted = false; controller.abort(); window.clearTimeout(delay); window.clearTimeout(deadline); };
   }, [query, cursor, attempt]);
   return <div className="space-y-2">
-    <p className="text-xs text-muted">Searches the public MCP Registry. Each listing identifies its publisher and available setup options.</p>
+    <p className="text-xs text-muted">{items.length.toLocaleString()} loaded MCP listings. Publisher information and setup options are not evidence of authorization.</p>
     {items.map(item => <details key={item.id} className="rounded-panel border border-line p-3">
-      <summary className="cursor-pointer font-semibold"><span className="inline-flex max-w-full items-center gap-2 align-middle"><BrandImage src={item.logo} /><span className="break-all">{item.title}</span></span></summary>
+      <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={item.logo} /><span className="min-w-0"><strong className="block break-words">{item.title}</strong><span className="block text-xs text-muted">{item.endpoints.length ? "Review connection setup" : "Publisher setup required"}</span></span></span></summary>
       <div className="mt-2 space-y-2 break-words text-sm">
         <p className="break-all text-xs text-muted">{item.id}</p>
         {item.description && <p>{item.description}</p>}
@@ -84,9 +84,9 @@ function ApiResults({ query }: { query: string }) {
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; controller.abort(); };
   }, [retry]);
-  const needle = query.trim().toLowerCase();
-  const categories = [...new Set(rows.map(item => item.category).filter(Boolean))].sort();
-  const matches = rows.filter(item => (!category || category === item.category) && (item.id + " " + item.title + " " + item.category).toLowerCase().includes(needle));
+  const categories = [...new Set(rows.flatMap(item => apiCategoryNames(item.category)))].sort();
+  const matches = rows.filter(item => (!category || apiCategoryNames(item.category).includes(category)) && directoryMatches(query, item.id, item.title, item.category));
+  const groups = groupApiListings(matches);
   if (failed) return <button type="button" className="min-h-11 text-accent" onClick={() => {setFailed(false); setRetry(n => n + 1);}}>Retry loading API directory</button>;
   if (!rows.length) return <p role="status">Loading API directory…</p>;
   return <div className="space-y-3">
@@ -96,38 +96,66 @@ function ApiResults({ query }: { query: string }) {
         {categories.map(name => <option key={name} value={name}>{name}</option>)}
       </select>
     </label>
-    <p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {rows.length.toLocaleString()} API specifications from APIs.guru. Browse the published API contract for each service.</p>
+    <p role="status" className="text-sm text-muted">{groups.length.toLocaleString()} matching publisher domains · {matches.length.toLocaleString()} of {rows.length.toLocaleString()} API specifications from APIs.guru. An API contract is a discovery entry, not a working connection.</p>
     {omitted > 0 && <p role="status" className="text-xs text-muted">{omitted} invalid or duplicate catalog entries were omitted.</p>}
-    {matches.slice(0, limit).map(item => <a key={item.id} href={item.specification} target="_blank" rel="noreferrer" className="flex min-h-14 items-center gap-3 rounded-panel border border-line p-3">
-      <BrandImage src={item.logo} /><span className="min-w-0"><strong>{item.title}</strong><span className="block break-all text-xs text-muted">{item.id} · OpenAPI ↗</span></span></a>)}
-    {matches.length > limit && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setPaging({ query, category, limit: limit + pageSize })}>Show more APIs</button>}
+    {!groups.length && <p className="text-sm text-muted">No API publisher matches this search and category.</p>}
+    {groups.slice(0, limit).map(group => <details key={group.domain} className="rounded-panel border border-line p-3">
+      <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={group.logo} /><span className="min-w-0"><strong className="block break-words">{group.domain}</strong><span className="block text-xs text-muted">{group.specifications.length} {group.specifications.length === 1 ? "API specification" : "API specifications"} · Adapter required</span></span></span></summary>
+      <div className="mt-2 grid gap-2">{group.specifications.map(item => <a key={item.id} href={item.specification} target="_blank" rel="noreferrer" className="block rounded-panel border border-line px-3 py-2 text-sm break-words"><strong>{item.title}</strong><span className="block text-xs text-muted break-all">{item.id} · View API contract ↗</span></a>)}</div>
+    </details>)}
+    {groups.length > limit && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setPaging({ query, category, limit: limit + pageSize })}>Show more APIs</button>}
   </div>;
 }
 
-export function ConnectorDirectory({ query, choose, openProvider, oauthAction }: { query: string; choose?: RemoteSetup; openProvider: () => void; oauthAction: (name: "Vercel" | "GitHub" | "Notion") => ReactNode }) {
-  const [mode, setMode] = useState<BrowseMode>("Featured");
-  const needle = query.trim().toLowerCase();
-  const featured = curatedConnectors.filter(item => (item.title + " " + item.keywords).toLowerCase().includes(needle));
-  return <section className="intelligence-group space-y-3" aria-label="Connector directory">
-    <h3>Connector directory</h3>
+const categories = ["All", "Communication", "Productivity", "Developer", "Creativity", "AI models"] as const;
+function featuredCategory(title: string) {
+  if (title === "Gmail") return "Communication";
+  if (["Notion", "Google Drive", "Google Calendar"].includes(title)) return "Productivity";
+  if (["OpenAI API", "Gemini"].includes(title)) return "AI models";
+  if (title === "YouTube") return "Creativity";
+  return "Developer";
+}
+function isNativeOauth(name: string): name is DirectoryOauthName {
+  return ["Vercel", "GitHub", "Notion", "Gmail", "Google Drive", "Google Calendar", "YouTube"].includes(name);
+}
+export function ConnectorDirectory({ query, choose, openProvider, oauthAction }: { query: string; choose?: RemoteSetup; openProvider: (name: DirectoryModelName) => void; oauthAction: (name: DirectoryOauthName) => ReactNode }) {
+  const [mode, setMode] = useState<BrowseMode>("All");
+  const [category, setCategory] = useState<(typeof categories)[number]>("All");
+  const needle = normalizeDirectoryQuery(query);
+  const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
+  const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
+  return <section className="intelligence-group space-y-4" aria-label="Connector directory">
+    <header><h3>Browse connections</h3><p className="mt-1 text-sm text-muted">Discover apps, MCP servers and API contracts. Connect supported services with your own account.</p></header>
     <div className="flex flex-wrap gap-2" role="group" aria-label="Browse connector sources">
-      {(["Featured", "MCP servers", "API directory"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
+      {(["All", "Featured", "MCP servers", "API directory"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
         className={`min-h-11 rounded-full border border-line px-3 text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}
     </div>
-    {mode === "Featured" && <div className="grid gap-3 sm:grid-cols-2">
-      {featured.map(item => <article key={item.title} className="flex flex-col gap-2 rounded-panel border border-line p-3">
-        <div className="flex items-center gap-3"><BrandImage src={`/brand/logos/${item.logo}.svg`} /><h4 className="font-semibold">{item.title}</h4></div>
-        <p className="grow text-sm text-muted">{item.description}</p>
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
-          {item.title === "OpenAI API" && <button className="min-h-11 font-semibold text-accent" type="button" onClick={openProvider}>Set up API key</button>}
-          {(item.title === "Vercel" || item.title === "GitHub" || item.title === "Notion") && oauthAction(item.title)}
-          <a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">{item.title === "Vercel" ? "OAuth setup guide ↗" : "Provider guide ↗"}</a>
-        </div>
-      </article>)}
-      {!featured.length && <p className="text-sm text-muted">Search this term in MCP servers or the API directory.</p>}
-    </div>}
-    {mode === "MCP servers" && <RemoteResults key={needle} query={needle} choose={choose} />}
-    {mode === "API directory" && <ApiResults query={query} />}
+    {(mode === "Featured" || mode === "All") && <section className="space-y-3" aria-label="Featured connections">
+      <h4 className="font-semibold">Featured apps</h4>
+      <div role="group" aria-label="App categories" className="flex gap-2 overflow-x-auto pb-1">
+        {categories.map(name => <button type="button" key={name} aria-pressed={category === name} className={`min-h-11 shrink-0 rounded-full border border-line px-3 text-sm ${category === name ? "bg-accent text-accent-ink" : ""}`} onClick={() => setCategory(name)}>{name}</button>)}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {featured.map(item => <article key={item.title} className="flex min-w-0 items-start gap-3 rounded-panel border border-line p-3">
+          <BrandImage src={`/brand/logos/${item.logo}.svg`} />
+          <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
+              {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
+              {(item.title === "OpenAI API" || item.title === "Gemini") && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => openProvider(item.title === "Gemini" ? "Gemini" : "OpenAI")}>Set up API key</button>}
+              {isNativeOauth(item.title) && oauthAction(item.title)}
+              <a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a>
+            </div>
+          </div>
+        </article>)}
+        {publishers.map(item => <article key={item.title} className="flex min-w-0 items-start gap-3 rounded-panel border border-line p-3">
+          <BrandImage src={item.logo} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
+          <p className="mt-1 text-xs">Provider OAuth adapter required in Adrian</p>
+          <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup</summary><p className="break-all text-xs text-muted">{item.endpoint}</p><a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Official setup guide ↗</a></details></div>
+        </article>)}
+      </div>
+      {!featured.length && !publishers.length && <p className="text-sm text-muted">No featured apps match. The broader directories can contain additional entries.</p>}
+    </section>}
+    {(mode === "MCP servers" || mode === "All") && <section className="space-y-2" aria-label="Discover MCP servers"><h4 className="font-semibold">MCP servers</h4>{needle.length > 0 && needle.length < 3 ? <p className="text-sm text-muted">Enter at least three characters to search the MCP Registry.</p> : <RemoteResults key={needle} query={needle} choose={choose} />}</section>}
+    {(mode === "API directory" || mode === "All") && <section className="space-y-2" aria-label="Discover API specifications"><h4 className="font-semibold">API directory</h4><ApiResults query={query} /></section>}
   </section>;
 }
