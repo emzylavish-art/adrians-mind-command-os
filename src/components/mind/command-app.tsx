@@ -292,7 +292,7 @@ import {
 import { describeFile } from "@/lib/mind/files-read";
 import { extractPdfText, selectPdfChunks } from "@/lib/mind/pdf-text";
 import { ModelTierChip } from "@/components/mind/model-tier-chip";
-import { AnchoredCard, MenuCluster, MenuGroup, MenuMotion, MenuShelf, ComposerMore, finishMenu, menuChip, pinShelf } from "@/components/mind/menu-material";
+import { AnchoredCard, MenuCluster, MenuGroup, MenuMotion, MenuShelf, ComposerMore, ModulePickerGroups, finishMenu, menuChip, pinShelf } from "@/components/mind/menu-material";
 import { MODEL_TIERS, type ConcreteModelTier, type ModelTier, type modelTierCatalog } from "@/lib/mind/model-tiers";
 import { catalogForProvider, environmentModelReadiness, type EnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog";
 import { chosenProvider, failover, providerChoicesWithKeys } from "@/lib/mind/providers";
@@ -3620,12 +3620,20 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       }
       // Recheck after every asynchronous preparation, including the request hash.
       // A changed workspace during validation cannot lend its approval to this payload.
-      const reviewed = wsRef.current;
-      const privacy = await validateMemoryDispatch(reviewed, request.body);
+      let reviewed = wsRef.current;
+      let privacy = await validateMemoryDispatch(reviewed, request.body);
+      // React can commit our own delivery metadata or an unrelated workspace update
+      // while the async privacy hash is being calculated. Validate the new snapshot,
+      // without sending or relaxing any policy. A real permission change still stops.
+      for (let attempt = 0; attempt < 4 && privacy.ok && reviewed !== wsRef.current; attempt++) {
+        if (generation !== turnGen.current || turnOwner.current !== draftOwner || signal.aborted || wsRef.current.halted || !checkMemorySendRevision(wsRef.current, chat.id, memoryRevision)) break;
+        reviewed = wsRef.current;
+        privacy = await validateMemoryDispatch(reviewed, request.body);
+      }
       if (generation !== turnGen.current || turnOwner.current !== draftOwner || signal.aborted) return null;
       if (wsRef.current.halted || reviewed !== wsRef.current || !privacy.ok || !checkMemorySendRevision(wsRef.current, chat.id, memoryRevision)) {
         markDelivery(options?.request ? "unconfirmed" : "failed");
-        setError("Memory or project access changed, or execution stopped. Review the current conversation before a new send.");
+        setError(!privacy.ok ? `Memory or project access changed. ${privacy.error}` : wsRef.current.halted ? "Memory or project access changed, or execution stopped. Emergency stop is active; nothing was sent." : reviewed !== wsRef.current && checkMemorySendRevision(wsRef.current, chat.id, memoryRevision) ? "The workspace changed while preparing this message. Nothing was sent. Retry from the current conversation." : "Memory or project access changed, or execution stopped. Review the current conversation before a new send.");
         return null;
       }
       dispatchStarted = true;
@@ -7301,23 +7309,7 @@ ${message.content}`;
                   </button>
                 </MenuCluster>
                 <MenuCluster label="Use a module" wide>
-                  {consultModules.filter((item) => item.connected).length === 0 ? (
-                    <p className="px-3 text-xs text-muted">No model module is configured.</p>
-                  ) : consultModules.filter((item) => item.connected).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={providerChoice === item.id}
-                      data-testid={`control-module-${item.id}`}
-                      className="flex min-h-11 items-center justify-between rounded-2xl px-3 text-left text-sm"
-                      style={menuChip}
-                      onClick={() => selectProviderInChat(item.id)}
-                    >
-                      <span className="min-w-0 break-words">{item.label}</span>
-                      <span className="text-xs text-muted">{providerChoice === item.id ? "Selected" : "Configured"}</span>
-                    </button>
-                  ))}
+                  <ModulePickerGroups items={consultModules} selected={effectiveProvider} onChoose={selectProviderInChat} />
                 </MenuCluster>
                 <MenuCluster label="Work">
                   <button
@@ -7332,22 +7324,8 @@ ${message.content}`;
                     <span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span>
                   </button>
                   {composerEffort === "orchestrator" ? (
-                    <div className="flex w-full flex-wrap gap-1" data-testid="orchestrator-models">
-                      {consultModules.filter((item) => item.connected).map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          role="menuitem"
-                          data-testid="consult-model"
-                          aria-pressed={consultModel === item.id}
-                          className="flex min-h-11 items-center justify-between rounded-2xl px-3 text-left text-sm"
-                          style={menuChip}
-                          onClick={() => chooseConsultModel(item.id)}
-                        >
-                          <span className="min-w-0 break-words">{item.label}</span>
-                          <span className="text-xs text-muted">Configured</span>
-                        </button>
-                      ))}
+                    <div className="w-full min-w-0" data-testid="orchestrator-models">
+                      <ModulePickerGroups items={consultModules} selected={consultModel} onChoose={chooseConsultModel} consultation />
                     </div>
                   ) : null}
                 </MenuCluster>
@@ -8646,7 +8624,7 @@ ${message.content}`;
           {view === "runs" && <FleetPanel key="runs" mode="runs" ws={ws} setWs={setWs} initialAgentId={botDestinationId} focusRunId={focusRunId} />}
           {view === "connected" && (
             <section className="page-shell">
-              <div className="page-hero mb-4 flex items-center gap-3"><img src="/brand/marks/plugins.png" alt="" className="size-8 rounded-lg" /><div><h2 className="font-display text-3xl font-bold">Connected</h2><p className="text-sm text-muted">Setup explains what is missing. A service is connected only after the server says so.</p></div></div>
+              <div className="page-hero mb-4 flex items-center gap-3"><img src="/brand/marks/plugins.png" alt="" className="size-8 rounded-lg" /><div><h2 className="font-display text-3xl font-bold">Plugins &amp; connections</h2><p className="text-sm text-muted">Browse apps, authorize accounts and manage your AI providers.</p></div></div>
               {statusSignedIn === false ? <div className="sign-in-summary" role="status">Sign in to check your connections. <Link to="/login" search={{ next: loginReturnPath() }}>Sign in</Link></div> : null}
               <ServiceBoard onChooseRemote={chooseDirectoryRemote} key={account?.id ?? "guest"}
                 temporaryDraft={(pluginOrigin === "chat" && active?.temporary) || (pluginOrigin === "command" && temporary)}
