@@ -22,4 +22,4 @@ test("plugin bookmarks and bindings remain in their owner scope", () => {
 });
 
 
-test("Kimi metadata keeps the complete returned catalogue, omits malformed rows and never marks plugins operational",()=>{const value=parseKimiPluginCards({plugins:Array.from({length:100},(_,i)=>({id:"p"+i,displayName:"Plugin "+i,description:"Metadata",source:"https://example.org/"+i})).concat([{id:"p0"},{id:""},{id:"bad/path"}])});assert.equal(value.length,100);assert.equal(value[99].id,"p99");assert.throws(()=>parseKimiPluginCards({error:"refused"}));});
+test("Kimi metadata keeps the complete returned catalogue, omits malformed rows and never marks plugins operational",()=>{const value=parseKimiPluginCards({plugins:Array.from({length:100},(_,i)=>({id:"p"+i,displayName:"Plugin "+i,description:"Metadata",source:"https://example.org/"+i})).concat([{id:"p0",displayName:"Duplicate",description:"",source:""},{id:"",displayName:"",description:"",source:""},{id:"bad/path",displayName:"Invalid",description:"",source:""}])});assert.equal(value.length,100);assert.equal(value[99].id,"p99");assert.throws(()=>parseKimiPluginCards({error:"refused"}));});
