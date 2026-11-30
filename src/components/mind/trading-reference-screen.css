@@ -272,3 +272,47 @@ html[data-theme="light"] .at-decision, html[data-theme="light"] .at-watch-label 
 .at-chart-reading strong { font-weight: 600; }
 .at-chart-reading span { color: var(--at-muted); font-size: 9px; }
 @container trading-main (max-width: 420px) { .at-chart-reading { position: static; align-self: end; margin-top: 4px; } .at-plot { flex-direction: column; align-items: stretch; } .at-watch-label { font-size: 9px; } }
+/* Reference artwork and compact dashboard geometry. */
+.at-hero img, .at-brand-mark {
+  mix-blend-mode: normal;
+  mask-image: url("/trading/emblem-mask.svg");
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: 100% 100%;
+}
+.at-hero img { top: auto; bottom: -4%; right: 16%; height: 120%; }
+.at-kpi { min-height: 73px; padding-block: 8px; }
+.at-middle-stack .at-panel { padding: 10px 13px 9px; gap: 6px; }
+.at-decision { padding: 4px 7px; line-height: 1.2; }
+.at-decision .at-state { padding: 2px 9px; }
+.at-decision .at-state-good::before { display: none; }
+.at-watch-label, .at-watch-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(56px, .8fr) minmax(44px, .65fr); gap: 7px; align-items: center; }
+.at-watch-label { padding-inline: 4px; }
+.at-watch-label>span:not(:first-child), .at-watch-row>span { text-align: right; overflow-wrap: anywhere; }
+.at-watch-symbol { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.at-watch-symbol strong { min-width: 0; overflow-wrap: anywhere; }
+.at-bottom .at-panel { gap: 2px; padding: 11px 13px 10px; }
+.at-bottom .at-panel-title { margin-bottom: 3px; }
+.at-bottom .at-service-row { min-height: 38px; padding: 3px 0; }
+.at-bottom > .at-panel:first-child .at-service-row { padding: 6px 8px; margin-bottom: 3px; }
+.at-bottom .at-service-row .at-state { max-width: 120px; }
+.at-bottom .at-micro { margin-top: 3px; }
+@container trading-main (min-width: 951px) {
+  .at-hero::before { content: ""; position: absolute; z-index: 1; inset: 0 0 0 auto; width: 65.4%; background: url("/trading/hero-reference-art.webp") right center / 100% 100% no-repeat; mask-image: linear-gradient(90deg, transparent, #000 18%); pointer-events: none; }
+  .at-hero img { visibility: hidden; }
+}
+@container trading-main (min-width: 1051px) {
+  .at-middle { min-height: 292px; }
+  .at-bottom { min-height: 240px; }
+  .at-chart-panel { gap: 6px; padding: 12px 14px 10px; }
+  .at-chart-panel .at-plot { flex: 1; align-items: center; }
+  .at-chart-panel .at-plot svg { max-height: 180px; }
+  .at-chart-panel .at-chart-footer { margin-top: 0; }
+}
+@container trading (max-width: 480px) {
+  .at-hero-copy { padding-left: 12px; max-width: 67%; }
+  .at-hero img { right: 0; height: auto; width: 42%; bottom: 2%; }
+  .at-bottom .at-panel { gap: 6px; }
+  .at-watch-symbol { gap: 4px; }
+  .at-watch-row { grid-template-columns: minmax(0, 1.5fr) minmax(46px, .8fr) minmax(39px, .65fr); gap: 5px; }
+}

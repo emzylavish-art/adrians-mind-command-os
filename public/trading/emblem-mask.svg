@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 592" preserveAspectRatio="none">
+  <defs><filter id="edge" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="1.1"/></filter></defs>
+  <g fill="#fff" filter="url(#edge)">
+    <!-- Original orbital sculpture: outer instrument ring and cutout. -->
+    <path fill-rule="evenodd" d="M108 293C99 208 140 123 213 70C262 34 312 19 346 26C438 20 504 79 510 157C520 247 459 339 384 395C325 440 257 438 202 396C153 360 116 329 108 293ZM148 290C138 220 172 144 231 98C276 65 317 48 346 49C418 47 468 90 470 158C479 237 422 313 364 361C317 399 272 407 224 378C185 352 160 324 148 290Z"/>
+    <path d="M326 18L342 17L342 49L323 51Z"/>
+    <!-- A-shaped graphite/gold body, independent of the background. -->
+    <path d="M332 80Q340 75 348 88L551 422L481 416L327 182L182 347L102 437L99 419L190 326Z"/>
+    <path d="M187 327Q320 222 424 310L428 326Q321 250 187 343Z"/>
+    <!-- Front and rear orbital bands, ball bearing and central pin. -->
+    <path d="M49 329Q38 367 106 357C254 338 451 245 553 170Q578 153 583 140L572 130Q565 147 542 160C437 237 250 326 105 348Q55 355 57 329Q61 308 111 268L112 259Q54 303 49 329Z"/>
+    <path d="M150 237Q306 151 459 125L460 119Q303 146 148 231Z"/>
+    <path d="M508 114Q562 106 580 130L579 139Q559 118 507 120Z"/>
+    <ellipse cx="570" cy="141" rx="15" ry="15"/>
+    <path d="M317 281H326V354H317Z"/>
+    <path d="M302 351H342V405H302Z"/>
+    <ellipse cx="321" cy="380" rx="52" ry="11"/>
+    <!-- Precision stand and pedestal. -->
+    <ellipse cx="322" cy="420" rx="155" ry="25"/>
+    <path d="M166 421Q169 398 321 401Q475 400 481 423L479 465Q325 494 165 463Z"/>
+    <path d="M97 433H109V476H98Z"/>
+    <path d="M79 477Q117 454 308 452Q518 447 535 472L536 496Q315 525 79 493Z"/>
+    <path d="M52 492Q65 471 309 474Q555 468 571 489L571 544Q554 567 305 561Q63 559 52 544Z"/>
+  </g>
+</svg>
