@@ -454,7 +454,7 @@ function pinMainColumn(node: HTMLElement | null) {
   node.style.setProperty("min-height", "0", "important");
   node.style.setProperty("overflow", "hidden", "important");
 }
-function pinPageScroller(node: HTMLDivElement | null) {
+function pinPageScroller(node: HTMLDivElement | null, reserveComposer = true) {
   if (!node) return;
   node.style.setProperty("position", "relative", "important");
   node.style.setProperty("flex", "1 1 auto", "important");
@@ -462,7 +462,7 @@ function pinPageScroller(node: HTMLDivElement | null) {
   node.style.setProperty("overflow-y", "auto", "important");
   const bar = document.querySelector("[data-testid='handy-dictation']");
   const gap = bar instanceof HTMLElement ? Math.ceil(bar.getBoundingClientRect().height) + 16 : 72;
-  node.style.setProperty("padding-bottom", `var(--page-scroll-bottom, ${gap}px)`, "important");
+  node.style.setProperty("padding-bottom", reserveComposer ? `var(--page-scroll-bottom, ${gap}px)` : "0px", "important");
 }
 function showRailLabel(node: HTMLElement | null) {
   node?.style.setProperty("display", "block", "important");
@@ -838,7 +838,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [settingsQuery, setSettingsQuery] = useState("");
   const [bitsPanel, setBitsPanel] = useState<HTMLDivElement | null>(null);
   const loopback = typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost");
-  const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null);
+  const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null);
   const applyAccessibility = (value: AccessibilityPreferences) => { document.documentElement.style.setProperty("--mind-text-scale", String(value.textScale / 100)); document.documentElement.dataset.contrast = value.contrast; document.documentElement.dataset.readingSpacing = value.spacing; };
   useEffect(() => { applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY))); return () => { document.documentElement.style.removeProperty("--mind-text-scale"); delete document.documentElement.dataset.contrast; delete document.documentElement.dataset.readingSpacing; }; }, [preferenceStorage]);
   const router = useRouter();
@@ -5107,7 +5107,7 @@ ${message.content}`;
       if (stopSyncFlight.current === attempt) stopSyncFlight.current = null;
     }
   }
-  async function clearEmergencyStop() {
+  async function clearEmergencyStop(expectedRevision?: string) {
     const owner = turnOwner.current;
     if (!owner) { setError("Sign in to confirm release of the server stop. Local protection remains active."); return; }
     if (stopSyncFlight.current?.owner === owner) return;
@@ -5118,6 +5118,7 @@ ${message.content}`;
       const control = await readExecutionControl();
       if (turnOwner.current !== owner || stopSyncFlight.current !== attempt || attempt.restop) return;
       if (!control.revision || control.state === "unknown") { setError("The server stop state could not be verified. Local protection remains active."); return; }
+      if (expectedRevision && control.revision !== expectedRevision) { setError("Emergency protection changed after the dashboard review. Refresh before resuming."); return; }
       const result = await setExecutionHalt({ data: { on: false, ownerId: owner, expectedRevision: control.revision } });
       if (turnOwner.current !== owner || stopSyncFlight.current !== attempt) return;
       if (attempt.restop) return;
@@ -7571,7 +7572,7 @@ ${message.content}`;
         {notice && (notice.startsWith("This link points at") || notice.startsWith("That bot is archived") || notice.startsWith("Link copied") || notice.startsWith("Clipboard copy")) ? (
           <p role="status" data-testid="share-notice" className="mx-3 mb-2 rounded-panel border border-line px-3 py-2 text-sm text-muted">{notice}</p>
         ) : null}
-        <div ref={(node) => { pageScrollRef.current = node; pinPageScroller(node); }} onScroll={rememberPageScroll} className={`min-h-0 flex-1 ${view === "chat" || view === "dashboard" || view === "intelligence" ? "overflow-hidden" : "overflow-auto pb-24"}`}>
+        <div ref={(node) => { pageScrollRef.current = node; pinPageScroller(node, view !== "dashboard"); }} onScroll={rememberPageScroll} className={`min-h-0 flex-1 ${view === "chat" || view === "dashboard" || view === "intelligence" ? "overflow-hidden" : "overflow-auto pb-24"}`}>
           {view === "trading" && <Suspense fallback={<p role="status" className="p-5">Loading Trading…</p>}><TradingWorkspace /></Suspense>}
           {view === "social" && <Suspense fallback={<p role="status" className="p-5">Loading Adrian Social…</p>}>
             <SocialWorkspace key={account?.id ?? "signed-out"} ownerId={account?.id ?? null}
@@ -7633,7 +7634,7 @@ ${message.content}`;
           {view === "dashboard" && (
             <div className="h-full min-h-0">
               <Suspense fallback={<p className="p-6 text-sm text-muted">Opening the dashboard…</p>}>
-                <DashboardApp />
+                <DashboardApp localBridge={{ ownerId: account?.id ?? null, halted: ws.halted, detail: stopSync.owner === turnOwner.current ? stopSync.detail : "", pending: stopSync.owner === turnOwner.current && stopSync.state === "pending", stop: pressEmergencyStop, resume: clearEmergencyStop, refreshWorkspace: refreshAfterOwnerCommand }} />
               </Suspense>
             </div>
           )}
@@ -9626,7 +9627,7 @@ ${message.content}`;
             </section>
           )}
         </div>
-        <HandyDictation ownerId={draftOwner} freeOnly={researchFreeOnly} />
+        {view !== "dashboard" && <HandyDictation ownerId={draftOwner} freeOnly={researchFreeOnly} />}
       </main>
       {excerpt && excerpt.scope === draftScope && (
         <Overlay labelledBy="excerpt-title" onDismiss={() => setExcerpt(null)}>

@@ -270,6 +270,7 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
 
   useEffect(() => {
     if (!ready || !userId || !followServer.current) return;
+    if(ws.syncConflicts?.length){followServer.current=false;setServerHeld(true);setSyncNote("Device and server changes need review. Both copies were kept.");return;}
     const gen = persistGen.current;
     const packed = JSON.stringify(scope.checkpoint.snapshot(ws));
     if (!pendingWrites.current && packed === savedJson.current) return;
@@ -321,6 +322,36 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
     }
   }
 
+  /** Explicit dashboard-command acknowledgment: reconcile the saved revision with
+   * local edits. Never publish the old browser snapshot over a new server action.
+   */
+  async function refreshAfterOwnerCommand(): Promise<{ok:boolean;message:string}> {
+    if (!ready || !userId || activeScope.current!==scope || !scope.serverRevision) return {ok:false,message:"Saved command acknowledged; this browser needs a verified workspace load."};
+    const wasFollowing=followServer.current;
+    followServer.current=false;
+    const gen=++persistGen.current;
+    try {
+      await writeQueue.current;
+      if(activeScope.current!==scope||gen!==persistGen.current)return {ok:false,message:"Account workspace changed before synchronization."};
+      const base=scope.acknowledgedClient;
+      const result=await loadMindCopy({data:{ownerId:userId}});
+      if(activeScope.current!==scope||gen!==persistGen.current)return {ok:false,message:"Account workspace changed before synchronization."};
+      if(!result.ok||!result.workspace){setServerHeld(true);setSyncNote("Server command saved; this browser could not reload the server copy.");return {ok:false,message:"Browser synchronization unconfirmed; local edits were kept."};}
+      const remote=result.workspace as Workspace;
+      const merged=mergeWorkspaceEdits(remote,base,latest.current);
+      scope.serverRevision=result.revision;scope.acknowledgedClient=remote;savedJson.current=JSON.stringify(scope.checkpoint.snapshot(remote));
+      setWs(current=>mergeWorkspaceEdits(remote,base,current));beginMediaHydration(merged,gen);
+      const conflicts=Boolean(merged.syncConflicts?.length);
+      followServer.current=wasFollowing&&!conflicts;setServerHeld(!followServer.current);
+      const message=conflicts?"Saved command synchronized with conflicting local edits retained for review.":wasFollowing?"Saved server changes synchronized into this browser.":"Saved changes loaded; automatic server publishing remains held.";
+      setSyncNote(message);if(!conflicts)setSaveError(null);
+      return {ok:!conflicts,message};
+    }catch{
+      if(activeScope.current===scope&&gen===persistGen.current){setServerHeld(true);setSyncNote("Server command saved; browser synchronization failed. Local changes were kept.");}
+      return {ok:false,message:"Browser synchronization unconfirmed; local edits were kept."};
+    }
+  }
+
   /** Retries ONLY the persistence write. Does not call a model. Preserves current workspace content. */
   async function retrySave() {
     return publishServerCopy();
@@ -358,5 +389,5 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
     }
   }
 
-  return { ws, ready, setWs, syncNote, serverHeld, publishServerCopy, saveError, retrySave, clearSaveError, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress: mediaState?.scope === scope ? mediaState.progress : null };
+  return { ws, ready, setWs, syncNote, serverHeld, publishServerCopy, saveError, retrySave, refreshAfterOwnerCommand, clearSaveError, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress: mediaState?.scope === scope ? mediaState.progress : null };
 }

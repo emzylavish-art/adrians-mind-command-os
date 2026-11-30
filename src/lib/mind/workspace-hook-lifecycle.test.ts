@@ -87,7 +87,7 @@ function mount(input: { workspace?: Workspace; load: () => Promise<{ ok: true; w
   const render = () => { cursor = 0; dirty = false; effects = []; value = exports.useMindWorkspace!(...args); for (const run of effects) run(); };
   const settle = async () => { for (let i = 0; i < 50; i++) { await Promise.resolve(); if (dirty) render(); } };
   return {
-    reads, storage, render, settle, get value() { return value as unknown as { ws: Workspace; ready: boolean; setWs: (value: Workspace) => void; syncConflicts: unknown[] }; },
+    reads, storage, render, settle, get value() { return value as unknown as { ws: Workspace; ready: boolean; setWs: (value: Workspace) => void; syncConflicts: unknown[]; refreshAfterOwnerCommand:()=>Promise<{ok:boolean;message:string}> }; },
     setArgs(next: typeof args) { args = next; render(); },
     storageEvent(next: Workspace) { const key = workspaceModule.accountWorkspaceKey("owner"); storage.setItem(key, JSON.stringify(next)); for (const fn of listeners.get("storage") ?? []) fn({ key, storageArea: storage }); },
     unmount() { for (const slot of slots) slot.cleanup?.(); },
@@ -131,3 +131,5 @@ it("C4 actual storage listener reconciles live creates, renames and deletes", as
   assert.equal(app.value.ws.chats[0].title, "Renamed elsewhere");
   app.unmount();
 });
+
+it("Nexus acknowledged server changes reconcile without deleting a local unsaved conversation",async()=>{let remote=ws(["initial"]);let revision="R1";const app=mount({load:async()=>({ok:true,workspace:remote,revision}),save:async()=>({ok:true,revision:"R2"})});app.render();await app.settle();app.value.setWs(ws(["initial","local-draft"]));await app.settle();remote=ws(["initial","server-command"]);revision="R3";const sync=await app.value.refreshAfterOwnerCommand();await app.settle();assert.ok(sync.ok);assert.deepEqual(new Set(app.value.ws.chats.map(c=>c.id)),new Set(["initial","local-draft","server-command"]));app.unmount();});

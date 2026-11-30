@@ -66,15 +66,19 @@ function useNexusSnapshot(ownerId:string|null){
   return {snapshot,busy,refresh};
 }
 
-function EmergencyControl({ownerId,control,onRefresh}:{ownerId:string;control:HaltSnapshot|null;onRefresh:()=>void}){
+export type NexusLocalBridge={ownerId:string|null;halted:boolean;detail:string;pending:boolean;stop:()=>Promise<void>;resume:(revision?:string)=>Promise<void>;refreshWorkspace:()=>Promise<{ok:boolean;message:string}>};
+function EmergencyControl({ownerId,control,onRefresh,local}:{ownerId:string;control:HaltSnapshot|null;onRefresh:()=>void;local?:NexusLocalBridge}){
   const [confirm,setConfirm]=useState<"stop"|"resume"|null>(null),[pending,setPending]=useState(false),[notice,setNotice]=useState("");
   const mounted=useRef(true);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const known=control?.state==="on"||control?.state==="off";
+  const localBlocked=local?.halted===true;
+  const stopInFlight=pending||local?.pending===true;
   async function apply(){
-    if(!confirm||pending)return;const on=confirm==="stop";
-    if(!on&&(!known||control?.state!=="on"||!control.revision)){setNotice("Resume refused until current stop state is verified.");return;}
+    if(!confirm||stopInFlight)return;const on=confirm==="stop";
+    if(!on&&(!known||(!localBlocked&&control?.state!=="on")||!control?.revision)){setNotice("Resume refused until current stop state is verified.");return;}
     setPending(true);setNotice("");
     try{
+      if(local){if(on)await local.stop();else await local.resume(control?.revision??undefined);if(mounted.current){setConfirm(null);setNotice("Workspace protection command returned. Verify the local and server states below; remote cancellation is separate.");notifyNexusChanged();}return;}
       const result=await setExecutionHalt({data:{on,ownerId,...(!on&&control?.revision?{expectedRevision:control.revision}:{})}});
       if(!mounted.current)return;
       if(!result.ok){setNotice(result.error);return;}
@@ -83,20 +87,21 @@ function EmergencyControl({ownerId,control,onRefresh}:{ownerId:string;control:Ha
     }catch{if(mounted.current)setNotice("No acknowledgment received. The outcome is unknown; refresh before retrying.");}
     finally{if(mounted.current){setPending(false);onRefresh();}}
   }
-  return <div className="nexus-panel" data-testid="nexus-emergency-control"><h2>Emergency control</h2><p className="nexus-muted">Server protection: <strong>{control?.state==="on"?"Engaged":control?.state==="off"?"Not engaged":"Unverified"}</strong>. Device and already-dispatched outcomes are separate.</p>
-    <div className="nexus-buttons"><button type="button" className="nexus-stop" disabled={pending||control?.state==="on"} onClick={()=>setConfirm("stop")}>Emergency stop</button>{control?.state==="on"&&<button type="button" disabled={pending||!control.revision} onClick={()=>setConfirm("resume")}>Review resume</button>}</div>
-    {confirm&&<div className="nexus-confirm" role="group" aria-label="Confirm emergency action"><strong>{confirm==="stop"?"Stop new protected operations?":"Clear server emergency stop?"}</strong><p className="nexus-muted">{confirm==="stop"?"Engages the existing durable account halt and requests cancellation where supported. It cannot reverse external actions already sent.":"This permits new authorized operations. Cancelled work must be reviewed separately."}</p><div className="nexus-buttons"><button type="button" className={confirm==="stop"?"nexus-stop":""} disabled={pending} onClick={()=>void apply()}>{pending?"Awaiting acknowledgment…":confirm==="stop"?"Confirm stop":"Confirm resume"}</button><button type="button" disabled={pending} onClick={()=>setConfirm(null)}>Cancel</button></div></div>}
+  return <div className="nexus-panel" data-testid="nexus-emergency-control"><h2>Emergency control</h2><p className="nexus-muted">Server protection: <strong>{control?.state==="on"?"Engaged":control?.state==="off"?"Not engaged":"Unverified"}</strong>. Device and already-dispatched outcomes are separate.</p>{local&&<p className="nexus-muted">This browser: <strong>{local.halted?"Blocked":"Not blocked by local stop"}</strong>{local.detail?" · "+local.detail:""}</p>}
+    <div className="nexus-buttons"><button type="button" className="nexus-stop" disabled={stopInFlight||(control?.state==="on"&&(!local||localBlocked))} onClick={()=>setConfirm("stop")}>Emergency stop</button>{(control?.state==="on"||localBlocked)&&<button type="button" disabled={stopInFlight||!control?.revision||!known} onClick={()=>setConfirm("resume")}>Review resume</button>}</div>
+    {confirm&&<div className="nexus-confirm" role="group" aria-label="Confirm emergency action"><strong>{confirm==="stop"?"Stop new protected operations?":"Clear server emergency stop?"}</strong><p className="nexus-muted">{confirm==="stop"?"Engages the existing durable account halt and requests cancellation where supported. It cannot reverse external actions already sent.":"This permits new authorized operations. Cancelled work must be reviewed separately."}</p><div className="nexus-buttons"><button type="button" className={confirm==="stop"?"nexus-stop":""} disabled={stopInFlight} onClick={()=>void apply()}>{pending?"Awaiting acknowledgment…":confirm==="stop"?"Confirm stop":"Confirm resume"}</button><button type="button" disabled={stopInFlight} onClick={()=>setConfirm(null)}>Cancel</button></div></div>}
     {notice&&<p role="status" className="nexus-muted">{notice}</p>}
   </div>;
 }
 
 
 const commandNames:Record<NexusAction,string>={queue_agent:"Queue new task",pause_run:"Pause run",resume_run:"Resume run",cancel_run:"Cancel run",disable_schedule:"Disable schedule",enable_schedule:"Enable schedule",pause_provider_requests:"Pause provider requests",resume_provider_requests:"Resume provider requests",cancel_build_job:"Cancel Build job",stop_browser:"Stop browser",takeover_browser:"Take manual control",handback_browser:"Return managed control",recover_browser:"Recover browser state"};
-function RecordCommands({record,ownerId,revision,control,onRefresh}:{record:NexusRecord;ownerId:string;revision:string|null;control:HaltSnapshot|null;onRefresh:()=>void}){
+type SessionReceipt={id:string;action:string;at:string;status:"acknowledged"|"unconfirmed";message:string};
+function RecordCommands({record,ownerId,revision,control,onRefresh,local,onReceipt}:{record:NexusRecord;ownerId:string;revision:string|null;control:HaltSnapshot|null;onRefresh:()=>void;local?:NexusLocalBridge;onReceipt:(r:SessionReceipt)=>void}){
  const [review,setReview]=useState<{action:NexusAction;version:string}|null>(null),[goal,setGoal]=useState(""),[pending,setPending]=useState(false),[notice,setNotice]=useState("");
  const mounted=useRef(true);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const version=(action:NexusAction)=>isResourceAction(action)?record.controlVersion??null:revision;
- const blocked=(action:NexusAction)=>!version(action)||pending||startsWork(action)&&control?.state!=="off";
+ const blocked=(action:NexusAction)=>!version(action)||pending||startsWork(action)&&(control?.state!=="off"||local?.halted===true);
  async function submit(){
   if(!review||blocked(review.action)||review.version!==version(review.action))return;
   setPending(true);setNotice("");
@@ -105,9 +110,12 @@ function RecordCommands({record,ownerId,revision,control,onRefresh}:{record:Nexu
    const data={ownerId,action,id,confirmation:"reviewed",...(isResourceAction(action)?{controlVersion:review.version}:{revision:review.version,goal:action==="queue_agent"?goal:undefined})};
    const result=await nexusCommand({data});
    if(!mounted.current)return;
-   if(!result.ok){setNotice(result.error);setReview(null);return;}
-   setNotice(result.message);setGoal("");setReview(null);notifyNexusChanged();
-  }catch{if(mounted.current){setNotice("No command acknowledgment received. Refresh and reconcile before retrying.");setReview(null);}}
+   if(!result.ok){setNotice(result.error);setReview(null);onReceipt({id:record.id,action:commandNames[action],at:new Date().toISOString(),status:"unconfirmed",message:result.error});return;}
+   let message=result.message;
+   if(!isResourceAction(action)&&local){const sync=await local.refreshWorkspace();message+=" "+sync.message;}
+   if(!mounted.current)return;
+   setNotice(message);setGoal("");setReview(null);onReceipt({id:result.recordId,action:commandNames[action],at:new Date().toISOString(),status:"acknowledged",message});notifyNexusChanged();
+  }catch{if(mounted.current){const message="No command acknowledgment received. Refresh and reconcile before retrying.";setNotice(message);setReview(null);onReceipt({id:record.id,action:commandNames[review.action],at:new Date().toISOString(),status:"unconfirmed",message});}}
   finally{if(mounted.current){setPending(false);onRefresh();}}
  }
  return <div className="nexus-panel" data-testid="nexus-record-controls"><h2><ShieldAlert size={16}/> Operational controls</h2><p className="nexus-muted">Reviewed commands use existing account permissions and native execution policies. New paid calls are not initiated here.</p>
@@ -118,7 +126,10 @@ function RecordCommands({record,ownerId,revision,control,onRefresh}:{record:Nexu
   {notice&&<p className="nexus-muted" role="status">{notice}</p>}</div>;
 }
 
-function NexusWorkspace({ownerId}:{ownerId:string|null}){
+function NexusWorkspace({ownerId,localBridge}:{ownerId:string|null;localBridge?:NexusLocalBridge}){
+  const local=ownerId&&localBridge?.ownerId===ownerId?localBridge:undefined;
+  const [receipts,setReceipts]=useState<SessionReceipt[]>([]);
+  const rememberReceipt=(receipt:SessionReceipt)=>setReceipts(old=>[receipt,...old].slice(0,5));
   const {snapshot,busy,refresh}=useNexusSnapshot(ownerId);
   const watchMode=useNexusWatch(ownerId);
   const fleet=useDashboardStatus();const notion=useWorkspaceGraph();
@@ -226,8 +237,9 @@ function NexusWorkspace({ownerId}:{ownerId:string|null}){
         {!isRoot&&<section className="nexus-panel"><div className="nexus-panel-head"><h2><RootIcon size={17}/> World information</h2></div><p className="nexus-muted">{root.detail}</p><p className="nexus-muted">{stateNames[root.state]} · Last record time {fmt(root.at)}</p>{root.facts?.length?<dl className="nexus-facts">{root.facts.map(f=><div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>:null}{root.href&&ownerId&&<a href={root.href} className="nexus-action nexus-primary">Open native controls <ArrowUpRight size={15}/></a>}</section>}
         {!ownerId&&<section className="nexus-panel nexus-signin"><h2><ShieldAlert size={17}/> Private operations</h2><p className="nexus-muted">Sign in to load account records and enable controls.</p><a className="nexus-action nexus-primary" href="/login?next=%2Fdashboard">Sign in to unlock operations</a></section>}
         {root.progress&&<section className="nexus-panel"><div className="nexus-panel-head"><h2><Activity size={16}/> Workflow progress</h2><span className="nexus-small">{root.progress.recorded}/{root.progress.total} receipts</span></div><div className="nexus-progress-track" role="progressbar" aria-label="Recorded step receipts" aria-valuenow={root.progress.recorded} aria-valuemin={0} aria-valuemax={root.progress.total}><i style={{width:root.progress.recorded/Math.max(1,root.progress.total)*100+"%"}}/></div><p className="nexus-micro">Recorded cursor {root.progress.position} of {root.progress.total}. Receipt presence is not objective verification.</p><div className="nexus-step-list">{root.progress.steps.map((step,i)=><div key={i} data-state={step.state}><i/>{step.label}<small>{step.state==="recorded"?"Receipt":step.state==="current"?"Current":"No receipt"}</small></div>)}</div></section>}
-        {ownerId&&root.actions?.length?<RecordCommands key={root.id} record={root} ownerId={ownerId} revision={snapshot?.workspaceRevision??null} control={snapshot?.control??null} onRefresh={refresh}/>:null}
-        {ownerId&&<div ref={safetyRef}><EmergencyControl ownerId={ownerId} control={snapshot?.control??null} onRefresh={refresh}/></div>}
+        {ownerId&&root.actions!==undefined?<RecordCommands key={root.id} record={root} ownerId={ownerId} revision={snapshot?.workspaceRevision??null} control={snapshot?.control??null} onRefresh={refresh} local={local} onReceipt={rememberReceipt}/>:null}
+        {ownerId&&<div ref={safetyRef}><EmergencyControl ownerId={ownerId} control={snapshot?.control??null} onRefresh={refresh} local={local}/></div>}
+        {receipts.length>0&&<section className="nexus-panel" aria-label="Session command receipts"><div className="nexus-panel-head"><h2><Activity size={16}/> Command receipts</h2><span className="nexus-small">This session</span></div><div className="nexus-list">{receipts.map((receipt,i)=><div key={receipt.at+i} className="nexus-event"><strong className="nexus-small">{receipt.action} · {receipt.status}</strong><p className="nexus-muted">{receipt.message}</p><span className="nexus-micro">{fmt(receipt.at)}</span></div>)}</div></section>}
         <section className="nexus-panel"><div className="nexus-panel-head"><h2><FolderOpen size={17}/> Knowledge</h2><button type="button" className="nexus-icon-button" aria-label="Enter Knowledge world" onClick={()=>navigate("knowledge")}><ArrowUpRight size={16}/></button></div><strong className="nexus-panel-number">{notionCount===null?"—":notionCount}</strong><span className="nexus-small"> granted Notion pages loaded</span><p className="nexus-muted">{ownerId&&notion.summary?notion.summary:"Notion visibility depends on an authorised workspace."}</p></section>
         <section className="nexus-panel"><div className="nexus-panel-head"><h2><Wallet size={17}/> Usage & spend</h2><button type="button" className="nexus-icon-button" aria-label="Enter Usage and spend world" onClick={()=>navigate("finance")}><ArrowUpRight size={16}/></button></div><p className="nexus-muted">{finance?.detail??"Accounted spend is unavailable. No balance or cost is inferred."}</p></section>
         {ownerId&&root.world==="agents"&&<div className="nexus-panel"><h2><Bot size={17}/> Paperclip runtime</h2><p className="nexus-muted">{paperclip?paperclip.message+" · "+fmt(paperclip.checkedAt):"On-demand check of the explicitly authorised Paperclip company. No inference or task is started."}</p><button type="button" disabled={paperclipBusy} onClick={()=>void refreshPaperclip()}>{paperclipBusy?"Checking…":"Check Paperclip"}</button></div>}
@@ -243,10 +255,10 @@ function NexusWorkspace({ownerId}:{ownerId:string|null}){
 const WORLD_ICONS:Record<string,LucideIcon>={nexus:BrainCircuit,agents:Bot,models:BrainCircuit,connections:Link2,knowledge:FolderOpen,chat:MessageSquare,memory:Database,automations:CalendarClock,build:Code2,voice:Mic,browser:Globe,intelligence:Layers3,trading:ChartNoAxesCombined,media:ImageIcon,social:Send,finance:Wallet,infrastructure:Server,activity:Activity,controls:ShieldAlert};
 function worldIcon(world:string){return WORLD_ICONS[world]??Box;}
 
-export function CommandNexus(){
+export function CommandNexus({localBridge}:{localBridge?:NexusLocalBridge}={}){
   const {user,isPending,error,retry}=useCurrentUserState();
   if(isPending)return <p className="p-6 text-sm" role="status">Checking account session…</p>;
   if(error)return <div className="p-6" role="alert">Account verification failed. <button type="button" onClick={retry}>Retry session</button></div>;
   const owner=user&&!user.isDevFallback?user.id:null;
-  return <NexusWorkspace key={JSON.stringify([owner,user?.sessionEpoch])} ownerId={owner}/>;
+  return <NexusWorkspace key={JSON.stringify([owner,user?.sessionEpoch])} ownerId={owner} localBridge={localBridge}/>;
 }

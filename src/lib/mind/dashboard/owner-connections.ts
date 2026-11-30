@@ -81,7 +81,7 @@ export const nexusCommand = createServerFn({ method: "POST" })
       const { readHaltState } = await import("../halt.server");
       const { randomUUID } = await import("node:crypto");
       const sql=await getSql(), owner=context.userId;
-      if(isResourceCommand(input)){const {executeNexusResource}=await import("./nexus-resource-actions.server");return executeNexusResource(sql,owner,input);}
+      if(isResourceCommand(input)){const {executeNexusResource}=await import("./nexus-resource-actions.server");return await executeNexusResource(sql,owner,input);}
       const stop=startsWork(input.action)?await readHaltState(owner):"unknown";
       return await updateOwnerWorkspace<import("./nexus-actions").NexusCommandResult>(sql,owner,async(current,raw,tx)=>{
         if (!raw || snapshotRevision(raw)!==input.revision) return {result:{ok:false,error:"Saved workspace changed. Refresh and review the command again."}};

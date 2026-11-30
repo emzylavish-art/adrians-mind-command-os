@@ -13,7 +13,7 @@ const stateLabels={observed:"Observed",active:"Recorded active",attention:"Revie
 const origin={x:0,y:0,z:0};
 export function NexusCanvas({scene,onEnter,world,viewPositions}:{scene:NexusScene;onEnter:(id:string)=>void;world:string;viewPositions:MutableRefObject<Map<string,Vector>>}){
  const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),orbitRef=useRef(true);
- const [size,setSize]=useState({width:typeof window!=="undefined"&&window.innerWidth<700?390:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true);
+ const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true);
  const worldSeen=useRef(world);const effectivePage=worldSeen.current===world?page:0;
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":size.width<950?"medium":"wide");

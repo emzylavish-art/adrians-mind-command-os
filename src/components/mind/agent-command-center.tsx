@@ -1,7 +1,5 @@
-import { CommandNexus } from "./command-nexus";
-
-/** Single dashboard surface. The previous painterly renderer is retained in source
- * for asset reuse and rollback, not exposed as a separate mode on this route. */
-export function AgentCommandCenter() {
-  return <div className="h-full overflow-y-auto bg-bg text-fg"><CommandNexus/></div>;
+import { CommandNexus,type NexusLocalBridge } from "./command-nexus";
+/** Shared dashboard surface. The embedded shell supplies its existing local stop and workspace synchronization. */
+export function AgentCommandCenter({localBridge}:{localBridge?:NexusLocalBridge}={}) {
+  return <div className="h-full min-h-0 overflow-y-auto bg-bg text-fg" data-testid="nexus-scroll"><CommandNexus localBridge={localBridge}/></div>;
 }
