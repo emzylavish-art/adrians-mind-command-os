@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { executeNativeRead } from "./native-connector-read.server.ts";
+import { nativeReadRequest, selectNativeNotionWorkspace } from "./native-connector-read.ts";
 import type { StoredConnection } from "./connectors/store.ts";
 const owner = "owner-a";
 const fixture = (connector: StoredConnection["connector"], scopes: string): StoredConnection => ({ connector, ownerId: owner, externalAccountId: "subject-1", grantGeneration: "grant-a", accessTokenEnc: "fixture-cipher", accountLabel: "Fixture account", workspaceId: "workspace-a", connectedAt: "2026-11-30T00:00:00Z", scopes });
@@ -37,4 +38,19 @@ test("Notion search always uses the fixed read-only search endpoint; query text 
     signal: controller.signal, stillAuthorized: async () => true, fetch: async () => { sent++; return Response.json({}); }
   });
   assert.equal(result.ok, false); assert.equal(sent, 0);
+ });
+
+ test("a Notion read never chooses a different workspace when selection is absent or stale",()=>{
+ const grants=[{workspaceId:"workspace-a"},{workspaceId:"workspace-b"}];
+ assert.equal(selectNativeNotionWorkspace(undefined,grants).ok,false);
+ assert.equal(selectNativeNotionWorkspace("removed",grants).ok,false);
+ assert.deepEqual(selectNativeNotionWorkspace("workspace-b",grants),{ok:true,workspaceId:"workspace-b"});
+ assert.deepEqual(selectNativeNotionWorkspace(undefined,[grants[0]]),{ok:true,workspaceId:"workspace-a"});
+ });
+ test("YouTube channel reads verify the Google subject and use only the owner channels endpoint",async()=>{
+ let sent=0,marks=0;
+ const read=nativeReadRequest("Could you list my YouTube channels?");assert.ok(read);
+ const result=await executeNativeRead(owner,read,fixture("youtube","https://www.googleapis.com/auth/youtube.readonly"),"fixture-secret",{
+ stillAuthorized:async()=>true,onDispatch:()=>marks++,fetch:async(input,init)=>{sent++;const url=new URL(String(input));assert.equal(init?.method,"GET");if(url.hostname==="openidconnect.googleapis.com")return Response.json({sub:"subject-1"});assert.equal(url.origin,"https://www.googleapis.com");assert.equal(url.pathname,"/youtube/v3/channels");assert.equal(url.searchParams.get("mine"),"true");return Response.json({items:[{id:"UC123",snippet:{title:"Fixture channel"}}]});}});
+ assert.equal(result.ok,true);assert.match(result.text,/Fixture channel/);assert.equal(sent,2);assert.equal(marks,2);
  });

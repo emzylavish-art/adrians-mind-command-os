@@ -5,7 +5,7 @@ export type OperatorTool =
   | { kind: "github"; text: string }
   | { kind: "web"; query: string }
   | { kind: "native-read"; request: NativeRead }
-  | { kind: "connections" }
+  | { kind: "connections"; query?: string }
   | { kind: "invalid"; message: string }
   | { kind: "http"; name: string; args: Record<string, unknown> }
   | { kind: "connected"; name: string; connection?: string; args: Record<string, unknown>; confirmed: boolean };
@@ -25,6 +25,8 @@ export function operatorTool(text: string): OperatorTool | null {
     return { kind: "web", query: request };
   }
   if (/^(?:list|show)(?: my| available)? (?:connected tools|tools|api tools)[.!?]?$/i.test(request)) return { kind: "connections" };
+  const toolSearch=/^(?:(?:can|could) you )?(?:find|search|list|show)(?: my| available)? connected tools (?:for|matching) (.{1,160})[.!?]?$/i.exec(request);
+  if(toolSearch)return {kind:"connections",query:toolSearch[1].trim().replace(/[.!?]$/,"")};
   const connected = connectedToolRequest(/\bon server [0-9a-f-]{36}\b/i.test(request) ? request : request.replace(/^(confirm\s+)?(use|call|run) mcp tool\s+/i, (_, confirmation: string | undefined, verb: string) => `${confirmation || ""}${verb} tool `));
   if (connected) return connected;
   const api = /^(?:call|use|run) (?:api|http tool) (.{1,80}?)(?: (\{[\s\S]*\}))?$/i.exec(request);
@@ -90,7 +92,7 @@ export function selectConnectedTool(request: Extract<OperatorTool, { kind: "conn
     };
   }
   const match = pool[0];
-  return { ok: true as const, ...match, readOnly: (match.row.kind === "http" && match.row.method === "GET") || match.operation.annotations?.readOnlyHint === true };
+  return { ok: true as const, ...match, readOnly: match.row.kind === "http" && match.row.method === "GET" };
 }
 
 export const OPERATOR_RECIPES_KEY = "amcos.operator.recipes.v1";
@@ -112,4 +114,12 @@ export function reusableCommand(text: string) {
   if (action.kind === "github") return githubAction(text)?.kind !== "update";
   if (action.kind === "connected") return !action.confirmed;
   return action.kind === "web" || action.kind === "connections";
+}
+
+/** Search saved capabilities without exposing secrets or creating execution authority. */
+export function describeConnectedTools(connections: readonly ConnectedCandidate[], query="") {
+ const terms=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ const rows=connections.flatMap(row=>row.operations.map(operation=>({connection:row.label,tool:operation.name,ready:row.enabled!==false&&operation.compatible!==false,review:row.kind==="mcp"||row.method!=="GET"})));
+ const matches=rows.filter(row=>terms.every(term=>(row.connection+" "+row.tool).toLowerCase().includes(term)));
+ return {total:rows.length,matched:matches.length,rows:matches.slice(0,24)};
 }

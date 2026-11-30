@@ -53,6 +53,7 @@ describe("Tools custom connection UI path", { concurrency: false }, () => {
     if (!saved.ok) return;
     const listed = await listCustomConnections(db, "owner");
     const row = listed.find((item) => item.id === saved.connection.id);
+    assert.equal(row?.state,"unchecked");
     assert.equal(row?.operations[0]?.name, "request");
     assert.equal(row?.operations[0]?.inputSchema?.required[0], "id");
     assert.equal(row?.operations[0]?.compatible, true);

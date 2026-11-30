@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { operatorTool, readOperatorRecipes, reusableCommand, selectConnectedTool } from "./operator-tools.ts";
+import { describeConnectedTools, operatorTool, readOperatorRecipes, reusableCommand, selectConnectedTool } from "./operator-tools.ts";
 
 test("natural GitHub requests and explicit current-SHA updates stay owner commands", () => {
   assert.deepEqual(operatorTool("Access my GitHub."), { kind: "github", text: "Access my GitHub." });
@@ -56,3 +56,11 @@ test("native provider reads use a shared intent with no implicit write", () => {
   assert.equal(operatorTool("Send an email to my team"), null);
   assert.equal(reusableCommand("Search my Gmail for invoices"), false);
 });
+
+ test("MCP permission hints do not bypass review, and discovery is bounded",()=>{
+ const server={id:"saved",label:"Calendar",kind:"mcp" as const,method:"MCP" as const,operations:Array.from({length:100},(_,i)=>({name:"list_"+i,compatible:true,annotations:{readOnlyHint:true}}))};
+ const selected=selectConnectedTool({kind:"connected",name:"list_0",args:{},confirmed:false},[server]);
+ assert.equal(selected.ok&&selected.readOnly,false);
+ assert.deepEqual(operatorTool("Find connected tools for Calendar"),{kind:"connections",query:"Calendar"});
+ const found=describeConnectedTools([server],"calendar");assert.equal(found.matched,100);assert.equal(found.rows.length,24);assert.ok(found.rows.every(row=>row.review));
+ });

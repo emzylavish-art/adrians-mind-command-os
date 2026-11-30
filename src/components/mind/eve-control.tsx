@@ -6,7 +6,7 @@ import { operatorDestination, readDestination, describeDestination, operatorCard
 
 import { SETTINGS_PANES, type SettingsPane } from "@/lib/mind/app-location";
 
-import { OPERATOR_RECIPES_KEY, operatorTool, readOperatorRecipes, reusableCommand, selectConnectedTool } from "@/lib/mind/operator-tools";
+import { describeConnectedTools, OPERATOR_RECIPES_KEY, operatorTool, readOperatorRecipes, reusableCommand, selectConnectedTool } from "@/lib/mind/operator-tools";
 import { readOperatorService } from "@/lib/mind/server";
 import { nativeReadCommands } from "@/lib/mind/native-connector-read";
 import type { PublicAiProvider } from "@/lib/mind/ai-provider-config.server";
@@ -97,10 +97,11 @@ export function useEveControl(options: {
       const { connections } = await listCustomConnectionsFn();
       if (owner !== live.current.owner || live.current.halted) return "Workspace access changed.";
       if (action.kind === "connections") {
-        return ["Built in: GitHub, Web Search, and every saved connection. Say call tool NAME, or call tool NAME on CONNECTION. Confirm a write before it runs.",
-          "GitHub: access my GitHub; /github read owner/repo branch path; /github update owner/repo branch path sha then the file text.",
-          "Native reads (require saved authorization): " + nativeReadCommands.join("; "),
-          ...connections.map(row => row.label + " · " + (row.enabled === false ? "disabled" : row.state) + " · " + row.operations.map(tool => tool.compatible === false ? tool.name + " (not callable)" : tool.name).join(", "))].join("\n");
+        const found=describeConnectedTools(connections,action.query);
+        return ["Built in: GitHub, Web Search and authorized native reads. Say call tool NAME on CONNECTION, or find connected tools for a search term.",
+          "Native reads: " + nativeReadCommands.join("; "),
+          found.matched+" matching saved tool definitions of "+found.total+". Showing "+found.rows.length+". Discovery does not execute a tool.",
+          ...found.rows.map(row=>row.connection+" · "+row.tool+" · "+(!row.ready?"not callable":row.review?"review required":"read setup available"))].join("\n");
       }
       if (action.kind === "connected") {
         const selected = selectConnectedTool(action, connections);

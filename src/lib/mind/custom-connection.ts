@@ -370,8 +370,7 @@ export async function saveCustomConnection(db: ConnectionDb | null, userId: stri
   const saved = await writeRow(db, userId, row);
   if (!saved.ok) return { ok: false, code: "missing_config", error: saved.error };
   if (input.kind === "mcp") return { ok: true, connection: await refreshMcp(db, userId, row.id, deps) };
-  row.state = "ready";
-  await writeRow(db, userId, row);
+  // A saved HTTP configuration has not performed a request. Only a successful call may mark it ready.
   const listed = await listCustomConnections(db, userId);
   return { ok: true, connection: listed.find((item) => item.id === row.id) ?? toPublic({ ...row, token: undefined, tokenEnc: token ? "sealed" : undefined })! };
 }
