@@ -415,3 +415,17 @@ html[data-theme="light"] .at-decision, html[data-theme="light"] .at-watch-label 
 @media (pointer:coarse){
   .at-shell .at-actions>.at-button,.at-shell .at-actions>.at-status-details>summary,.at-shell .at-segment button{min-height:44px}
 }
+
+/* Trading has its own category rail. Avoid the double-rail layout in the
+   integrated host, without changing the sidebar preference for other views. */
+#mind-workspace[data-view="trading"]>.workspace-shortcuts{display:none!important}
+#mind-workspace[data-view="trading"]>#workspace-sidebar:not([aria-modal="true"]){display:none!important}
+#mind-workspace[data-view="trading"] [data-at-host-menu]{display:grid!important}
+#mind-workspace[data-view="trading"]>#workspace-sidebar[aria-modal="true"] [data-at-host-close]{display:grid!important}
+#mind-workspace[data-view="trading"]>#workspace-sidebar[aria-modal="true"] [data-at-host-collapse]{display:none!important}
+#mind-workspace[data-view="trading"]>.main-stage>.topbar{background:linear-gradient(120deg,#0a1411,#132620)!important;border-bottom-color:#c0d4c626!important}
+html[data-theme="light"] #mind-workspace[data-view="trading"]>.main-stage>.topbar{background:#edf2eb!important;border-bottom-color:#bccabf!important}
+@media(min-width:768px){
+  #mind-workspace[data-view="trading"]>[data-at-drawer-backdrop]{display:block!important;background:#0007!important;z-index:190!important}
+  #mind-workspace[data-view="trading"]>#workspace-sidebar[aria-modal="true"]{position:fixed!important;display:flex!important;inset:0 auto 0 0!important;width:min(360px,95vw)!important;max-width:360px!important;height:100dvh!important;z-index:200!important;overflow:hidden!important;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+}
