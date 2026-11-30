@@ -50,3 +50,6 @@ export function ResearchEvidence({ report, onChange }: { report: ResearchReport;
     {report.versions?.length ? <details><summary className="min-h-11 cursor-pointer text-sm">Earlier report versions ({report.versions.length})</summary>{report.versions.map((version) => <article key={version.version} className="mt-2 rounded-panel border border-line p-2"><h4 className="text-sm font-semibold">Version {version.version} · {version.at}</h4><p className="whitespace-pre-wrap text-sm">{version.summary || "No summary returned."}</p><p className="text-xs text-muted">{version.citations.length} sources retained with this version</p></article>)}</details> : null}
   </section>;
 }
+
+// Both research surfaces share the same command-shell feature entry point.
+export { ResearchLibrary } from "./research-library";

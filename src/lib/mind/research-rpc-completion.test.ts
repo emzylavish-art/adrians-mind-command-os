@@ -28,3 +28,12 @@ test("account storage failure preserves evidence and a failed retry preserves pr
   } });
   assert.equal(returned.ok, false); assert.equal(returned.persistence?.revision, 2);
 });
+
+
+test("account storage preserves the reason source inspection stopped", async () => {
+  const fixture = { ...result, report: { version: 1 as const, depth: "deep" as const, createdAt: "2026-01-01T00:00:00Z", findings: [], uncertainties: ["Fixture emergency-stop boundary."], conflicts: [], sourceDomains: 0, attemptedQueries: 1, unattemptedQueries: 0 } };
+  await completeResearchRpc({ ...input, result: fixture, deep: true }, { enrich: async () => fixture, save: async (_owner, record) => {
+    assert.ok(record.result.report?.uncertainties.includes("Fixture emergency-stop boundary."));
+    return { reportId: "fixture", revision: 1 };
+  } });
+});

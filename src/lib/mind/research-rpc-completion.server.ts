@@ -28,6 +28,7 @@ export async function completeResearchRpc(input: Input, deps: Dependencies = {})
   if (!input.saveToAccount || (!result.ok && !input.previous)) return result;
   const stored = input.previous ? mergeResearchEvidence(input.previous.result, result) : result;
   const storedReport = buildEvidenceReport(stored, depth);
+  storedReport.uncertainties = [...new Set([...storedReport.uncertainties, ...(result.report?.uncertainties ?? [])])];
   const storageResult = { ...stored, persistence: undefined, report: storedReport };
   try {
     const saved = await (deps.save ?? saveResearchReport)(input.owner, {
