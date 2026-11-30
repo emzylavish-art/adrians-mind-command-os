@@ -53,6 +53,7 @@ export function TradingFrame({page,pages,onNavigate,book,freshness,receivedAt,ex
           {pages.map(p=><button type="button" key={p.id} className={["overview","markets","operations"].includes(p.id)?"at-nav-primary":"at-nav-secondary"} aria-label={p.label} aria-current={page===p.id?"page":undefined} onClick={()=>onNavigate(p.id)}><TradingGlyph name={p.id}/><span className="at-nav-full">{p.label}</span><span aria-hidden="true" className="at-nav-short">{p.id==="markets"?"Markets":p.id==="operations"?"Operations":p.label}</span></button>)}
           <label className="at-mobile-more" data-active={!["overview","markets","operations"].includes(page)}>
             <TradingGlyph name="system"/>
+            <span aria-hidden="true">{page==="fleet"?"AI fleet":page==="risk"?"Risk":page==="accounts"?"Accounts":page==="system"?"System":"More"}</span>
             <select aria-label="More Trading sections" value={["overview","markets","operations"].includes(page)?"":page} onChange={e=>{const target=pages.find(p=>p.id===e.target.value);if(target)onNavigate(target.id);}}>
               <option value="" disabled>More</option>
               {pages.filter(p=>!["overview","markets","operations"].includes(p.id)).map(p=><option key={p.id} value={p.id}>{p.id==="fleet"?"AI fleet":p.id==="risk"?"Risk":p.id==="accounts"?"Accounts":"System"}</option>)}
