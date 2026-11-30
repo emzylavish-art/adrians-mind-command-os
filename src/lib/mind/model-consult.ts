@@ -1,7 +1,7 @@
 import { modelExecutionPlan, type ModelExecutionPlan } from "./execution-plan.ts";
 import type { ModelUsage } from "./stream.ts";
 /** Bounded, explicit multi-model help for the selected orchestrator. */
-import { customProviderBlockReason, isOpenRouterFreeModel, textModelBlockReason, type CatalogModelProfile, type ProviderAvailability } from "./provider-catalog.ts";
+import { customProviderBlockReason, isOpenRouterFreeModel, NEMOTRON_FREE_MODEL, textModelBlockReason, type CatalogModelProfile, type ProviderAvailability } from "./provider-catalog.ts";
 import type { ProviderReceipt } from "./provider-receipt.ts";
 
 import { eveInstructions } from "./eve-operator.ts";
@@ -38,7 +38,7 @@ export type ConsultPlan = {
 };
 
 const MODEL_ID = /^[~A-Za-z0-9][~A-Za-z0-9_.:/@-]{0,149}$/;
-const NEMOTRON = "nvidia/nemotron-nano-9b-v2:free";
+const NEMOTRON = NEMOTRON_FREE_MODEL;
 export function isLocalConsultRunner(value: string | undefined): boolean {
   try {
     const url = new URL(value ?? "");

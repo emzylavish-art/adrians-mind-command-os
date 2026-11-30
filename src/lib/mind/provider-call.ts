@@ -3,7 +3,7 @@ import { consumeProviderStream } from "./ai-provider-stream.ts";
 import { consumeOllamaStream, mergeProviderReceipt } from "./provider-call-stream.ts";
 /** Bounded provider-specific chat calls with normalised assistant text. */
 import { reportedModel, type ModelUsage } from "./stream.ts";
-import { isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
+import { isOpenRouterFreeModel, NEMOTRON_FREE_MODEL, OPENROUTER_FREE_MODEL_REQUIRED, OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
 import { normalizeProviderReceipt as executionReceipt } from "./provider-receipt.ts";
 import { parseModelControls, type ModelControls } from "./model-tiers.ts";
 import { readProviderReceipt, type ProviderReceipt as UsageReceipt, normalizeProviderUsage, providerRequestId } from "./provider-usage.ts";
@@ -209,7 +209,7 @@ export function httpStatusForProviderSelection(error: string): 400 | 503 {
   return 400;
 }
 
-export const NEMOTRON_MODEL = "nvidia/nemotron-nano-9b-v2:free";
+export const NEMOTRON_MODEL = NEMOTRON_FREE_MODEL;
 
 /** Sends the selected model to its own runner. Never substitutes Grok. */
 export async function routeSelectedModel(input: {

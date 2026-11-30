@@ -99,7 +99,7 @@ it("C2 AA044/090: simple requests make no helper calls, and paid helpers require
 });
 
 it("C2 AA049: OpenRouter and Nemotron aliases share one actual model route", () => {
-  const modules = builtinModules({ grokConfigured: true, providers: { openrouter: true }, openrouterModel: "nvidia/nemotron-nano-9b-v2:free" });
+  const modules = builtinModules({ grokConfigured: true, providers: { openrouter: true }, openrouterModel: "nvidia/nemotron-3.5-lightning:free" });
   const plan = planModelConsult({ orchestrator: "grok", modules, question: "Review code and compare outcomes" });
   assert.equal(plan.ok && plan.plan.helpers.length, 1);
   const sameAsOrchestrator = planModelConsult({ orchestrator: "nemotron", modules, question: "Review code and compare outcomes" });

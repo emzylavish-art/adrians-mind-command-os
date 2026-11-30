@@ -8,6 +8,8 @@ export function validCatalogModelId(value: string): boolean {
 
 export const OPENROUTER_FREE_MODEL_REQUIRED = "Choose a specific OpenRouter model ending in :free. Automatic and paid models are unavailable in this route.";
 export const OPENROUTER_FREE_ROUTING = { max_price: { prompt: 0, completion: 0, request: 0, image: 0 } };
+/** The built-in explicit free NVIDIA route; saved BYOK selections are not rewritten. */
+export const NEMOTRON_FREE_MODEL = "nvidia/nemotron-3.5-lightning:free";
 
 export function isOpenRouterFreeModel(value: string): boolean {
   return validCatalogModelId(value) && /^[^/:]+\/[^/:]+:free$/.test(value);

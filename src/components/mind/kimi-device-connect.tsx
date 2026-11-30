@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
-import { PLUGIN_SELECTION_KEY, pluginReadiness, readPluginSelections, type PluginSelection, type PluginConnectionEvidence } from "@/lib/mind/plugin-catalog";
+import { PLUGIN_SELECTION_KEY, pluginReadiness, readPluginSelections, type PluginSelection, type PluginConnectionEvidence, type KimiPluginCard } from "@/lib/mind/plugin-catalog";
 
 const CURATED = [
   { id: "superpowers", name: "Superpowers", mark: "Sp", image: "", color: "#d97757", description: "Planning, debugging, and delivery instructions.", kind: "instructions" as const, href: "https://github.com/obra/superpowers" },
@@ -24,6 +24,11 @@ export function KimiDeviceConnect() {
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
   const curatedTab = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState<(typeof PLUGIN_TABS)[number]>("curated");
+  const [official,setOfficial]=useState<KimiPluginCard[]>([]);
+  const [officialState,setOfficialState]=useState("idle");
+  const [officialQuery,setOfficialQuery]=useState("");
+  const [officialPage,setOfficialPage]=useState(0);
+  const [officialRetry,setOfficialRetry]=useState(0);
 
   async function authed(path: string, action?: Record<string, unknown>) {
     const token = getBearerToken();
@@ -44,6 +49,17 @@ export function KimiDeviceConnect() {
     void authed("/api/mind/mcp/servers?view=saved").then(body => { if (active) { setConnections(Array.isArray(body.servers) ? body.servers : []); setLoadedAt(new Date().toISOString()); } }).catch(() => { if (active) setConnections([]); });
     return () => { active = false; };
   }, [storage]);
+
+  useEffect(()=>{
+    if(tab!=="official")return;
+    let current=true;const controller=new AbortController();
+    setOfficial([]);setOfficialState("loading");setOfficialPage(0);
+    const token=getBearerToken();
+    void fetch("/api/mind/kimi/providers?view=kimi",{credentials:"include",cache:"no-store",signal:controller.signal,headers:{accept:"application/json",...(token?{authorization:`Bearer ${token}`}:{})}})
+      .then(async response=>{const body=await response.json();if(!current)return;if(!response.ok||body.ok!==true||body.pluginError){setOfficialState(typeof body.pluginError==="string"?body.pluginError:"Kimi catalogue unavailable.");return}if(body.state!=="connected"){setOfficialState("Connect Kimi Code to browse its account catalogue.");return}setOfficial(Array.isArray(body.plugins)?body.plugins:[]);setOfficialState("ready");})
+      .catch(()=>{if(current)setOfficialState("Kimi catalogue unavailable.");});
+    return()=>{current=false;controller.abort()};
+  },[tab,storage,officialRetry]);
 
   function remember(next: PluginSelection[]) {
     storage.setItem(PLUGIN_SELECTION_KEY, JSON.stringify(next));
@@ -119,8 +135,18 @@ export function KimiDeviceConnect() {
             </> : <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" onClick={() => addPlugin(plugin)}>{plugin.kind === "instructions" ? "Bookmark" : "Add and configure"}</button>}</div>
           </article>;
         })}
-        {(tab === "official" || (tab === "added" && added.length === 0)) && <div className="plugin-empty"><p className="text-sm text-muted">{tab === "official" ? "No official operational plugins are listed here." : "No account catalogue entries added yet."}</p><button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => { setTab("curated"); curatedTab.current?.focus(); }}>Browse curated plugins</button></div>}
+        {tab === "added" && added.length === 0 && <div className="plugin-empty"><p className="text-sm text-muted">No account catalogue entries added yet.</p><button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => { setTab("curated"); curatedTab.current?.focus(); }}>Browse curated plugins</button></div>}
       </div>
+      {tab==="official"&&<section className="mt-3 space-y-2 min-w-0" aria-label="Kimi official catalogue">
+        {officialState==="ready"?(()=>{
+          const matches=official.filter(item=>(item.name+" "+item.id+" "+item.description).toLowerCase().includes(officialQuery.toLowerCase().trim()));
+          const max=Math.max(0,Math.ceil(matches.length/12)-1),page=Math.min(max,officialPage);
+          return <><p className="text-xs text-muted">{matches.length} of {official.length} published plugins · Catalogue only</p><input aria-label="Search official plugins" value={officialQuery} onChange={e=>{setOfficialQuery(e.target.value);setOfficialPage(0)}} className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-3" placeholder="Search official plugins"/>
+          {matches.slice(page*12,page*12+12).map(item=><article className="rounded-panel border border-line p-3 min-w-0" key={item.id}><strong className="block break-words">{item.name}</strong><p className="text-xs text-muted break-words">{item.description}</p><p className="text-xs text-muted">Publisher logo or local adapter not verified</p>{item.source&&<a href={item.source} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent text-sm">Review source ↗</a>}</article>)}
+          {!matches.length&&<p className="text-xs text-muted">No matching published plugins.</p>}
+          {max>0&&<div className="flex justify-between items-center gap-2"><button className="min-h-11 text-accent" disabled={!page} onClick={()=>setOfficialPage(page-1)}>Previous</button><span className="text-xs">{page+1}/{max+1}</span><button className="min-h-11 text-accent" disabled={page===max} onClick={()=>setOfficialPage(page+1)}>Next</button></div>}</>;
+        })():<p role="status" className="text-sm text-muted">{officialState==="loading"?"Loading Kimi catalogue…":officialState} {officialState!=="loading"&&<button type="button" className="min-h-11 text-accent" onClick={()=>setOfficialRetry(n=>n+1)}>Retry</button>}</p>}
+      </section>}
       {tab === "custom" && <div className="mt-3 space-y-3">
         <p className="text-sm text-muted">Selected catalogue entry: {CURATED.find(item => item.id === binding)?.name || "independent custom connection"}. Each external tool action requires its existing confirmation. Changing the catalogue never installs external software.</p>
         {binding && <label className="grid gap-1 text-sm">Use an existing account connection<select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={added.find(item => item.id === binding)?.connectionId || ""} onChange={event => bindExisting(event.target.value)}><option value="">Choose the exact connection</option>{connections.map(connection => <option key={connection.id} value={connection.id}>{connection.label} · {connection.host} · {connection.state}</option>)}</select></label>}
