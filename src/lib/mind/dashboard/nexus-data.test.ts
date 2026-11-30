@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {projectNexusWorkspace,makeNexusScene,nexusPath,NEXUS_LIMIT,NEXUS_WORLDS,NEXUS_REFRESH_MS} from "./nexus-data.ts";
+import {projectNexusWorkspace,makeNexusScene,nexusPath,NEXUS_LIMIT,NEXUS_WORLDS,NEXUS_REFRESH_MS,nexusHealthRuns} from "./nexus-data.ts";
 test("projection excludes temporary conversations, credentials, raw messages, memory and run content",()=>{
  const input={chats:[{id:"a",title:"Project chat",messages:[{content:"DO_NOT_EXPOSE"}]},{id:"b",title:"Temporary",temporary:true}],memories:[{id:"m",scope:"global",text:"DO_NOT_EXPOSE"}],agents:[{id:"x",name:"Agent",instructions:"DO_NOT_EXPOSE"}],runs:[{id:"r",agentId:"x",state:"running",goal:"DO_NOT_EXPOSE",result:"DO_NOT_EXPOSE"}],apiKey:"DO_NOT_EXPOSE"};
  const data=projectNexusWorkspace(input,true);assert.equal(data.records.length,4);assert.ok(!JSON.stringify(data).includes("DO_NOT_EXPOSE"));assert.equal(data.records.find(r=>r.id==="run:r")?.state,"active");assert.deepEqual(nexusPath(data.records,"run:r"),["nexus","agents","agent:x","run:r"]);
@@ -55,3 +55,5 @@ test("structured analytics projection keeps recorded provider identity separate 
  assert.equal(run.operation?.provider,"actual");assert.equal(run.configuredProvider,"chosen");assert.equal(run.projectId,"p");assert.equal(usage.projectId,"p");assert.equal(usage.agentId,"a");assert.equal(usage.usage?.inputTokens,0);assert.equal(usage.usage?.outputTokens,null);assert.equal(usage.usage?.reportedModel,"model-b");assert.ok(!JSON.stringify(p).includes("SECRET_TEXT"));
 });
 test("deleted-chat derived run and recovery metadata is not revived by analytical projection",()=>{const p=projectNexusWorkspace({deletedChatIds:["x"],runs:[{id:"r",chatId:"x",state:"running"}],recovery:[{id:"r2",chatId:"x",state:"open"}],usage:[{id:"u",chatId:"x"}]},true);assert.equal(p.records.length,0);});
+
+test("aggregate health cannot reintroduce temporary or deleted-chat operations",()=>{const payload={chats:[{id:"temp",temporary:true}],deletedChatIds:["deleted"],runs:[{id:"private",temporary:true},{id:"deleted-run",chatId:"deleted"},{id:"temp-run",chatId:"temp"},{id:"valid"}]};assert.deepEqual(nexusHealthRuns(payload,[{id:"private"},{id:"deleted-run"},{id:"temp-run"},{id:"valid"}]).map(r=>r.id),["valid"]);});

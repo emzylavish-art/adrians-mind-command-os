@@ -6,7 +6,7 @@ import { readFleet } from "@/lib/mind/fleet";
 import { interpretWorkerHealth, type WorkerFile } from "@/lib/mind/worker-health";
 import { buildOperationalHealth } from "@/lib/mind/dashboard/operational-health";
 import { readFileSync } from "node:fs";
-import { projectNexusWorkspace } from "@/lib/mind/dashboard/nexus-data";
+import { projectNexusWorkspace,nexusHealthRuns } from "@/lib/mind/dashboard/nexus-data";
 import { readHaltSnapshot } from "@/lib/mind/halt.server";
 import { snapshotRevision } from "@/lib/mind/store";
 import { readNexusSupplement } from "@/lib/mind/dashboard/nexus-sources.server";
@@ -39,7 +39,7 @@ export const Route = createFileRoute("/api/mind/dashboard/health")({
     } catch { /* Read failure remains distinct from a valid empty workspace. */ }
     let worker: WorkerFile | null = null;
     try { worker = JSON.parse(readFileSync(".data/worker-status.json", "utf8")) as WorkerFile; } catch { /* No heartbeat is not proof of a hosted worker. */ }
-    const health = buildOperationalHealth({ now, runs: readFleet(payload).runs, storageReadable, snapshotUpdatedAt, worker: { ...interpretWorkerHealth(worker, now, 90_000), heartbeatAt: worker?.heartbeatAt ?? null }, revision: process.env.VERCEL_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || null });
+    const health = buildOperationalHealth({ now, runs: nexusHealthRuns(payload,readFleet(payload).runs), storageReadable, snapshotUpdatedAt, worker: { ...interpretWorkerHealth(worker, now, 90_000), heartbeatAt: worker?.heartbeatAt ?? null }, revision: process.env.VERCEL_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || null });
     const inventory = projectNexusWorkspace(payload, storageReadable);
     const [control,supplement] = await Promise.all([readHaltSnapshot(owner),getSql().then(sql=>readNexusSupplement(sql,owner,now,payload,storageReadable)).catch(()=>({records:[],unavailable:["Durable auxiliary sources"],partial:[]}))]);
     const workspaceRevision = storageReadable ? snapshotRevision(payload) : null;

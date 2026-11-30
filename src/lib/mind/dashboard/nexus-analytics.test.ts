@@ -52,3 +52,14 @@ test("world recommendations retain all eighteen domains and entity scope uses re
  assert.equal(createAnalyticsContext(input(rows,{selection:"chat"})).rows.length,1);
  assert.equal(evals(input([],{selection:"memory"})).get("performance.p95")?.status,"not_applicable");
 });
+
+test("bounded large dataset and expandable registry retain explicit counts without unbounded traversal",()=>{
+ const records=Array.from({length:5100},(_,i)=>row("record:"+i,"activity"));
+ const ctx=createAnalyticsContext(input(records));assert.equal(ctx.rows.length,5000);assert.equal(ctx.coveragePartial,true);
+ const metrics=Array.from({length:120},(_,i)=>({...NEXUS_METRICS[0],id:"scaled."+i}));assert.equal(evaluateNexusMetrics(ctx,metrics).length,120);
+});
+test("latency finding requires sufficient same-provider baseline and reports association only",()=>{
+ const rows=Array.from({length:21},(_,i)=>row("run:"+i,"agents",{operation:{id:"op"+i,provider:"p",state:"succeeded",startedAt:at(-60000-i*60000-(i===0?5000:100)),finishedAt:at(-60000-i*60000)}}));
+ const result=nexusFindings(createAnalyticsContext(input(rows)));assert.ok(result.some(f=>f.rule==="latency-candidate/v1"));
+ assert.ok(!nexusFindings(createAnalyticsContext(input(rows.slice(0,20)))).some(f=>f.rule==="latency-candidate/v1"));
+});

@@ -157,8 +157,8 @@ try{
  await runCheck(page,"nexus-owner-multidimensional-analytics",async()=>{
   const nexus=page.getByTestId("command-nexus"),mode=nexus.getByRole("group",{name:"Dashboard mode"});
   await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
-  await mode.getByRole("button",{name:"Analytics",exact:true}).click();
-  const analytics=nexus.getByTestId("nexus-analytics");await analytics.waitFor({timeout:15000});
+  const started=Date.now();await mode.getByRole("button",{name:"Analytics",exact:true}).click();
+  const analytics=nexus.getByTestId("nexus-analytics");await analytics.waitFor({timeout:15000});const analyticsModeMs=Date.now()-started;
   assert.equal(await analytics.getByRole("navigation",{name:"Analytical domains"}).getByRole("button").count(),10);
   await analytics.getByTestId("nexus-metric-model.receipts").getByText("2",{exact:true}).waitFor({timeout:10000});
   await snap(page,"nexus-analytics-desktop-overview");
@@ -190,7 +190,7 @@ try{
   await analytics.getByText("Owns run",{exact:true}).first().waitFor();
   await analytics.locator(".nxa-lower").scrollIntoViewIfNeeded();await snap(page,"nexus-analytics-dependencies");
   await mode.getByRole("button",{name:"Spatial",exact:true}).click();
-  return {tenDomains:true,measuredTokenZero:true,windowFilter:true,worldComparison:true,dependencyTrace:true,linkedSpatial:true,noExternalCalls:true};
+  return {tenDomains:true,measuredTokenZero:true,windowFilter:true,worldComparison:true,dependencyTrace:true,linkedSpatial:true,noExternalCalls:true,analyticsModeMs,measurement:"Synthetic headless Chromium click to visible analytics panel; not physical-device latency"};
  });
  await runCheck(page,"nexus-owner-safety",async()=>{
   const nexus=page.getByTestId("command-nexus");

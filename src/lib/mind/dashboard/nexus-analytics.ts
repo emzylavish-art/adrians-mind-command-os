@@ -40,17 +40,17 @@ const validRecord=(r:NexusRecord)=>!r.id.startsWith("feature:")&&!r.id.startsWit
 const evidence=(rows:readonly NexusRecord[])=>[...new Set(rows.map(r=>r.id))].slice(0,12);
 const latest=(rows:readonly NexusRecord[],now:number)=>rows.map(r=>time(r.at)).filter((t):t is number=>t!==null&&t<=now).sort((a,b)=>b-a)[0];
 export function analyticsEdges(records:readonly NexusRecord[],relations:readonly NexusRelationship[]):AnalyticalEdge[]{
- const ids=new Set(records.map(r=>r.id)),out:AnalyticalEdge[]=[],seen=new Set<string>();
+ const ids=new Set(records.map(r=>r.id)),out:AnalyticalEdge[]=[],seen=new Set<string>(),pairs=new Set<string>();
  const add=(source:string,target:string,relation:AnalyticalEdge["relation"],ref:string,provenance:string)=>{
   if(source===target||!ids.has(source)||!ids.has(target))return;
-  const key=JSON.stringify([source,target,relation]);if(seen.has(key))return;seen.add(key);out.push({source,target,relation,evidence:ref,provenance});
+  const key=JSON.stringify([source,target,relation]);if(seen.has(key))return;seen.add(key);pairs.add(JSON.stringify([source,target]));out.push({source,target,relation,evidence:ref,provenance});
  };
  for(const row of records){
   if(row.parent){const relation=row.id.startsWith("run:")&&row.parent.startsWith("agent:")?"owns_run":row.parent.startsWith("project:")?"project_member":"parent";add(row.parent,row.id,relation,row.id,row.source??"Recorded parent");}
   if(row.projectId)add("project:"+row.projectId,row.id,"project_member",row.id,row.source??"Recorded project association");
   for(const ref of row.relatedIds??[]){const relation=row.id.startsWith("task:")&&ref.startsWith("task:")?"task_dependency":row.id.startsWith("run:")&&ref.startsWith("schedule:")?"schedule_run":row.id.startsWith("run:")&&ref.startsWith("run:")?"delegated_run":"recorded_link";add(ref,row.id,relation,row.id,row.source??"Recorded related ID");}
  }
- for(const e of relations)if(!out.some(x=>x.source===e.source&&x.target===e.target))add(e.source,e.target,"recorded_link",e.target,"Existing Nexus relation; association only");
+ for(const e of relations)if(!pairs.has(JSON.stringify([e.source,e.target])))add(e.source,e.target,"recorded_link",e.target,"Existing Nexus relation; association only");
  return out.sort((a,b)=>a.source.localeCompare(b.source)||a.target.localeCompare(b.target)||a.relation.localeCompare(b.relation));
 }
 export function traceNexusDependencies(records:readonly NexusRecord[],edges:readonly AnalyticalEdge[],root:string,direction:"both"|"upstream"|"downstream"="both",maxDepth=3,maxNodes=30){
@@ -74,7 +74,7 @@ function scopeRows(records:readonly NexusRecord[],selection:string){
 }
 export function matchNexusAnalytics(r:NexusRecord,f:NexusAnalyticsFilter){
  // Configured identity is not used as an actual provider on a receipt.
- const provider=r.usage?.provider??r.operation?.provider??(!r.usage&&!r.operation?r.configuredProvider:null);
+ const provider=r.usage?.provider??r.operation?.provider??r.recordedProvider??(!r.usage&&!r.operation?r.configuredProvider:null);
  return (!f.provider||provider===f.provider)&&(!f.project||r.projectId===f.project||r.id==="project:"+f.project)&&(!f.agent||r.agentId===f.agent||r.id==="agent:"+f.agent||r.parent==="agent:"+f.agent)&&(f.state==="all"||(f.state==="attention"?(r.state==="attention"||r.state==="unavailable"):r.state===f.state));
 }
 const inWindow=(at:number|null,ctx:Pick<AnalyticsContext,"input"|"windowStart">)=>at!==null&&at>=ctx.windowStart&&at<=ctx.input.now;
@@ -104,7 +104,7 @@ export function createAnalyticsContext(input:NexusAnalyticsInput):AnalyticsConte
   ops.set(op.id,{record:r,operation:op,at,latency:end!==null&&["succeeded","failed"].includes(op.state)?end-start:null});
  }
  for(const id of conflicts)ops.delete(id);
- const coveragePartial=input.partial.length>0||input.unavailable.length>0||all.length!==input.records.length||conflicts.size>0||usageConflict||Object.entries(input.totals).some(([w,n])=>n>all.filter(r=>r.world===w).length);
+ const coveragePartial=!input.readable||input.partial.length>0||input.unavailable.length>0||all.length!==input.records.length||conflicts.size>0||usageConflict||Object.entries(input.totals).some(([w,n])=>n>all.filter(r=>r.world===w).length);
  return {...ctx,operations:[...ops.values()].sort((a,b)=>b.at-a.at),usage:[...uses.values()],costs:rows.filter(r=>r.cost&&inWindow(time(r.at),ctx)),coveragePartial,selectionAvailable:input.selection==="nexus"||worldIds.has(input.selection)||all.some(r=>r.id===input.selection)};
 }
 function result(ctx:AnalyticsContext,value:number|string|null,rows:readonly NexusRecord[],reason:string,eligible:number|null=rows.length,status?:MetricStatus,samples=rows.length):Omit<MetricObservation,"id"|"version">{
@@ -147,15 +147,17 @@ export const NEXUS_METRICS:readonly MetricDefinition[]=[
  def("execution.running","D5","Recorded running runs","count","workspace:runs","Loaded runs marked running","count","snapshot",c=>countRows(c,runRows(c),r=>r.runState==="running","Recorded state, not a live worker probe.")),
  def("execution.paused","D5","Paused runs","count","workspace:runs","Loaded runs marked paused","count","snapshot",c=>countRows(c,runRows(c),r=>r.runState==="paused","Paused metadata.")),
  def("execution.steps","D5","Recorded step receipts","count","workspace:runs","Sum of explicitly recorded step receipts from loaded run plans","sum","snapshot",c=>{const rows=runRows(c).filter(r=>r.progress);return rows.length?result(c,rows.reduce((n,r)=>n+r.progress!.recorded,0),rows,"Recorded receipts, not verified objectives.",rows.length):missing(c,"No loaded run plan progress.");}),
+ def("execution.verified","D5","Explicitly verified objectives","count","workspace:runs","Loaded runs with explicit verification state","count","snapshot",c=>{const rows=runRows(c).filter(r=>r.verificationState);return countRows(c,rows,r=>r.verificationState==="verified","Verification state is separate from completion or provider acknowledgment.");}),
  def("execution.schedules","D5","Enabled schedules","count","workspace:schedules","Loaded enabled schedules","count","snapshot",c=>countRows(c,scheduleRows(c),r=>r.schedule!.enabled,"Due time is not proof of worker dispatch.")),
  def("execution.review","D5","Missed schedules for review","count","workspace:schedules","Loaded schedules with recovery pending","count","snapshot",c=>countRows(c,scheduleRows(c),r=>r.schedule!.review,"Explicitly recorded review requirement.")),
  def("knowledge.records","D6","Knowledge metadata","count","workspace / granted Notion","Loaded project, file, chat and memory metadata","count","snapshot",c=>{const rows=c.rows.filter(r=>["knowledge","memory","chat"].includes(r.world));return countRows(c,rows,()=>true,"No private message or memory body is included.");}),
  def("knowledge.notion","D6","Granted Notion pages loaded","count","owner Notion graph","Loaded Notion page records only","count","snapshot",c=>{const rows=c.rows.filter(r=>r.id.startsWith("notion:"));return rows.length?result(c,rows.length,rows,"Metadata from granted pages, not complete workspace synchronization."):missing(c,"No granted Notion page records loaded.");}),
  def("knowledge.sync","D6","Index synchronization lag","ms","index telemetry","Requires source and index revision timestamps","latest","events",c=>missing(c,"Index synchronization timing is not instrumented in this dashboard.","unsupported")),
  def("connectivity.saved","D7","Saved connection records","count","owner connection registry","Configured records, not proven connectivity","count","snapshot",c=>{const rows=c.rows.filter(r=>r.id.startsWith("connection:")||r.id.startsWith("saved-model:"));return rows.length?result(c,rows.length,rows,"Saved configurations may include overlapping records; not a count of unique live services."):missing(c,"No connection registry records loaded.");}),
- def("connectivity.edges","D7","Recorded relationships","count","explicit owner record IDs","Edges with both endpoints in the selected loaded population","count","snapshot",c=>{if(!c.rows.length)return missing(c,"No loaded entities to relate.");const ids=new Set(c.rows.map(r=>r.id));const edges=c.edges.filter(e=>ids.has(e.source)&&ids.has(e.target));return result(c,edges.length,c.rows.filter(r=>edges.some(e=>e.source===r.id||e.target===r.id)),"Explicit record associations; not proof of causal dependency.",c.rows.length);}),
+ def("connectivity.edges","D7","Recorded relationships","count","explicit owner record IDs","Edges with both endpoints in the selected loaded population","count","snapshot",c=>{if(!c.rows.length)return missing(c,"No loaded entities to relate.");const ids=new Set(c.rows.map(r=>r.id));const edges=c.edges.filter(e=>ids.has(e.source)&&ids.has(e.target));const endpoints=new Set(edges.flatMap(e=>[e.source,e.target]));return result(c,edges.length,c.rows.filter(r=>endpoints.has(r.id)),"Explicit record associations; not proof of causal dependency.",c.rows.length);}),
  def("security.halt","D8","Emergency protection","state","owner durable halt","Current acknowledged account halt state","status","snapshot",c=>c.input.halt==="unknown"?missing(c,"Server halt state is unavailable or unverified.","unavailable"):result(c,c.input.halt==="on"?"Engaged":"Not engaged",[],"Account-wide state, independent of analytical filters.",null,"observed",1)),
  def("security.policy","D8","Provider dispatch policy","state","durable dispatch policy","Saved pause control; separate from financial approvals","status","snapshot",c=>{const rows=c.rows.filter(r=>r.dispatchPolicy);return rows.length?result(c,rows[0].dispatchPolicy!.paused?"Paused":"Eligible requests permitted",rows,"Does not grant any provider or spending approval."):missing(c,"No dispatch policy in this selection.");}),
+ def("security.pending","D8","Requested run approvals","count","workspace:runs","Loaded runs with explicit requested approval","count","snapshot",c=>countRows(c,runRows(c),r=>r.approvalState==="requested","Review the exact operation in native controls; analytics does not grant approval.")),
  def("security.refused","D8","Refused before dispatch","count","run.externalOperation","Explicit not-sent operation state","count","events",c=>opCount(c,o=>o.operation.state==="not_sent","Not a provider failure.")),
  def("economics.input","D9","Reported input tokens","tokens","usage","Sum known input token values after receipt-stage deduplication","sum","events",c=>tokens(c,"inputTokens")),
  def("economics.output","D9","Reported output tokens","tokens","usage","Sum known output token values after receipt-stage deduplication","sum","events",c=>tokens(c,"outputTokens")),
@@ -163,6 +165,7 @@ export const NEXUS_METRICS:readonly MetricDefinition[]=[
  def("economics.unknown","D9","Unmeasured cost records","count","durable financial ledger","Loaded financial records without an eligible actual amount","count","events",c=>countRows(c,c.costs,r=>!number(r.cost!.actualMicros)||!["provider_reported","owner_invoice","verified_free"].includes(r.cost!.basis),"Unknown amount is not zero.")),
  def("resources.heartbeat","D10","Recent device heartbeats","count","durable device records","Loaded paired devices observed within 60 seconds","count","snapshot",c=>countRows(c,c.rows.filter(r=>r.heartbeat),r=>{const at=time(r.at);return at!==null&&at<=c.input.now&&c.input.now-at<=60000;},"A heartbeat is not proof of available capacity.")),
  def("resources.stale","D10","Stale device heartbeats","count","durable device records","Loaded paired devices with valid heartbeat older than 60 seconds","count","snapshot",c=>{const rows=c.rows.filter(r=>r.heartbeat&&time(r.at)!==null&&time(r.at)!<=c.input.now);return countRows(c,rows,r=>c.input.now-time(r.at)!>60000,"Inspect the device; no availability conclusion is inferred.");}),
+ def("resources.jobs","D10","Loaded device jobs","count","durable device jobs","Retained device and Build job metadata","count","snapshot",c=>{const rows=c.rows.filter(r=>r.id.startsWith("pc-job:"));return countRows(c,rows,()=>true,"Job records do not prove free worker capacity.");}),
  def("resources.capacity","D10","Worker capacity","count","worker capacity instrumentation","Requires authoritative capacity and utilization counters","latest","snapshot",c=>missing(c,"No worker capacity counter is exposed by current dashboard sources.","unsupported"))
 ];
 export function evaluateNexusMetrics(ctx:AnalyticsContext,registry:readonly MetricDefinition[]=NEXUS_METRICS):MetricObservation[]{
@@ -191,9 +194,12 @@ export function nexusFindings(c:AnalyticsContext):NexusFinding[]{
  const refused=c.operations.filter(o=>o.operation.state==="not_sent");if(refused.length)add("refused","pre-dispatch-refusal/v1","Dispatch refused before sending",refused.length+" retained not-sent operation(s), not a provider failure.",refused.map(o=>o.record),"Review authorization, policy and provider configuration.");
  const failed=new Map<string,OperationRow[]>();for(const o of c.operations)if(o.operation.state==="failed"&&o.operation.provider&&o.at>=c.input.now-86400000){const group=failed.get(o.operation.provider)??[];group.push(o);failed.set(o.operation.provider,group);}
  for(const [provider,rows] of failed)if(rows.length>=3)add("fail:"+provider,"repeated-failure/v1","Repeated recorded failures",rows.length+" failed operations attributed to "+provider+" in the selected window (at most 24 hours). Association is not causation.",rows.map(r=>r.record),"Inspect operation receipts and the provider's current authorized status.","attention");
+ const latencyByProvider=new Map<string,OperationRow[]>();for(const o of c.operations){if(!o.operation.provider||o.latency===null||o.at<c.input.now-86400000)continue;const a=latencyByProvider.get(o.operation.provider)??[];a.push(o);latencyByProvider.set(o.operation.provider,a);}
+ for(const [provider,rows] of latencyByProvider){if(rows.length<21)continue;const [newest,...baseline]=rows.sort((a,b)=>b.at-a.at);const samples=baseline.map(o=>o.latency!).sort((a,b)=>a-b),median=samples[Math.ceil(samples.length/2)-1];if(newest.latency!>=1000&&newest.latency!>Math.max(1000,median*2))add("latency:"+provider,"latency-candidate/v1","Unusually long recorded operation","Latest duration "+newest.latency+" ms exceeds twice the median ("+median+" ms) of "+samples.length+" earlier same-provider retained operations in the last 24 hours. Workloads may differ.",[newest.record,...baseline.slice(0,11).map(o=>o.record)],"Compare operation type, workload and timing evidence before diagnosing a cause.");}
+ const byId=new Map(c.input.records.map(r=>[r.id,r]));for(const edge of c.edges){if(edge.relation!=="task_dependency")continue;const source=byId.get(edge.source),target=c.rows.find(r=>r.id===edge.target);if(source?.state==="unavailable"&&target?.state==="attention")add("prerequisite:"+edge.target,"dependency-review/v1","Recorded prerequisite unavailable","A saved prerequisite is unavailable while its linked task needs attention. This association is not a proven cause.",[source,target],"Review the prerequisite and task in the native project.");}
  return out.slice(0,40);
 }
 export function analyticsOptions(records:readonly NexusRecord[]){
  const values=(items:(string|null|undefined)[])=>[...new Set(items.filter((v):v is string=>Boolean(v)))].sort().slice(0,100);
- return {providers:values(records.map(r=>r.usage?.provider??r.operation?.provider??(!r.usage&&!r.operation?r.configuredProvider:null))),projects:values(records.flatMap(r=>[r.projectId])),agents:values(records.flatMap(r=>[r.agentId]))};
+ return {providers:values(records.map(r=>r.usage?.provider??r.operation?.provider??r.recordedProvider??(!r.usage&&!r.operation?r.configuredProvider:null))),projects:values(records.flatMap(r=>[r.projectId])),agents:values(records.flatMap(r=>[r.agentId]))};
 }

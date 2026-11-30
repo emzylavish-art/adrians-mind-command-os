@@ -135,7 +135,7 @@ function addCommandEmblem(g:T.Group,r:number){
  const shape=(points:readonly [number,number][],color:T.ColorRepresentation,depth:number)=>{
   const outline=new T.Shape();points.forEach(([x,y],i)=>i?outline.lineTo(x*r,y*r):outline.moveTo(x*r,y*r));outline.closePath();
   const geometry=new T.ExtrudeGeometry(outline,{depth:r*depth,bevelEnabled:true,bevelThickness:r*.018,bevelSize:r*.014,bevelSegments:2,steps:1,curveSegments:8});
-  const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({color,metalness:.65,roughness:.29,emissive:color,emissiveIntensity:.16}));mesh.position.z=r*.83;g.add(mesh);return mesh;
+  const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({color,metalness:.65,roughness:.29,emissive:color,emissiveIntensity:.16}));mesh.position.z=r*1.015;g.add(mesh);return mesh;
  };
  shape([[-.59,-.42],[-.09,.57],[.03,.31],[-.27,-.25]],0xc9d1e6,.075);
  shape([[.02,.62],[.64,-.42],[.30,-.23],[-.015,.29]],0xd7b778,.075);
