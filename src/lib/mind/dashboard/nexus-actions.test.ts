@@ -36,3 +36,23 @@ test("reviewed native fleet commands queue, pause, resume, and cancel a real fix
 });
 
 test("resource commands require their own reviewed version instead of a workspace revision",()=>{assert.equal(parseNexusCommand({ownerId,action:"pause_provider_requests",id:"dispatch",confirmation:"reviewed",revision}),null);const input=parseNexusCommand({ownerId,action:"pause_provider_requests",id:"dispatch",confirmation:"reviewed",controlVersion:"7"});assert.ok(input);assert.equal(applyNexusCommand(emptyWorkspace(),input,"off",now).result.ok,false);assert.equal(parseNexusCommand({ownerId,action:"cancel_build_job",id:"j",confirmation:"reviewed",controlVersion:"invalid"}),null);});
+
+test("project task controls reuse dependency validation and never manufacture completion",()=>{
+ const ws={...emptyWorkspace(),projects:[{id:"project:a",name:"P",description:"",createdAt:now,tasks:[{id:"one",title:"First",status:"todo" as const,dependsOn:[],updatedAt:now},{id:"two",title:"Second",status:"todo" as const,dependsOn:["one"],updatedAt:now}]}]};
+ const command=(id:string)=>parseNexusCommand({ownerId,revision,id,action:"task_complete",confirmation:"reviewed"})!;
+ assert.equal(applyNexusCommand(ws,command("project:a:two"),"unknown",now).result.ok,false);
+ const first=applyNexusCommand(ws,command("project:a:one"),"unknown",now);assert.ok(first.result.ok&&first.workspace);
+ const second=applyNexusCommand(first.workspace,command("project:a:two"),"unknown",now);assert.ok(second.result.ok);assert.match(second.result.message,/not proof/);
+});
+test("missed schedule review is never allowed while stopped or unverified",()=>{
+ const ws=emptyWorkspace();
+ for(const action of ["review_schedule_skip","review_schedule_latest"]){const cmd=parseNexusCommand({ownerId,revision,id:"absent",action,confirmation:"reviewed"})!;assert.equal(applyNexusCommand(ws,cmd,"unknown",now).result.ok,false);assert.equal(applyNexusCommand(ws,cmd,"on",now).result.ok,false);}
+});
+test("revoking a nonexistent approval and resuming unresolved work fail closed",()=>{
+ const fixture=addAgentFromTemplate(emptyWorkspace(),"Personal assistant",now);assert.ok(fixture.ok);
+ const q=applyNexusCommand(fixture.ws,parseNexusCommand({ownerId,revision,id:fixture.agent.id,action:"queue_agent",goal:"List projects",confirmation:"reviewed"})!,"off",now);assert.ok(q.workspace);
+ const run=q.workspace.runs[0];const cmd=(action:string)=>parseNexusCommand({ownerId,revision,id:run.id,action,confirmation:"reviewed"})!;
+ assert.equal(applyNexusCommand(q.workspace,cmd("revoke_run_approval"),"unknown",now).result.ok,false);
+ const unresolved={...q.workspace,runs:[{...run,state:"paused" as const,stopDispatchOutcome:"outcome_unknown" as const}]};
+ assert.equal(applyNexusCommand(unresolved,cmd("resume_run"),"off",now).result.ok,false);
+});

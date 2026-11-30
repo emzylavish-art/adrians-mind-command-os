@@ -1,7 +1,8 @@
 import type { Workspace } from "../types.ts";
-import { cancelRun, enqueueRun, pauseRun, resumeRun, setScheduleEnabled } from "../fleet.ts";
+import { cancelRun, enqueueRun, pauseRun, resumeRun, setScheduleEnabled, revokeRunApproval, reviewMissedSchedule, hasUnresolvedRunOutcome } from "../fleet.ts";
+import { saveProjectTask } from "../project-workspace.ts";
 
-export const NEXUS_WORKSPACE_ACTIONS = ["queue_agent","pause_run","resume_run","cancel_run","disable_schedule","enable_schedule"] as const;
+export const NEXUS_WORKSPACE_ACTIONS = ["queue_agent","pause_run","resume_run","cancel_run","disable_schedule","enable_schedule","revoke_run_approval","review_schedule_skip","review_schedule_latest","task_start","task_complete","task_reopen"] as const;
 export const NEXUS_RESOURCE_ACTIONS = ["pause_provider_requests","resume_provider_requests","cancel_build_job","stop_browser","takeover_browser","handback_browser","recover_browser"] as const;
 export const NEXUS_ACTIONS = [...NEXUS_WORKSPACE_ACTIONS,...NEXUS_RESOURCE_ACTIONS] as const;
 export type NexusWorkspaceAction = typeof NEXUS_WORKSPACE_ACTIONS[number];
@@ -31,7 +32,7 @@ export function parseNexusCommand(value:unknown):NexusCommand|null {
   if(action==="queue_agent"&&(typeof r.goal!=="string"||!r.goal.trim()||r.goal.trim().length>2000))return null;
   return {...base,revision:r.revision,action,...(action==="queue_agent"?{goal:(r.goal as string).trim()}:{})};
 }
-export function startsWork(action:NexusAction){return action==="queue_agent"||action==="resume_run"||action==="enable_schedule"||action==="resume_provider_requests"||action==="takeover_browser"||action==="handback_browser";}
+export function startsWork(action:NexusAction){return action==="queue_agent"||action==="resume_run"||action==="enable_schedule"||action==="review_schedule_skip"||action==="review_schedule_latest"||action==="resume_provider_requests"||action==="takeover_browser"||action==="handback_browser";}
 /** Reuses existing fleet transitions. No provider dispatch, tool approval or trade is executed here. */
 export function applyNexusCommand(ws:Workspace,input:NexusCommand,stop:"on"|"off"|"unknown",now:string):{workspace?:Workspace;result:NexusCommandResult}{
   const deny=(error:string)=>({result:{ok:false as const,error}});
@@ -51,7 +52,35 @@ export function applyNexusCommand(ws:Workspace,input:NexusCommand,stop:"on"|"off
     if(!changed||changed.enabled!==enabled)return deny("The schedule cannot be changed with its current timing configuration.");
     return {workspace:next,result:{ok:true,message:enabled?"Schedule enabled. No missed execution was replayed by this command.":"Schedule disabled. Previously dispatched work is not reversed.",recordId:"schedule:"+job.id}};
   }
+  if(input.action==="review_schedule_skip"||input.action==="review_schedule_latest"){
+    const job=ws.schedules.find(r=>r.id===input.id);
+    if(!job?.recoveryPending)return deny("There is no unresolved missed occurrence for this schedule.");
+    const latest=input.action==="review_schedule_latest",next=reviewMissedSchedule(ws,job.id,latest,now);
+    const updated=next.schedules.find(r=>r.id===job.id);
+    if(!updated||updated.recoveryPending||!updated.enabled)return deny("The missed occurrence could not be reviewed with the saved timing configuration.");
+    return {workspace:next,result:{ok:true,message:latest?"Latest missed occurrence reviewed for the existing scheduler. The worker still has to dispatch it.":"Missed occurrences skipped; future schedule enabled.",recordId:"schedule:"+job.id}};
+  }
+  if(input.action==="task_start"||input.action==="task_complete"||input.action==="task_reopen"){
+    // Composite IDs are matched exactly, never split on a delimiter that may occur in a real ID.
+    const matches=ws.projects.flatMap(project=>(project.tasks??[]).filter(task=>project.id+":"+task.id===input.id).map(task=>({project,task})));
+    if(matches.length!==1)return deny("Project task no longer has a unique saved identity.");
+    const {project,task}=matches[0];
+    if(project.archived||project.lifecycle==="archived")return deny("Restore the project in its native workspace before editing tasks.");
+    const status=input.action==="task_start"?"doing":input.action==="task_complete"?"done":"todo";
+    if(task.status===status)return deny("The task already has that saved status.");
+    const next=saveProjectTask(ws,project.id,{...task,status,updatedAt:now});
+    if(!next.ok)return deny(next.error);
+    return {workspace:next.workspace,result:{ok:true,message:"Owner-reviewed project task status saved: "+status+". This is not proof that an agent executed or verified the task.",recordId:"task:"+input.id}};
+  }
   const run=ws.runs.find(r=>r.id===input.id);if(!run)return deny("Run not found for this owner.");
+  if(input.action==="revoke_run_approval"){
+    if(!run.pendingApproval||!["requested","granted"].includes(run.pendingApproval.state)||["completed","failed","canceled"].includes(run.state))return deny("No revocable approval is available for this run.");
+    const next=revokeRunApproval(ws,run.id,now);
+    const updated=next.runs.find(r=>r.id===run.id);
+    if(updated?.pendingApproval?.state!=="revoked")return deny("The authorization was not revoked.");
+    return {workspace:next,result:{ok:true,message:"Run approval revoked and saved run paused. Previously dispatched actions are not reversed.",recordId:"run:"+run.id}};
+  }
+  if(input.action==="resume_run"&&hasUnresolvedRunOutcome(run))return deny("Resolve the previous dispatch outcome in native run controls before resuming.");
   const next=input.action==="pause_run"?pauseRun(ws,run.id):input.action==="resume_run"?resumeRun(ws,run.id):cancelRun(ws,run.id,now);
   const updated=next.runs.find(r=>r.id===run.id);
   if(!updated||updated.state===run.state)return deny("This run cannot make that transition. Check its current approval or unresolved outcome.");
