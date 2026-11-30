@@ -56,3 +56,24 @@ test("revoking a nonexistent approval and resuming unresolved work fail closed",
  const unresolved={...q.workspace,runs:[{...run,state:"paused" as const,stopDispatchOutcome:"outcome_unknown" as const}]};
  assert.equal(applyNexusCommand(unresolved,cmd("resume_run"),"off",now).result.ok,false);
 });
+
+test("reviewed schedule draft is disabled and never queues or dispatches work",()=>{
+ const fixture=addAgentFromTemplate(emptyWorkspace(),"Personal assistant",now);assert.ok(fixture.ok);
+ const input={ownerId,revision,id:fixture.agent.id,action:"create_schedule_draft",confirmation:"reviewed",scheduleName:"Daily review",goal:"List projects",intervalMinutes:60};
+ assert.equal(parseNexusCommand({...input,intervalMinutes:1}),null);assert.equal(parseNexusCommand({...input,intervalMinutes:5.5}),null);assert.equal(parseNexusCommand({...input,scheduleName:""}),null);
+ const cmd=parseNexusCommand(input)!;const result=applyNexusCommand(fixture.ws,cmd,"unknown",now);assert.ok(result.result.ok&&result.workspace);
+ assert.equal(result.workspace.runs.length,0);assert.equal(result.workspace.schedules[0].enabled,false);assert.equal(result.workspace.schedules[0].nextRunAt,"2026-11-30T10:00:00.000Z");assert.equal(result.workspace.schedules[0].instruction,"List projects");assert.match(result.result.message,/disabled/);
+});
+test("project archive is reversible metadata only and preserves relationships",()=>{
+ const ws={...emptyWorkspace(),projects:[{id:"p",name:"Project",description:"",createdAt:now,lifecycle:"active" as const}]};
+ const cmd=(action:string)=>parseNexusCommand({ownerId,revision,id:"p",action,confirmation:"reviewed"})!;
+ const result=applyNexusCommand(ws,cmd("archive_project"),"unknown",now);assert.ok(result.workspace);assert.equal(result.workspace.projects[0].archived,true);
+ const restored=applyNexusCommand(result.workspace,cmd("restore_project"),"unknown",now);assert.ok(restored.workspace);assert.equal(restored.workspace.projects[0].archived,false);
+ assert.equal(applyNexusCommand({...ws,projects:[{...ws.projects[0],lifecycle:"archived"}]},cmd("restore_project"),"off",now).result.ok,false);
+});
+test("privacy controls never resurrect tombstoned chat, memory or file records",()=>{
+ for(const [action,id] of [["disable_chat_memory","c"],["archive_memory","m"],["exclude_file_retrieval","f"]]){
+  const cmd=parseNexusCommand({ownerId,revision,id,action,confirmation:"reviewed"})!;
+  assert.equal(applyNexusCommand(emptyWorkspace(),cmd,"unknown",now).result.ok,false);
+ }
+});

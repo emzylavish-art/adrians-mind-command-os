@@ -159,3 +159,5 @@
 .nexus-root .nexus-core-label{border-color:#aa91ff;background:linear-gradient(150deg,#211a47f5,#14132bdf);box-shadow:0 0 26px #8d6aff35,inset 0 1px 0 #baa2ff55}
 .nexus-root .nexus-core-label strong{font-size:14px;line-height:1.15}
 @container nexus (max-width:700px){.nexus-root[data-world=nexus] .nexus-canvas{height:clamp(310px,44dvh,420px)}.nexus-root .nexus-core-label strong{font-size:12px}}
+
+.nexus-draft-fields{display:grid;gap:8px;margin:8px 0}.nexus-draft-fields label{display:grid;gap:4px}.nexus-draft-fields input{width:100%;min-height:38px;border:1px solid #4c5473;border-radius:8px;padding:7px 9px;background:#101426;color:#f3f1ff;font:inherit}.nexus-draft-fields input:focus-visible{outline:2px solid #b4a0ff;outline-offset:2px}

@@ -38,3 +38,11 @@ test("unresolved operations, recovery and approval controls remain distinct from
  const run=data.records.find(r=>r.id==="run:r")!;
  assert.equal(run.state,"attention");assert.ok(!run.actions?.includes("resume_run"));assert.ok(run.actions?.includes("revoke_run_approval"));assert.ok(data.records.find(r=>r.id==="schedule:s")?.actions?.includes("review_schedule_latest"));assert.ok(!JSON.stringify(data).includes("DO_NOT_EXPOSE"));
 });
+
+test("privacy controls are metadata only and disabled retrieval never offers silent reactivation",()=>{
+ const data=projectNexusWorkspace({chats:[{id:"c",title:"Chat",memory:"on"}],files:[{id:"f",name:"File",retrievalDisabled:true},{id:"f2",name:"Other"}],memories:[{id:"m",scope:"global",text:"DO_NOT_EXPOSE"}]},true);
+ assert.ok(data.records.find(r=>r.id==="chat:c")?.actions?.includes("disable_chat_memory"));
+ assert.deepEqual(data.records.find(r=>r.id==="file:f")?.actions,[]);
+ assert.ok(data.records.find(r=>r.id==="file:f2")?.actions?.includes("exclude_file_retrieval"));
+ assert.ok(data.records.find(r=>r.id==="memory:m")?.actions?.includes("archive_memory"));assert.ok(!JSON.stringify(data).includes("DO_NOT_EXPOSE"));
+});
