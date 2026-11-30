@@ -12,19 +12,24 @@ export function nexusViewStorageKey(ownerId:string|null,epoch:string|null|undefi
 export function normalizeNexusView(value:unknown):NexusViewState{
  if(!value||typeof value!=="object"||Array.isArray(value))return DEFAULT_NEXUS_VIEW;
  const row=value as Record<string,unknown>,trail=["nexus"];
- if(Array.isArray(row.trail))for(const id of row.trail.slice(0,20)){
+ if(Array.isArray(row.trail))for(const id of row.trail.slice(0,100)){
   if(typeof id!=="string"||trail.includes(id))continue;
   if(isNexusWorld(id)||recordId(id)&&trail.some(v=>worldIds.has(v)))trail.push(id);
  }
  const favorites=Array.isArray(row.favorites)?[...new Set(row.favorites.filter((id):id is string=>typeof id==="string"&&worldIds.has(id)))].slice(0,12):[];
- return {trail,graphics:row.graphics!==false,support:row.support!==false,favorites};
+ const recent=trail.length<=21?trail:["nexus",...trail.slice(-19)];
+ if(!recent.slice(1).some(id=>worldIds.has(id))){const domain=[...trail].reverse().find(id=>worldIds.has(id));if(domain)recent.splice(1,0,domain);}
+ return {trail:recent,graphics:row.graphics!==false,support:row.support!==false,favorites};
 }
 export function advanceNexusTrail(previous:readonly string[],canonical:readonly string[]){
  const target=canonical.at(-1)??"nexus";
  if(target==="nexus")return ["nexus"];
  const existing=previous.indexOf(target);if(existing>=0)return previous.slice(0,existing+1);
  // Search jumps add their real domain and preserve the trail back to the previous view.
- const next=[...previous];for(const id of canonical.slice(1)){if(!next.includes(id))next.push(id);}
+ const domain=canonical.find(id=>worldIds.has(id));
+ const latestDomain=[...previous].reverse().find(id=>worldIds.has(id));
+ const existingDomain=domain&&latestDomain!==domain?previous.indexOf(domain):-1;
+ const next=existingDomain>=0?previous.slice(0,existingDomain+1):[...previous];for(const id of canonical.slice(1)){if(!next.includes(id))next.push(id);}
  return normalizeNexusView({trail:next}).trail;
 }
 export function unavailableSelection(trail:readonly string[],records:readonly NexusRecord[]):NexusRecord|null{

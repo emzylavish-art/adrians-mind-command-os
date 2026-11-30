@@ -15,3 +15,11 @@ test("missing selection preserves position but never retains old private metadat
  assert.equal(unavailableSelection(["nexus","agents"],[]),null);
  assert.equal(unavailableSelection(["nexus","agents","run:old"],[{id:"run:old",world:"agents",name:"Fresh",state:"saved",detail:"",at:null}]),null);
 });
+
+test("long navigation trails retain their newest target and the correct domain",()=>{
+ let trail=["nexus","agents"];
+ for(let i=0;i<40;i++)trail=advanceNexusTrail(trail,["nexus","agents","agent:"+i]);
+ assert.equal(trail.at(-1),"agent:39");assert.ok(trail.includes("agents"));assert.ok(trail.length<=21);
+ const cross=advanceNexusTrail(["nexus","agents","agent:a","knowledge","project:p"],["nexus","agents","agent:b"]);
+ assert.deepEqual(cross,["nexus","agents","agent:b"]);
+});

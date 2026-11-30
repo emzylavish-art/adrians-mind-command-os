@@ -70,3 +70,31 @@ export function nexusRoomCameraDistance(nodes:readonly NexusNode[],positions:Rea
  return Math.max(220,Math.max(horizontal/(aspect*t),vertical/t)*1.08);
 }
 export function nexusRoomCamera(distance:number):NexusVector{return {x:0,y:distance*.64,z:distance*Math.sqrt(1-.64*.64)};}
+
+/** Place the actual accessible labels without covering any projected mesh hit area.
+ * Secondary satellites yield first; every record remains available in the directory.
+ * The algorithm is screen-space only and never changes a node's 3D identity.
+ */
+export type NexusLabelTarget={id:string;x:number;y:number;radius:number;width:number;height:number;priority:number};
+export type NexusLabelPlacement={left:number;top:number};
+type LabelRect={left:number;right:number;top:number;bottom:number};
+export function placeNexusLabels(targets:readonly NexusLabelTarget[],width:number,height:number){
+ const placed=new Map<string,NexusLabelPlacement>(),boxes:LabelRect[]=[];
+ const ordered=[...targets].filter(n=>[n.x,n.y,n.radius,n.width,n.height].every(Number.isFinite)).sort((a,b)=>b.priority-a.priority||a.id.localeCompare(b.id));
+ for(const n of ordered){
+  const w=Math.min(width-8,Math.max(12,n.width)),h=Math.min(height-8,Math.max(12,n.height));
+  if(w<=0||h<=0)continue;
+  const r=Math.max(2,n.radius)+7;
+  const choices=[[n.x,n.y+r],[n.x,n.y-r-h],[n.x+r+w/2,n.y-h/2],[n.x-r-w/2,n.y-h/2]];
+  for(const sign of [-1,1])for(const vertical of [-1,1])choices.push([n.x+sign*(r*.74+w*.34),n.y+vertical*(r*.78+(vertical<0?h:0))]);
+  for(const [cx,cy] of choices){
+   const center=Math.max(w/2+4,Math.min(width-w/2-4,cx)),top=Math.max(4,Math.min(height-h-4,cy));
+   const rect={left:center-w/2,right:center+w/2,top,bottom:top+h};
+   const overlaps=ordered.some(o=>{const x=Math.max(rect.left,Math.min(rect.right,o.x)),y=Math.max(rect.top,Math.min(rect.bottom,o.y));return Math.hypot(x-o.x,y-o.y)<Math.max(2,o.radius)+3;});
+   const overlapsLabel=boxes.some(b=>rect.left<b.right+3&&rect.right>b.left-3&&rect.top<b.bottom+3&&rect.bottom>b.top-3);
+   if(overlaps||overlapsLabel)continue;
+   placed.set(n.id,{left:center,top});boxes.push(rect);break;
+  }
+ }
+ return placed;
+}

@@ -1,6 +1,6 @@
 import { useEffect,useMemo,useRef,useState,type MutableRefObject } from "react";
 import type { NexusNode,NexusRecord,NexusScene } from "@/lib/mind/dashboard/nexus-data";
-import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,nexusNodeRadius,NEXUS_STATE_COLORS,type NexusVector } from "@/lib/mind/dashboard/nexus-visual-model";
+import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,nexusNodeRadius,placeNexusLabels,NEXUS_STATE_COLORS,type NexusVector,type NexusLabelTarget } from "@/lib/mind/dashboard/nexus-visual-model";
 import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch } from "lucide-react";
 import type * as Three from "three";
 import type { OrbitControls as Orbit } from "three/examples/jsm/controls/OrbitControls.js";
@@ -59,19 +59,23 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    const changed=()=>{dirty=true;};const startOrbit=()=>{tween=null;dirty=true;};orbitControl.addEventListener("change",changed);orbitControl.addEventListener("start",startOrbit);
    const projectVector=new T.Vector3(),raycaster=new T.Raycaster(),pointer=new T.Vector2();
    function projectLabels(){
-    const width=mount.clientWidth,height=mount.clientHeight;
-    perspective.updateMatrixWorld();for(const [id,el] of labels.current){
+    const width=mount.clientWidth,height=mount.clientHeight,targets:NexusLabelTarget[]=[];
+    perspective.updateMatrixWorld();
+    // Read all projected coordinates and label dimensions first, then write placements.
+    // Avoids the former satellite label intercepting the parent world's mesh.
+    for(const [id,el] of labels.current){
      const item=nodes.get(id);if(!item){el.style.visibility="hidden";continue;}
      projectVector.copy(item.mesh.position).project(perspective);
      const x=(projectVector.x+1)*width/2,y=(-projectVector.y+1)*height/2;
-     const dist=perspective.position.distanceTo(item.mesh.position)||1,rad=item.radius*height/(2*Math.tan(perspective.fov*Math.PI/360)*dist);
-     el.dataset.nodeX=x.toFixed(2);el.dataset.nodeY=y.toFixed(2);el.dataset.nodeRadius=rad.toFixed(2);
+     const dist=perspective.position.distanceTo(item.mesh.position)||1;
+     const radius=item.radius*height/(2*Math.tan(perspective.fov*Math.PI/360)*dist);
+     el.dataset.nodeX=x.toFixed(2);el.dataset.nodeY=y.toFixed(2);el.dataset.nodeRadius=radius.toFixed(2);
      const visible=Number.isFinite(x)&&Number.isFinite(y)&&projectVector.z>=-1&&projectVector.z<=1&&x>=-12&&x<=width+12&&y>=-20&&y<=height+12;
-     el.style.visibility=visible?"visible":"hidden";if(!visible)continue;
-     const half=Math.min(65,Math.max(23,el.offsetWidth/2));
-     el.style.left=Math.max(half,Math.min(width-half,x)).toFixed(1)+"px";el.style.top=Math.max(3,Math.min(height-25,y+rad*.84)).toFixed(1)+"px";
-     el.style.zIndex=String(item.node.kind==="core"?7:item.node.preview?1:Math.max(2,Math.min(6,Math.floor(1350/dist))));
+     if(!visible){el.style.visibility="hidden";continue;}
+     targets.push({id,x,y,radius,width:el.offsetWidth,height:el.offsetHeight,priority:item.node.kind==="world"?4:item.node.kind==="core"?3:item.node.preview?1:2});
     }
+    const positions=placeNexusLabels(targets,width,height);
+    for(const [id,el] of labels.current){const position=positions.get(id),item=nodes.get(id);el.style.visibility=position?"visible":"hidden";if(!position||!item)continue;el.style.left=position.left.toFixed(1)+"px";el.style.top=position.top.toFixed(1)+"px";el.style.zIndex=String(item.node.kind==="world"?7:item.node.kind==="core"?6:item.node.preview?2:5);}
    }
    function transition(target:Vector,duration:number){if(!duration){perspective.position.set(target.x,target.y,target.z);orbitControl.target.set(0,0,0);orbitControl.update();tween=null;dirty=true;return;}tween={from:perspective.position.clone(),to:new T.Vector3(target.x,target.y,target.z),start:performance.now(),duration};dirty=true;}
    function fit(v:View,ms=0){
@@ -147,8 +151,9 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
      if(!item||item.signature!==signature){if(item){worldScene.remove(item.mesh);item.dispose();}const built=art.node(n,v.world==="nexus");built.mesh.userData.nexusId=n.id;item={node:n,signature,...built};nodes.set(n.id,item);worldScene.add(item.mesh);}
      item.node=n;const p=cached.positions.get(n.id)??origin;item.mesh.position.set(p.x,p.y,p.z);
     }
-    const envKey=v.key+"#"+identity+"#"+v.scene.nodes[0].color;
-    if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,v.world==="nexus"?n.mesh.position.y:n.mesh.position.z))));worldScene.add(environment.group);environmentKey=envKey;}
+    const environmentRadius=Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,v.world==="nexus"?n.mesh.position.y:n.mesh.position.z)));
+    const envKey=v.key+"#"+Math.round(environmentRadius/5)+"#"+v.scene.nodes[0].color;
+    if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],environmentRadius);worldScene.add(environment.group);environmentKey=envKey;}
     rebuildEdges(v);
     if(changedWorld){const saved=viewPositions.current.get(v.key);if(saved)transition(saved,reduced()||!previousKey?0:380);else fit(v,reduced()||!previousKey?0:380);previousKey=v.key;}
     dirty=true;startFrame();

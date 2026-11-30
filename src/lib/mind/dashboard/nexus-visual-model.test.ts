@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";import {test} from "node:test";
 import {makeNexusScene} from "./nexus-data.ts";
-import {nexusPositions,nexusPage,nexusCameraDistance,nexusLinkPulse,nexusRecentActive,nexusRoomCameraDistance,nexusRoomCamera,nexusOverviewBranches} from "./nexus-visual-model.ts";
+import {nexusPositions,nexusPage,nexusCameraDistance,nexusLinkPulse,nexusRecentActive,nexusRoomCameraDistance,nexusRoomCamera,nexusOverviewBranches,placeNexusLabels} from "./nexus-visual-model.ts";
 test("mobile sectors expose all 18 worlds exactly once and preserve the core",()=>{
  const root=makeNexusScene([],"nexus");const pages=[0,1,2].map(i=>nexusPage(root,true,390,i));
  assert.equal(pages[0].pages,3);assert.equal(pages[0].scene.nodes.length,7);
@@ -31,4 +31,11 @@ test("overview satellites are bounded, real and linked only to visible domains",
  const pos=nexusPositions(augmented.nodes,true,1.8),a=pos.get("agents")!,b=pos.get("agent:19")!;
  assert.ok(Math.hypot(b.x,b.y)>Math.hypot(a.x,a.y));assert.equal(nexusOverviewBranches(page,records,390,true),page);
  assert.equal(nexusOverviewBranches(page,records,1000,false),page);
+});
+
+test("projected secondary labels never cover a primary mesh or another label",()=>{
+ const targets=[{id:"agents",x:160,y:101,radius:23,width:95,height:30,priority:4},{id:"run:r",x:150,y:64,radius:8,width:100,height:24,priority:1},{id:"core",x:160,y:200,radius:40,width:140,height:34,priority:3},{id:"voice",x:270,y:105,radius:18,width:85,height:30,priority:4}];
+ const result=placeNexusLabels(targets,340,370);
+ assert.ok(result.has("agents"));
+ for(const [id,p] of result){const n=targets.find(t=>t.id===id)!;const rect={l:p.left-n.width/2,r:p.left+n.width/2,t:p.top,b:p.top+n.height};for(const other of targets){const x=Math.max(rect.l,Math.min(rect.r,other.x)),y=Math.max(rect.t,Math.min(rect.b,other.y));assert.ok(Math.hypot(x-other.x,y-other.y)>=other.radius+2.99,"Label "+id+" covers mesh "+other.id);}}
 });
