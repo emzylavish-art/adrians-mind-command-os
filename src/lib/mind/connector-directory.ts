@@ -41,7 +41,7 @@ export function knownBrandLogo(host: string | undefined): string {
     "www.googleapis.com": "", "slack.com": "slack", "api.slack.com": "slack",
     "youtube.com": "youtube", "www.youtube.com": "youtube", "nvidia.com": "nvidia", "www.nvidia.com": "nvidia",
   };
-  const mark = brands[name];
+  const mark = Object.hasOwn(brands, name) ? brands[name] : undefined;
   return mark ? "/brand/logos/" + mark + ".svg" : "";
 }
 
