@@ -7592,7 +7592,7 @@ ${message.content}`;
           <p role="status" data-testid="share-notice" className="mx-3 mb-2 rounded-panel border border-line px-3 py-2 text-sm text-muted">{notice}</p>
         ) : null}
         <div ref={(node) => { pageScrollRef.current = node; pinPageScroller(node); }} onScroll={rememberPageScroll} className={`min-h-0 flex-1 ${view === "chat" || view === "dashboard" || view === "intelligence" ? "overflow-hidden" : "overflow-auto pb-24"}`}>
-          {view === "trading" && <Suspense fallback={<p role="status" className="p-5">Loading Trading…</p>}><TradingWorkspace /></Suspense>}
+          {view === "trading" && <Suspense fallback={<p role="status" className="p-5">Loading Trading…</p>}><TradingWorkspace key={account?.id ?? "signed-out"} ownerId={draftOwner} halted={ws.halted} /></Suspense>}
           {view === "social" && <Suspense fallback={<p role="status" className="p-5">Loading Adrian Social…</p>}>
             <SocialWorkspace key={account?.id ?? "signed-out"} ownerId={account?.id ?? null}
               onReturn={() => setView(workspaceReturn?.surface === "social" ? workspaceReturn.origin : "command")}
