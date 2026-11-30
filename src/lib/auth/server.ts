@@ -40,6 +40,7 @@ import { resolveDatabaseUrl } from "../env.server.ts";
 import { emailAndPasswordEnabled } from "./email-password";
 import { allowUserCreate, requestHostname } from "./owner-signup";
 import { passkeyConfiguration } from "./passkey-policy";
+import { readAuthSchemaSupport, type AuthSchemaSupport } from "./auth-schema-gate";
 import { accountMailConfiguration } from "./account-mail";
 import { sendAccountMail } from "./account-mail.server";
 import { postgresPool } from "./pg-pool";
@@ -190,6 +191,12 @@ function createAuth() {
   if (!resolveDatabaseUrl(process.env)) {
     void ensureDbReady();
   }
+  const schemaPromise = databaseUrl && "query" in database
+    ? readAuthSchemaSupport((sql) => database.query(sql))
+    : Promise.resolve<AuthSchemaSupport>({ twoFactor: true, passkey: true });
+  return schemaPromise.then((schema) => {
+    if (databaseUrl && !schema.twoFactor) console.warn("Two-factor sign-in is not loaded because its database columns are not present.");
+    if (databaseUrl && passkeys && !schema.passkey) console.warn("Passkey sign-in is not loaded because its database table is not present.");
   return betterAuth({
   baseURL,
   // Deployed apps inject BETTER_AUTH_SECRET. Preview: process-stable secret on
@@ -294,13 +301,13 @@ function createAuth() {
 
   plugins: [
     gateIdentitySessions(),
-    twoFactor({
+    ...(schema.twoFactor ? [twoFactor({
       issuer: "Adrian's Mind",
       allowPasswordless: false,
       skipVerificationOnEnable: false,
       backupCodeOptions: { storeBackupCodes: "encrypted" },
-    }),
-    ...(passkeys ? [passkey({
+    })] : []),
+    ...(passkeys && schema.passkey ? [passkey({
       rpID: passkeys.rpID, rpName: "Adrian's Mind", origin: passkeys.origin,
       advanced: { webAuthnChallengeCookie: "passkey_challenge" },
       registration: { requireSession: true },
@@ -324,19 +331,36 @@ function createAuth() {
     tanstackStartCookies(),
   ],
 });
+  });
 }
 
-function getAuth() {
+function loadAuth() {
   authInstance ??= createAuth();
   return authInstance;
 }
 
 /** Request-lazy Better Auth instance (Workers-safe import). */
-export const auth = new Proxy({} as ReturnType<typeof createAuth>, {
-  get(_target, prop, receiver) {
-    const instance = getAuth();
-    const value = Reflect.get(instance as object, prop, receiver);
-    return typeof value === "function" ? (value as (...args: never[]) => unknown).bind(instance) : value;
+export const auth = new Proxy({} as Awaited<ReturnType<typeof createAuth>>, {
+  get(_target, prop) {
+    if (prop === "then") return undefined;
+    if (prop === "handler") {
+      return (request: Request) => loadAuth().then((instance) => instance.handler(request));
+    }
+    if (prop === "api") {
+      return new Proxy({}, {
+        get(_api, method) {
+          if (typeof method !== "string" || method === "then") return undefined;
+          return (...args: unknown[]) => loadAuth().then((instance) => {
+            const fn = (instance.api as unknown as Record<string, (...inner: unknown[]) => unknown>)[method];
+            return fn.apply(instance.api, args);
+          });
+        },
+      });
+    }
+    return loadAuth().then((instance) => {
+      const value = (instance as unknown as Record<PropertyKey, unknown>)[prop];
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(instance) : value;
+    });
   },
 });
 
