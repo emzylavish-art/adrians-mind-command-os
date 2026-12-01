@@ -135,3 +135,4 @@ test("every curated and publisher plugin has a real, locally served brand mark",
  assert.equal(officialFaviconUrl("javascript:alert(1)"),"");
  assert.equal(componentPublisherImage("https://github.com/publisher/project"),"https://github.com/publisher.png?size=96");
 }
+);
