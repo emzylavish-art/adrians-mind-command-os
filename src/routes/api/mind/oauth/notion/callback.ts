@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { exchangeNotionCode } from "@/lib/mind/connectors/notion-oauth";
+import { writeNotionPref } from "@/lib/mind/notion";
 import { oauthCallbackHtml, oauthProviderErrorMessage } from "@/lib/mind/connectors/oauth-callback-html";
 
 export const Route = createFileRoute("/api/mind/oauth/notion/callback")({
@@ -39,6 +40,7 @@ export const Route = createFileRoute("/api/mind/oauth/notion/callback")({
         }
         const result = await exchangeNotionCode({ code, state, expectedOwnerId });
         if (!result.ok) return oauthCallbackHtml({ connector: "notion", message: result.error, ok: false });
+        if (expectedOwnerId) writeNotionPref(expectedOwnerId, false);
         return oauthCallbackHtml({ connector: "notion", message: result.public.detail, ok: true });
       },
     },

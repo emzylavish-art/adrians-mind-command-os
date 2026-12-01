@@ -52,6 +52,8 @@ describe("command intent", () => {
     if (build.kind === "blocked") assert.match(build.reply, /No files were changed/);
     assert.equal(interpretCommand("Search Notion for the trading plan", agents, "build").kind, "notion");
     assert.equal(interpretCommand("Call an MCP tool to search my workspace", agents, "build").kind, "mcp");
+    assert.equal(interpretCommand("Search Notion for the trading plan", agents, "research").kind, "notion");
+    assert.equal(interpretCommand("Call an MCP tool to search my workspace", agents, "research").kind, "mcp");
   });
 
   it("queues a named bot and does not invent one", () => {
