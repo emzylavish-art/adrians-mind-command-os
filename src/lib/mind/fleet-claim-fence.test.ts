@@ -100,3 +100,87 @@ test("fleet claim permits unchanged context despite unrelated workspace edit", a
   assert.equal(calls, 1);
   assert.equal(receipts.at(-1)?.outcome, "completed");
 });
+
+for (const [label, change] of changes) {
+  test(`fleet claim rejects ${label} during the final awaited stop read`, async () => {
+    const f = fixture("nemotron");
+    const receipts: UsageReceipt[] = [];
+    let calls = 0;
+    let stopReads = 0;
+    const result = await executeFleetModelStep(f.sql, "owner", {
+      runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: true,
+    }, {
+      stop: async () => {
+        if (++stopReads === 2) await updateOwnerWorkspace(f.sql, "owner", ws => ({ workspace: change(ws), result: undefined }));
+        return "off";
+      },
+      record: async (_sql, _owner, row) => { receipts.push(row); },
+      call: async (_owner, _provider, _prompt, dispatch) => {
+        calls++; dispatch(); return { ok: true, text: "Unexpected synthetic response" };
+      },
+    });
+    assert(result.ok);
+    assert.equal(calls, 0);
+    assert.equal(receipts.length, 2);
+    assert.equal(receipts[0].operationId, receipts[1].operationId);
+    assert.equal(receipts.at(-1)?.outcome, "rejected_before_dispatch");
+    assert.equal(receipts.at(-1)?.dispatched, false);
+    assert.equal(f.read().runs[0].modelOperation, undefined);
+    if (label === "pause") assert.equal(f.read().runs[0].state, "paused");
+    if (label === "cancel") assert.equal(f.read().runs[0].state, "canceled");
+  });
+}
+
+test("fleet claim permits an unrelated project note added during the final stop read", async () => {
+  const f = fixture("nemotron");
+  let stopReads = 0;
+  let calls = 0;
+  const receipts: UsageReceipt[] = [];
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: true,
+  }, {
+    stop: async () => {
+      if (++stopReads === 2) await updateOwnerWorkspace(f.sql, "owner", ws => ({
+        workspace: addMemory(ws, { scope: "project", projectId: "other-project", chatId: null, text: "Unrelated fixture", source: "fixture" }),
+        result: undefined,
+      }));
+      return "off";
+    },
+    record: async (_sql, _owner, row) => { receipts.push(row); },
+    call: async (_owner, _provider, prompt, dispatch) => {
+      assert.match(prompt, /Synthetic private note/);
+      assert.doesNotMatch(prompt, /Unrelated fixture/);
+      calls++; dispatch(); return { ok: true, text: "Verified fixture response" };
+    },
+  });
+  assert(result.ok);
+  assert.equal(calls, 1);
+  assert.equal(receipts.at(-1)?.outcome, "completed");
+});
+
+for (const stopFailure of ["on", "unknown", "throw"] as const) {
+  test(`fleet claim refuses final stop read ${stopFailure}`, async () => {
+    const f = fixture("nemotron");
+    let stopReads = 0;
+    let calls = 0;
+    const receipts: UsageReceipt[] = [];
+    const result = await executeFleetModelStep(f.sql, "owner", {
+      runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: true,
+    }, {
+      stop: async () => {
+        if (++stopReads !== 2) return "off";
+        if (stopFailure === "throw") throw new Error("Synthetic stop read failure");
+        return stopFailure;
+      },
+      record: async (_sql, _owner, row) => { receipts.push(row); },
+      call: async () => { calls++; return { ok: true, text: "Unexpected response" }; },
+    });
+    assert(result.ok);
+    assert.equal(calls, 0);
+    assert.equal(receipts.length, 2);
+    assert.equal(receipts[0].operationId, receipts[1].operationId);
+    assert.equal(receipts.at(-1)?.outcome, "rejected_before_dispatch");
+    assert.equal(receipts.at(-1)?.dispatched, false);
+    assert.equal(f.read().runs[0].modelOperation, undefined);
+  });
+}

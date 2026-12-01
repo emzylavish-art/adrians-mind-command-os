@@ -68,6 +68,9 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
     await deps.record(sql, owner, initial);
     if (!await fleetClaimStillAuthorized(sql, owner, request, claimed.binding, now)) throw new Error("The reviewed model operation or its permitted context changed. Nothing was sent; review the run again.");
     if (await deps.stop(owner) !== "off") throw new Error("Stopped before provider dispatch.");
+    // The authoritative stop read may yield while the owner pauses the run or revokes context.
+    // Revalidate the same claim at the handler boundary; the adapter must also fence its own awaits.
+    if (!await fleetClaimStillAuthorized(sql, owner, request, claimed.binding, now)) throw new Error("The reviewed model operation or its permitted context changed. Nothing was sent; review the run again.");
     const prompt = [
       "Perform this bounded agent task. Return an answer from the provided context; no external tools are authorized by this request.",
       `Agent instructions:\n${request.instructions}`,
