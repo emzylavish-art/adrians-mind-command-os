@@ -234,7 +234,7 @@ export const MCP_DISCOVERY_MAX_TOOLS=4096;
 export const MCP_DISCOVERY_MAX_PAGES=128;
 const MCP_DISCOVERY_DEADLINE_MS=25000;
 
-async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void; authorizeDispatch?: () => Promise<boolean> }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string }> {
+async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void; authorizeDispatch?: () => Promise<boolean>; isStopped?: () => boolean | Promise<boolean> }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string }> {
   const checked = endpointProblem(url);
   if (!checked.ok) return { ok: false, status: "incompatible", httpStatus: 0, error: checked.error };
   const parsed = new URL(checked.url);
@@ -260,7 +260,7 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
       const pin = await resolveAndPinMcpHostname(parsed.hostname, deps.lookup);
       signal.throwIfAborted();
       if (!pin.ok) return fail("error", `${pin.error} Nothing was called.`);
-      if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", "The connection or access changed. No further request was sent.");
+      if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", deps.isStopped && await deps.isStopped() ? "Emergency stop is on. No MCP tool was called." : "The connection or access changed. No further request was sent.");
       signal.throwIfAborted();
       deps.onDispatch?.();
       response = deps.fetch
@@ -268,7 +268,7 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
         : await pinnedHttpFetch(parsed, pin.pinnedAddress, pin.hostname, timed);
     } else {
       const fetchImpl = deps.fetch ?? (globalThis.fetch as FetchLike);
-      if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", "The connection or access changed. No further request was sent.");
+      if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", deps.isStopped && await deps.isStopped() ? "Emergency stop is on. No MCP tool was called." : "The connection or access changed. No further request was sent.");
       signal.throwIfAborted();
       deps.onDispatch?.();
       response = await fetchImpl(checked.url, timed);
@@ -502,7 +502,7 @@ export async function callCustomConnection(input: {
     } catch { return false; }
   }
 
-  const dispatchDeps = {...input, authorizeDispatch: stillReviewed};
+  const dispatchDeps = {...input, authorizeDispatch: stillReviewed, isStopped: () => (input.isHalted ?? haltIsOn)(input.userId)};
   const withheld = (status: number) => ({ ok:false, status:"error" as const, text:"The request may have completed, but access changed before its result could be returned. No automatic retry was made.", connection:null, transport:{ok:true,status,ms:Date.now()-started}, rpc:null });
   if (input.operation.toLowerCase() === "model.generate") {
     return { ok: false, status: "incompatible", text: "model.generate is not a connectivity check. Nothing was called.", connection, transport: null, rpc: null };
@@ -608,15 +608,15 @@ export async function callCustomConnection(input: {
     if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return stale();
     if (cursor) cursors.add(cursor);
   } while (cursor);
+  try {
+    if (await (input.isHalted ?? haltIsOn)(input.userId)) return { ...stale(), status: "error", text: "Emergency stop is on. No MCP tool was called." };
+  } catch { return { ...stale(), status: "error", text: "Emergency stop could not be verified. No MCP tool was called." }; }
   // Legacy catalogues have no full-definition fingerprint and need rediscovery first.
   if (!operation.definitionFingerprint || currentOperation?.definitionFingerprint !== operation.definitionFingerprint) {
     const next = { ...row, operations: refreshed, state: refreshed.some(item => item.compatible) ? "ready" : "incompatible", error: "" };
     const published = await publishDiscovery(input.db, input.userId, row, next);
     return { ...stale(), status: "definition_changed", connection: published ? toPublic(next) : null };
   }
-  try {
-    if (await (input.isHalted ?? haltIsOn)(input.userId)) return { ...stale(), status: "error", text: "Emergency stop is on. No MCP tool was called." };
-  } catch { return { ...stale(), status: "error", text: "Emergency stop could not be verified. No MCP tool was called." }; }
   if (!await stillReviewed()) return stale();
   const called = await send(row.url ?? "", {
     method: "POST",

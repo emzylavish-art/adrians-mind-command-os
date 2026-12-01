@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-87 routes · 127 HTTP method contracts · 70 RPC exports.
+87 routes · 127 HTTP method contracts · 71 RPC exports.
 
 ## Shared policies
 
@@ -124,6 +124,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/app-data/readiness.ts#getConnectorReadiness` | POST | public_status | Public boolean connector readiness only; POST is a read and cannot dispatch. |
 | `src/lib/mind/custom-connection-fns.ts#callCustomConnectionFn` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/custom-connection-fns.ts#listCustomConnectionsFn` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
+| `src/lib/mind/custom-connection-fns.ts#readCatalogApiContractFn` | GET | owner_rpc | Authenticated, rate-limited metadata review at a fixed public catalogue origin; no credentials or documented operation execution. |
 | `src/lib/mind/custom-connection-fns.ts#refreshCustomConnectionFn` | POST | owner_rpc | Refreshes the signed-in owner’s connection while honoring the stop state. |
 | `src/lib/mind/custom-connection-fns.ts#saveCustomConnectionFn` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/dashboard/owner-connections.ts#nexusCommand` | POST | owner_rpc | Owner, exact reviewed command, snapshot revision, transactional account halt check and existing fleet transitions; no provider dispatch. |
