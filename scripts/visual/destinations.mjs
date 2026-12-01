@@ -16,7 +16,7 @@ export const VISUAL_DESTINATIONS = [
   { label: "Runs", view: "runs", heading: "Agent runs" },
   { label: "Memory", view: "memory", heading: "Memory" },
   { label: "Activity", view: "activity", heading: "Activity" },
-  { label: "Help", view: "help", heading: "Help" },
+  { label: "Help", view: "help", heading: "Help center" },
   { label: "Settings", view: "settings", heading: "Settings" },
 ];
 /** A destination counts only when both its route identity and ready content are visible. */
