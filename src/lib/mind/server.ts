@@ -269,9 +269,8 @@ export const recordAgentExecution = createServerFn({ method: "POST" })
 export const notionStatus = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
-    const { notionConnection, readNotionPref } = await import("./notion");
+    const { notionConnection } = await import("./notion");
     const { resolveNotionTokenPersistent, resolveNotionGrantPersistent } = await import("./connectors/notion-oauth");
-    if (readNotionPref(context.userId).disabled) return notionConnection(undefined, true);
     const [token, grant] = await Promise.all([
       resolveNotionTokenPersistent(context.userId),
       resolveNotionGrantPersistent(context.userId),
@@ -283,9 +282,7 @@ export const notionDisconnect = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const { disconnectNotion } = await import("./connectors/notion-oauth");
-    const { writeNotionPref } = await import("./notion");
     const status = await disconnectNotion({ ownerId: context.userId });
-    writeNotionPref(context.userId, true);
     return { state: "disconnected" as const, detail: status.detail };
   });
 
@@ -308,12 +305,7 @@ export const notionCommand = createServerFn({ method: "POST" })
       pages: [], content: "", error: "The signed-in account changed. Reopen the Notion request in its original account.", wrote: false, verified: false,
     };
 
-    const { readNotionPref } = await import("./notion");
-    if (readNotionPref(context.userId).disabled) return {
-      ok: false, state: "disconnected", action: "none", needsConfirmation: false, ambiguous: false,
-      pages: [], content: "", error: "Notion is disconnected for this account. Reconnect it before making a request. Nothing was called.",
-      wrote: false, verified: false,
-    };
+
     if (data.recoverOnly && (!data.workspaceId || !data.pageId || !data.operationId)) return {
       ok: false, state: "connected", action: "none", needsConfirmation: false, ambiguous: false,
       pages: [], content: "", error: "The existing operation, workspace and exact page are required for this check.", wrote: false, verified: false,
