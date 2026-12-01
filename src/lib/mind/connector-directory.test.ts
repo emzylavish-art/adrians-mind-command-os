@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { NEMOTRON_FREE_MODEL } from "./provider-catalog.ts";
-import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, knownBrandLogo, NEMOTRON_TEST_MODEL, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl } from "./connector-directory.ts";
+import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, knownBrandLogo, NEMOTRON_TEST_MODEL, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl, officialFaviconUrl, componentPublisherImage } from "./connector-directory.ts";
 
 const meta = { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true } };
 test("registry search and cursor are scoped and encoded", () => {
@@ -83,7 +83,7 @@ test("directory search supports aliases and multiple terms without collapsing pu
   assert.equal(groups.length, 2);
   assert.equal(groups[0].specifications.length, 2);
   assert.equal(groups[0].logo, "https://api.apis.guru/v2/cache/logo/example.png");
-  assert.equal(groups[1].logo, "");
+  assert.equal(groups[1].logo, "https://other.com/favicon.ico");
   assert.equal(publisherConnectors.find(item => item.title === "Canva")?.endpoint, "https://api.canva.com/connect/v1/mcp");
   assert.equal(publisherConnectors.find(item => item.title === "Higgsfield")?.endpoint, "https://mcp.higgsfield.ai/mcp");
 });
@@ -104,6 +104,8 @@ test("MCP registry does not trust unrelated GitHub-hosted artwork",()=>{
  const good={server:{name:"io.github.publisher/demo",icons:[{src:"https://raw.githubusercontent.com/publisher/repo/main/logo.svg"}]},_meta:meta};
  assert.equal(parseRegistryPage({servers:[bad]}).items[0].logo,"");
  assert.match(parseRegistryPage({servers:[good]}).items[0].logo,/publisher\/repo/);
+ const publisherFallback={server:{name:"io.github.publisher/demo",websiteUrl:"https://publisher.example",repository:{url:"https://github.com/publisher/demo"}},_meta:meta};
+ assert.equal(parseRegistryPage({servers:[publisherFallback]}).items[0].logo,"https://publisher.example/favicon.ico");
 });
 
 
@@ -121,3 +123,15 @@ test("reviewed catalog logos are local publisher assets with recorded upstream p
 
 
 test("catalogue source tabs and explicit component discovery remain mounted",()=>{const source=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");assert.match(source,/Component library/);assert.match(source,/catalogPage\(groups/);assert.match(source,/catalogPage\(matches/);assert.match(source,/useDeferredValue\(query\)/);});
+
+test("every curated and publisher plugin has a real, locally served brand mark",()=>{
+ for(const item of curatedConnectors) assert.ok(existsSync(new URL("../../../public/brand/logos/"+item.logo+".svg",import.meta.url)),`${item.title} logo missing`);
+ for(const item of publisherConnectors) {
+   assert.ok(item.logo.startsWith("/brand/logos/"),`${item.title} logo must be local`);
+   assert.ok(existsSync(new URL("../../../public"+item.logo,import.meta.url)),`${item.title} logo asset missing`);
+ }
+ assert.equal(knownBrandLogo("canva.com"),"/brand/logos/canva.ico");
+ assert.equal(knownBrandLogo("higgsfield.ai"),"/brand/logos/higgsfield.png");
+ assert.equal(officialFaviconUrl("javascript:alert(1)"),"");
+ assert.equal(componentPublisherImage("https://github.com/publisher/project"),"https://github.com/publisher.png?size=96");
+}

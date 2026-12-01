@@ -50,6 +50,8 @@ describe("command intent", () => {
     const build = interpretCommand("fix the button", agents, "build");
     assert.equal(build.kind, "blocked");
     if (build.kind === "blocked") assert.match(build.reply, /No files were changed/);
+    assert.equal(interpretCommand("Search Notion for the trading plan", agents, "build").kind, "notion");
+    assert.equal(interpretCommand("Call an MCP tool to search my workspace", agents, "build").kind, "mcp");
   });
 
   it("queues a named bot and does not invent one", () => {

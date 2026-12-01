@@ -270,8 +270,12 @@ export const notionStatus = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const { notionConnection } = await import("./notion");
-    const { resolveNotionTokenPersistent } = await import("./connectors/notion-oauth");
-    return notionConnection(await resolveNotionTokenPersistent(context.userId), false);
+    const { resolveNotionTokenPersistent, resolveNotionGrantPersistent } = await import("./connectors/notion-oauth");
+    const [token, grant] = await Promise.all([
+      resolveNotionTokenPersistent(context.userId),
+      resolveNotionGrantPersistent(context.userId),
+    ]);
+    return notionConnection(token, false, grant ? "oauth" : "internal_read_only");
   });
 
 export const notionDisconnect = createServerFn({ method: "POST" })
@@ -343,12 +347,26 @@ export const notionCommand = createServerFn({ method: "POST" })
     const sql = await getSql();
     const authorization = await resolveOAuthAccessToken({ ownerId: context.userId, connector: "notion", workspaceId: data.workspaceId });
     if (!authorization.ok) {
-      return {
+      const { resolveNotionTokenPersistent, resolveNotionGrantPersistent } = await import("./connectors/notion-oauth");
+      const savedGrant = await resolveNotionGrantPersistent(context.userId, data.workspaceId);
+      const internalToken = savedGrant ? undefined : await resolveNotionTokenPersistent(context.userId);
+      if (!internalToken) return {
         ok: false, state: authorization.reconnect ? "disconnected" : "connected",
         action: "none", needsConfirmation: false, ambiguous: false, pages: [], content: "",
         error: authorization.error, wrote: false, verified: false,
         recovery: authorization.reconnect ? "reconnect" : "retry_read",
       } satisfies NotionTurn;
+
+      const { parseNotionIntent } = await import("./notion");
+      const intent = parseNotionIntent(data.text);
+      if (data.recoverOnly || intent.action === "append") return {
+        ok: false, state: "connected", action: intent.action, needsConfirmation: false,
+        ambiguous: false, pages: [], content: "",
+        error: "The owner-only Notion integration is read-only. Connect a Notion workspace OAuth grant before preparing a page write. Nothing was written.",
+        wrote: false, verified: false, recovery: "reconnect",
+      } satisfies NotionTurn;
+      return runNotionTurn({ token: internalToken, disabled: false, text: data.text,
+        confirmed: false, pageId: data.pageId, cursor: data.cursor, fetch: globalThis.fetch });
     }
     const generation = notionGrantGeneration(authorization.grant);
     const result = await runNotionTurn({

@@ -15,6 +15,8 @@ describe("provider calls", () => {
     assert.match(result.error, /Nothing was sent/);
     assert.equal(configuredProviders({}).openai, false);
     assert.equal(selectProvider("grok", {}).ok, true);
+    assert.deepEqual(selectProvider("openrouter", { OPENROUTER_API_KEY: "fixture" }), { ok: true, id: "openrouter", model: "nvidia/nemotron-3.5-lightning:free" });
+    assert.equal(selectProvider("openrouter", {}).ok, false);
   });
   it("delivers the full prompt and history and keeps a long vendor reply", async () => {
     const prompt = "p".repeat(6000) + "!";

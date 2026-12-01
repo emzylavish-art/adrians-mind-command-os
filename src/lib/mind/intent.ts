@@ -51,7 +51,6 @@ export function interpretCommand(
   if (/\b(elitebook|my computer|my laptop|terminal|git commit|git push|pull request)\b/.test(lower)) {
     return { kind: "blocked", area: "device", reply: REPLIES.device };
   }
-  if (mode === "build") return { kind: "blocked", area: "build", reply: REPLIES.build };
   if (mode === "research" && !/\bnotes\b/.test(lower)) {
     return { kind: "web_research", query: raw.slice(0, 300) };
   }
@@ -66,6 +65,11 @@ export function interpretCommand(
     if (!found) return { kind: "bot_missing", reply: `No saved bot matches “${wanted.slice(0, 80)}”. Nothing was queued.` };
     return { kind: "bot", agentId: found.id, agentName: found.name, goal: raw.slice(0, 2000) };
   }
+
+  // Keep connected workspace tools available in Build as explicit requests.
+  if (/\bnotion\b/.test(lower)) return { kind: "notion" };
+  if (/\bmcp\b/.test(lower)) return { kind: "mcp" };
+  if (mode === "build") return { kind: "blocked", area: "build", reply: REPLIES.build };
 
   if (/\bnotion\b/.test(lower)) return { kind: "notion" };
   if (/\bmcp\b/.test(lower)) return { kind: "mcp" };

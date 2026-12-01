@@ -56,7 +56,7 @@ export function selectProvider(id: unknown, env: Record<string, string | undefin
     return { ok: false, error: "That provider is not known. Another provider is not substituted." };
   }
   if (!env[KEYS[name]]?.trim()) return { ok: false, error: "No " + name + " key is configured. Another provider is not substituted." };
-  const model = name === "openrouter" ? env.OPENROUTER_MODEL?.trim() ?? "" : MODELS[name];
+  const model = name === "openrouter" ? env.OPENROUTER_MODEL?.trim() || NEMOTRON_FREE_MODEL : MODELS[name];
   if (name === "openrouter" && !isOpenRouterFreeModel(model)) return { ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED };
   return { ok: true, id: name, model };
 }
@@ -231,7 +231,7 @@ export async function routeSelectedModel(input: {
   if (input.id === "nemotron" || input.id === "openrouter") {
     const key = input.env.OPENROUTER_API_KEY;
     if (!key) return { dispatched: false, ok: false, text: "", error: "OpenRouter is selected, but no OpenRouter key is connected. Nothing was sent and Grok was not substituted.", model: input.id };
-    const model = input.id === "nemotron" ? NEMOTRON_MODEL : input.env.OPENROUTER_MODEL?.trim() ?? "";
+    const model = input.id === "nemotron" ? NEMOTRON_MODEL : input.env.OPENROUTER_MODEL?.trim() || NEMOTRON_FREE_MODEL;
     const called = await callConfiguredProvider({
       id: "openrouter",
       key,

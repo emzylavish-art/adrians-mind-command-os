@@ -2923,6 +2923,19 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       }
       return await askMcp(chat, text) ?? "Check the MCP review or result in the conversation.";
     },
+    async notion(text, workspaceId) {
+      if (!draftOwner || draftOwner === "dev-user") return "Sign in to use the owner-scoped Notion connection.";
+      let chat = active;
+      if (!chat) {
+        const made = createChat(wsRef.current, { memory: memoryChoice, autonomy, temporary, projectId: projectChoice || null, personalityId: defaultPersonalityId });
+        chat = made.chat;
+        wsRef.current = { ...wsRef.current, chats: [made.chat, ...wsRef.current.chats] };
+        setWs(prev => ({ ...prev, chats: [made.chat, ...prev.chats] }));
+        setActiveId(chat.id);
+      }
+      void askNotion(chat, text, false, null, workspaceId ?? chat.notionWorkspaceId);
+      return "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation."; 
+    },
     setting(name, enabled) {
       if (name === "orchestrator") { chooseComposerEffort(enabled ? "orchestrator" : "auto"); return; }
       if (name === "higher contrast" || name === "comfortable reading spacing") {
@@ -4012,7 +4025,7 @@ ${message.content}`;
       const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
       if (receipt !== null) {
         setDraft(""); setNotice(receipt);
-        if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
+        if (active && !/\bmcp tools?\b/i.test(text) && !(/\bnotion\b/i.test(text) && /\b(search|find|read|open|show|append|add|update|write)\b/i.test(text))) recordToolTurn(active, text, receipt);
         else if (!active && receipt && operator.isToolRequest(text) && turnOwner.current === draftOwner) {
           const source = wsRef.current;
           const { chat } = createChat(source, { memory: memoryChoice, autonomy, temporary, projectId: projectChoice || null, personalityId: defaultPersonalityId });

@@ -2,17 +2,16 @@ import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "
 import { catalogPage, filterComponents, parseComponentCatalog, type ComponentRecord } from "@/lib/mind/component-catalog";
 import { readConnectorRegistryPage } from "@/lib/mind/server";
 import { ApiContractSetup } from "./api-contract-setup";
-import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, parseApiDirectory, publisherConnectors, registryPageAdvance, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
+import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, parseApiDirectory, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
 type BrowseMode = "All" | "Featured" | "MCP servers" | "API directory" | "Component library";
 type RemoteSetup = (label: string, url: string) => void;
 const pageSize = 12;
 
-function BrandImage({ src }: { src: string }) {
+function BrandImage({ src, label }: { src: string; label?: string }) {
   const [failed, setFailed] = useState("");
-  if (!src || src === failed) return <span className="w-9 shrink-0 text-center text-[10px] leading-tight text-muted">No logo</span>;
-  return <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" width={36} height={36}
-    className="size-9 shrink-0 rounded-lg bg-white object-contain p-1" onError={() => setFailed(src)} />;
+  if (!src || src === failed) return <span className="connector-brand-mark connector-brand-mark-missing" aria-label={label ? `${label} logo unavailable` : "Publisher logo unavailable"} />;
+  return <span className="connector-brand-mark"><img src={src} alt={label ? `${label} logo` : "Publisher logo"} loading="lazy" referrerPolicy="no-referrer" width={40} height={40} onError={() => setFailed(src)} /></span>;
 }
 
 function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup }) {
@@ -47,7 +46,7 @@ function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup 
   return <div className="space-y-2">
     <p className="text-xs text-muted">Official MCP Registry · Page {pageIndex + 1} · {items.length.toLocaleString()} results</p>
     {items.map(item => <details key={item.id} className="rounded-panel border border-line p-3">
-      <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={item.logo} /><span className="min-w-0"><strong className="block break-words">{item.title}</strong><span className="block text-xs text-muted">{item.endpoints.length ? "Review connection setup" : "Publisher setup required"}</span></span></span></summary>
+      <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={item.logo} label={item.title} /><span className="min-w-0"><strong className="block break-words">{item.title}</strong><span className="block text-xs text-muted">{item.endpoints.length ? "Review connection setup" : "Publisher setup required"}</span></span></span></summary>
       <div className="mt-2 space-y-2 break-words text-sm">
         <p className="break-all text-xs text-muted">{item.id}</p>
         {item.description && <p>{item.description}</p>}
@@ -101,7 +100,7 @@ function ComponentResults({query,choose,openProvider,oauthAction}: {query:string
     <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={supportedOnly} onChange={event=>{setSupportedOnly(event.target.checked);setPaging({query:deferredQuery,category,supportedOnly:event.target.checked,page:0});}}/>Show only supported native setups</label>
     {!matches.length && <p className="text-sm text-muted">No matching component packages.</p>}
     <div className="connector-catalog-grid">{page.items.map(row=><article key={row.slug} className="connector-catalog-card min-w-0 flex items-start gap-3">
-      <BrandImage src={row.logo}/><div className="min-w-0 flex-1"><h5 className="font-semibold break-words">{row.title}</h5><p className="text-xs text-muted break-all">{row.slug} · {row.category}</p>
+      <BrandImage src={row.logo || componentPublisherImage(row.sourceUrl)} label={row.title}/><div className="min-w-0 flex-1"><h5 className="font-semibold break-words">{row.title}</h5><p className="text-xs text-muted break-all">{row.slug} · {row.category}</p>
       {row.description&&<p className="mt-1 text-sm text-muted">{row.description}</p>}
       <p className="mt-1 text-xs text-muted">{row.setup?"Native setup available · component code not installed":"Discovery only · adapter and authorization required"}</p>
       {row.setup?.kind==="oauth"&&oauthAction(row.setup.name)}
@@ -118,7 +117,7 @@ function ApiGroup({group}: {group: ReturnType<typeof groupApiListings>[number]})
   const [number,setNumber]=useState(0);
   const page=catalogPage(group.specifications,number);
   return <details className="rounded-panel border border-line p-3 min-w-0" onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={group.logo}/><span className="min-w-0"><strong className="block break-words">{group.domain}</strong><span className="block text-xs text-muted">{group.specifications.length} {group.specifications.length===1?"API specification":"API specifications"} · Adapter required</span></span></span></summary>
+    <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={group.logo || officialFaviconUrl(group.domain)} label={group.domain}/><span className="min-w-0"><strong className="block break-words">{group.domain}</strong><span className="block text-xs text-muted">{group.specifications.length} {group.specifications.length===1?"API specification":"API specifications"} · Adapter required</span></span></span></summary>
     {open&&<div className="mt-2 grid gap-2">{page.items.map(item=><ApiContractSetup key={item.id} item={item}/>)}<PageControls page={page.page} pageCount={page.pageCount} onPage={setNumber}/></div>}
   </details>;
 }
@@ -196,7 +195,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
       </div>
       <div className="connector-catalog-grid">
         {featured.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
-          <BrandImage src={`/brand/logos/${item.logo}.svg`} />
+          <BrandImage src={`/brand/logos/${item.logo}.svg`} label={item.title} />
           <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
               {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
@@ -207,7 +206,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
           </div>
         </article>)}
         {publishers.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
-          <BrandImage src={item.logo} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
+          <BrandImage src={item.logo} label={item.title} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
           <p className="mt-1 text-xs text-muted">Account setup required</p>
           <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup</summary>{item.endpoint && <p className="break-all text-xs text-muted">{item.endpoint}</p>}<a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Official setup guide ↗</a></details></div>
         </article>)}
