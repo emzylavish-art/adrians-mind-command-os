@@ -10,7 +10,11 @@ const CURATED = [
   { id: "cloudbase", name: "CloudBase", mark: "Cb", image: "", color: "#00a4ff", description: "MCP integration requiring a separately configured connection.", kind: "mcp" as const, href: "https://github.com/TencentCloudBase/CloudBase-AI-Toolkit" },
 ] as const;
 const PLUGIN_TABS = ["added", "official", "curated", "custom"] as const;
+const PLUGIN_GROUPS = ["All", "Guidance", "Connected tools"] as const;
 type SavedConnection = PluginConnectionEvidence & { label: string; host: string };
+function pluginGroup(kind: "instructions" | "mcp") {
+  return kind === "mcp" ? "Connected tools" : "Guidance";
+}
 
 export function KimiDeviceConnect() {
   const storage = useAccountPreferences();
@@ -24,6 +28,7 @@ export function KimiDeviceConnect() {
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
   const curatedTab = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState<(typeof PLUGIN_TABS)[number]>("curated");
+  const [group, setGroup] = useState<(typeof PLUGIN_GROUPS)[number]>("All");
   const [official,setOfficial]=useState<KimiPluginCard[]>([]);
   const [officialState,setOfficialState]=useState("idle");
   const [officialQuery,setOfficialQuery]=useState("");
@@ -109,14 +114,17 @@ export function KimiDeviceConnect() {
   return <section className="plugin-catalog rounded-panel border border-line p-3" aria-label="Plugins">
     <h3 className="font-semibold">Plugins</h3>
     <p className="mt-1 text-sm text-muted" role="status">{notice}</p>
-    <div className="workspace-tabs mt-3 flex flex-wrap gap-1" role="tablist" aria-label="Plugin groups" onKeyDown={event => {
+    <div className="workspace-tabs mt-3 flex flex-wrap gap-1" role="tablist" aria-label="Plugin views" onKeyDown={event => {
       const index = PLUGIN_TABS.indexOf(tab), last = PLUGIN_TABS.length - 1;
       const next = event.key === "ArrowRight" ? (index + 1) % PLUGIN_TABS.length : event.key === "ArrowLeft" ? (index + last) % PLUGIN_TABS.length : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
       if (next < 0) return; event.preventDefault(); setTab(PLUGIN_TABS[next]); event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
     }}>{PLUGIN_TABS.map(item => <button key={item} id={`${tabId}-${item}`} ref={item === "curated" ? curatedTab : undefined} type="button" role="tab" aria-selected={tab === item} aria-controls={`${tabId}-panel`} tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)} className="min-h-11 rounded-panel border px-3 text-sm capitalize">{item}</button>)}</div>
+    {(tab === "added" || tab === "curated") && <nav className="plugin-group-filter mt-3 flex flex-wrap gap-2" aria-label="Plugin categories">
+      {PLUGIN_GROUPS.map(item => <button key={item} type="button" aria-pressed={group === item} className={`min-h-10 rounded-full border px-3 text-xs font-semibold ${group === item ? "border-accent bg-accent text-accent-ink" : "border-line text-muted"}`} onClick={() => setGroup(item)}>{item}</button>)}
+    </nav>}
     <div id={`${tabId}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
       <div className="mt-3 grid gap-2" role="group" aria-label="Adrian plugins">
-        {(tab === "added" ? CURATED.filter(plugin => added.some(item => item.id === plugin.id)) : tab === "curated" ? CURATED : []).map(plugin => {
+        {(tab === "added" ? CURATED.filter(plugin => added.some(item => item.id === plugin.id)) : tab === "curated" ? CURATED : []).filter(plugin => group === "All" || pluginGroup(plugin.kind) === group).map(plugin => {
           const selection = added.find(item => item.id === plugin.id);
           const connection = connections.find(item => item.id === selection?.connectionId);
           const readiness = pluginReadiness(plugin.kind, selection, connection);
@@ -135,6 +143,7 @@ export function KimiDeviceConnect() {
             </> : <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" onClick={() => addPlugin(plugin)}>{plugin.kind === "instructions" ? "Bookmark" : "Add and configure"}</button>}</div>
           </article>;
         })}
+        {(tab === "added" || tab === "curated") && <p className="plugin-catalog__legend text-xs text-muted">Guidance is reviewable reference material. Connected tools are separately authorized MCP services. A card is never treated as live until its readiness state proves it.</p>}
         {tab === "added" && added.length === 0 && <div className="plugin-empty"><p className="text-sm text-muted">No account catalogue entries added yet.</p><button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => { setTab("curated"); curatedTab.current?.focus(); }}>Browse curated plugins</button></div>}
       </div>
       {tab==="official"&&<section className="mt-3 space-y-2 min-w-0" aria-label="Kimi official catalogue">

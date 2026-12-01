@@ -1419,6 +1419,24 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/health.ts",
+      "path": "/api/mind/health",
+      "methods": [
+        "GET"
+      ],
+      "policy": "public_status",
+      "notes": "Compatibility probe redirects to the canonical sanitized dashboard health status and performs no account mutation or provider dispatch.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/health.ts",
+          "requires": [
+            "Response.redirect",
+            "dashboard/health"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/providers.ts",
       "path": "/api/mind/providers",
       "methods": [
