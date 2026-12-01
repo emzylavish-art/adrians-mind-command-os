@@ -1187,57 +1187,134 @@ try {
       sources: { gitOk: false, locksOk: false, commitsSource: "none" }, spend: { available: false } },
   }));
   const fleetPath = origin + "/?section=dashboard";
-  // Dashboard introduces a lazy dependency graph. Warm it before the timed poll.
-  const fleetWarmup = await fleetContext.newPage();
-  startupPage = fleetWarmup;
-  try {
-    await fleetWarmup.goto(fleetPath, { waitUntil: "domcontentloaded" });
-    await fleetWarmup.getByTestId("dash3d-graph-chrome").waitFor({ timeout: 15000 });
-  } catch {
-    await fleetWarmup.reload({ waitUntil: "domcontentloaded" });
-    await fleetWarmup.getByTestId("dash3d-graph-chrome").waitFor();
-  }
-  await fleetWarmup.close();
   const fleetPage = await fleetContext.newPage();
   startupPage = fleetPage;
   await fleetPage.clock.install();
   await fleetPage.goto(fleetPath, { waitUntil: "domcontentloaded" });
   await check(fleetPage, "fleet-list-filtered-selection", async () => {
-    const chrome = fleetPage.getByTestId("dash3d-graph-chrome");
-    await chrome.getByRole("button", { name: "List", exact: true }).click();
-    await fleetPage.getByRole("heading", { name: "Fleet list", exact: true }).waitFor();
-    const list = fleetPage.getByRole("region", { name: "Operations list", exact: true });
-    const record = list.getByRole("button", { name: "Synthetic fleet lane, healthy", exact: true });
-    await chrome.getByRole("button", { name: "Filters", exact: true }).click();
-    await chrome.getByTestId("graph-filter-health-healthy").click();
-    await fleetPage.keyboard.press("Escape");
+    const nexus = fleetPage.getByTestId("command-nexus");
+    await nexus.waitFor();
+    await nexus.getByRole("button", { name:"List mode", exact:true }).click();
+    await nexus.getByTestId("nexus-enter-infrastructure").click();
+    const record = nexus.getByTestId("nexus-enter-lane:dashboard");
+    await record.waitFor();
     await record.press("Enter");
-    const detail = fleetPage.getByTestId("node-detail");
-    await detail.getByText("Synthetic fleet lane", { exact: true }).waitFor();
-    await fleetPage.waitForFunction(() => document.activeElement === document.querySelector('[data-testid="node-detail"]'));
-    fleetHealth = "blocked";
+    const title = nexus.getByRole("heading", { name:"Synthetic fleet lane World",exact:true });
+    await title.waitFor();
+    await fleetPage.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Synthetic fleet lane World");
+    fleetHealth="blocked";
     await fleetPage.clock.fastForward(21000);
-    const filterNotice = detail.getByText("Synthetic fleet lane is hidden by the current fleet filters. Its details remain open.", { exact: true });
-    await filterNotice.waitFor();
-    assert.equal(await detail.getByText("blocked", { exact: true }).count(), 1);
-    assert.equal(await detail.evaluate((element) => {
-      const list = element.closest('[data-fleet-list="1"]').querySelector(".dash3d-fleet-list");
-      return element.getBoundingClientRect().top >= list.getBoundingClientRect().bottom;
-    }), true);
-    await filterNotice.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
-    assert.equal(await filterNotice.evaluate((element) => {
-      const position = element.getBoundingClientRect();
-      return element.contains(document.elementFromPoint(position.x + 8, position.y + position.height / 2));
-    }), true);
-    await fleetPage.screenshot({ path: resolve(output, "transition-fleet-filter-explanation.png") });
-    await detail.getByRole("button", { name: "Close details", exact: true }).press("Enter");
-    await fleetPage.waitForFunction(() => document.activeElement?.textContent?.trim() === "List");
-    assert.equal(await list.getByRole("button", { name: /^Synthetic fleet lane,/ }).count(), 0);
-    assert.equal(await chrome.getByRole("button", { name: "List", exact: true }).getAttribute("aria-pressed"), "true");
-    assert.equal(await fleetPage.locator("canvas").count(), 0);
-    return { statusChange: "healthy to blocked", selectedRecordRetained: true, filteredRecordExcluded: true, listIsExplicit: true, detailFocusAndReturn: true, transport: "synthetic snapshot" };
+    await nexus.getByText("Needs attention · Last record time Not recorded",{exact:true}).waitFor();
+    await fleetPage.screenshot({path:resolve(output,"transition-fleet-filter-explanation.png")});
+    await nexus.getByTestId("nexus-back").press("Enter");
+    await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
+    await nexus.getByTestId("nexus-back").press("Enter");
+    await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+    assert.equal(await nexus.locator("canvas").count(),0);
+    return {statusChange:"healthy to blocked",selectedRecordRetained:true,listIsExplicit:true,detailFocusAndReturn:true,transport:"synthetic snapshot"};
   });
   report.fleetTransport = fleetTransport.summary(); await fleetContext.close();
+
+  // Capture the actual WebGL canvas as well as its keyboard-accessible list.
+  // This isolated software-WebGL browser exercises the production UI with
+  // deliberately synthetic, read-only development records, never a live account.
+  const nexusBrowser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
+    headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  try {
+    for (const device of [{name:"desktop",width:1440,height:900,touch:false},{name:"mobile",width:390,height:844,touch:true}]) {
+      const capture = await nexusBrowser.newContext({viewport:{width:device.width,height:device.height},isMobile:device.touch,hasTouch:device.touch,deviceScaleFactor:1,serviceWorkers:"block"});
+      await installVisualFixture(capture, origin, "chat-interrupted");
+      const sample = [
+        {id:"dashboard",name:"Dashboard lane",health:"healthy"},
+        {id:"grok-build",name:"Build lane",health:"idle"},
+        {id:"voice-integration",name:"Voice lane",health:"stalled"},
+        {id:"mcp-integration",name:"Integration lane",health:"healthy"},
+        {id:"merge-gate",name:"Release lane",health:"blocked"}
+      ].map(row=>({...row,lock:null,branch:null,lastActivityAt:null,commits:[],notes:"",reason:"Synthetic development fixture"}));
+      await capture.route((url)=>url.origin===origin&&url.pathname==="/api/mind/dashboard/status",(route)=>route.fulfill({json:{
+        ok:true,generatedAt:new Date().toISOString(),bots:sample,commits:[],projects:null,constellations:[],constellationEdges:[
+          {from:"dashboard",to:"grok-build"},{from:"dashboard",to:"voice-integration"},{from:"dashboard",to:"mcp-integration"},{from:"dashboard",to:"merge-gate"}
+        ],notionGraph:{available:false,pages:[],edges:[],botPageMap:{}},sources:{gitOk:false,locksOk:false,commitsSource:"none"},spend:{available:false}
+      }}));
+      const shot=await capture.newPage();
+      try {
+        await shot.goto(fleetPath,{waitUntil:"domcontentloaded"});
+        await check(shot,"nexus-3d-"+device.name,async()=>{
+          const nexus=shot.getByTestId("command-nexus");
+          await nexus.waitFor({timeout:30000});
+          const scene=nexus.locator(".nexus-scene");
+          const canvas=scene.locator("canvas").first();
+          await canvas.waitFor({state:"visible",timeout:30000});
+          await shot.waitForFunction(()=>{const b=document.querySelector('[aria-label="Zoom in"]');return b&&!b.disabled;},undefined,{timeout:30000});
+          await shot.waitForTimeout(1300);
+          // Capture unmodified actual viewport and the real rendered 3D scene.
+          await shot.screenshot({path:resolve(output,"nexus-"+device.name+"-initial-viewport.png")});
+          assert.equal(await scene.getAttribute("data-nexus-state"),"ready");
+          assert.ok(await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).isVisible());
+          // Every graph-world button is a real projected hit target in the 3D renderer.
+          const spatial=scene.getByTestId("nexus-spatial-node-agents");
+          await spatial.waitFor({state:"visible",timeout:10000});
+          if(device.touch){
+            assert.ok(await scene.getByRole("button",{name:"Next scene page",exact:true}).isVisible());
+            await scene.getByRole("button",{name:"Next scene page",exact:true}).tap();
+            await scene.getByTestId("nexus-spatial-node-models").waitFor({state:"visible",timeout:10000});
+            await scene.getByRole("button",{name:"Previous scene page",exact:true}).tap();
+            await spatial.waitFor({state:"visible",timeout:10000});
+          }
+
+          await scene.scrollIntoViewIfNeeded();
+          await scene.screenshot({path:resolve(output,"nexus-"+device.name+"-overview-3d.png")});
+          await shot.waitForFunction(()=>Number(document.querySelector("[data-testid=nexus-canvas]")?.dataset.geometryCount)>1);
+          const before=await canvas.screenshot();
+          await scene.getByRole("button",{name:"Zoom in",exact:true}).click();
+          await shot.waitForTimeout(650);
+          const after=await canvas.screenshot();
+          assert.notEqual(createHash("sha256").update(before).digest("hex"),createHash("sha256").update(after).digest("hex"),"Zoom must change the rendered canvas");
+          await scene.getByRole("button",{name:"Reset camera",exact:true}).click();
+          await shot.waitForTimeout(350);
+          if(!device.touch){
+            const host=scene.getByTestId("nexus-canvas");
+            const initialTarget=await host.getAttribute("data-camera-target");
+            await scene.getByRole("button",{name:"Pan camera",exact:true}).click();
+            const rect=await canvas.boundingBox();assert.ok(rect);
+            await shot.mouse.move(rect.x+rect.width*.12,rect.y+rect.height*.14);await shot.mouse.down();
+            await shot.mouse.move(rect.x+rect.width*.21,rect.y+rect.height*.20,{steps:8});await shot.mouse.up();
+            await shot.waitForFunction(({initialTarget})=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.cameraTarget!==initialTarget,{initialTarget});
+            assert.equal(await scene.getByRole("button",{name:"Automatic rotation",exact:true}).isEnabled(),false);
+            await scene.getByRole("button",{name:"Pan camera",exact:true}).click();
+            await scene.getByRole("button",{name:"Reset camera",exact:true}).click();
+            await shot.waitForFunction(()=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.cameraTarget?.split(",").every(v=>Math.abs(Number(v))<.001));
+            await shot.waitForTimeout(550);
+            assert.ok((await host.getAttribute("data-camera-target")).split(",").every(v=>Math.abs(Number(v))<.001),"Camera target must remain reset after inertia settles");
+            const initialPosition=await host.getAttribute("data-camera-position");
+            await scene.getByRole("button",{name:"Automatic rotation",exact:true}).click();
+            await shot.waitForFunction(({initialPosition})=>{const node=document.querySelector('[data-testid="nexus-canvas"]');return node?.dataset.autoRotation==="true"&&node.dataset.cameraPosition!==initialPosition;},{initialPosition});
+            await scene.getByRole("button",{name:"Automatic rotation",exact:true}).click();
+            await shot.waitForFunction(()=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.autoRotation==="false");
+            await scene.getByRole("button",{name:"Reset camera",exact:true}).click();await shot.waitForTimeout(350);
+            await shot.emulateMedia({reducedMotion:"reduce"});
+            await shot.waitForFunction(()=>document.querySelector('[aria-label="Automatic rotation"]')?.disabled===true);
+            await shot.emulateMedia({reducedMotion:"no-preference"});
+            await scene.screenshot({path:resolve(output,"nexus-desktop-camera-controls.png")});
+          }
+          const target=scene.getByTestId("nexus-spatial-node-infrastructure");
+          for(let p=0;p<3&&!(await target.isVisible());p++){const next=scene.getByRole("button",{name:"Next scene page",exact:true});if(!(await next.isVisible())||!(await next.isEnabled()))break;await next.click();await shot.waitForTimeout(450);}
+
+          await target.waitFor({state:"visible",timeout:10000});
+          if(device.touch)await target.tap();else await target.click();
+          await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
+          await scene.scrollIntoViewIfNeeded();
+          await shot.waitForTimeout(900);
+          await scene.screenshot({path:resolve(output,"nexus-"+device.name+"-world-3d.png")});
+          await shot.screenshot({path:resolve(output,"nexus-"+device.name+"-world-viewport.png")});
+          await nexus.getByTestId("nexus-back").click();
+          await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+          return {device:device.name,webglCanvas:true,zoomChangedPixels:true,worldNavigation:true,projectedSpatialClick:true,mobileSectorPaging:device.touch,cameraPanAndAutoRotation:!device.touch,reducedMotionAutoRotationBlocked:!device.touch,fixture:"Synthetic development records; not production/private data"};
+        });
+      } finally {await capture.close();}
+    }
+  } finally {await nexusBrowser.close();}
+
 
   for (const outcome of ["rejected", "accepted"]) {
     const videoContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });

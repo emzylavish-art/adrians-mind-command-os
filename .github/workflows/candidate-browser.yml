@@ -68,9 +68,21 @@ jobs:
           export BROWSER_EXECUTABLE_PATH="$(command -v google-chrome)"
           test -x "$BROWSER_EXECUTABLE_PATH"
           node scripts/visual/run-c3-fixture.mjs
+          FIXTURE_AUTH_ENABLED=true FIXTURE_SCRIPT=scripts/visual/nexus-owner-fixture.mjs node scripts/visual/run-c3-fixture.mjs
         env:
           FIXTURE_SCRIPT: scripts/visual/transition-fixtures.mjs
           VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/browser-transitions
+      - name: Nexus offline REA and Blender asset verification
+        if: ${{ always() && github.event.pull_request.head.ref == 'fix/dashboard-system-command-center' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser-transitions"
+          python3 tools/rea/rea.py src/components/mind/dashboard-3d --json --out "$RUNNER_TEMP/browser-transitions/rea-dashboard.json"
+          python3 tools/rea/rea.py src/lib/mind/dashboard --json --out "$RUNNER_TEMP/browser-transitions/rea-model.json"
+          if [ ! -s src/components/mind/dashboard-3d/nexus-station-collar.json ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends blender python3-numpy
+            blender -b -t 2 --python-exit-code 1 --python scripts/dashboard/nexus-blender.py -- "$RUNNER_TEMP/browser-transitions"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -79,6 +91,8 @@ jobs:
             ${{ runner.temp }}/browser-transitions/*.png
             ${{ runner.temp }}/browser-transitions/*.json
             ${{ runner.temp }}/browser-transitions/server.log
+            ${{ runner.temp }}/browser-transitions/*.glb
+            ${{ runner.temp }}/browser-transitions/*.blend
           if-no-files-found: error
   webkit-layout:
     runs-on: ubuntu-latest

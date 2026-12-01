@@ -298,14 +298,16 @@
         "GET"
       ],
       "policy": "owner_read",
-      "notes": "Reads owner-scoped Dashboard and worker health; rate-limited before returning diagnostics.",
+      "notes": "Reads owner-scoped dashboard and worker evidence; rejects cross-site requests and rate-limits both snapshots and bounded notification streams.",
       "evidence": [
         {
           "file": "src/routes/api/mind/dashboard/health.ts",
           "requires": [
             "requireUserId",
             "allowMindRequest",
-            "buildOperationalHealth"
+            "buildOperationalHealth",
+            "decideRequestIsolation(request)",
+            "watchNexus(owner,request.signal)"
           ]
         }
       ]
@@ -1864,6 +1866,25 @@
     },
     {
       "file": "src/lib/mind/dashboard/owner-connections.ts",
+      "name": "nexusCommand",
+      "method": "POST",
+      "policy": "owner_rpc",
+      "notes": "Owner, exact reviewed command, snapshot revision, transactional account halt check and existing fleet transitions; no provider dispatch.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])"
+      ]
+    },
+    {
+      "file": "src/lib/mind/dashboard/owner-connections.ts",
       "name": "ownerConnections",
       "method": "POST",
       "policy": "owner_rpc",
@@ -1887,6 +1908,25 @@
       "method": "POST",
       "policy": "owner_rpc",
       "notes": "The verified owner supplies the active workspace grant. Shared demo users are rejected and the public dashboard never receives this response.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])"
+      ]
+    },
+    {
+      "file": "src/lib/mind/dashboard/owner-connections.ts",
+      "name": "searchNexusMetadata",
+      "method": "POST",
+      "policy": "owner_rpc",
+      "notes": "Owner-authenticated bounded retained metadata search; exact account match, no model calls or content bodies.",
       "evidence": [
         {
           "file": "src/lib/auth/middleware.ts",

@@ -29,7 +29,7 @@ function ConnectionList() {
         <p className="font-semibold">{row.name}</p>
         {row.detail && <p className="break-words text-sm">{row.detail}</p>}
         <p className="text-sm text-muted">{row.status}</p>
-        <a className="inline-flex min-h-11 items-center text-sm text-accent" href={`/?section=${row.section}#connection-${encodeURIComponent(row.id.startsWith("notion/") ? "notion" : row.id)}`}>Manage {row.name}</a>
+        <a className="inline-flex min-h-11 items-center text-sm text-accent" href={row.id.startsWith("provider/") ? "/?section=connected#owner-api-connect" : `/?section=${row.section}#connection-${encodeURIComponent(row.id.startsWith("notion/") ? "notion" : row.id)}`}>Manage {row.name}</a>
       </li>)}</ul>
     </>}
   </>;
