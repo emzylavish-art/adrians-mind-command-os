@@ -191,7 +191,7 @@ export function ProviderPicker({
       <p className="text-sm font-semibold">Providers</p>
       <p className="mt-1 text-xs text-muted">{selected ? selected.label : "Choose a provider"}</p>
       {Array.from(groups, ([groupId, group]) => (
-        <details key={groupId} className="provider-group" open={group.items.some((item) => item.id === choice) || undefined}>
+        <details key={groupId} className="provider-group" data-testid={`provider-group-${groupId}`} open={group.items.some((item) => item.id === choice) || undefined}>
           <summary className="flex items-center gap-2">
             {PRODUCT_LOGO[group.title.toLowerCase()] ? <img src={PRODUCT_LOGO[group.title.toLowerCase()]} alt="" width={16} height={16} className="size-4 rounded" /> : null}
             {group.title}
@@ -200,7 +200,7 @@ export function ProviderPicker({
           <div className="max-h-64 overflow-y-auto overflow-x-hidden">
           {group.items.map((item) => (
             <label key={item.id} className={`flex items-start gap-2 rounded-xl px-2 py-2 text-sm ${choice === item.id ? "model-option-active" : ""} ${!item.enabled ? "opacity-60" : ""}`}>
-              <input type="radio" name={name} className="mt-1" checked={choice === item.id} disabled={!item.enabled} onChange={() => { if (item.enabled) onChoose(item.id); }} />
+              <input type="radio" name={name} className="mt-1" data-testid={`control-module-${item.id}`} checked={choice === item.id} disabled={!item.enabled} onChange={() => { if (item.enabled) onChoose(item.id); }} />
               <span>
                 {item.label}
                 {item.id === "grok" && item.enabled ? <span className="text-muted"> · {grokVerified ? "A reply in this chat came from Grok" : "Configured"}</span> : null}

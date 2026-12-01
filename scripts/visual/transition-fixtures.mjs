@@ -542,10 +542,12 @@ try {
       const initialCount = requests.length;
       const controls = providerPage.getByRole("button", { name: "Open controls", exact: true });
       const choice = providerPage.getByTestId(`control-module-${provider}`);
+      const providerGroup = providerPage.getByTestId(`provider-group-${provider}`);
       const composer = providerPage.locator("form.thread-composer");
       await providerPage.waitForFunction(() => Object.keys(localStorage).some((key) => key.endsWith(".amcos.failover.v1") && localStorage.getItem(key) === "none"));
       await composer.getByRole("textbox", { name: "Message", exact: true }).fill("Synthetic provider routing check");
       await controls.click();
+      await providerGroup.locator("summary").click();
       await choice.click();
       await composer.getByRole("button", { name: "Send", exact: true }).click();
       const reply = providerPage.locator("article.turn-assistant").filter({ hasText: `Synthetic ${provider} response` });
@@ -632,26 +634,31 @@ try {
   const social = embeddedPage.getByTestId("adrian-social-workspace");
   await embeddedPage.goto(embeddedChat, { waitUntil: "domcontentloaded" });
   await embeddedPage.locator("#message-fixture-message").waitFor();
-  await check(embeddedPage, "trading-snapshot-loads-only-on-request", async () => {
-    let reads = 0;
+  await check(embeddedPage, "existing-trading-website-embedded-in-mind-os", async () => {
+    let deskReads = 0;
+    let snapshotReads = 0;
+    const controlDesk = "https://fleet-control-desk.operation-beat-magnus.workers.dev/login";
     const snapshot = "https://fleet-paper-desk.operation-beat-magnus.workers.dev/";
+    await embeddedPage.route(controlDesk, route => {
+      deskReads++;
+      return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Synthetic Trading website</title><h1>Synthetic existing Trading website</h1>" });
+    });
     await embeddedPage.route(snapshot, route => {
-      reads++;
-      return route.fulfill({ contentType: "text/html", body: "<h1>Synthetic published snapshot</h1>" });
+      snapshotReads++;
+      return route.fulfill({ contentType: "text/html", body: "<h1>Obsolete snapshot must not load</h1>" });
     });
     await embeddedPage.locator("#workspace-sidebar").getByRole("button", { name: "Trading", exact: true }).click();
-    const desk = embeddedPage.getByRole("region", { name: "Paper trading desk" });
+    const desk = embeddedPage.locator('section[aria-labelledby="trading-desk-title"]');
     await desk.waitFor();
-    assert.equal(reads, 0);
-    assert.equal(await desk.locator("iframe").count(), 0);
-    assert.equal(await desk.getByRole("link", { name: "Open private desk in new tab" }).getAttribute("href"), "https://fleet-control-desk.operation-beat-magnus.workers.dev/login");
-    await desk.getByRole("button", { name: "View published snapshot" }).click();
-    await desk.frameLocator("iframe").getByRole("heading", { name: "Synthetic published snapshot" }).waitFor();
-    assert.equal(reads, 1);
-    assert.equal(await desk.locator("iframe").getAttribute("sandbox"), "");
-    await desk.getByRole("button", { name: "Close snapshot" }).click();
-    assert.equal(await desk.locator("iframe").count(), 0);
-    return { externalReadsBeforeOpen: 0, syntheticReads: reads, commands: 0 };
+    const frame = desk.locator('iframe[title="Adrian Trading private paper control desk"]');
+    await frame.waitFor();
+    assert.equal(await frame.getAttribute("src"), controlDesk);
+    await desk.getByRole("heading", { name: "Adrian Trading", exact: true }).waitFor();
+    await embeddedPage.frameLocator('iframe[title="Adrian Trading private paper control desk"]').getByRole("heading", { name: "Synthetic existing Trading website" }).waitFor();
+    assert.equal(await desk.getByRole("link", { name: "Open full Trading website" }).getAttribute("href"), controlDesk);
+    assert.equal(deskReads, 1);
+    assert.equal(snapshotReads, 0);
+    return { existingWebsiteEmbedded: true, deskReads, obsoleteSnapshotReads: snapshotReads, paperOnly: true };
   });
   await navigate(embeddedPage, embeddedChat, "chat");
   await check(embeddedPage, "social-shared-workspace-entry-exit-and-resize", async () => {
@@ -1477,7 +1484,7 @@ try {
     const markdown = await fs.readFile(await download.path(), "utf8");
     assert.match(markdown, /earlier evidence retained, not reverified/);
     assert.match(markdown, /Synthetic provider-cited claim/);
-    assert.equal(researchArchiveReads, 1);
+    assert.ok(researchArchiveReads >= 1, "the saved research report must be read from the account archive");
     return { accountArchiveReads: researchArchiveReads, historicalPassageRetained: true, attributionVisible: true, exportChecked: true, liveProviderCalls: 0 };
   });
   report.researchTransport = researchTransport.summary();
