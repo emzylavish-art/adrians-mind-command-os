@@ -1,4 +1,5 @@
 import * as approvalSnapshot from "./approval-snapshot.ts";
+import * as customConnectionInput from "../custom-connection-input.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -59,12 +60,13 @@ function compileRegistryFixture(storage: Record<string, unknown>, dns: Record<st
     const module = { exports: {} };
     const code = ts.transpileModule(readFileSync(path, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     runInNewContext(code, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; },
-      fetch: async () => { throw Error("Native network is forbidden in this fixture"); }, URL, AbortController, Buffer, setTimeout, clearTimeout, ...globals });
+      fetch: async () => { throw Error("Native network is forbidden in this fixture"); }, URL, AbortController, AbortSignal, Buffer, setTimeout, clearTimeout, ...globals });
     return module.exports;
   };
   const custom = compile(new URL("../custom-connection.ts", import.meta.url), {
     "node:crypto": { createHash, randomUUID }, "./halt.server.ts": { haltIsOn: async () => false }, "./mcp/http-dns-pin.ts": dns, "./mcp/approval-snapshot.ts": approvalSnapshot,
     "./mcp/registry-store.ts": storage, "./mcp/call-contract.ts": callContract, "./mcp/http-body.ts": { readCappedBody },
+    "./custom-connection-input.ts": customConnectionInput,
   });
   return compile(new URL("./registry.ts", import.meta.url), {
     "node:crypto": { randomUUID }, "./tools.ts": { BUILTIN_TOOL_DEFS: [] }, "./stdio-policy.ts": { isBlockedChildEnvKey: () => false },

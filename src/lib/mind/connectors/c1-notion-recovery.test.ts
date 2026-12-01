@@ -72,6 +72,11 @@ test("C1 AA001: operation status persists by owner/workspace/page/action; unrela
   assert.deepEqual(await readNotionObservations(sql, "other-owner", "A"), []);
   assert.deepEqual(await readNotionObservations(sql, grant.ownerId, "B"), []);
   assert.match(notionObservationMessage(observation, "grant-B"), /Access updated; append.*has not been verified/);
+  const successfulRead = observationFromTurn(grant, read)!;
+  assert.match(notionObservationMessage(successfulRead, "grant-A"), /succeeded/);
+  assert.match(notionObservationMessage(successfulRead, "grant-B"), /Access updated; read.*has not been verified/);
+  const successfulAppend = { ...observation, ok: true, wrote: true, verified: true };
+  assert.match(notionObservationMessage(successfulAppend, "grant-B"), /Access updated; append.*has not been verified/);
   assert.equal(JSON.stringify(rows).includes("fixture-token"), false);
   assert.equal(JSON.stringify(rows).includes("a note"), false, "retrieved contents and intended write text are not status metadata");
   const repaired = await confirmedAppend(wire(200, "").fetch);

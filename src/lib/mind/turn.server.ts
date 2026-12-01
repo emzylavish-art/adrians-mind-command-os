@@ -1,4 +1,6 @@
 import { readHaltState } from "./halt.server.ts";
+import { nativeConnectorLabels, nativeReadRequest } from "./native-connector-read.ts";
+import { savedReadIntent } from "./operator-tools.ts";
 import { writeUsageReceipt, trackUsageResponse } from "./usage-ledger.server.ts";
 import type { UsageReceipt } from "./usage-ledger.ts";
 import { providerRequestId } from "./provider-usage.ts";
@@ -493,6 +495,33 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   if (!initialSize.ok) return json(initialSize, 400);
   if (body.memory === "off" && initialNotes.length) return json({ ok: false, error: "Memory is off. No saved notes or helper requests were sent." }, 400);
 
+  // Explicit connected-account reads are real tool turns, not inference requests.
+  // Do not attach memory/history/images or route to a substitute language model.
+  const nativeRead = typeof body.text === "string" && !sanitizeAttachments(body.images).length ? nativeReadRequest(body.text) : null;
+  if (nativeRead) {
+    const permission=await assertCurrentMemoryContext(userId,body);
+    if(!permission.ok)return json(permission,409);
+    const {readAuthorizedNativeConnector,nativeNotionScope}=await import("./native-connector-read.server.ts");
+    const scope=nativeRead.connector==="notion"?await nativeNotionScope(userId,body.chatId):{ok:true as const,workspaceId:undefined};
+    if(!scope.ok)return json({ok:false,error:scope.error},409);
+    const label=nativeConnectorLabels[nativeRead.connector];
+    if(usage){usage.provider=label;usage.model=label+" API";delete usage.requestedModel;}
+    const result=await readAuthorizedNativeConnector(userId,nativeRead,scope.workspaceId,request.signal,()=>{if(!anyDispatched)markDispatched();});
+    if(!result.ok)return json({ok:false,provider:label,error:result.text},409);
+    const done={text:result.text,provider:label,model:label+" API",usage:null,usedIds:[],requestId:null};
+    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store"}});
+  }
+  const savedRead=typeof body.text==="string"&&!sanitizeAttachments(body.images).length?savedReadIntent(body.text):null;
+  if(savedRead){
+    const permission=await assertCurrentMemoryContext(userId,body);
+    if(!permission.ok)return json(permission,409);
+    const {runAuthorizedSavedRead}=await import("./saved-connector-read.server.ts");
+    if(usage){usage.provider="Connected tools";usage.model="Saved connector";delete usage.requestedModel;}
+    const result=await runAuthorizedSavedRead(userId,savedRead,request.signal,()=>{if(!anyDispatched)markDispatched();});
+    if(!result.ok)return json({ok:false,provider:result.label,error:result.text},409);
+    const done={text:result.text,provider:result.label,model:"Saved connector",usage:null,usedIds:[],requestId:null};
+    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store"}});
+  }
   const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL;
   const { githubAction, recordGithubTokenRefusal, runGithubAction } = await import("./github-turn.ts");
   const action = typeof body.text === "string" && !sanitizeAttachments(body.images).length ? githubAction(body.text) : null;

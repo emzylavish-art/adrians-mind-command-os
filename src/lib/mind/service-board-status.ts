@@ -57,9 +57,10 @@ export async function fetchOauthStatusPayload(
 ): Promise<OauthStatusPayload> {
   const fetchFn = deps.fetchFn ?? fetch;
   const timeoutMs = deps.timeoutMs ?? OAUTH_STATUS_FETCH_TIMEOUT_MS;
-  const timeout = AbortSignal.timeout(timeoutMs);
+  const timeoutController = new AbortController();
+  const timeoutHandle = setTimeout(() => timeoutController.abort(), timeoutMs);
   const signal =
-    deps.signal && typeof AbortSignal.any === "function" ? AbortSignal.any([deps.signal, timeout]) : timeout;
+    deps.signal && typeof AbortSignal.any === "function" ? AbortSignal.any([deps.signal, timeoutController.signal]) : timeoutController.signal;
 
   try {
     const res = await fetchFn(url, { credentials: "include", cache: "no-store", signal, ...(deps.bearer ? { headers: { authorization: `Bearer ${deps.bearer}` } } : {}) });
@@ -105,5 +106,19 @@ export async function fetchOauthStatusPayload(
     return status;
   } catch {
     return unavailableStatus();
+  } finally {
+    clearTimeout(timeoutHandle);
   }
+}
+
+/** Catalogue actions must follow actual grant status, not the presence of a provider card. */
+export function catalogueOauthAction(status: OauthStatusPayload | null | undefined): "check" | "connect" | "reconnect" | "review" | "unavailable" {
+  if (!status || isStatusUnavailable(status)) return "check";
+  if (status.recovery?.status === "revocation_unknown") return "review";
+  if (status.state === "not_configured") return "unavailable";
+  if ((status.state === "connected" || status.state === "not_connected" || status.state === "disconnected") &&
+      (status.authorization === "expired" || status.recovery?.status === "reconnect_required")) return "reconnect";
+  if (status.state === "connected") return "review";
+  if (status.state === "not_connected" || status.state === "disconnected") return "connect";
+  return "unavailable";
 }

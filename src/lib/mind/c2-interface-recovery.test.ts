@@ -155,3 +155,25 @@ test("AA016: actual staged-call guard rejects account changes and every stage cl
   assert.equal(open.current, false);
   assert.equal(runInNewContext(`(${guard})()`, state), false);
 });
+
+
+test("Unresolved recovery references survive a full closed history, reload and validation", () => {
+  let ws = emptyWorkspace();
+  const row = (id: string, state: "open" | "resolved" = "open") => ({
+    id, operationId: id, at: "2026-11-30T12:00:00Z", action: "notion_operation",
+    target: "notion", message: id, state
+  });
+  for (let i = 0; i < 225; i++) ws = saveRecovery(ws, row("pending-" + i));
+  for (let i = 0; i < 250; i++) ws = saveRecovery(ws, row("closed-" + i, "resolved"));
+  assert.equal(ws.recovery?.filter(item => item.state === "open").length, 225);
+  assert.equal(ws.recovery?.filter(item => item.state === "resolved").length, 200);
+  const restored = normalizeWorkspace(JSON.parse(JSON.stringify(ws)));
+  assert.equal(restored.recovery?.filter(item => item.state === "open").length, 225);
+  assert.ok(restored.recovery?.some(item => item.id === "pending-0"));
+  assert.ok(restored.recovery?.some(item => item.id === "pending-224"));
+  const after = closeRecovery(restored, "pending-224", "resolved");
+  assert.equal(after.recovery?.filter(item => item.state === "open").length, 224);
+  assert.equal(after.recovery?.find(item => item.id === "pending-224")?.state, "resolved");
+  const normalized = normalizeRecovery([...Array.from({length: 240}, () => null), row("late"), row("late")]);
+  assert.deepEqual(normalized.map(item => item.id), ["late"]);
+});

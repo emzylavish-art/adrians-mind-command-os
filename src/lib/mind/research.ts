@@ -13,6 +13,8 @@ export type ResearchSource = ResearchCitation & {
   query: string; status: "discovered" | "snippet" | "inspected" | "inaccessible";
   excerpt: string; fetchedAt: string | null; contentHash: string | null;
   error?: string; finalUrl?: string; at?: string; providerId?: string; routeFingerprint?: string;
+  /** A later weaker observation must not erase an inspected passage or imply it was reverified. */
+  latestCheck?: { status: "discovered" | "snippet" | "inaccessible"; at: string | null; error?: string };
 };
 export type ResearchRoute = {
   provider: "configured-search" | "xai-web-search";
@@ -35,7 +37,7 @@ export function researchRetryAllowed(retryQueries: string[] | undefined, expecte
 export function researchSummary(input: {
   citations: ResearchCitation[];
   steps?: ResearchStep[];
-  evidence?: ResearchCitation[];
+  evidence?: ResearchSource[];
   providerIdentity?: ResearchProviderIdentity;
   attempts?: ResearchStep[];
 }): string {
@@ -51,7 +53,11 @@ export function researchSummary(input: {
   if ((input.attempts?.length ?? 0) > steps.length) lines.push(`${input.attempts!.length} query attempts are recorded, including retries.`);
   if ((input.attempts ?? steps).some((step) => /timed out/i.test(step.error ?? ""))) lines.push("Some attempts timed out; their failures remain in the attempt history.");
   lines.push(...input.citations.map((item, index) => `${index + 1}. ${item.title} — ${item.url}`));
-  lines.push("Evidence level: provider-returned sources. Adrian has not independently opened or verified these pages.");
+  const inspected = (input.evidence ?? []).filter((source) => source.status === "inspected" && source.fetchedAt && Number.isFinite(Date.parse(source.fetchedAt)) && source.contentHash && source.excerpt);
+  if (inspected.length) {
+    lines.push(`Evidence level: ${inspected.length} source passages were retrieved directly by Adrian; retrieval is not factual verification.`);
+    if (inspected.some((source) => source.latestCheck)) lines.push("Some inspected passages are historical captures with later unsuccessful or weaker checks.");
+  } else lines.push("Evidence level: provider-returned sources. Adrian has not independently opened or verified these pages.");
   return lines.join("\n");
 }
 
@@ -79,6 +85,8 @@ export type ResearchResult = {
   error: string;
   /** Present when deep research ran multiple searches. */
   steps?: ResearchStep[];
+  /** Retained per-query attempts, including failures; steps are the latest successful coverage where available. */
+  attempts?: ResearchStep[];
   evidence?: ResearchSource[];
   report?: ResearchEvidenceReport;
   route?: ResearchRoute;

@@ -198,6 +198,62 @@ try {
   });
   report.desktopTransport = transport.summary(); await context.close();
 
+  for(const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+    const catalogueContext=await browser.newContext({viewport,serviceWorkers:"block",reducedMotion:"reduce",isMobile:viewport.width<500});
+    const catalogueTransport=await installVisualFixture(catalogueContext,origin,"plugins-connected");
+    const cataloguePage=await catalogueContext.newPage();
+    await cataloguePage.goto(origin+"/?section=connected",{waitUntil:"domcontentloaded"});
+    await cataloguePage.locator('#mind-workspace[data-workspace-ready="true"]').waitFor();
+    await check(cataloguePage,`connector-marketplace-${viewport.width}`,async()=>{
+      const pane=cataloguePage.getByTestId("plugins-pane");
+      await pane.getByRole("button",{name:"Browse",exact:true}).click();
+      const directory=pane.getByRole("region",{name:"Connector directory",exact:true});
+      await directory.getByRole("button",{name:"Component library",exact:true}).click();
+      const library=directory.getByRole("region",{name:"Discover source components",exact:true});
+      await library.getByText(/3,399 of 3,399 component packages/).waitFor();
+      assert.equal(await library.locator("article").count(),12);
+      await library.getByRole("button",{name:"Next",exact:true}).click();
+      await library.getByText(/Page 2 of/).waitFor();
+      const search=pane.getByRole("textbox",{name:"Search plugins",exact:true});
+      await search.fill("github");
+      await library.getByRole("heading",{name:"GitHub",exact:true}).waitFor();
+      const card=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"GitHub",exact:true})}).first();
+      assert.equal(await card.locator("img").getAttribute("src"),"/brand/logos/github.svg");
+       assert.equal(await card.evaluate(node=>getComputedStyle(node).backgroundImage),"none","Catalogue rows must not inherit repeated decorative card textures.");
+      const source=await card.getByRole("link",{name:/View component source/}).getAttribute("href");
+      assert.match(source,/^https:\/\/github\.com\/PipedreamHQ\/pipedream\/tree\/[a-f0-9]{40}\/components\/github$/);
+      await card.getByRole("button",{name:"Connect",exact:true}).waitFor();
+      await library.getByRole("checkbox",{name:"Show only supported native setups",exact:true}).check();
+      await library.getByText(/Native setup available/).first().waitFor();
+      assert.equal(await library.locator("article").count(),await library.getByText(/Native setup available/).count(),"The filter must exclude discovery-only packages.");
+      await cataloguePage.screenshot({path:resolve(output,`connector-catalogue-${viewport.width}.png`)});
+      await search.fill("superbase");
+      const supabase=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"Supabase",exact:true})}).first();
+      await supabase.getByRole("button",{name:"Set up connection",exact:true}).click();
+      const endpoint=cataloguePage.getByRole("textbox",{name:"MCP server address",exact:true});
+      await endpoint.waitFor();
+      assert.equal(await endpoint.inputValue(),"https://mcp.supabase.com/mcp?read_only=true");
+      await directory.getByRole("button",{name:"API directory",exact:true}).click();
+      await search.fill("apple.com");
+      const api=directory.getByRole("region",{name:"Discover API specifications",exact:true});
+      await api.locator("summary").filter({hasText:"apple.com"}).first().click();
+      await api.getByRole("button",{name:"Review API",exact:true}).first().click();
+      await api.getByRole("button",{name:"Load API operations",exact:true}).click();
+      await api.getByRole("button",{name:/Fixture metadata read/}).click();
+      const save=api.getByRole("button",{name:"Save connection",exact:true});
+      assert.ok(await save.isDisabled(),"The connection must require explicit review before saving.");
+      await api.getByRole("checkbox",{name:/I reviewed the publisher endpoint/}).check();
+      assert.ok(await save.isEnabled(),"The reviewed synthetic setup must become actionable.");
+      await cataloguePage.screenshot({path:resolve(output,`connector-api-review-${viewport.width}.png`)});
+      const layout=await cataloguePage.evaluate(()=>({viewport:document.documentElement.clientWidth,document:document.documentElement.scrollWidth,catalogue:document.querySelector('[aria-label="Connector directory"]')?.getBoundingClientRect().width}));
+      assert.ok(layout.document<=layout.viewport+1,`Document overflows: ${JSON.stringify(layout)}`);
+      assert.ok(layout.catalogue<=layout.viewport+1,"Connector directory exceeds viewport");
+      return {viewport,sourcePackages:3399,pageSize:12,searchAndPagination:true,actualLocalLogo:true,nativeSetupRoute:true,supportedOnlyFilter:true,apiReviewGate:true,layout,providerCalls:0,fixture:"Public catalogue asset plus synthetic account and contract metadata; no external operation saved or invoked."};
+    });
+    report[`connectorCatalogue${viewport.width}Transport`]=catalogueTransport.summary();
+    await catalogueContext.close();
+  }
+
   const queueContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, serviceWorkers: "block", reducedMotion: "reduce" });
   const queueBase = VISUAL_FIXTURES["chat-interrupted"].workspace();
   const queueWorkspace = { ...queueBase, projects: [{ id: "queue-project", name: "Queue fixture", createdAt: at }, { id: "queue-other", name: "Other fixture", createdAt: at }] };
@@ -787,7 +843,7 @@ try {
     const payload = route.request().postData() || "";
     for (const value of ["recoverOnly", "fixture-notion-space", "fixture-notion-page", "fixture-notion-work"]) assert.ok(payload.includes(value));
     notionRecoveryCalls++;
-    return route.fulfill({ json: { result: { ok: true, verified: true, operationId: "fixture-notion-work", pages: [{ id: "fixture-notion-page" }], outcome: "verified" }, context: {} } });
+    return route.fulfill({ json: { result: { ok: true, verified: true, verifiedBlockId: "fixture-notion-new-block", operationId: "fixture-notion-work", pages: [{ id: "fixture-notion-page" }], outcome: "verified" }, context: {} } });
   });
   await handoffContext.route(url => url.origin === origin && url.pathname === "/api/mind/pc/status", route => route.fulfill({ json: {
     ok: true, onlineAgentIds: dropPairedAcknowledgement ? ["fixture-paired"] : [], agents: [],
@@ -910,7 +966,7 @@ try {
     await center.getByText("Page · fixture-notion-page", { exact: true }).waitFor();
     await handoffPage.screenshot({ path: resolve(output, "transition-control-center-exact-recovery.png") });
     await center.getByRole("button", { name: "Check saved Notion write" }).click();
-    await center.getByText("Verified the saved write on the original Notion page.").waitFor();
+    await center.getByText("Verified the saved write on the original Notion page. Block fixture-notion-new-block.").waitFor();
     assert.equal(notionRecoveryCalls, 1);
     await center.getByRole("button", { name: "Return to workspace" }).click();
     await handoffPage.getByRole("textbox", { name: "Target Git branch" }).waitFor();
@@ -1187,57 +1243,134 @@ try {
       sources: { gitOk: false, locksOk: false, commitsSource: "none" }, spend: { available: false } },
   }));
   const fleetPath = origin + "/?section=dashboard";
-  // Dashboard introduces a lazy dependency graph. Warm it before the timed poll.
-  const fleetWarmup = await fleetContext.newPage();
-  startupPage = fleetWarmup;
-  try {
-    await fleetWarmup.goto(fleetPath, { waitUntil: "domcontentloaded" });
-    await fleetWarmup.getByTestId("dash3d-graph-chrome").waitFor({ timeout: 15000 });
-  } catch {
-    await fleetWarmup.reload({ waitUntil: "domcontentloaded" });
-    await fleetWarmup.getByTestId("dash3d-graph-chrome").waitFor();
-  }
-  await fleetWarmup.close();
   const fleetPage = await fleetContext.newPage();
   startupPage = fleetPage;
   await fleetPage.clock.install();
   await fleetPage.goto(fleetPath, { waitUntil: "domcontentloaded" });
   await check(fleetPage, "fleet-list-filtered-selection", async () => {
-    const chrome = fleetPage.getByTestId("dash3d-graph-chrome");
-    await chrome.getByRole("button", { name: "List", exact: true }).click();
-    await fleetPage.getByRole("heading", { name: "Fleet list", exact: true }).waitFor();
-    const list = fleetPage.getByRole("region", { name: "Operations list", exact: true });
-    const record = list.getByRole("button", { name: "Synthetic fleet lane, healthy", exact: true });
-    await chrome.getByRole("button", { name: "Filters", exact: true }).click();
-    await chrome.getByTestId("graph-filter-health-healthy").click();
-    await fleetPage.keyboard.press("Escape");
+    const nexus = fleetPage.getByTestId("command-nexus");
+    await nexus.waitFor();
+    await nexus.getByRole("button", { name:"List mode", exact:true }).click();
+    await nexus.getByTestId("nexus-enter-infrastructure").click();
+    const record = nexus.getByTestId("nexus-enter-lane:dashboard");
+    await record.waitFor();
     await record.press("Enter");
-    const detail = fleetPage.getByTestId("node-detail");
-    await detail.getByText("Synthetic fleet lane", { exact: true }).waitFor();
-    await fleetPage.waitForFunction(() => document.activeElement === document.querySelector('[data-testid="node-detail"]'));
-    fleetHealth = "blocked";
+    const title = nexus.getByRole("heading", { name:"Synthetic fleet lane World",exact:true });
+    await title.waitFor();
+    await fleetPage.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Synthetic fleet lane World");
+    fleetHealth="blocked";
     await fleetPage.clock.fastForward(21000);
-    const filterNotice = detail.getByText("Synthetic fleet lane is hidden by the current fleet filters. Its details remain open.", { exact: true });
-    await filterNotice.waitFor();
-    assert.equal(await detail.getByText("blocked", { exact: true }).count(), 1);
-    assert.equal(await detail.evaluate((element) => {
-      const list = element.closest('[data-fleet-list="1"]').querySelector(".dash3d-fleet-list");
-      return element.getBoundingClientRect().top >= list.getBoundingClientRect().bottom;
-    }), true);
-    await filterNotice.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
-    assert.equal(await filterNotice.evaluate((element) => {
-      const position = element.getBoundingClientRect();
-      return element.contains(document.elementFromPoint(position.x + 8, position.y + position.height / 2));
-    }), true);
-    await fleetPage.screenshot({ path: resolve(output, "transition-fleet-filter-explanation.png") });
-    await detail.getByRole("button", { name: "Close details", exact: true }).press("Enter");
-    await fleetPage.waitForFunction(() => document.activeElement?.textContent?.trim() === "List");
-    assert.equal(await list.getByRole("button", { name: /^Synthetic fleet lane,/ }).count(), 0);
-    assert.equal(await chrome.getByRole("button", { name: "List", exact: true }).getAttribute("aria-pressed"), "true");
-    assert.equal(await fleetPage.locator("canvas").count(), 0);
-    return { statusChange: "healthy to blocked", selectedRecordRetained: true, filteredRecordExcluded: true, listIsExplicit: true, detailFocusAndReturn: true, transport: "synthetic snapshot" };
+    await nexus.getByText("Needs attention · Last record time Not recorded",{exact:true}).waitFor();
+    await fleetPage.screenshot({path:resolve(output,"transition-fleet-filter-explanation.png")});
+    await nexus.getByTestId("nexus-back").press("Enter");
+    await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
+    await nexus.getByTestId("nexus-back").press("Enter");
+    await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+    assert.equal(await nexus.locator("canvas").count(),0);
+    return {statusChange:"healthy to blocked",selectedRecordRetained:true,listIsExplicit:true,detailFocusAndReturn:true,transport:"synthetic snapshot"};
   });
   report.fleetTransport = fleetTransport.summary(); await fleetContext.close();
+
+  // Capture the actual WebGL canvas as well as its keyboard-accessible list.
+  // This isolated software-WebGL browser exercises the production UI with
+  // deliberately synthetic, read-only development records, never a live account.
+  const nexusBrowser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
+    headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  try {
+    for (const device of [{name:"desktop",width:1440,height:900,touch:false},{name:"mobile",width:390,height:844,touch:true}]) {
+      const capture = await nexusBrowser.newContext({viewport:{width:device.width,height:device.height},isMobile:device.touch,hasTouch:device.touch,deviceScaleFactor:1,serviceWorkers:"block"});
+      await installVisualFixture(capture, origin, "chat-interrupted");
+      const sample = [
+        {id:"dashboard",name:"Dashboard lane",health:"healthy"},
+        {id:"grok-build",name:"Build lane",health:"idle"},
+        {id:"voice-integration",name:"Voice lane",health:"stalled"},
+        {id:"mcp-integration",name:"Integration lane",health:"healthy"},
+        {id:"merge-gate",name:"Release lane",health:"blocked"}
+      ].map(row=>({...row,lock:null,branch:null,lastActivityAt:null,commits:[],notes:"",reason:"Synthetic development fixture"}));
+      await capture.route((url)=>url.origin===origin&&url.pathname==="/api/mind/dashboard/status",(route)=>route.fulfill({json:{
+        ok:true,generatedAt:new Date().toISOString(),bots:sample,commits:[],projects:null,constellations:[],constellationEdges:[
+          {from:"dashboard",to:"grok-build"},{from:"dashboard",to:"voice-integration"},{from:"dashboard",to:"mcp-integration"},{from:"dashboard",to:"merge-gate"}
+        ],notionGraph:{available:false,pages:[],edges:[],botPageMap:{}},sources:{gitOk:false,locksOk:false,commitsSource:"none"},spend:{available:false}
+      }}));
+      const shot=await capture.newPage();
+      try {
+        await shot.goto(fleetPath,{waitUntil:"domcontentloaded"});
+        await check(shot,"nexus-3d-"+device.name,async()=>{
+          const nexus=shot.getByTestId("command-nexus");
+          await nexus.waitFor({timeout:30000});
+          const scene=nexus.locator(".nexus-scene");
+          const canvas=scene.locator("canvas").first();
+          await canvas.waitFor({state:"visible",timeout:30000});
+          await shot.waitForFunction(()=>{const b=document.querySelector('[aria-label="Zoom in"]');return b&&!b.disabled;},undefined,{timeout:30000});
+          await shot.waitForTimeout(1300);
+          // Capture unmodified actual viewport and the real rendered 3D scene.
+          await shot.screenshot({path:resolve(output,"nexus-"+device.name+"-initial-viewport.png")});
+          assert.equal(await scene.getAttribute("data-nexus-state"),"ready");
+          assert.ok(await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).isVisible());
+          // Every graph-world button is a real projected hit target in the 3D renderer.
+          const spatial=scene.getByTestId("nexus-spatial-node-agents");
+          await spatial.waitFor({state:"visible",timeout:10000});
+          if(device.touch){
+            assert.ok(await scene.getByRole("button",{name:"Next scene page",exact:true}).isVisible());
+            await scene.getByRole("button",{name:"Next scene page",exact:true}).tap();
+            await scene.getByTestId("nexus-spatial-node-models").waitFor({state:"visible",timeout:10000});
+            await scene.getByRole("button",{name:"Previous scene page",exact:true}).tap();
+            await spatial.waitFor({state:"visible",timeout:10000});
+          }
+
+          await scene.scrollIntoViewIfNeeded();
+          await scene.screenshot({path:resolve(output,"nexus-"+device.name+"-overview-3d.png")});
+          await shot.waitForFunction(()=>Number(document.querySelector("[data-testid=nexus-canvas]")?.dataset.geometryCount)>1);
+          const before=await canvas.screenshot();
+          await scene.getByRole("button",{name:"Zoom in",exact:true}).click();
+          await shot.waitForTimeout(650);
+          const after=await canvas.screenshot();
+          assert.notEqual(createHash("sha256").update(before).digest("hex"),createHash("sha256").update(after).digest("hex"),"Zoom must change the rendered canvas");
+          await scene.getByRole("button",{name:"Reset camera",exact:true}).click();
+          await shot.waitForTimeout(350);
+          if(!device.touch){
+            const host=scene.getByTestId("nexus-canvas");
+            const initialTarget=await host.getAttribute("data-camera-target");
+            await scene.getByRole("button",{name:"Pan camera",exact:true}).click();
+            const rect=await canvas.boundingBox();assert.ok(rect);
+            await shot.mouse.move(rect.x+rect.width*.12,rect.y+rect.height*.14);await shot.mouse.down();
+            await shot.mouse.move(rect.x+rect.width*.21,rect.y+rect.height*.20,{steps:8});await shot.mouse.up();
+            await shot.waitForFunction(({initialTarget})=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.cameraTarget!==initialTarget,{initialTarget});
+            assert.equal(await scene.getByRole("button",{name:"Automatic rotation",exact:true}).isEnabled(),false);
+            await scene.getByRole("button",{name:"Pan camera",exact:true}).click();
+            await scene.getByRole("button",{name:"Reset camera",exact:true}).click();
+            await shot.waitForFunction(()=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.cameraTarget?.split(",").every(v=>Math.abs(Number(v))<.001));
+            await shot.waitForTimeout(550);
+            assert.ok((await host.getAttribute("data-camera-target")).split(",").every(v=>Math.abs(Number(v))<.001),"Camera target must remain reset after inertia settles");
+            const initialPosition=await host.getAttribute("data-camera-position");
+            await scene.getByRole("button",{name:"Automatic rotation",exact:true}).click();
+            await shot.waitForFunction(({initialPosition})=>{const node=document.querySelector('[data-testid="nexus-canvas"]');return node?.dataset.autoRotation==="true"&&node.dataset.cameraPosition!==initialPosition;},{initialPosition});
+            await scene.getByRole("button",{name:"Automatic rotation",exact:true}).click();
+            await shot.waitForFunction(()=>document.querySelector('[data-testid="nexus-canvas"]')?.dataset.autoRotation==="false");
+            await scene.getByRole("button",{name:"Reset camera",exact:true}).click();await shot.waitForTimeout(350);
+            await shot.emulateMedia({reducedMotion:"reduce"});
+            await shot.waitForFunction(()=>document.querySelector('[aria-label="Automatic rotation"]')?.disabled===true);
+            await shot.emulateMedia({reducedMotion:"no-preference"});
+            await scene.screenshot({path:resolve(output,"nexus-desktop-camera-controls.png")});
+          }
+          const target=scene.getByTestId("nexus-spatial-node-infrastructure");
+          for(let p=0;p<3&&!(await target.isVisible());p++){const next=scene.getByRole("button",{name:"Next scene page",exact:true});if(!(await next.isVisible())||!(await next.isEnabled()))break;await next.click();await shot.waitForTimeout(450);}
+
+          await target.waitFor({state:"visible",timeout:10000});
+          if(device.touch)await target.tap();else await target.click();
+          await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
+          await scene.scrollIntoViewIfNeeded();
+          await shot.waitForTimeout(900);
+          await scene.screenshot({path:resolve(output,"nexus-"+device.name+"-world-3d.png")});
+          await shot.screenshot({path:resolve(output,"nexus-"+device.name+"-world-viewport.png")});
+          await nexus.getByTestId("nexus-back").click();
+          await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+          return {device:device.name,webglCanvas:true,zoomChangedPixels:true,worldNavigation:true,projectedSpatialClick:true,mobileSectorPaging:device.touch,cameraPanAndAutoRotation:!device.touch,reducedMotionAutoRotationBlocked:!device.touch,fixture:"Synthetic development records; not production/private data"};
+        });
+      } finally {await capture.close();}
+    }
+  } finally {await nexusBrowser.close();}
+
 
   for (const outcome of ["rejected", "accepted"]) {
     const videoContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
@@ -1312,6 +1445,43 @@ try {
     report[`video${outcome}Transport`] = videoTransport.summary();
     await videoContext.close();
   }
+  const researchContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block", acceptDownloads: true });
+  const researchTransport = await installVisualFixture(researchContext, origin, "chat-interrupted", { preserveOnReload: true });
+  let researchArchiveReads = 0;
+  const source = { title: "Synthetic inspected document", url: "https://example.invalid/inspection", query: "Synthetic research recovery", status: "inspected", excerpt: "Synthetic historical passage retained after a failed recheck.", fetchedAt: at, contentHash: "a".repeat(64), latestCheck: { status: "inaccessible", at: "2026-01-02T00:00:00.000Z" } };
+  const reportRow = { reportId: "fixture-account-research", revision: 3, question: "Synthetic research recovery", result: { ok: true, configured: true, error: "", summary: "Synthetic report from account storage.", citations: [source], evidence: [source], steps: [{ query: "Synthetic research recovery", ok: true, count: 1 }], claims: [{ text: "Synthetic provider-cited claim", sourceUrls: [source.url], kind: "provider-cited" }] }, tags: [], projectId: null, archived: false, createdAt: at, updatedAt: at };
+  await researchContext.route(url => url.origin === origin && url.pathname === "/api/mind/research-reports", async route => {
+    assert.equal(route.request().method(), "GET");
+    const owner = route.request().headers()["x-mind-expected-owner"];
+    assert.ok(owner, "account archive requests must include the expected owner");
+    researchArchiveReads++;
+    return route.fulfill({ json: { ok: true, items: [reportRow], nextCursor: null } });
+  });
+  const researchPage = await researchContext.newPage();
+  await researchPage.goto(origin + "/?section=chat&chat=fixture-chat", { waitUntil: "domcontentloaded" });
+  await researchPage.locator("#message-fixture-message").waitFor();
+  await check(researchPage, "account-research-evidence-reopen", async () => {
+    await navigate(researchPage, "/?section=research", "research");
+    await researchPage.getByRole("navigation", { name: "Research page" }).getByRole("button", { name: "Saved", exact: true }).click();
+    const library = researchPage.getByRole("region", { name: "Saved research library" });
+    await library.getByRole("button", { name: "Synthetic research recovery", exact: true }).click();
+    const evidence = researchPage.getByRole("region", { name: "Research evidence" });
+    await evidence.getByText("Account evidence copy: revision 3.", { exact: false }).waitFor();
+    await evidence.getByText("Synthetic historical passage retained after a failed recheck.", { exact: false }).waitFor();
+    await evidence.getByText("Later lookup: inaccessible; earlier evidence retained, not reverified.", { exact: true }).waitFor();
+    await evidence.getByText("Synthetic provider-cited claim", { exact: true }).waitFor();
+    const downloadPromise = researchPage.waitForEvent("download");
+    await evidence.getByRole("button", { name: "Download Markdown", exact: true }).click();
+    const download = await downloadPromise;
+    const fs = await import("node:fs/promises");
+    const markdown = await fs.readFile(await download.path(), "utf8");
+    assert.match(markdown, /earlier evidence retained, not reverified/);
+    assert.match(markdown, /Synthetic provider-cited claim/);
+    assert.equal(researchArchiveReads, 1);
+    return { accountArchiveReads: researchArchiveReads, historicalPassageRetained: true, attributionVisible: true, exportChecked: true, liveProviderCalls: 0 };
+  });
+  report.researchTransport = researchTransport.summary();
+  await researchContext.close();
 } catch (error) {
   const screenshot = "transition-startup-failed.png";
   if (startupPage && !startupPage.isClosed()) await startupPage.screenshot({ path: resolve(output, screenshot) }).catch(() => {});

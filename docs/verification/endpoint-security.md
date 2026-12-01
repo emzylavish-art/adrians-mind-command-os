@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-87 routes · 127 HTTP method contracts · 68 RPC exports.
+87 routes · 127 HTTP method contracts · 71 RPC exports.
 
 ## Shared policies
 
@@ -43,7 +43,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/build/session` | GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/acp.server.ts` |
 | `/api/mind/build/terminal` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/routes/api/mind/build/terminal.ts` |
 | `/api/mind/build/voice` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/phase4.server.ts` |
-| `/api/mind/dashboard/health` | GET | owner_read | Reads owner-scoped Dashboard and worker health; rate-limited before returning diagnostics. Sources: `src/routes/api/mind/dashboard/health.ts` |
+| `/api/mind/dashboard/health` | GET | owner_read | Reads owner-scoped dashboard and worker evidence; rejects cross-site requests and rate-limits both snapshots and bounded notification streams. Sources: `src/routes/api/mind/dashboard/health.ts` |
 | `/api/mind/dashboard/status` | GET | public_status | Explicit public sanitized dashboard readiness; no private connected-account records. Sources: `src/routes/api/mind/dashboard/status.ts` |
 | `/api/mind/desktop-update` | GET | public_status | Public installer update manifest only; no install or account mutation. Sources: `src/routes/api/mind/desktop-update.ts` |
 | `/api/mind/dispatch-policy` | GET, POST | owner_origin | Authenticated owner reads settings and approves changes. Browser mutations require the current origin. Financial policy actions scope the request to that owner. Sources: `src/routes/api/mind/dispatch-policy.ts` |
@@ -124,10 +124,13 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/app-data/readiness.ts#getConnectorReadiness` | POST | public_status | Public boolean connector readiness only; POST is a read and cannot dispatch. |
 | `src/lib/mind/custom-connection-fns.ts#callCustomConnectionFn` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/custom-connection-fns.ts#listCustomConnectionsFn` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
+| `src/lib/mind/custom-connection-fns.ts#readCatalogApiContractFn` | GET | owner_rpc | Authenticated, rate-limited metadata review at a fixed public catalogue origin; no credentials or documented operation execution. |
 | `src/lib/mind/custom-connection-fns.ts#refreshCustomConnectionFn` | POST | owner_rpc | Refreshes the signed-in owner’s connection while honoring the stop state. |
 | `src/lib/mind/custom-connection-fns.ts#saveCustomConnectionFn` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
+| `src/lib/mind/dashboard/owner-connections.ts#nexusCommand` | POST | owner_rpc | Owner, exact reviewed command, snapshot revision, transactional account halt check and existing fleet transitions; no provider dispatch. |
 | `src/lib/mind/dashboard/owner-connections.ts#ownerConnections` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/dashboard/owner-connections.ts#ownerNotionGraph` | POST | owner_rpc | The verified owner supplies the active workspace grant. Shared demo users are rejected and the public dashboard never receives this response. |
+| `src/lib/mind/dashboard/owner-connections.ts#searchNexusMetadata` | POST | owner_rpc | Owner-authenticated bounded retained metadata search; exact account match, no model calls or content bodies. |
 | `src/lib/mind/dashboard/require-dashboard-user.ts#requireDashboardUser` | GET | session_probe | Verified actual session and configured owner gate; signed-out redirects, disallowed owner returns forbidden. |
 | `src/lib/mind/notion-workspaces.ts#listNotionWorkspaces` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/notion-workspaces.ts#selectNotionWorkspace` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
@@ -153,7 +156,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/mind/server.ts#mcpRemove` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#mcpSave` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#mindStatus` | GET | public_status | Public readiness plus optional verified current-owner halt status; no credentials. |
-| `src/lib/mind/server.ts#notionCommand` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
+| `src/lib/mind/server.ts#notionCommand` | POST | owner_rpc | Verified owner and isolation via authMiddleware; expected owner is required before grant lookup, and records/dispatch are scoped by context.userId. |
 | `src/lib/mind/server.ts#notionDisconnect` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#notionStatus` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#paperclipStatus` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |

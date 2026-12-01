@@ -209,7 +209,11 @@ export type ScheduleJob = {
   maxParallel?: number;
   occurrences?: ScheduleOccurrence[];
   enabled: boolean;
+  /** Compatibility display status; a later terminal result must not erase admission backpressure. */
   lastError: string;
+  /** Undefined on legacy records whose error origin was not recorded. */
+  lastAdmissionError?: string;
+  lastExecutionError?: string;
   timeZone: string;
   clockHour: number | null;
   clockMinute: number | null;
@@ -630,6 +634,8 @@ export function readFleet(input: unknown): FleetShape {
         lastRunAt: typeof row.lastRunAt === "string" ? row.lastRunAt : null,
         enabled: row.enabled !== false,
         lastError: typeof row.lastError === "string" ? row.lastError.slice(0, 300) : "",
+        lastAdmissionError: typeof row.lastAdmissionError === "string" ? row.lastAdmissionError.slice(0, 300) : undefined,
+        lastExecutionError: typeof row.lastExecutionError === "string" ? row.lastExecutionError.slice(0, 300) : undefined,
         timeZone: typeof row.timeZone === "string" && row.timeZone ? row.timeZone.slice(0, 80) : "UTC",
         clockHour: typeof row.clockHour === "number" ? Math.min(23, Math.max(0, Math.floor(row.clockHour))) : null,
         clockMinute: typeof row.clockMinute === "number" ? Math.min(59, Math.max(0, Math.floor(row.clockMinute))) : null,
@@ -906,7 +912,9 @@ export function addSchedule(ws: Workspace, name: string, agentId: string | null,
     overlapPolicy: "queue",
     occurrences: [],
     enabled: true,
-    lastError: clock ? "" : "",
+    lastError: "",
+    lastAdmissionError: "",
+    lastExecutionError: "",
     timeZone: clock?.zone ?? "UTC",
     clockHour: hour,
     clockMinute: hour == null ? null : minute,
@@ -926,16 +934,16 @@ export function setScheduleEnabled(ws: Workspace, id: string, enabled: boolean, 
     if (job.id !== id || job.enabled === enabled) return job;
     let nextRunAt = job.nextRunAt;
     if (enabled && (!Number.isFinite(Date.parse(nextRunAt)) || !Number.isFinite(Date.parse(now)))) {
-      return { ...job, enabled: false, lastError: "The schedule has an invalid due time. Nothing was queued." };
+      return { ...job, enabled: false, lastAdmissionError: "The schedule has an invalid due time. Nothing was queued.", lastError: "The schedule has an invalid due time. Nothing was queued." };
     }
     if (enabled && job.clockHour != null) {
       const zone = clockZone(job.timeZone);
-      if (!zone.ok) return { ...job, enabled: false, lastError: zone.error };
+      if (!zone.ok) return { ...job, enabled: false, lastAdmissionError: zone.error, lastError: zone.error };
       if (!runMissed && Date.parse(nextRunAt) <= Date.parse(now)) nextRunAt = nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0).at;
     } else if (enabled && !runMissed && Date.parse(nextRunAt) <= Date.parse(now)) {
       nextRunAt = new Date(Date.parse(now) + job.intervalMinutes * 60_000).toISOString();
     }
-    return { ...job, enabled, nextRunAt, recoveryPending: false, recoveryApprovalFor: enabled && runMissed ? nextRunAt : undefined };
+    return { ...job, enabled, nextRunAt, ...(enabled ? { lastAdmissionError: "", lastError: "" } : {}), recoveryPending: false, recoveryApprovalFor: enabled && runMissed ? nextRunAt : undefined };
   }) };
 }
 
@@ -1083,11 +1091,27 @@ export function hasUnresolvedRunOutcome(run: AgentRun): boolean {
     || run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain";
 }
 
-/** Clear only explicitly selected terminal records; unresolved dispatches and active parents retain evidence. */
+/** Clear only explicitly selected terminal records; active or unresolved delegation groups retain evidence. */
 export function clearFinishedRuns(ws: Workspace, ids: string[]): Workspace {
   const selected = new Set(ids);
-  const active = new Set(ws.runs.filter(run => !TERMINAL.has(run.state)).map(run => run.id));
-  const removed = new Set(ws.runs.filter(run => selected.has(run.id) && TERMINAL.has(run.state) && !hasUnresolvedRunOutcome(run) && (!run.parentId || !active.has(run.parentId))).map(run => run.id));
+  // Keep a delegation group intact while any member can still execute or has
+  // an uncertain outcome. In particular, deleting a terminal legacy parent
+  // can erase the only schedule-ownership receipt for an unresolved child.
+  const links = new Map<string, string[]>();
+  const link = (from: string, to: string) => links.set(from, [...(links.get(from) ?? []), to]);
+  for (const run of ws.runs) if (run.parentId) {
+    link(run.id, run.parentId);
+    link(run.parentId, run.id);
+  }
+  const pending = ws.runs.filter(run => !TERMINAL.has(run.state) || hasUnresolvedRunOutcome(run)).map(run => run.id);
+  const protectedIds = new Set(pending);
+  for (let index = 0; index < pending.length; index++) {
+    for (const id of links.get(pending[index]!) ?? []) if (!protectedIds.has(id)) {
+      protectedIds.add(id);
+      pending.push(id);
+    }
+  }
+  const removed = new Set(ws.runs.filter(run => selected.has(run.id) && TERMINAL.has(run.state) && !protectedIds.has(run.id)).map(run => run.id));
   return { ...ws,
     runs: ws.runs.filter(run => !removed.has(run.id)),
     runEvents: ws.runEvents.filter(event => !removed.has(event.runId)),
@@ -1213,6 +1237,27 @@ function validRunPlan(run: AgentRun, agent: AgentDefinition): boolean {
   });
 }
 
+function scheduleClaimsReceipt(job: ScheduleJob, run: AgentRun): boolean {
+  const rootId = run.parentId || run.id;
+  return job.lastQueuedRunId === rootId || !!job.occurrences?.some(receipt => receipt.runId === rootId);
+}
+
+/** Explicit identity wins; otherwise recover a canonical occurrence or a unique saved receipt. */
+export function scheduleOwnerId(run: AgentRun, jobs: readonly ScheduleJob[], runs: readonly AgentRun[]): string | undefined {
+  if (run.scheduleId) return run.scheduleId;
+  const parent = run.parentId ? runs.find(item => item.id === run.parentId) : undefined;
+  if (parent?.scheduleId) return parent.scheduleId;
+  const rootId = run.parentId || run.id;
+  const match = /^scheduled:(.+):(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.exec(rootId);
+  if (match) {
+    const due = Date.parse(match[2] + (match[3] || "") + match[4]);
+    const local = Date.parse(match[2] + "Z");
+    if (Number.isFinite(due) && Number.isFinite(local) && new Date(local).toISOString().slice(0, 19) === match[2]) return match[1];
+  }
+  const owners = jobs.filter(job => scheduleClaimsReceipt(job, run));
+  return owners.length === 1 ? owners[0]?.id : undefined;
+}
+
 export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
   const fleet = readFleet(ws);
   const at = env.now;
@@ -1220,7 +1265,11 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
   const extra: AgentRun[] = [];
   let processed = 0;
   const runs = fleet.runs.map((run) => {
-    const scheduled = fleet.schedules.find(job => job.id === run.scheduleId || run.id.startsWith(`scheduled:${job.id}:`) || run.parentId?.startsWith(`scheduled:${job.id}:`));
+    const ownerId = scheduleOwnerId(run, fleet.schedules, fleet.runs);
+    const scheduled = fleet.schedules.find(job => job.id === ownerId);
+    // Never execute a scheduled-looking or receipt-claimed run as ordinary browser work
+    // when its owner cannot be resolved, including conflicting legacy receipts.
+    if (!scheduled && (ownerId || run.id.startsWith("scheduled:") || run.parentId?.startsWith("scheduled:") || fleet.schedules.some(job => scheduleClaimsReceipt(job, run)))) return run;
     if (scheduled && (scheduled.executionTarget ?? "browser") !== (env.environment ?? "browser")) return run;
     if (processed >= 4 || TERMINAL.has(run.state) || run.state === "paused" || run.state === "waiting_external") return run;
     if (run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown") return run;
@@ -1420,12 +1469,19 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
     if (!job.lastQueuedRunId) return job;
     const run = runs.find(item => item.id === job.lastQueuedRunId);
     if (!run || !TERMINAL.has(run.state)) return job;
-    scheduleChanged ||= run.state === "completed"
-      ? job.lastRunAt !== run.updatedAt || job.lastStatus !== "ran"
-      : job.lastStatus !== "failed" || job.lastError !== (run.error || run.state);
-    return run.state === "completed"
-      ? { ...job, lastRunAt: run.updatedAt, lastStatus: "ran" as const, lastError: "", lastVerification: run.verification?.state ?? "unverified" as const }
-      : { ...job, lastStatus: "failed" as const, lastError: run.error || run.state, lastVerification: run.verification?.state ?? "not_met" as const };
+    const completed = run.state === "completed";
+    const lastStatus = completed ? "ran" as const : "failed" as const;
+    const lastRunAt = completed ? run.updatedAt : job.lastRunAt;
+    const lastVerification = run.verification?.state ?? (completed ? "unverified" as const : "not_met" as const);
+    const lastExecutionError = completed ? "" : run.error || run.state;
+    // A terminal outcome describes the previous occurrence, not whether the
+    // next occurrence was admitted. Keep the two receipts independent.
+    const admissionError = job.lastAdmissionError ?? (job.lastError !== job.lastExecutionError ? job.lastError : "");
+    const lastError = admissionError || lastExecutionError;
+    if (job.lastStatus === lastStatus && job.lastRunAt === lastRunAt && job.lastVerification === lastVerification &&
+      job.lastExecutionError === lastExecutionError && job.lastError === lastError) return job;
+    scheduleChanged = true;
+    return { ...job, lastStatus, lastRunAt, lastVerification, lastExecutionError, lastError };
   });
   if (!processed && !extra.length && !scheduleChanged) return ws;
   return withFleet({ ...ws, chats }, { ...fleet, schedules, runs: [...extra, ...runs] });
@@ -1467,14 +1523,16 @@ export function reviewMissedSchedule(ws: Workspace, id: string, runLatest: boole
   if (ws.halted) return ws;
   return { ...ws, schedules: ws.schedules.map(job => {
     if (job.id !== id || !job.recoveryPending) return job;
-    if (job.clockHour != null && !clockZone(job.timeZone).ok) return { ...job, enabled: false, lastError: "Enter a valid time zone." };
+    if (job.clockHour != null && !clockZone(job.timeZone).ok) return { ...job, enabled: false, lastAdmissionError: "Enter a valid time zone.", lastError: "Enter a valid time zone." };
     const latest = scheduleOccurrences({ ...job, missedPolicy: runLatest ? "latest" : "skip" }, now);
     const nextRunAt = runLatest ? latest.occurrences[0] ?? latest.nextRunAt : latest.nextRunAt;
-    return { ...job, enabled: true, recoveryPending: false, lastError: "", nextRunAt, recoveryApprovalFor: runLatest ? nextRunAt : undefined };
+    return { ...job, enabled: true, recoveryPending: false, lastAdmissionError: "", lastError: "", nextRunAt, recoveryApprovalFor: runLatest ? nextRunAt : undefined };
   }) };
 }
 
-export function runDueSchedules(ws: Workspace, now: string, environment: NonNullable<ScheduleJob["executionTarget"]> = "browser"): Workspace {
+/** Per-pass admission events, not historical execution outcomes. */
+export type ScheduleAdmissionOutcome = "queued" | "reconciled" | "rejected" | "deferred" | "review" | "skipped";
+export function runDueSchedules(ws: Workspace, now: string, environment: NonNullable<ScheduleJob["executionTarget"]> = "browser", report?: (outcome: ScheduleAdmissionOutcome) => void): Workspace {
   const nowMs = Date.parse(now);
   const dueForTarget = (job: ScheduleJob) => job.enabled && (job.executionTarget ?? "browser") === environment &&
     (!Number.isFinite(Date.parse(job.nextRunAt)) || Date.parse(job.nextRunAt) <= nowMs);
@@ -1483,43 +1541,88 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
   const jobs = ws.schedules.map(job => {
     if (!dueForTarget(job)) return job;
     if (!Number.isFinite(Date.parse(job.nextRunAt))) {
-      return { ...job, enabled: false, lastAttemptAt: now, lastError: "The schedule has an invalid due time. Nothing was queued." };
+      report?.("rejected");
+      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "The schedule has an invalid due time. Nothing was queued.", lastError: "The schedule has an invalid due time. Nothing was queued." };
     }
     if (job.chatId && !next.chats.some(chat => chat.id === job.chatId && !chat.temporary && !chat.archived)) {
-      return { ...job, enabled: false, lastAttemptAt: now, lastError: "The scheduled conversation is unavailable." };
+      report?.("rejected");
+      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "The scheduled conversation is unavailable.", lastError: "The scheduled conversation is unavailable." };
     }
     const agent = next.agents.find(item => item.id === job.agentId && !item.archived);
-    if (!agent) return { ...job, enabled: false, lastAttemptAt: now, lastError: "That agent is not on this device. Nothing was queued." };
+    if (!agent) {
+      report?.("rejected");
+      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "That agent is not on this device. Nothing was queued.", lastError: "That agent is not on this device. Nothing was queued." };
+    }
     if (job.clockHour != null && !clockZone(job.timeZone).ok) {
-      return { ...job, enabled: false, lastAttemptAt: now, lastError: "Enter a valid time zone." };
+      report?.("rejected");
+      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "Enter a valid time zone.", lastError: "Enter a valid time zone." };
     }
     let recovery: ReturnType<typeof scheduleOccurrences>;
     try {
       recovery = scheduleOccurrences(job.recoveryApprovalFor === job.nextRunAt ? { ...job, missedPolicy: "latest" } : job, now);
     } catch {
-      return { ...job, enabled: false, lastAttemptAt: now, lastError: "The next schedule occurrence is invalid. Nothing was queued." };
+      report?.("rejected");
+      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "The next schedule occurrence is invalid. Nothing was queued.", lastError: "The next schedule occurrence is invalid. Nothing was queued." };
     }
-    if (recovery.needsReview) return { ...job, enabled: false, recoveryPending: true, missedOccurrences: recovery.missed, lastAttemptAt: now, lastError: "This schedule missed its time. Review the missed occurrence before resuming." };
+    if (recovery.needsReview) {
+      report?.("review");
+      return { ...job, enabled: false, recoveryPending: true, missedOccurrences: recovery.missed, lastAttemptAt: now, lastAdmissionError: "This schedule missed its time. Review the missed occurrence before resuming.", lastError: "This schedule missed its time. Review the missed occurrence before resuming." };
+    }
     const occurrences = [...(job.occurrences ?? [])];
-    const activeIds = new Set([job.lastQueuedRunId, ...occurrences.map((entry) => entry.runId)]);
-    const active = next.runs.filter((run) => activeIds.has(run.id) && !TERMINAL.has(run.state));
-    if (next.runs.some(run => (run.scheduleId === job.id || activeIds.has(run.id)) && hasUnresolvedRunOutcome(run))) {
-      return { ...job, lastError: "A previous scheduled action has an unresolved outcome. Review its saved run before continuing.", lastAttemptAt: now };
+    const recoveredIds = new Set(recovery.occurrences.map(due => "scheduled:" + job.id + ":" + due));
+    // Recover legacy ownership even after the display receipt and cursor moved on.
+    const belongsToSchedule = (run: AgentRun) => scheduleOwnerId(run, next.schedules, next.runs) === job.id;
+    // Ambiguous receipt ownership cannot authorize another dispatch for either affected schedule.
+    if (next.runs.some(run => scheduleClaimsReceipt(job, run) && !scheduleOwnerId(run, next.schedules, next.runs) && (!TERMINAL.has(run.state) || hasUnresolvedRunOutcome(run)))) {
+      report?.("review");
+      return { ...job, lastAdmissionError: "Saved occurrence ownership is ambiguous. Review its run before continuing.", lastError: "Saved occurrence ownership is ambiguous. Review its run before continuing.", lastAttemptAt: now };
     }
-    const skipOverlap = active.length > 0 && job.overlapPolicy === "skip";
-    if (active.length && !skipOverlap && (job.overlapPolicy !== "parallel" || active.length >= (job.maxParallel ?? 2))) {
-      return { ...job, lastError: "Waiting for the previous scheduled run.", lastAttemptAt: now };
+    // An active child keeps its occurrence occupied, without counting twice.
+    const active = new Set(next.runs.filter(run => belongsToSchedule(run) && !TERMINAL.has(run.state)).map(run => run.parentId || run.id));
+    if (next.runs.some(run => belongsToSchedule(run) && hasUnresolvedRunOutcome(run))) {
+      report?.("review");
+      return { ...job, lastAdmissionError: "A previous scheduled action has an unresolved outcome. Review its saved run before continuing.", lastError: "A previous scheduled action has an unresolved outcome. Review its saved run before continuing.", lastAttemptAt: now };
     }
+    const replay = next.runs.some(run => recoveredIds.has(run.id));
+    const skipOverlap = active.size > 0 && job.overlapPolicy === "skip" && !replay;
     if (skipOverlap || !recovery.occurrences.length) {
+      report?.("skipped");
       occurrences.push({ id: job.id + ":" + job.nextRunAt, dueAt: job.nextRunAt, updatedAt: now, state: "skipped", detail: "Skipped by schedule policy.", missedCount: recovery.missed });
-      return { ...job, nextRunAt: recovery.nextRunAt, lastAttemptAt: now, missedOccurrences: recovery.missed, skippedCount: (job.skippedCount ?? 0) + Math.max(1, recovery.missed + 1), occurrences: occurrences.slice(-100) };
+      return { ...job, nextRunAt: recovery.nextRunAt, lastAttemptAt: now, lastAdmissionError: "", lastError: "", missedOccurrences: recovery.missed, skippedCount: (job.skippedCount ?? 0) + Math.max(1, recovery.missed + 1), occurrences: occurrences.slice(-100) };
     }
     let lastQueuedRunId = job.lastQueuedRunId;
+    const maxParallel = typeof job.maxParallel === "number" && Number.isFinite(job.maxParallel) ? Math.min(4, Math.max(1, Math.floor(job.maxParallel))) : 2;
+    const capacity = job.overlapPolicy === "parallel" ? maxParallel : 1;
+    let activeCount = active.size;
+    // Persist every admitted occurrence together with the first unadmitted due
+    // timestamp, including partial batches and idempotent receipt reconciliation.
+    const progress = (nextRunAt: string, lastError: string, enabled = job.enabled): ScheduleJob => ({
+      ...job, enabled, occurrences: occurrences.slice(-100), nextRunAt,
+      recoveryPending: false, recoveryApprovalFor: job.recoveryApprovalFor === nextRunAt ? job.recoveryApprovalFor : undefined,
+      missedOccurrences: recovery.missed, lastAttemptAt: now, lastQueuedRunId, lastAdmissionError: lastError, lastError,
+    });
     for (const occurrence of recovery.occurrences) {
       const occurrenceId = "scheduled:" + job.id + ":" + occurrence;
       const existing = next.runs.find(run => run.id === occurrenceId);
+      if (existing && (existing.parentId || !belongsToSchedule(existing))) {
+        report?.("review");
+        return progress(occurrence, "Saved occurrence identity conflicts with this schedule. Review its run before continuing.");
+      }
+      // An already admitted run may need its receipt repaired even at capacity.
+      if (!existing && activeCount >= capacity) {
+        report?.("deferred");
+        return progress(occurrence, "Waiting for the previous scheduled run.");
+      }
       const queued = existing ? { ok: true as const, ws: next, run: existing } : enqueueRun(next, agent.id, job.instruction || job.name, now, null, 0, occurrenceId);
-      if (!queued.ok) return { ...job, enabled: false, nextRunAt: occurrence, lastQueuedRunId, lastAttemptAt: now, lastError: queued.error };
+      if (!queued.ok) {
+        // Retain the storage safety limit and every existing receipt. Full history
+        // is backpressure, not grounds for permanently disabling a recurring job.
+        const historyFull = queued.error === "Too many runs are stored on this device.";
+        report?.(historyFull ? "deferred" : "rejected");
+        return progress(occurrence, historyFull ? "Saved run history is full. Export and explicitly clear finished history to resume; the next occurrence remains pending." : queued.error, historyFull);
+      }
+      report?.(existing ? "reconciled" : "queued");
+      if (!existing) activeCount++;
       next = existing ? queued.ws : { ...queued.ws, runs: queued.ws.runs.map(run => run.id === queued.run.id ? { ...run, chatId: job.chatId, scheduleId: job.id } : run) };
       lastQueuedRunId = queued.run.id;
       if (!occurrences.some((entry) => entry.runId === queued.run.id)) occurrences.push({
@@ -1527,7 +1630,7 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
         detail: "", missedCount: recovery.missed, destinationChatId: job.chatId,
       });
     }
-    return { ...job, occurrences: occurrences.slice(-100), recoveryPending: false, recoveryApprovalFor: undefined, missedOccurrences: recovery.missed, lastAttemptAt: now, lastQueuedRunId, lastError: "", nextRunAt: recovery.nextRunAt };
+    return progress(recovery.nextRunAt, "");
   });
   return { ...next, schedules: jobs };
 }
@@ -1571,8 +1674,11 @@ export function completeFleetModelStep(ws: Workspace, request: FleetModelRequest
       return { ...run, stopDispatchOutcome: outcome.dispatched === false ? (run.stepResults?.length ? "confirmed_result" as const : "not_dispatched" as const) : "outcome_unknown" as const, modelOperation: outcome.dispatched === false ? undefined : { ...run.modelOperation, state: "uncertain" as const },
         error: outcome.dispatched === false ? "Stopped before dispatch." : "Stopped while a provider outcome was pending; no new work started." };
     }
-    if (!outcome.ok || outcome.provider !== request.provider || !outcome.text?.trim()) return { ...run, modelOperation: outcome.dispatched === false ? undefined : { ...run.modelOperation, state: "uncertain" as const }, state: "waiting_external" as const, error: outcome.error || "The requested provider result could not be verified. It was not retried." };
+    // A receipt can arrive after an owner paused this exact run. Preserve the
+    // latest pause while settling the operation, rather than queueing new work.
+    const paused = run.state === "paused";
+    if (!outcome.ok || outcome.provider !== request.provider || !outcome.text?.trim()) return { ...run, modelOperation: outcome.dispatched === false ? undefined : { ...run.modelOperation, state: "uncertain" as const }, state: paused ? "paused" as const : "waiting_external" as const, updatedAt: now, error: outcome.error || "The requested provider result could not be verified. It was not retried." };
     const updated = recordStep(run, run.plan[run.step]!, now, outcome.text, [], false, { provider: outcome.provider, model: outcome.model, operationId: request.operationId });
-    return { ...updated, state: "queued" as const, error: "", updatedAt: now, modelOperation: { ...run.modelOperation, state: "completed" as const, model: outcome.model } };
+    return { ...updated, state: paused ? "paused" as const : "queued" as const, error: "", updatedAt: now, modelOperation: { ...run.modelOperation, state: "completed" as const, model: outcome.model } };
   }) };
 }

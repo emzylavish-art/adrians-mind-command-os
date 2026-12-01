@@ -1,0 +1,250 @@
+/** Actual signed-in dashboard UI with synthetic owner-bound transport. No live API, account or provider is used. */
+import assert from "node:assert/strict";
+import { mkdirSync,writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { chromium } from "playwright";
+import { installVisualFixture,VISUAL_FIXTURES } from "./fixture-states.mjs";
+import { projectNexusWorkspace,NEXUS_WORLDS } from "../../src/lib/mind/dashboard/nexus-data.ts";
+import { buildOperationalHealth } from "../../src/lib/mind/dashboard/operational-health.ts";
+const origin=new URL(process.env.BASE_URL||"http://127.0.0.1:4195").origin;
+const output=resolve(process.env.VISUAL_ARTIFACT_DIR||"artifacts/nexus-owner");
+mkdirSync(output,{recursive:true});
+const owner="fixture-owner",at=new Date().toISOString(),user={id:owner,email:"fixture@example.invalid",displayName:"Nexus fixture owner",emailVerified:true,sessionSource:"better-auth"};
+const base=VISUAL_FIXTURES["chat-interrupted"].workspace();
+const agents=[{id:"research",name:"Research agent · fixture",role:"research",archived:false,tools:["list_projects","search_notes","model"],updatedAt:at},{id:"build",name:"Build agent · fixture",role:"coding",tools:["list_projects"],updatedAt:at},{id:"ops",name:"Operations agent · fixture",role:"manager",tools:["list_projects","delegate"],updatedAt:at}];
+const run={id:"research-run",agentId:"research",state:"running",step:1,maxSteps:3,createdAt:at,updatedAt:at,plan:[{id:"inspect",tool:"list_projects"},{id:"analyze",tool:"model"},{id:"report",tool:"search_notes"}],stepResults:[{stepId:"inspect",status:"success"}],verification:{state:"unverified"},externalOperation:{id:"op1",state:"succeeded",stepId:"inspect",startedAt:new Date(Date.now()-2000).toISOString(),finishedAt:at}};
+const archivedChats=Array.from({length:85},(_,i)=>({id:"recent-"+i,title:"Recent fixture conversation "+i,updatedAt:at,temporary:false,messages:[]}));
+const workspace={...base,chats:[...base.chats,...archivedChats,{id:"archive-only",title:"Archive-only record · fixture",updatedAt:"2024-01-01T00:00:00Z",temporary:false,messages:[{content:"PRIVATE_FIXTURE_MESSAGE_NOT_FOR_DASHBOARD"}]}],agents,runs:[run,{id:"run-build",agentId:"build",state:"paused",step:0,maxSteps:1,createdAt:at,updatedAt:at,plan:[{id:"step",tool:"list_projects"}],stepResults:[]}],projects:[{id:"project-demo",name:"Research workspace · fixture",lifecycle:"active",createdAt:at,updatedAt:at,tasks:[{id:"task",title:"Review evidence",status:"doing",updatedAt:at}]}],schedules:[{id:"daily",name:"Daily review · fixture",agentId:"ops",enabled:true,nextRunAt:new Date(Date.now()+600000).toISOString(),lastStatus:"ran",lastRunAt:at,executionTarget:"hosted-worker",timeZone:"UTC"}]};
+workspace.usage=[{id:"model-fixture-1",operationId:"fixture-1",stage:"answer",chatId:"recent-0",channel:"chat",provider:"fixture-a",requestedModel:"fixture-small",model:"fixture-large",role:"primary",outcome:"completed",dispatched:true,promptTokens:42,completionTokens:18,at},{id:"model-fixture-2",operationId:"fixture-2",stage:"answer",chatId:"recent-1",channel:"chat",provider:"fixture-b",requestedModel:"fixture-small",model:"fixture-small",role:"helper",outcome:"completed",dispatched:true,promptTokens:0,completionTokens:5,at:new Date(Date.now()-7200000).toISOString()}];
+workspace.chats.find(c=>c.id==="recent-0").agentId="research";workspace.chats.find(c=>c.id==="recent-0").projectId="project-demo";
+let healthOwner=owner;
+let revision="a".repeat(64),halted=false,haltRevision="1".repeat(64),policyPaused=false,policyRevision=4,healthReads=0;
+const reviewed=[];
+const rpc=(route,result)=>route.fulfill({json:{result,context:{}}});
+const record=(id,world,name,state,detail,extra={})=>({id,world,name,state,detail,at,...extra});
+function response(){
+ const inventory=projectNexusWorkspace(workspace,true),health=buildOperationalHealth({now:Date.now(),runs:workspace.runs,storageReadable:true,snapshotUpdatedAt:at,revision:"a".repeat(40),worker:{state:"local",detail:"Synthetic worker heartbeat",heartbeatAt:at}});
+ return {ok:true,ownerId:healthOwner,health,inventory,control:{state:halted?"on":"off",revision:haltRevision},workspaceRevision:revision,supplement:{records:[
+  record("finance:budget","finance","Budget evidence · fixture","saved","Fixture account exposure · not an invoice"),
+  record("finance:dispatch","controls","Provider request policy",policyPaused?"attention":"saved",policyPaused?"Fixture provider dispatch paused":"Fixture provider dispatch permitted",{controlVersion:String(policyRevision),actions:policyPaused?["resume_provider_requests"]:["pause_provider_requests"]}),
+  record("build-session:fixture","build","Build session · fixture","active","Recorded fixture Build session"),
+  record("device:fixture","infrastructure","Paired workstation · fixture","observed","Synthetic heartbeat",{heartbeat:true,source:"durable:device"}),
+  record("device:stale","infrastructure","Older workstation · fixture","unknown","Synthetic older heartbeat",{heartbeat:true,at:new Date(Date.now()-125000).toISOString(),source:"durable:device"}),
+  record("financial:fixture","finance","Accounted operation · fixture","observed","Synthetic reported USD cost",{source:"durable:financial",configuredProvider:"fixture-a",cost:{actualMicros:1250000,reservedMicros:2000000,basis:"provider_reported"}}),
+  record("voice:fixture","voice","Speech receipt · fixture","observed","Synthetic recorded speech stage"),
+  record("managed-browser:fixture","browser","Managed session · fixture","saved","Fixture managed browser")
+ ],unavailable:[],partial:[]}};
+}
+const browser=await chromium.launch({executablePath:process.env.BROWSER_EXECUTABLE_PATH||undefined,headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
+const report={synthetic:true,checks:[],failures:[]};
+async function attach(context){
+ await installVisualFixture(context,origin,"chat-interrupted",{workspace});
+ await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/session",route=>route.fulfill({json:{status:"authenticated",user,error:null}}));
+ await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/health",route=>{if(new URL(route.request().url()).searchParams.has("watch"))return route.fulfill({status:503,json:{ok:false}});healthReads++;return route.fulfill({json:response()});});
+ await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/status",route=>route.fulfill({json:{ok:true,generatedAt:at,bots:[],commits:[],constellationEdges:[],constellations:[],notionGraph:{available:false,pages:[],edges:[],botPageMap:{}},sources:{gitOk:false,locksOk:false,commitsSource:"none"},spend:{available:false}}}));
+ await context.route(url=>url.origin===origin&&url.pathname.startsWith("/_serverFn/"),async route=>{
+  let name="";try{name=JSON.parse(Buffer.from(new URL(route.request().url()).pathname.split("/").at(-1),"base64url").toString("utf8")).export||"";}catch{}
+  const body=route.request().postData()||"";
+  if(/^ownerConnections(?:_|$)/.test(name))return rpc(route,{ownerId:owner,connections:[{id:"provider/fixture-a",section:"connected",name:"Model provider · fixture",detail:"Saved synthetic key metadata",status:"Key saved"},{id:"notion/workspace",section:"connected",name:"Notion · fixture",detail:"Synthetic grant",status:"Selected workspace"},{id:"mcp/tool",section:"tools",name:"MCP registry · fixture",detail:"Synthetic registry",status:"Authorization saved"}],unavailable:[]});
+  if(/^ownerNotionGraph(?:_|$)/.test(name))return rpc(route,{ownerId:owner,summary:"Synthetic granted workspace",graph:{available:true,mode:"live",generatedAt:at,pages:[{id:"p1",title:"Research knowledge · fixture",url:"https://example.invalid",kind:"page",parentId:null,lastEdited:at,excerpt:""},{id:"p2",title:"Project notes · fixture",url:"https://example.invalid",kind:"page",parentId:"p1",lastEdited:at,excerpt:""}],edges:[{from:"p1",to:"p2",kind:"parent"}],botPageMap:{},stats:{pages:2,edges:1,botsMapped:0}}});
+  if(/^searchNexusMetadata(?:_|$)/.test(name)){assert.ok(body.includes(owner));const query=body.includes("Archive-only record")?"Archive-only record":"Research";const exactId=body.includes("chat:archive-only")?"chat:archive-only":undefined;const result=projectNexusWorkspace(workspace,true,{query,exactId});return rpc(route,{ok:true,ownerId:owner,query,exactId:exactId??null,records:result.records,matches:result.matches,nextOffset:result.nextOffset,revision});}
+  if(/^nexusCommand(?:_|$)/.test(name)){
+   assert.ok(body.includes(owner)&&body.includes("reviewed"),"Reviewed command must bind fixture owner");
+   reviewed.push(body);
+   if(body.includes("pause_run")&&body.includes("research-run")){run.state="paused";revision="b".repeat(64);return rpc(route,{ok:true,message:"Fixture run pause acknowledged.",recordId:"run:research-run"});}
+   if(body.includes("create_schedule_draft")&&body.includes("research")){assert.ok(body.includes("Fixture review")&&body.includes("List projects"));workspace.schedules.push({id:"draft-created",name:"Fixture review",agentId:"research",enabled:false,intervalMinutes:60,nextRunAt:new Date(Date.now()+3600000).toISOString(),executionEnvironment:"device",timeZone:"UTC"});revision="d".repeat(64);return rpc(route,{ok:true,message:"Fixture automation draft saved disabled.",recordId:"schedule:draft-created"});}
+   if(body.includes("pause_provider_requests")&&body.includes("dispatch")){policyPaused=true;policyRevision++;return rpc(route,{ok:true,message:"Fixture dispatch pause acknowledged.",recordId:"finance:dispatch"});}
+   return rpc(route,{ok:false,error:"Fixture command refused."});
+  }
+  if(/^setExecutionHalt(?:_|$)/.test(name)){assert.ok(body.includes(owner));reviewed.push(body);halted=true;haltRevision="2".repeat(64);return rpc(route,{ok:true,halted:true,cancellation:{cancelled:0,pending:0,unknown:0}});}
+  if(/^loadMindCopy(?:_|$)/.test(name))return rpc(route,{ok:true,workspace,revision});
+  if(/^readExecutionControl(?:_|$)/.test(name))return rpc(route,{state:halted?"on":"off",revision:haltRevision});
+  return route.fallback();
+ });
+ await context.addInitScript(()=>{
+  const original=window.fetch.bind(window);
+  window.fetch=async(input,init)=>{
+   const url=new URL(typeof input==="string"?input:input instanceof URL?input.href:input.url,location.href);
+   if(url.origin!==location.origin||url.pathname!=="/api/mind/dashboard/health"||!url.searchParams.has("watch"))return original(input,init);
+   const encoder=new TextEncoder();
+   let push;const stream=new ReadableStream({start(controller){controller.enqueue(encoder.encode("event: ready\ndata: 1\n\n"));push=()=>{try{controller.enqueue(encoder.encode("event: changed\ndata: 1\n\n"));return true;}catch{return false;}};window.__nexusPush=push;init?.signal?.addEventListener("abort",()=>{try{controller.close();}catch{}if(window.__nexusPush===push)window.__nexusPush=undefined;},{once:true});},cancel(){if(window.__nexusPush===push)window.__nexusPush=undefined;}});
+   return new Response(stream,{headers:{"content-type":"text/event-stream"}});
+  };
+ });
+}
+async function snap(page,name){await page.screenshot({path:resolve(output,name+".png"),fullPage:false});}
+async function snapTop(page,name){await page.getByTestId("command-nexus").evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));await page.waitForTimeout(120);await snap(page,name);}
+async function runCheck(page,name,fn){try{const detail=await fn();report.checks.push({name,status:"passed",detail});console.log("PASS",name);}catch(error){report.failures.push({name,error:String(error)});await snap(page,name+"-failed").catch(()=>{});console.log("FAIL",name,String(error));}}
+try{
+ const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});await attach(context);const page=await context.newPage();
+ await page.goto(origin+"/dashboard",{waitUntil:"domcontentloaded"});
+ await runCheck(page,"nexus-owner-overview",async()=>{
+  const nexus=page.getByTestId("command-nexus");await nexus.waitFor({timeout:40000});await nexus.getByText("Private account view",{exact:true}).waitFor();await nexus.getByText("Change stream connected",{exact:true}).waitFor({timeout:15000});
+  const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
+  await nexus.getByText("granted Notion pages loaded",{exact:false}).waitFor();
+  await page.waitForTimeout(900);await snap(page,"nexus-owner-desktop-overview");
+  const label=scene.getByTestId("nexus-spatial-node-agents");await label.waitFor();
+  const xy=await label.evaluate(el=>({x:Number(el.dataset.nodeX),y:Number(el.dataset.nodeY)}));
+  assert.ok(Number.isFinite(xy.x)&&Number.isFinite(xy.y));
+  // Click the mesh centre, rather than the projected text button, to exercise raycasting.
+  await scene.locator("canvas").click({position:xy});
+  await nexus.getByRole("heading",{name:"Agents World",exact:true}).waitFor({timeout:10000});
+  await page.waitForTimeout(650);await snap(page,"nexus-owner-agents-world");
+  await nexus.getByTestId("nexus-enter-agent:research").click();await nexus.getByRole("heading",{name:"Research agent · fixture World",exact:true}).waitFor();
+  await page.waitForTimeout(650);await snap(page,"nexus-owner-research-world");
+  await nexus.getByTestId("nexus-enter-run:research-run").click();await nexus.getByRole("heading",{name:"Run · running World",exact:true}).waitFor();
+  await nexus.getByRole("progressbar",{name:"Recorded step receipts"}).waitFor();
+  await snap(page,"nexus-owner-run-world");
+  const controls=nexus.getByTestId("nexus-record-controls");
+  const before=reviewed.length;
+  await controls.getByRole("button",{name:"Pause run",exact:true}).click();
+  assert.equal(reviewed.length,before);await controls.getByRole("button",{name:"Confirm command",exact:true}).click();
+  await nexus.getByText("Pause run · acknowledged",{exact:true}).waitFor({timeout:15000});
+  await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:15000});
+  return {raycastClick:true,ownerPrivate:true,stepReceipts:true,commandReview:true,acknowledgedPause:true};
+ });
+ await runCheck(page,"nexus-owner-instant-update",async()=>{
+  const nexus=page.getByTestId("command-nexus");const before=healthReads;run.state="queued";revision="c".repeat(64);
+  await page.waitForFunction(()=>typeof window.__nexusPush==="function",undefined,{timeout:15000});
+  assert.equal(await page.evaluate(()=>window.__nexusPush?.()),true,"Synthetic stream must still be open");
+  await nexus.getByRole("heading",{name:"Run · queued World",exact:true}).waitFor({timeout:12000});
+  assert.ok(healthReads>before);return {changeNotification:true,withoutManualRefresh:true};
+ });
+ await runCheck(page,"nexus-owner-retained-search",async()=>{
+  const nexus=page.getByTestId("command-nexus");assert.ok(!response().inventory.records.some(r=>r.id==="chat:archive-only"));
+  await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Archive-only record");
+  await nexus.getByText("1 retained saved-metadata matches · private bodies excluded",{exact:true}).waitFor({timeout:15000});
+  await nexus.getByTestId("nexus-enter-chat:archive-only").click();
+  await nexus.getByRole("heading",{name:"Archive-only record · fixture World",exact:true}).waitFor({timeout:15000});
+  assert.equal(await nexus.getByText("PRIVATE_FIXTURE_MESSAGE_NOT_FOR_DASHBOARD",{exact:true}).count(),0);
+  return {olderMetadataFound:true,privateBodyExcluded:true};
+ });
+ await runCheck(page,"nexus-owner-provider-control",async()=>{
+  const nexus=page.getByTestId("command-nexus");await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Provider request policy");
+  await nexus.getByTestId("nexus-enter-finance:dispatch").click();
+  const control=nexus.getByTestId("nexus-record-controls"),before=reviewed.length;
+  await control.getByRole("button",{name:"Pause provider requests",exact:true}).click();assert.equal(reviewed.length,before);
+  await control.getByRole("button",{name:"Confirm command",exact:true}).click();
+  await nexus.getByText("Pause provider requests · acknowledged",{exact:true}).waitFor({timeout:15000});
+  return {ownerReviewed:true,nativePolicyFixtureAcknowledged:true};
+ });
+ await runCheck(page,"nexus-owner-automation-draft",async()=>{
+  const nexus=page.getByTestId("command-nexus");
+  await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Research agent");
+  await nexus.getByTestId("nexus-enter-agent:research").click();
+  await nexus.getByRole("heading",{name:"Research agent · fixture World",exact:true}).waitFor();
+  const control=nexus.getByTestId("nexus-record-controls"),before=reviewed.length;
+  await control.getByRole("button",{name:"Create automation draft",exact:true}).click();
+  assert.equal(reviewed.length,before);
+  await control.getByRole("textbox",{name:"Automation name"}).fill("Fixture review");
+  await control.getByRole("spinbutton",{name:"Automation interval"}).fill("60");
+  await control.getByRole("textbox",{name:"Task instruction"}).fill("List projects");
+  await control.getByRole("button",{name:"Confirm command",exact:true}).click();
+  await nexus.getByText("Create automation draft · acknowledged",{exact:true}).waitFor({timeout:15000});
+  assert.equal(workspace.schedules.find(s=>s.id==="draft-created").enabled,false);
+  assert.equal(reviewed.length,before+1);
+  return {reviewedDraft:true,disabled:true};
+ });
+ await runCheck(page,"nexus-owner-world-gallery",async()=>{
+  const nexus=page.getByTestId("command-nexus"),screenshots=[];
+  for(const {id,name} of NEXUS_WORLDS){
+   if(await nexus.getByRole("button",{name:"Nexus",exact:true}).isVisible())await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
+   await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill(name);
+   await nexus.getByTestId("nexus-enter-"+id).click();
+   await nexus.getByRole("heading",{name:name+" World",exact:true}).waitFor();
+   await page.waitForFunction(()=>{const el=document.querySelector("[data-testid=command-nexus] .nexus-scene");return el?.getAttribute("data-nexus-state")==="ready"&&Number(el.querySelector("[data-testid=nexus-canvas]")?.dataset.geometryCount)>0;},undefined,{timeout:15000});
+   await page.waitForTimeout(450);
+   const file="nexus-owner-world-"+id;await snapTop(page,file);screenshots.push(file+".png");
+  }
+  assert.equal(screenshots.length,18);return {screenshots,allEighteenWorlds:true};
+ });
+ await runCheck(page,"nexus-owner-multidimensional-analytics",async()=>{
+  const nexus=page.getByTestId("command-nexus"),mode=nexus.getByRole("group",{name:"Dashboard mode"});
+  await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
+  const started=Date.now();await mode.getByRole("button",{name:"Analytics",exact:true}).click();
+  const analytics=nexus.getByTestId("nexus-analytics");await analytics.waitFor({timeout:15000});const analyticsModeMs=Date.now()-started;
+  assert.equal(await analytics.getByRole("navigation",{name:"Analytical domains"}).getByRole("button").count(),10);
+  await analytics.getByTestId("nexus-metric-model.receipts").getByText("2",{exact:true}).waitFor({timeout:10000});
+  await snapTop(page,"nexus-analytics-desktop-overview");
+  await analytics.getByTestId("nexus-dimension-D2").click();
+  await analytics.getByTestId("nexus-metric-performance.p95").getByText("Unmeasured",{exact:true}).waitFor();
+  await snapTop(page,"nexus-analytics-performance");
+  await analytics.getByTestId("nexus-dimension-D9").click();
+  await analytics.getByTestId("nexus-metric-economics.input").getByText("42 tokens",{exact:true}).waitFor();
+  await analytics.getByRole("combobox",{name:"Analysis provider"}).selectOption("fixture-b");
+  await analytics.getByTestId("nexus-metric-economics.input").getByText("0 tokens",{exact:true}).waitFor();
+  await analytics.getByRole("combobox",{name:"Analysis time window"}).selectOption("1");
+  await analytics.getByTestId("nexus-metric-economics.input").getByText("—",{exact:true}).waitFor();
+  await analytics.getByRole("button",{name:"Clear filters",exact:true}).click();
+  await analytics.getByRole("combobox",{name:"Compare with world"}).selectOption("finance");
+  await analytics.getByText("Same metric, unit and event window",{exact:false}).waitFor();
+  await snapTop(page,"nexus-analytics-economics");
+  await analytics.locator(".nxa-matrix-shell > summary").click();
+  const matrix=analytics.getByTestId("nexus-cross-matrix");await matrix.waitFor();await matrix.getByRole("region",{name:"Cross-dimensional values"}).waitFor();
+  await matrix.getByRole("img",{name:"Two-feature scatter plot of measured values"}).waitFor();
+  await matrix.scrollIntoViewIfNeeded();await snap(page,"nexus-analytics-matrix");
+  await analytics.getByRole("combobox",{name:"Dependency starting entity"}).selectOption("agent:research");
+  await analytics.getByText("Owns run",{exact:true}).first().waitFor();
+  await analytics.locator(".nxa-findings article").filter({hasText:"Older workstation · fixture"}).getByText("Stale device heartbeat",{exact:true}).waitFor();
+  await analytics.getByRole("combobox",{name:"Analysis agent"}).selectOption("research");
+  await analytics.getByTestId("nexus-metric-economics.input").getByText("42 tokens",{exact:true}).waitFor();
+  await mode.getByRole("button",{name:"Spatial",exact:true}).click();
+  await nexus.locator(".nexus-scene").waitFor({timeout:15000});
+  await nexus.getByText("Analytical entity filters are linked to the spatial scene.",{exact:false}).waitFor();
+  await nexus.getByRole("button",{name:"Clear entity filters",exact:true}).click();
+  await mode.getByRole("button",{name:"Analytics",exact:true}).click();
+  await analytics.waitFor();
+  await analytics.getByRole("combobox",{name:"Dependency starting entity"}).selectOption("agent:research");
+  await analytics.getByText("Owns run",{exact:true}).first().waitFor();
+  await analytics.locator(".nxa-lower").scrollIntoViewIfNeeded();await snap(page,"nexus-analytics-dependencies");
+  await mode.getByRole("button",{name:"Spatial",exact:true}).click();
+  return {tenDomains:true,measuredTokenZero:true,windowFilter:true,worldComparison:true,dependencyTrace:true,crossDomainMatrix:true,rawProjection:true,linkedSpatial:true,noExternalCalls:true,analyticsModeMs,measurement:"Synthetic headless Chromium click to visible analytics panel; not physical-device latency"};
+ });
+ await runCheck(page,"nexus-owner-safety",async()=>{
+  const nexus=page.getByTestId("command-nexus");
+  const control=nexus.getByTestId("nexus-emergency-control");await control.getByRole("button",{name:"Emergency stop",exact:true}).click();
+  const before=reviewed.length;await control.getByRole("button",{name:"Confirm stop",exact:true}).click();
+  await control.getByText("Engaged",{exact:true}).waitFor({timeout:12000});assert.equal(reviewed.length,before+1);
+  await snap(page,"nexus-owner-emergency-control");return {confirmedStop:true,syntheticBackend:true};
+ });
+ await runCheck(page,"nexus-owner-analytics-account-isolation",async()=>{
+  const nexus=page.getByTestId("command-nexus");
+  if(await nexus.getByRole("button",{name:"Nexus",exact:true}).isVisible())await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
+  await nexus.getByRole("group",{name:"Dashboard mode"}).getByRole("button",{name:"Analytics",exact:true}).click();
+  await nexus.getByTestId("nexus-analytics").waitFor();
+  healthOwner="foreign-fixture-owner";
+  try{
+   await nexus.getByRole("button",{name:"Refresh",exact:true}).click();
+   await nexus.getByRole("alert").filter({hasText:"Private sources were cleared after an account verification mismatch."}).waitFor({timeout:20000});
+   assert.equal(await nexus.getByTestId("nexus-analytics").count(),0);
+   assert.equal(await nexus.getByRole("group",{name:"Dashboard mode"}).count(),0);
+   assert.equal(await nexus.getByText("Research agent · fixture",{exact:true}).count(),0);
+   await snapTop(page,"nexus-analytics-account-mismatch");
+  }finally{healthOwner=owner;}
+  await nexus.getByRole("button",{name:"Recheck account",exact:true}).click();
+  await nexus.getByText("Private account view",{exact:true}).waitFor({timeout:20000});
+  await nexus.getByRole("group",{name:"Dashboard mode"}).getByRole("button",{name:"Analytics",exact:true}).click();
+  await nexus.getByTestId("nexus-analytics").waitFor();
+  await nexus.getByRole("group",{name:"Dashboard mode"}).getByRole("button",{name:"Spatial",exact:true}).click();
+  return {foreignOwnerRejected:true,privateAnalyticsCleared:true,verifiedOwnerRecovered:true};
+ });
+ await context.close();
+ const mobile=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,serviceWorkers:"block"});await attach(mobile);
+ const phone=await mobile.newPage();await phone.goto(origin+"/dashboard",{waitUntil:"domcontentloaded"});
+ await runCheck(phone,"nexus-owner-mobile",async()=>{
+  const nexus=phone.getByTestId("command-nexus");await nexus.waitFor({timeout:40000});await nexus.getByText("Private account view",{exact:true}).waitFor();
+  const scene=nexus.locator(".nexus-scene");await scene.getByTestId("nexus-spatial-node-agents").waitFor({state:"visible",timeout:20000});
+  await phone.waitForTimeout(650);await snap(phone,"nexus-owner-mobile-overview");
+  await scene.getByTestId("nexus-spatial-node-agents").tap();await nexus.getByRole("heading",{name:"Agents World",exact:true}).waitFor();
+  await phone.waitForTimeout(650);await snap(phone,"nexus-owner-mobile-world");
+  assert.ok(await nexus.getByTestId("nexus-back").isVisible());await nexus.getByTestId("nexus-back").tap();await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+  await nexus.getByRole("group",{name:"Dashboard mode"}).getByRole("button",{name:"Analytics",exact:true}).tap();
+  const analytics=nexus.getByTestId("nexus-analytics");await analytics.waitFor({timeout:15000});
+  await analytics.getByTestId("nexus-dimension-D9").tap();await analytics.getByTestId("nexus-metric-economics.input").getByText("42 tokens",{exact:true}).waitFor();
+  await snapTop(phone,"nexus-analytics-mobile");
+  assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+  await nexus.getByRole("group",{name:"Dashboard mode"}).getByRole("button",{name:"Spatial",exact:true}).tap();await nexus.locator(".nexus-scene").waitFor();
+  return {touchSpatialNavigation:true,back:true,analyticsTouch:true,layoutWidth:true};
+ });
+ await mobile.close();
+}finally{await browser.close();writeFileSync(resolve(output,"nexus-owner-report.json"),JSON.stringify(report,null,2));if(report.failures.length)process.exitCode=1;}

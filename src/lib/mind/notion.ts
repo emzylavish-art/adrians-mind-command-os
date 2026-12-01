@@ -32,6 +32,8 @@ export type NotionTurn = {
   error: string;
   wrote: boolean;
   verified: boolean;
+  /** Exact provider block ID, only supplied after its parent and contents were read back. */
+  verifiedBlockId?: string;
   operationId?: string;
   executionId?: string;
   errorCode?: "permission_required" | "reconnect_required" | "rate_limited" | "unavailable" | "not_found" | "storage_unavailable" | "selection_changed";
@@ -42,7 +44,8 @@ export type NotionTurn = {
   writeOutcome?: NotionWriteOutcome;
 };
 
-type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+type NotionResponse = { ok: boolean; status: number; json: () => Promise<unknown>; headers?: Pick<Headers, "get"> };
+type FetchLike = (url: string, init?: RequestInit) => Promise<NotionResponse>;
 
 let directory = localDataPath("mind-notion");
 
@@ -153,7 +156,7 @@ function empty(state: NotionTurn["state"], action: string, error: string): Notio
 type NotionCallFailure = { ok: false; error: string; errorCode: NonNullable<NotionTurn["errorCode"]>; httpStatus?: number; uncertain: boolean; body?: unknown };
 
 async function callNotion(fetchImpl: FetchLike, token: string, path: string, init: RequestInit): Promise<{ ok: true; body: unknown } | NotionCallFailure> {
-  let response: { ok: boolean; status: number; json: () => Promise<unknown> };
+  let response: NotionResponse;
   try {
     response = await fetchImpl(`https://api.notion.com/v1${path}`, {
       ...init,
@@ -167,13 +170,16 @@ async function callNotion(fetchImpl: FetchLike, token: string, path: string, ini
   if (!response.ok) {
     const status = response.status;
     const errorCode = status === 401 ? "reconnect_required" : status === 403 ? "permission_required" : status === 404 ? "not_found" : status === 429 ? "rate_limited" : "unavailable";
+    // Retry-After is advisory, never permission to automatically repeat a write.
+    const rawRetry = status === 429 ? response.headers?.get("retry-after") : null;
+    const retrySeconds = rawRetry && /^\d{1,9}$/.test(rawRetry) ? Number(rawRetry) : null;
     // Never display arbitrary provider bodies: they can contain credentials or private content.
     const error = status === 401 ? "Notion authorization is invalid or expired. Reconnect the same workspace, then confirm any new write again."
       : status === 403 ? "Notion denied this action. Reconnect the same workspace with permission for this page and action."
       : status === 404 ? "This Notion page is unavailable to the selected workspace. Check its shared pages."
-      : status === 429 ? "Notion is rate limited. Wait before checking this operation again."
+      : status === 429 ? `Notion is rate limited. ${retrySeconds === null ? "Wait" : `Wait at least ${retrySeconds} seconds`} before checking this operation again.`
       : `Notion returned ${status}. Check the existing operation before retrying a write.`;
-    return { ok: false, error, errorCode, body, httpStatus: status, uncertain: init.method === "PATCH" && status >= 500 };
+    return { ok: false, error, errorCode, body, httpStatus: status, uncertain: init.method === "PATCH" && (status === 408 || status === 0 || status >= 500) };
   }
   return { ok: true, body };
 }
@@ -186,7 +192,9 @@ function failureTurn(action: NotionOperationKind, failed: NotionCallFailure, pag
 
 function returnedBlockIds(body: unknown): string[] {
   if (!body || typeof body !== "object" || !Array.isArray((body as { results?: unknown }).results)) return [];
-  return (body as { results: unknown[] }).results.flatMap((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string" ? [(row as { id: string }).id] : []).slice(0, 100);
+  const rows = (body as { results: unknown[] }).results;
+  if (rows.length > 100 || !rows.every((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string" && /^[A-Za-z0-9-]{1,80}$/.test((row as { id: string }).id))) return [];
+  return rows.map((row) => (row as { id: string }).id);
 }
 
 async function verifyAppend(input: { fetch: FetchLike; token: string; page: NotionPage; note: string; operation?: NotionOperation; store?: NotionOperationStore }): Promise<NotionTurn> {
@@ -194,19 +202,20 @@ async function verifyAppend(input: { fetch: FetchLike; token: string; page: Noti
   let verified = false;
   const ids = input.operation?.blockIds ?? [];
   let failure: NotionCallFailure | null = null;
-  if (ids.length === 1) {
+  if (ids.length === 1 && /^[A-Za-z0-9-]{1,80}$/.test(ids[0])) {
     for (const id of ids) {
       const result = await callNotion(input.fetch, input.token, `/blocks/${encodeURIComponent(id)}`, { method: "GET" });
       if (!result.ok) { failure = result; break; }
-      const block = result.body as { id?: string; parent?: { page_id?: string; block_id?: string } } | null;
+      const block = result.body as { id?: string; type?: string; archived?: boolean; in_trash?: boolean; parent?: { page_id?: string; block_id?: string } } | null;
       const parentId = block?.parent?.page_id ?? block?.parent?.block_id;
-      if (block?.id !== id || !parentId || parentId.replaceAll("-", "") !== input.page.id.replaceAll("-", "")) break;
+      if (block?.id !== id || block.type !== "paragraph" || block.archived === true || block.in_trash === true || typeof parentId !== "string" || parentId.replaceAll("-", "") !== input.page.id.replaceAll("-", "")) break;
       content += blockText({ results: [result.body] }) + "\n";
     }
     verified = !failure && content.trim() === input.note;
   } else {
+    // The approved request writes exactly one paragraph. Extra or missing IDs cannot verify it.
     // Identical old text cannot establish which request created a block.
-    return { ...empty("connected", "append", "This operation has no returned block identity. Inspect the original page; this operation will not be repeated."),
+    return { ...empty("connected", "append", "This operation has no single returned block identity. Inspect the original page; this operation will not be repeated."),
       pages: [input.page], wrote: input.operation?.state === "accepted", operationId: input.operation?.id,
       outcome: input.operation?.state === "accepted" ? "accepted" : "uncertain", recovery: "verify_existing" };
   }
@@ -217,7 +226,7 @@ async function verifyAppend(input: { fetch: FetchLike; token: string; page: Noti
   return { ok: verified, state: "connected", action: "append", needsConfirmation: false, ambiguous: false, pages: [input.page], content,
     error: verified ? "" : failure?.error ?? "Notion accepted or may have accepted this write, but its text was not found during the bounded check. Check the existing operation; do not append it again.",
     wrote: input.operation?.state === "accepted" || input.operation?.state === "verified" || verified,
-    verified, operationId: input.operation?.id, outcome: verified ? "verified" : input.operation?.state === "accepted" ? "accepted" : "uncertain",
+    verified, ...(verified ? { verifiedBlockId: ids[0] } : {}), operationId: input.operation?.id, outcome: verified ? "verified" : input.operation?.state === "accepted" ? "accepted" : "uncertain",
     recovery: verified ? undefined : "verify_existing", errorCode: failure?.errorCode, httpStatus: failure?.httpStatus };
 }
 
@@ -292,7 +301,13 @@ export async function runNotionTurn(input: {
   if (intent.action === "read") {
     const blocks = await callNotion(input.fetch, input.token, `/blocks/${picked.id}/children?page_size=20`, { method: "GET" });
     if (!blocks.ok) return failureTurn("read", blocks, [picked]);
-    return { ok: true, state: "connected", action: "read", needsConfirmation: false, ambiguous: false, pages: [picked], content: textFromBlocks(blocks.body), error: "", wrote: false, verified: false };
+    // This is a bounded, top-level text preview, not a complete page export.
+    const body = blocks.body as { results?: unknown; has_more?: unknown } | null;
+    if (!body || !Array.isArray(body.results)) return { ...empty("connected", "read", "Notion returned an unreadable page response. No page contents were verified."), pages: [picked], recovery: "retry_read", errorCode: "unavailable" };
+    const fullText = blockText(body);
+    const omitted = body.results.some((row: unknown) => !row || typeof row !== "object" || ("has_children" in row && row.has_children === true) || !blockText({ results: [row] }));
+    const partial = body.has_more === true || fullText.length > 4000 || omitted;
+    return { ok: true, state: "connected", action: "read", needsConfirmation: false, ambiguous: false, pages: [picked], content: fullText.slice(0, 4000), error: partial ? "Partial Notion text preview (up to 20 top-level blocks and 4,000 characters; nested or non-text content may be omitted). Open the original page for the full contents." : "", wrote: false, verified: false };
   }
   const note = intent.note;
   if (!input.operationStore || !input.workspaceId) return { ...empty("connected", "append", "Select a workspace and prepare a durable write approval before appending."), errorCode: "storage_unavailable" };

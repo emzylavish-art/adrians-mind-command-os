@@ -106,7 +106,7 @@ test("C5 fleet receipts preserve the selected Nemotron route while recording its
   });
   assert.equal(result.ok, true);
   assert.equal(records[0].provider, "openrouter");
-  assert.equal(records[0].requestedModel, "nvidia/nemotron-nano-9b-v2:free");
+  assert.equal(records[0].requestedModel, "nvidia/nemotron-3.5-lightning:free");
   assert.equal(records[0].model, "model unknown");
   assert.equal(records.at(-1)?.provider, "openrouter");
   assert.equal(records.at(-1)?.model, "model unknown");

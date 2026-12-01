@@ -80,7 +80,7 @@ function nodeIdOf(ref: string | GraphNode | undefined): string | null {
   return typeof ref === "string" ? ref : ref.id;
 }
 
-function buildGraph(data: DashboardStatus, allow: Set<string> | null) {
+function buildGraph(data: DashboardStatus, allow: Set<string> | null, previous: readonly GraphNode[] = []) {
   const bots = data.bots.filter((b) => !allow || allow.has(b.id));
   const edges = (data.constellationEdges ?? []).filter(
     (e) => (!allow || allow.has(e.from)) && (!allow || allow.has(e.to)),
@@ -138,7 +138,14 @@ function buildGraph(data: DashboardStatus, allow: Set<string> | null) {
     allDegree.set(source, (allDegree.get(source) ?? 0) + 1);
     allDegree.set(target, (allDegree.get(target) ?? 0) + 1);
   }
-  for (const node of nodes) node.val = 1 + (allDegree.get(node.id) ?? 0);
+  const coordinates = new Map(previous.map(node => [node.id, node]));
+  for (const node of nodes) {
+    node.val = 1 + (allDegree.get(node.id) ?? 0);
+    const before = coordinates.get(node.id);
+    if (before && Number.isFinite(before.x) && Number.isFinite(before.y) && Number.isFinite(before.z)) {
+      node.x = before.x; node.y = before.y; node.z = before.z;
+    }
+  }
   return { nodes, links };
 }
 
@@ -346,7 +353,7 @@ export function FleetForceGraph({
         if (!detail || !graphRef.current) return;
         const status = dataRef.current;
         allowRef.current = filterBotIds(status.bots, status.constellationEdges ?? [], detail);
-        graphRef.current.graphData(buildGraph(status, allowRef.current));
+        graphRef.current.graphData(buildGraph(status, allowRef.current, graphRef.current.graphData().nodes));
       };
       document.addEventListener("dash3d-focus-bot", onFocusBot);
       document.addEventListener("dash3d-sky", onSky);
@@ -385,7 +392,7 @@ export function FleetForceGraph({
   useEffect(() => {
     if (!graphRef.current) return;
     allowRef.current = filterBotIds(data.bots, data.constellationEdges ?? [], filter);
-    graphRef.current.graphData(buildGraph(data, allowRef.current));
+    graphRef.current.graphData(buildGraph(data, allowRef.current, graphRef.current.graphData().nodes));
     graphRef.current.cooldownTicks(reducedMotion ? 0 : 160).d3AlphaDecay(reducedMotion ? 1 : 0.025);
   }, [data, reducedMotion, filter]);
 

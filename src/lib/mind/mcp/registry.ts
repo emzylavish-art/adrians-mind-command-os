@@ -510,7 +510,7 @@ export async function listRegistryTools(
       const { refreshMcp } = await import("../custom-connection.ts");
       // Only an explicitly injected adapter may replace the pinned transport.
       // Passing native fetch as an injection would resolve the hostname again.
-      const fresh = await refreshMcp(deps.registryDb ?? null, userId, server.id, { fetch: fetchImpl === globalThis.fetch ? undefined : fetchImpl, ...deps.http });
+      const fresh = await refreshMcp(deps.registryDb ?? null, userId, server.id, { fetch: fetchImpl === globalThis.fetch ? undefined : fetchImpl, ...deps.http, isHalted: deps.isHalted ?? haltIsOn });
       if (fresh.state !== "ready") {
         tools.push({ serverId: server.id, serverLabel: server.label, name: fresh.discoveryStatus === "timeout" ? "(timeout)" : "(unavailable)", description: fresh.error, enabled: true, status: fresh.discoveryStatus === "timeout" ? "timeout" : "error" });
       } else {
@@ -679,11 +679,11 @@ export async function callRegistryTool(input: {
     params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } },
   }, input.http);
   if (!opened.ok) return rpcFailureResult(server.id, input.tool, opened, started);
-  const current = (await readServers(input.userId, input.registryDb)).find((item) => item.id === server.id);
-  if (!current?.enabled || current.url !== server.url || current.tokenEnc !== server.tokenEnc) return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "The MCP connection changed before dispatch. Nothing was called.", transport: null, rpc: null };
   let stopped = true;
   try { stopped = await (input.isHalted ?? haltIsOn)(input.userId); } catch { /* fail closed */ }
   if (stopped) return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "Emergency stop is on or unavailable. No MCP tool was called.", transport: null, rpc: null };
+  const current = (await readServers(input.userId, input.registryDb)).find((item) => item.id === server.id);
+  if (!current?.enabled || current.url !== server.url || current.tokenEnc !== server.tokenEnc) return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "The MCP connection changed before dispatch. Nothing was called.", transport: null, rpc: null };
   const called = await registryRpc(fetchImpl, server.url, credential.token, opened.session, {
     jsonrpc: "2.0",
     id: 3,
