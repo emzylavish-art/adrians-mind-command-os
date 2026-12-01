@@ -7300,38 +7300,20 @@ ${message.content}`;
                     />
                   ) : null}
                 </MenuCluster>
-                <MenuCluster label="Add a service">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left"
-                    style={menuChip}
-                    onClick={() => { setView("connected"); setControlsOpen(false); setNavOpen(false); }}
-                  >
-                    <span className="text-sm">Connect a new service</span>
-                    <span className="text-xs text-muted">This does not change the module in use</span>
+                <MenuCluster label="Intelligence" wide>
+                  <button type="button" role="menuitem" className="flex min-h-12 w-full flex-col items-start justify-center rounded-2xl border border-accent/40 bg-accent/10 px-3 text-left" onClick={() => { setSettingsPane("connections"); setView("settings"); setControlsOpen(false); setNavOpen(false); }}>
+                    <span className="text-sm font-semibold">Open Intelligence &amp; Model Control Center</span>
+                    <span className="text-xs text-muted">Providers, grouped models, free-first routes, defaults and live evidence</span>
+                  </button>
+                  <button type="button" role="menuitem" className="mt-2 flex min-h-11 w-full items-center justify-between rounded-2xl px-3 text-left text-sm" style={menuChip} onClick={() => { chooseComposerEffort(composerEffort === "orchestrator" ? "auto" : "orchestrator"); setControlsOpen(false); }}>
+                    <span>Orchestrator mode</span><span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span>
                   </button>
                 </MenuCluster>
-                <MenuCluster label="Use a module" wide>
-                  <ModulePickerGroups items={consultModules} selected={effectiveProvider} onChoose={selectProviderInChat} />
-                </MenuCluster>
-                <MenuCluster label="Work">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    aria-pressed={composerEffort === "orchestrator"}
-                    className="flex min-h-11 items-center justify-between rounded-2xl px-3 text-left text-sm"
-                    style={menuChip}
-                    onClick={() => chooseComposerEffort(composerEffort === "orchestrator" ? "auto" : "orchestrator")}
-                  >
-                    <span>Orchestrator</span>
-                    <span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span>
+                <MenuCluster label="Plugins" wide>
+                  <button type="button" role="menuitem" className="flex min-h-11 w-full flex-col items-start justify-center rounded-2xl px-3 text-left" style={menuChip} onClick={() => { setView("connected"); setControlsOpen(false); setNavOpen(false); }}>
+                    <span className="text-sm">Open Plugins</span>
+                    <span className="text-xs text-muted">Services and tool connections stay separate from model controls</span>
                   </button>
-                  {composerEffort === "orchestrator" ? (
-                    <div className="w-full min-w-0" data-testid="orchestrator-models">
-                      <ModulePickerGroups items={consultModules} selected={consultModel} onChoose={chooseConsultModel} consultation />
-                    </div>
-                  ) : null}
                 </MenuCluster>
                 <MenuCluster label="Control center" wide>
                   <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={openControlCenter}>Open Control Center</button>
@@ -9323,7 +9305,7 @@ ${message.content}`;
                   ]},
                   { group: "Connections", items: [
                     ["plugins", "Plugins", "Connected services and Build links", () => { setView("connected"); setNavOpen(false); }],
-                    ["connections", "Connections", "API keys and saved providers", () => setSettingsPane("connections")],
+                    ["connections", "Intelligence & models", "Providers, grouped models, routes and API keys", () => setSettingsPane("connections")],
                   ]},
                   { group: "System", items: [
                     ["integrations", "Integrations", "What each provider can do", () => { setView("integrations"); setNavOpen(false); }],

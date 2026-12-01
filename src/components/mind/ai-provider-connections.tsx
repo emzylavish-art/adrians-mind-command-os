@@ -10,7 +10,7 @@ import { normalizeEnvironmentCatalog, type EnvironmentModelCatalog } from "@/lib
 import { EnvironmentModelCatalogPanel } from "./environment-model-catalog";
 
 type PublicRow = PublicAiProvider;
-type ProviderKind = "openai" | "xai" | "openrouter" | "anthropic" | "gemini" | "compatible";
+type ProviderKind = "openai" | "xai" | "openrouter" | "anthropic" | "gemini" | "groq" | "compatible";
 
 const PRESETS: Record<ProviderKind, string> = {
   openai: "https://api.openai.com/v1",
@@ -18,6 +18,7 @@ const PRESETS: Record<ProviderKind, string> = {
   openrouter: "https://openrouter.ai/api/v1",
   anthropic: "https://api.anthropic.com/v1",
   gemini: "https://generativelanguage.googleapis.com/v1beta",
+  groq: "https://api.groq.com/openai/v1",
   compatible: "",
 };
 
@@ -71,6 +72,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   const [replacementKeys, setReplacementKeys] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
+  const [providerFilter, setProviderFilter] = useState<"all" | "chat" | "free" | "attention">("all");
   const rowTrigger = useRef<HTMLButtonElement | null>(null);
   function openRowMenu(id: string, button: HTMLButtonElement) {
     rowTrigger.current = button;
@@ -108,14 +110,14 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   useEffect(() => {
     const open = (event: Event) => {
       const name = (event as CustomEvent<{ name?: string }>).detail?.name;
-      const kindByName: Record<string, ProviderKind> = { OpenAI: "openai", Claude: "anthropic", Gemini: "gemini", OpenRouter: "openrouter", Nemotron: "openrouter", Grok: "xai" };
+      const kindByName: Record<string, ProviderKind> = { OpenAI: "openai", Claude: "anthropic", Gemini: "gemini", OpenRouter: "openrouter", Nemotron: "openrouter", Grok: "xai", Groq: "groq" };
       const next = name ? kindByName[name] : undefined;
       if (!next) return;
       setKind(next);
       setApiKey("");
       setInitialModel(name === "Nemotron" ? NEMOTRON_TEST_MODEL : "");
       setBaseUrl(PRESETS[next]);
-      setLabel(name === "Nemotron" ? "OpenRouter · Nemotron" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "xai" ? "xAI" : "Gemini");
+      setLabel(name === "Nemotron" ? "OpenRouter · Nemotron" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "xai" ? "xAI" : next === "groq" ? "Groq" : "Gemini");
       window.setTimeout(() => document.getElementById("owner-api-key")?.focus(), 50);
     };
     window.addEventListener("adrian-open-connect", open);
@@ -193,11 +195,12 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
             setApiKey("");
             setInitialModel("");
             setBaseUrl(PRESETS[next]);
-            setLabel(next === "xai" ? "xAI" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "gemini" ? "Gemini" : "Custom API");
+            setLabel(next === "xai" ? "xAI" : next === "openrouter" ? "OpenRouter" : next === "openai" ? "OpenAI" : next === "anthropic" ? "Anthropic" : next === "gemini" ? "Gemini" : next === "groq" ? "Groq" : "Custom API");
           }}>
             <option value="openai">OpenAI</option>
             <option value="xai">xAI / Grok</option>
             <option value="openrouter">OpenRouter</option>
+            <option value="groq">Groq (OpenAI-compatible)</option>
             <option value="anthropic">Anthropic (native API)</option>
             <option value="gemini">Google Gemini (native API)</option>
             <option value="compatible">Custom OpenAI-compatible API</option>
@@ -225,8 +228,21 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
       </form>
       <p className="mt-3 text-xs text-muted" role="status">{notice}</p>
       {!loadedOnce && <button type="button" disabled={loading} className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => void load().then((accepted) => { if (accepted) setNotice("Connections refreshed."); }).catch((error) => { if (requests.current.active) setNotice(error.message); })}>Retry refresh</button>}
+      <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Provider categories">
+        {([
+          ["all", "All providers"],
+          ["chat", "Chat & Build"],
+          ["free", "Free-first"],
+          ["attention", "Needs setup"],
+        ] as const).map(([id, text]) => <button key={id} type="button" aria-pressed={providerFilter === id} className={`min-h-11 rounded-panel border px-2 text-xs ${providerFilter === id ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setProviderFilter(id)}>{text}</button>)}
+      </nav>
       <div className="mt-4 space-y-3">
-        {rows.map((row) => (
+        {rows.filter((row) => {
+          if (providerFilter === "all") return true;
+          if (providerFilter === "attention") return row.status !== "connected" && row.status !== "catalogued";
+          if (providerFilter === "free") return row.host.includes("openrouter") || row.models.some(model => model.endsWith(":free"));
+          return row.capabilities?.streaming === "implemented" || row.capabilities?.images === "implemented";
+        }).map((row) => (
           <article
             key={row.id}
             id={`provider-${row.id}`}
