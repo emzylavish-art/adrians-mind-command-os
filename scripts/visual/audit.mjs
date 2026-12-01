@@ -126,17 +126,12 @@ async function auditState(page, viewportName, theme, label, report, fixtureName)
   });
 }
 
-async function openView(page, label, needsMore = false) {
-  if (needsMore) {
-    const summary = page.locator("aside summary").filter({ hasText: "More" }).first();
-    if (await summary.count()) {
-      const isOpen = await summary.evaluate((element) => element.parentElement?.hasAttribute("open") ?? false);
-      if (!isOpen) await summary.click();
-    }
-  }
-  const button = page.locator("aside").getByRole("button", { name: label, exact: true }).first();
-  if (!(await button.count())) throw new Error(`Navigation control not found: ${label}`);
-  await button.click();
+async function openView(page, label) {
+  const destination = VISUAL_DESTINATIONS.find((item) => item.label === label);
+  if (!destination) throw new Error(`Unknown audit destination: ${label}`);
+  const url = new URL("/", baseUrl);
+  url.searchParams.set("section", destination.view);
+  await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 45_000 });
 }
 
 const report = { schemaVersion: 1, baseUrl, generatedAt: new Date().toISOString(), revision, dirty, mode, fixtureOnly, environment: { engine: "chromium", version: null, mobile: "emulated viewport, not a physical device", authentication: fixtureOnly ? "synthetic fixture identity; no live account" : "not independently verified", serviceWorkers: "blocked" }, states: [], failures: [] };
