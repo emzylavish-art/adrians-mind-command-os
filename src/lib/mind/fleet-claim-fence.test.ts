@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Sql } from "../db.ts";
+import { addAgentFromTemplate, enqueueRun } from "./fleet.ts";
+import { executeFleetModelStep } from "./fleet-model.server.ts";
+import { addMemory, emptyWorkspace } from "./workspace.ts";
+import type { Workspace } from "./types.ts";
+import { snapshotRevision, updateOwnerWorkspace } from "./store.ts";
+import type { UsageReceipt } from "./usage-ledger.ts";
+
+function fixture(provider = "gemini") {
+  const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", "2026-01-01T00:00:00.000Z");
+  if (!made.ok) throw Error(made.error);
+  made.ws.agents[0] = { ...made.ws.agents[0], instructions: "Answer with fixture evidence", tools: ["model"], chatProvider: provider, memory: "on" };
+  const noted = addMemory(made.ws, { scope: "global", text: "Synthetic private note", source: "fixture", projectId: null, chatId: null });
+  const queued = enqueueRun(noted, made.agent.id, "Use my exact instruction");
+  if (!queued.ok) throw Error(queued.error);
+  let snapshot = JSON.stringify(queued.ws);
+  const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const query = strings.join(" ");
+    if (query.includes("select payload")) return [{ payload: JSON.parse(snapshot) }];
+    if (query.includes("insert into mind_snapshot") && values.length === 2) snapshot = String(values[1]);
+    return [];
+  }) as Sql;
+  sql.query = async () => [];
+  let tail = Promise.resolve();
+  sql.transaction = async (fn) => {
+    const prior = tail;
+    let release!: () => void;
+    tail = new Promise<void>((resolve) => { release = resolve; });
+    await prior;
+    try { return await fn(sql); } finally { release(); }
+  };
+  return { sql, queued, read: () => JSON.parse(snapshot) };
+}
+
+const changes: [string, (ws: Workspace) => Workspace][] = [
+  ["pause", ws => ({ ...ws, runs: ws.runs.map(run => ({ ...run, state: "paused" })) })],
+  ["cancel", ws => ({ ...ws, runs: ws.runs.map(run => ({ ...run, state: "canceled" })) })],
+  ["archive agent", ws => ({ ...ws, agents: ws.agents.map(agent => ({ ...agent, archived: true })) })],
+  ["agent revision", ws => ({ ...ws, agents: ws.agents.map(agent => ({ ...agent, version: agent.version + 1 })) })],
+  ["revoke memory", ws => ({ ...ws, agents: ws.agents.map(agent => ({ ...agent, memory: "off" })) })],
+  ["change retained note", ws => ({ ...ws, memories: ws.memories.map(note => ({ ...note, text: "Revised fixture note" })) })],
+  ["archive retained note", ws => ({ ...ws, memories: ws.memories.map(note => ({ ...note, archived: true })) })],
+  ["delete retained note", ws => ({ ...ws, memories: [] })],
+  ["change note scope", ws => ({ ...ws, memories: ws.memories.map(note => ({ ...note, scope: "chat", chatId: "different-chat" })) })],
+];
+
+for (const [label, change] of changes) {
+  test(`fleet claim rejects ${label} while its initial receipt is being written`, async () => {
+    const f = fixture("nemotron");
+    const receipts: UsageReceipt[] = [];
+    let calls = 0;
+    const result = await executeFleetModelStep(f.sql, "owner", {
+      runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: true,
+    }, {
+      stop: async () => "off",
+      record: async (_sql, owner, row) => {
+        receipts.push(row);
+        if (receipts.length === 1) await updateOwnerWorkspace(f.sql, owner, ws => ({ workspace: change(ws), result: undefined }));
+      },
+      call: async (_owner, _provider, _prompt, dispatch) => {
+        calls++; dispatch(); return { ok: true, text: "Unexpected synthetic response" };
+      },
+    });
+    assert(result.ok);
+    assert.equal(calls, 0);
+    assert.equal(receipts.length, 2);
+    assert.equal(receipts[0].operationId, receipts[1].operationId);
+    assert.equal(receipts.at(-1)?.outcome, "rejected_before_dispatch");
+    assert.equal(receipts.at(-1)?.dispatched, false);
+    assert.equal(f.read().runs[0].modelOperation, undefined);
+    if (label === "pause") assert.equal(f.read().runs[0].state, "paused");
+    if (label === "cancel") assert.equal(f.read().runs[0].state, "canceled");
+  });
+}
+
+test("fleet claim permits unchanged context despite unrelated workspace edit", async () => {
+  const f = fixture("nemotron");
+  const receipts: UsageReceipt[] = [];
+  let calls = 0;
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: true,
+  }, {
+    stop: async () => "off",
+    record: async (_sql, owner, row) => {
+      receipts.push(row);
+      if (receipts.length === 1) await updateOwnerWorkspace(f.sql, owner, ws => ({
+        workspace: addMemory(ws, { scope: "project", projectId: "other-project", chatId: null, text: "Unrelated fixture", source: "fixture" }),
+        result: undefined,
+      }));
+    },
+    call: async (_owner, _provider, prompt, dispatch) => {
+      assert.match(prompt, /Synthetic private note/);
+      assert.doesNotMatch(prompt, /Unrelated fixture/);
+      calls++; dispatch(); return { ok: true, text: "Verified fixture response" };
+    },
+  });
+  assert(result.ok);
+  assert.equal(calls, 1);
+  assert.equal(receipts.at(-1)?.outcome, "completed");
+});

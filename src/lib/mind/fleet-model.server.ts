@@ -21,13 +21,31 @@ export type FleetModelDependencies = {
 };
 type Result = { ok: false; error: string; conflict?: boolean } | { ok: true; ws: Workspace; workspace: Workspace; revision: string; message: string };
 
+/** Recheck the exact owner-bound operation without creating another durable claim. */
+function fleetClaimBinding(run: Workspace["runs"][number]): string {
+  return JSON.stringify([run.step, run.plan[run.step], run.maxSteps, run.execution, run.configuration, run.chatId]);
+}
+
+async function fleetClaimStillAuthorized(sql: Sql, owner: string, request: FleetModelRequest, binding: string, now: string): Promise<boolean> {
+  return updateOwnerWorkspace(sql, owner, (ws) => {
+    const run = ws.runs.find((item) => item.id === request.runId);
+    if (!run || ws.halted || run.state !== "waiting_external" || run.modelOperation?.id !== request.operationId
+      || run.modelOperation.state !== "claimed" || run.modelOperation.provider !== request.provider
+      || fleetClaimBinding(run) !== binding) return { result: false };
+    // Reuse the original authorization and note selection on a temporary copy.
+    // Do not persist the reconstructed claim or mutate the owner's workspace.
+    const reviewed = claimFleetModelStep({ ...ws, runs: ws.runs.map((item) => item.id === run.id ? { ...item, modelOperation: undefined } : item) }, run.id, request.operationId, now);
+    return { result: reviewed.ok && JSON.stringify(reviewed.request) === JSON.stringify(request) };
+  });
+}
+
 /** Claim is durable before dispatch. An interrupted claim is never automatically replayed. */
 export async function executeFleetModelStep(sql: Sql, owner: string, input: FleetModelInput, deps: FleetModelDependencies): Promise<Result> {
   if (!sql.transaction) return { ok: false, error: "Shared execution transactions are unavailable. Nothing ran." };
   if (await deps.stop(owner) !== "off") return { ok: false, error: "Emergency stop is on or unconfirmed. Nothing ran." };
   const operationId = `fleet:${randomUUID()}`;
   const now = new Date().toISOString();
-  const claimed = await updateOwnerWorkspace<{ ok: true; request: FleetModelRequest; chatId: string } | { ok: false; error: string; conflict?: boolean }>(sql, owner, (ws, raw) => {
+  const claimed = await updateOwnerWorkspace<{ ok: true; request: FleetModelRequest; chatId: string; binding: string } | { ok: false; error: string; conflict?: boolean }>(sql, owner, (ws, raw) => {
     if (!input.expectedRevision || input.expectedRevision !== snapshotRevision(raw)) return { result: { ok: false, conflict: true, error: "Synchronize the reviewed run before making a model call." } };
     const run = ws.runs.find((item) => item.id === input.runId);
     const provider = run?.execution?.provider;
@@ -37,7 +55,8 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
     if (!verifiedFree && (input.freeOnly !== false || input.allowPaid !== true)) return { result: { ok: false, error: "This model requires an explicit one-call budget and free-only mode off. Nothing was sent." } };
     const claim = claimFleetModelStep(ws, input.runId, operationId, now);
     if (!claim.ok) return { result: claim };
-    return { workspace: claim.ws, result: { ok: true, request: claim.request, chatId: run?.chatId || `run:${input.runId}` } };
+    if (!run) return { result: { ok: false, error: "The reviewed run is unavailable." } };
+    return { workspace: claim.ws, result: { ok: true, request: claim.request, chatId: run.chatId || `run:${input.runId}`, binding: fleetClaimBinding(run) } };
   });
   if (!claimed.ok) return claimed;
   const request = claimed.request;
@@ -47,6 +66,7 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
   const initial: UsageReceipt = { id: `${operationId}/agent`, operationId, stage: "agent", channel: "agent", chatId: claimed.chatId, at: now, provider: request.provider === "nemotron" ? "openrouter" : request.provider, requestedModel: request.provider === "nemotron" ? NEMOTRON_MODEL : undefined, model: "model unknown", requestId: null, promptTokens: null, completionTokens: null, outcome: "unconfirmed", dispatched: false };
   try {
     await deps.record(sql, owner, initial);
+    if (!await fleetClaimStillAuthorized(sql, owner, request, claimed.binding, now)) throw new Error("The reviewed model operation or its permitted context changed. Nothing was sent; review the run again.");
     if (await deps.stop(owner) !== "off") throw new Error("Stopped before provider dispatch.");
     const prompt = [
       "Perform this bounded agent task. Return an answer from the provided context; no external tools are authorized by this request.",
