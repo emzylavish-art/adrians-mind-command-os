@@ -3,7 +3,8 @@
     "deploymentEnabled": {
       "fix/image-generation-receipts-20261127": false,
       "integration/connectors-runtime-completion": false,
-      "fix/research-reliability-20261130": false
+      "fix/research-reliability-20261130": false,
+      "fix/preventive-reliability-agent": false
     }
   },
   "installCommand": "npm install --include=dev --no-audit --no-fund",

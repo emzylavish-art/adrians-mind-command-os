@@ -50,10 +50,11 @@ export function createBudgetedAgentModel(input: {
   let failure: { error: string; approvalId?: string; retryable: boolean } | null = null;
   const readKey = deps.resolveKey ?? (() => resolveXaiInferenceApiKey(process.env));
 
-  const guard = async (messages: AgentMessage[], signal: AbortSignal): Promise<GuardResult> => {
+  const guard = async (messages: AgentMessage[], signal: AbortSignal, revalidateContext?: () => Promise<void>): Promise<GuardResult> => {
     if (signal.aborted) return { ok: false, error: "The agent was stopped before the next model request." };
     try {
-      const halted = await (deps.halt ?? (await import("./halt.server.ts")).readHaltState)(input.ownerId);
+      const readHalt = deps.halt ?? (await import("./halt.server.ts")).readHaltState;
+      const halted = await readHalt(input.ownerId);
       if (halted !== "off") return { ok: false, error: halted === "on" ? "Emergency stop is on. No new model action can run." : "The current emergency-stop state is unavailable. No new model action can run." };
       const usedSavedContext = messages.some(message => message.role === "tool" && ["search_notes", "list_projects", "list_chats"].includes(message.name));
       const memory = await (deps.memory ?? (await import("./memory/policy.server.ts")).assertOwnerMemoryDispatch)(input.ownerId, usedSavedContext);
@@ -64,6 +65,15 @@ export function createBudgetedAgentModel(input: {
         ? await deps.catalogue(input.ownerId, input.options.model, requirements)
         : await (await import("./environment-model-catalog.server.ts")).validateEnvironmentModel(input.ownerId, "grok", input.options.model, requirements);
       if (!catalogue.ok) return catalogue;
+      // The caller refreshes the exact scoped workspace and checks all retained reads.
+      // This must run again after reservation, after the other asynchronous guards.
+      if (usedSavedContext && !revalidateContext) return { ok: false, error: "Saved planner context could not be revalidated. No new model request was sent." };
+      await revalidateContext?.();
+      // Context refresh can await storage after its own stop check. Re-read the
+      // authoritative stop state as the last asynchronous authorization gate.
+      // This is a pre-send fence, not a recall of requests already transmitted.
+      const finalHalt = await readHalt(input.ownerId);
+      if (finalHalt !== "off") return { ok: false, error: finalHalt === "on" ? "Emergency stop is on. No new model action can run." : "The current emergency-stop state is unavailable. No new model action can run." };
       const keyed = readKey();
       if (!keyed.ok) return { ok: false, error: keyed.error };
       if (keyed.key !== input.apiKey) return { ok: false, error: "The configured provider credential changed during this agent attempt. Start a new reviewed run; nothing was substituted." };
@@ -73,7 +83,7 @@ export function createBudgetedAgentModel(input: {
     }
   };
 
-  const model: AgentModel = async ({ messages, signal }) => {
+  const model: AgentModel = async ({ messages, signal, revalidateContext }) => {
     const linked = AbortSignal.any([input.signal, signal]);
     const step = modelRounds.length + 1;
     const body = buildAgentModelBody(messages, input.options);
@@ -84,7 +94,7 @@ export function createBudgetedAgentModel(input: {
       failure = { error, retryable, ...(approvalId ? { approvalId } : {}) };
       throw new Error(error);
     };
-    const initial = await guard(messages, linked);
+    const initial = await guard(messages, linked, revalidateContext);
     if (!initial.ok) return refuse(initial.error);
     let reservation;
     try { reservation = await reserveDispatchAttempt(input.ownerId, context, deps.reserve); }
@@ -92,7 +102,7 @@ export function createBudgetedAgentModel(input: {
     if (!reservation.ok) return refuse(reservation.error, true, reservation.approvalId);
 
     // Reservation/approval waits must not permit a newly halted or private context to dispatch.
-    const current = await guard(messages, linked);
+    const current = await guard(messages, linked, revalidateContext);
     if (!current.ok) {
       await settleDispatchResult(input.ownerId, reservation.reservationId, { ok: false, dispatched: false }, deps.settle);
       return refuse(current.error, !reservation.reservationId);

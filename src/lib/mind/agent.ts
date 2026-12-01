@@ -53,7 +53,7 @@ export type AgentMessage =
   | { role: "assistant"; content: string; toolCalls?: AgentToolCall[] }
   | { role: "tool"; toolCallId: string; name: string; content: string };
 
-export type AgentModel = (input: { messages: AgentMessage[]; signal: AbortSignal }) => Promise<{ text: string; toolCalls: AgentToolCall[] }>;
+export type AgentModel = (input: { messages: AgentMessage[]; signal: AbortSignal; revalidateContext?: () => Promise<void> }) => Promise<{ text: string; toolCalls: AgentToolCall[] }>;
 
 export type AgentLogEntry = { step: number; tool: string; ok: boolean; detail: string };
 
@@ -242,14 +242,31 @@ export async function runBoundedAgent(input: {
     },
     { role: "user", content: userContent },
   ];
+  // Capture the exact local read records, not just their display text. A title or
+  // note can be replaced by another record with identical text after a policy change.
+  const retainedReads: { tool: LocalTool; query?: string; fingerprint: string | null }[] = [];
+  const localReadFingerprint = (tool: LocalTool, query?: string): string | null => {
+    const current = runLocalPlan(input.ws, [{ id: tool, tool, query }], {
+      autonomy: "automatic", halted: false, tokens: { [tool]: `approve:${tool}` },
+    });
+    return current.ok ? JSON.stringify(current.results[0]) : null;
+  };
+  const revalidateContext = async (): Promise<void> => {
+    await input.beforeStep?.();
+    for (const read of retainedReads) {
+      if (read.fingerprint === null || localReadFingerprint(read.tool, read.query) !== read.fingerprint) {
+        throw new Error("Planner context changed or is no longer permitted. Refresh before starting another step.");
+      }
+    }
+  };
   let toolsRun = 0;
   while (toolsRun <= maxSteps) {
     if (input.signal.aborted) return { ok: false, text: "", log, error: STOPPED, images: collectedImages.length ? collectedImages : undefined };
     if (now() >= deadline) return { ok: false, text: "", log, error: "The agent stopped because it ran out of time. Nothing was marked finished.", images: collectedImages.length ? collectedImages : undefined };
     let reply: { text: string; toolCalls: AgentToolCall[] };
     try {
-      await input.beforeStep?.();
-      reply = await input.model({ messages, signal: input.signal });
+      await revalidateContext();
+      reply = await input.model({ messages, signal: input.signal, revalidateContext });
     } catch {
       return { ok: false, text: "", log, error: input.signal.aborted ? STOPPED : "The model did not answer. Nothing was marked finished.", images: collectedImages.length ? collectedImages : undefined };
     }
@@ -275,7 +292,8 @@ export async function runBoundedAgent(input: {
       }
       imagineCalls += 1;
     }
-    try { await input.beforeStep?.(); } catch (error) { return { ok: false, text: "", log, error: error instanceof Error ? error.message : "Agent authorization changed.", images: collectedImages.length ? collectedImages : undefined }; }
+    try { await revalidateContext(); } catch (error) { return { ok: false, text: "", log, error: error instanceof Error ? error.message : "Agent authorization changed.", images: collectedImages.length ? collectedImages : undefined }; }
+    const localRead = parsed.tool === "imagine" ? null : { tool: parsed.tool, query: parsed.query, fingerprint: localReadFingerprint(parsed.tool, parsed.query) };
     const executed = await Promise.resolve(
       execute(input.ws, parsed.tool, { query: parsed.query, prompt: parsed.prompt }),
     );
@@ -283,6 +301,7 @@ export async function runBoundedAgent(input: {
     log.push({ step: toolsRun, tool: parsed.tool, ok: executed.ok, detail });
     if (executed.images?.length) collectedImages.push(...executed.images);
     if (!executed.ok) return { ok: false, text: "", log, error: detail || "The tool failed.", images: collectedImages.length ? collectedImages : undefined };
+    if (localRead) retainedReads.push(localRead);
     messages.push({ role: "assistant", content: reply.text, toolCalls: [call] });
     messages.push({ role: "tool", toolCallId: call.id, name: parsed.tool, content: detail });
   }

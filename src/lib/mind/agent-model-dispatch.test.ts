@@ -211,3 +211,124 @@ test("the HTTP agent mounts the guarded per-round adapter and returns receipts w
   assert.match(source, /\.\.\.result/);
   assert.doesNotMatch(source, /fetch\("https:\/\/api\.x\.ai/);
 });
+
+for (const change of ["scope", "removed", "replacement", "moved", "archived", "edited", "permission", "unchanged", "unrelated"] as const) test(`V-006 retained note: ${change} during second reservation is checked before dispatch`, async () => {
+  const id = await owner();
+  const ws = emptyWorkspace();
+  ws.memories = [{ id: "note-fixture", scope: "chat", chatId: "chat-fixture", projectId: "project-fixture", text: "Synthetic retained note", source: "fixture", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", archived: false, versions: [] }];
+  const current = structuredClone(ws);
+  let allowed = true, reservations = 0, calls = 0;
+  const controller = adapter(id, {
+    reserve: async (ownerId, context) => {
+      const reservation = await reserveOwnerDispatch(ownerId, sql, NOW, context);
+      if (++reservations === 2) {
+        if (change === "scope") allowed = false;
+        if (change === "removed") current.memories = [];
+        if (change === "replacement") current.memories[0]!.id = "different-note";
+        if (change === "moved") current.memories[0]!.projectId = "different-project";
+        if (change === "archived") current.memories[0]!.archived = true;
+        if (change === "edited") current.memories[0]!.text = "Edited synthetic note";
+        if (change === "permission") current.toolPermissions = { ...current.toolPermissions, search_notes: false };
+        if (change === "unrelated") current.toolPermissions = { ...current.toolPermissions, list_projects: false };
+      }
+      return reservation;
+    },
+    fetchImpl: async (_url, init) => {
+      if (++calls === 1) return Response.json({ choices: [{ message: { content: "", tool_calls: [{ id: "call-notes", function: { name: "search_notes", arguments: '{"query":"synthetic"}' } }] } }] });
+      assert.match(String(init?.body), /Synthetic retained note/);
+      return reply();
+    },
+  });
+  const result = controller.finish(await runBoundedAgent({
+    ws, goal: "Read the synthetic note", model: controller.model, signal: signal(), autonomy: "ask", halted: false, approved: true,
+    beforeStep: async () => {
+      if (!allowed) throw new Error("Fixture chat scope revoked");
+      Object.assign(ws, structuredClone(current));
+    },
+  }));
+  const permitted = change === "unchanged" || change === "unrelated";
+  assert.equal(result.ok, permitted);
+  assert.equal(calls, permitted ? 2 : 1);
+  assert.equal(result.modelRounds[0]!.state, "responded");
+  assert.equal(result.modelRounds[1]!.state, permitted ? "responded" : "not_sent");
+  const snapshot = await readFinancialSnapshot(id, sql, NOW);
+  assert.equal(snapshot.ledger.find(row => row.operationId === result.modelRounds[1]!.operationId)?.state, permitted ? "unknown" : "released");
+  assert.equal(snapshot.totals.dayMicros, permitted ? 500_000 : 250_000);
+  if (!permitted) assert.equal(result.retryable, false);
+});
+
+test("V-006 first reservation scope revoke settles known-unsent without provider fetch", async () => {
+  const id = await owner();
+  let allowed = true, calls = 0;
+  const controller = adapter(id, {
+    reserve: async (ownerId, context) => {
+      const reservation = await reserveOwnerDispatch(ownerId, sql, NOW, context);
+      allowed = false;
+      return reservation;
+    },
+    fetchImpl: async () => { calls++; return reply(); },
+  });
+  const result = controller.finish(await runBoundedAgent({
+    ws: emptyWorkspace(), goal: "Fixture goal", model: controller.model, signal: signal(), autonomy: "ask", halted: false, approved: true,
+    beforeStep: async () => { if (!allowed) throw new Error("Fixture scope revoked"); },
+  }));
+  assert.equal(result.ok, false);
+  assert.equal(result.dispatched, false);
+  assert.equal(calls, 0);
+  assert.equal(result.modelRounds[0]!.state, "not_sent");
+  const snapshot = await readFinancialSnapshot(id, sql, NOW);
+  assert.equal(snapshot.ledger[0]!.state, "released");
+  assert.equal(snapshot.totals.dayMicros, 0);
+});
+
+for (const target of [1, 2] as const) {
+  for (const change of ["on", "unknown", "throw", "unchanged"] as const) test(`V-006 final stop fence: ${change} during context refresh after reservation ${target}`, async () => {
+    const id = await owner();
+    const ws = emptyWorkspace();
+    ws.memories = [{ id: "note-fixture", scope: "chat", chatId: "chat-fixture", projectId: "project-fixture", text: "Synthetic retained note", source: "fixture", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", archived: false, versions: [] }];
+    let halt: "on" | "off" | "unknown" = "off";
+    let unavailable = false, injected = false, reservations = 0, calls = 0;
+    const controller = adapter(id, {
+      halt: async () => { if (unavailable) throw new Error("Fixture stop-state read failed"); return halt; },
+      reserve: async (ownerId, context) => {
+        const reservation = await reserveOwnerDispatch(ownerId, sql, NOW, context);
+        reservations++;
+        return reservation;
+      },
+      fetchImpl: async (_url, init) => {
+        calls++;
+        if (target === 2 && calls === 1) return Response.json({ choices: [{ message: { content: "", tool_calls: [{ id: "call-notes", function: { name: "search_notes", arguments: '{"query":"synthetic"}' } }] } }] });
+        if (target === 2) assert.match(String(init?.body), /Synthetic retained note/);
+        return reply();
+      },
+    });
+    const result = controller.finish(await runBoundedAgent({
+      ws, goal: "Read the synthetic note", model: controller.model, signal: signal(), autonomy: "ask", halted: false, approved: true,
+      beforeStep: async () => {
+        // Model the route's earlier stop check, then an awaited scoped read.
+        assert.equal(halt, "off");
+        await Promise.resolve();
+        if (reservations === target && !injected) {
+          injected = true;
+          if (change === "on" || change === "unknown") halt = change;
+          if (change === "throw") unavailable = true;
+        }
+      },
+    }));
+    const permitted = change === "unchanged";
+    assert.equal(injected, true);
+    assert.equal(result.ok, permitted);
+    assert.equal(calls, permitted ? target : target - 1);
+    assert.equal(result.modelRounds.length, target);
+    assert.equal(result.modelRounds[target - 1]!.state, permitted ? "responded" : "not_sent");
+    if (target === 2) assert.equal(result.modelRounds[0]!.state, "responded");
+    if (!permitted) {
+      assert.equal(result.dispatched, target === 1 ? false : undefined);
+      assert.equal(result.retryable, false);
+      assert.match(result.error!, change === "on" ? /Emergency stop is on/ : change === "unknown" ? /state is unavailable/ : /could not be checked/);
+    }
+    const snapshot = await readFinancialSnapshot(id, sql, NOW);
+    assert.equal(snapshot.ledger.find(row => row.operationId === result.modelRounds[target - 1]!.operationId)?.state, permitted ? "unknown" : "released");
+    assert.equal(snapshot.totals.dayMicros, (permitted ? target : target - 1) * 250_000);
+  });
+}

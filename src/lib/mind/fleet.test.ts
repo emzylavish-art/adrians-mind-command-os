@@ -353,8 +353,23 @@ describe("C5 scheduled occurrences", () => {
     const after = "2026-04-01T14:00:00.000Z";
     for (const policy of ["run-once", "skip", "review", "catch-up"] as const) {
       const ws = scheduled(); ws.schedules[0].missedPolicy = policy; ws.schedules[0].overlapPolicy = "queue";
-      const next = runDueSchedules(ws, after);
-      assert.equal(next.runs.length, policy === "catch-up" ? 3 : policy === "run-once" ? 1 : 0);
+      let next = runDueSchedules(ws, after);
+      assert.equal(next.runs.length, policy === "catch-up" || policy === "run-once" ? 1 : 0);
+      if (policy === "catch-up") {
+        // Serial overlap retains the remaining due cursor, rather than dispatching a burst.
+        const expected = Array.from({ length: 3 }, (_, index) => "scheduled:" + ws.schedules[0].id + ":" + new Date(Date.parse(ws.schedules[0].nextRunAt) + index * 3_600_000).toISOString());
+        for (let index = 0; index < expected.length; index++) {
+          assert.equal(next.runs.length, index + 1);
+          assert.ok(next.runs.some(run => run.id === expected[index]));
+          const saved = normalizeWorkspace(JSON.parse(JSON.stringify(next)));
+          const replay = runDueSchedules(saved, after);
+          assert.equal(replay.runs.length, index + 1);
+          next = runDueSchedules({ ...replay, runs: replay.runs.map(run => ({ ...run, state: "completed" as const })) }, after);
+        }
+        assert.deepEqual(next.runs.map(run => run.id).sort(), expected.sort());
+        assert.equal(next.schedules[0].nextRunAt, "2026-04-01T15:00:00.000Z");
+        assert.equal(next.schedules[0].occurrences?.length, 3);
+      }
       assert.equal(new Set(next.runs.map((run) => run.id)).size, next.runs.length);
       if (policy === "review") assert.equal(next.schedules[0].enabled, false);
       if (policy === "skip") assert.equal(next.schedules[0].skippedCount, 3);

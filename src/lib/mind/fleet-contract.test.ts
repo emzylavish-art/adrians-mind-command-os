@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addCustomAgent, addSchedule, approveRunAction, approveRunBatch, clearFinishedRuns, cancelRun, configureSchedulePolicy, enqueueRun, readFleet, resumeRun, revokeRunApproval, reviewMissedSchedule, runDueSchedules, selectDelegatedAgent, tickFleet, type FleetTool, type TickEnv } from "./fleet.ts";
-import { emptyWorkspace } from "./workspace.ts";
+import { emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 
 const NOW = "2026-11-25T12:00:00.000Z";
@@ -211,11 +211,20 @@ test("AA061: recovery records stable occurrence IDs and never queues a duplicate
   const saved = addSchedule(ws, "Hourly", ws.agents[0]!.id, 60, NOW); assert.ok(saved.ok);
   const configured = configureSchedulePolicy(saved.ws, saved.ws.schedules[0]!.id, { missedPolicy: "all" });
   const now = "2026-11-25T15:12:00.000Z";
-  const first = runDueSchedules(configured, now);
-  assert.equal(first.runs.filter(run => run.id.startsWith("scheduled:")).length, 4);
-  const repeated = runDueSchedules(first, now);
-  assert.equal(repeated.runs.length, first.runs.length);
-  assert.equal(first.schedules[0]!.nextRunAt, "2026-11-25T16:00:00.000Z");
+  const job = configured.schedules[0]!;
+  const expected = Array.from({ length: 4 }, (_, index) => "scheduled:" + job.id + ":" + new Date(Date.parse(job.nextRunAt) + index * 3_600_000).toISOString());
+  let next = runDueSchedules(configured, now);
+  for (let index = 0; index < expected.length; index++) {
+    assert.equal(next.runs.filter(run => run.id.startsWith("scheduled:")).length, index + 1);
+    assert.ok(next.runs.some(run => run.id === expected[index]));
+    const repeated = runDueSchedules(normalizeWorkspace(JSON.parse(JSON.stringify(next))), now);
+    assert.equal(repeated.runs.length, next.runs.length);
+    next = runDueSchedules({ ...repeated, runs: repeated.runs.map(run => run.id.startsWith("scheduled:") ? { ...run, state: "completed" as const } : run) }, now);
+  }
+  assert.deepEqual(next.runs.filter(run => run.id.startsWith("scheduled:")).map(run => run.id).sort(), expected.sort());
+  assert.equal(next.schedules[0]!.nextRunAt, "2026-11-25T16:00:00.000Z");
+  assert.equal(next.schedules[0]!.occurrences?.length, 4);
+  assert.equal(runDueSchedules(normalizeWorkspace(JSON.parse(JSON.stringify(next))), now).runs.length, next.runs.length);
 });
 
 test("AA061: approving missed work does not loop back to the same review", () => {
