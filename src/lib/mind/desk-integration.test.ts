@@ -10,11 +10,11 @@ test("Social mounts the existing Social website assets inside Mind OS with owner
   const html = read("../../../public/apps/social/index.html");
   const app = read("../../../public/apps/social/app.js");
   const css = read("../../../public/apps/social/styles.css");
-  assert.match(workspace, /applySocialConnectionOwner\\(sessionStorage, localStorage, ownerId\\)/);
-  assert.match(workspace, /directory \\+ "index\.html"/);
-  assert.match(workspace, /directory \\+ "styles\.css"/);
-  assert.match(workspace, /script\.src = directory \\+ "app\.js"/);
-  assert.match(workspace, /attachShadow\\(\\{ mode: "open" \\}\\)/);
+  assert.match(workspace, /applySocialConnectionOwner\(sessionStorage, localStorage, ownerId\)/);
+  assert.match(workspace, /directory \+ "index\.html"/);
+  assert.match(workspace, /directory \+ "styles\.css"/);
+  assert.match(workspace, /script\.src = directory \+ "app\.js"/);
+  assert.match(workspace, /attachShadow\(\{ mode: "open" \}\)/);
   assert.match(workspace, /adrian-social:ready/);
   assert.match(route, /section: "social"/);
   assert.match(html, /data-adrian-social/);
