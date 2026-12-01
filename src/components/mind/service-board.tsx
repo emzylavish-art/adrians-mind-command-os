@@ -24,7 +24,7 @@ import {
   type OauthBoardActionState,
 } from "@/lib/mind/oauth-board-action";
 
-function ConnectionMark({ host, label }: { host: string; label: string }) {
+function ConnectionMark({ host, label }: { host?: string; label: string }) {
   const [failed, setFailed] = useState(false);
   const image = knownBrandLogo(host) || officialFaviconUrl(host);
   return image && !failed
