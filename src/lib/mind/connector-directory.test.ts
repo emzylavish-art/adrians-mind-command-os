@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { NEMOTRON_FREE_MODEL } from "./provider-catalog.ts";
 import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, knownBrandLogo, NEMOTRON_TEST_MODEL, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl } from "./connector-directory.ts";
 
 const meta = { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true } };
@@ -94,5 +95,29 @@ test("provider logos are assigned by publisher host rather than an arbitrary con
   assert.equal(knownBrandLogo("openrouter.ai"), "/brand/logos/openrouter.svg");
   assert.equal(knownBrandLogo("api.openai.com.evil.example"), "");
   assert.equal(knownBrandLogo("unknown.example"), "");
-  assert.equal(NEMOTRON_TEST_MODEL, "nvidia/nemotron-3.5-lightning:free");
+  assert.equal(NEMOTRON_TEST_MODEL, NEMOTRON_FREE_MODEL);
 });
+
+
+test("MCP registry does not trust unrelated GitHub-hosted artwork",()=>{
+ const bad={server:{name:"io.github.publisher/demo",icons:[{src:"https://raw.githubusercontent.com/other/repo/main/logo.svg"}]},_meta:meta};
+ const good={server:{name:"io.github.publisher/demo",icons:[{src:"https://raw.githubusercontent.com/publisher/repo/main/logo.svg"}]},_meta:meta};
+ assert.equal(parseRegistryPage({servers:[bad]}).items[0].logo,"");
+ assert.match(parseRegistryPage({servers:[good]}).items[0].logo,/publisher\/repo/);
+});
+
+
+test("reviewed catalog logos are local publisher assets with recorded upstream provenance",()=>{
+ const manifest=JSON.parse(readFileSync(new URL("../../../public/brand/logos/catalog/provenance.json",import.meta.url),"utf8"));
+ assert.ok(manifest.assets.length>=1);
+ for(const asset of manifest.assets){
+   const svg=readFileSync(new URL("../../../public/brand/logos/catalog/"+asset.slug+".svg",import.meta.url),"utf8");
+   assert.match(svg,/<path/);
+   assert.doesNotMatch(svg,/<script|<foreignObject|onload=/i);
+   for(const domain of asset.domains)assert.equal(knownBrandLogo(domain),"/brand/logos/catalog/"+asset.slug+".svg");
+   assert.match(asset.upstream,/^https:\/\/github\.com\/simple-icons\/simple-icons\/blob\/[a-f0-9]{40}\/icons\//);
+ }
+});
+
+
+test("catalogue source tabs and explicit component discovery remain mounted",()=>{const source=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");assert.match(source,/Component library/);assert.match(source,/catalogPage\(groups/);assert.match(source,/catalogPage\(matches/);assert.match(source,/useDeferredValue\(query\)/);});

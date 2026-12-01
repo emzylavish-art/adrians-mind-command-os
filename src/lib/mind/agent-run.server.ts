@@ -15,6 +15,7 @@ import { governedModelCall } from "./resource-governor.server.ts";
 import { normalizeProviderReceipt } from "./provider-call.ts";
 import { readAuthorizedAgentContext } from "./memory/dispatch-policy.server.ts";
 import { nativeReadRequest } from "./native-connector-read.ts";
+import { savedReadIntent } from "./operator-tools.ts";
 
 const MAX_BODY = 2_500_000;
 
@@ -54,7 +55,8 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   if (read.body.expectedOwnerId !== undefined && read.body.expectedOwnerId !== userId) return json({ ok: false, error: "The signed-in account changed. Nothing was called.", log: [], dispatched: false, retryable: false }, 409);
   const goal = typeof body.goal === "string" ? body.goal : "";
   const native = (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? nativeReadRequest(goal) : null;
-  if (read.body.freeOnly === true && !native) return json({ ok: false, error: "Free-only mode prevents use of the paid agent runtime.", log: [] }, 403);
+  const savedRead = !native && (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? savedReadIntent(goal) : null;
+  if (read.body.freeOnly === true && !native && !savedRead) return json({ ok: false, error: "Free-only mode prevents use of the paid agent runtime.", log: [] }, 403);
   const tierField = parseModelTierField(body.modelTier);
   if (!tierField.ok) return json({ ok: false, error: tierField.error, log: [] }, 400);
   const { haltIsOn } = await import("./halt.server");
@@ -74,10 +76,17 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   // Explicit connector reads do not need a language model. Never send saved workspace
   // context to a connector; use only the recognized command and its selected grant.
   if (native) {
-    const { readAuthorizedNativeConnector } = await import("./native-connector-read.server.ts");
-    const result = await readAuthorizedNativeConnector(userId, native, read.body.notionWorkspaceId, request.signal);
+    const { readAuthorizedNativeConnector, nativeNotionScope } = await import("./native-connector-read.server.ts");
+    const scope = native.connector === "notion" ? await nativeNotionScope(userId, read.body.chatId, read.body.notionWorkspaceId) : {ok:true as const,workspaceId:undefined};
+    if(!scope.ok)return json({ok:false,error:scope.error,log:[],retryable:false},409);
+    const result = await readAuthorizedNativeConnector(userId, native, scope.workspaceId, request.signal);
     return json({ ok: result.ok, text: result.ok ? result.text : "", ...(result.ok ? {} : { error: result.text }),
       operationId: body.operationId, retryable: false, modelRounds: [], log: [{ step: 1, tool: native.connector, ok: result.ok, detail: result.ok ? "Authorized read completed; no model called." : "Read not completed." }] });
+  }
+  if(savedRead){
+    const {runAuthorizedSavedRead}=await import("./saved-connector-read.server.ts");
+    const result=await runAuthorizedSavedRead(userId,savedRead,request.signal);
+    return json({ok:result.ok,text:result.ok?result.text:"",...(result.ok?{}:{error:result.text}),operationId:body.operationId,retryable:false,modelRounds:[],log:[{step:1,tool:result.label,ok:result.ok,detail:result.ok?"Saved connector result; no model called.":"Saved connector operation not completed."}]});
   }
   const keyed = resolveXaiInferenceApiKey(process.env);
   if (!keyed.ok) return json({ ok: false, error: keyed.error, log: [] });

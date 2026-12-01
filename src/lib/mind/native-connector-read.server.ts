@@ -1,14 +1,14 @@
-import type { NativeRead } from "./native-connector-read.ts";
+import { nativeConnectorLabels, selectNativeNotionWorkspace, type NativeRead } from "./native-connector-read.ts";
 import type { StoredConnection } from "./connectors/store.ts";
 import { identityFromGoogleUserinfo } from "./connectors/google-account.server.ts";
 
 export type NativeReadResult = { ok: boolean; text: string };
-type ReadDeps = { fetch: typeof fetch; stillAuthorized: () => Promise<boolean>; now?: () => Date; signal?: AbortSignal };
-const names = { notion: "Notion", gmail: "Gmail", google_drive: "Google Drive", google_calendar: "Google Calendar" } as const;
+type ReadDeps = { fetch: typeof fetch; stillAuthorized: () => Promise<boolean>; now?: () => Date; signal?: AbortSignal; onDispatch?: () => void };
 const allowedScopes: Record<Exclude<NativeRead["connector"], "notion">, string[]> = {
   gmail: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify", "https://mail.google.com/"],
   google_drive: ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/drive.metadata.readonly", "https://www.googleapis.com/auth/drive.metadata"],
   google_calendar: ["https://www.googleapis.com/auth/calendar", "https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.events.readonly"],
+  youtube: ["https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/youtube.force-ssl", "https://www.googleapis.com/auth/youtube"],
 };
 const safeText = (value: unknown, limit = 220) => typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, limit) : "";
 const object = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -51,7 +51,7 @@ function providerLink(raw: unknown, host: string) {
  * The caller supplies the current owner grant and rechecks that grant before every request.
  */
 export async function executeNativeRead(owner: string, request: NativeRead, grant: StoredConnection, token: string, deps: ReadDeps): Promise<NativeReadResult> {
-  const label = names[request.connector];
+  const label = nativeConnectorLabels[request.connector];
   if (!label || grant.ownerId !== owner || grant.connector !== request.connector || !token || request.query.length > 200) return fail("The requested service or account is not authorized. Nothing was called.");
   const account = safeText(grant.accountLabel || grant.workspaceName || label);
   if (request.connector !== "notion") {
@@ -63,6 +63,7 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
     if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) throw new ReadError("The connection, cancellation or emergency-stop state changed. No further request was sent.");
     const timeout = AbortSignal.timeout(10_000);
     const signal = deps.signal ? AbortSignal.any([deps.signal, timeout]) : timeout;
+    deps.onDispatch?.();
     const response = await deps.fetch(url.href, { method: body ? "POST" : "GET", redirect: "error", cache: "no-store", signal,
       headers: { authorization: "Bearer " + token, accept: "application/json", ...(body ? { "content-type": "application/json", "Notion-Version": "2022-06-28" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) throw new ReadError(label + " refused the read (HTTP " + response.status + "). Check its authorization and quota.");
@@ -94,6 +95,13 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
         if (!Array.isArray(data.items) && data.items !== undefined) throw new ReadError("Calendar did not return event metadata.");
         lines = rows(data.items).map(item => { const start = object(item.start); return (safeText(start.dateTime || start.date, 48) || "Time unreported") + " · " + (safeText(item.summary) || "Untitled event") + (providerLink(item.htmlLink, "google.com") ? " — " + providerLink(item.htmlLink, "google.com") : ""); });
         more = Boolean(data.nextPageToken);
+      } else if (request.connector === "youtube") {
+        const url = new URL("https://www.googleapis.com/youtube/v3/channels");
+        url.search = new URLSearchParams({mine:"true",part:"snippet",maxResults:"10",fields:"nextPageToken,items(id,snippet/title,snippet/customUrl)"}).toString();
+        const data = await get(url);
+        if (!Array.isArray(data.items) && data.items !== undefined) throw new ReadError("YouTube did not return channel metadata.");
+        lines = rows(data.items).map(item => { const snippet = object(item.snippet); const id = safeText(item.id, 100); return (safeText(snippet.title) || "Untitled channel") + (/^[A-Za-z0-9_-]{1,100}$/.test(id) ? " — https://www.youtube.com/channel/" + id : ""); });
+        more = Boolean(data.nextPageToken);
       } else {
         const url = new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages");
         url.search = new URLSearchParams({ maxResults: "5", q: request.query || "in:inbox" }).toString();
@@ -118,19 +126,29 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
 }
 
 /** Shared authenticated execution boundary; callers independently verify the current session owner. */
-export async function readAuthorizedNativeConnector(ownerId: string, request: NativeRead, notionWorkspaceId?: unknown, signal?: AbortSignal): Promise<NativeReadResult> {
-  if (!ownerId || !request || !["notion", "gmail", "google_drive", "google_calendar"].includes(request.connector) || typeof request.query !== "string" || request.query.length > 200) return fail("Invalid account or connector request. Nothing was called.");
+export async function readAuthorizedNativeConnector(ownerId: string, request: NativeRead, notionWorkspaceId?: unknown, signal?: AbortSignal, onDispatch?: () => void): Promise<NativeReadResult> {
+  if (!ownerId || !request || !Object.hasOwn(nativeConnectorLabels, request.connector) || typeof request.query !== "string" || request.query.length > 200) return fail("Invalid account or connector request. Nothing was called.");
   const { readHaltState } = await import("./halt.server.ts");
   if (signal?.aborted || await readHaltState(ownerId) !== "off") return fail("Execution is stopped or unavailable. Nothing was called.");
   const { allowSharedMindRequest } = await import("./rate-limit.server.ts");
   if (!await allowSharedMindRequest("operator-native-read", ownerId, 8)) return fail("Too many connector requests. Try again shortly.");
   const { resolveOAuthAccessToken } = await import("./connectors/token-refresh.ts");
-  const workspaceId = request.connector === "notion" && typeof notionWorkspaceId === "string" ? notionWorkspaceId : undefined;
+  let workspaceId: string|undefined;
+  if (request.connector === "notion") {
+    try {
+      const {hasDurableOAuthStore,listDurableNotionWorkspaces}=await import("./connectors/durable-oauth.server.ts");
+      const {localNotionWorkspaces}=await import("./connectors/store.ts");
+      const available=hasDurableOAuthStore()?await listDurableNotionWorkspaces(ownerId):localNotionWorkspaces(ownerId);
+      const selected=selectNativeNotionWorkspace(notionWorkspaceId,available);
+      if(!selected.ok)return fail(selected.error);
+      workspaceId=selected.workspaceId;
+    } catch { return fail("Current Notion workspace authorization could not be verified. Nothing was called."); }
+  }
   if (signal?.aborted) return fail("Stopped. Nothing was called.");
   const grant = await resolveOAuthAccessToken({ ownerId, connector: request.connector, workspaceId });
   if (!grant.ok) return fail(grant.error + " Open Plugins to review this connection.");
   const result = await executeNativeRead(ownerId, request, grant.grant, grant.token, {
-    fetch: globalThis.fetch, signal,
+    fetch: globalThis.fetch, signal, onDispatch,
     stillAuthorized: async () => {
       if (signal?.aborted || await readHaltState(ownerId) !== "off") return false;
       const latest = await resolveOAuthAccessToken({ ownerId, connector: request.connector, workspaceId });
@@ -146,4 +164,21 @@ export async function readAuthorizedNativeConnector(ownerId: string, request: Na
     await writeToolRun(await getSql(), ownerId, { id: randomUUID(), tool: request.connector, action: "read", ok: result.ok, detail: result.ok ? "Read completed." : "Read not completed." });
   } catch { /* No query text, credentials or private records in audit. */ }
   return result;
+}
+
+/** Read a saved chat's exact workspace selection. New or temporary chats may use only an unambiguous single grant. */
+export async function nativeNotionScope(ownerId:string,chatId:unknown,expected?:unknown):Promise<{ok:true;workspaceId?:string}|{ok:false;error:string}> {
+ if(chatId===undefined||chatId===null||chatId==="")return {ok:true,workspaceId:typeof expected==="string"?expected:undefined};
+ if(typeof chatId!=="string"||chatId.length>160)return {ok:false,error:"Invalid conversation identity. Nothing was called."};
+ try {
+  const {getSql}=await import("../db.ts");
+  const {readSnapshot}=await import("./store.ts");
+  const {normalizeWorkspace}=await import("./workspace.ts");
+  const ws=normalizeWorkspace(await readSnapshot(await getSql(),ownerId));
+  const chat=ws.chats.find(row=>row.id===chatId);
+  if(chat?.archived||(ws.deletedChatIds||[]).includes(chatId))return {ok:false,error:"The original conversation is unavailable. Nothing was called."};
+  if(!chat)return {ok:true};
+  if(expected!==undefined&&expected!==chat.notionWorkspaceId)return {ok:false,error:"The conversation's Notion workspace changed. Review the current selection."};
+  return {ok:true,workspaceId:chat.notionWorkspaceId};
+ }catch{return {ok:false,error:"The original conversation scope could not be verified. Nothing was called."};}
 }

@@ -1,9 +1,10 @@
 import type { ModelTier } from "./model-tiers.ts";
 import { nativeReadRequest } from "./native-connector-read.ts";
+import { savedReadIntent } from "./operator-tools.ts";
 
 /** A fresh text-only explicit read can bypass inference; image tasks and retries cannot change routes. */
 export function isNativeAgentRead(goal: string, attachmentCount: number, replay: boolean): boolean {
-  return !replay && attachmentCount === 0 && nativeReadRequest(goal) !== null;
+  return !replay && attachmentCount === 0 && (nativeReadRequest(goal) !== null || savedReadIntent(goal) !== null);
 }
 
 export type AgentRequestSnapshot = Readonly<{ ownerId: string; operationId: string; modelTier: ModelTier; goal: string; body: string }>;

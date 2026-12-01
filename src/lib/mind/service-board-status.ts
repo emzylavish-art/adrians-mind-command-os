@@ -107,3 +107,15 @@ export async function fetchOauthStatusPayload(
     return unavailableStatus();
   }
 }
+
+/** Catalogue actions must follow actual grant status, not the presence of a provider card. */
+export function catalogueOauthAction(status: OauthStatusPayload | null | undefined): "check" | "connect" | "reconnect" | "review" | "unavailable" {
+  if (!status || isStatusUnavailable(status)) return "check";
+  if (status.recovery?.status === "revocation_unknown") return "review";
+  if (status.state === "not_configured") return "unavailable";
+  if ((status.state === "connected" || status.state === "not_connected" || status.state === "disconnected") &&
+      (status.authorization === "expired" || status.recovery?.status === "reconnect_required")) return "reconnect";
+  if (status.state === "connected") return "review";
+  if (status.state === "not_connected" || status.state === "disconnected") return "connect";
+  return "unavailable";
+}

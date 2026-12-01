@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, test } from "node:test";
 import { listCustomConnections, saveCustomConnection } from "./custom-connection.ts";
 import { listRegistryServers } from "./mcp/registry.ts";
 import { decryptSecret } from "./connectors/crypto.ts";
@@ -53,6 +53,7 @@ describe("Tools custom connection UI path", { concurrency: false }, () => {
     if (!saved.ok) return;
     const listed = await listCustomConnections(db, "owner");
     const row = listed.find((item) => item.id === saved.connection.id);
+    assert.equal(row?.state,"unchecked");
     assert.equal(row?.operations[0]?.name, "request");
     assert.equal(row?.operations[0]?.inputSchema?.required[0], "id");
     assert.equal(row?.operations[0]?.compatible, true);
@@ -120,4 +121,11 @@ describe("Tools custom connection UI path", { concurrency: false }, () => {
     assert.ok(callAt >= 0 && haltAt > callAt && invokeAt > haltAt);
     assert.match(stdio, /import \{ isBlockedChildEnvKey \} from "\.\/stdio-policy\.ts"/);
   });
+});
+
+
+test("saved connection inventories are owner-bound, collapsed and page bounded",()=>{
+ const form=readFileSync(new URL("../../components/mind/custom-connections.tsx",import.meta.url),"utf8");
+ assert.match(form,/expectedOwnerId: owner/);assert.match(form,/expectedOwnerId:owner/);assert.match(form,/catalogPage\(matches/);assert.match(form,/openRows\[row.id\]/);assert.match(form,/knownBrandLogo\(row.host\)/);
+ const runtime=readFileSync(new URL("./custom-connection.ts",import.meta.url),"utf8");assert.match(runtime,/MCP_DISCOVERY_MAX_TOOLS=4096/);assert.match(runtime,/MCP_DISCOVERY_MAX_PAGES=128/);assert.match(runtime,/names.has\(item.name\)/);
 });

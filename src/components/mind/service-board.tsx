@@ -12,6 +12,7 @@ import { oauthBoardState } from "@/lib/mind/connection-board";
 import {
   OAUTH_STATUS_FETCH_TIMEOUT_MS,
   fetchOauthStatusPayload,
+  catalogueOauthAction,
   isStatusUnavailable,
   type OauthStatusPayload,
 } from "@/lib/mind/service-board-status";
@@ -138,6 +139,9 @@ export function ServiceBoard({
   const [catalogQuery, setCatalogQuery] = useState("");
   const [browseOpen, setBrowseOpen] = useState(false);
   const inFlight = useRef(new Map<string, AbortController>());
+  const mounted = useRef(false);
+  const activeAction = useRef<AbortController | null>(null);
+  const [pendingReview, setPendingReview] = useState<string | null>(null);
 
   const refreshOne = useCallback((name: string) => {
     const meta = OAUTH_BOARD[name];
@@ -167,6 +171,7 @@ export function ServiceBoard({
   }, [refreshOne]);
 
   useEffect(() => {
+    mounted.current = true;
     refreshAll();
     const onMsg = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
@@ -180,6 +185,9 @@ export function ServiceBoard({
     window.addEventListener("message", onMsg);
     const probes = inFlight.current;
     return () => {
+      mounted.current = false;
+      activeAction.current?.abort();
+      activeAction.current = null;
       window.removeEventListener("message", onMsg);
       for (const probe of probes.values()) probe.abort();
       probes.clear();
@@ -211,18 +219,28 @@ export function ServiceBoard({
       setNote({ name: params.name, text: "Finish your temporary draft before connecting an account. The provider sign-in reloads this tab." });
       return;
     }
-    setBusy(params.name);
-    setNote(null);
-    setOauthActionState({ status: "running", action: params.action, name: params.name });
+    if (!mounted.current || activeAction.current) return;
+    const originalBearer = getBearerToken();
     const run = () => {
+      if (!mounted.current || activeAction.current || getBearerToken() !== originalBearer) return;
+      const controller = new AbortController();
+      activeAction.current = controller;
+      setNote(null);
       setBusy(params.name);
       setOauthActionState({ status: "running", action: params.action, name: params.name });
       void runOauthBoardAction(params, (url, init) => {
         const headers = new Headers(init.headers);
-        const bearer = getBearerToken();
-        if (bearer) headers.set("authorization", `Bearer ${bearer}`);
-        return fetch(url, { ...init, headers });
+        if (originalBearer) headers.set("authorization", `Bearer ${originalBearer}`);
+        return fetch(url, { ...init, headers, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
       }).then((result) => {
+        if (!mounted.current || activeAction.current !== controller || controller.signal.aborted) return;
+        activeAction.current = null;
+        if (getBearerToken() !== originalBearer) {
+          setBusy(null);
+          setOauthActionState({ status: "idle" });
+          refreshAll();
+          return;
+        }
         if (result.ok) {
           setOauthActionState({ status: "ok", note: result.note, name: result.name, redirectUrl: result.redirectUrl });
           if (params.action === "connect" && result.redirectUrl) {
@@ -277,13 +295,27 @@ export function ServiceBoard({
     runOauthAction(snapshotOauthBoardActionParams({ action: "disconnect", name, path: meta.path, expectedConnectedAt: oauthByName[name]?.connectedAt }));
   }
 
-  function openSavedRow(id: string) {
+  function focusSavedRow(id: string) {
     const node = document.getElementById(id);
-    const details = node?.closest("details");
+    if (!node) return false;
+    const details = node.closest("details");
     if (details) details.open = true;
-    node?.scrollIntoView({ block: "center" });
-    node?.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "center" });
+    node.focus({ preventScroll: true });
+    return true;
   }
+  function openSavedRow(id: string) {
+    if (focusSavedRow(id)) return;
+    // The selected publisher can match a catalogue alias while its saved row is filtered out.
+    setCatalogQuery("");
+    setShowWaiting(true);
+    setPendingReview(id);
+  }
+  useEffect(() => {
+    if (!pendingReview) return;
+    focusSavedRow(pendingReview);
+    setPendingReview(null);
+  }, [pendingReview]);
 
   function explainOrOpen(name: string, detail: string) {
     onOpenConnect?.(name);
@@ -328,10 +360,11 @@ export function ServiceBoard({
           </section>
           <div id="adrian-connector-browse" hidden={!browseOpen && !needle} className="min-w-0">{(browseOpen || needle) && <ConnectorDirectory query={catalogQuery} choose={onChooseRemote} openProvider={(name) => onOpenConnect?.(name)} oauthAction={(name) => {
             const status = oauthByName[name];
-            if (!status || isStatusUnavailable(status)) return <button type="button" className="min-h-11 text-accent" disabled={refreshing === name} onClick={() => refreshOne(name)}>Check status</button>;
-            if (status.state === "connected") return <button type="button" className="min-h-11 text-accent" onClick={() => openSavedRow(`connection-${OAUTH_BOARD[name].connector}`)}>Review connection</button>;
-            if (status.state !== "not_connected") return <span className="text-xs text-muted">{status.detail}</span>;
-            return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy === name} onClick={() => connectOauth(name)}>Connect</button>;
+            const action = catalogueOauthAction(status);
+            if (action === "check") return <button type="button" className="min-h-11 text-accent" disabled={refreshing === name} onClick={() => refreshOne(name)}>Check status</button>;
+            if (action === "review") return <button type="button" className="min-h-11 text-accent" onClick={() => openSavedRow(`connection-${OAUTH_BOARD[name].connector}`)}>Review connection</button>;
+            if (action === "unavailable") return <span className="text-xs text-muted">{status?.detail || "Setup unavailable"}</span>;
+            return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy !== null} onClick={() => connectOauth(name)}>{action === "reconnect" ? "Reconnect" : "Connect"}</button>;
           }} />}</div>
           <section className="intelligence-group" aria-label="Model providers">
             <h3>Model providers</h3>
@@ -389,7 +422,7 @@ export function ServiceBoard({
         const oauthConnected = Boolean(meta && oauth?.state === "connected");
         const showOauthConnect = Boolean(meta && oauth?.state === "not_connected" && !unavailable);
         const showNotConfigured = Boolean(meta && oauth?.state === "not_configured");
-        const isBusy = busy === service.name;
+        const isBusy = busy !== null;
         return (
           <article ref={focusConnection} tabIndex={-1} id={meta ? `connection-${meta.connector}` : undefined} key={service.name} className="plugin-link">
             <div className="plugin-link__main">

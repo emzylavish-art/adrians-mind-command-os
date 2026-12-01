@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountPreferences } from "./account-preferences.ts";
-import { PLUGIN_SELECTION_KEY, pluginReadiness, pluginMayDispatch, readPluginSelections } from "./plugin-catalog.ts";
+import { PLUGIN_SELECTION_KEY, parseKimiPluginCards, pluginReadiness, pluginMayDispatch, readPluginSelections } from "./plugin-catalog.ts";
 test("adding a link is a bookmark, and MCP readiness needs matching usable evidence", () => {
   const selection = { id: "plugin", enabled: true, connectionId: "c" };
   assert.equal(pluginReadiness("instructions", selection).state, "setup_required");
@@ -20,3 +20,6 @@ test("plugin bookmarks and bindings remain in their owner scope", () => {
   assert.equal(readPluginSelections(b.getItem(PLUGIN_SELECTION_KEY)).length, 0);
   assert.equal(readPluginSelections(a.getItem(PLUGIN_SELECTION_KEY))[0].connectionId, "a-connection");
 });
+
+
+test("Kimi metadata keeps the complete returned catalogue, omits malformed rows and never marks plugins operational",()=>{const value=parseKimiPluginCards({plugins:Array.from({length:100},(_,i)=>({id:"p"+i,displayName:"Plugin "+i,description:"Metadata",source:"https://example.org/"+i})).concat([{id:"p0",displayName:"Duplicate",description:"",source:""},{id:"",displayName:"",description:"",source:""},{id:"bad/path",displayName:"Invalid",description:"",source:""}])});assert.equal(value.length,100);assert.equal(value[99].id,"p99");assert.throws(()=>parseKimiPluginCards({error:"refused"}));});

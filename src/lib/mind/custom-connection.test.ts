@@ -76,6 +76,32 @@ function listen(handler: http.RequestListener) {
 }
 
 describe("shared durable registry", { concurrency: false }, () => {
+  it("rejects inconsistent authentication or invalid reviewed fields before any registry write or request", async () => {
+    resetRegistryStoreForTests();
+    const db = memoryDb();
+    let calls = 0;
+    const fetch = async () => {
+      calls += 1;
+      throw new Error("No external request is authorized for an invalid setup");
+    };
+    try {
+      for (const input of [
+        { kind: "mcp" as const, auth: "none" as const, token: "hidden-secret" },
+        { kind: "mcp" as const, auth: "bearer" as const, token: " ".repeat(3) },
+        { kind: "http" as const, fields: ["q", "q"] },
+        { kind: "http" as const, fields: ["__proto__"] },
+        { kind: "http" as const, fields: ["valid", "invalid field"] },
+      ]) {
+        const result = await saveCustomConnection(db, "owner", { label: "Fixture", url: "https://fixture.example/status", ...input }, { fetch });
+        assert.equal(result.ok, false);
+        assert.equal(db.rows.length, 0);
+        assert.equal(calls, 0);
+      }
+    } finally {
+      resetRegistryStoreForTests();
+    }
+  });
+
   it("saves, reloads, lists, and reads through the same rows", async () => {
     resetRegistryStoreForTests();
     process.env.CONNECTOR_TOKEN_SECRET = SECRET;
@@ -437,6 +463,74 @@ describe("custom connection blueprint regressions", { concurrency: false }, () =
       delete process.env.CONNECTOR_TOKEN_SECRET;
       resetRegistryStoreForTests();
     }
+  });
+
+  it("rechecks the exact connection after DNS resolution before sending any credentials", async () => {
+    resetRegistryStoreForTests();
+    const db = memoryDb();
+    try {
+      const saved = await saveCustomConnection(db, "owner", { label: "DNS race", kind: "http", url: "https://mcp.example/status", method: "GET" });
+      assert.ok(saved.ok);
+      let calls = 0, dispatches = 0;
+      const result = await callCustomConnection({ db, userId:"owner", id:saved.connection.id, operation:"request",
+        expectedRevision:saved.connection.revision, isHalted:()=>false,
+        lookup: async () => {
+          const row=db.rows.find(row=>row.id===saved.connection.id)!;
+          row.record=JSON.stringify({...JSON.parse(row.record),enabled:false});
+          return ["8.8.8.8"];
+        },
+        onDispatch:()=>{dispatches++;},fetch:async()=>{calls++;throw Error("Must not dispatch");}
+      });
+      assert.equal(result.ok,false);
+      assert.equal(result.status,"incompatible");
+      assert.equal(calls,0);
+      assert.equal(dispatches,0);
+    } finally { resetRegistryStoreForTests(); }
+  });
+
+  it("stops MCP discovery after an emergency-stop transition between protocol requests", async () => {
+    resetRegistryStoreForTests();
+    const db=memoryDb();
+    let stopped=false;
+    const methods:string[]=[];
+    try {
+      const saved=await saveCustomConnection(db,"owner",{label:"Discovery race",kind:"mcp",url:"http://127.0.0.1:9/mcp"},{
+        isHalted:()=>stopped,
+        fetch:async(_url,init)=>{
+          const request=JSON.parse(String(init?.body));methods.push(request.method);
+          stopped=true;
+          return Response.json({jsonrpc:"2.0",id:request.id,result:{protocolVersion:"2024-11-05"}});
+        }
+      });
+      assert.ok(saved.ok);
+      assert.equal(saved.connection.state,"failed");
+      assert.equal(saved.connection.operations.length,0);
+      assert.deepEqual(methods,["initialize"]);
+    } finally { resetRegistryStoreForTests(); }
+  });
+
+  it("withholds private custom HTTP results when the connection changes after the provider responds", async () => {
+    resetRegistryStoreForTests();
+    const db=memoryDb();
+    try {
+      const saved=await saveCustomConnection(db,"owner",{label:"Late response",kind:"http",url:"http://127.0.0.1:9/status",method:"GET"});
+      assert.ok(saved.ok);
+      let calls=0;
+      const result=await callCustomConnection({db,userId:"owner",id:saved.connection.id,operation:"request",expectedRevision:saved.connection.revision,isHalted:()=>false,
+        fetch:async()=>{
+          calls++;
+          const row=db.rows.find(row=>row.id===saved.connection.id)!;
+          row.record=JSON.stringify({...JSON.parse(row.record),enabled:false});
+          return new Response("PRIVATE FIXTURE DATA");
+        }});
+      assert.equal(calls,1);
+      assert.equal(result.ok,false);
+      assert.equal(result.transport?.ok,true);
+      assert.equal(result.transport?.status,200);
+      assert.doesNotMatch(JSON.stringify(result),/PRIVATE FIXTURE DATA/);
+      assert.match(result.text,/No automatic retry/);
+      assert.equal(JSON.parse(db.rows.find(row=>row.id===saved.connection.id)!.record).enabled,false);
+    } finally { resetRegistryStoreForTests(); }
   });
 
   it("bounds a nonsettling DNS lookup without making a network call", async () => {

@@ -40,6 +40,8 @@ export function fixtureResponse(name, method, pathname, body = {}, providerModel
     let exported = "";
     try { exported = JSON.parse(Buffer.from(pathname.split("/").at(-1), "base64url").toString("utf8")).export || ""; } catch { /* Unknown RPC stays refused. */ }
     const rpc = (result) => json({ result, context: {} });
+    if (/^readConnectorRegistryPage(?:_|$)/.test(exported)) return rpc({ok:true,items:[],cursor:""});
+    if (/^readCatalogApiContractFn(?:_|$)/.test(exported)) return rpc({ok:true,operations:[{id:"/fixture",title:"Fixture metadata read",url:"https://publisher.example/fixture",auth:"none",fields:["q"]}],omitted:2,total:3});
     if (/^listNotionWorkspaces(?:_|$)/.test(exported)) return rpc(fixture.notion ? [{ id: "fixture-workspace", name: "Synthetic workspace", active: true, issues: [] }] : []);
     if (/^(?:mcpList|mcpRegistryList)(?:_|$)/.test(exported)) return rpc({ servers: [] });
     if (/^mindStatus(?:_|$)/.test(exported)) return rpc({ ok: true, grok: "configured", model: "synthetic-fixture-model", modelTiers: [], environmentCatalogs: [], database: "Synthetic local fixture", isolation: "clear", executionHalted: false, executionHaltState: "off", signedIn: true, persistence: "Synthetic browser state only", databaseBackend: "pglite", providerModels, searchProvider: "Unavailable", providers: { grok: true, ...Object.fromEntries(Object.keys(providerModels).map((id) => [id, true])) }, logicRoutes: [], checkedAt: at });

@@ -7,6 +7,7 @@ import {
   STATUS_UNAVAILABLE_DETAIL,
   STATUS_UNAVAILABLE_SIGNIN_DETAIL,
   fetchOauthStatusPayload,
+  catalogueOauthAction,
   isStatusUnavailable,
   unavailableStatus,
 } from "./service-board-status.ts";
@@ -187,4 +188,20 @@ describe("service-board oauth status resolution", () => {
     assert.match(html, />Retry</);
     assert.match(html, /Connection status could not be read/);
   });
+});
+
+it("catalogue routes connect and recovery according to the actual saved grant state",()=>{
+  const status=(state:string,extra:Record<string,unknown>={})=>({state,detail:"Verified fixture status",...extra});
+  assert.equal(catalogueOauthAction(undefined),"check");
+  assert.equal(catalogueOauthAction(unavailableStatus(401)),"check");
+  assert.equal(catalogueOauthAction(status("not_configured")),"unavailable");
+  assert.equal(catalogueOauthAction(status("unexpected")),"unavailable");
+  assert.equal(catalogueOauthAction(status("not_connected")),"connect");
+  assert.equal(catalogueOauthAction(status("disconnected")),"connect");
+  assert.equal(catalogueOauthAction(status("connected")),"review");
+  assert.equal(catalogueOauthAction(status("connected",{authorization:"expired"})),"reconnect");
+  const recovery=(state:string)=>({status:state,detail:"Recovery",at:"2026-11-30T00:00:00Z"});
+  assert.equal(catalogueOauthAction(status("not_connected",{recovery:recovery("reconnect_required")})),"reconnect");
+  assert.equal(catalogueOauthAction(status("not_connected",{recovery:recovery("revocation_unknown")})),"review");
+  assert.equal(catalogueOauthAction(status("connected",{recovery:recovery("revocation_unknown")})),"review");
 });

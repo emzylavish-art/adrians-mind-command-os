@@ -41,6 +41,8 @@ export function knownBrandLogo(host: string | undefined): string {
     "www.googleapis.com": "", "slack.com": "slack", "api.slack.com": "slack",
     "youtube.com": "youtube", "www.youtube.com": "youtube", "nvidia.com": "nvidia", "www.nvidia.com": "nvidia",
   };
+  Object.assign(brands, {"mastercard.com":"catalog/mastercard","apple.com":"catalog/apple","xero.com":"catalog/xero","vonage.com":"catalog/vonage","ticketmaster.com":"catalog/ticketmaster","nasa.gov":"catalog/nasa","digitalocean.com":"catalog/digitalocean","airbyte.local":"catalog/airbyte","airbyte.com":"catalog/airbyte","telegram.org":"catalog/telegram","redhat.com":"catalog/redhat","redhat.local":"catalog/redhat"});
+  Object.assign(brands, {"dropbox.com":"catalog/dropbox","api.dropboxapi.com":"catalog/dropbox","hubspot.com":"catalog/hubspot","api.hubapi.com":"catalog/hubspot","stripe.com":"catalog/stripe","api.stripe.com":"catalog/stripe","shopify.com":"catalog/shopify","analytics.google.com":"catalog/googleanalytics","analyticsdata.googleapis.com":"catalog/googleanalytics","analyticsadmin.googleapis.com":"catalog/googleanalytics","searchconsole.googleapis.com":"catalog/googlesearchconsole","tailscale.com":"catalog/tailscale","api.tailscale.com":"catalog/tailscale","elevenlabs.io":"catalog/elevenlabs","api.elevenlabs.io":"catalog/elevenlabs","zoom.us":"catalog/zoom","api.zoom.us":"catalog/zoom"});
   const mark = Object.hasOwn(brands, name) ? brands[name] : undefined;
   return mark ? "/brand/logos/" + mark + ".svg" : "";
 }
@@ -49,6 +51,15 @@ export function knownBrandLogo(host: string | undefined): string {
 export const publisherConnectors = [
   { title: "Canva", keywords: "design presentation graphic creative", category: "Creativity", logo: "https://static.canva.com/static/images/favicon.ico", endpoint: "https://api.canva.com/connect/v1/mcp", website: "https://www.canva.dev/docs/apps/mcp/access/", description: "Search, create and edit designs. Canva requires a registered developer app and individual authorization." },
   { title: "Higgsfield", keywords: "creative image video generation media", category: "Creativity", logo: "https://raw.githubusercontent.com/higgsfield-ai/cursor-plugin/develop/assets/logo.png", endpoint: "https://mcp.higgsfield.ai/mcp", website: "https://higgsfield.ai/mcp", description: "Generate images and videos using your Higgsfield account. Provider authorization and credits are required." },
+  {"title":"Dropbox","keywords":"Dropbox Productivity File storage, document search and sharing.","category":"Productivity","logo":"/brand/logos/catalog/dropbox.svg","endpoint":"","website":"https://developers.dropbox.com/","description":"File storage, document search and sharing."},
+  {"title":"HubSpot","keywords":"HubSpot Marketing CRM, sales and marketing workflows.","category":"Marketing","logo":"/brand/logos/catalog/hubspot.svg","endpoint":"","website":"https://developers.hubspot.com/","description":"CRM, sales and marketing workflows."},
+  {"title":"Stripe","keywords":"Stripe Finance Payment and billing APIs. Financial writes require separate approval.","category":"Finance","logo":"/brand/logos/catalog/stripe.svg","endpoint":"","website":"https://docs.stripe.com/api","description":"Payment and billing APIs. Financial writes require separate approval."},
+  {"title":"Shopify","keywords":"Shopify Commerce Store catalogue, orders and commerce operations.","category":"Commerce","logo":"/brand/logos/catalog/shopify.svg","endpoint":"","website":"https://shopify.dev/docs/api","description":"Store catalogue, orders and commerce operations."},
+  {"title":"Google Analytics","keywords":"Google Analytics Analytics Reports and analytics data.","category":"Analytics","logo":"/brand/logos/catalog/googleanalytics.svg","endpoint":"","website":"https://developers.google.com/analytics","description":"Reports and analytics data."},
+  {"title":"Google Search Console","keywords":"Google Search Console Analytics Website search performance and indexing information.","category":"Analytics","logo":"/brand/logos/catalog/googlesearchconsole.svg","endpoint":"","website":"https://developers.google.com/webmaster-tools","description":"Website search performance and indexing information."},
+  {"title":"Tailscale","keywords":"Tailscale Developer Private network management with scoped authorization.","category":"Developer","logo":"/brand/logos/catalog/tailscale.svg","endpoint":"","website":"https://tailscale.com/kb/1134/api","description":"Private network management with scoped authorization."},
+  {"title":"ElevenLabs","keywords":"ElevenLabs Creativity Speech synthesis, audio and voice services.","category":"Creativity","logo":"/brand/logos/catalog/elevenlabs.svg","endpoint":"","website":"https://elevenlabs.io/docs","description":"Speech synthesis, audio and voice services."},
+  {"title":"Zoom","keywords":"Zoom Communication Meeting and scheduling integrations.","category":"Communication","logo":"/brand/logos/catalog/zoom.svg","endpoint":"","website":"https://developers.zoom.us/docs/","description":"Meeting and scheduling integrations."},
 ] as const;
 
 export function normalizeDirectoryQuery(query: string) {
@@ -70,7 +81,7 @@ export function groupApiListings(items: readonly ApiListing[]) {
     groups.set(domain, existing);
   }
   return [...groups].map(([domain, specifications]) => ({
-    domain, specifications, logo: specifications.find(row => row.logo)?.logo || "",
+    domain, specifications, logo: knownBrandLogo(domain) || specifications.find(row => row.logo)?.logo || "",
   }));
 }
 export const curatedConnectors = [
@@ -129,8 +140,13 @@ function registryLogo(raw: unknown, id: string) {
     if (!src) continue;
     const host = new URL(src).hostname;
     const publisherHosted = namespace.includes(".") && (host === namespace || host.endsWith("." + namespace));
-    const assetHost = ["raw.githubusercontent.com", "avatars.githubusercontent.com", "cdn.jsdelivr.net", "github.com"].includes(host);
-    if (publisherHosted || assetHost) return src;
+    const githubNamespace = /^io\.github\.([a-z0-9-]+)\//i.exec(id)?.[1]?.toLowerCase();
+    const segments = new URL(src).pathname.toLowerCase().split("/").filter(Boolean);
+    const githubAsset = Boolean(githubNamespace) && (
+      (host === "raw.githubusercontent.com" || host === "github.com") && segments[0] === githubNamespace
+      || host === "cdn.jsdelivr.net" && segments[0] === "gh" && segments[1] === githubNamespace
+    );
+    if (publisherHosted || githubAsset) return src;
   }
   return "";
 }
@@ -156,7 +172,7 @@ export function parseRegistryPage(value: unknown): { items: RemoteListing[]; cur
     items.push({
       id, title: text(server.title, 160) || id, description: text(server.description, 320),
       website: publicUrl(server.websiteUrl) || publicUrl(record(server.repository).url),
-      logo: registryLogo(server.icons, id), endpoints: [...endpoints],
+      logo: registryLogo(server.icons, id) || knownBrandLogo(id.split("/")[0].split(".").reverse().join(".")), endpoints: [...endpoints],
     });
   }
   return { items, cursor: text(record(response.metadata).nextCursor, 600) };

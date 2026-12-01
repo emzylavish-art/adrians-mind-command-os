@@ -1825,6 +1825,35 @@
     },
     {
       "file": "src/lib/mind/custom-connection-fns.ts",
+      "name": "readCatalogApiContractFn",
+      "method": "GET",
+      "policy": "owner_rpc",
+      "notes": "Authenticated, rate-limited metadata review at a fixed public catalogue origin; no credentials or documented operation execution.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/api-contract.server.ts",
+          "requires": [
+            "apiContractUrl(specification)",
+            "redirect:\"error\"",
+            "credentials:\"omit\""
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])",
+        "allowSharedMindRequest(\"catalog-api-contract\",context.userId,12)",
+        "fetchApiContract(data?.specification)"
+      ]
+    },
+    {
+      "file": "src/lib/mind/custom-connection-fns.ts",
       "name": "refreshCustomConnectionFn",
       "method": "POST",
       "policy": "owner_rpc",

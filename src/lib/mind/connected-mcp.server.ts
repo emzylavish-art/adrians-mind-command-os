@@ -64,7 +64,7 @@ export async function saveConnectedMcp(
     ...input,
     kind: "mcp",
     auth: input.token ? "bearer" : "none",
-  }, deps);
+  }, { ...deps, isHalted: (owner) => halted(owner, deps) });
   if (!saved.ok) return saved;
   const servers = await listConnectedMcp(db, userId);
   return { ok: true, servers, savedId: saved.connection.id };
@@ -103,7 +103,7 @@ export async function runConnectedMcpTurn(input: {
       ok: !failed,
       needsConfirmation: false,
       servers,
-      text: servers.filter((server) => enabledIds.has(server.id) && server.state === "connected").flatMap((server) => server.tools.map((tool) => `${server.label}: ${tool.name}`)).join("\n"),
+      text: (()=>{const definitions=servers.filter(server=>enabledIds.has(server.id)&&server.state==="connected").flatMap(server=>server.tools.map(tool=>`${server.label}: ${tool.name}`));return definitions.length+" compatible definitions. Showing "+Math.min(24,definitions.length)+". Search saved tools in Tools or say find connected tools for NAME.\n"+definitions.slice(0,24).join("\n");})(),
       error: failed?.error || (failed ? "An MCP connection is not ready. Reconnect on Connected." : ""),
     };
   }
