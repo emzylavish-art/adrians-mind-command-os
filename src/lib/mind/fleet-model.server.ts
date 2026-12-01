@@ -89,6 +89,11 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
     }, 1_000);
     try {
       answer = await deps.call(owner, request.provider, prompt, () => { dispatched = true; }, AbortSignal.any([AbortSignal.timeout(60_000), stopController.signal]), { tier: request.tier || undefined, operationId, freeOnly: input.freeOnly !== false || input.allowPaid !== true });
+      // A transport success without usable assistant text is not a verified run result.
+      // Keep the dispatch/accounting evidence, but use the same success predicate as settlement.
+      if (answer.ok && !answer.text.trim()) {
+        answer = { ...answer, ok: false, error: "The selected provider returned no usable assistant text. No fallback was used." };
+      }
       if (!answer.ok && answer.error) error = answer.error;
     } finally {
       clearInterval(stopWatch);

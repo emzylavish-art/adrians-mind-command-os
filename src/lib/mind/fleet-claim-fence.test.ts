@@ -184,3 +184,40 @@ for (const stopFailure of ["on", "unknown", "throw"] as const) {
     assert.equal(f.read().runs[0].modelOperation, undefined);
   });
 }
+
+for (const [label, text, dispatched] of [
+  ["empty dispatched", "", true],
+  ["whitespace dispatched", " \n\t ", true],
+  ["empty unsent", "", false],
+  ["whitespace unsent", "\n", false],
+] as const) {
+  test(`fleet receipt rejects ${label} success without usable assistant text`, async () => {
+    const f = fixture("nemotron");
+    const receipts: UsageReceipt[] = [];
+    let calls = 0;
+    const result = await executeFleetModelStep(f.sql, "owner", {
+      runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: true,
+    }, {
+      stop: async () => "off",
+      record: async (_sql, _owner, row) => { receipts.push(row); },
+      call: async (_owner, _provider, _prompt, dispatch) => {
+        calls++;
+        if (dispatched) dispatch();
+        return { ok: true, text, requestId: "fixture-request", model: "fixture-model" };
+      },
+    });
+    assert(result.ok);
+    assert.equal(calls, 1);
+    assert.equal(receipts.length, 2);
+    assert.equal(receipts[0].operationId, receipts[1].operationId);
+    assert.equal(receipts[1].outcome, dispatched ? "unconfirmed" : "rejected_before_dispatch");
+    assert.equal(receipts[1].dispatched, dispatched);
+    assert.equal(receipts[1].requestId, "fixture-request");
+    assert.equal(receipts[1].model, "fixture-model");
+    assert.doesNotMatch(result.message, /returned one agent answer/);
+    const run = f.read().runs[0];
+    assert.equal(run.step, f.queued.run.step);
+    assert.equal(run.stepResults?.length ?? 0, 0);
+    assert.equal(run.modelOperation?.state, dispatched ? "uncertain" : undefined);
+  });
+}
