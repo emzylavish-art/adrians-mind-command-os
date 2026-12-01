@@ -46,7 +46,7 @@ export function createBuiltinMcpServer(getSql: BuiltinSqlProvider = defaultGetSq
   server.registerTool(
     "notion_append_section",
     {
-      description: "Append a heading and markdown paragraph to a Notion page.",
+      description: "Direct append is paused pending durable Notion approval. Use the reviewed Notion write workflow in Chat.",
       inputSchema: {
         page_id: z.string().describe("Notion page id or URL"),
         heading: z.string().describe("Section heading"),

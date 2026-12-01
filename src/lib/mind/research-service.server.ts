@@ -75,7 +75,8 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
     }
     const citations = fairResearchCitations(attempts.map((one) => one.citations));
     result = { ok: citations.length > 0, configured: true, citations, error: citations.length ? "" : attempts.find((one) => one.error)?.error ?? "Research stopped before a query completed.", steps,
-      partial: steps.some((step) => !step.ok), evidence: attempts.flatMap((one) => one.evidence ?? []).filter((source) => citations.some((citation) => citation.url === source.url)),
+      partial: steps.some((step) => !step.ok), evidence: attempts.flatMap((one) => one.evidence ?? []),
+      claims: attempts.flatMap((one) => one.claims ?? []),
       providerAnswer: attempts.map((one, index) => one.providerAnswer ? `Search ${index + 1}:\n${one.providerAnswer}` : "").filter(Boolean).join("\n\n").slice(0, 16_000),
       reportedModel: attempts.find((one) => one.reportedModel)?.reportedModel ?? null, requestId: attempts.at(-1)?.requestId ?? null,
     };

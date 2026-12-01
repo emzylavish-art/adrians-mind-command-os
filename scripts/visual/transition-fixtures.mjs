@@ -843,7 +843,7 @@ try {
     const payload = route.request().postData() || "";
     for (const value of ["recoverOnly", "fixture-notion-space", "fixture-notion-page", "fixture-notion-work"]) assert.ok(payload.includes(value));
     notionRecoveryCalls++;
-    return route.fulfill({ json: { result: { ok: true, verified: true, operationId: "fixture-notion-work", pages: [{ id: "fixture-notion-page" }], outcome: "verified" }, context: {} } });
+    return route.fulfill({ json: { result: { ok: true, verified: true, verifiedBlockId: "fixture-notion-new-block", operationId: "fixture-notion-work", pages: [{ id: "fixture-notion-page" }], outcome: "verified" }, context: {} } });
   });
   await handoffContext.route(url => url.origin === origin && url.pathname === "/api/mind/pc/status", route => route.fulfill({ json: {
     ok: true, onlineAgentIds: dropPairedAcknowledgement ? ["fixture-paired"] : [], agents: [],
@@ -966,7 +966,7 @@ try {
     await center.getByText("Page · fixture-notion-page", { exact: true }).waitFor();
     await handoffPage.screenshot({ path: resolve(output, "transition-control-center-exact-recovery.png") });
     await center.getByRole("button", { name: "Check saved Notion write" }).click();
-    await center.getByText("Verified the saved write on the original Notion page.").waitFor();
+    await center.getByText("Verified the saved write on the original Notion page. Block fixture-notion-new-block.").waitFor();
     assert.equal(notionRecoveryCalls, 1);
     await center.getByRole("button", { name: "Return to workspace" }).click();
     await handoffPage.getByRole("textbox", { name: "Target Git branch" }).waitFor();
@@ -1445,6 +1445,43 @@ try {
     report[`video${outcome}Transport`] = videoTransport.summary();
     await videoContext.close();
   }
+  const researchContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block", acceptDownloads: true });
+  const researchTransport = await installVisualFixture(researchContext, origin, "chat-interrupted", { preserveOnReload: true });
+  let researchArchiveReads = 0;
+  const source = { title: "Synthetic inspected document", url: "https://example.invalid/inspection", query: "Synthetic research recovery", status: "inspected", excerpt: "Synthetic historical passage retained after a failed recheck.", fetchedAt: at, contentHash: "a".repeat(64), latestCheck: { status: "inaccessible", at: "2026-01-02T00:00:00.000Z" } };
+  const reportRow = { reportId: "fixture-account-research", revision: 3, question: "Synthetic research recovery", result: { ok: true, configured: true, error: "", summary: "Synthetic report from account storage.", citations: [source], evidence: [source], steps: [{ query: "Synthetic research recovery", ok: true, count: 1 }], claims: [{ text: "Synthetic provider-cited claim", sourceUrls: [source.url], kind: "provider-cited" }] }, tags: [], projectId: null, archived: false, createdAt: at, updatedAt: at };
+  await researchContext.route(url => url.origin === origin && url.pathname === "/api/mind/research-reports", async route => {
+    assert.equal(route.request().method(), "GET");
+    const owner = route.request().headers()["x-mind-expected-owner"];
+    assert.ok(owner, "account archive requests must include the expected owner");
+    researchArchiveReads++;
+    return route.fulfill({ json: { ok: true, items: [reportRow], nextCursor: null } });
+  });
+  const researchPage = await researchContext.newPage();
+  await researchPage.goto(origin + "/?section=chat&chat=fixture-chat", { waitUntil: "domcontentloaded" });
+  await researchPage.locator("#message-fixture-message").waitFor();
+  await check(researchPage, "account-research-evidence-reopen", async () => {
+    await navigate(researchPage, "/?section=research", "research");
+    await researchPage.getByRole("navigation", { name: "Research page" }).getByRole("button", { name: "Saved", exact: true }).click();
+    const library = researchPage.getByRole("region", { name: "Saved research library" });
+    await library.getByRole("button", { name: "Synthetic research recovery", exact: true }).click();
+    const evidence = researchPage.getByRole("region", { name: "Research evidence" });
+    await evidence.getByText("Account evidence copy: revision 3.", { exact: false }).waitFor();
+    await evidence.getByText("Synthetic historical passage retained after a failed recheck.", { exact: false }).waitFor();
+    await evidence.getByText("Later lookup: inaccessible; earlier evidence retained, not reverified.", { exact: true }).waitFor();
+    await evidence.getByText("Synthetic provider-cited claim", { exact: true }).waitFor();
+    const downloadPromise = researchPage.waitForEvent("download");
+    await evidence.getByRole("button", { name: "Download Markdown", exact: true }).click();
+    const download = await downloadPromise;
+    const fs = await import("node:fs/promises");
+    const markdown = await fs.readFile(await download.path(), "utf8");
+    assert.match(markdown, /earlier evidence retained, not reverified/);
+    assert.match(markdown, /Synthetic provider-cited claim/);
+    assert.equal(researchArchiveReads, 1);
+    return { accountArchiveReads: researchArchiveReads, historicalPassageRetained: true, attributionVisible: true, exportChecked: true, liveProviderCalls: 0 };
+  });
+  report.researchTransport = researchTransport.summary();
+  await researchContext.close();
 } catch (error) {
   const screenshot = "transition-startup-failed.png";
   if (startupPage && !startupPage.isClosed()) await startupPage.screenshot({ path: resolve(output, screenshot) }).catch(() => {});

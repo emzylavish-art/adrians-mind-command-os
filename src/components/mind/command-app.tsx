@@ -9,7 +9,7 @@ import { applyExecutionUsage } from "@/lib/mind/execution-usage";
 import { readVoicePipeline, writeVoicePipeline, speakWithBrowser, type VoicePipelinePreferences } from "@/lib/mind/voice/stage-routing";
 import { currentMemoryContext } from "@/lib/mind/context-permission";
 import { checkpointReply, completedHistory } from "@/lib/mind/partial-reply";
-import { ResearchEvidence } from "@/components/mind/research-evidence";
+import { ResearchEvidence, ResearchLibrary } from "@/components/mind/research-evidence";
 import { stageCodeHandoff } from "@/lib/mind/code-handoff";
 import type { TurnErrorCode } from "@/lib/mind/turn-error";
 import { DictationSettings } from "./dictation-settings";
@@ -3116,7 +3116,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
         return;
       }
       if (confirmed && operationId) setWs((prev) => saveRecovery(prev, { id: operationId, operationId, at: new Date().toISOString(), action: "notion_operation", target: "notion", chatId: chat.id, workspaceId, pageId, text, outcome: "uncertain", message: "Notion write outcome has not been confirmed. Check this existing operation before starting another write.", state: "open" }));
-      const result = await notionCommand({ data: { text, confirmed, pageId, workspaceId, operationId, cursor, chatId: chat.id } });
+      const result = await notionCommand({ data: { ownerId: draftOwner ?? undefined, text, confirmed, pageId, workspaceId, operationId, cursor, chatId: chat.id, recoverOnly: Boolean(operationId && !confirmed) } });
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (epoch !== notionEpoch.current || wsRef.current.chats.find((item) => item.id === chat.id)?.notionWorkspaceId !== workspaceId) return;
@@ -3151,11 +3151,12 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
         return;
       }
       if (result.operationId ?? operationId) setWs((prev) => closeRecovery(prev, (result.operationId ?? operationId)!, "resolved"));
-      const lines = [result.error, ...result.pages.map((page) => `${page.title} — ${page.url}`), result.content].filter(Boolean);
+      const writeReceipt = result.verified && result.verifiedBlockId && result.operationId ? `Verified Notion append · Operation ${result.operationId} · Block ${result.verifiedBlockId}` : "";
+      const lines = [result.error, writeReceipt, ...result.pages.map((page) => `${page.title} — ${page.url}`), result.content].filter(Boolean);
       if (lines.length && epoch === notionEpoch.current) {
         setNotionPreview({ owner: draftOwner, chatId: chat.id, text: lines.join("\n") });
       }
-      recordToolTurn(chat, text, "Notion completed the request. Retrieved content is shown only in the current preview.", undefined, undefined, result.action === "read" && result.content ? "notion_read" : undefined);
+      recordToolTurn(chat, text, writeReceipt || result.error || "Notion completed the request. Retrieved content is shown only in the current preview.", undefined, undefined, result.action === "read" && result.content ? "notion_read" : undefined);
     } catch {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
@@ -3180,12 +3181,12 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     try {
       const result = await notionCommand({ data: { ownerId: owner, recoverOnly: true, confirmed: false, operationId: entry.operationId, workspaceId: entry.workspaceId, pageId: entry.pageId, text: entry.text, chatId: entry.chatId } });
       if (turnOwner.current !== owner) return "The account changed while the operation was being checked.";
-      const verified = result.ok && result.verified && result.operationId === entry.operationId && result.pages.some(page => page.id === entry.pageId);
-      const message = verified ? "Verified the saved write on the original Notion page." : result.error || "The operation is still unconfirmed. Keep its original reference for the next check.";
+      const verified = result.ok && result.verified && typeof result.verifiedBlockId === "string" && /^[A-Za-z0-9-]{1,80}$/.test(result.verifiedBlockId) && result.operationId === entry.operationId && result.pages.some(page => page.id === entry.pageId);
+      const message = verified ? `Verified the saved write on the original Notion page. Block ${result.verifiedBlockId}.` : result.error || "The operation is still unconfirmed. Keep its original reference for the next check.";
       setWs(current => {
         const latest = current.recovery?.find(item => item.id === entry.id && item.state === "open");
         if (!latest || latest.operationId !== entry.operationId || latest.workspaceId !== entry.workspaceId || latest.pageId !== entry.pageId) return current;
-        if (verified) return closeRecovery(current, entry.id, "resolved");
+        if (verified) return saveRecovery(current, { ...latest, message, outcome: "verified", state: "resolved" });
         return saveRecovery(current, { ...latest, message, outcome: result.outcome ?? latest.outcome });
       });
       return message;
@@ -4110,7 +4111,7 @@ ${message.content}`;
     if (finished) await releaseNextCue(made.chat.id);
   }
 
-  async function startResearch(question = researchText, retry?: ResearchReport, operationId = crypto.randomUUID(), projectId: string | null = active?.projectId ?? null) {
+  async function startResearch(question = researchText, retry?: ResearchReport, operationId = crypto.randomUUID(), projectId: string | null = retry ? retry.projectId ?? null : active?.projectId ?? null) {
     const query = question.trim();
     if (turnOwner.current !== draftOwner || !draftOwner) return;
     if (!query || researchFlight.current) return;
@@ -4124,14 +4125,14 @@ ${message.content}`;
     const researchGeneration = researchRunGuard.current.begin();
     setResearchPending(true);
     try {
-      const result: ResearchResult = await searchWeb({ data: { query, operationId, projectId, freeOnly: researchFreeOnly, deep: researchDepth === "auto" ? undefined : researchDepth === "deep", routeFingerprint: retry?.providerIdentity?.routeFingerprint, retryQueries: retry?.steps?.filter((step) => !step.ok).map((step) => step.query) } });
+      const result: ResearchResult = await searchWeb({ data: { query, operationId, projectId, expectedOwnerId: draftOwner, researchEvidence: true, saveToAccount: !retry || Boolean(retry.accountReceipt), reportId: retry?.accountReceipt?.reportId, expectedRevision: retry?.accountReceipt?.revision, freeOnly: researchFreeOnly, deep: researchDepth === "auto" ? undefined : researchDepth === "deep", routeFingerprint: retry?.providerIdentity?.routeFingerprint, retryQueries: retry?.steps?.filter((step) => !step.ok).map((step) => step.query) } });
       if (!draftOwner || turnOwner.current !== draftOwner || !researchRunGuard.current.current(researchGeneration)) return;
       setError(null);
       setWs((prev) => pushAudit(prev, result.configured && result.ok ? "research_result" : "research_refused", "search", result.ok ? `${result.citations.length} sources` : "no citation"));
-      if (!result.ok) {
+      if (!result.ok && (!retry || !result.steps?.length)) {
         reportFailure(result.error || "Research refused. No citations were created.", "research_failed", "search", null, "none", null, { operationId, subsystem: "research", stage: "response", operationKind: "generation", retryPolicy: "review", outcome: result.partial ? "partial" : "unknown", provider: result.route?.provider, bindings: { reportId: result.persistence?.reportId, revision: result.route?.configurationRevision } });
       } else {
-        const report = makeResearchReport(query, result, retry);
+        const report = { ...makeResearchReport(query, result, retry), projectId };
         setActiveResearchId(report.id);
         setResearchReportQuestion(query);
         setResearchCitations(report.citations);
@@ -5156,7 +5157,7 @@ ${message.content}`;
     const current = () => request === notionSearchRequest.current.settings && epoch === notionEpoch.current && turnOwner.current === draftOwner;
     let message: string;
     try {
-      const result = await notionCommand({ data: { text: `Search my Notion for ${query}`, confirmed: false, pageId: null } });
+      const result = await notionCommand({ data: { ownerId: draftOwner ?? undefined, text: `Search my Notion for ${query}`, confirmed: false, pageId: null } });
       if (!current()) return;
       if (result.ok) {
         setNotionPages(result.pages);
@@ -8873,14 +8874,14 @@ ${message.content}`;
                 <textarea id="research-question" value={researchText} onChange={(event) => setResearchText(event.target.value)} placeholder="What do you want to research?" rows={3} className="input-glow mt-2 w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm" />
                 <label className="mt-2 flex flex-wrap items-center gap-2 text-sm">Research depth
                   <select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={researchDepth} disabled={researchPending} onChange={(event) => setResearchDepth(event.target.value as typeof researchDepth)}>
-                    <option value="auto">Automatic</option><option value="quick">Quick · one search</option><option value="deep">Deep · up to three searches</option>
+                    <option value="auto">Automatic</option><option value="quick">Quick · one search</option><option value="deep">Deep · up to three searches and eight source checks</option>
                   </select>
                 </label>
                 <p className="mt-2 text-sm text-muted">{researchFreeOnly ? "Free-only selection. No verified free search provider is available." : `Research provider: ${searchProvider}. Provider usage may be billed.`}</p>
                 <button type="button" className="mt-3 min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" disabled={ws.halted || researchFreeOnly || searchProvider === "Unavailable" || searchProvider === "Checking search route" || researchPending || !researchText.trim()} onClick={() => void startResearch()}>
                   {researchPending ? "Searching…" : "Start research"}
                 </button>
-                {researchPending && <ResourceState phase="loading" title="Research in progress">Returned evidence will be saved for this account. Stopping the display does not assert that provider billing stopped.</ResourceState>}
+                {researchPending && <ResourceState phase="loading" title="Research in progress">Account storage is attempted for this dedicated research. Stopping the display does not assert that provider billing stopped.</ResourceState>}
                 {researchPending && <button type="button" className="ml-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { setNotice(researchRunGuard.current.cancel()); researchFlight.current = false; setResearchPending(false); }}>Stop waiting</button>}
                 {researchReportQuestion && <h3 className="mt-3 font-semibold">{researchReportQuestion}</h3>}
                 {researchNote ? <p className="mt-3 text-sm text-muted">{researchNote}</p> : null}
@@ -8930,7 +8931,17 @@ ${message.content}`;
                 </div>
               </div>
               <div className="mt-4" hidden={researchBand !== "saved"}>
-                <h3 className="font-semibold">Saved research · {researchHistory.length}</h3>
+                <h3 className="font-semibold">Browser research copies · {researchHistory.length}</h3>
+                {researchBand === "saved" && <ResearchLibrary key={draftOwner ?? "signed-out"} ownerKey={draftOwner} accessToken={getBearerToken()} onOpen={(item) => {
+                  if (!draftOwner || turnOwner.current !== draftOwner) return;
+                  // Reopening an account revision creates or reuses an explicitly browser-local copy.
+                  // It never overwrites an independently edited local report.
+                  const existing = researchHistory.find(row => row.accountReceipt?.reportId === item.reportId && row.accountReceipt.revision === item.revision);
+                  const report: ResearchReport = existing ?? { ...makeResearchReport(item.question, item.result), id: crypto.randomUUID(), projectId: item.projectId, accountReceipt: { reportId: item.reportId, revision: item.revision } };
+                  const saved = saveResearchReport(localStorage, draftOwner, researchHistory, report);
+                  setResearchHistory(saved.history); if (!saved.saved) setError(saved.error);
+                  setActiveResearchId(report.id); setResearchText(report.question); setResearchReportQuestion(report.question); setResearchNote(report.summary); setResearchCitations(report.citations); setResearchSteps(report.steps); setResearchBand("search");
+                }} />}
                 <ul className="my-3 space-y-2">{researchHistory.map((report) => <li key={report.id}><button type="button" className="min-h-11 text-left text-sm text-accent" onClick={() => { setActiveResearchId(report.id); setResearchText(report.question); setResearchReportQuestion(report.question); setResearchNote(report.summary); setResearchCitations(report.citations); setResearchSteps(report.steps); setResearchBand("search"); }}>{report.question} · version {report.version} · {stamp(report.at)}</button></li>)}</ul>
                 <ResearchPanel workspace={ws} onUse={setResearchText} start="saved" />
               </div>

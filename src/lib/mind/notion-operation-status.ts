@@ -28,7 +28,7 @@ export function classifyNotionFailure(operation: NotionOperation, status: number
   const kind = status === 401 ? "authorization"
     : status === 403 && /block.*limit|limit.*block|workspace.*limit|maximum.*blocks/i.test(message) ? "block_limit"
     : status === 403 && /permission|access|capabilit|not authorized/i.test(message) ? "permission"
-    : status === 0 || status === 429 || status >= 500 ? "unavailable" : "other";
+    : status === 0 || status === 408 || status === 429 || status >= 500 ? "unavailable" : "other";
   const recovery = kind === "authorization" || kind === "permission" ? "review_access"
     : kind === "block_limit" ? "workspace_limit" : kind === "unavailable" ? "retry" : "inspect";
   return { operation, httpStatus: status, code, kind, recovery };
@@ -36,8 +36,9 @@ export function classifyNotionFailure(operation: NotionOperation, status: number
 
 export function notionObservationMessage(row: NotionOperationObservation, currentGeneration?: string): string {
   const target = row.pageTitle ? ` on “${row.pageTitle}”` : "";
-  if (row.ok) return `Last ${row.operation}${target} succeeded.`;
+  // An observation belongs to the authorization that produced it, even when it was successful.
   if (currentGeneration && currentGeneration !== row.grantGeneration) return `Access updated; ${row.operation}${target} has not been verified with this authorization. Review the action again.`;
+  if (row.ok) return `Last ${row.operation}${target} succeeded.`;
   if (row.wrote) return `Notion accepted the append${target}, but verification is incomplete. Inspect the page before trying another write.`;
   if (row.failure?.kind === "permission") return `Last ${row.operation}${target} was denied. Review this workspace’s page access and ${row.operation === "append" ? "Insert content capability" : "read permission"}. Other permitted actions remain available.`;
   if (row.failure?.kind === "block_limit") return `Last ${row.operation}${target} hit a workspace block limit. Review the workspace limit; reconnecting may not help.`;

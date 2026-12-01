@@ -4,10 +4,11 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fairResearchCitations, performDeepResearch, type ResearchSource } from "./research.ts";
-import { inspectResearchSource, enrichResearchResult } from "./research-evidence.server.ts";
+import { inspectResearchSource, enrichResearchResult, buildEvidenceReport } from "./research-evidence.server.ts";
 import { searchWithGrok } from "./xai-search.ts";
 import { researchConfigFingerprint, assertResearchRetry } from "./research-service.server.ts";
 import { researchFollowupContext, mergeResearchEvidence } from "./research-followup.ts";
+import { mergeSourceObservations } from "./research-evidence-merge.ts";
 import { loadSkillPreferences, saveSkillPreferences, skillPreferenceKey } from "./skill-preferences.ts";
 import { listInstructionMetadata, reviewedInstructionPreferences, selectReviewedInstructions } from "./skill-instructions.server.ts";
 import { planSkillUse } from "./skill-plan.ts";
@@ -102,4 +103,80 @@ test("AA035 multi-skill planning is bounded, explains dependencies, and grants n
   const disabled = planSkillUse("projects and notes", { automatic: { notes: false } });
   assert(!disabled.steps.some((step) => step.skillId === "notes")); assert(disabled.omitted.some((item) => item.includes("disabled")));
   const external = planSkillUse("Use Gmail and Notion"); assert(external.steps.every((step) => step.status === "blocked"));
+});
+
+
+test("provider synthesis never assigns all discovered links to every claim", () => {
+  const first = { title: "First", url: "https://example.com/first" };
+  const second = { title: "Second", url: "https://example.com/second" };
+  const report = buildEvidenceReport({ ok: true, configured: true, citations: [first, second], error: "", providerAnswer: "Unattributed synthesis.", claims: [{ text: "A provider-cited statement.", sourceUrls: [first.url, first.url, "https://example.com/unreturned"], kind: "provider-cited" }] }, "quick");
+  assert.deepEqual(report.findings.map(({ text, sourceUrls }) => ({ text, sourceUrls })), [{ text: "Unattributed synthesis.", sourceUrls: [] }, { text: "A provider-cited statement.", sourceUrls: [first.url] }]);
+  assert.ok(report.findings.every((finding) => finding.status === "provider-synthesis"));
+});
+
+
+test("failed research rechecks retain inspected passages, exact claims and all evidence beyond display limits", () => {
+  const oldSource: ResearchSource = { ...source, status: "inspected", fetchedAt: "2026-01-01T00:00:00Z", contentHash: "fixture-hash", excerpt: "The original inspected passage." };
+  const extras = Array.from({ length: 30 }, (_, index): ResearchSource => ({ ...source, url: `https://example.org/${index}` }));
+  const previous = { ok: true, configured: true, citations: [oldSource, ...extras.slice(0, 23)], evidence: [oldSource, ...extras], error: "", providerAnswer: "Original answer.", claims: [{ text: "Original claim", sourceUrls: [oldSource.url], kind: "provider-cited" as const }], steps: [{ query: "q", ok: true, count: 24 }] };
+  const next = { ok: false, configured: true, citations: [], evidence: [{ ...oldSource, status: "inaccessible" as const, fetchedAt: null, contentHash: null, excerpt: "", error: "Source unavailable", at: "2026-01-02T00:00:00Z" }], error: "Search failed", steps: [{ query: "q", ok: false, count: 0 }] };
+  const merged = mergeResearchEvidence(previous, next);
+  assert.equal(merged.citations.length, 24);
+  assert.equal(merged.evidence?.length, 31);
+  assert.equal(merged.evidence?.[0].contentHash, "fixture-hash");
+  assert.equal(merged.evidence?.[0].latestCheck?.status, "inaccessible");
+  assert.equal(merged.claims?.[0].text, "Original claim");
+  assert.equal(merged.providerAnswer, "Original answer.");
+  assert.equal(merged.steps?.[0].ok, true);
+  assert.equal(merged.attempts?.length, 2);
+  assert.equal(merged.attempts?.[1].ok, false);
+  assert.equal(merged.partial, true);
+  const report = buildEvidenceReport(merged, "deep");
+  assert.ok(report.uncertainties.some((line) => line.includes("not reverify")));
+  assert.ok(report.findings.some((finding) => finding.text === oldSource.excerpt));
+});
+
+test("a failed direct reinspection preserves its historical capture and reports the actual check time", async () => {
+  const old: ResearchSource = { ...source, status: "inspected", fetchedAt: "2026-01-01T00:00:00Z", contentHash: "fixture-hash", excerpt: "A historical source passage that remains available." };
+  const current = await inspectResearchSource(old, { lookup: publicLookup, now: () => new Date("2026-01-03T00:00:00Z"), fetchSource: async () => ({ status: 503, type: "text/plain", location: null, text: "" }) });
+  assert.equal(current.contentHash, old.contentHash);
+  assert.equal(current.fetchedAt, old.fetchedAt);
+  assert.equal(current.latestCheck?.at, "2026-01-03T00:00:00.000Z");
+  assert.equal(current.latestCheck?.status, "inaccessible");
+  const malformed = mergeSourceObservations([current], [{ ...old, at: "2026-01-04T00:00:00Z", fetchedAt: null, contentHash: null, excerpt: "" }])[0];
+  assert.equal(malformed.contentHash, old.contentHash);
+  assert.equal(malformed.latestCheck?.status, "inaccessible");
+  const lateSuccess = mergeSourceObservations([malformed], [{ ...old, fetchedAt: "2026-01-02T00:00:00Z", contentHash: "late-success" }])[0];
+  assert.equal(lateSuccess.contentHash, "late-success");
+  assert.equal(lateSuccess.latestCheck?.at, "2026-01-04T00:00:00Z");
+  const fresh = mergeSourceObservations([lateSuccess], [{ ...old, fetchedAt: "2026-01-05T00:00:00Z", contentHash: "fresh" }])[0];
+  assert.equal(fresh.latestCheck, undefined);
+  assert.equal(fresh.contentHash, "fresh");
+  const report = await enrichResearchResult({ ok: true, configured: true, citations: [source], evidence: [current], error: "" }, "offline", "quick");
+  assert.match(report.summary!, /1 source passages were retrieved directly/);
+  assert.match(report.summary!, /historical captures/);
+  assert.doesNotMatch(report.summary!, /has not independently opened/);
+});
+
+test("follow-up context explicitly states omitted sources and truncated synthesis", () => {
+  const evidence = Array.from({ length: 11 }, (_, index) => ({ ...source, url: `https://example.org/${index}` }));
+  const context = researchFollowupContext("offline", { ok: true, configured: true, citations: evidence, evidence, error: "", providerAnswer: "a".repeat(12001) });
+  const payload = JSON.parse(context.slice(context.indexOf("\n\n") + 2));
+  assert.equal(payload.totalSources, 11);
+  assert.equal(payload.omittedSources, 3);
+  assert.equal(payload.sources.length, 8);
+  assert.equal(payload.providerAnswerTruncated, true);
+});
+
+
+test("bounded inspection respects the emergency boundary before each batch", async () => {
+  const citations = Array.from({ length: 5 }, (_, index) => ({ ...source, url: `https://example.com/${index}` }));
+  let reads = 0, checks = 0;
+  const result = await enrichResearchResult({ ok: true, configured: true, error: "", citations }, "offline", "deep", {
+    beforeInspect: async () => ++checks === 1, lookup: publicLookup,
+    fetchSource: async () => { reads++; return { status: 200, type: "text/plain", location: null, text: "This is a sufficiently long retrieved fixture source passage." }; },
+  });
+  assert.equal(reads, 2);
+  assert.equal(result.evidence?.filter(item => item.status === "inspected").length, 2);
+  assert.ok(result.report?.uncertainties.some(line => line.includes("emergency-stop boundary")));
 });

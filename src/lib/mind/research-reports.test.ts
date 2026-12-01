@@ -109,3 +109,42 @@ it("retains all deep-search sources, per-query answers and route identity in the
   });
   assert.equal(retry.steps?.length, 1);
 });
+
+
+it("saved research revisions preserve older inspections and permit explicit claims from retained off-list evidence", () => {
+  const first = initial();
+  const observed = { title: "Retained page", url: "https://example.org/retained", query: "storage", status: "inspected" as const, excerpt: "Verified as a retrieved passage, not a true claim.", fetchedAt: "2026-01-01T00:00:00Z", contentHash: "fixture-hash" };
+  const saved = makeResearchReport(first.question, { ok: true, configured: true, error: "", citations: first.citations, evidence: [observed] }, first);
+  const next = makeResearchReport(first.question, { ok: false, configured: true, error: "Unavailable", citations: [], evidence: [{ ...observed, status: "inaccessible", excerpt: "", fetchedAt: null, contentHash: null, at: "2026-01-02T00:00:00Z" }] }, saved);
+  assert.equal(next.evidence?.[0].contentHash, "fixture-hash");
+  assert.equal(next.evidence?.[0].latestCheck?.status, "inaccessible");
+  assert.equal(next.versions?.at(-1)?.evidence?.[0].status, "inspected");
+  assert.ok(addResearchClaim(next, { text: "A reviewed interpretation", sourceUrls: [observed.url], kind: "interpretation" }));
+});
+
+it("adding a claim creates a new immutable report version", () => {
+  const report = initial();
+  const next = addResearchClaim(report, { text: "New interpretation", kind: "interpretation", sourceUrls: [report.citations[0].url] })!;
+  assert.equal(next.version, report.version + 1);
+  assert.equal(next.versions?.at(-1)?.version, report.version);
+  assert.equal(next.versions?.at(-1)?.claims?.length ?? 0, 0);
+  assert.equal(next.claims?.length, 1);
+  const reference = researchAttachment(report).reference;
+  assert.equal(researchReferencesInText(`Research reference ${reference.reportId} · version ${reference.version}`, [next])[0]?.version, report.version);
+});
+
+it("account receipt is distinct from local report versions and Markdown retains historical evidence status", () => {
+  const first = initial();
+  const source = { ...first.citations[0], query: "fixture", status: "inspected" as const, excerpt: "A retained passage.", fetchedAt: "2026-01-01T00:00:00Z", contentHash: "fixture-hash", latestCheck: { status: "inaccessible" as const, at: "2026-01-02T00:00:00Z" } };
+  const report = makeResearchReport(first.question, { ok: true, configured: true, error: "", citations: first.citations, evidence: [source], persistence: { saved: true, reportId: "account-report", revision: 4 } });
+  const annotated = addResearchClaim(report, { kind: "interpretation", text: "Local finding", sourceUrls: [source.url] })!;
+  assert.equal(annotated.accountReceipt?.revision, 4);
+  assert.equal(annotated.version, 2);
+  assert.match(researchReportMarkdown(annotated), /earlier evidence retained, not reverified/);
+  assert.match(researchAttachment(annotated).text, /Retrieved passage/);
+  const failed = makeResearchReport(report.question, { ok: false, configured: true, error: "Retry failed", citations: [], steps: [{ query: "fixture", ok: false, count: 0 }], persistence: { saved: false, error: "Account save failed" } }, annotated);
+  assert.equal(failed.accountReceipt?.revision, 4);
+  assert.equal(failed.accountSaveError, "Account save failed");
+  assert.match(failed.summary, /Retry failed/);
+  assert.equal(failed.evidence?.[0].contentHash, "fixture-hash");
+});

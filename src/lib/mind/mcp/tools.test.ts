@@ -34,6 +34,33 @@ describe("mcp tools", () => {
     assert.match(append.text, /not configured/i);
   });
 
+  it("legacy direct Notion MCP writes refuse dispatch even with a credential and duplicate calls", async () => {
+    let calls = 0;
+    const input = { pageIdOrUrl: "40b1aa27632381768d58cde0731f142a", heading: "Fixture heading", markdown: "Full body ".repeat(600), token: "synthetic-token", ownerId: "fixture-owner", fetch: async () => { calls++; throw new Error("must not dispatch"); } };
+    for (let i = 0; i < 2; i++) {
+      const result = await notionAppendSection(input);
+      assert.equal(result.ok, false);
+      assert.match(result.text, /durable, owner-approved write receipt/);
+      assert.equal((result.data as { dispatched?: boolean }).dispatched, false);
+      assert.doesNotMatch(result.text, /synthetic-token/);
+    }
+    assert.equal(calls, 0);
+  });
+
+  it("Notion MCP reads disclose partial pages and reject malformed responses and private error bodies", async () => {
+    const input = { pageIdOrUrl: "40b1aa27632381768d58cde0731f142a", token: "synthetic-token" };
+    const partial = await notionReadPage({ ...input, fetch: async () => ({ ok: true, status: 200, json: async () => ({ results: [{ type: "paragraph", paragraph: { rich_text: [{ plain_text: "Known text" }] }, has_children: true }], has_more: true }) }) });
+    assert.equal(partial.ok, true);
+    assert.match(partial.text, /Partial Notion text preview/);
+    assert.match(partial.text, /Known text/);
+    assert.equal((partial.data as { partial?: boolean }).partial, true);
+    const malformed = await notionReadPage({ ...input, fetch: async () => ({ ok: true, status: 200, json: async () => null }) });
+    assert.equal(malformed.ok, false);
+    const denied = await notionReadPage({ ...input, fetch: async () => ({ ok: false, status: 403, json: async () => ({ message: "private-page-content synthetic-token" }) }) });
+    assert.equal(denied.ok, false);
+    assert.doesNotMatch(denied.text, /private-page-content|synthetic-token/);
+  });
+
   it("returns no paired PC when the agent URL is unset", async () => {
     const result = await pcRunShell({ command: "pwd", env: {}, confirm: true });
     assert.equal(result.ok, false);

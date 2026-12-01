@@ -28,6 +28,8 @@ test("long-page append verifies its returned block ID and retry only reads that 
   // Fresh request/store instance after a simulated reload reads the same durable operation.
   const recovered = await runNotionTurn({ ...input, confirmed: false, operationId: held.operationId });
   assert.equal(recovered.verified, true);
+  assert.equal(recovered.verifiedBlockId, "appended-51");
+  assert.equal(accepted.verifiedBlockId, undefined);
   assert.equal(calls.filter((call) => call.startsWith("PATCH")).length, 1);
   assert.equal(calls.some((call) => call.includes("children?page_size=50")), false);
 });
@@ -44,6 +46,7 @@ test("lost write acknowledgement becomes uncertain and cannot dispatch again", a
   const held = await runNotionTurn({ ...input, confirmed: false });
   const failed = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
   assert.equal(failed.outcome, "uncertain");
+  assert.equal(failed.verifiedBlockId, undefined);
   assert.doesNotMatch(failed.error, /Nothing was changed/);
   const again = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
   assert.equal(again.recovery, "verify_existing");
@@ -115,4 +118,77 @@ test("long multiline approval writes the complete reviewed content and checks it
   const tooLong = await runNotionTurn({ ...input, text: input.text + "x".repeat(8000), confirmed: true });
   assert.equal(tooLong.ok, false);
   assert.equal(writes, 1);
+});
+
+// Research reliability regression: read previews must disclose bounded coverage.
+test("long Notion reads disclose omitted blocks and keep their original destination", async () => {
+  const calls: string[] = [];
+  const result = await runNotionTurn({ token: "fixture", disabled: false, text: "Read Notion page Roadmap", confirmed: false, pageId: "p1", fetch: async (url, init) => {
+    calls.push(String(init?.method));
+    return { ok: true, status: 200, json: async () => url.endsWith("/pages/p1") ? page : { results: [block("a".repeat(4100)), { ...block("parent"), has_children: true }], has_more: true, next_cursor: "next" } };
+  } });
+  assert.equal(result.ok, true);
+  assert.equal(result.content.length, 4000);
+  assert.match(result.error, /Partial Notion text preview/);
+  assert.equal(result.pages[0].id, "p1");
+  assert.deepEqual(calls, ["GET", "GET"]);
+});
+
+test("malformed Notion read is not an empty successful page", async () => {
+  const result = await runNotionTurn({ token: "fixture", disabled: false, text: "Read Notion page Roadmap", confirmed: false, pageId: "p1", fetch: async (url) => ({ ok: true, status: 200, json: async () => url.endsWith("/pages/p1") ? page : null }) });
+  assert.equal(result.ok, false);
+  assert.equal(result.recovery, "retry_read");
+});
+
+test("Notion 429 includes safe wait guidance, never resubmits the same write", async () => {
+  let writes = 0;
+  const input = { token: "fixture", disabled: false, text, pageId: "p1", workspaceId: "A", operationStore: memoryStore().store, fetch: async (url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") { writes++; return { ok: false, status: 429, headers: new Headers({ "retry-after": "17" }), json: async () => ({ code: "rate_limited" }) }; }
+    assert.ok(url.endsWith("/pages/p1"));
+    return { ok: true, status: 200, json: async () => page };
+  } };
+  const held = await runNotionTurn({ ...input, confirmed: false });
+  const result = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
+  assert.match(result.error, /Wait at least 17 seconds/);
+  assert.equal(result.outcome, "rejected");
+  await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
+  assert.equal(writes, 1);
+});
+
+test("Notion 408 and multiple block identities cannot falsely verify or replay an append", async () => {
+  for (const status of [408, 200]) {
+    let writes = 0;
+    const input = { token: "fixture", disabled: false, text, pageId: "p1", workspaceId: "A", operationStore: memoryStore().store, fetch: async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") { writes++; return { ok: status === 200, status, json: async () => ({ results: [block("new note", "one"), block("new note", "two")] }) }; }
+      assert.ok(url.endsWith("/pages/p1"));
+      return { ok: true, status: 200, json: async () => page };
+    } };
+    const held = await runNotionTurn({ ...input, confirmed: false });
+    const result = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
+    assert.equal(result.verified, false);
+    assert.equal(result.outcome, status === 408 ? "uncertain" : "accepted");
+    const again = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
+    assert.equal(again.verified, false);
+    assert.equal(writes, 1);
+  }
+});
+
+
+test("Notion receipt never verifies archived, trashed, or malformed multi-result blocks", async () => {
+  for (const mode of ["archived", "trashed", "malformed-extra"] as const) {
+    let writes = 0;
+    const input = { token: "fixture", disabled: false, text, pageId: "p1", workspaceId: "A", operationStore: memoryStore().store, fetch: async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") { writes++; return { ok: true, status: 200, json: async () => ({ results: mode === "malformed-extra" ? [block("new note"), {}] : [block("new note")] }) }; }
+      if (url.endsWith("/pages/p1")) return { ok: true, status: 200, json: async () => page };
+      assert.ok(url.endsWith("/blocks/appended-51"));
+      return { ok: true, status: 200, json: async () => ({ ...block("new note"), archived: mode === "archived", in_trash: mode === "trashed" }) };
+    } };
+    const held = await runNotionTurn({ ...input, confirmed: false });
+    const result = await runNotionTurn({ ...input, confirmed: true, operationId: held.operationId });
+    assert.equal(result.verified, false);
+    assert.equal(result.verifiedBlockId, undefined);
+    const checked = await runNotionTurn({ ...input, confirmed: false, recoverOnly: true, operationId: held.operationId });
+    assert.equal(checked.verified, false);
+    assert.equal(writes, 1);
+  }
 });

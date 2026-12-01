@@ -1,8 +1,9 @@
 import type { ResearchCitation, ResearchResult } from "./research.ts";
+import { mergeSearchCoverage, mergeSourceObservations } from "./research-evidence-merge.ts";
 
 export type ResearchClaim = { id: string; text: string; sourceUrls: string[]; kind: "direct-evidence" | "interpretation" | "hypothesis" | "provider-cited"; addedAt: string };
-export type ResearchReportVersion = { version: number; summary: string; citations: ResearchCitation[]; steps?: ResearchResult["steps"]; evidence?: ResearchResult["evidence"]; at: string; claims?: ResearchClaim[] };
-export type ResearchReport = ResearchReportVersion & { id: string; question: string; providerIdentity?: ResearchResult["providerIdentity"]; versions?: ResearchReportVersion[] };
+export type ResearchReportVersion = { version: number; summary: string; citations: ResearchCitation[]; steps?: ResearchResult["steps"]; attempts?: ResearchResult["attempts"]; evidence?: ResearchResult["evidence"]; at: string; claims?: ResearchClaim[] };
+export type ResearchReport = ResearchReportVersion & { id: string; question: string; providerIdentity?: ResearchResult["providerIdentity"]; versions?: ResearchReportVersion[]; accountReceipt?: { reportId: string; revision: number }; accountSaveError?: string; projectId?: string | null };
 export type ResearchReference = { reportId: string; version: number; question: string; at: string };
 export const researchArchiveKey = (owner: string) => `amcos.research.v2.${owner}`;
 
@@ -24,23 +25,25 @@ function distinctSources(before: ResearchCitation[], after: ResearchCitation[]) 
 
 /** Recovery adds evidence; a completion counter never replaces substantive findings. */
 export function makeResearchReport(question: string, result: ResearchResult, previous?: ResearchReport, at = new Date().toISOString()): ResearchReport {
-  const steps = previous?.steps ? previous.steps.map((step) => result.steps?.find((next) => next.query === step.query) ?? step) : result.steps;
-  const additions = (result.steps ?? []).filter((step) => !steps?.some((current) => current.query === step.query));
-  const allSteps = steps ? [...steps, ...additions] : undefined;
+  const allSteps = previous?.steps || result.steps ? mergeSearchCoverage(previous?.steps ?? [], result.steps ?? []) : undefined;
   const before = previous?.summary.trim() || "";
-  const after = result.summary?.trim() || "";
+  const after = result.summary?.trim() || (!result.ok && result.error ? `Search attempt did not return new evidence: ${result.error}` : "");
   const summary = before && after && before !== after ? `${before}\n\nRecovered evidence:\n${after}` : before || after;
   const version = (previous?.version ?? (previous ? 1 : 0)) + 1;
   const citations = distinctSources(previous?.citations ?? [], result.citations.map((source) => ({ ...source, retrievedAt: source.retrievedAt || at, query: source.query || question, verification: source.verification || "search-result-only" })));
-  const evidence = [...new Map([...(previous?.evidence ?? []), ...(result.evidence ?? [])].map((source) => [source.url, source])).values()];
-  const sourceUrls = new Set(citations.map((source) => source.url));
+  const evidence = mergeSourceObservations(previous?.evidence ?? [], result.evidence ?? []);
+  const attempts = [...(previous?.attempts ?? previous?.steps ?? []), ...(result.attempts ?? result.steps ?? [])];
+  const receipt = result.persistence?.saved && result.persistence.reportId && Number.isSafeInteger(result.persistence.revision) && result.persistence.revision! > 0
+    ? { reportId: result.persistence.reportId, revision: result.persistence.revision! } : previous?.accountReceipt;
+  const sourceUrls = new Set([...citations, ...evidence].map((source) => source.url));
   const claims = [...(previous?.claims ?? [])];
   for (const claim of result.claims ?? []) {
     const urls = claim.sourceUrls.filter((url) => sourceUrls.has(url));
     if (urls.length && !claims.some((old) => old.text === claim.text && JSON.stringify(old.sourceUrls) === JSON.stringify(urls))) claims.push({ ...claim, sourceUrls: urls, id: crypto.randomUUID(), addedAt: at });
   }
-  return { id: previous?.id || crypto.randomUUID(), question, summary, citations, evidence, steps: allSteps, at, version, providerIdentity: result.providerIdentity ?? previous?.providerIdentity,
-    claims, versions: previous ? [...(previous.versions ?? []), { version: previous.version || 1, summary: previous.summary, citations: previous.citations, evidence: previous.evidence, steps: previous.steps, claims: previous.claims, at: previous.at }] : [] };
+  return { id: previous?.id || receipt?.reportId || crypto.randomUUID(), question, summary, citations, evidence, steps: allSteps, attempts, at, version, providerIdentity: result.providerIdentity ?? previous?.providerIdentity,
+    accountReceipt: receipt, accountSaveError: result.persistence?.saved === false ? result.persistence.error : result.persistence?.saved ? undefined : previous?.accountSaveError,
+    projectId: previous?.projectId, claims, versions: previous ? [...(previous.versions ?? []), { version: previous.version || 1, summary: previous.summary, citations: previous.citations, evidence: previous.evidence, steps: previous.steps, attempts: previous.attempts, claims: previous.claims, at: previous.at }] : [] };
 }
 
 /** Portable report with evidence numbering shared by findings and the bibliography. */
@@ -69,12 +72,20 @@ export function researchReportMarkdown(report: ResearchReport): string {
     if (/^https?:\/\//i.test(source.url)) lines.push(`   <${source.url.replace(/[<>\s]/g, encodeURIComponent)}>`);
     if (source.retrievedAt) lines.push(`   Retrieved ${plain(source.retrievedAt)}`);
     if (source.publishedAt) lines.push(`   Published ${plain(source.publishedAt)}`);
+    const observed = report.evidence?.find(item => item.url === source.url);
+    if (observed) {
+      lines.push(`   Evidence status: ${plain(observed.status)}`);
+      if (observed.fetchedAt) lines.push(`   Retrieved passage at ${plain(observed.fetchedAt)}`);
+      if (observed.contentHash) lines.push(`   Content hash: ${plain(observed.contentHash)}`);
+      if (observed.latestCheck) lines.push(`   Later lookup: ${plain(observed.latestCheck.status)}; earlier evidence retained, not reverified.`);
+    }
     if (source.excerpt) lines.push("", ...plain(source.excerpt).split("\n").map((line) => `   > ${line}`));
     lines.push("");
   }
-  if (report.steps?.length) {
+  const history = report.attempts?.length ? report.attempts : report.steps;
+  if (history?.length) {
     lines.push("## Search history", "");
-    for (const step of report.steps) {
+    for (const step of history) {
       lines.push(`- ${plain(step.query)} · ${step.status ?? (step.ok ? "succeeded" : "failed")} · ${step.count} sources${step.error ? ` · ${plain(step.error)}` : ""}`);
     }
     lines.push("");
@@ -110,10 +121,12 @@ export function loadResearchReports(storage: Pick<Storage, "getItem">, owner: st
 export function addResearchClaim(report: ResearchReport, input: { text: string; sourceUrls: string[]; kind: ResearchClaim["kind"] }): ResearchReport | null {
   const text = input.text.trim();
   if (!text || text.length > 4000) return null;
-  const valid = new Set(report.citations.map((source) => source.url));
+  const valid = new Set([...report.citations, ...(report.evidence ?? [])].map((source) => source.url));
   const sourceUrls = [...new Set(input.sourceUrls)].filter((url) => valid.has(url));
   if (input.kind !== "hypothesis" && !sourceUrls.length) return null;
-  return { ...report, claims: [...(report.claims ?? []), { id: crypto.randomUUID(), text, sourceUrls, kind: input.kind, addedAt: new Date().toISOString() }] };
+  const at = new Date().toISOString();
+  const previous = { version: report.version || 1, summary: report.summary, citations: report.citations, evidence: report.evidence, steps: report.steps, attempts: report.attempts, claims: report.claims, at: report.at };
+  return { ...report, version: previous.version + 1, at, versions: [...(report.versions ?? []), previous], claims: [...(report.claims ?? []), { id: crypto.randomUUID(), text, sourceUrls, kind: input.kind, addedAt: at }] };
 }
 
 /** Attach a stable version and a bounded evidence excerpt, never an invented source passage. */
@@ -122,13 +135,16 @@ export function researchAttachment(report: ResearchReport, question = "", budget
   const reference = { reportId: report.id, version: report.version || 1, question: report.question, at: report.at };
   const terms = question.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const score = (text: string) => terms.filter((term) => text.toLowerCase().includes(term)).length;
-  const sources = [...report.citations].sort((a, b) => score(`${b.title} ${b.excerpt || ""}`) - score(`${a.title} ${a.excerpt || ""}`));
-  let text = `Research reference ${report.id} · version ${reference.version}\nQuestion: ${report.question.slice(0, 300)}\nRetrieved: ${report.at}\nEvidence is search-result metadata unless independently verified.\n`;
+  const sources = distinctSources(report.citations, report.evidence ?? []).sort((a, b) => score(`${b.title} ${b.excerpt || ""}`) - score(`${a.title} ${a.excerpt || ""}`));
+  let text = `Research reference ${report.id} · version ${reference.version}\nQuestion: ${report.question.slice(0, 300)}\nRetrieved: ${report.at}\nSource passages are evidence to assess, not factual verification.\n`;
   const summary = report.summary.slice(0, Math.min(1500, Math.floor(budget / 2)));
   text += summary ? `Summary excerpt:\n${summary}\n` : "";
   let used = 0;
   for (const source of sources) {
-    const line = `\nSource: ${source.title}\n${source.url}${source.excerpt ? `\nProvider excerpt: ${source.excerpt}` : "\nNo source passage was returned."}\n`;
+    const observed = report.evidence?.find(item => item.url === source.url);
+    const status = observed?.status === "inspected" ? `Retrieved passage (${observed.fetchedAt ?? "capture time unknown"})` : "Provider excerpt (not independently inspected)";
+    const recheck = observed?.latestCheck ? `\nLater lookup: ${observed.latestCheck.status}; earlier evidence not reverified.` : "";
+    const line = `\nSource: ${source.title}\n${source.url}${source.excerpt ? `\n${status}: ${source.excerpt}` : "\nNo source passage was returned."}${recheck}\n`;
     if (text.length + line.length > budget) continue;
     text += line; used++;
   }

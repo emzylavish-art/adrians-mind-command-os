@@ -54,7 +54,7 @@ function richText(body: unknown): string {
     if (!payload || typeof payload !== "object") continue;
     const rich = (payload as { rich_text?: { plain_text?: string }[] }).rich_text;
     if (!Array.isArray(rich)) continue;
-    const text = rich.map((part) => part.plain_text ?? "").join("").trim();
+    const text = rich.map((part) => part && typeof part.plain_text === "string" ? part.plain_text : "").join("").trim();
     if (text) lines.push(text);
   }
   return lines.join("\n");
@@ -82,11 +82,9 @@ async function notionApi(
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) {
-    const message =
-      body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string"
-        ? (body as { message: string }).message
-        : `Notion returned ${response.status}.`;
-    return { ok: false, text: `${message} Nothing was invented.` };
+    // Provider error bodies may contain private page text or credentials. Never relay them.
+    const message = response.status === 401 ? "Notion authorization is invalid or expired." : response.status === 403 ? "Notion denied access to this page." : response.status === 429 ? "Notion rate limited this read. Wait before checking again." : `Notion returned HTTP ${response.status}.`;
+    return { ok: false, text: `${message} No page content was retrieved.` };
   }
   return { ok: true, body };
 }
@@ -110,8 +108,13 @@ export async function notionReadPage(input: {
   const fetchImpl = input.fetch ?? (globalThis.fetch as NotionFetch);
   const blocks = await notionApi(fetchImpl, token, `/blocks/${pageId}/children?page_size=50`, { method: "GET" });
   if (!blocks.ok) return { ok: false, status: "error", text: blocks.text };
-  const text = richText(blocks.body) || "(empty page)";
-  return { ok: true, status: "ok", text, data: { pageId } };
+  const body = blocks.body as { results?: unknown; has_more?: unknown } | null;
+  if (!body || !Array.isArray(body.results)) return { ok: false, status: "error", text: "Notion returned an unreadable page response. No page contents were verified." };
+  const fullText = richText(body);
+  const partial = body.has_more === true || fullText.length > 16000 || body.results.some((row: unknown) => !row || typeof row !== "object" || ("has_children" in row && row.has_children === true) || !richText({ results: [row] }));
+  const preview = fullText.slice(0, 16000) || (partial ? "(no readable top-level text in this preview)" : "(empty page)");
+  const notice = partial ? "Partial Notion text preview (up to 50 top-level blocks and 16,000 characters; nested or non-text content may be omitted). Open the original page for the full contents.\n\n" : "";
+  return { ok: true, status: "ok", text: notice + preview, data: { pageId, partial, returnedBlocks: body.results.length } };
 }
 
 export async function notionAppendSection(input: {
@@ -122,39 +125,14 @@ export async function notionAppendSection(input: {
   ownerId?: string;
   fetch?: NotionFetch;
 }): Promise<ToolResult> {
-  const token = input.token ?? await resolveNotionTokenPersistent(input.ownerId);
-  if (!token) {
-    return {
-      ok: false,
-      status: "error",
-      text: "Notion is not configured. Set NOTION_TOKEN or NOTION_API_KEY on the server. Nothing was written.",
-    };
-  }
+  // The legacy registry and HTTP MCP callers do not carry a server-validated,
+  // durable Notion operation approval. A model-supplied confirm flag or tool-call
+  // retry is not authority to write. Fail closed without even resolving a token.
+  if (input.token === "") return { ok: false, status: "error", text: "Notion is not configured. Nothing was written." };
   const pageId = parseNotionPageId(input.pageIdOrUrl);
   if (!pageId) return { ok: false, status: "error", text: "That is not a Notion page id or URL. Nothing was written." };
-  const heading = input.heading.trim().slice(0, 200);
-  const markdown = input.markdown.trim().slice(0, 4000);
-  if (!heading || !markdown) return { ok: false, status: "error", text: "Heading and markdown are required. Nothing was written." };
-  const fetchImpl = input.fetch ?? (globalThis.fetch as NotionFetch);
-  const wrote = await notionApi(fetchImpl, token, `/blocks/${pageId}/children`, {
-    method: "PATCH",
-    body: JSON.stringify({
-      children: [
-        {
-          object: "block",
-          type: "heading_2",
-          heading_2: { rich_text: [{ type: "text", text: { content: heading } }] },
-        },
-        {
-          object: "block",
-          type: "paragraph",
-          paragraph: { rich_text: [{ type: "text", text: { content: markdown.slice(0, 1900) } }] },
-        },
-      ],
-    }),
-  });
-  if (!wrote.ok) return { ok: false, status: "error", text: wrote.text };
-  return { ok: true, status: "ok", text: `Appended heading “${heading}” to page ${pageId}.`, data: { pageId, heading } };
+  if (!input.heading.trim() || !input.markdown.trim()) return { ok: false, status: "error", text: "Heading and markdown are required. Nothing was written." };
+  return { ok: false, status: "error", text: "Direct Notion MCP append is paused until it has a durable, owner-approved write receipt. Use the reviewed Notion append workflow in Chat with this exact page and full content. No request was sent.", data: { pageId, needsApproval: true, dispatched: false } };
 }
 
 /** Each pattern must match the WHOLE command (anchored both ends). */
@@ -990,7 +968,7 @@ export const BUILTIN_TOOL_DEFS = [
   },
   {
     name: "notion_append_section",
-    description: "Append a heading and markdown paragraph to a Notion page. Requires NOTION_TOKEN / NOTION_API_KEY.",
+    description: "Direct append is paused pending durable Notion approval. Use the reviewed Notion write workflow in Chat.",
   },
   {
     name: "pc_run_shell",

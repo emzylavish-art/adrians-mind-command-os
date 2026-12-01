@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { resolveAndPinMcpHostname, type DnsLookupFn } from "./mcp/http-dns-pin.ts";
-import type { ResearchDepth, ResearchEvidenceReport, ResearchResult, ResearchSource } from "./research.ts";
+import { researchSummary, type ResearchDepth, type ResearchEvidenceReport, type ResearchResult, type ResearchSource } from "./research.ts";
+import { isInspectedSource, mergeSourceObservations } from "./research-evidence-merge.ts";
 
 const MAX_SOURCE_BYTES = 128_000;
 type SourceResponse = { status: number; type: string; location: string | null; text: string };
@@ -64,20 +65,28 @@ export async function inspectResearchSource(source: ResearchSource, options: {
       if (Buffer.byteLength(response.text) > MAX_SOURCE_BYTES) throw new Error("Source exceeds the inspection size limit.");
       const excerpt = sourcePassage(response.text, source.query);
       if (excerpt.length < 35) throw new Error("No readable supporting passage was found.");
-      return { ...source, status: "inspected", excerpt, fetchedAt: (options.now?.() ?? new Date()).toISOString(), contentHash: createHash("sha256").update(response.text).digest("hex"), finalUrl: url.href, error: undefined };
+      const at = (options.now?.() ?? new Date()).toISOString();
+      return { ...source, status: "inspected", excerpt, at, fetchedAt: at, contentHash: createHash("sha256").update(response.text).digest("hex"), finalUrl: url.href, error: undefined, latestCheck: undefined };
     }
     throw new Error("Source redirected too many times.");
   } catch (error) {
-    return { ...source, status: "inaccessible", error: error instanceof Error ? error.message : "Source inspection failed.", fetchedAt: null, contentHash: null };
+    const failed: ResearchSource = { ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(), error: error instanceof Error ? error.message : "Source inspection failed.", fetchedAt: null, contentHash: null, latestCheck: undefined };
+    return mergeSourceObservations([source], [failed])[0];
   }
 }
 
 /** Extractive report: evidence and unresolved conflicts remain explicit; no model verification is invented. */
 export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth, createdAt = new Date().toISOString()): ResearchEvidenceReport {
   const evidence = result.evidence ?? [];
-  const inspected = evidence.filter((item) => item.status === "inspected");
+  const inspected = evidence.filter(isInspectedSource);
   const findings: ResearchEvidenceReport["findings"] = inspected.map((source) => ({ text: source.excerpt, sourceUrls: [source.url], status: "source-excerpt" }));
-  if (result.providerAnswer) findings.push({ text: result.providerAnswer, sourceUrls: result.citations.map((citation) => citation.url), status: "provider-synthesis" });
+  // Preserve the answer without implying every returned link supports every sentence.
+  if (result.providerAnswer) findings.push({ text: result.providerAnswer, sourceUrls: [], status: "provider-synthesis" });
+  const citationUrls = new Set([...result.citations, ...evidence].map((citation) => citation.url));
+  for (const claim of result.claims ?? []) {
+    const sourceUrls = [...new Set(claim.sourceUrls.filter((url) => citationUrls.has(url)))];
+    if (claim.text.trim() && sourceUrls.length) findings.push({ text: claim.text, sourceUrls, status: "provider-synthesis" });
+  }
   const conflicts: ResearchEvidenceReport["conflicts"] = inspected.filter((source) => /\b(?:however|contrary|disput|inconsistent|conflict|limitation|not supported)\w*/i.test(source.excerpt))
     .map((source) => ({ text: source.excerpt, sourceUrls: [source.url], status: "requires-review" }));
   const steps = result.steps ?? [{ query: "", ok: result.ok, count: result.citations.length, status: "succeeded" as const }];
@@ -87,8 +96,10 @@ export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth
     attemptedQueries: steps.filter((step) => step.status !== "unattempted").length,
     unattemptedQueries: steps.filter((step) => step.status === "unattempted").length,
     uncertainties: [
-      ...(evidence.some((source) => source.status !== "inspected") ? ["Some sources are discovered links, search snippets, or inaccessible pages; their claims are not verified."] : []),
-      ...(result.providerAnswer ? ["Provider synthesis is preserved with its attribution; source support has not been independently verified claim by claim."] : []),
+      ...(evidence.some((source) => !isInspectedSource(source)) ? ["Some sources are discovered links, search snippets, or inaccessible pages; their claims are not verified."] : []),
+      ...(evidence.some((source) => source.latestCheck) ? ["Some passages are retained from earlier checks. A later lookup did not reverify them; inspect the original capture and latest check separately."] : []),
+      ...(result.attempts?.some((step) => !step.ok) ? ["Failed research attempts are retained separately from earlier successful search coverage."] : []),
+      ...(result.providerAnswer ? ["Provider synthesis is preserved separately from source excerpts. Only explicit provider-cited claims carry links; those links have not been independently verified as supporting the claim."] : []),
       ...(conflicts.length ? ["Qualifying or conflicting passages require review; matching wording is not proof that two sources contradict each other."] : []),
       "Different domains do not establish independent evidence. No exhaustive contradiction assessment or factual verification is claimed.",
       ...steps.filter((step) => !step.ok).map((step) => `${step.status === "unattempted" ? "Not attempted" : "Unresolved search"}: ${step.query}`),
@@ -96,19 +107,24 @@ export function buildEvidenceReport(result: ResearchResult, depth: ResearchDepth
   };
 }
 
-export async function enrichResearchResult(result: ResearchResult, query: string, depth: ResearchDepth, options: Parameters<typeof inspectResearchSource>[1] = {}): Promise<ResearchResult> {
+export async function enrichResearchResult(result: ResearchResult, query: string, depth: ResearchDepth, options: Parameters<typeof inspectResearchSource>[1] & { beforeInspect?: () => Promise<boolean> } = {}): Promise<ResearchResult> {
   const evidence: ResearchSource[] = result.citations.map((citation) => result.evidence?.find((item) => item.url === citation.url) ?? { ...citation, query, status: "discovered", excerpt: "", fetchedAt: null, contentHash: null });
+  let inspectionStopped = false;
   if (depth !== "quick") {
     const signal = options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
     const max = depth === "deep" ? 8 : 4;
     // Two simultaneous public-page reads, at most eight pages, each with a bounded body and deadline.
     for (let offset = 0; offset < Math.min(max, evidence.length) && !signal.aborted; offset += 2) {
+      if (options.beforeInspect && !await options.beforeInspect().catch(() => false)) { inspectionStopped = true; break; }
+      if (signal.aborted) { inspectionStopped = true; break; }
       const inspected = await Promise.all(evidence.slice(offset, Math.min(offset + 2, max)).map((source) => inspectResearchSource(source, { ...options, signal })));
       evidence.splice(offset, inspected.length, ...inspected);
     }
   }
   const displayedUrls = new Set(evidence.map(item => item.url));
   evidence.push(...(result.evidence ?? []).filter(item => !displayedUrls.has(item.url)));
-  const enriched = { ...result, evidence };
-  return { ...enriched, report: buildEvidenceReport(enriched, depth) };
+  const enriched = { ...result, evidence: mergeSourceObservations([], evidence) };
+  const report = buildEvidenceReport(enriched, depth);
+  if (inspectionStopped) report.uncertainties.push("Additional source inspection stopped at the authorization or emergency-stop boundary. Remaining sources were not opened.");
+  return { ...enriched, summary: enriched.ok ? researchSummary(enriched) : enriched.summary, report };
 }

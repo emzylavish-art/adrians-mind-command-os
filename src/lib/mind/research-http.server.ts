@@ -9,6 +9,7 @@ export async function handleResearchLibrary(request: Request): Promise<Response>
   let owner: string;
   try { owner = await requireUserId(request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1]); }
   catch { return json({ ok: false, error: "Sign in is required." }, 401); }
+  if (request.headers.get("x-mind-expected-owner") !== owner) return json({ ok: false, error: "The account changed or could not be confirmed. Reopen the research library." }, 403);
   try {
     if (request.method === "GET") {
       const url = new URL(request.url);
