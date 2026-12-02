@@ -548,7 +548,7 @@ try {
       const menu = providerPage.getByTestId("controls-menu");
       const providerGroup = menu.getByTestId(`provider-group-${provider}`);
       const choice = menu.getByTestId(`control-module-${provider}`);
-      const groupOpen = await providerGroup.evaluate(element => (element as HTMLDetailsElement).open);
+      const groupOpen = await providerGroup.evaluate(element => element.open);
       if (!groupOpen) await providerGroup.locator("summary").click();
       await choice.check();
       await composer.getByRole("button", { name: "Send", exact: true }).click();
