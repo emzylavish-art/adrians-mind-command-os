@@ -71,10 +71,15 @@ export function writeNotionPref(userId: string, disabled: boolean) {
   writeFileSync(prefFile(userId), JSON.stringify({ disabled, ownerId: userId }));
 }
 
-export function notionConnection(token: string | undefined, disabled: boolean): { state: NotionTurn["state"]; detail: string } {
+export function notionConnection(
+  token: string | undefined,
+  disabled: boolean,
+  accessMode: "oauth" | "internal_read_only" = "oauth",
+): { state: NotionTurn["state"]; detail: string } {
   if (!token?.trim()) return { state: "unconfigured", detail: NOTION_SETUP };
   if (disabled) return { state: "disconnected", detail: "Notion is disconnected for this workspace. The server secret stays hidden. Nothing is called." };
-  return { state: "connected", detail: "A Notion authorization is saved on the server. Page access and write permission are checked when used. A page change waits for confirmation." };
+  if (accessMode === "internal_read_only") return { state: "connected", detail: "The owner-only server integration is connected for read-only search and page reads. Page writes require a separate workspace OAuth grant and reviewed approval." };
+  return { state: "connected", detail: "A Notion OAuth authorization is saved on the server. Page access and write permission are checked when used. A page change waits for confirmation." };
 }
 
 export function parseNotionIntent(text: string): NotionIntent {

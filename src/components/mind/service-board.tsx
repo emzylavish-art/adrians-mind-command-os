@@ -1,6 +1,6 @@
 import { AudioLines, Image, Monitor, Search, Cpu } from "lucide-react";
 import { ConnectorDirectory } from "./connector-directory";
-import { knownBrandLogo } from "@/lib/mind/connector-directory";
+import { knownBrandLogo, officialFaviconUrl } from "@/lib/mind/connector-directory";
 import { rememberOAuthReturn } from "@/lib/mind/connectors/oauth-return";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
@@ -24,6 +24,13 @@ import {
   type OauthBoardActionState,
 } from "@/lib/mind/oauth-board-action";
 
+function ConnectionMark({ host, label }: { host?: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  const image = knownBrandLogo(host) || officialFaviconUrl(host);
+  return image && !failed
+    ? <img className="service-mark shrink-0 rounded-lg bg-white object-contain p-1" src={image} alt={`${label} logo`} width={36} height={36} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+    : <span className="service-mark connector-brand-mark-missing shrink-0" aria-label={`${label} publisher logo unavailable`} />;
+}
 type Service = {
   name: string;
   state: string;
@@ -353,7 +360,7 @@ export function ServiceBoard({
             <div id="owner-service-board" className="service-board plugin-links">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
-                <div className="plugin-link__main">{knownBrandLogo(server.host) ? <img className="service-mark shrink-0" src={knownBrandLogo(server.host)} alt="" width={28} height={28} /> : null}<div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
+                <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
                 <button className="min-h-11 text-accent" onClick={() => openSavedRow("connection-" + server.id)}>Review tools</button>
               </article>)}
             </div>
@@ -370,7 +377,7 @@ export function ServiceBoard({
             <h3>Model providers</h3>
             {matchesSearch(grok) && <p className="text-sm">{grok.name} · {grok.state}</p>}
             {foundProviders.map((provider) => <article key={provider.id} className="plugin-link">
-              <div className="plugin-link__main">{knownBrandLogo(provider.host) ? <img className="service-mark shrink-0" src={knownBrandLogo(provider.host)} alt="" width={28} height={28} /> : null}<div className="min-w-0"><p className="font-semibold break-words">{provider.label}</p><p className="text-sm text-muted [overflow-wrap:anywhere]">{provider.hasKey ? "Key saved" : "Key missing"} · {provider.defaultModel || "No model selected"} · {provider.status}</p></div></div>
+              <div className="plugin-link__main"><ConnectionMark host={provider.host} label={provider.label} /><div className="min-w-0"><p className="font-semibold break-words">{provider.label}</p><p className="text-sm text-muted [overflow-wrap:anywhere]">{provider.hasKey ? "Key saved" : "Key missing"} · {provider.defaultModel || "No model selected"} · {provider.status}</p></div></div>
               <button className="min-h-11 text-accent" onClick={() => openSavedRow("provider-" + provider.id)}>Manage provider</button>
             </article>)}
             <button className="min-h-11 text-accent" onClick={() => openSavedRow("owner-api-connect")}>Add model provider</button>

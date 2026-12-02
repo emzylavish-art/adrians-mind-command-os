@@ -51,10 +51,6 @@ export function interpretCommand(
   if (/\b(elitebook|my computer|my laptop|terminal|git commit|git push|pull request)\b/.test(lower)) {
     return { kind: "blocked", area: "device", reply: REPLIES.device };
   }
-  if (mode === "build") return { kind: "blocked", area: "build", reply: REPLIES.build };
-  if (mode === "research" && !/\bnotes\b/.test(lower)) {
-    return { kind: "web_research", query: raw.slice(0, 300) };
-  }
   if (/\b(search the web|web search|look (this|it) up online)\b/.test(lower)) {
     return { kind: "web_research", query: raw.slice(0, 300) };
   }
@@ -67,8 +63,13 @@ export function interpretCommand(
     return { kind: "bot", agentId: found.id, agentName: found.name, goal: raw.slice(0, 2000) };
   }
 
+  // Keep connected workspace tools available in Build as explicit requests.
   if (/\bnotion\b/.test(lower)) return { kind: "notion" };
   if (/\bmcp\b/.test(lower)) return { kind: "mcp" };
+  if (mode === "research" && !/\bnotes\b/.test(lower)) {
+    return { kind: "web_research", query: raw.slice(0, 300) };
+  }
+  if (mode === "build") return { kind: "blocked", area: "build", reply: REPLIES.build };
   if (/turn (this|that) into a reusable skill/.test(lower) || /make this a reusable skill/.test(lower)) return { kind: "save_skill" };
   if (/\bskills?\b/.test(lower)) return { kind: "skill" };
 

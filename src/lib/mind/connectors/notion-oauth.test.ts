@@ -9,6 +9,7 @@ import {
   exchangeNotionCode,
   notionConnectionStatus,
   notionOAuthConfigured,
+  notionInternalTokenForOwner,
   readNotionOAuthEnv,
 } from "./notion-oauth.ts";
 import { setConnectorDirectory, getAccessToken } from "./store.ts";
@@ -21,6 +22,14 @@ const env = {
 };
 
 describe("notion oauth", () => {
+  it("keeps the internal Notion integration owner-only", () => {
+    const internal = { MIND_OWNER_USER_ID: "owner", NOTION_TOKEN: "internal-secret" };
+    assert.equal(notionInternalTokenForOwner("owner", internal), "internal-secret");
+    assert.equal(notionInternalTokenForOwner("member", internal), undefined);
+    assert.equal(notionInternalTokenForOwner(undefined, internal), undefined);
+    assert.equal(notionInternalTokenForOwner("owner", { MIND_OWNER_USER_ID: "owner", NOTION_TOKEN: "  " }), undefined);
+  });
+
   it("reports not configured when env is missing", () => {
     assert.equal(notionOAuthConfigured(readNotionOAuthEnv({})), false);
     setConnectorDirectory(mkdtempSync(join(tmpdir(), "mind-oauth-")));

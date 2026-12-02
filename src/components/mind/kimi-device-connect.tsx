@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { PLUGIN_SELECTION_KEY, pluginReadiness, readPluginSelections, type PluginSelection, type PluginConnectionEvidence, type KimiPluginCard } from "@/lib/mind/plugin-catalog";
+import { componentPublisherImage } from "@/lib/mind/connector-directory";
 
 const CURATED = [
   { id: "superpowers", name: "Superpowers", mark: "Sp", image: "", color: "#d97757", description: "Planning, debugging, and delivery instructions.", kind: "instructions" as const, href: "https://github.com/obra/superpowers" },
@@ -9,6 +10,12 @@ const CURATED = [
   { id: "modern-web-guidance", name: "Web guidance", mark: "Wb", image: "", color: "#1a73e8", description: "Web platform and browser instructions.", kind: "instructions" as const, href: "https://github.com/GoogleChrome/modern-web-guidance" },
   { id: "cloudbase", name: "CloudBase", mark: "Cb", image: "", color: "#00a4ff", description: "MCP integration requiring a separately configured connection.", kind: "mcp" as const, href: "https://github.com/TencentCloudBase/CloudBase-AI-Toolkit" },
 ] as const;
+function PluginLogo({ image, source, label }: { image?: string; source?: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  const src = image || componentPublisherImage(source);
+  if (!src || failed) return <span className="service-mark connector-brand-mark-missing shrink-0" aria-label={`${label} publisher logo unavailable`} />;
+  return <img className="service-mark shrink-0 rounded-lg bg-white object-contain p-1" src={src} alt={`${label} logo`} width={36} height={36} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+}
 const PLUGIN_TABS = ["added", "official", "curated", "custom"] as const;
 const PLUGIN_GROUPS = ["All", "Guidance", "Connected tools"] as const;
 type SavedConnection = PluginConnectionEvidence & { label: string; host: string };
@@ -130,7 +137,7 @@ export function KimiDeviceConnect() {
           const readiness = pluginReadiness(plugin.kind, selection, connection);
           return <article key={plugin.id} className="plugin-link">
             <div className="plugin-link__main">
-              {plugin.image ? <img className="service-mark shrink-0" src={plugin.image} alt="" width={28} height={28} loading="lazy" referrerPolicy="no-referrer" /> : <span className="w-7 shrink-0 text-center text-[9px] leading-tight text-muted" aria-label="Publisher logo not supplied">No logo</span>}
+              <PluginLogo image={plugin.image} source={plugin.href} label={plugin.name} />
               <div className="min-w-0"><a className="inline-flex min-h-11 items-center font-semibold underline" href={plugin.href} target="_blank" rel="noreferrer">{plugin.name}</a><p className="text-sm text-muted">{plugin.description}</p><p className="mt-1 text-xs">{readiness.state.replaceAll("_", " ")} · {readiness.detail}</p>
                 {connection && <p className="mt-1 text-xs text-muted">Account connection: {connection.label} · {connection.host} · {connection.id}. Metadata loaded {loadedAt ? new Date(loadedAt).toLocaleString() : "not loaded"}.</p>}
                 {readiness.capabilities.length > 0 && <details className="mt-2 text-xs"><summary>Capabilities and permissions</summary><ul>{readiness.capabilities.map(capability => <li key={capability.name}>{capability.name}: {capability.permission === "unknown" ? "permissions unclassified; explicit action review required" : capability.permission === "instructions" ? "instruction reference; no tool permission" : `${capability.permission} access; existing action review remains required`}</li>)}</ul></details>}
@@ -151,7 +158,7 @@ export function KimiDeviceConnect() {
           const matches=official.filter(item=>(item.name+" "+item.id+" "+item.description).toLowerCase().includes(officialQuery.toLowerCase().trim()));
           const max=Math.max(0,Math.ceil(matches.length/12)-1),page=Math.min(max,officialPage);
           return <><p className="text-xs text-muted">{matches.length} of {official.length} published plugins · Catalogue only</p><input aria-label="Search official plugins" value={officialQuery} onChange={e=>{setOfficialQuery(e.target.value);setOfficialPage(0)}} className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-3" placeholder="Search official plugins"/>
-          {matches.slice(page*12,page*12+12).map(item=><article className="rounded-panel border border-line p-3 min-w-0" key={item.id}><strong className="block break-words">{item.name}</strong><p className="text-xs text-muted break-words">{item.description}</p><p className="text-xs text-muted">Publisher logo or local adapter not verified</p>{item.source&&<a href={item.source} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent text-sm">Review source ↗</a>}</article>)}
+          {matches.slice(page*12,page*12+12).map(item=><article className="flex min-w-0 items-start gap-3 rounded-panel border border-line p-3" key={item.id}><PluginLogo source={item.source} label={item.name}/><div className="min-w-0"><strong className="block break-words">{item.name}</strong><p className="text-xs text-muted break-words">{item.description}</p><p className="text-xs text-muted">Catalogue listing only · runtime authorization is separate</p>{item.source&&<a href={item.source} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent text-sm">Review source ↗</a>}</div></article>)}
           {!matches.length&&<p className="text-xs text-muted">No matching published plugins.</p>}
           {max>0&&<div className="flex justify-between items-center gap-2"><button className="min-h-11 text-accent" disabled={!page} onClick={()=>setOfficialPage(page-1)}>Previous</button><span className="text-xs">{page+1}/{max+1}</span><button className="min-h-11 text-accent" disabled={page===max} onClick={()=>setOfficialPage(page+1)}>Next</button></div>}</>;
         })():<p role="status" className="text-sm text-muted">{officialState==="loading"?"Loading Kimi catalogue…":officialState} {officialState!=="loading"&&<button type="button" className="min-h-11 text-accent" onClick={()=>setOfficialRetry(n=>n+1)}>Retry</button>}</p>}

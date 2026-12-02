@@ -73,16 +73,30 @@ export async function disconnectNotion(input: {
   return disconnectProvider(notion(), input);
 }
 
+/** Internal integration credentials are available only to the configured owner. */
+export function notionInternalTokenForOwner(ownerId: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!ownerId || env.MIND_OWNER_USER_ID?.trim() !== ownerId) return undefined;
+  return env.NOTION_TOKEN?.trim() || env.NOTION_API_KEY?.trim() || undefined;
+}
+
 /** Durable token resolution for production tool calls. */
 export async function resolveNotionTokenPersistent(
   ownerId: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string | undefined> {
-  if (ownerId) {
+  if (!ownerId) return undefined;
+
+  // Prefer this owner's saved OAuth grant. Never fall back when a grant exists
+  // but is stale, revoked, or otherwise unavailable.
+  const savedGrant = await resolveNotionGrantPersistent(ownerId);
+  if (savedGrant) {
     const resolved = await resolveOAuthAccessToken({ ownerId, connector: "notion" });
-    if (resolved.ok) return resolved.token;
+    return resolved.ok ? resolved.token : undefined;
   }
-  return undefined;
+
+  // The production integration is restricted to the configured owner and is
+  // used only by read-only paths. Other accounts must complete Notion OAuth.
+  return notionInternalTokenForOwner(ownerId, env);
 }
 
 /** Resolve only the specified owner’s local OAuth grant. */

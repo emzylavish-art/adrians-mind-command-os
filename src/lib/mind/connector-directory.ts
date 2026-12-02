@@ -16,6 +16,19 @@ export type ApiListing = {
 };
 
 export const registryOrigin = "https://registry.modelcontextprotocol.io";
+/** Fallback to the publisher's own favicon when a reviewed vector logo is unavailable. */
+export function officialFaviconUrl(raw: string | undefined): string {
+  if (!raw) return "";
+  try { const url = new URL(raw); if (url.protocol !== "https:" || url.username || url.password || !url.hostname.includes(".")) return ""; return new URL("/favicon.ico", url.origin).href; }
+  catch { return ""; }
+}
+
+/** GitHub component listings use the actual publisher profile image as a fallback. */
+export function componentPublisherImage(raw: string | undefined): string {
+  if (!raw) return "";
+  try { const url = new URL(raw); if (url.protocol !== "https:" || url.hostname !== "github.com") return officialFaviconUrl(raw); const owner = url.pathname.split("/").filter(Boolean)[0]; return owner && /^[A-Za-z0-9-]{1,39}$/.test(owner) ? `https://github.com/${owner}.png?size=96` : ""; }
+  catch { return ""; }
+}
 export type DirectoryOauthName = "Notion" | "GitHub" | "Vercel" | "Gmail" | "Google Drive" | "Google Calendar" | "YouTube";
 export type DirectoryModelName = "OpenAI" | "Gemini" | "OpenRouter" | "Claude" | "Grok" | "Nemotron";
 
@@ -43,14 +56,21 @@ export function knownBrandLogo(host: string | undefined): string {
   };
   Object.assign(brands, {"mastercard.com":"catalog/mastercard","apple.com":"catalog/apple","xero.com":"catalog/xero","vonage.com":"catalog/vonage","ticketmaster.com":"catalog/ticketmaster","nasa.gov":"catalog/nasa","digitalocean.com":"catalog/digitalocean","airbyte.local":"catalog/airbyte","airbyte.com":"catalog/airbyte","telegram.org":"catalog/telegram","redhat.com":"catalog/redhat","redhat.local":"catalog/redhat"});
   Object.assign(brands, {"dropbox.com":"catalog/dropbox","api.dropboxapi.com":"catalog/dropbox","hubspot.com":"catalog/hubspot","api.hubapi.com":"catalog/hubspot","stripe.com":"catalog/stripe","api.stripe.com":"catalog/stripe","shopify.com":"catalog/shopify","analytics.google.com":"catalog/googleanalytics","analyticsdata.googleapis.com":"catalog/googleanalytics","analyticsadmin.googleapis.com":"catalog/googleanalytics","searchconsole.googleapis.com":"catalog/googlesearchconsole","tailscale.com":"catalog/tailscale","api.tailscale.com":"catalog/tailscale","elevenlabs.io":"catalog/elevenlabs","api.elevenlabs.io":"catalog/elevenlabs","zoom.us":"catalog/zoom","api.zoom.us":"catalog/zoom"});
+  const exactAssets: Record<string, string> = {
+    "canva.com": "/brand/logos/canva.ico",
+    "www.canva.com": "/brand/logos/canva.ico",
+    "higgsfield.ai": "/brand/logos/higgsfield.png",
+    "www.higgsfield.ai": "/brand/logos/higgsfield.png",
+  };
+  if (exactAssets[name]) return exactAssets[name];
   const mark = Object.hasOwn(brands, name) ? brands[name] : undefined;
   return mark ? "/brand/logos/" + mark + ".svg" : "";
 }
 
 /** Published endpoints, not installed connectors. Both providers require their own OAuth setup. */
 export const publisherConnectors = [
-  { title: "Canva", keywords: "design presentation graphic creative", category: "Creativity", logo: "https://static.canva.com/static/images/favicon.ico", endpoint: "https://api.canva.com/connect/v1/mcp", website: "https://www.canva.dev/docs/apps/mcp/access/", description: "Search, create and edit designs. Canva requires a registered developer app and individual authorization." },
-  { title: "Higgsfield", keywords: "creative image video generation media", category: "Creativity", logo: "https://raw.githubusercontent.com/higgsfield-ai/cursor-plugin/develop/assets/logo.png", endpoint: "https://mcp.higgsfield.ai/mcp", website: "https://higgsfield.ai/mcp", description: "Generate images and videos using your Higgsfield account. Provider authorization and credits are required." },
+  { title: "Canva", keywords: "design presentation graphic creative", category: "Creativity", logo: "/brand/logos/canva.ico", endpoint: "https://api.canva.com/connect/v1/mcp", website: "https://www.canva.dev/docs/apps/mcp/access/", description: "Search, create and edit designs. Canva requires a registered developer app and individual authorization." },
+  { title: "Higgsfield", keywords: "creative image video generation media", category: "Creativity", logo: "/brand/logos/higgsfield.png", endpoint: "https://mcp.higgsfield.ai/mcp", website: "https://higgsfield.ai/mcp", description: "Generate images and videos using your Higgsfield account. Provider authorization and credits are required." },
   {"title":"Dropbox","keywords":"Dropbox Productivity File storage, document search and sharing.","category":"Productivity","logo":"/brand/logos/catalog/dropbox.svg","endpoint":"","website":"https://developers.dropbox.com/","description":"File storage, document search and sharing."},
   {"title":"HubSpot","keywords":"HubSpot Marketing CRM, sales and marketing workflows.","category":"Marketing","logo":"/brand/logos/catalog/hubspot.svg","endpoint":"","website":"https://developers.hubspot.com/","description":"CRM, sales and marketing workflows."},
   {"title":"Stripe","keywords":"Stripe Finance Payment and billing APIs. Financial writes require separate approval.","category":"Finance","logo":"/brand/logos/catalog/stripe.svg","endpoint":"","website":"https://docs.stripe.com/api","description":"Payment and billing APIs. Financial writes require separate approval."},
@@ -81,7 +101,7 @@ export function groupApiListings(items: readonly ApiListing[]) {
     groups.set(domain, existing);
   }
   return [...groups].map(([domain, specifications]) => ({
-    domain, specifications, logo: knownBrandLogo(domain) || specifications.find(row => row.logo)?.logo || "",
+    domain, specifications, logo: knownBrandLogo(domain) || specifications.find(row => row.logo)?.logo || officialFaviconUrl("https://" + domain),
   }));
 }
 export const curatedConnectors = [
@@ -169,10 +189,16 @@ export function parseRegistryPage(value: unknown): { items: RemoteListing[]; cur
       const unsupportedHeaders = Array.isArray(headers) && headers.some(h => record(h).isRequired === true && String(record(h).name).toLowerCase() !== "authorization");
       if (type === "streamable-http" && endpoint && !unsupportedHeaders) endpoints.add(endpoint);
     }
+    const publisherWebsite = publicUrl(server.websiteUrl);
+    const repositoryUrl = publicUrl(record(server.repository).url);
+    const website = publisherWebsite || repositoryUrl;
+    const publisherLogo = publisherWebsite
+      ? officialFaviconUrl(publisherWebsite)
+      : componentPublisherImage(repositoryUrl);
     items.push({
       id, title: text(server.title, 160) || id, description: text(server.description, 320),
-      website: publicUrl(server.websiteUrl) || publicUrl(record(server.repository).url),
-      logo: registryLogo(server.icons, id) || knownBrandLogo(id.split("/")[0].split(".").reverse().join(".")), endpoints: [...endpoints],
+      website,
+      logo: registryLogo(server.icons, id) || knownBrandLogo(id.split("/")[0].split(".").reverse().join(".")) || publisherLogo, endpoints: [...endpoints],
     });
   }
   return { items, cursor: text(record(response.metadata).nextCursor, 600) };

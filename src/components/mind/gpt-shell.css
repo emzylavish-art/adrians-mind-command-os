@@ -3676,3 +3676,47 @@ button[aria-pressed="true"] {
 .speak-float__handle { display: flex; justify-content: space-between; align-items: center; width: 100%; cursor: grab; touch-action: none; font-weight: 650; }
 .speak-float__buttons { display: flex; flex-wrap: wrap; }
 .speak-float__reply { max-height: 5rem; margin-block: .4rem; overflow: auto; overflow-wrap: anywhere; }
+
+/* Branded plugin surfaces: restrained depth, readable states and consistent publisher marks. */
+.plugin-catalog {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--surface) 92%, var(--accent) 8%), var(--surface));
+  border-color: color-mix(in srgb, var(--line) 76%, var(--accent) 24%);
+}
+.plugin-catalog .plugin-link {
+  border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent) 18%);
+  border-radius: 14px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--surface) 96%, var(--accent) 4%), var(--surface));
+  padding: 0.9rem 1rem;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 10%), inset 0 1px 0 rgb(255 255 255 / 3%);
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+.plugin-catalog .plugin-link:hover {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
+  box-shadow: 0 12px 26px rgb(0 0 0 / 15%), inset 0 1px 0 rgb(255 255 255 / 4%);
+}
+.plugin-catalog .plugin-link__main {
+  align-items: flex-start;
+}
+.plugin-catalog img.service-mark {
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.7rem;
+  background: #fff;
+  object-fit: contain;
+  padding: 0.22rem;
+}
+.plugin-catalog .plugin-link__action {
+  align-items: center;
+}
+html[data-theme="light"] .plugin-catalog .plugin-link {
+  background: linear-gradient(145deg, #fff, #f7f5fc);
+  border-color: #d6dbe7;
+  color: #151823;
+  box-shadow: 0 8px 20px rgb(42 34 68 / 7%), inset 0 1px 0 #fff;
+}
+html[data-theme="light"] .plugin-catalog .plugin-link:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, #d6dbe7);
+  box-shadow: 0 12px 25px rgb(42 34 68 / 10%), inset 0 1px 0 #fff;
+}
+
