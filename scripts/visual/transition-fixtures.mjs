@@ -546,11 +546,17 @@ try {
       await composer.getByRole("textbox", { name: "Message", exact: true }).fill("Synthetic provider routing check");
       await controls.click();
       const menu = providerPage.getByTestId("controls-menu");
+      const activeModelPicker = menu.getByTestId("active-model-picker");
+      if (await activeModelPicker.getAttribute("aria-expanded") !== "true") await activeModelPicker.click();
       const providerGroup = menu.getByTestId(`provider-group-${provider}`);
       const choice = menu.getByTestId(`control-module-${provider}`);
-      const groupOpen = await providerGroup.evaluate(element => element.open);
-      if (!groupOpen) await providerGroup.locator("summary").click();
-      await choice.check();
+      if (await providerGroup.count()) {
+        const groupOpen = await providerGroup.evaluate(element => element.open);
+        if (!groupOpen) await providerGroup.locator("summary").click();
+        await choice.click();
+      } else {
+        await choice.click();
+      }
       await composer.getByRole("button", { name: "Send", exact: true }).click();
       const reply = providerPage.locator("article.turn-assistant").filter({ hasText: `Synthetic ${provider} response` });
       await reply.waitFor();
@@ -561,9 +567,13 @@ try {
       await providerPage.reload({ waitUntil: "domcontentloaded" });
       await controls.click();
       const reopenedMenu = providerPage.getByTestId("controls-menu");
+      const reopenedModelPicker = reopenedMenu.getByTestId("active-model-picker");
+      if (await reopenedModelPicker.getAttribute("aria-expanded") !== "true") await reopenedModelPicker.click();
       const reopenedChoice = reopenedMenu.getByTestId(`control-module-${provider}`);
       await reopenedChoice.waitFor();
-      assert.equal(await reopenedChoice.getAttribute("aria-checked"), "true");
+      const ariaChecked = await reopenedChoice.getAttribute("aria-checked");
+      if (ariaChecked !== null) assert.equal(ariaChecked, "true");
+      else assert.equal(await reopenedChoice.isChecked(), true);
       await providerPage.keyboard.press("Escape");
       await providerPage.getByTestId("controls-menu").waitFor({ state: "hidden" });
       assert.equal(requests.length, initialCount + 1);

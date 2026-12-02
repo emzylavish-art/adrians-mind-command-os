@@ -7285,16 +7285,16 @@ ${message.content}`;
                     type="button"
                     className="flex min-h-11 items-center justify-between rounded-2xl px-3 text-left text-sm"
                     style={menuChip}
+                    data-testid="active-model-picker"
                     aria-expanded={modelRowsOpen}
                     onClick={() => setModelRowsOpen((value) => !value)}
                   >
                     <span className="min-w-0 break-words">{controlsModelLabel}</span>
                     <span aria-hidden="true">{modelRowsOpen ? "‹" : "›"}</span>
                   </button>
-                  {modelRowsOpen && effectiveProvider !== "grok" ? (
+                  {modelRowsOpen ? <>
                     <ProviderPicker name="control-model" choices={providerOptions} choice={effectiveProvider} onChoose={selectProviderInChat} logicRoutes={logicRoutes} />
-                  ) : modelRowsOpen ? (
-                    <ModelTierChip
+                    {effectiveProvider === "grok" ? <ModelTierChip
                       presentation="rows"
                       tier={modelTier}
                       onChoose={chooseModelTier}
@@ -7310,8 +7310,8 @@ ${message.content}`;
                       logicRoute={logicRoute}
                       logicRoutes={logicRoutes}
                       onChooseLogic={selectProviderInChat}
-                    />
-                  ) : null}
+                    /> : null}
+                  </> : null}
                 </MenuCluster>
                 <MenuCluster label="Intelligence" wide>
                   <button type="button" role="menuitem" className="flex min-h-12 w-full flex-col items-start justify-center rounded-2xl border border-accent/40 bg-accent/10 px-3 text-left" onClick={() => { setSettingsPane("connections"); setView("settings"); setControlsOpen(false); setNavOpen(false); }}>
