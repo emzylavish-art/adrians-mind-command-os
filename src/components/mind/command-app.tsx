@@ -7100,7 +7100,7 @@ ${message.content}`;
       <main ref={pinMainColumn} className="main-stage page-enter flex min-h-0 min-w-0 flex-1 flex-col" inert={navOpen}>
         <h1 className="sr-only">Adrian’s Mind OS</h1>
         <header className="topbar flex flex-nowrap items-center gap-2 px-3 py-3 md:gap-3 md:px-5" ref={(node) => { if (view !== "chat" && view !== "command") node?.style.setProperty("overflow", "visible", "important"); else node?.style.removeProperty("overflow"); }}>
-         <button type="button" className="grid size-11 shrink-0 place-items-center rounded-panel border border-line md:hidden" aria-label="Open menu" onClick={openNav}>
+         <button type="button" className="grid size-11 shrink-0 place-items-center rounded-panel border border-line md:hidden" aria-label="Open menu" aria-haspopup="dialog" aria-expanded={navOpen} aria-controls="workspace-sidebar" onClick={openNav}>
            <Menu className="size-4" />
          </button>
           <div className="surface-switch relative shrink-0">
@@ -7421,7 +7421,7 @@ ${message.content}`;
               setAccountOpen(next);
             }}
           >
-            {accountPhotoUrl ? <img src={accountPhotoUrl} alt="" width={32} height={32} className="size-8 rounded-full object-cover" /> : <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-surface-2 font-semibold">{accountLabel.slice(0, 1).toUpperCase()}</span>}
+            {accountPhotoUrl ? <img src={accountPhotoUrl} alt="" width={32} height={32} className="size-8 rounded-full object-cover" /> : <span aria-hidden="true" data-initial={accountLabel.slice(0, 1).toUpperCase()} className="account-avatar-initial grid size-8 place-items-center rounded-full bg-surface-2 font-semibold" />}
             <span className="hidden max-w-32 truncate text-sm md:inline">{accountLabel}</span>
           </button>
         </header>
