@@ -3720,3 +3720,6 @@ html[data-theme="light"] .plugin-catalog .plugin-link:hover {
   box-shadow: 0 12px 25px rgb(42 34 68 / 10%), inset 0 1px 0 #fff;
 }
 
+.account-avatar-initial::before {
+  content: attr(data-initial);
+}
