@@ -286,12 +286,11 @@ function AuthRequiredNoticeRow({
     "li",
     {
       className: "flex flex-wrap items-center justify-between gap-2 rounded-panel border border-line bg-surface px-3 py-2 text-sm text-muted",
-      role: "status",
       "data-testid": testId,
       "data-failure-kind": "auth_required",
       "data-mcp-list-state": "unauthenticated",
     },
-    createElement("p", { className: "text-sm text-muted" }, message),
+    createElement("p", { className: "text-sm text-muted", role: "status" }, message),
     createElement(
       "button",
       {
