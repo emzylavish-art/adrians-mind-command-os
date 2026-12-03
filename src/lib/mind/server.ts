@@ -417,15 +417,37 @@ export const notionCommand = createServerFn({ method: "POST" })
   });
 
 export const mcpList = createServerFn({ method: "GET" })
-  .middleware([authMiddleware])
+  .middleware([
+    createMiddleware({ type: "function" })
+      .client(async ({ next }) => {
+        const { getBearerToken } = await import("../auth/client");
+        return next({ sendContext: { bearerToken: getBearerToken() ?? undefined } });
+      })
+      .server(async ({ next, context }) => {
+        const { assertSameSiteRequest } = await import("../auth/isolation.server");
+        assertSameSiteRequest();
+        return next({ context: { bearerToken: context.bearerToken as string | undefined } });
+      }),
+  ])
   .handler(async ({ context }) => {
+    // A missing session is a normal UI state, not an unhandled server-function 401.
+    const { DEV_USER_ID, authConfigured, getSessionUser, isLoopbackPreview } = await import("../auth/verify.server");
+    const { gateIdentityEnabled } = await import("../auth/gate-identity.server");
+    const { resolveMcpListUserId } = await import("./mcp-list-auth");
+    const sessionUser = await getSessionUser(context.bearerToken);
+    const userId = resolveMcpListUserId({
+      sessionUser, authConfigured, gateIdentityEnabled: gateIdentityEnabled(),
+      databaseConfigured: Boolean(resolveDatabaseUrl(process.env)), devUserId: DEV_USER_ID,
+      loopbackPreview: !context.bearerToken && isLoopbackPreview(),
+    });
+    if (!userId) return { status: "unauthenticated" as const, servers: [] as const };
     try {
       const { listConnectedMcp } = await import("./connected-mcp.server");
       const { databaseConfigured } = await import("./mcp/registry-store");
       const db = databaseConfigured() ? await (await import("../db")).getSql() : null;
-      return { servers: await listConnectedMcp(db, context.userId) };
+      return { status: "ok" as const, servers: await listConnectedMcp(db, userId) };
     } catch {
-      return { servers: [] };
+      return { status: "ok" as const, servers: [] };
     }
   });
 
