@@ -1665,7 +1665,7 @@ nav.fixed.inset-x-0.bottom-0.z-30.flex.border-t.border-line.bg-surface {
 }
 nav.fixed.inset-x-0.bottom-0.z-30.flex.border-t.border-line.bg-surface > button {
   position: relative;
-  color: #a1a1aa !important;
+  color: var(--color-muted) !important;
   transition: color 140ms ease, transform 120ms ease;
 }
 nav.fixed.inset-x-0.bottom-0.z-30.flex.border-t.border-line.bg-surface > button.text-accent {
@@ -1982,7 +1982,7 @@ html[data-theme="light"] [data-composer="floating"] {
     min-height: 2.55rem !important;
     font-size: 0.62rem !important;
     gap: 0.1rem;
-    color: #a1a1aa !important;
+    color: var(--color-muted) !important;
   }
   nav.fixed.inset-x-0.bottom-0.z-30.flex[aria-label="Primary"] > button svg {
     width: 0.95rem !important;
