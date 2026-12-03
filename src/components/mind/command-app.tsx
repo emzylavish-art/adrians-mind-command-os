@@ -1348,9 +1348,9 @@ export function CommandApp() {
               className="h-11 w-full rounded-panel border border-line bg-surface pr-14 pl-10 text-sm"
               aria-label="Search"
               aria-keyshortcuts="Control+K Meta+K"
-              aria-expanded={paletteOpen}
-              aria-controls="command-palette"
+              aria-describedby="command-palette-help"
             />
+            <span id="command-palette-help" className="sr-only">Search suggestions appear below when available. Use Tab to move to a suggestion.</span>
             <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted">⌘K</span>
             {paletteOpen && (
               <div id="command-palette" className="absolute z-30 mt-2 max-h-80 w-full overflow-auto rounded-panel border border-line bg-surface p-2 shadow-panel">
