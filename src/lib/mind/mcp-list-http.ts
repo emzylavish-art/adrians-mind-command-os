@@ -21,9 +21,13 @@ export async function loadMcpWithHttpFallback(
   } catch (originalError) {
     const status = typeof originalError === "object" && originalError !== null &&
       "status" in originalError ? Number((originalError as { status: unknown }).status) : 0;
+    const message = originalError instanceof Error ? originalError.message : String(originalError ?? "");
     // Auth and origin failures must be handled as auth failures; never
-    // conceal them or send a second request.
-    if (status === 401 || status === 403) throw originalError;
+    // conceal them or send a second request. Framework-serialized 401s may
+    // preserve the message but omit the numeric status property.
+    if (status === 401 || status === 403 || /(?:\bunauthorized\b|sign in is required)/i.test(message)) {
+      throw originalError;
+    }
     const transport = options.fetchImpl ??
       (typeof window !== "undefined" ? fetch : undefined);
     if (!transport) throw originalError;
