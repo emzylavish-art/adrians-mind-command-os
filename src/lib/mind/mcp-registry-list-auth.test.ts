@@ -76,5 +76,11 @@ describe("GET /api/mind/mcp/servers anonymous auth (API keeps 401)", () => {
     assert.match(server, /getSessionUser/);
     assert.match(server, /buildMcpRegistryListPayload/);
     assert.match(helper, /status:\s*"unauthenticated"/);
+
+    const savedList = server.slice(server.indexOf("export const mcpList ="), server.indexOf("export const mcpSave ="));
+    assert.match(savedList, /getSessionUser/);
+    assert.match(savedList, /status:\s*"unauthenticated"/);
+    assert.match(savedList, /assertSameSiteRequest/);
+    assert.doesNotMatch(savedList, /middleware\(\[authMiddleware\]\)/);
   });
 });
