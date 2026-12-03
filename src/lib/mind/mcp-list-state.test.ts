@@ -96,6 +96,8 @@ describe("MCP list: loading / empty / error are distinct", () => {
     const html = renderServers(state);
     assert.match(html, /data-testid="mcp-list-sign-in"/);
     assert.match(html, /data-mcp-list-state="unauthenticated"/);
+    assert.match(html, /<li[^>]*data-testid="mcp-list-sign-in"[^>]*><p[^>]*role="status"/);
+    assert.doesNotMatch(html, /<li[^>]*role="status"/);
     assert.match(html, new RegExp(MCP_LIST_SIGN_IN_COPY));
     assert.doesNotMatch(html, /failure-banner|role="alert"|border-danger|failure-retry/);
     assert.doesNotMatch(html, /mcp-list-empty|No MCP servers/);
