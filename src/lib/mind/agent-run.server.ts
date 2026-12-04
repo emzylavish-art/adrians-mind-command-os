@@ -1,6 +1,7 @@
 import { requireUserId } from "../auth/verify.server";
 import { runBoundedAgent } from "./agent";
 import { createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
+import { NEMOTRON_MODEL } from "./provider-call.ts";
 import { resolveModelTier } from "./model-tiers";
 import { AGENT_TIMEOUT_REPLY, agentRunTimeoutMs, boundAbortSignal, isTimeoutAbort } from "./turn-timeouts";
 import { guardMindEnv } from "./isolation";
@@ -49,14 +50,17 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   }
   const read = await readJsonObjectBody(request, MAX_BODY);
   if (!read.ok) return json({ ok: false, error: read.error, log: [] }, read.status);
-  const body: { goal?: unknown; projects?: unknown; chats?: unknown; notes?: unknown; modelTier?: unknown; images?: unknown; operationId?: unknown; projectId?: unknown; taskId?: unknown } = read.body;
+  const body: { goal?: unknown; projects?: unknown; chats?: unknown; notes?: unknown; modelTier?: unknown; images?: unknown; operationId?: unknown; projectId?: unknown; taskId?: unknown; provider?: unknown; freeOnly?: unknown } = read.body;
   if (body.operationId !== undefined && (typeof body.operationId !== "string" || !/^[A-Za-z0-9:_-]{1,180}$/.test(body.operationId))) return json({ ok: false, dispatched: false, error: "The agent operation identity is invalid. Nothing was sent.", log: [] }, 400);
   if ([['projectId', 160], ['taskId', 240]].some(([key, max]) => { const value = read.body[String(key)]; return value != null && (typeof value !== "string" || !value.trim() || value.length > Number(max) || /\p{Cc}/u.test(value)); })) return json({ ok: false, dispatched: false, error: "The agent project or task scope is invalid. Nothing was sent.", log: [] }, 400);
   if (read.body.expectedOwnerId !== undefined && read.body.expectedOwnerId !== userId) return json({ ok: false, error: "The signed-in account changed. Nothing was called.", log: [], dispatched: false, retryable: false }, 409);
   const goal = typeof body.goal === "string" ? body.goal : "";
+  const requestedProvider = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
+  if (requestedProvider && !["grok", "nemotron", "openrouter"].includes(requestedProvider)) return json({ ok: false, error: "That agent provider is not available. Nothing was sent.", log: [] }, 400);
+  const agentProvider = requestedProvider === "nemotron" || requestedProvider === "openrouter" ? "openrouter" as const : "xai" as const;
   const native = (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? nativeReadRequest(goal) : null;
   const savedRead = !native && (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? savedReadIntent(goal) : null;
-  if (read.body.freeOnly === true && !native && !savedRead) return json({ ok: false, error: "Free-only mode prevents use of the paid agent runtime.", log: [] }, 403);
+  if (read.body.freeOnly === true && !native && !savedRead && agentProvider !== "openrouter") return json({ ok: false, error: "Free-only mode requires the explicit Nemotron provider. Nothing was sent.", log: [] }, 403);
   const tierField = parseModelTierField(body.modelTier);
   if (!tierField.ok) return json({ ok: false, error: tierField.error, log: [] }, 400);
   const { haltIsOn } = await import("./halt.server");
@@ -88,15 +92,22 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     const result=await runAuthorizedSavedRead(userId,savedRead,request.signal);
     return json({ok:result.ok,text:result.ok?result.text:"",...(result.ok?{}:{error:result.text}),operationId:body.operationId,retryable:false,modelRounds:[],log:[{step:1,tool:result.label,ok:result.ok,detail:result.ok?"Saved connector result; no model called.":"Saved connector operation not completed."}]});
   }
-  const keyed = resolveXaiInferenceApiKey(process.env);
+  const keyed = agentProvider === "openrouter"
+    ? (process.env.OPENROUTER_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENROUTER_API_KEY.trim() } : { ok: false as const, error: "Nemotron is selected, but no OpenRouter key is connected. Nothing was sent and Grok was not substituted." })
+    : resolveXaiInferenceApiKey(process.env);
   if (!keyed.ok) return json({ ok: false, error: keyed.error, log: [] });
   const apiKey = keyed.key;
   const ws = currentContext.workspace;
   const tier = resolveModelTier(tierField.tier, goal || (Array.isArray(body.images) && body.images.length ? "image" : ""), process.env);
+  if (agentProvider === "openrouter") {
+    tier.model = NEMOTRON_MODEL;
+    tier.params = { ...tier.params, temperature: 0.2, max_tokens: 500 };
+  }
   const images = sanitizeAttachments(body.images);
   const bound = boundAbortSignal(request.signal, agentRunTimeoutMs());
   const budgeted = createBudgetedAgentModel({
     ownerId: userId, apiKey, signal: bound.signal,
+    provider: agentProvider,
     operationId: body.operationId, projectId: body.projectId, taskId: body.taskId,
     options: { model: tier.model, temperature: tier.params.temperature, max_tokens: tier.params.max_tokens, reasoning_effort: tier.params.reasoning_effort },
   });

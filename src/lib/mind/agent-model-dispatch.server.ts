@@ -6,10 +6,11 @@ import { resolveXaiInferenceApiKey } from "./xai-adapter.ts";
 
 type GuardResult = { ok: true } | { ok: false; error: string };
 type ModelOptions = { model: string; temperature: number; max_tokens: number; reasoning_effort?: "low" | "medium" | "high" | "xhigh" };
+export type AgentProvider = "xai" | "openrouter";
 export type AgentModelRoundReceipt = {
   step: number;
   operationId: string;
-  provider: "xai";
+  provider: AgentProvider;
   requestedModel: string;
   reportedModel: string | null;
   state: "not_sent" | "responded" | "failed" | "unknown";
@@ -40,15 +41,21 @@ export function createBudgetedAgentModel(input: {
   apiKey: string;
   signal: AbortSignal;
   options: ModelOptions;
+  provider?: AgentProvider;
   operationId?: unknown;
   taskId?: unknown;
   projectId?: unknown;
 }, deps: AgentDispatchDependencies = {}): { model: AgentModel; operationId: string; finish: (result: AgentRunResult) => BudgetedAgentResult } {
   const operationId = rpcOperationId(input.operationId, "agent");
+  const provider = input.provider ?? "xai";
+  const catalogProviderId = provider === "openrouter" ? "openrouter" : "grok";
+  const dispatchProviderId = provider === "openrouter" ? "openrouter" : "xai";
   const modelRounds: AgentModelRoundReceipt[] = [];
   let dispatches = 0;
   let failure: { error: string; approvalId?: string; retryable: boolean } | null = null;
-  const readKey = deps.resolveKey ?? (() => resolveXaiInferenceApiKey(process.env));
+  const readKey = deps.resolveKey ?? (() => provider === "openrouter"
+    ? (process.env.OPENROUTER_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENROUTER_API_KEY.trim() } : { ok: false as const, error: "No OpenRouter key is configured. Nothing was sent." })
+    : resolveXaiInferenceApiKey(process.env));
 
   const guard = async (messages: AgentMessage[], signal: AbortSignal, revalidateContext?: () => Promise<void>): Promise<GuardResult> => {
     if (signal.aborted) return { ok: false, error: "The agent was stopped before the next model request." };
@@ -63,7 +70,7 @@ export function createBudgetedAgentModel(input: {
       const requirements = { images, outputTokens: input.options.max_tokens };
       const catalogue = deps.catalogue
         ? await deps.catalogue(input.ownerId, input.options.model, requirements)
-        : await (await import("./environment-model-catalog.server.ts")).validateEnvironmentModel(input.ownerId, "grok", input.options.model, requirements);
+        : await (await import("./environment-model-catalog.server.ts")).validateEnvironmentModel(input.ownerId, catalogProviderId, input.options.model, requirements);
       if (!catalogue.ok) return catalogue;
       // The caller refreshes the exact scoped workspace and checks all retained reads.
       // This must run again after reservation, after the other asynchronous guards.
@@ -87,8 +94,8 @@ export function createBudgetedAgentModel(input: {
     const linked = AbortSignal.any([input.signal, signal]);
     const step = modelRounds.length + 1;
     const body = buildAgentModelBody(messages, input.options);
-    const context = dispatchContext({ operationId, taskId: input.taskId ?? operationId, projectId: input.projectId, provider: "xai", model: input.options.model, stage: `agent-model-${step}`, args: body, textOnly: false });
-    const receipt: AgentModelRoundReceipt = { step, operationId: context.operationId, provider: "xai", requestedModel: input.options.model, reportedModel: null, state: "not_sent", requestId: null, usage: null };
+    const context = dispatchContext({ operationId, taskId: input.taskId ?? operationId, projectId: input.projectId, provider: dispatchProviderId, model: input.options.model, stage: `agent-model-${step}`, args: body, textOnly: false });
+    const receipt: AgentModelRoundReceipt = { step, operationId: context.operationId, provider, requestedModel: input.options.model, reportedModel: null, state: "not_sent", requestId: null, usage: null };
     modelRounds.push(receipt);
     const refuse = (error: string, retryable = true, approvalId?: string): never => {
       failure = { error, retryable, ...(approvalId ? { approvalId } : {}) };
@@ -111,7 +118,7 @@ export function createBudgetedAgentModel(input: {
       const result = await runSettledDispatch(input.ownerId, reservation.reservationId, async () => {
         dispatches++;
         receipt.state = "unknown";
-        const response = await (deps.fetchImpl ?? fetch)("https://api.x.ai/v1/chat/completions", {
+        const response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {
           method: "POST", signal: linked, redirect: "error",
           headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
           body: JSON.stringify(body),

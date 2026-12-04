@@ -212,6 +212,29 @@ test("the HTTP agent mounts the guarded per-round adapter and returns receipts w
   assert.doesNotMatch(source, /fetch\("https:\/\/api\.x\.ai/);
 });
 
+test("the free Nemotron agent route uses OpenRouter tools with no provider fallback", async () => {
+  let called = false;
+  const controller = createBudgetedAgentModel({
+    ownerId: "nemotron-fixture-owner", apiKey: "fixture-openrouter-key", signal: signal(), provider: "openrouter",
+    options: { model: "nvidia/nemotron-3.5-lightning:free", temperature: 0.2, max_tokens: 500 }, operationId: "nemotron-fixture",
+  }, {
+    halt: async () => "off", memory: async () => ({ ok: true }), catalogue: async () => ({ ok: true }),
+    resolveKey: () => ({ ok: true, key: "fixture-openrouter-key" }), reserve: async () => ({ ok: true, reservationId: "reservation" }), settle: async () => {},
+    fetchImpl: async (url, init) => {
+      called = true;
+      assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, "nvidia/nemotron-3.5-lightning:free");
+      assert.ok(Array.isArray(body.tools));
+      return Response.json({ model: body.model, choices: [{ message: { content: "Fixture Nemotron answer" } }] });
+    },
+  });
+  const answer = await controller.model({ messages: [{ role: "user", content: "Use a tool if needed" }], signal: signal() });
+  assert.equal(answer.text, "Fixture Nemotron answer");
+  assert.equal(called, true);
+  assert.equal(controller.finish({ ok: true, text: answer.text, log: [] }).modelRounds[0]?.provider, "openrouter");
+});
+
 for (const change of ["scope", "removed", "replacement", "moved", "archived", "edited", "permission", "unchanged", "unrelated"] as const) test(`V-006 retained note: ${change} during second reservation is checked before dispatch`, async () => {
   const id = await owner();
   const ws = emptyWorkspace();
