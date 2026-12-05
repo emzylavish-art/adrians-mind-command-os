@@ -7,7 +7,7 @@ export async function handleScheduleTick(request: Request, deps: {
 } = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
-  const expected = deps.token ?? process.env.MIND_SCHEDULE_WORKER_TOKEN;
+  const expected = deps.token ?? process.env.MIND_SCHEDULE_WORKER_TOKEN ?? process.env.CRON_SECRET;
   if (!expected || expected.length < 32) return json({ ok: false, error: "The hosted schedule worker is not configured." }, 503);
   const provided = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || "";
   const left = Buffer.from(expected), right = Buffer.from(provided);

@@ -75,5 +75,13 @@
         }
       ]
     }
-  ]
+  ],
+  "schedules": {
+    "mind-os-hourly-worker": {
+      "schedule": "0 * * * *",
+      "path": "/api/mind/schedules/tick",
+      "timezone": "Africa/Lagos",
+      "requestMethod": "POST"
+    }
+  }
 }
