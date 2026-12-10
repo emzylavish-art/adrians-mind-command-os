@@ -466,6 +466,11 @@ export async function validateCustomAgentProviderSelection(
     input: ["text"], output: ["text"], tools: true, freeOnly: deps.freeOnly === true,
   });
   if (!compatibility.compatible) return { ok: false, error: compatibility.reason };
+  const outputLimit = readModelCapabilityRegistry(row.model_capabilities)[selection.model]?.maxOutputTokens;
+  const requestedOutput = deps.options?.controls?.answerTokens;
+  if (requestedOutput !== undefined && outputLimit !== undefined && requestedOutput > outputLimit) {
+    return { ok: false, error: "The selected model allows at most " + outputLimit + " output tokens. Lower the answer budget explicitly; nothing was sent." };
+  }
   if (!(deps.decrypt || decryptSecret)(row.key_ciphertext)) {
     return { ok: false, error: "The saved API credential could not be read. Nothing was sent." };
   }
@@ -477,8 +482,7 @@ export type CustomAgentRoundResult =
   | { ok: false; error: string; dispatched: boolean; httpStatus?: number };
 
 /**
- * One metered OpenRouter agent round using the signed-in owner's saved BYOK
- * record. It shares the same HTTPS/DNS-pinned transport and encrypted key store
+ * One metered agent round using the signed-in owner's saved BYOK record. It shares the same HTTPS/DNS-pinned transport and encrypted key store
  * as normal custom chat; callers reserve and settle each round independently.
  */
 export async function executeCustomAgentRound(
