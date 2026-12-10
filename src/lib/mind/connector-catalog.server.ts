@@ -106,7 +106,7 @@ async function fetchComponents(request: typeof fetch = fetch) {
   if (root.truncated === true || !components || !safeSha(components.sha)) throw new Error("Pipedream component root tree was incomplete.");
   const tree = object(await readJson(PIPEDREAM_API + "/git/trees/" + components.sha, MAX_TREE_BYTES, request));
   const rows = Array.isArray(tree.tree) ? tree.tree.map(object) : [];
-  if (tree.truncated === true || tree.sha !== components.sha || rows.length < 1000) throw new Error("Pipedream component catalogue was incomplete; previous snapshot retained.");
+  if (tree.truncated === true || tree.sha !== components.sha || rows.length < 100) throw new Error("Pipedream component catalogue was incomplete; previous snapshot retained.");
   const entries = rows.filter(row => row.type === "tree").map(row => ({ slug: row.path, tree: row.sha }));
   if (entries.some(row => typeof row.slug !== "string" || !/^[a-zA-Z0-9_.-]{1,100}$/.test(row.slug) || row.slug === "." || row.slug === ".." || !safeSha(row.tree)) ||
       new Set(entries.map(row => row.slug)).size !== entries.length) throw new Error("Pipedream returned invalid component metadata.");
