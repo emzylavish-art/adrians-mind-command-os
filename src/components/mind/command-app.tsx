@@ -8547,7 +8547,7 @@ ${message.content}`;
                 <p className="text-sm text-muted">Save instructions once and use the bot in Chat, Runs, or Scheduled.</p>
               </div>
             </div>
-            <FleetPanel mode="agents" catalogModels={catalogModels} ws={ws} setWs={setWs} onBotChat={openSavedBotChat}
+            <FleetPanel mode="agents" catalogModels={catalogModels} ws={ws} setWs={setWs} ownerKey={draftOwner} accessToken={getBearerToken()} onBotChat={openSavedBotChat}
               onBotRun={(id) => openBotDestination(id, "runs")} onBotSchedule={(id) => openBotDestination(id, "scheduled")}
               focusBotId={shareBotId}
               onBotSelect={(id) => { setShareBotId(id); setCardFocus({ id: `bot-${id}` }); }} />
