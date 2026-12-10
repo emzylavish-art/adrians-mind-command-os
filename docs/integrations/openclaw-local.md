@@ -20,7 +20,7 @@ This PR does **not** claim to have forked `openclaw/openclaw`. The connected Git
 
 ## Install on Windows
 
-Use Node.js **24.22.1 or newer** (the upstream project supports Node 24 and recommends a current patched release). From a checkout of Adrian's Mind OS:
+Use Node.js **24.24.0 or newer** (the upstream project supports Node 24 and recommends a current patched release). From a checkout of Adrian's Mind OS:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
