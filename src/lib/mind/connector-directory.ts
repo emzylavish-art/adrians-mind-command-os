@@ -90,7 +90,7 @@ export const publisherConnectors = [
 ] as const;
 
 export function normalizeDirectoryQuery(query: string) {
-  return query.trim().toLowerCase().replace(/\bsuperbase\b/g, "supabase").replace(/\s+/g, " ");
+  return query.trim().toLowerCase().replace(/\bsuperbase\b/g, "supabase").replace(/\bhyperbroswer\b/g, "hyperbrowser").replace(/\s+/g, " ");
 }
 export function directoryMatches(query: string, ...fields: string[]) {
   const text = fields.join(" ").toLowerCase();
