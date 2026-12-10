@@ -649,6 +649,8 @@ export interface FileRoutesByFullPath {
   '/api/mind/receipts': typeof ApiMindReceiptsRoute
   '/api/mind/research-reports': typeof ApiMindResearchReportsRoute
   '/api/mind/research-watch': typeof ApiMindResearchWatchRoute
+  '/api/mind/research-watch': typeof ApiMindResearchWatchRoute
+  '/api/mind/research-watch': typeof ApiMindResearchWatchRoute
   '/api/mind/resources': typeof ApiMindResourcesRoute
   '/api/mind/session': typeof ApiMindSessionRoute
   '/api/mind/sessions': typeof ApiMindSessionsRoute
@@ -955,6 +957,7 @@ export interface FileRouteTypes {
     | '/api/mind/queue-transfer'
     | '/api/mind/receipts'
     | '/api/mind/research-reports'
+    | '/api/mind/research-watch'
     | '/api/mind/resources'
     | '/api/mind/session'
     | '/api/mind/sessions'
@@ -1056,6 +1059,7 @@ export interface FileRouteTypes {
     | '/api/mind/queue-transfer'
     | '/api/mind/receipts'
     | '/api/mind/research-reports'
+    | '/api/mind/research-watch'
     | '/api/mind/resources'
     | '/api/mind/session'
     | '/api/mind/sessions'
@@ -1157,6 +1161,7 @@ export interface FileRouteTypes {
     | '/api/mind/queue-transfer'
     | '/api/mind/receipts'
     | '/api/mind/research-reports'
+    | '/api/mind/research-watch'
     | '/api/mind/resources'
     | '/api/mind/session'
     | '/api/mind/sessions'
