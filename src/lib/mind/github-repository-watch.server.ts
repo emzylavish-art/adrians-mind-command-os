@@ -45,6 +45,11 @@ type IssueRow = { number?: unknown; title?: unknown; html_url?: unknown; updated
 function safeText(value: unknown, limit = 500): string {
   return typeof value === "string" ? value.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, limit) : "";
 }
+function safeAnalysis(value: unknown): string {
+  if (typeof value !== "string" || value.length > 40_000) return "";
+  return value.replace(/\p{Cc}/gu, character => character === "\n" || character === "\t" ? character : " ")
+    .replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 30_000);
+}
 function safeNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
 }
@@ -107,13 +112,19 @@ function source(
  * A successful snapshot is stored in the existing owner-scoped Research Library.
  */
 export async function inspectGithubRepository(
-  input: { repository: string; accountOwnerId: string; projectId?: string | null; signal?: AbortSignal },
+  input: { repository: string; accountOwnerId: string; projectId?: string | null; signal?: AbortSignal; analysis?: unknown; analysisModel?: unknown; analysisRequestId?: unknown },
   deps: WatchDependencies = {},
 ): Promise<GithubWatchResult> {
   const accountOwnerId = input.accountOwnerId.trim();
   if (!accountOwnerId || accountOwnerId.length > 200 || /\p{Cc}/u.test(accountOwnerId)) {
     return { ok: false, owner: "", repo: "", error: "A verified Adrian Mind OS account is required before saving repository research." };
   }
+  const analysis = input.analysis === undefined ? "" : safeAnalysis(input.analysis);
+  if (input.analysis !== undefined && (!analysis || typeof input.analysis !== "string" || input.analysis.length > 40_000)) {
+    return { ok: false, owner: "", repo: "", error: "The local research synthesis is empty or exceeds the 40,000-character save limit." };
+  }
+  const analysisModel = safeText(input.analysisModel, 200);
+  const analysisRequestId = safeText(input.analysisRequestId, 200);
   const parts = slugParts(input.repository);
   if (!parts) return { ok: false, owner: "", repo: "", error: "Enter a public GitHub repository as owner/repository." };
   const { owner, repo } = parts;
@@ -199,14 +210,15 @@ export async function inspectGithubRepository(
       `Default branch: ${defaultBranch}. Stars: ${stats.stars ?? "not reported"}; forks: ${stats.forks ?? "not reported"}; open issues + pull requests reported by GitHub: ${stats.openIssuesAndPullRequests ?? "not reported"}.`,
       `This snapshot lists ${recentCommits.length} recent commits, ${openPulls.length} open pull requests, and ${activeIssues.length} open issues (each listing is capped at eight).`,
       stats.pushedAt ? `Last repository push recorded by GitHub: ${stats.pushedAt}.` : "",
+      ...(analysis ? ["A local OpenClaw model supplied a separate synthesis. It is model-generated analysis, not independently verified fact."] : []),
       "No code was edited, merged, deployed, or executed. The saved report is a research backlog item and waits for the owner's explicit Execute instruction.",
     ].filter(Boolean).join("\n");
     const route: ResearchRoute = {
-      provider: "github-public-api",
+      provider: analysis ? "openclaw-local" : "github-public-api",
       configurationRevision: fingerprint,
-      endpointOrigin: API,
-      reportedModel: null,
-      requestId: null,
+      endpointOrigin: analysis ? "http://127.0.0.1:18789" : API,
+      reportedModel: analysis ? (analysisModel || "OpenClaw local agent; exact model not reported") : null,
+      requestId: analysisRequestId || null,
     };
     const steps = [
       { query: "repository metadata", ok: true, count: 1, status: "succeeded" as const, at, providerId, routeFingerprint: fingerprint },
@@ -222,7 +234,10 @@ export async function inspectGithubRepository(
       evidence,
       steps,
       route,
-      providerIdentity: { id: providerId, label: "GitHub public API", strategy: "multi_query", routeFingerprint: fingerprint },
+      providerIdentity: analysis
+        ? { id: "openclaw-local", label: "OpenClaw local Gateway", strategy: "single_query", routeFingerprint: fingerprint, ...(analysisModel ? { model: analysisModel } : {}) }
+        : { id: providerId, label: "GitHub public API", strategy: "multi_query", routeFingerprint: fingerprint },
+      ...(analysis ? { providerAnswer: analysis } : {}),
       summary,
       report: buildEvidenceReport({ ok: true, configured: true, citations, error: "", evidence, steps }, "deep", at),
       claims: [],
@@ -236,7 +251,7 @@ export async function inspectGithubRepository(
       const saved = await save(accountOwnerId, {
         question,
         result,
-        tags: ["github-watch", "source-audit", "awaiting-execute"],
+        tags: ["github-watch", "source-audit", "awaiting-execute", ...(analysis ? ["openclaw-analysis"] : [])],
         projectId: input.projectId ?? null,
         ...(existing ? { reportId: existing.reportId, expectedRevision: existing.revision } : {}),
       });
