@@ -27,3 +27,15 @@ test("catalogue limits retain total context and independent input/output caps wi
   assert.equal(modelCapabilities("api.openai.com", "gpt-4.1").contextWindowTokens, undefined);
   assert.equal(modelCapabilities("fixture", "fixture", { context_length: "8192", outputTokenLimit: -1 }).limitsSource, undefined);
 });
+
+test("function calling is preserved only when the provider catalogue explicitly declares tools", () => {
+  const registry = catalogCapabilities("api.x.ai", [
+    { id: "grok-tools", input_modalities: ["text"], supported_parameters: ["tools", "tool_choice"] },
+    { id: "grok-no-tools", input_modalities: ["text"], supported_parameters: ["json_schema"] },
+    { id: "grok-unknown", input_modalities: ["text"] },
+  ], ["grok-tools", "grok-no-tools", "grok-unknown"]);
+  assert.equal(registry["grok-tools"].supportsTools, true);
+  assert.equal(registry["grok-no-tools"].supportsTools, false);
+  assert.equal(registry["grok-unknown"].supportsTools, undefined);
+  assert.deepEqual(readModelCapabilityRegistry(JSON.stringify(registry)), registry);
+});
