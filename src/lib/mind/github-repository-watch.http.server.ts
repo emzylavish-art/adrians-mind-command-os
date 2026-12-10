@@ -5,7 +5,7 @@ import { readHaltState } from "./halt.server.ts";
 import { consumeSharedMindRateLimit } from "./rate-limit.server.ts";
 import { inspectGithubRepository } from "./github-repository-watch.server.ts";
 
-const MAX_BODY = 8_000;
+const MAX_BODY = 180_000;
 
 export async function handleGithubRepositoryWatch(request: Request): Promise<Response> {
   const json = (value: unknown, status = 200) => Response.json(value, {
@@ -34,11 +34,17 @@ export async function handleGithubRepositoryWatch(request: Request): Promise<Res
   const repository = typeof body.body.repository === "string" ? body.body.repository.trim() : "";
   const projectId = typeof body.body.projectId === "string" && body.body.projectId.trim()
     ? body.body.projectId.trim().slice(0, 100) : null;
+  const analysis = body.body.analysis;
+  if (analysis !== undefined && (typeof analysis !== "string" || !analysis.trim() || analysis.length > 40_000)) {
+    return json({ ok: false, error: "The local research synthesis is empty or exceeds the save limit." }, 400);
+  }
+  const analysisModel = typeof body.body.analysisModel === "string" ? body.body.analysisModel.slice(0, 200) : undefined;
+  const analysisRequestId = typeof body.body.analysisRequestId === "string" ? body.body.analysisRequestId.slice(0, 200) : undefined;
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
     return json({ ok: false, error: "Enter a public GitHub repository as owner/repository." }, 400);
   }
   const limit = await consumeSharedMindRateLimit("github-research-watch", owner, 4);
   if (!limit.ok) return json({ ok: false, error: "Repository research is rate limited or shared storage is unavailable. No request was sent.", retryAfterSec: limit.retryAfterSec }, 429);
-  const result = await inspectGithubRepository({ repository, accountOwnerId: owner, projectId, signal: request.signal });
+  const result = await inspectGithubRepository({ repository, accountOwnerId: owner, projectId, analysis, analysisModel, analysisRequestId, signal: request.signal });
   return json(result, result.ok ? 200 : 502);
 }
