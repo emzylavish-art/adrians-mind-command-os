@@ -53,7 +53,7 @@ import { destructiveSpeechRefusal } from "./reversibility.ts";
 import { ensureLocalCapabilityFile, runLocalCommand } from "./local-capabilities.ts";
 import path from "node:path";
 import { relayModelStream } from "./relay";
-import { chatTurnTimeoutMs } from "./turn-timeouts";
+import { boundAbortSignal, chatTurnTimeoutMs } from "./turn-timeouts";
 import { decideFetchSite } from "./request-guard";
 import { parseModeInstruction } from "./mode-instructions.ts";
 import { parseModelTierField, readJsonObjectBody } from "./request-body";
