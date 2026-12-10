@@ -134,6 +134,8 @@ async function fetchApis(request: typeof fetch = fetch) {
       id: id.slice(0, 400),
       title: (typeof info.title === "string" ? info.title : id).slice(0, 240),
       category: Array.isArray(categories) ? categories.filter(x => typeof x === "string").join(", ").slice(0, 120) : "",
+      description: (typeof info.description === "string" ? info.description : "").slice(0, 1000),
+      version: (typeof info.version === "string" ? info.version : "").slice(0, 80),
       logo,
       specification,
     });
