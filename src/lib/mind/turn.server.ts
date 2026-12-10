@@ -734,6 +734,113 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       const formatted = toNativeProviderTurns(assembled.messages);
       if (!formatted.ok) return json({ ok: false, error: formatted.error }, 400);
       setPrimaryContext(assembled.messages, chosen.model);
+
+      // The normal Direct Chat route can invoke only verified, read-only connected tools.
+      // Do not export saved notes, retrieved passages, or images as connector arguments.
+      const hasImagesInHistory = formatted.messages.some(message => Boolean(message.images?.length));
+      const hasSavedContext = assembled.usedIds.length > 0 || memoryContext.length > 0
+        || Boolean(body.botKnowledge) || Boolean(body.projectInstructions)
+        || (Array.isArray(body.knowledgePassages) && body.knowledgePassages.length > 0)
+        || Boolean(consultHelp);
+      if (!images.length && !hasImagesInHistory && !hasSavedContext) {
+        const toolReady = await validateCustomAgentProviderSelection(userId, chosen, { freeOnly: body.freeOnly === true });
+        if (toolReady.ok) {
+          let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
+          try {
+            const { databaseConfigured } = await import("./mcp/registry-store.ts");
+            const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
+            extraTools = await createAgentReadOnlyTools(userId, db);
+          } catch {
+            // If the registry cannot be read, expose no remote tools and retain ordinary chat.
+          }
+          if (extraTools.length > 0) {
+            const blocked = await preflight(primaryDispatchContext, undefined, false);
+            if (blocked) return blocked;
+            return providerResponse(async (onDelta, signal) => {
+              const timed = boundAbortSignal(signal, Math.max(1_000, Math.min(chatTurnTimeoutMs(), 28_000)));
+              try {
+                const budgeted = createBudgetedAgentModel({
+                  ownerId: userId,
+                  apiKey: "owner-saved-provider",
+                  signal: timed.signal,
+                  provider: toolReady.providerId === "openrouter" ? "openrouter" : "custom",
+                  operationId: taskId,
+                  taskId,
+                  projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+                  options: {
+                    model: chosen.model,
+                    temperature: 0.2,
+                    max_tokens: controls.controls.answerTokens ?? 500,
+                  },
+                  extraTools,
+                  includeBuiltinTools: false,
+                  savedProviderSelection: chosen,
+                  savedProviderFinancialProviderId: toolReady.providerId,
+                  freeOnly: body.freeOnly === true,
+                }, { onDispatch: markPrimaryDispatched });
+                const initialMessages: AgentMessage[] = formatted.messages.map(message => ({
+                  role: message.role,
+                  content: message.content,
+                }));
+                const result = budgeted.finish(await runBoundedAgent({
+                  ws: emptyWorkspace(),
+                  goal: text,
+                  model: budgeted.model,
+                  signal: timed.signal,
+                  autonomy: "ask",
+                  halted: false,
+                  approved: true,
+                  extraTools,
+                  includeBuiltinTools: false,
+                  initialMessages,
+                  deadlineMs: Math.max(1_000, Math.min(chatTurnTimeoutMs() - 1_000, 25_000)),
+                  beforeStep: async () => {
+                    const permission = await assertCurrentMemoryContext(userId, body);
+                    if (!permission.ok) throw new Error(permission.error);
+                  },
+                }));
+                if (result.ok && result.text) onDelta(result.text);
+                const lastRound = result.modelRounds.at(-1);
+                return {
+                  ok: result.ok,
+                  ...(result.ok ? { text: result.text } : { error: result.error || "The connected tool run did not complete." }),
+                  ...(lastRound ? {
+                    model: lastRound.reportedModel || chosen.model,
+                    provider: lastRound.provider,
+                    requestId: lastRound.requestId,
+                    usage: lastRound.usage,
+                  } : {}),
+                  requestedModel: chosen.model,
+                  modelRounds: result.modelRounds,
+                  toolLog: result.log,
+                  usedIds: assembled.usedIds,
+                  contextReceipt: assembled.contextReceipt,
+                  skillReceipts: assembled.skillReceipts,
+                  consultation,
+                  delivery: "buffered" as const,
+                };
+              } finally {
+                timed.cleanup();
+              }
+            }, result => result.ok ? {
+              text: result.text,
+              model: result.model,
+              provider: result.provider,
+              requestedModel: chosen.model,
+              requestId: result.requestId ?? null,
+              usage: result.usage ?? null,
+              modelRounds: result.modelRounds,
+              toolLog: result.toolLog,
+              usedIds: result.usedIds,
+              contextReceipt: result.contextReceipt,
+              skillReceipts: result.skillReceipts,
+              consultation,
+              delivery: result.delivery,
+            } : {}, request.signal);
+          }
+        }
+      }
+
       const blocked = await preflight();
       if (blocked) return blocked;
       return providerResponse((onDelta, signal) => runSettledDispatch(userId, primaryReservationId, () => executeCustomChat(userId, chosen, formatted.messages, signal, { onDelta, onDispatch: markPrimaryDispatched, freeOnly: body.freeOnly === true, options: { controls: controls.controls } })), (result) => result.ok ? { text: result.text, model: result.model, provider: result.provider, requestedModel: chosen.model, usedIds: assembled.usedIds, contextReceipt: assembled.contextReceipt, skillReceipts: assembled.skillReceipts, consultation, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency, delivery: result.delivery } : {}, request.signal);
