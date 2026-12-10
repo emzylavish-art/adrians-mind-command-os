@@ -218,7 +218,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
       </div>
       {!featured.length && !publishers.length && <p className="text-sm text-muted">No featured apps match. The broader directories can contain additional entries.</p>}
     </section>}
-    {(mode === "MCP servers" || mode === "All") && <section className="space-y-2" aria-label="Discover MCP servers"><h4 className="font-semibold">MCP servers</h4>{needle.length > 0 && needle.length < 3 ? <p className="text-sm text-muted">Enter at least three characters to search the MCP Registry.</p> : <RemoteResults key={needle} query={needle} choose={choose} />}</section>}
+    {(mode === "MCP servers" || mode === "All") && <section className="space-y-2" aria-label="Discover MCP servers"><h4 className="font-semibold">MCP servers</h4><p className="text-xs text-muted">The public MCP Registry search matches server names. Use API descriptions and component metadata below for broader capability searches.</p>{needle.length > 0 && needle.length < 3 ? <p className="text-sm text-muted">Enter at least three characters to search the MCP Registry.</p> : <RemoteResults key={needle} query={needle} choose={choose} />}</section>}
     {mode === "New & updated" && <section className="space-y-2" aria-label="Recently updated MCP servers">
       <h4 className="font-semibold">New and updated MCP servers</h4>
       <p className="text-sm text-muted">Live updates from the official MCP Registry. New or changed listings are shown here automatically; discovery does not mean the server is connected.</p>
