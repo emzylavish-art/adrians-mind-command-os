@@ -337,6 +337,7 @@ export function ServiceBoard({
       const unresolved = (state: string) => state === "Checking" || state === "Status unavailable" || state.includes("review access");
       const connected = rows.filter((service) => (readyState(service.state) || oauthByName[service.name]?.state === "connected") && catalogBand(service.name) !== "Models");
       const waiting = rows.filter((service) => !connected.includes(service) && !unresolved(service.state));
+      const needsSetupCount = waiting.filter((service) => !["Off", "Setup unavailable"].includes(service.state)).length;
       const needle = catalogQuery.trim().toLowerCase();
       const matchesSearch = (service: Service) => !needle || `${service.name} ${service.detail}`.toLowerCase().includes(needle);
       const foundProviders = providers.filter((row) => [row.label, row.host, row.defaultModel].join(" ").toLowerCase().includes(needle));
@@ -360,7 +361,7 @@ export function ServiceBoard({
             <span><strong>{connected.length}</strong><small>Connected</small></span>
             <span><strong>{savedMcp.length}</strong><small>MCP servers</small></span>
             <span><strong>{providers.length}</strong><small>Model providers</small></span>
-            <span><strong>{waiting.length}</strong><small>Needs setup</small></span>
+            <span><strong>{needsSetupCount}</strong><small>Needs setup</small></span>
           </div>
           {note && temporaryDraft && <p role="status" className="text-sm text-muted">{note.text}</p>}
           <section className="intelligence-group" aria-label="Connected" data-testid="connected-services">
@@ -440,7 +441,7 @@ export function ServiceBoard({
         const showNotConfigured = Boolean(meta && oauth?.state === "not_configured");
         const isBusy = busy !== null;
         const stateLabel = slackOff ? "Off" : needsSignIn ? "Sign in required" : service.state;
-        const stateTone = slackOff ? "off" : needsSignIn ? "attention" : unavailable || service.state === "Status unavailable" ? "error" : oauthConnected || ["Connected", "Key present", "API token present"].includes(service.state) ? "connected" : "setup";
+        const stateTone = slackOff ? "off" : needsSignIn ? "attention" : unavailable || /unavailable|error|expired|revoked/i.test(service.state) ? "error" : oauthConnected || ["Connected", "Key present", "API token present"].includes(service.state) ? "connected" : "setup";
         return (
           <article ref={focusConnection} tabIndex={-1} id={meta ? `connection-${meta.connector}` : undefined} key={service.name} className="plugin-link">
             <div className="plugin-link__main">
