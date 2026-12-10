@@ -14,6 +14,10 @@ import { withFailureEnvelope } from "./failure-envelope.ts";
 import { toNativeProviderTurns } from "./ai-provider-native.ts";
 import type { ModelCapabilities } from "./model-capabilities.ts";
 import type { SkillApplicationReceipt } from "./skill-activation.ts";
+import { runBoundedAgent, type AgentMessage } from "./agent.ts";
+import { createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
+import { createAgentReadOnlyTools } from "./agent-connected-tools.server.ts";
+import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
 import { isOpenRouterFreeModel } from "./provider-catalog.ts";
 import { validatePrimaryConfiguration } from "./turn-primary-selection.ts";
@@ -57,7 +61,7 @@ import { readModelPayload, reportedModel } from "./stream";
 import { resolveDatabaseUrl } from "../env.server.ts";
 import { LOGIC_ROUTE_LABEL, resolveRequestedRoute, toAdapterMessages, type LogicRouteId } from "./logic-routes.ts";
 import { inspectLogicRoutes, runLogicRoute } from "./logic-route-adapter.server.ts";
-import { parseCustomProviderChoice, executeCustomChat, validateCustomProviderSelection } from "./ai-provider-config.server.ts";
+import { parseCustomProviderChoice, executeCustomChat, validateCustomProviderSelection, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
 import { finishTurnReceipt, claimTurn, pruneTurnReceipts, turnOperationExpiry, readTurnReceipt } from "./turn-receipt.ts";
 import { readTurnRecovery, recoverableTurnResponse } from "./turn-recovery.ts";
 import { governedModelCall, reserveResourceOperation, settleResourceOperation, settleResourceStream } from "./resource-governor.server.ts";
@@ -579,7 +583,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   let primaryDispatched = false;
   const markPrimaryDispatched = () => { primaryDispatched = true; markDispatched(); };
   const settlePrimary = (result: DispatchOutcome) => settleDispatchResult(userId, primaryReservationId, result);
-  const preflight = async (context = primaryDispatchContext, onReserved?: (id: string | undefined) => void) => {
+  const preflight = async (context = primaryDispatchContext, onReserved?: (id: string | undefined) => void, reserve = true) => {
     if (request.signal.aborted) return json({ ok: false, error: "This send was canceled.", code: "user_stopped" }, 499);
     const stopped = await checkStop(); if (stopped) return stopped;
     if (context) {
@@ -591,6 +595,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const privacy = await assertOwnerMemoryDispatch(userId, initialNotes.length > 0 || Boolean(body.botKnowledge) || (Array.isArray(body.knowledgePassages) && body.knowledgePassages.length > 0) || (body.memory === "on" && Boolean(body.projectInstructions)));
     if (!privacy.ok) return json({ ...privacy, code: "memory_policy_changed" }, 409);
     const rate = await ratePreflight(); if (rate) return rate;
+    if (!reserve) return null;
     const reservation = await reserveOwnerDispatch(userId, undefined, undefined, context);
     if (reservation.ok) { if (onReserved) onReserved(reservation.reservationId); else primaryReservationId = reservation.reservationId; }
     // A primary refusal cannot authorize whole-turn replay after a helper or local action ran.
