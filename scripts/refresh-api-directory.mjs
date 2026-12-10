@@ -18,6 +18,8 @@ for (const [id, versions] of Object.entries(catalog)) {
     id,
     title: record.info.title || id,
     category: (record.info["x-apisguru-categories"] || []).join(", "),
+    description: (record.info.description || "").slice(0, 1000),
+    version: String(record.info.version || "").slice(0, 80),
     logo: logo.startsWith("https://api.apis.guru/v2/cache/logo/") && !logo.includes("no-logo") ? logo : "",
     specification,
   });
