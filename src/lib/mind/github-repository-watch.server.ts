@@ -68,7 +68,7 @@ function reportKey(owner: string, repo: string): string {
 function slugParts(value: string): { owner: string; repo: string } | null {
   const match = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]{1,100})$/.exec(value.trim());
   if (!match || match[2] === "." || match[2] === ".." || match[2].endsWith(".git")) return null;
-  return { owner: match[1], repo: match[2] };
+  return { owner: match[1].toLowerCase(), repo: match[2].toLowerCase() };
 }
 async function readApi<T>(url: string, signal: AbortSignal, fetchImpl: FetchLike): Promise<T> {
   const response = await fetchImpl(url, {
@@ -225,7 +225,7 @@ export async function inspectGithubRepository(
     };
     const list = deps.list ?? listResearchReports;
     const save = deps.save ?? saveResearchReport;
-    const existingPage = await list(owner, { query: question, archived: false, limit: 10 }).catch(() => ({ items: [] as Array<{ reportId: string; revision: number; question: string; archived: boolean }>, nextCursor: null }));
+    const existingPage = await list(owner, { query: question, archived: false, limit: 10 });
     const existing = existingPage.items.find(item => item.question === question && !item.archived);
     try {
       const saved = await save(owner, {
