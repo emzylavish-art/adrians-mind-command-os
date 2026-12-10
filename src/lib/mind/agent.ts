@@ -379,6 +379,11 @@ export async function runBoundedAgent(input: {
       );
       const detail = executed.lines.join(" ").slice(0, 500);
       log.push({ step: toolsRun, tool: parsed.tool, ok: executed.ok, detail });
+      // Imagine spend-control refusals are terminal for this run. Do not ask the
+      // model to retry a rate-limited or ownerless image request in another step.
+      if (parsed.tool === "imagine" && !executed.ok) {
+        return { ok: false, text: "", log, error: detail || "Imagine was refused by the spend controls.", images: collectedImages.length ? collectedImages : undefined };
+      }
       if (executed.images?.length) collectedImages.push(...executed.images);
       if (localRead) retainedReads.push(localRead);
       toolResults.push({ role: "tool", toolCallId: call.id, name: parsed.tool, content: detail || (executed.ok ? "Tool completed." : "The tool failed.") });
