@@ -161,7 +161,7 @@ function ApiResults({ query }: { query: string }) {
   </div>;
 }
 
-const categories = ["All", "Communication", "Productivity", "Developer", "Creativity", "AI models", "Marketing", "Commerce", "Finance", "Analytics"] as const;
+const categories = ["All", "Communication", "Productivity", "Developer", "Creativity", "AI models", "Browser automation", "Marketing", "Commerce", "Finance", "Analytics"] as const;
 function featuredCategory(title: string) {
   if (title === "Gmail") return "Communication";
   if (["Notion", "Google Drive", "Google Calendar"].includes(title)) return "Productivity";
@@ -207,7 +207,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
         </article>)}
         {publishers.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
           <BrandImage src={item.logo} label={item.title} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
-          <p className="mt-1 text-xs text-muted">Account setup required</p>
+          <p className="mt-1 text-xs text-muted">{item.endpoint ? "Endpoint published · provider authorization required" : "Discovery only · adapter, bridge, or account setup required"}</p>
           <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup</summary>{item.endpoint && <p className="break-all text-xs text-muted">{item.endpoint}</p>}<a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Official setup guide ↗</a></details></div>
         </article>)}
       </div>
