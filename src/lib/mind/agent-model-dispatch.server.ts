@@ -123,27 +123,49 @@ export function createBudgetedAgentModel(input: {
     }
     try {
       const result = await runSettledDispatch(input.ownerId, reservation.reservationId, async () => {
+        if (input.savedProviderSelection) {
+          const response = await executeCustomAgentRound(
+            input.ownerId,
+            input.savedProviderSelection,
+            messages,
+            body.tools as Array<{ type: "function"; function: { name: string; description: string; parameters: object } }>,
+            linked,
+            { onDispatch: () => { dispatches++; receipt.state = "unknown"; } },
+          );
+          receipt.requestId = response.ok ? response.requestId : null;
+          if (!response.ok) {
+            if (response.dispatched) receipt.state = "failed";
+            return { ok: false, dispatched: response.dispatched, requestId: receipt.requestId };
+          }
+          receipt.usage = response.usage;
+          receipt.reportedModel = response.model.slice(0, 200);
+          receipt.state = "responded";
+          return { ok: true, dispatched: true, text: response.text, toolCalls: response.toolCalls, requestId: response.requestId };
+        }
         dispatches++;
         receipt.state = "unknown";
         const response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {
           method: "POST", signal: linked, redirect: "error",
-          headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
+          headers: { "content-type": "application/json", authorization: "Bearer " + input.apiKey },
           body: JSON.stringify(body),
         });
         receipt.requestId = readProviderReceipt("openai", null, response.headers).requestId;
-        if (!response.ok) { receipt.state = "failed"; throw new Error(`The agent model request failed (HTTP ${response.status}). No substitute model was called.`); }
+        if (!response.ok) { receipt.state = "failed"; throw new Error("The agent model request failed (HTTP " + response.status + "). No substitute model was called."); }
         const payload: unknown = await response.json();
         const usage = readProviderReceipt("openai", payload, response.headers);
         receipt.requestId = usage.requestId;
         receipt.usage = usage.usage;
         const reported = payload && typeof payload === "object" ? (payload as { model?: unknown }).model : null;
-        receipt.reportedModel = typeof reported === "string" && reported.length <= 200 && !/\p{Cc}/u.test(reported) ? reported : null;
+        receipt.reportedModel = typeof reported === "string" && reported.length <= 200 && !/[\\p{Cc}]/u.test(reported) ? reported : null;
         const answer = readAgentMessage(payload);
         if (!answer.text.trim() && !answer.toolCalls.length) throw new Error("The model returned no usable message. Nothing was marked finished.");
         receipt.state = "responded";
-        // xAI's token receipt is not a verified USD receipt; the full reservation remains held.
-        return { ok: true, ...answer, requestId: receipt.requestId };
+        return { ok: true, dispatched: true, ...answer, requestId: receipt.requestId };
       }, deps.settle);
+      if (!result.ok) {
+        receipt.state = result.dispatched ? "failed" : "not_sent";
+        return refuse(result.dispatched ? "The saved provider request failed. No substitute model was called." : "The saved provider could not be used. Nothing was sent.");
+      }
       return { text: result.text, toolCalls: result.toolCalls };
     } catch {
       failure = { error: linked.aborted ? "Stopped. The last model request may have been sent; it cannot be replayed automatically." : receipt.state === "failed" ? "The agent model request failed. No substitute model was called; any earlier tool results remain in the activity log." : "The model response could not be confirmed. Nothing was marked finished; the request cannot be replayed automatically.", retryable: false };
