@@ -30,6 +30,7 @@ function json(res, status, value, origin) {
     headers["access-control-allow-origin"] = origin;
     headers["access-control-allow-methods"] = "GET, POST, OPTIONS";
     headers["access-control-allow-headers"] = "content-type";
+    headers["access-control-allow-private-network"] = "true";
   }
   res.writeHead(status, headers);
   if (status === 204) return res.end();
