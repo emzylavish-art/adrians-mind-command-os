@@ -213,7 +213,7 @@ export async function readLiveApiDirectory(options: { refresh?: boolean; fetchIm
     }
   }
 }
-\n
+
 
 function safeNpmRepository(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 500) return null;
