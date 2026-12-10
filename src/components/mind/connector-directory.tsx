@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { catalogPage, filterComponents, type ComponentRecord } from "@/lib/mind/component-catalog";
 import { readApiDiscoveryCatalog, readComponentDiscoveryCatalog, readConnectorRegistryPage } from "@/lib/mind/server";
 import { ApiContractSetup } from "./api-contract-setup";
-import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, parseApiDirectory, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
+import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
 type BrowseMode = "All" | "Featured" | "MCP servers" | "New & updated" | "API directory" | "Component library";
 type RemoteSetup = (label: string, url: string) => void;
