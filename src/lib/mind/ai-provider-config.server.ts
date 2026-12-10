@@ -496,14 +496,14 @@ export async function executeCustomAgentRound(
   let dispatched = false;
   const sql = await providerSql(deps);
   const row = (await rows(sql, userId)).find(item => item.id === selection.id);
-  if (!row) return { ok: false, error: "The selected OpenRouter connection is no longer saved for this account.", dispatched };
+  if (!row) return { ok: false, error: "The selected API connection is no longer saved for this account.", dispatched };
   const validation = await validateCustomAgentProviderSelection(userId, selection, { ...deps, sql });
   if (!validation.ok) return { ...validation, dispatched };
   if (!tools.length || tools.length > 80 || tools.some(tool => !tool?.function?.name || !tool.function.parameters)) {
     return { ok: false, error: "The connected tool catalogue is invalid or exceeds the supported bound. Nothing was sent.", dispatched };
   }
   const key = (deps.decrypt || decryptSecret)(row.key_ciphertext);
-  if (!key) return { ok: false, error: "The saved OpenRouter credential could not be decrypted.", dispatched };
+  if (!key) return { ok: false, error: "The saved API credential could not be decrypted.", dispatched };
   const profile = asProfiles(row.model_profiles).find(item => item.id === selection.model);
   if (!profile || profile.supportsTools !== true) {
     return { ok: false, error: "The selected model no longer declares tool calling. Nothing was sent.", dispatched };
@@ -516,7 +516,7 @@ export async function executeCustomAgentRound(
     messages: toProviderMessages(messages),
     tools,
     tool_choice: "auto",
-    max_tokens: 500,
+    max_tokens: deps.options?.controls?.answerTokens ?? 500,
     temperature: 0.2,
     stream: false,
     ...(openRouterFree ? { provider: OPENROUTER_FREE_ROUTING } : {}),
@@ -539,7 +539,7 @@ export async function executeCustomAgentRound(
     let data: unknown;
     try { data = JSON.parse(result.text); } catch { data = null; }
     if (!data || typeof data !== "object" || Array.isArray(data)) {
-      return { ok: false, error: "OpenRouter returned an unreadable agent response.", dispatched };
+      return { ok: false, error: "The connected API returned an unreadable agent response.", dispatched };
     }
     const parsed = readAgentMessage(data);
     if (!parsed.text.trim() && !parsed.toolCalls.length) {
@@ -547,7 +547,7 @@ export async function executeCustomAgentRound(
         outcome: "failed", at: new Date().toISOString(), requestedModel: selection.model,
         error: "No usable assistant message or tool call was returned.",
       }).catch(() => undefined);
-      return { ok: false, error: "OpenRouter returned no usable assistant message or tool call.", dispatched };
+      return { ok: false, error: "The connected API returned no usable assistant message or tool call.", dispatched };
     }
     const receipt = readProviderReceipt(openRouterFree ? "openrouter" : "openai", data as Record<string, unknown>);
     const reported = (data as { model?: unknown }).model;
