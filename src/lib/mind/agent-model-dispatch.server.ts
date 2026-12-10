@@ -164,7 +164,7 @@ export function createBudgetedAgentModel(input: {
         receipt.requestId = usage.requestId;
         receipt.usage = usage.usage;
         const reported = payload && typeof payload === "object" ? (payload as { model?: unknown }).model : null;
-        receipt.reportedModel = typeof reported === "string" && reported.length <= 200 && !/[\\p{Cc}]/u.test(reported) ? reported : null;
+        receipt.reportedModel = typeof reported === "string" && reported.length <= 200 && !/\p{Cc}/u.test(reported) ? reported : null;
         const answer = readAgentMessage(payload);
         if (!answer.text.trim() && !answer.toolCalls.length) throw new Error("The model returned no usable message. Nothing was marked finished.");
         receipt.state = "responded";
