@@ -7606,20 +7606,20 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
   left: 0.9rem;
   width: 1.05rem;
   height: 1.05rem;
-  color: var(--muted);
+  color: var(--mind-muted);
   transform: translateY(-50%);
   pointer-events: none;
 }
 .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input {
   min-width: 0;
   padding-left: 2.65rem !important;
-  border-color: color-mix(in srgb, var(--line) 82%, var(--accent) 18%) !important;
-  background: color-mix(in srgb, var(--surface) 94%, var(--accent) 6%) !important;
+  border-color: color-mix(in srgb, var(--mind-border) 82%, var(--mind-accent) 18%) !important;
+  background: color-mix(in srgb, var(--mind-elevated) 94%, var(--mind-accent) 6%) !important;
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input:focus {
-  border-color: var(--accent) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: var(--mind-accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mind-accent) 16%, transparent);
   outline: none;
 }
 .main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary {
@@ -7636,15 +7636,15 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
   align-items: center;
   gap: 0.42rem;
   padding: 0.25rem 0.65rem;
-  border: 1px solid color-mix(in srgb, var(--line) 84%, var(--accent) 16%);
+  border: 1px solid color-mix(in srgb, var(--mind-border) 84%, var(--mind-accent) 16%);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 95%, var(--accent) 5%);
-  color: var(--muted);
+  background: color-mix(in srgb, var(--mind-elevated) 95%, var(--mind-accent) 5%);
+  color: var(--mind-muted);
   font-size: 0.72rem;
   line-height: 1.2;
 }
 .main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary strong {
-  color: var(--text);
+  color: var(--mind-copy);
   font-size: 0.82rem;
   font-variant-numeric: tabular-nums;
 }
@@ -7662,17 +7662,17 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
   min-height: 1.75rem;
   align-items: center;
   padding: 0.2rem 0.58rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--mind-border);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 94%, var(--accent) 6%);
-  color: var(--muted);
+  background: color-mix(in srgb, var(--mind-elevated) 94%, var(--mind-accent) 6%);
+  color: var(--mind-muted);
   font-size: 0.68rem;
   line-height: 1.2;
   white-space: nowrap;
 }
 .main-stage [aria-label="Connector directory"] .integration-source-tabs {
   scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
+  scrollbar-color: var(--mind-border) transparent;
   overscroll-behavior-inline: contain;
   scroll-snap-type: x proximity;
 }
@@ -7695,7 +7695,7 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
   .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input {
     transition: none;
   }
-  .main-stage [aria-label="Connector directory"] .connector-source-tabs > button {
+  .main-stage [aria-label="Connector directory"] .integration-source-tabs > button {
     scroll-behavior: auto;
   }
 }
