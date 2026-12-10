@@ -437,25 +437,38 @@ export async function validateCustomAgentProviderSelection(
   userId: string,
   selection: { id: string; model: string },
   deps: AiProviderDependencies = {},
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; providerId: string; openRouterFree: boolean } | { ok: false; error: string }> {
   const row = (await rows(await providerSql(deps), userId)).find(item => item.id === selection.id);
-  if (!row) return { ok: false, error: "The selected OpenRouter connection is not saved for this account." };
+  if (!row) return { ok: false, error: "The selected API connection is not saved for this account." };
   const provider = publicRow(row);
-  if (provider.host !== "openrouter.ai") return { ok: false, error: "Connected agent tools currently require the official OpenRouter endpoint." };
+  const protocol = providerWireProtocol(row.base_url);
+  if (protocol !== "openai") {
+    return { ok: false, error: "This connected model uses a native API without the OpenAI-compatible tool-call adapter. Choose a model with a supported tool adapter; nothing was sent." };
+  }
   const blocked = customProviderBlockReason({ ...provider, model: selection.model });
   if (blocked) return { ok: false, error: blocked };
-  if (!isOpenRouterFreeModel(selection.model) || !provider.models.includes(selection.model)) {
-    return { ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED };
+  if (!provider.models.includes(selection.model) || !asModels(row.models).includes(selection.model)) {
+    return { ok: false, error: "The selected model is not in the saved connection's current catalogue." };
   }
   const profile = asProfiles(row.model_profiles).find(item => item.id === selection.model);
-  const compatibility = modelCompatibility(profile, { input: ["text"], output: ["text"], tools: true, freeOnly: true });
-  if (!compatibility.compatible || profile?.supportsTools !== true) {
-    return { ok: false, error: compatibility.reason || "The selected model has no verified tool-calling capability. Nothing was sent." };
+  if (!profile || profile.supportsTools !== true) {
+    return { ok: false, error: "The selected model's catalogue does not confirm function/tool calling. Choose a model that explicitly advertises tool support; nothing was sent." };
   }
+  const openRouterFree = provider.host === "openrouter.ai" && isOpenRouterFreeModel(selection.model);
+  if (provider.host === "openrouter.ai" && !openRouterFree) {
+    return { ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED };
+  }
+  if (deps.freeOnly && !openRouterFree) {
+    return { ok: false, error: "Free-only mode requires a verified zero-price OpenRouter model. Nothing was sent." };
+  }
+  const compatibility = modelCompatibility(profile, {
+    input: ["text"], output: ["text"], tools: true, freeOnly: deps.freeOnly === true,
+  });
+  if (!compatibility.compatible) return { ok: false, error: compatibility.reason };
   if (!(deps.decrypt || decryptSecret)(row.key_ciphertext)) {
-    return { ok: false, error: "The saved OpenRouter credential could not be read. Nothing was sent." };
+    return { ok: false, error: "The saved API credential could not be read. Nothing was sent." };
   }
-  return { ok: true };
+  return { ok: true, providerId: openRouterFree ? "openrouter" : `custom:${row.id}`, openRouterFree };
 }
 
 export type CustomAgentRoundResult =
@@ -490,6 +503,9 @@ export async function executeCustomAgentRound(
   if (!profile || profile.supportsTools !== true) {
     return { ok: false, error: "The selected model no longer declares tool calling. Nothing was sent.", dispatched };
   }
+  const openRouterFree = validation.openRouterFree;
+  const protocol = providerWireProtocol(row.base_url);
+  if (protocol !== "openai") return { ok: false, error: "This connection's native API does not support the current function-call adapter.", dispatched };
   const payload = {
     model: selection.model,
     messages: toProviderMessages(messages),
@@ -498,7 +514,7 @@ export async function executeCustomAgentRound(
     max_tokens: 500,
     temperature: 0.2,
     stream: false,
-    provider: OPENROUTER_FREE_ROUTING,
+    ...(openRouterFree ? { provider: OPENROUTER_FREE_ROUTING } : {}),
   };
   try {
     const result = await (deps.request || requestProvider)(row, "chat/completions", {
@@ -528,7 +544,7 @@ export async function executeCustomAgentRound(
       }).catch(() => undefined);
       return { ok: false, error: "OpenRouter returned no usable assistant message or tool call.", dispatched };
     }
-    const receipt = readProviderReceipt("openrouter", data as Record<string, unknown>);
+    const receipt = readProviderReceipt(openRouterFree ? "openrouter" : "openai", data as Record<string, unknown>);
     const reported = (data as { model?: unknown }).model;
     await recordModelExecution(sql, userId, row.id, selection.model, {
       outcome: "succeeded", at: new Date().toISOString(), requestedModel: selection.model,
