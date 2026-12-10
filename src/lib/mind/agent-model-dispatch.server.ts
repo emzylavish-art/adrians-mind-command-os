@@ -26,6 +26,7 @@ export type AgentDispatchDependencies = {
   memory?: (ownerId: string, usedSavedContext: boolean) => Promise<GuardResult>;
   catalogue?: (ownerId: string, model: string, requirements: { images: number; outputTokens: number }) => Promise<GuardResult>;
   resolveKey?: () => { ok: true; key: string } | { ok: false; error: string };
+  onDispatch?: () => void;
 };
 
 export type BudgetedAgentResult = AgentRunResult & {
@@ -136,7 +137,7 @@ export function createBudgetedAgentModel(input: {
             messages,
             body.tools as Array<{ type: "function"; function: { name: string; description: string; parameters: object } }>,
             linked,
-            { freeOnly: input.freeOnly, onDispatch: () => { dispatches++; receipt.state = "unknown"; } },
+            { freeOnly: input.freeOnly, onDispatch: () => { dispatches++; receipt.state = "unknown"; deps.onDispatch?.(); } },
           );
           receipt.requestId = response.ok ? response.requestId : null;
           if (!response.ok) {
@@ -150,6 +151,7 @@ export function createBudgetedAgentModel(input: {
         }
         dispatches++;
         receipt.state = "unknown";
+        deps.onDispatch?.();
         const response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {
           method: "POST", signal: linked, redirect: "error",
           headers: { "content-type": "application/json", authorization: "Bearer " + input.apiKey },
