@@ -32,6 +32,7 @@ function json(res, status, value, origin) {
     headers["access-control-allow-headers"] = "content-type";
   }
   res.writeHead(status, headers);
+  if (status === 204) return res.end();
   res.end(JSON.stringify(value));
 }
 function allowedOrigin(req) {
