@@ -9,7 +9,7 @@ test("GitHub repository watch runs locally in the visible tab and saves through 
   assert.match(ui, /\/api\/mind\/research-watch/);
   assert.match(ui, /x-mind-expected-owner/);
   assert.match(ui, /authorization: "Bearer " \+ accessToken/);
-  assert.match(ui, /No VPS or model API is used/);
+  assert.match(ui, /No VPS is used/);
   assert.match(ui, /closing the browser or sleeping the device pauses checks/);
   assert.doesNotMatch(ui, /searchWeb\s*\(/);
   assert.doesNotMatch(ui, /OPENROUTER_API_KEY|MIND_SEARCH_KEY/);
