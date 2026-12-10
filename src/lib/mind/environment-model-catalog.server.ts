@@ -104,7 +104,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
 }
 
 /** Read current credential-bound evidence immediately before dispatch, without contacting a provider. */
-export async function validateEnvironmentModel(ownerId: string, provider: unknown, model: string, requirements: { images?: number; outputTokens?: number } = {}, deps: EnvironmentCatalogDeps = {}) {
+export async function validateEnvironmentModel(ownerId: string, provider: unknown, model: string, requirements: { images?: number; outputTokens?: number; tools?: boolean } = {}, deps: EnvironmentCatalogDeps = {}) {
   const id = environmentProvider(provider);
   if (!id) return { ok: true as const, availability: "unverified" as const, verifiedInference: false as const };
   try {
