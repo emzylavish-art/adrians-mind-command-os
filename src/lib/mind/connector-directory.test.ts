@@ -13,6 +13,8 @@ test("registry search and cursor are scoped and encoded", () => {
   assert.equal(url.searchParams.get("cursor"), "x:y&limit=1");
   assert.equal(url.searchParams.get("limit"), "20");
   assert.equal(url.searchParams.get("version"), "latest");
+  const updated = registryPageUrl("", "", "2026-12-03T12:00:00.000Z");
+  assert.equal(updated.searchParams.get("updated_since"), "2026-12-03T12:00:00.000Z");
 });
 test("registry presents published identity and only compatible concrete remote endpoints", () => {
   const server = {
