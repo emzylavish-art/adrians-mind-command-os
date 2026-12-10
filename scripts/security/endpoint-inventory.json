@@ -3,28 +3,6 @@
   "scope": "all AST-discovered direct route methods and exported createServerFn handlers under src; background worker internal functions retain service/owner checks at their dispatch boundary",
   "routes": [
     {
-      "file": "src/routes/api/mind/account-photo.ts",
-      "path": "/api/mind/account-photo",
-      "methods": [
-        "GET",
-        "POST"
-      ],
-      "policy": "owner_origin",
-      "notes": "Reads bind to the verified account. Same-origin edits require the account and saved photo revision.",
-      "evidence": [
-        {
-          "file": "src/routes/api/mind/account-photo.ts",
-          "requires": [
-            "assertSameOrigin(request)",
-            "requireUserId",
-            "searchParams.get(\"owner\") !== owner",
-            "body.owner !== owner",
-            "saveAccountPhoto(await getSql(), owner"
-          ]
-        }
-      ]
-    },
-    {
       "file": "src/routes/api/auth/$.ts",
       "path": "/api/auth/$",
       "methods": [
@@ -53,6 +31,28 @@
           "file": "src/lib/auth/server.ts",
           "requires": [
             "trustedOrigins"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "src/routes/api/mind/account-photo.ts",
+      "path": "/api/mind/account-photo",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Reads bind to the verified account. Same-origin edits require the account and saved photo revision.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/account-photo.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "searchParams.get(\"owner\") !== owner",
+            "body.owner !== owner",
+            "saveAccountPhoto(await getSql(), owner"
           ]
         }
       ]
@@ -403,6 +403,24 @@
             "assertSameOrigin",
             "clearFinishedRuns",
             "updateOwnerWorkspace"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "src/routes/api/mind/health.ts",
+      "path": "/api/mind/health",
+      "methods": [
+        "GET"
+      ],
+      "policy": "public_status",
+      "notes": "Compatibility probe redirects to the canonical sanitized dashboard health status and performs no account mutation or provider dispatch.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/health.ts",
+          "requires": [
+            "Response.redirect",
+            "dashboard/health"
           ]
         }
       ]
@@ -1419,24 +1437,6 @@
       ]
     },
     {
-      "file": "src/routes/api/mind/health.ts",
-      "path": "/api/mind/health",
-      "methods": [
-        "GET"
-      ],
-      "policy": "public_status",
-      "notes": "Compatibility probe redirects to the canonical sanitized dashboard health status and performs no account mutation or provider dispatch.",
-      "evidence": [
-        {
-          "file": "src/routes/api/mind/health.ts",
-          "requires": [
-            "Response.redirect",
-            "dashboard/health"
-          ]
-        }
-      ]
-    },
-    {
       "file": "src/routes/api/mind/providers.ts",
       "path": "/api/mind/providers",
       "methods": [
@@ -1518,6 +1518,27 @@
           "requires": [
             "requireUserId",
             "assertSameOrigin"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "src/routes/api/mind/research-watch.ts",
+      "path": "/api/mind/research-watch",
+      "methods": [
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Verified owner and expected-owner continuity, same-origin mutation guard, emergency-stop and shared rate-limit checks; only public read-only GitHub API data is saved into the owner's Research Library.",
+      "evidence": [
+        {
+          "file": "src/lib/mind/github-repository-watch.http.server.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "x-mind-expected-owner",
+            "readHaltState",
+            "consumeSharedMindRateLimit"
           ]
         }
       ]
