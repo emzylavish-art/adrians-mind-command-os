@@ -5,6 +5,7 @@ import { normalizeBotKnowledge } from "@/lib/mind/bot-model";
 import { MODEL_TIERS } from "@/lib/mind/model-tiers";
 import { MAX_CUSTOM_PERSONALITY_CHARS } from "@/lib/mind/personalities";
 import type { Workspace } from "@/lib/mind/types";
+import { OpenClawLocalAgent } from "./openclaw-local-agent";
 
 const fields = "mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm";
 const secondary = "bot-control min-h-11 rounded-panel border px-3 text-sm";
@@ -92,6 +93,7 @@ export function BotBuilder({ ws, setWs, onChat, onRun, onSchedule, onSelect, foc
         {!draft && <button className={primary} type="button" onClick={() => start()}>Create bot</button>}
       </div>
       <p data-testid="owned-bot-note" className="text-sm">Create bot saves an Adrian-owned bot on this device. It does not need Paperclip. Telegram is a name until you paste that bot’s token. Nothing is sent before that.</p>
+      <OpenClawLocalAgent />
       {status && <p role="status" className="text-sm text-fg">{status}</p>}
       {draft && (
         <form aria-label={editingId ? "Edit bot" : "Create bot"} className="bot-builder-card space-y-4 p-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
