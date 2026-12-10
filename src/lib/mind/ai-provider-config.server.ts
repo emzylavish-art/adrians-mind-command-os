@@ -19,6 +19,7 @@ import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL
 import { normalizeProviderReceipt } from "./provider-receipt.ts";
 import { reportedModel } from "./stream.ts";
 import { readAgentMessage, toProviderMessages, type AgentMessage, type AgentToolCall } from "./agent.ts";
+import { OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
 
 export type PublicAiProvider = {
   id: string;
