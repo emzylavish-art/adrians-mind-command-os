@@ -128,7 +128,7 @@ test("every curated and publisher plugin has a real, locally served brand mark",
  for(const item of curatedConnectors) assert.ok(existsSync(new URL("../../../public/brand/logos/"+item.logo+".svg",import.meta.url)),`${item.title} logo missing`);
  for(const item of publisherConnectors) {
    if(item.logo.startsWith("/brand/logos/")) assert.ok(existsSync(new URL("../../../public"+item.logo,import.meta.url)),`${item.title} logo asset missing`);
-   else if(["Hyper Browser (via One MCP)","Tiny Browser (Chrome extension bridge)","Tiny Browser (web-embedded)"].includes(item.title)) {
+   else if(["Hyperbrowser","Tiny Browser (Chrome extension bridge)","Browserbase MCP","Playwright"].includes(item.title)) {
      assert.match(item.logo,/^https:\/\//,`${item.title} publisher icon must use HTTPS`);
    } else assert.fail(`${item.title} logo must be a reviewed local asset`);
  }
@@ -139,11 +139,12 @@ test("every curated and publisher plugin has a real, locally served brand mark",
 }
 );
 
-test("Hyper Browser and both Tiny Browser projects are discoverable without being represented as connected",()=>{
+test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable without being represented as connected",()=>{
  const expected=[
-  ["Hyper Browser (via One MCP)","hyper browser","https://www.withone.ai/connect/opencode/hyper-browser"],
+  ["Hyperbrowser","hyper browser","https://www.hyperbrowser.ai/"],
   ["Tiny Browser (Chrome extension bridge)","tiny browser","https://github.com/TheAdamLabs/tiny-browser"],
-  ["Tiny Browser (web-embedded)","tinybrowser","https://github.com/tinyaifoundation/tiny-browser"],
+  ["Browserbase MCP","browserbase","https://www.browserbase.com/mcp"],
+  ["Playwright","playwright browser automation","https://playwright.dev/"],
  ] as const;
  for(const [title,query,website] of expected){
   const item=publisherConnectors.find(row=>row.title===title);
