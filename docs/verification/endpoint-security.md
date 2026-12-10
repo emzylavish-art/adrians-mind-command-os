@@ -175,7 +175,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/mind/server.ts#saveAccountAttachment` | POST | owner_rpc | Verifies the current owner before accessing the associated account operation. |
 | `src/lib/mind/server.ts#saveMindChanges` | POST | owner_rpc | Verifies the current owner before accessing the associated account operation. |
 | `src/lib/mind/server.ts#saveMindCopy` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
-| `src/lib/mind/server.ts#searchPublicIntegrationPackages` | GET | owner_rpc | Authenticated, rate-limited public NPM metadata search with bounded query and pagination; package archives are never fetched or executed. |
+| `src/lib/mind/server.ts#searchPublicIntegrationPackages` | GET | owner_rpc | Authenticated, rate-limited public NPM metadata search with explicit query-length and pagination bounds; package archives are never fetched or executed. |
 | `src/lib/mind/server.ts#searchWeb` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#sendTurn` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#setExecutionHalt` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
