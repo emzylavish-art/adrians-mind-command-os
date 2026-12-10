@@ -53,12 +53,22 @@ Merge the following policy into your existing `~/.openclaw/openclaw.json`. It is
     deny: [
       "gateway",
       "cron",
+      "nodes",
       "sessions_spawn",
       "sessions_send",
       "openclaw",
       "group:automation",
       "group:runtime",
       "group:fs",
+      "group:web",
+      "browser",
+      "web_search",
+      "web_fetch",
+      "exec",
+      "process",
+      "write",
+      "edit",
+      "apply_patch",
     ],
     exec: { security: "deny", ask: "always" },
     elevated: { enabled: false },
@@ -93,8 +103,6 @@ Merge the following policy into your existing `~/.openclaw/openclaw.json`. It is
           ],
           exec: { security: "deny", ask: "always" },
           elevated: { enabled: false },
-          sessions: { visibility: "agent" },
-          agentToAgent: { enabled: false },
         },
       },
     },
@@ -123,7 +131,7 @@ $env:OPENCLAW_GATEWAY_TOKEN = "<your-local-gateway-token>"
 npm run openclaw:bridge
 ```
 
-The bridge listens only on `127.0.0.1:18790`, reads a bounded public GitHub evidence snapshot, then forwards a fixed, read-only analysis request to `http://127.0.0.1:18789/v1/chat/completions` using the fixed agent target `openclaw/adrian-research`. Each GitHub run reads repository metadata, recent commits, open pull requests, open issues, a default-branch tree, and no more than four text source/configuration files. It accepts only the configured Adrian Mind OS web origins, limits request size and rate, and does not offer arbitrary Gateway routes, agent IDs, model overrides, or request headers.
+The bridge listens only on `127.0.0.1:18790`, reads a bounded public GitHub evidence snapshot, then forwards a fixed, read-only analysis request to `http://127.0.0.1:18789/v1/chat/completions` using the fixed agent target `openclaw/adrian-research`. Each GitHub run reads repository metadata, recent commits, open pull requests, open issues, a default-branch tree, and no more than five text source/configuration files. It accepts only the configured Adrian Mind OS web origins, limits request size and rate, and does not offer arbitrary Gateway routes, agent IDs, model overrides, or request headers.
 
 The token does **not** enter the browser. The upstream OpenAI-compatible Gateway endpoint treats a bearer token as full operator access, not a narrow chat-only credential. That is why the bridge is local, restricts the route and agent target, and keeps the secret in the local Node process. Keep the Gateway bound to loopback, retain token authentication, and never expose port 18789 or 18790 to the public internet. Do not add `allowedOrigins: ["*"]`, `gateway.auth.mode: "none"`, or a LAN/public bind.
 
