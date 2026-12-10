@@ -205,29 +205,42 @@ try {
     await cataloguePage.goto(origin+"/?section=connected",{waitUntil:"domcontentloaded"});
     await cataloguePage.locator('#mind-workspace[data-workspace-ready="true"]').waitFor();
     await check(cataloguePage,`connector-marketplace-${viewport.width}`,async()=>{
+      let stage = "Marketplace fixture initialisation";
+      try {
       const pane=cataloguePage.getByTestId("plugins-pane");
+      stage = "Browse integrations click";
       await pane.getByRole("button",{name:"Browse integrations",exact:true}).click();
       const summary=pane.getByRole("group",{name:"Integration connection summary",exact:true});
+      stage = "Integration summary render";
       await summary.waitFor();
       assert.equal(await summary.locator(":scope > span").count(),4,"The saved connection summary should show the four live account counts.");
       const toolbarSearch=pane.getByRole("textbox",{name:"Search plugins",exact:true});
-      assert.equal(await toolbarSearch.isVisible(),true);
+      assert.equal(stage = "Search field visibility";
+      await toolbarSearch.isVisible(),true);
       const directory=pane.getByRole("region",{name:"Connector directory",exact:true});
       for(const source of ["Publisher directory","MCP Registry","OpenAPI catalog","Pipedream components","NPM packages"]) {
-        await directory.getByText(source,{exact:true}).waitFor();
+        stage = "Discovery source chip: : source";
+      await directory.getByText(source,{exact:true}).waitFor();
       }
       const sourceTabs=directory.getByRole("group",{name:"Browse connector sources",exact:true});
       assert.equal(await sourceTabs.getByRole("button").count(),7);
+      stage = "Public packages tab click";
       await sourceTabs.getByRole("button",{name:"Public packages",exact:true}).click();
+      stage = "Public packages empty state";
       await directory.getByText("Enter at least two characters to search the live public NPM package registry.",{exact:true}).waitFor();
+      stage = "Component library tab click";
       await sourceTabs.getByRole("button",{name:"Component library",exact:true}).click();
       const library=directory.getByRole("region",{name:"Discover source components",exact:true});
+      stage = "Component catalogue initial load";
       await library.getByText(/3,399 of 3,399 component packages/).waitFor();
       assert.equal(await library.locator("article").count(),12);
+      stage = "Component catalogue next-page click";
       await library.getByRole("button",{name:"Next",exact:true}).click();
       await library.getByText(/Page 2 of/).waitFor();
       const search=toolbarSearch;
+      stage = "GitHub catalogue search";
       await search.fill("github");
+      stage = "GitHub component card render";
       await library.getByRole("heading",{name:"GitHub",exact:true}).waitFor();
       const card=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"GitHub",exact:true})}).first();
       assert.equal(await card.locator("img").getAttribute("src"),"/brand/logos/github.svg");
@@ -235,25 +248,36 @@ try {
       const source=await card.getByRole("link",{name:/View component source/}).getAttribute("href");
       assert.match(source,/^https:\/\/github\.com\/PipedreamHQ\/pipedream\/tree\/[a-f0-9]{40}\/components\/github$/);
       await card.getByRole("button",{name:"Connect",exact:true}).waitFor();
+      stage = "Supported native setup filter";
       await library.getByRole("checkbox",{name:"Show only supported native setups",exact:true}).check();
       await library.getByText(/Native setup available/).first().waitFor();
       assert.equal(await library.locator("article").count(),await library.getByText(/Native setup available/).count(),"The filter must exclude discovery-only packages.");
       await cataloguePage.screenshot({path:resolve(output,`connector-catalogue-${viewport.width}.png`)});
+      stage = "Supabase alias search";
       await search.fill("superbase");
       const supabase=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"Supabase",exact:true})}).first();
+      stage = "Supabase setup action click";
       await supabase.getByRole("button",{name:"Set up connection",exact:true}).click();
       const endpoint=cataloguePage.getByRole("textbox",{name:"MCP server address",exact:true});
+      stage = "MCP endpoint field render";
       await endpoint.waitFor();
       assert.equal(await endpoint.inputValue(),"https://mcp.supabase.com/mcp?read_only=true");
+      stage = "API directory tab click";
       await directory.getByRole("button",{name:"API directory",exact:true}).click();
+      stage = "Apple API search";
       await search.fill("apple.com");
       const api=directory.getByRole("region",{name:"Discover API specifications",exact:true});
+      stage = "Apple API publisher expansion";
       await api.locator("summary").filter({hasText:"apple.com"}).first().click();
+      stage = "Review API button click";
       await api.getByRole("button",{name:"Review API",exact:true}).first().click();
+      stage = "Load API operations click";
       await api.getByRole("button",{name:"Load API operations",exact:true}).click();
+      stage = "Fixture API operation select";
       await api.getByRole("button",{name:/Fixture metadata read/}).click();
       const save=api.getByRole("button",{name:"Save connection",exact:true});
       assert.ok(await save.isDisabled(),"The connection must require explicit review before saving.");
+      stage = "Publisher review checkbox";
       await api.getByRole("checkbox",{name:/I reviewed the publisher endpoint/}).check();
       assert.ok(await save.isEnabled(),"The reviewed synthetic setup must become actionable.");
       await cataloguePage.screenshot({path:resolve(output,`connector-api-review-${viewport.width}.png`)});
@@ -261,6 +285,10 @@ try {
       assert.ok(layout.document<=layout.viewport+1,`Document overflows: ${JSON.stringify(layout)}`);
       assert.ok(layout.catalogue<=layout.viewport+1,"Connector directory exceeds viewport");
       return {viewport,sourcePackages:3399,pageSize:12,searchAndPagination:true,actualLocalLogo:true,nativeSetupRoute:true,supportedOnlyFilter:true,apiReviewGate:true,layout,providerCalls:0,fixture:"Public catalogue asset plus synthetic account and contract metadata; no external operation saved or invoked."};
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(`Marketplace stage [${stage}]: ${detail}`);
+      }
     });
     report[`connectorCatalogue${viewport.width}Transport`]=catalogueTransport.summary();
     await catalogueContext.close();
