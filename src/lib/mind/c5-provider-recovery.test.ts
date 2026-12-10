@@ -7,6 +7,7 @@ import * as model_capabilities from "./model-capabilities.ts";
 import * as provider_catalog from "./provider-catalog.ts";
 import { knownBrandLogo } from "./connector-directory.ts";
 import * as provider_receipt from "./provider-receipt.ts";
+import { readAgentMessage, toProviderMessages } from "./agent.ts";
 import * as stream from "./stream.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -57,6 +58,7 @@ function providerFixture() {
     "./model-capabilities.ts": model_capabilities,
     "./provider-catalog.ts": provider_catalog,
     "./provider-receipt.ts": provider_receipt,
+    "./agent.ts": { readAgentMessage, toProviderMessages },
     "./stream.ts": stream,
     "./mcp/http-dns-pin.ts": {
       isLocalHostname: () => false, isPrivateAddressLiteral: () => false,
