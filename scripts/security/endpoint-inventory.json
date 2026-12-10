@@ -2916,6 +2916,7 @@
       "requiredInExport": [
         ".middleware([authMiddleware])",
         "data.query.trim().length < 2",
+        "data.query.length > 120",
         "data.offset > 500",
         "allowMindRequest(\"public-npm-integration-search\", context.userId, 20)",
         "searchPublicNpmIntegrations(data.query, data.offset)"
