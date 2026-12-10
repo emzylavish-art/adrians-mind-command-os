@@ -143,7 +143,7 @@ export function GithubRepositoryWatch({ ownerKey, accessToken, onSaved }: {
           " saved to your Research Library · " + result.report.persistence.reportId +
           (localNote ? " · local agent not used: " + localNote : ""));
       }
-      setSummary([result.report?.summary, result.report?.providerAnswer].filter(Boolean).join("\\n\\n"));
+      setSummary([result.report?.summary, result.report?.providerAnswer].filter(Boolean).join("\n\n"));
       const next: WatchConfig = {
         ...configRef.current,
         enabled: enableAfter,
