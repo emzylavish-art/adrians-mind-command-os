@@ -3,6 +3,7 @@ import { dispatchContext, reserveDispatchAttempt, runSettledDispatch, settleDisp
 import { rpcOperationId } from "./rpc-provider-request.server.ts";
 import { readProviderReceipt, type ProviderReceipt } from "./provider-usage.ts";
 import { resolveXaiInferenceApiKey } from "./xai-adapter.ts";
+import { executeCustomAgentRound, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
 
 type GuardResult = { ok: true } | { ok: false; error: string };
 type ModelOptions = { model: string; temperature: number; max_tokens: number; reasoning_effort?: "low" | "medium" | "high" | "xhigh" };
@@ -46,6 +47,7 @@ export function createBudgetedAgentModel(input: {
   taskId?: unknown;
   projectId?: unknown;
   extraTools?: readonly AgentExtraTool[];
+  savedProviderSelection?: { id: string; model: string };
 }, deps: AgentDispatchDependencies = {}): { model: AgentModel; operationId: string; finish: (result: AgentRunResult) => BudgetedAgentResult } {
   const operationId = rpcOperationId(input.operationId, "agent");
   const provider = input.provider ?? "xai";
@@ -54,9 +56,11 @@ export function createBudgetedAgentModel(input: {
   const modelRounds: AgentModelRoundReceipt[] = [];
   let dispatches = 0;
   let failure: { error: string; approvalId?: string; retryable: boolean } | null = null;
-  const readKey = deps.resolveKey ?? (() => provider === "openrouter"
-    ? (process.env.OPENROUTER_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENROUTER_API_KEY.trim() } : { ok: false as const, error: "No OpenRouter key is configured. Nothing was sent." })
-    : resolveXaiInferenceApiKey(process.env));
+  const readKey = deps.resolveKey ?? (() => input.savedProviderSelection
+    ? { ok: true as const, key: "owner-saved-provider" }
+    : provider === "openrouter"
+      ? (process.env.OPENROUTER_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENROUTER_API_KEY.trim() } : { ok: false as const, error: "No OpenRouter key is configured. Nothing was sent." })
+      : resolveXaiInferenceApiKey(process.env));
 
   const guard = async (messages: AgentMessage[], signal: AbortSignal, revalidateContext?: () => Promise<void>): Promise<GuardResult> => {
     if (signal.aborted) return { ok: false, error: "The agent was stopped before the next model request." };
@@ -69,9 +73,11 @@ export function createBudgetedAgentModel(input: {
       if (!memory.ok) return memory;
       const images = messages.reduce((count, message) => count + (Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url").length : 0), 0);
       const requirements = { images, outputTokens: input.options.max_tokens };
-      const catalogue = deps.catalogue
-        ? await deps.catalogue(input.ownerId, input.options.model, requirements)
-        : await (await import("./environment-model-catalog.server.ts")).validateEnvironmentModel(input.ownerId, catalogProviderId, input.options.model, requirements);
+      const catalogue = input.savedProviderSelection
+        ? await validateCustomAgentProviderSelection(input.ownerId, input.savedProviderSelection)
+        : deps.catalogue
+          ? await deps.catalogue(input.ownerId, input.options.model, requirements)
+          : await (await import("./environment-model-catalog.server.ts")).validateEnvironmentModel(input.ownerId, catalogProviderId, input.options.model, requirements);
       if (!catalogue.ok) return catalogue;
       // The caller refreshes the exact scoped workspace and checks all retained reads.
       // This must run again after reservation, after the other asynchronous guards.
@@ -84,7 +90,7 @@ export function createBudgetedAgentModel(input: {
       if (finalHalt !== "off") return { ok: false, error: finalHalt === "on" ? "Emergency stop is on. No new model action can run." : "The current emergency-stop state is unavailable. No new model action can run." };
       const keyed = readKey();
       if (!keyed.ok) return { ok: false, error: keyed.error };
-      if (keyed.key !== input.apiKey) return { ok: false, error: "The configured provider credential changed during this agent attempt. Start a new reviewed run; nothing was substituted." };
+      if (!input.savedProviderSelection && keyed.key !== input.apiKey) return { ok: false, error: "The configured provider credential changed during this agent attempt. Start a new reviewed run; nothing was substituted." };
       return signal.aborted ? { ok: false, error: "The agent was stopped before the next model request." } : { ok: true };
     } catch {
       return { ok: false, error: "Current stop, privacy or model-catalogue policy could not be checked. No new model request was sent." };
