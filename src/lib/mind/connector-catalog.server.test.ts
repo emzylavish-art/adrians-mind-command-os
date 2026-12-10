@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readLiveApiDirectory, readLiveComponentCatalog } from "./connector-catalog.server.ts";
+import { readLiveApiDirectory, readLiveComponentCatalog, searchPublicNpmIntegrations } from "./connector-catalog.server.ts";
 
 const sha = (letter: string) => letter.repeat(40);
 function response(value: unknown, status = 200) {
