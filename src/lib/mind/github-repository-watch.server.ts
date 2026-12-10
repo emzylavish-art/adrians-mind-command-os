@@ -55,7 +55,7 @@ function safeGithubUrl(value: unknown, expectedPrefix: string, fallback: string)
   if (typeof value !== "string") return fallback;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && url.hostname === "github.com" && url.pathname.startsWith(expectedPrefix)
+    return url.protocol === "https:" && url.hostname === "github.com" && (url.pathname === expectedPrefix || url.pathname.startsWith(expectedPrefix.endsWith("/") ? expectedPrefix : expectedPrefix + "/"))
       ? url.href : fallback;
   } catch { return fallback; }
 }
