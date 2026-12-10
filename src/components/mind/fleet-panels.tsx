@@ -160,6 +160,8 @@ export function FleetPanel({
   onBotSelect,
   focusBotId,
   catalogModels = [],
+  ownerKey = null,
+  accessToken,
 }: {
   browserActivity?: import("react").ReactNode;
   mode: "agents" | "runs" | "connected" | "scheduled" | "tools";
@@ -177,6 +179,8 @@ export function FleetPanel({
   onBotSelect?: (id: string) => void;
   focusBotId?: string | null;
   catalogModels?: { id: string; label: string }[];
+  ownerKey?: string | null;
+  accessToken?: string | null;
 }) {
   const [note, setNote] = useState<string | null>(null);
   const [toolReadId, setToolReadId] = useState<string | null>(null);
@@ -545,7 +549,7 @@ export function FleetPanel({
           : "Runtime unavailable";
     return (
       <section className="fleet-bots mx-4 mb-6 space-y-4 md:mx-6">
-        <BotBuilder ws={ws} setWs={setWs} onChat={onBotChat} onRun={onBotRun} onSchedule={onBotSchedule} catalogModels={catalogModels}
+        <BotBuilder ws={ws} setWs={setWs} onChat={onBotChat} onRun={onBotRun} onSchedule={onBotSchedule} catalogModels={catalogModels} ownerKey={ownerKey} accessToken={accessToken}
           onSelect={onBotSelect} focusBotId={focusBotId}
           onDeploy={(agentId, target) => runMutation(snapshotFleetMutationParams({ kind: "deploy", agentId, target }))}
           onPin={(id) => setWs((prev) => togglePin(prev, "agent", id))} />
