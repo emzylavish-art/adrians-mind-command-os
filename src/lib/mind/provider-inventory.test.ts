@@ -52,7 +52,7 @@ test("custom provider tool capability follows the selected model catalogue", () 
 test("native provider Tools status comes from the selected model's catalogue capability", () => {
   const catalog: EnvironmentModelCatalog = {
     provider: "grok", state: "catalogued", configured: true, discoverySupported: true,
-    checkedAt: "2026-11-27T12:00:00.000Z", expiresAt: "2026-11-28T12:00:00.000Z",
+    checkedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
     error: null, inferenceVerified: false,
     models: ["grok-tools", "grok-text"],
     capabilities: {
