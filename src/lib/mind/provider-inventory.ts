@@ -66,7 +66,7 @@ export function providerInventory(input: {
         Synthesis: id === "grok" || id === "openai" ? "Implemented" : "Unsupported",
         "Image generation": id === "grok" ? "Implemented" : "Unsupported",
         "Realtime audio": id === "grok" ? "Implemented" : "Unsupported",
-        Tools: nativeToolsFor(catalog?.capabilities, model),
+        Tools: catalog?.state === "catalogued" ? nativeToolsFor(catalog.capabilities, model) : "Unconfirmed",
       },
     } satisfies InventoryRow;
   });
