@@ -84,3 +84,56 @@ test("unavailable upstream catalogs fall back to the last bundled snapshot witho
   assert.match(components.warning ?? "", /HTTP 503/);
   assert.match(apis.warning ?? "", /HTTP 503/);
 });
+
+test("NPM discovery searches package metadata only and validates repository links", async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async input => {
+    calls.push(input instanceof Request ? input.url : String(input));
+    return response({
+      total: 2,
+      objects: [
+        { package: {
+          name: "@hyperbrowser/mcp",
+          version: "1.2.3",
+          description: "MCP server for cloud browser sessions and web extraction.",
+          keywords: ["mcp", "browser", "automation"],
+          links: { npm: "https://www.npmjs.com/package/@hyperbrowser/mcp", repository: "git+https://github.com/hyperbrowserai/mcp.git" },
+          dist: { tarball: "https://registry.npmjs.org/example/-/example-1.0.0.tgz" },
+        } },
+        { package: {
+          name: "tiny-browser",
+          version: "0.4.0",
+          description: "Local Chrome extension bridge.",
+          keywords: ["browser", "extension"],
+          links: { repository: "https://evil.example/package" },
+        } },
+      ],
+    });
+  };
+  const result = await searchPublicNpmIntegrations("hyperbrowser", 0, { fetchImpl });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.status, "live");
+  assert.equal(result.items.length, 2);
+  assert.equal(result.items[0]?.name, "@hyperbrowser/mcp");
+  assert.equal(result.items[0]?.repositoryUrl, "https://github.com/hyperbrowserai/mcp");
+  assert.equal(result.items[0]?.npmUrl, "https://www.npmjs.com/package/@hyperbrowser/mcp");
+  assert.equal(result.items[1]?.repositoryUrl, null);
+  assert.equal(result.total, 2);
+  assert.equal(result.hasMore, false);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0]?.startsWith("https://registry.npmjs.org/-/v1/search?"));
+  assert.doesNotMatch(calls[0] || "", /tarball|download/);
+});
+
+test("NPM discovery bounds query and pagination and handles upstream rate limits", async () => {
+  const invalid = await searchPublicNpmIntegrations("x", 0, { fetchImpl: fetch });
+  assert.equal(invalid.ok, false);
+  const invalidOffset = await searchPublicNpmIntegrations("browser", 501, { fetchImpl: fetch });
+  assert.equal(invalidOffset.ok, false);
+  const limited = await searchPublicNpmIntegrations("browser", 0, {
+    fetchImpl: async () => response({ error: "rate limited" }, 429),
+  });
+  assert.equal(limited.ok, false);
+  if (!limited.ok) assert.match(limited.error, /HTTP 429/);
+});
