@@ -348,10 +348,19 @@ export function ServiceBoard({
         .filter((band) => band.items.length > 0);
       return (
         <>
-          <div className="flex min-w-0 flex-wrap gap-2">
-            <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" aria-expanded={browseOpen} aria-controls="adrian-connector-browse" onClick={() => setBrowseOpen(value => !value)}>{browseOpen ? "Close browse" : "Browse"}</button>
-            <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => { setCatalogQuery(event.target.value); if (event.target.value.trim()) setBrowseOpen(true); }} placeholder="Search any app, plugin, MCP server, API or capability" className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm" />
-            <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => onOpenConnect?.("MCP")}>Add custom MCP</button>
+          <div className="plugin-marketplace-toolbar">
+            <button type="button" className="plugin-marketplace-browse min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" aria-expanded={browseOpen} aria-controls="adrian-connector-browse" onClick={() => setBrowseOpen(value => !value)}>{browseOpen ? "Close browse" : "Browse integrations"}</button>
+            <label className="plugin-marketplace-search">
+              <Search aria-hidden="true" className="plugin-marketplace-search__icon" size={17} />
+              <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => { setCatalogQuery(event.target.value); if (event.target.value.trim()) setBrowseOpen(true); }} placeholder="Search any app, plugin, MCP server, API or capability" className="plugin-marketplace-search__input min-h-11 min-w-0 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
+            </label>
+            <button type="button" className="plugin-marketplace-add min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => onOpenConnect?.("MCP")}>Add custom MCP</button>
+          </div>
+          <div className="plugin-marketplace-summary" role="group" aria-label="Integration connection summary">
+            <span><strong>{connected.length}</strong><small>Connected</small></span>
+            <span><strong>{savedMcp.length}</strong><small>MCP servers</small></span>
+            <span><strong>{providers.length}</strong><small>Model providers</small></span>
+            <span><strong>{waiting.length}</strong><small>Needs setup</small></span>
           </div>
           {note && temporaryDraft && <p role="status" className="text-sm text-muted">{note.text}</p>}
           <section className="intelligence-group" aria-label="Connected" data-testid="connected-services">
