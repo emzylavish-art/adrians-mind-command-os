@@ -13,6 +13,8 @@ export type ApiListing = {
   category: string;
   logo: string;
   specification: string;
+  description?: string;
+  version?: string;
 };
 
 export const registryOrigin = "https://registry.modelcontextprotocol.io";
@@ -80,9 +82,10 @@ export const publisherConnectors = [
   {"title":"Tailscale","keywords":"Tailscale Developer Private network management with scoped authorization.","category":"Developer","logo":"/brand/logos/catalog/tailscale.svg","endpoint":"","website":"https://tailscale.com/kb/1134/api","description":"Private network management with scoped authorization."},
   {"title":"ElevenLabs","keywords":"ElevenLabs Creativity Speech synthesis, audio and voice services.","category":"Creativity","logo":"/brand/logos/catalog/elevenlabs.svg","endpoint":"","website":"https://elevenlabs.io/docs","description":"Speech synthesis, audio and voice services."},
   {"title":"Zoom","keywords":"Zoom Communication Meeting and scheduling integrations.","category":"Communication","logo":"/brand/logos/catalog/zoom.svg","endpoint":"","website":"https://developers.zoom.us/docs/","description":"Meeting and scheduling integrations."},
-  {"title":"Hyper Browser (via One MCP)","keywords":"hyper browser hyperbrowser browser automation computer use MCP One","category":"Browser automation","logo":"https://www.withone.ai/favicon.ico","endpoint":"","website":"https://www.withone.ai/connect/opencode/hyper-browser","description":"Hosted browser automation exposed through One's MCP/CLI integration. Requires a separate One account connection and authorization; this listing does not connect it or hold credentials."},
-  {"title":"Tiny Browser (Chrome extension bridge)","keywords":"tiny browser tiny-browser Chrome extension local HTTP bridge browser automation","category":"Browser automation","logo":"https://github.com/TheAdamLabs.png?size=96","endpoint":"","website":"https://github.com/TheAdamLabs/tiny-browser","description":"An independent Chrome extension plus local HTTP bridge. It requires installation and a running local bridge on the device; it is not a hosted browser connection."},
-  {"title":"Tiny Browser (web-embedded)","keywords":"tiny browser tinybrowser embedded browser iframe relay SDK","category":"Browser automation","logo":"https://github.com/tinyaifoundation.png?size=96","endpoint":"","website":"https://github.com/tinyaifoundation/tiny-browser","description":"A separate experimental web-embedded browser SDK and relay. It requires its own relay deployment and compatibility/security review before it can be used as a Mind OS browser tool."},
+  {"title":"Hyperbrowser","keywords":"hyperbrowser hyper browser hyperbroswer cloud browser browser sessions Playwright Puppeteer CDP screenshots","category":"Browser automation","logo":"https://www.hyperbrowser.ai/favicon.ico","endpoint":"","website":"https://www.hyperbrowser.ai/","description":"Cloud-hosted Chrome browser sessions, browser automation and web extraction through the official SDK/API. Requires a Hyperbrowser account/API key and a server-side adapter; this listing does not connect or execute the browser."},
+  {"title":"Tiny Browser (Chrome extension bridge)","keywords":"tiny browser tiny-browser browser automation Chrome extension local HTTP REST WebSocket bridge screenshot","category":"Browser automation","logo":"https://github.com/TheAdamLabs.png?size=96","endpoint":"","website":"https://github.com/TheAdamLabs/tiny-browser","description":"Open-source Chrome extension and local HTTP/WebSocket bridge for controlling a browser tab. Requires local installation and a running bridge; it is not a hosted browser connection."},
+  {"title":"Browserbase MCP","keywords":"browserbase cloud browser automation Playwright Stagehand MCP screenshots","category":"Browser automation","logo":"https://www.browserbase.com/favicon.ico","endpoint":"","website":"https://www.browserbase.com/mcp","description":"Official hosted MCP for cloud browser automation, web interaction and screenshots. Requires a Browserbase API key; configure the credential using a supported secret flow before connecting."},
+  {"title":"Playwright","keywords":"playwright browser automation testing screenshots Chromium Firefox WebKit","category":"Browser automation","logo":"https://playwright.dev/img/playwright-logo.svg","endpoint":"","website":"https://playwright.dev/","description":"Open-source browser automation and end-to-end testing library. A local or managed browser runtime and an approved adapter are required; package discovery does not install or expose shell execution."},
 ] as const;
 
 export function normalizeDirectoryQuery(query: string) {
@@ -231,7 +234,7 @@ export function parseApiDirectory(value: unknown): { items: ApiListing[]; omitte
       omitted++;
       continue;
     }
-    items.set(id, { id, title, category, specification, logo: logo.startsWith("https://api.apis.guru/v2/cache/logo/") ? logo : "" });
+    items.set(id, { id, title, category, specification, logo: logo.startsWith("https://api.apis.guru/v2/cache/logo/") ? logo : "", description: text(row.description, 1000), version: text(row.version, 80) });
   }
   if (!items.size) throw new Error("API directory contains no readable specifications");
   return { items: [...items.values()], omitted };
