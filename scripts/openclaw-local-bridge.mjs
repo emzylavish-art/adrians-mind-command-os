@@ -118,14 +118,15 @@ function safeRepositoryUrl(value, owner, repository, suffix) {
   if (typeof value !== "string") return fallback;
   try {
     const url = new URL(value);
-    const prefix = "/" + owner + "/" + repository;
+    const prefix = ("/" + owner + "/" + repository).toLowerCase();
+    const pathname = url.pathname.toLowerCase();
     if (url.protocol !== "https:" || url.hostname !== "github.com" || url.username || url.password ||
-        (url.pathname !== prefix && !url.pathname.startsWith(prefix + "/")) || url.search || url.hash) return fallback;
+        (pathname !== prefix && !pathname.startsWith(prefix + "/")) || url.search || url.hash) return fallback;
     return url.href;
   } catch { return fallback; }
 }
 function safeTreePath(value) {
-  if (typeof value !== "string" || value.length > 500 || value.startsWith("/") || value.includes("\\\\") ) return false;
+  if (typeof value !== "string" || value.length > 500 || value.startsWith("/") || value.includes("\\") ) return false;
   const parts = value.split("/");
   return parts.length > 0 && parts.every(part => part && part !== "." && part !== ".." && !/[\\p{Cc}]/u.test(part));
 }
