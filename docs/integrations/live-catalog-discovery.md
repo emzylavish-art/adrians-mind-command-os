@@ -42,7 +42,7 @@ A card must not be marked Connected, Authenticated, Operational or Tool-enabled 
 
 - **Hyperbrowser cloud API** — cloud Chrome sessions, browser control via Playwright/Puppeteer and web-data endpoints. Requires a Hyperbrowser account/API key and an approved server-side adapter.
 - **Hyperbrowser MCP** — the upstream `hyperbrowserai/mcp` project runs through local stdio and requires a Hyperbrowser API key. It is listed separately from the cloud API. Adrian's current remote Streamable HTTP form cannot connect this stdio process directly.
-- **Tiny Browser** — the listed Chrome extension/local bridge project requires its extension and bridge to be installed on the same device. The listing is discovery-only.
+- **Tiny Browser** — the listed Chrome extension, local Node HTTP/WebSocket bridge and CLI require installation on the same computer; its CLI assumes the agent can execute shell commands. Do not give the research agent unrestricted shell access merely to use it. A dedicated allowlisted local HTTP adapter is needed before Mind OS can expose it safely.
 - **Browserbase MCP** — a separate cloud-browser MCP server requiring its own Browserbase credential. It is not Hyperbrowser.
 - **Playwright** — an automation/test library, not a hosted service or ready-made Mind OS integration. A local/managed runtime and adapter are required.
 
