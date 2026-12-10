@@ -7699,3 +7699,46 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
     scroll-behavior: auto;
   }
 }
+
+
+/* Saved connector state is a first-class status, not a muted label. */
+.main-stage [data-testid="plugins-pane"] .plugin-link__state {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 1.65rem;
+  align-items: center;
+  padding: 0.2rem 0.58rem;
+  border: 1px solid var(--mind-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mind-elevated) 92%, var(--mind-accent) 8%);
+  color: var(--mind-muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="connected"] {
+  border-color: color-mix(in srgb, #22c55e 36%, var(--mind-border));
+  background: color-mix(in srgb, #16a34a 12%, var(--mind-elevated));
+  color: color-mix(in srgb, #22c55e 76%, var(--mind-copy));
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="attention"] {
+  border-color: color-mix(in srgb, #f59e0b 42%, var(--mind-border));
+  background: color-mix(in srgb, #f59e0b 12%, var(--mind-elevated));
+  color: color-mix(in srgb, #d97706 78%, var(--mind-copy));
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="error"] {
+  border-color: color-mix(in srgb, #ef4444 40%, var(--mind-border));
+  background: color-mix(in srgb, #ef4444 12%, var(--mind-elevated));
+  color: color-mix(in srgb, #ef4444 78%, var(--mind-copy));
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="off"] {
+  border-style: dashed;
+  color: var(--mind-muted);
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="setup"] {
+  border-color: color-mix(in srgb, var(--mind-accent) 34%, var(--mind-border));
+}
