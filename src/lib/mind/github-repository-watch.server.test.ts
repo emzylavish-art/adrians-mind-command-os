@@ -44,7 +44,7 @@ function fixtures() {
 
 test("GitHub repository research is read-only, source-backed, and saved to the verified owner's Research Library", async () => {
   const f = fixtures();
-  const result = await inspectGithubRepository({ repository: "acme/owned-project" }, {
+  const result = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
     fetchImpl: f.fetchImpl,
     save: f.save as never,
     list: f.list as never,
@@ -56,7 +56,7 @@ test("GitHub repository research is read-only, source-backed, and saved to the v
   assert.equal(f.calls.length, 4);
   assert.ok(f.calls.every(url => url.startsWith("https://api.github.com/repos/acme/owned-project")));
   assert.equal(f.saved.length, 1);
-  assert.equal(f.saved[0].owner, "acme");
+  assert.equal(f.saved[0].owner, "mind-account-1");
   assert.equal(f.saved[0].input.question, "GitHub repository watch: acme/owned-project");
   assert.deepEqual(f.saved[0].input.tags, ["github-watch", "source-audit", "awaiting-execute"]);
   assert.equal((f.saved[0].input.result as { route: { provider: string } }).route.provider, "github-public-api");
@@ -67,7 +67,7 @@ test("GitHub repository research is read-only, source-backed, and saved to the v
 
 test("invalid and non-public repository identifiers fail before any network request", async () => {
   const f = fixtures();
-  const result = await inspectGithubRepository({ repository: "https://github.com/acme/owned-project" }, {
+  const result = await inspectGithubRepository({ repository: "https://github.com/acme/owned-project", accountOwnerId: "mind-account-1" }, {
     fetchImpl: f.fetchImpl, save: f.save as never, list: f.list as never,
   });
   assert.equal(result.ok, false);
@@ -78,7 +78,7 @@ test("invalid and non-public repository identifiers fail before any network requ
 test("GitHub public API authentication, 404 and rate-limit errors do not create empty research reports", async () => {
   for (const status of [401, 403, 404, 429]) {
     const f = fixtures();
-    const result = await inspectGithubRepository({ repository: "acme/owned-project" }, {
+    const result = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
       fetchImpl: async () => fakeResponse({ message: "not available" }, status),
       save: f.save as never, list: f.list as never,
     });
