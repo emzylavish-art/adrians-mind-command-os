@@ -255,8 +255,8 @@ export async function searchPublicNpmIntegrations(
     const items: NpmIntegrationPackage[] = [];
     for (const row of rows) {
       const pkg = object(row.package);
-      const name = typeof pkg.name === "string" ? pkg.name.trim().slice(0, 214) : "";
-      if (!/^(?:@[a-z0-9_.-]+\/)?[a-z0-9][a-z0-9._-]*$/i.test(name)) continue;
+      const name = typeof pkg.name === "string" ? pkg.name.trim() : "";
+      if (name.length > 214 || !/^(?:@[a-z0-9_.-]+\/)?[a-z0-9][a-z0-9._-]*$/i.test(name)) continue;
       const version = typeof pkg.version === "string" ? pkg.version.slice(0, 80) : "";
       const description = typeof pkg.description === "string" ? pkg.description.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, 500) : "";
       const keywords = Array.isArray(pkg.keywords) ? pkg.keywords.filter((x): x is string => typeof x === "string").map(x => x.replace(/\p{Cc}/gu," ").trim().slice(0,60)).filter(Boolean).slice(0,12) : [];
