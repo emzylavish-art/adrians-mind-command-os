@@ -92,7 +92,7 @@ Merge the following policy into your existing `~/.openclaw/openclaw.json`. It is
 }
 ```
 
-This keeps the Gateway local, disables the automation/runtime/filesystem tool groups and control-plane/scheduling tools for the research agent, and prevents it from using shell commands. If you later add a GitHub MCP/plugin integration to OpenClaw, install it from a trusted pinned source and explicitly allow only read-only GitHub operations in this agent's policy. A package entry or connected MCP server is not evidence that the tools are ready.
+This keeps the Gateway local, disables the automation/runtime/filesystem tool groups and control-plane/scheduling tools for the research agent, and prevents it from using shell commands. A GitHub MCP/plugin is not required for public repository research: the local bridge fetches metadata, eight recent commits, up to eight open pull requests/issues, the default-branch tree, and up to four bounded source/configuration files, then passes those records and exact source URLs to the agent. The bridge permits one GitHub research run every twelve minutes to respect unauthenticated public API limits. Private repositories return a clear inaccessible response; no GitHub token is requested or stored. A future private-repository adapter must use an owner-scoped read-only token and never add write scopes.
 
 Do not grant this agent `exec`, `process`, `write`, `edit`, `apply_patch`, `gateway`, `cron`, `sessions_spawn`, or unrestricted browser/computer access. The local repository research watcher in Adrian's Mind OS already reads public GitHub REST endpoints without an AI model; OpenClaw is an optional deeper analysis layer.
 
@@ -113,7 +113,7 @@ $env:OPENCLAW_GATEWAY_TOKEN = "<your-local-gateway-token>"
 npm run openclaw:bridge
 ```
 
-The bridge listens only on `127.0.0.1:18790` and forwards a fixed, read-only research request to `http://127.0.0.1:18789/v1/chat/completions` using the fixed agent target `openclaw/adrian-research`. It accepts only the configured Adrian Mind OS web origins, limits request size and rate, and does not offer arbitrary Gateway routes, agent IDs, model overrides, or request headers.
+The bridge listens only on `127.0.0.1:18790`, reads a bounded public GitHub evidence snapshot, then forwards a fixed, read-only analysis request to `http://127.0.0.1:18789/v1/chat/completions` using the fixed agent target `openclaw/adrian-research`. Each GitHub run reads repository metadata, recent commits, open pull requests, open issues, a default-branch tree, and no more than four text source/configuration files. It accepts only the configured Adrian Mind OS web origins, limits request size and rate, and does not offer arbitrary Gateway routes, agent IDs, model overrides, or request headers.
 
 The token does **not** enter the browser. The upstream OpenAI-compatible Gateway endpoint treats a bearer token as full operator access, not a narrow chat-only credential. That is why the bridge is local, restricts the route and agent target, and keeps the secret in the local Node process. Keep the Gateway bound to loopback, retain token authentication, and never expose port 18789 or 18790 to the public internet. Do not add `allowedOrigins: ["*"]`, `gateway.auth.mode: "none"`, or a LAN/public bind.
 
