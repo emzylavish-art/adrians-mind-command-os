@@ -61,7 +61,7 @@ test("GitHub repository research is read-only, source-backed, and saved to the v
   assert.deepEqual(f.saved[0].input.tags, ["github-watch", "source-audit", "awaiting-execute"]);
   assert.equal((f.saved[0].input.result as { route: { provider: string } }).route.provider, "github-public-api");
   assert.equal(result.report?.persistence?.saved, true);
-  assert.equal(result.report?.evidence?.length, 3); // repository metadata, one commit, one pull, one issue actually retained
+  assert.equal(result.report?.evidence?.length, 4); // repository metadata, one commit, one pull, and one issue
   assert.match(result.report?.summary ?? "", /No code was edited, merged, deployed, or executed/);
 });
 
