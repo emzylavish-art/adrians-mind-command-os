@@ -29,8 +29,6 @@ export async function handleGithubRepositoryWatch(request: Request): Promise<Res
   if (stopped !== "off") return json({ ok: false, error: stopped === "on"
     ? "Emergency stop is on. No repository was inspected."
     : "Emergency-stop storage could not be checked. No repository was inspected." }, 423);
-  const limit = await consumeSharedMindRateLimit("github-research-watch", owner, 4);
-  if (!limit.ok) return json({ ok: false, error: "Repository research is rate limited or shared storage is unavailable. No request was sent.", retryAfterSec: limit.retryAfterSec }, 429);
   const body = await readJsonObjectBody(request, MAX_BODY);
   if (!body.ok) return json({ ok: false, error: body.error }, body.status);
   const repository = typeof body.body.repository === "string" ? body.body.repository.trim() : "";
@@ -39,6 +37,8 @@ export async function handleGithubRepositoryWatch(request: Request): Promise<Res
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
     return json({ ok: false, error: "Enter a public GitHub repository as owner/repository." }, 400);
   }
+  const limit = await consumeSharedMindRateLimit("github-research-watch", owner, 4);
+  if (!limit.ok) return json({ ok: false, error: "Repository research is rate limited or shared storage is unavailable. No request was sent.", retryAfterSec: limit.retryAfterSec }, 429);
   const result = await inspectGithubRepository({ repository, projectId, signal: request.signal });
   return json(result, result.ok ? 200 : 502);
 }
