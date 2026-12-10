@@ -123,7 +123,7 @@ jobs:
             ${{ runner.temp }}/webkit-layout/server.log
           if-no-files-found: error
   browser-zoom:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
