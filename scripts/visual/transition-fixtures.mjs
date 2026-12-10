@@ -215,12 +215,12 @@ try {
       await summary.waitFor();
       assert.equal(await summary.locator(":scope > span").count(),4,"The saved connection summary should show the four live account counts.");
       const toolbarSearch=pane.getByRole("textbox",{name:"Search plugins",exact:true});
-      assert.equal(stage = "Search field visibility";
-      await toolbarSearch.isVisible(),true);
+      stage = "Search field visibility";
+      assert.equal(await toolbarSearch.isVisible(),true);
       const directory=pane.getByRole("region",{name:"Connector directory",exact:true});
       for(const source of ["Publisher directory","MCP Registry","OpenAPI catalog","Pipedream components","NPM packages"]) {
-        stage = "Discovery source chip: : source";
-      await directory.getByText(source,{exact:true}).waitFor();
+        stage = `Discovery source chip: ${source}`;
+        await directory.getByText(source,{exact:true}).waitFor();
       }
       const sourceTabs=directory.getByRole("group",{name:"Browse connector sources",exact:true});
       assert.equal(await sourceTabs.getByRole("button").count(),7);
