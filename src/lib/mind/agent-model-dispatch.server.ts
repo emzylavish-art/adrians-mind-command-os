@@ -1,4 +1,4 @@
-import { buildAgentModelBody, readAgentMessage, type AgentMessage, type AgentModel, type AgentRunResult } from "./agent.ts";
+import { buildAgentModelBody, readAgentMessage, type AgentExtraTool, type AgentMessage, type AgentModel, type AgentRunResult } from "./agent.ts";
 import { dispatchContext, reserveDispatchAttempt, runSettledDispatch, settleDispatchResult, type ReserveDispatch, type SettleDispatch } from "./dispatch-attempt.ts";
 import { rpcOperationId } from "./rpc-provider-request.server.ts";
 import { readProviderReceipt, type ProviderReceipt } from "./provider-usage.ts";
@@ -45,6 +45,7 @@ export function createBudgetedAgentModel(input: {
   operationId?: unknown;
   taskId?: unknown;
   projectId?: unknown;
+  extraTools?: readonly AgentExtraTool[];
 }, deps: AgentDispatchDependencies = {}): { model: AgentModel; operationId: string; finish: (result: AgentRunResult) => BudgetedAgentResult } {
   const operationId = rpcOperationId(input.operationId, "agent");
   const provider = input.provider ?? "xai";
@@ -93,7 +94,7 @@ export function createBudgetedAgentModel(input: {
   const model: AgentModel = async ({ messages, signal, revalidateContext }) => {
     const linked = AbortSignal.any([input.signal, signal]);
     const step = modelRounds.length + 1;
-    const body = buildAgentModelBody(messages, input.options);
+    const body = buildAgentModelBody(messages, input.options, input.extraTools ?? []);
     const context = dispatchContext({ operationId, taskId: input.taskId ?? operationId, projectId: input.projectId, provider: dispatchProviderId, model: input.options.model, stage: `agent-model-${step}`, args: body, textOnly: false });
     const receipt: AgentModelRoundReceipt = { step, operationId: context.operationId, provider, requestedModel: input.options.model, reportedModel: null, state: "not_sent", requestId: null, usage: null };
     modelRounds.push(receipt);
