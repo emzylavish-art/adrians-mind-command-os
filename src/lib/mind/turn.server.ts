@@ -76,6 +76,13 @@ const MAX_BODY = 2_500_000;
 
 type NoteItem = { id: string; text: string };
 
+function hasContextValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (value && typeof value === "object") return Object.keys(value).length > 0;
+  return Boolean(value);
+}
+
 export type TurnBody = {
   text?: unknown;
   memory?: unknown;
@@ -739,8 +746,8 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       // Do not export saved notes, retrieved passages, or images as connector arguments.
       const hasImagesInHistory = formatted.messages.some(message => Boolean(message.images?.length));
       const hasSavedContext = assembled.usedIds.length > 0 || memoryContext.length > 0
-        || Boolean(body.botKnowledge) || Boolean(body.projectInstructions)
-        || (Array.isArray(body.knowledgePassages) && body.knowledgePassages.length > 0)
+        || [body.botKnowledge, body.projectInstructions, body.projectContext, body.skillApplications,
+          body.knowledgePassages, body.checkpoints].some(hasContextValue)
         || Boolean(consultHelp);
       if (!images.length && !hasImagesInHistory && !hasSavedContext) {
         const toolReady = await validateCustomAgentProviderSelection(userId, chosen, { freeOnly: body.freeOnly === true, options: { controls: { answerTokens: controls.controls.answerTokens ?? 500 } } });
@@ -754,6 +761,16 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
             // If the registry cannot be read, expose no remote tools and retain ordinary chat.
           }
           if (extraTools.length > 0) {
+            if (toolReady.openRouterFree) {
+              const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
+              const snapshot = await readFinancialSnapshot(userId).catch(() => null);
+              const fresh = snapshot?.verifiedFreeModels.some(row =>
+                row.provider === "openrouter" && row.model === chosen.model && Date.parse(row.expiresAt) > Date.now());
+              if (!fresh) {
+                const refreshed = await refreshVerifiedFreePricing(userId);
+                if (!refreshed.ok) return json({ ok: false, error: "OpenRouter's free price could not be verified. No model or tool call was sent.", dispatched: false }, 503);
+              }
+            }
             const blocked = await preflight(primaryDispatchContext, undefined, false);
             if (blocked) return blocked;
             return providerResponse(async (onDelta, signal) => {
@@ -938,11 +955,10 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     // Give built-in Grok the same bounded read-only tools as a saved custom model.
     // Any saved notes, retrieved knowledge, project instructions, skills or images
     // keep this turn on the normal private-context path instead.
-    const extraContext = body.skillApplications || body.projectContext || body.projectInstructions ||
-      body.botKnowledge || body.knowledgePassages || body.checkpoints;
     const hasSavedContext = prepared.assembled.usedIds.length > 0 ||
       (Array.isArray(body.memoryContext) && body.memoryContext.length > 0) ||
-      Boolean(extraContext) || Boolean(consultHelp);
+      [body.skillApplications, body.projectContext, body.projectInstructions, body.botKnowledge,
+        body.knowledgePassages, body.checkpoints].some(hasContextValue) || Boolean(consultHelp);
     if (!prepared.images.length && !prepared.saveMemoryText && !hasSavedContext) {
       let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
       try {
