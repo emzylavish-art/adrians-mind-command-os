@@ -26,6 +26,7 @@ test("OpenClaw BotBuilder integration never asks the browser for the Gateway's o
   assert.doesNotMatch(ui, /OPENCLAW_GATEWAY_TOKEN|localStorage|sessionStorage/);
   assert.match(ui, /x-mind-expected-owner/);
   assert.match(ui, /Save analysis to Research Library/);
+  assert.match(ui, /analysisSources/);
   assert.match(bridge, /server\.listen\(PORT, HOST/);
   assert.match(bridge, /const HOST = "127\.0\.0\.1"/);
   assert.match(bridge, /const GATEWAY = "http:\/\/127\.0\.0\.1:18789"/);
