@@ -25,6 +25,11 @@ function toolsFor(profiles: readonly CatalogModelProfile[] | undefined, model: s
   const support = profiles?.find(profile => profile.id === model)?.supportsTools;
   return support === true ? "Implemented" : support === false ? "Unsupported" : "Unconfirmed";
 }
+function nativeToolsFor(registry: ModelCapabilityRegistry | undefined, model: string | null): Support {
+  if (!model) return "Unconfirmed";
+  const support = registry?.[model]?.supportsTools;
+  return support === true ? "Implemented" : support === false ? "Unsupported" : "Unconfirmed";
+}
 
 function newestAnswer(rows: readonly UsageEntry[], provider: string, model: string | null) {
   return rows.reduce<UsageEntry | undefined>((newest, row) => {
@@ -61,7 +66,7 @@ export function providerInventory(input: {
         Synthesis: id === "grok" || id === "openai" ? "Implemented" : "Unsupported",
         "Image generation": id === "grok" ? "Implemented" : "Unsupported",
         "Realtime audio": id === "grok" ? "Implemented" : "Unsupported",
-        Tools: id === "grok" || id === "openrouter" ? "Unconfirmed" : "Unsupported",
+        Tools: nativeToolsFor(catalog?.capabilities, model),
       },
     } satisfies InventoryRow;
   });
