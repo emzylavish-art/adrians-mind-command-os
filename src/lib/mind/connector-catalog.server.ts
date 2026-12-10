@@ -120,7 +120,7 @@ async function fetchComponents(request: typeof fetch = fetch) {
 
 async function fetchApis(request: typeof fetch = fetch) {
   const raw = object(await readJson(API_GURU_URL, MAX_API_BYTES, request));
-  const entries: Array<{ id: string; title: string; category: string; logo: string; specification: string }> = [];
+  const entries: Array<{ id: string; title: string; category: string; logo: string; specification: string; description?: string; version?: string }> = [];
   for (const [id, value] of Object.entries(raw)) {
     const versions = object(object(value).versions);
     const preferred = object(versions[String(object(value).preferred || "")]);
