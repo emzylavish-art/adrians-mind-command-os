@@ -107,6 +107,13 @@ test("NPM discovery searches package metadata only and validates repository link
           keywords: ["browser", "extension"],
           links: { repository: "https://evil.example/package" },
         } },
+        { package: {
+          name: "a".repeat(215),
+          version: "0.1.0",
+          description: "Malformed overlong package identity.",
+          keywords: ["browser"],
+          links: { repository: "https://github.com/example/package" },
+        } },
       ],
     });
   };
@@ -114,7 +121,7 @@ test("NPM discovery searches package metadata only and validates repository link
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.status, "live");
-  assert.equal(result.items.length, 2);
+  assert.equal(result.items.length, 2,"Malformed package identities must be skipped.");
   assert.equal(result.items[0]?.name, "@hyperbrowser/mcp");
   assert.equal(result.items[0]?.repositoryUrl, "https://github.com/hyperbrowserai/mcp");
   assert.equal(result.items[0]?.npmUrl, "https://www.npmjs.com/package/@hyperbrowser/mcp");
