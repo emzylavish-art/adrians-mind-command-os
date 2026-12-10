@@ -161,6 +161,7 @@ function ApiResults({ query }: { query: string }) {
   const [paging,setPaging]=useState({query,category,page:0});
   useEffect(() => {
     let active = true;
+    setFailed("");
     void readApiDiscoveryCatalog({data:{refresh:retry>0}}).then(result=>{
       if(!active)return;
       if(!result.ok)throw new Error(result.error);
