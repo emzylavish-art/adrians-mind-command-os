@@ -350,7 +350,7 @@ export function ServiceBoard({
         <>
           <div className="flex min-w-0 flex-wrap gap-2">
             <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" aria-expanded={browseOpen} aria-controls="adrian-connector-browse" onClick={() => setBrowseOpen(value => !value)}>{browseOpen ? "Close browse" : "Browse"}</button>
-            <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => { setCatalogQuery(event.target.value); if (event.target.value.trim()) setBrowseOpen(true); }} placeholder="Search apps, plugins, MCP servers and APIs" className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm" />
+            <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => { setCatalogQuery(event.target.value); if (event.target.value.trim()) setBrowseOpen(true); }} placeholder="Search any app, plugin, MCP server, API or capability" className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm" />
             <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => onOpenConnect?.("MCP")}>Add custom MCP</button>
           </div>
           {note && temporaryDraft && <p role="status" className="text-sm text-muted">{note.text}</p>}
