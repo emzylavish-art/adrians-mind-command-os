@@ -16,7 +16,7 @@ const ORIGINS = new Set([
 ]);
 const BODY_LIMIT = 16_000;
 const RATE_LIMIT = 1;
-const RATE_WINDOW_MS = 12 * 60_000;
+const RATE_WINDOW_MS = 30 * 60_000;
 const requests = new Map();
 
 function json(res, status, value, origin) {
@@ -149,11 +149,11 @@ async function readGithubRepositoryEvidence(repository, signal) {
       && !/(?:^|\/)(?:node_modules|vendor|dist|build|coverage|\.git|\.data|secrets?)(?:\/|$)/i.test(path)
       && !/(?:^|\/)\.env(?:\.|$)/i.test(path));
   for (const path of extras) {
-    if (selected.length >= 4) break;
+    if (selected.length >= 5) break;
     if (!selected.includes(path)) selected.push(path);
   }
   const files = [];
-  for (const path of selected.slice(0, 4)) {
+  for (const path of selected.slice(0, 5)) {
     const encodedPath = path.split("/").map(encodeURIComponent).join("/");
     const item = await githubJson(root + "/contents/" + encodedPath + "?ref=" + encodeURIComponent(branch), signal, 180_000);
     if (item.type !== "file" || item.encoding !== "base64" || typeof item.content !== "string") continue;
@@ -229,7 +229,7 @@ const server = createServer(async (req, res) => {
   }
   if (!origin) return json(res, 403, { ok: false, error: "This Mind OS origin is not allowlisted on the local bridge." });
   if (!TOKEN) return json(res, 503, { ok: false, error: "Set OPENCLAW_GATEWAY_TOKEN in this local terminal. The token is never sent to the browser." }, origin);
-  if (limited(req)) return json(res, 429, { ok: false, error: "The local OpenClaw bridge permits one GitHub research run every 12 minutes to stay within the public API budget." }, origin);
+  if (limited(req)) return json(res, 429, { ok: false, error: "The local OpenClaw bridge permits one GitHub research run every 30 minutes to stay within the public API budget." }, origin);
 
   let body;
   try { body = await readBody(req); }
