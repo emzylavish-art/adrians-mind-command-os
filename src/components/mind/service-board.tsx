@@ -369,7 +369,7 @@ export function ServiceBoard({
             <div id="owner-service-board" className="service-board plugin-links">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
-                <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
+                <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><span className="plugin-link__state" data-state={/connected|ready|active/i.test(server.state)?"connected":/error|unavailable|revoked|expired/i.test(server.state)?"error":"setup"}>{server.state} · {server.tools.length} supported tools</span></div></div>
                 <button className="min-h-11 text-accent" onClick={() => openSavedRow("connection-" + server.id)}>Review tools</button>
               </article>)}
             </div>
@@ -439,6 +439,8 @@ export function ServiceBoard({
         const showOauthConnect = Boolean(meta && oauth?.state === "not_connected" && !unavailable);
         const showNotConfigured = Boolean(meta && oauth?.state === "not_configured");
         const isBusy = busy !== null;
+        const stateLabel = slackOff ? "Off" : needsSignIn ? "Sign in required" : service.state;
+        const stateTone = slackOff ? "off" : needsSignIn ? "attention" : unavailable || service.state === "Status unavailable" ? "error" : oauthConnected || ["Connected", "Key present", "API token present"].includes(service.state) ? "connected" : "setup";
         return (
           <article ref={focusConnection} tabIndex={-1} id={meta ? `connection-${meta.connector}` : undefined} key={service.name} className="plugin-link">
             <div className="plugin-link__main">
@@ -448,7 +450,7 @@ export function ServiceBoard({
                 <p className="text-sm text-muted">{slackOff ? "Slack stays off. No Slack login is started." : needsSignIn ? "Sign in before this app can check this connection." : service.detail}</p>
               </div>
             </div>
-            <span className="plugin-link__state">{slackOff ? "Off" : needsSignIn ? "Sign in required" : service.state}</span>
+            <span className="plugin-link__state" data-state={stateTone}>{stateLabel}</span>
             <div className="plugin-link__action">
             {service.name === "Google Docs" ? <span className="text-xs text-muted">Setup unavailable</span> : slackOff ? null : needsSignIn ? (
               <button type="button" className="min-h-11 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" onClick={() => window.location.assign("/login")}>
