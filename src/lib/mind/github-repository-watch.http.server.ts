@@ -40,11 +40,16 @@ export async function handleGithubRepositoryWatch(request: Request): Promise<Res
   }
   const analysisModel = typeof body.body.analysisModel === "string" ? body.body.analysisModel.slice(0, 200) : undefined;
   const analysisRequestId = typeof body.body.analysisRequestId === "string" ? body.body.analysisRequestId.slice(0, 200) : undefined;
+  if (body.body.analysisSources !== undefined && (!Array.isArray(body.body.analysisSources) || body.body.analysisSources.length > 32 ||
+      body.body.analysisSources.some(value => typeof value !== "string" || value.length > 1000))) {
+    return json({ ok: false, error: "Local source references must be a list of at most 32 URLs." }, 400);
+  }
+  const analysisSources = Array.isArray(body.body.analysisSources) ? body.body.analysisSources as string[] : undefined;
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
     return json({ ok: false, error: "Enter a public GitHub repository as owner/repository." }, 400);
   }
   const limit = await consumeSharedMindRateLimit("github-research-watch", owner, 4);
   if (!limit.ok) return json({ ok: false, error: "Repository research is rate limited or shared storage is unavailable. No request was sent.", retryAfterSec: limit.retryAfterSec }, 429);
-  const result = await inspectGithubRepository({ repository, accountOwnerId: owner, projectId, analysis, analysisModel, analysisRequestId, signal: request.signal });
+  const result = await inspectGithubRepository({ repository, accountOwnerId: owner, projectId, analysis, analysisModel, analysisRequestId, analysisSources, signal: request.signal });
   return json(result, result.ok ? 200 : 502);
 }
