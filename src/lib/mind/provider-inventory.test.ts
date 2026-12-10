@@ -26,3 +26,25 @@ test("configured and listed models keep adapter and exact execution evidence sep
   assert.equal(gemini({ ...input, choices: [] }).selection, "Selected route unavailable");
   assert.equal(gemini(input, now + 24 * 60 * 60 * 1_000).discovery, "Catalogue stale");
 });
+
+test("custom provider tool capability follows the selected model catalogue", () => {
+  const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const toolModel = { id: "vendor/tool-model:free", inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true };
+  const noToolsModel = { ...toolModel, id: "vendor/text-only:free", supportsTools: false };
+  const base = {
+    catalogs: [], configured: {}, selected: `custom:${id}:vendor%2Ftool-model%3Afree`,
+    models: {}, choices: [{ id: `custom:${id}:vendor%2Ftool-model%3Afree`, enabled: true }],
+    custom: [{
+      id, label: "Saved OpenRouter", hasKey: true, status: "catalogued",
+      models: [toolModel.id, noToolsModel.id], defaultModel: toolModel.id,
+      modelProfiles: [toolModel, noToolsModel],
+    }],
+    usage: [],
+  };
+  const row = providerInventory(base).find(item => item.id === `custom:${id}`)!;
+  assert.equal(row.selection, "Selected for Chat");
+  assert.equal(row.capabilities.Tools, "Implemented");
+  const textOnly = providerInventory({ ...base, selected: `custom:${id}:vendor%2Ftext-only%3Afree` })
+    .find(item => item.id === `custom:${id}`)!;
+  assert.equal(textOnly.capabilities.Tools, "Unsupported");
+});
