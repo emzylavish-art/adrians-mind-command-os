@@ -327,7 +327,8 @@ async function requestProvider(
 }
 
 function providerError(status: number): string {
-  if (status === 401 || status === 403) return "The provider rejected the API key or permissions.";
+  if (status === 401) return "The provider returned 401: this saved API key was not accepted. Check that it belongs to this provider, is still active, and has not been rotated or revoked. No other key or model was substituted.";
+  if (status === 403) return "The provider returned 403: the key was recognized but this account, model, or endpoint is not permitted. Check the provider's account access and model permissions. No other model was substituted.";
   if (status === 402) return "The provider requires billing or additional API credit.";
   if (status === 429) return "The provider returned 429 (quota or rate limit). Check your account's allowance.";
   if (status >= 300 && status < 400) return "Provider redirects are not followed.";
