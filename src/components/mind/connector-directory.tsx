@@ -1,10 +1,10 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { catalogPage, filterComponents, type ComponentRecord } from "@/lib/mind/component-catalog";
-import { readApiDiscoveryCatalog, readComponentDiscoveryCatalog, readConnectorRegistryPage } from "@/lib/mind/server";
+import { readApiDiscoveryCatalog, readComponentDiscoveryCatalog, readConnectorRegistryPage, searchPublicIntegrationPackages } from "@/lib/mind/server";
 import { ApiContractSetup } from "./api-contract-setup";
 import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
-type BrowseMode = "All" | "Featured" | "MCP servers" | "New & updated" | "API directory" | "Component library";
+type BrowseMode = "All" | "Featured" | "MCP servers" | "New & updated" | "API directory" | "Component library" | "Public packages";
 type RemoteSetup = (label: string, url: string) => void;
 const pageSize = 12;
 
@@ -70,6 +70,61 @@ function PageControls({page,pageCount,onPage}: {page:number;pageCount:number;onP
     <button type="button" disabled={page+1>=pageCount} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-40" onClick={()=>onPage(page+1)}>Next</button>
   </nav> : null;
 }
+type NpmPackageRow = { name: string; version: string; description: string; keywords: string[]; npmUrl: string; repositoryUrl: string | null };
+function NpmPackageResults({query}:{query:string}) {
+  const deferredQuery = useDeferredValue(query.trim());
+  const [items,setItems] = useState<NpmPackageRow[]>([]);
+  const [total,setTotal] = useState(0);
+  const [hasMore,setHasMore] = useState(false);
+  const [error,setError] = useState("");
+  const [loading,setLoading] = useState(false);
+  const [offset,setOffset] = useState(0);
+  useEffect(()=>{
+    let active=true;
+    const timer=window.setTimeout(()=>{
+      if(deferredQuery.length<2){
+        setItems([]);setTotal(0);setHasMore(false);setError("");setLoading(false);return;
+      }
+      setLoading(true);setError("");
+      void searchPublicIntegrationPackages({data:{query:deferredQuery,offset:0}}).then(result=>{
+        if(!active)return;
+        if(!result.ok)throw new Error(result.error);
+        setItems(result.items);setTotal(result.total);setHasMore(result.hasMore);setOffset(result.items.length);
+      }).catch(error=>{
+        if(active)setError(error instanceof Error?error.message:"The public NPM package index is unavailable.");
+      }).finally(()=>{if(active)setLoading(false)});
+    },350);
+    return ()=>{active=false;window.clearTimeout(timer)};
+  },[deferredQuery]);
+  async function loadMore(){
+    if(loading||!hasMore||deferredQuery.length<2)return;
+    setLoading(true);setError("");
+    try{
+      const result=await searchPublicIntegrationPackages({data:{query:deferredQuery,offset}});
+      if(!result.ok)throw new Error(result.error);
+      setItems(previous=>[...previous,...result.items]);setTotal(result.total);setHasMore(result.hasMore);setOffset(offset+result.items.length);
+    }catch(error){
+      setError(error instanceof Error?error.message:"The NPM package index is unavailable.");
+    }finally{setLoading(false)}
+  }
+  if(deferredQuery.length<2)return <p className="text-sm text-muted">Enter at least two characters to search the live public NPM package registry.</p>;
+  return <section className="space-y-3" aria-label="Public NPM package discoveries">
+    <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-muted">{items.length.toLocaleString()} of {total.toLocaleString()} package matches · public NPM metadata · unreviewed discoveries</p></div>
+    {error&&<p role="status" className="text-xs text-muted">{error}</p>}
+    {loading&&!items.length?<p role="status" className="text-sm text-muted">Searching public package metadata…</p>:null}
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      {items.map(item=><article key={item.name+"@"+item.version} className="min-w-0 rounded-xl border border-line p-3">
+        <div className="flex items-start justify-between gap-2"><div className="min-w-0"><h5 className="break-all font-medium">{item.name}</h5><p className="text-xs text-muted">v{item.version} · NPM package · review required</p></div><span className="shrink-0 rounded-full border border-line px-2 py-1 text-[11px] text-muted">Unreviewed</span></div>
+        {item.description&&<p className="mt-2 line-clamp-3 text-sm text-muted">{item.description}</p>}
+        {item.keywords.length>0&&<p className="mt-2 text-xs text-muted">{item.keywords.slice(0,6).join(" · ")}</p>}
+        <div className="mt-3 flex flex-wrap gap-3 text-xs"><a href={item.npmUrl} target="_blank" rel="noreferrer" className="min-h-9 text-accent underline underline-offset-4">NPM package</a>{item.repositoryUrl&&<a href={item.repositoryUrl} target="_blank" rel="noreferrer" className="min-h-9 text-accent underline underline-offset-4">Source repository</a>}</div>
+      </article>)}
+    </div>
+    {hasMore&&<button type="button" disabled={loading} onClick={()=>void loadMore()} className="min-h-11 rounded-panel border border-line px-3 text-sm">{loading?"Loading…":"Load more public packages"}</button>}
+    <p className="text-xs text-muted">Metadata only. Search results are not installed, authenticated, verified or executable from Adrian's Mind OS.</p>
+  </section>;
+}
+
 function ComponentResults({query,choose,openProvider,oauthAction}: {query:string;choose?:RemoteSetup;openProvider:(name:DirectoryModelName)=>void;oauthAction:(name:DirectoryOauthName)=>ReactNode}) {
   const [catalog,setCatalog] = useState<{commit:string;tree:string;entries:ComponentRecord[]}|null>(null);
   const [sourceState,setSourceState] = useState<{status:"live"|"cached"|"bundled";checkedAt:string;warning?:string}|null>(null);
@@ -217,9 +272,9 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
   const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
   const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
   return <section className="intelligence-group min-w-0 space-y-4" aria-label="Connector directory">
-    <header><h3>Integration marketplace</h3><p className="mt-1 text-sm text-muted">One search spans curated integrations, the live MCP Registry, OpenAPI specifications and the public component catalogue. Listings are discovery records; connection and tool status are verified separately.</p></header>
+    <header><h3>Integration marketplace</h3><p className="mt-1 text-sm text-muted">One search spans curated integrations, the live MCP Registry, OpenAPI specifications, the public component catalogue and the NPM package index. Listings are discovery records; connection and tool status are verified separately.</p></header>
     <div className="flex min-w-0 flex-wrap gap-2" role="group" aria-label="Browse connector sources">
-      {(["All", "Featured", "MCP servers", "New & updated", "API directory", "Component library"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
+      {(["All", "Featured", "MCP servers", "New & updated", "API directory", "Component library", "Public packages"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
         className={`min-h-11 rounded-full border border-line px-3 text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}
     </div>
     {(mode === "Featured" || mode === "All") && <section className="space-y-3" aria-label="Featured connections">
@@ -255,5 +310,6 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
     </section>}
     {(mode === "API directory" || mode === "All") && <section className="space-y-2" aria-label="Discover API specifications"><h4 className="font-semibold">API directory</h4><ApiResults query={query} /></section>}
     {(mode === "Component library" || mode === "All") && <section className="space-y-2" aria-label="Discover source components"><h4 className="font-semibold">Component library</h4><ComponentResults query={query} choose={choose} openProvider={openProvider} oauthAction={oauthAction}/></section>}
+    {(mode === "Public packages" || (mode === "All" && needle.length >= 2)) && <section className="space-y-2" aria-label="Search public packages"><h4 className="font-semibold">Public package registry</h4><NpmPackageResults query={needle}/></section>}
   </section>;
 }
