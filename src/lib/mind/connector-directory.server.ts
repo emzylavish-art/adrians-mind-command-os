@@ -3,10 +3,10 @@ type Page = { ok: true; items: RemoteListing[]; cursor: string } | { ok: false; 
 const cache = new Map<string, { expires: number; value: Extract<Page, { ok: true }> }>();
 
 /** Fixed public origin and bounded page. No account tokens, arbitrary URLs or connector execution. */
-export async function fetchPublicRegistryPage(query: string, cursor: string, request: typeof fetch = fetch): Promise<Page> {
+export async function fetchPublicRegistryPage(query: string, cursor: string, request: typeof fetch = fetch, updatedSince?: string): Promise<Page> {
   const needle = normalizeDirectoryQuery(query);
-  if (needle.length > 200 || (needle.length > 0 && Array.from(needle).length < 3) || cursor.length > 600) return { ok: false, error: "Enter at least three characters for registry search." };
-  const url = registryPageUrl(needle, cursor);
+  if (needle.length > 200 || (needle.length > 0 && Array.from(needle).length < 3) || cursor.length > 600 || (updatedSince !== undefined && (!Number.isFinite(Date.parse(updatedSince)) || Date.parse(updatedSince) < Date.now() - 90 * 24 * 60 * 60_000 || Date.parse(updatedSince) > Date.now() + 60_000))) return { ok: false, error: "Enter at least three characters for registry search." };
+  const url = registryPageUrl(needle, cursor, updatedSince);
   const key = url.href;
   const cached = request === fetch ? cache.get(key) : undefined;
   if (cached && cached.expires > Date.now()) return cached.value;
