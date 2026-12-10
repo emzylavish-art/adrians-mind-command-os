@@ -48,3 +48,24 @@ test("custom provider tool capability follows the selected model catalogue", () 
     .find(item => item.id === `custom:${id}`)!;
   assert.equal(textOnly.capabilities.Tools, "Unsupported");
 });
+
+test("native provider Tools status comes from the selected model's catalogue capability", () => {
+  const catalog: EnvironmentModelCatalog = {
+    provider: "grok", state: "catalogued", configured: true, discoverySupported: true,
+    checkedAt: "2026-11-27T12:00:00.000Z", expiresAt: "2026-11-28T12:00:00.000Z",
+    error: null, inferenceVerified: false,
+    models: ["grok-tools", "grok-text"],
+    capabilities: {
+      "grok-tools": { imageInput: "unknown", source: "unknown", reasoningLevels: [], supportsTools: true },
+      "grok-text": { imageInput: "unknown", source: "unknown", reasoningLevels: [], supportsTools: false },
+    },
+  };
+  const base = {
+    catalogs: [catalog], configured: { grok: true }, selected: "grok",
+    models: { grok: "grok-tools" }, choices: [{ id: "grok", enabled: true }],
+    custom: [], usage: [],
+  };
+  assert.equal(providerInventory(base).find(row => row.id === "grok")?.capabilities.Tools, "Implemented");
+  assert.equal(providerInventory({ ...base, models: { grok: "grok-text" } }).find(row => row.id === "grok")?.capabilities.Tools, "Unsupported");
+  assert.equal(providerInventory({ ...base, catalogs: [{ ...catalog, capabilities: {} }] }).find(row => row.id === "grok")?.capabilities.Tools, "Unconfirmed");
+});
