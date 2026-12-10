@@ -4,7 +4,7 @@ import { readApiDiscoveryCatalog, readComponentDiscoveryCatalog, readConnectorRe
 import { ApiContractSetup } from "./api-contract-setup";
 import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, parseApiDirectory, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
-type BrowseMode = "All" | "Featured" | "MCP servers" | "API directory" | "Component library";
+type BrowseMode = "All" | "Featured" | "MCP servers" | "New & updated" | "API directory" | "Component library";
 type RemoteSetup = (label: string, url: string) => void;
 const pageSize = 12;
 
@@ -14,7 +14,7 @@ function BrandImage({ src, label }: { src: string; label?: string }) {
   return <span className="connector-brand-mark"><img src={src} alt={label ? `${label} logo` : "Publisher logo"} loading="lazy" referrerPolicy="no-referrer" width={40} height={40} onError={() => setFailed(src)} /></span>;
 }
 
-function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup }) {
+function RemoteResults({ query, choose, updatedSince }: { query: string; choose?: RemoteSetup; updatedSince?: string }) {
   const [trail, setTrail] = useState<string[]>([""]);
   const [pageIndex, setPageIndex] = useState(0);
   const cursor = trail[pageIndex] ?? "";
@@ -26,7 +26,7 @@ function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup 
     let mounted = true;
     const delay = window.setTimeout(async () => {
       try {
-        const page = await readConnectorRegistryPage({ data: { query, cursor } });
+        const page = await readConnectorRegistryPage({ data: { query, cursor, updatedSince } });
         if (!page.ok) throw new Error(page.error);
         if (!mounted) return;
         setItems([...new Map(page.items.map(item => [item.id, item])).values()]);
@@ -38,13 +38,13 @@ function RemoteResults({ query, choose }: { query: string; choose?: RemoteSetup 
       }
     }, 350);
     return () => { mounted = false; window.clearTimeout(delay); };
-  }, [query, cursor, attempt, pageIndex, trail]);
+  }, [query, cursor, attempt, pageIndex, trail, updatedSince]);
   function navigate(index: number, nextCursor?: string) {
     if (nextCursor !== undefined) setTrail(previous => [...previous.slice(0, pageIndex + 1), nextCursor]);
     setItems([]); setNext(""); setState("loading"); setPageIndex(index);
   }
   return <div className="space-y-2">
-    <p className="text-xs text-muted">Official MCP Registry · Page {pageIndex + 1} · {items.length.toLocaleString()} results</p>
+    <p className="text-xs text-muted">Official MCP Registry · Page {pageIndex + 1} · {items.length.toLocaleString()} results{updatedSince ? " · updated since " + new Date(updatedSince).toLocaleDateString() : " · latest version"}</p>
     {items.map(item => <details key={item.id} className="rounded-panel border border-line p-3">
       <summary className="cursor-pointer"><span className="inline-flex max-w-[95%] items-center gap-3 align-middle"><BrandImage src={item.logo} label={item.title} /><span className="min-w-0"><strong className="block break-words">{item.title}</strong><span className="block text-xs text-muted">{item.endpoints.length ? "Review connection setup" : "Publisher setup required"}</span></span></span></summary>
       <div className="mt-2 space-y-2 break-words text-sm">
@@ -190,7 +190,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
   return <section className="intelligence-group min-w-0 space-y-4" aria-label="Connector directory">
     <header><h3>Browse connections</h3><p className="mt-1 text-sm text-muted">Discover apps and tools. Connect supported services using your account.</p></header>
     <div className="flex min-w-0 flex-wrap gap-2" role="group" aria-label="Browse connector sources">
-      {(["All", "Featured", "MCP servers", "API directory", "Component library"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
+      {(["All", "Featured", "MCP servers", "New & updated", "API directory", "Component library"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
         className={`min-h-11 rounded-full border border-line px-3 text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}
     </div>
     {(mode === "Featured" || mode === "All") && <section className="space-y-3" aria-label="Featured connections">
@@ -219,6 +219,11 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
       {!featured.length && !publishers.length && <p className="text-sm text-muted">No featured apps match. The broader directories can contain additional entries.</p>}
     </section>}
     {(mode === "MCP servers" || mode === "All") && <section className="space-y-2" aria-label="Discover MCP servers"><h4 className="font-semibold">MCP servers</h4>{needle.length > 0 && needle.length < 3 ? <p className="text-sm text-muted">Enter at least three characters to search the MCP Registry.</p> : <RemoteResults key={needle} query={needle} choose={choose} />}</section>}
+    {mode === "New & updated" && <section className="space-y-2" aria-label="Recently updated MCP servers">
+      <h4 className="font-semibold">New and updated MCP servers</h4>
+      <p className="text-sm text-muted">Live updates from the official MCP Registry. New or changed listings are shown here automatically; discovery does not mean the server is connected.</p>
+      <RemoteResults key={"updated-"+needle} query={needle} choose={choose} updatedSince={new Date(Date.now()-7*24*60*60_000).toISOString()} />
+    </section>}
     {(mode === "API directory" || mode === "All") && <section className="space-y-2" aria-label="Discover API specifications"><h4 className="font-semibold">API directory</h4><ApiResults query={query} /></section>}
     {(mode === "Component library" || mode === "All") && <section className="space-y-2" aria-label="Discover source components"><h4 className="font-semibold">Component library</h4><ComponentResults query={query} choose={choose} openProvider={openProvider} oauthAction={oauthAction}/></section>}
   </section>;
