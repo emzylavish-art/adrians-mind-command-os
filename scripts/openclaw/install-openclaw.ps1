@@ -4,12 +4,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$RequiredNode = [version]"24.22.1"
+$RequiredNode = [version]"24.24.0"
 $PinnedOpenClaw = "2026.12.7"
 
 $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $node) {
-  throw "Node.js $RequiredNode or newer is required. Install the current Node.js 24 LTS release, reopen PowerShell, and run this installer again."
+  throw "Node.js $RequiredNode or newer is required. Install the current latest Node.js 24 LTS release (24.24.0 or newer), reopen PowerShell, and run this installer again."
 }
 
 $nodeText = (& node --version).Trim().TrimStart("v")
