@@ -47,6 +47,13 @@ export type AgentToolName = (typeof AGENT_TOOLS)[number]["name"];
 
 export type AgentToolCall = { id: string; name: string; arguments: unknown };
 
+export type AgentExtraTool = {
+  name: string;
+  description: string;
+  parameters: object;
+  run(args: Record<string, unknown>, signal: AbortSignal): Promise<{ ok: boolean; text: string }>;
+};
+
 export type AgentMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: ChatContent }
@@ -132,11 +139,15 @@ export function buildAgentModelBody(
     max_tokens?: number;
     reasoning_effort?: "low" | "medium" | "high" | "xhigh";
   } = {},
+  extraTools: readonly AgentExtraTool[] = [],
 ) {
   return {
     model: options.model ?? "grok-4.5",
     messages: toProviderMessages(messages),
-    tools: AGENT_TOOLS.map((tool) => ({ type: "function", function: tool })),
+    tools: [
+      ...AGENT_TOOLS.map((tool) => ({ type: "function", function: tool })),
+      ...extraTools.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters } })),
+    ],
     tool_choice: "auto" as const,
     max_tokens: options.max_tokens ?? 500,
     temperature: options.temperature ?? 0.2,
@@ -214,8 +225,9 @@ export async function runBoundedAgent(input: {
   maxImaginePerRun?: number;
   beforeStep?: () => Promise<void>;
   execute?: (ws: Workspace, tool: AgentToolName, args: AgentToolArgs) => AgentToolResult | Promise<AgentToolResult>;
+  extraTools?: readonly AgentExtraTool[];
 }): Promise<AgentRunResult> {
-  const maxSteps = input.maxSteps ?? AGENT_MAX_STEPS;
+  const maxSteps = input.maxSteps ?? (input.extraTools?.length ? AGENT_MAX_STEPS + 8 : AGENT_MAX_STEPS);
   const maxImaginePerRun = input.maxImaginePerRun ?? AGENT_MAX_IMAGINE_PER_RUN;
   const imagineOwnerId = (input.imagineOwnerId || "").trim();
   const imagineSessionId = (input.imagineSessionId || "agent").trim() || "agent";
@@ -237,7 +249,9 @@ export async function runBoundedAgent(input: {
     {
       role: "system",
       content:
-        "You may only call list_projects, list_chats, search_notes, and imagine. list_projects, list_chats, and search_notes read this device. imagine generates an image with Grok Imagine from a prompt. Do not claim a web search, a file change, or a shell command. When you are finished, answer with no tool call."
+        "You are Adrian's Mind OS. You may only call list_projects, list_chats, search_notes, imagine"
+        + (input.extraTools?.length ? ", and these connected read-only tools: " + input.extraTools.map((tool) => tool.name).join(", ") : "")
+        + ". list_projects, list_chats, and search_notes read this device. imagine generates an image with Grok Imagine from a prompt. Do not claim a web search, a file change, or a shell command. Do not send saved workspace content to a connected tool. When you are finished, answer with no tool call."
         + (images.length ? " An image may be attached to the user message; describe it if relevant, then use tools only when needed." : ""),
     },
     { role: "user", content: userContent },
@@ -260,40 +274,81 @@ export async function runBoundedAgent(input: {
     }
   };
   let toolsRun = 0;
+  let extraToolCalls = 0;
   while (toolsRun <= maxSteps) {
     if (input.signal.aborted) return { ok: false, text: "", log, error: STOPPED, images: collectedImages.length ? collectedImages : undefined };
-    if (now() >= deadline) return { ok: false, text: "", log, error: "The agent stopped because it ran out of time. Nothing was marked finished.", images: collectedImages.length ? collectedImages : undefined };
-    let reply: { text: string; toolCalls: AgentToolCall[] };
-    try {
-      await revalidateContext();
-      reply = await input.model({ messages, signal: input.signal, revalidateContext });
-    } catch {
-      return { ok: false, text: "", log, error: input.signal.aborted ? STOPPED : "The model did not answer. Nothing was marked finished.", images: collectedImages.length ? collectedImages : undefined };
-    }
-    if (input.signal.aborted) return { ok: false, text: "", log, error: STOPPED, images: collectedImages.length ? collectedImages : undefined };
-    const call = reply.toolCalls[0];
-    if (!call) {
+    if (no
+    const calls = reply.toolCalls;
+    if (!calls.length) {
       const text = reply.text.trim();
       if (!text) return { ok: false, text: "", log, error: "The model returned an empty reply.", images: collectedImages.length ? collectedImages : undefined };
       return { ok: true, text, log, images: collectedImages.length ? collectedImages : undefined };
     }
-    if (toolsRun >= maxSteps) return { ok: false, text: "", log, error: `Stopped after ${maxSteps} tool steps.`, images: collectedImages.length ? collectedImages : undefined };
-    toolsRun += 1;
-    const parsed = validateToolCall(call);
-    if (!parsed.ok) {
-      log.push({ step: toolsRun, tool: call.name || "unknown", ok: false, detail: parsed.error });
-      return { ok: false, text: "", log, error: parsed.error, images: collectedImages.length ? collectedImages : undefined };
-    }
-    if (parsed.tool === "imagine") {
-      if (imagineCalls >= maxImaginePerRun) {
-        const detail = `imagine: Too many Imagine calls in this run (limit ${maxImaginePerRun}).`;
-        log.push({ step: toolsRun, tool: "imagine", ok: false, detail });
-        return { ok: false, text: "", log, error: detail, images: collectedImages.length ? collectedImages : undefined };
+    if (toolsRun + calls.length > maxSteps) return { ok: false, text: "", log, error: `Stopped after ${maxSteps} tool steps.`, images: collectedImages.length ? collectedImages : undefined };
+
+    const toolResults: AgentMessage[] = [];
+    for (const call of calls) {
+      if (input.signal.aborted) return { ok: false, text: "", log, error: STOPPED, images: collectedImages.length ? collectedImages : undefined };
+      toolsRun += 1;
+      const extra = input.extraTools?.find((tool) => tool.name === call.name);
+      if (extra) {
+        let detail = "";
+        let ok = false;
+        if (retainedReads.length > 0) {
+          detail = "Saved workspace context has already been read in this run. Connected tools are blocked so saved context is never sent to a connector.";
+        } else if (extraToolCalls >= 8) {
+          detail = "The connected read-only tool limit for this run is eight calls. No further connector call was made.";
+        } else {
+          try {
+            await revalidateContext();
+            const args = call.arguments;
+            if (!args || typeof args !== "object" || Array.isArray(args)) {
+              detail = "Tool arguments must be a JSON object. Nothing was called.";
+            } else {
+              extraToolCalls += 1;
+              const result = await extra.run(args as Record<string, unknown>, input.signal);
+              detail = (result.text || (result.ok ? "The connected tool returned no text." : "The connected tool failed without a safe error message.")).slice(0, 4000);
+              ok = result.ok;
+            }
+          } catch {
+            detail = input.signal.aborted ? STOPPED : "The connected tool could not complete. No success was recorded.";
+          }
+        }
+        log.push({ step: toolsRun, tool: call.name, ok, detail: detail.slice(0, 500) });
+        toolResults.push({ role: "tool", toolCallId: call.id, name: call.name, content: detail });
+        continue;
       }
-      imagineCalls += 1;
+
+      const parsed = validateToolCall(call);
+      if (!parsed.ok) {
+        log.push({ step: toolsRun, tool: call.name || "unknown", ok: false, detail: parsed.error });
+        return { ok: false, text: "", log, error: parsed.error, images: collectedImages.length ? collectedImages : undefined };
+      }
+      if (parsed.tool === "imagine") {
+        if (imagineCalls >= maxImaginePerRun) {
+          const detail = `imagine: Too many Imagine calls in this run (limit ${maxImaginePerRun}).`;
+          log.push({ step: toolsRun, tool: "imagine", ok: false, detail });
+          return { ok: false, text: "", log, error: detail, images: collectedImages.length ? collectedImages : undefined };
+        }
+        imagineCalls += 1;
+      }
+      try { await revalidateContext(); } catch (error) {
+        return { ok: false, text: "", log, error: error instanceof Error ? error.message : "Agent authorization changed.", images: collectedImages.length ? collectedImages : undefined };
+      }
+      const localRead = parsed.tool === "imagine" ? null : { tool: parsed.tool, query: parsed.query, fingerprint: localReadFingerprint(parsed.tool, parsed.query) };
+      const executed = await Promise.resolve(
+        execute(input.ws, parsed.tool, { query: parsed.query, prompt: parsed.prompt }),
+      );
+      const detail = executed.lines.join(" ").slice(0, 500);
+      log.push({ step: toolsRun, tool: parsed.tool, ok: executed.ok, detail });
+      if (executed.images?.length) collectedImages.push(...executed.images);
+      if (!executed.ok) return { ok: false, text: "", log, error: detail || "The tool failed.", images: collectedImages.length ? collectedImages : undefined };
+      if (localRead) retainedReads.push(localRead);
+      toolResults.push({ role: "tool", toolCallId: call.id, name: parsed.tool, content: detail });
     }
-    try { await revalidateContext(); } catch (error) { return { ok: false, text: "", log, error: error instanceof Error ? error.message : "Agent authorization changed.", images: collectedImages.length ? collectedImages : undefined }; }
-    const localRead = parsed.tool === "imagine" ? null : { tool: parsed.tool, query: parsed.query, fingerprint: localReadFingerprint(parsed.tool, parsed.query) };
+    messages.push({ role: "assistant", content: reply.text, toolCalls: calls });
+    messages.push(...toolResults);
+arsed.tool, parsed.query) };
     const executed = await Promise.resolve(
       execute(input.ws, parsed.tool, { query: parsed.query, prompt: parsed.prompt }),
     );
