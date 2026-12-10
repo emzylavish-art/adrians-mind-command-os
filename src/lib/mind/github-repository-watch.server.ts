@@ -107,9 +107,13 @@ function source(
  * A successful snapshot is stored in the existing owner-scoped Research Library.
  */
 export async function inspectGithubRepository(
-  input: { repository: string; projectId?: string | null; signal?: AbortSignal },
+  input: { repository: string; accountOwnerId: string; projectId?: string | null; signal?: AbortSignal },
   deps: WatchDependencies = {},
 ): Promise<GithubWatchResult> {
+  const accountOwnerId = input.accountOwnerId.trim();
+  if (!accountOwnerId || accountOwnerId.length > 200 || /\p{Cc}/u.test(accountOwnerId)) {
+    return { ok: false, owner: "", repo: "", error: "A verified Adrian Mind OS account is required before saving repository research." };
+  }
   const parts = slugParts(input.repository);
   if (!parts) return { ok: false, owner: "", repo: "", error: "Enter a public GitHub repository as owner/repository." };
   const { owner, repo } = parts;
@@ -226,10 +230,10 @@ export async function inspectGithubRepository(
     };
     const list = deps.list ?? listResearchReports;
     const save = deps.save ?? saveResearchReport;
-    const existingPage = await list(owner, { query: question, archived: false, limit: 10 });
+    const existingPage = await list(accountOwnerId, { query: question, archived: false, limit: 10 });
     const existing = existingPage.items.find(item => item.question === question && !item.archived);
     try {
-      const saved = await save(owner, {
+      const saved = await save(accountOwnerId, {
         question,
         result,
         tags: ["github-watch", "source-audit", "awaiting-execute"],
