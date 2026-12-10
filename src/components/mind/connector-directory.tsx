@@ -272,10 +272,15 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
   const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
   const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
   return <section className="intelligence-group min-w-0 space-y-4" aria-label="Connector directory">
-    <header><h3>Integration marketplace</h3><p className="mt-1 text-sm text-muted">One search spans curated integrations, the live MCP Registry, OpenAPI specifications, the public component catalogue and the NPM package index. Listings are discovery records; connection and tool status are verified separately.</p></header>
-    <div className="flex min-w-0 flex-wrap gap-2" role="group" aria-label="Browse connector sources">
+    <header className="space-y-2">
+      <div><h3>Integration marketplace</h3><p className="mt-1 max-w-3xl text-sm text-muted">Discover integrations across providers and public registries. Listings are discovery records; saved connection state, authentication and callable tools are checked separately.</p></div>
+      <div className="integration-source-chips" aria-label="Search sources">
+        <span>Publisher directory</span><span>MCP Registry</span><span>OpenAPI catalog</span><span>Pipedream components</span><span>NPM packages</span>
+      </div>
+    </header>
+    <div className="integration-source-tabs flex min-w-0 gap-2 overflow-x-auto pb-1" role="group" aria-label="Browse connector sources">
       {(["All", "Featured", "MCP servers", "New & updated", "API directory", "Component library", "Public packages"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
-        className={`min-h-11 rounded-full border border-line px-3 text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}
+        className={`shrink-0 min-h-11 rounded-full border border-line px-3 text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}
     </div>
     {(mode === "Featured" || mode === "All") && <section className="space-y-3" aria-label="Featured connections">
       <h4 className="font-semibold">Featured apps</h4>
