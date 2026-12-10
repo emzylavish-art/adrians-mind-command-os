@@ -2890,7 +2890,7 @@
       "name": "searchPublicIntegrationPackages",
       "method": "GET",
       "policy": "owner_rpc",
-      "notes": "Authenticated, rate-limited public NPM metadata search with bounded query and pagination; package archives are never fetched or executed.",
+      "notes": "Authenticated, rate-limited public NPM metadata search with explicit query-length and pagination bounds; package archives are never fetched or executed.",
       "evidence": [
         {
           "file": "src/lib/auth/middleware.ts",
