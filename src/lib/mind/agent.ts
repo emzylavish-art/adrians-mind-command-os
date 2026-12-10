@@ -263,9 +263,11 @@ export async function runBoundedAgent(input: {
     { role: "user", content: userContent },
   ];
   const messages: AgentMessage[] = input.initialMessages?.length
-    ? input.initialMessages.map((message, index) => index === 0 && message.role === "system"
-      ? { ...message, content: message.content + "\n\n" + toolPolicy }
-      : message)
+    ? input.initialMessages[0]?.role === "system"
+      ? input.initialMessages.map((message, index) => index === 0
+        ? { ...message, content: message.content + "\n\n" + toolPolicy }
+        : message)
+      : [{ role: "system", content: ADRIAN_MIND_IDENTITY + "\n\n" + toolPolicy }, ...input.initialMessages]
     : defaultMessages;
   if (!messages.some((message) => message.role === "user")) {
     return { ok: false, text: "", log, error: "The agent needs an existing user message before it can run." };
