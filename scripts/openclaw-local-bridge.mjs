@@ -113,6 +113,22 @@ function githubText(value, limit = 240) {
 function githubUrl(owner, repository, suffix) {
   return "https://github.com/" + owner + "/" + repository + suffix;
 }
+function safeRepositoryUrl(value, owner, repository, suffix) {
+  const fallback = githubUrl(owner, repository, suffix);
+  if (typeof value !== "string") return fallback;
+  try {
+    const url = new URL(value);
+    const prefix = "/" + owner + "/" + repository;
+    if (url.protocol !== "https:" || url.hostname !== "github.com" || url.username || url.password ||
+        (url.pathname !== prefix && !url.pathname.startsWith(prefix + "/")) || url.search || url.hash) return fallback;
+    return url.href;
+  } catch { return fallback; }
+}
+function safeTreePath(value) {
+  if (typeof value !== "string" || value.length > 500 || value.startsWith("/") || value.includes("\\\\") ) return false;
+  const parts = value.split("/");
+  return parts.length > 0 && parts.every(part => part && part !== "." && part !== ".." && !/[\\p{Cc}]/u.test(part));
+}
 async function readGithubRepositoryEvidence(repository, signal) {
   const parts = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})$/.exec(repository);
   if (!parts) throw new Error("Use a GitHub repository in owner/repository form.");
@@ -170,9 +186,9 @@ async function readGithubRepositoryEvidence(repository, signal) {
   }
   const sourceUrls = [
     githubUrl(owner, name, ""),
-    ...commits.slice(0, 8).filter(row => typeof row.html_url === "string").map(row => row.html_url),
-    ...pulls.slice(0, 8).filter(row => typeof row.html_url === "string").map(row => row.html_url),
-    ...issues.slice(0, 8).filter(row => !row.pull_request && typeof row.html_url === "string").map(row => row.html_url),
+    ...commits.slice(0, 8).map(row => safeRepositoryUrl(row.html_url, owner, name, "/commit/" + githubText(row.sha, 40))),
+    ...pulls.slice(0, 8).map(row => safeRepositoryUrl(row.html_url, owner, name, "/pull/" + (Number.isSafeInteger(row.number) ? row.number : 0))),
+    ...issues.slice(0, 8).filter(row => !row.pull_request).map(row => safeRepositoryUrl(row.html_url, owner, name, "/issues/" + (Number.isSafeInteger(row.number) ? row.number : 0))),
     ...files.map(row => row.url),
   ];
   return {
@@ -291,7 +307,8 @@ const server = createServer(async (req, res) => {
       ok: true,
       repository,
       agent: "adrian-research",
-      model: typeof payload.model === "string" ? payload.model : null,
+      modelTarget: typeof payload.model === "string" ? payload.model : "openclaw/adrian-research",
+      agent: "adrian-research",
       requestId: typeof payload.id === "string" ? payload.id : null,
       analysis: analysis.slice(0, 40_000),
       sources: evidence.sourceUrls,
