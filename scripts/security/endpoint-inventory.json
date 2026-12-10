@@ -2567,16 +2567,92 @@
     },
     {
       "file": "src/lib/mind/server.ts",
-      "name": "readConnectorRegistryPage",
+      "name": "readApiDiscoveryCatalog",
       "method": "GET",
       "policy": "owner_rpc",
-      "notes": "Authenticated, rate-limited public catalog discovery at a fixed registry origin; no provider credentials or execution authority.",
+      "notes": "Authenticated, rate-limited OpenAPI metadata discovery from the fixed APIs.guru catalog; specifications are not invoked and require a separate reviewed adapter.",
       "evidence": [
         {
           "file": "src/lib/auth/middleware.ts",
           "requires": [
             "assertSameSiteRequest()",
             "requireUserId(context.bearerToken)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/server.ts",
+          "requires": [
+            "allowMindRequest(\"api-discovery-catalog\", context.userId, 20)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/connector-catalog.server.ts",
+          "requires": [
+            "API_GURU_URL",
+            "parseApiDirectory",
+            "MAX_API_BYTES"
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])",
+        "allowMindRequest(\"api-discovery-catalog\", context.userId, 20)",
+        "readLiveApiDirectory({ refresh: data.refresh })"
+      ]
+    },
+    {
+      "file": "src/lib/mind/server.ts",
+      "name": "readComponentDiscoveryCatalog",
+      "method": "GET",
+      "policy": "owner_rpc",
+      "notes": "Authenticated, rate-limited source-metadata discovery; Pipedream component source trees are parsed as metadata only and are never downloaded or executed.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/server.ts",
+          "requires": [
+            "allowMindRequest(\"component-discovery-catalog\", context.userId, 20)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/connector-catalog.server.ts",
+          "requires": [
+            "PIPEDREAM_API",
+            "parseComponentCatalog",
+            "MAX_TREE_BYTES"
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])",
+        "allowMindRequest(\"component-discovery-catalog\", context.userId, 20)",
+        "readLiveComponentCatalog({ refresh: data.refresh })"
+      ]
+    },
+    {
+      "file": "src/lib/mind/server.ts",
+      "name": "readConnectorRegistryPage",
+      "method": "GET",
+      "policy": "owner_rpc",
+      "notes": "Authenticated, rate-limited public catalog discovery at a fixed registry origin; timestamp and cursor are validated; no provider credentials or execution authority.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/server.ts",
+          "requires": [
+            "allowMindRequest(\"mcp-public-directory\", context.userId, 40)"
           ]
         },
         {
@@ -2590,7 +2666,7 @@
       "requiredInExport": [
         ".middleware([authMiddleware])",
         "allowMindRequest(\"mcp-public-directory\", context.userId, 40)",
-        "fetchPublicRegistryPage(data.query, data.cursor)"
+        "fetchPublicRegistryPage(data.query, data.cursor, fetch, data.updatedSince)"
       ]
     },
     {
@@ -2807,6 +2883,42 @@
       ],
       "requiredInExport": [
         ".middleware([authMiddleware])"
+      ]
+    },
+    {
+      "file": "src/lib/mind/server.ts",
+      "name": "searchPublicIntegrationPackages",
+      "method": "GET",
+      "policy": "owner_rpc",
+      "notes": "Authenticated, rate-limited public NPM metadata search with bounded query and pagination; package archives are never fetched or executed.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/server.ts",
+          "requires": [
+            "allowMindRequest(\"public-npm-integration-search\", context.userId, 20)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/connector-catalog.server.ts",
+          "requires": [
+            "https://registry.npmjs.org/-/v1/search",
+            "safeNpmRepository"
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])",
+        "data.query.trim().length < 2",
+        "data.offset > 500",
+        "allowMindRequest(\"public-npm-integration-search\", context.userId, 20)",
+        "searchPublicNpmIntegrations(data.query, data.offset)"
       ]
     },
     {
