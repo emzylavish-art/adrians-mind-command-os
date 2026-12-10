@@ -61,11 +61,14 @@ test("registry paging detects longer cursor cycles without claiming completeness
   assert.deepEqual(registryPageAdvance("page-a", "", []), { cursor: "", repeated: false });
 });
 test("API directory counts unique valid specifications and omits unsafe or malformed entries", () => {
-  const row = { id: "example:1", title: "Example", category: "developer", logo: "https://api.apis.guru/v2/cache/logo/x.png", specification: "https://api.apis.guru/v2/specs/example/1/openapi.json" };
+  const row = { id: "example:1", title: "Example", category: "developer", logo: "https://api.apis.guru/v2/cache/logo/x.png", specification: "https://api.apis.guru/v2/specs/example/1/openapi.json", description: "Browser automation and browser session API", version: "1.2.3" };
   const result = parseApiDirectory({ entries: [row, row, null, { ...row, id: "bad", specification: "javascript:alert(1)" }, { ...row, id: "second", logo: "https://example.invalid/secret" }] });
   assert.equal(result.items.length, 2);
   assert.equal(result.omitted, 3);
   assert.equal(result.items[1].logo, "");
+  assert.equal(result.items[0].description, "Browser automation and browser session API");
+  assert.equal(result.items[0].version, "1.2.3");
+  assert(directoryMatches("browser automation", result.items[0].title, result.items[0].description || ""));
   assert.throws(() => parseApiDirectory({ entries: [null] }));
   const catalog = JSON.parse(readFileSync(new URL("../../../public/catalog/apis.json", import.meta.url), "utf8"));
   const actual = parseApiDirectory(catalog);
