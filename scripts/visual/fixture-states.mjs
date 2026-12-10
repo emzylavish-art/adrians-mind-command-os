@@ -1,6 +1,37 @@
 /** Synthetic browser states. All API/RPC traffic is fulfilled or refused; no live writes/provider calls. */
 const at = "2026-01-01T00:00:00.000Z";
 const blank = () => ({ version: 1, halted: false, chats: [], memories: [], projects: [], files: [], usage: [], audit: [], agents: [], deployments: [], runs: [], runEvents: [], connections: [], mailboxes: [], schedules: [], pins: [], browserSessions: [] });
+
+const componentFixtureCommit = "a".repeat(40);
+const componentFixtureTree = "b".repeat(40);
+const componentFixtureEntries = [
+  { slug: "github", title: "GitHub", category: "Developer", logo: "/brand/logos/github.svg", tree: "c".repeat(40), sourceUrl: `https://github.com/PipedreamHQ/pipedream/tree/${componentFixtureCommit}/components/github`, description: "Connect GitHub using the owner's account authorization.", setup: { kind: "oauth", name: "GitHub" } },
+  { slug: "supabase", title: "Supabase", category: "Developer", logo: "/brand/logos/supabase.svg", tree: "d".repeat(40), sourceUrl: `https://github.com/PipedreamHQ/pipedream/tree/${componentFixtureCommit}/components/supabase`, description: "Connect a read-only Supabase project.", setup: { kind: "remote", name: "Supabase", endpoint: "https://mcp.supabase.com/mcp?read_only=true" } },
+];
+for (let index = 0; index < 3397; index++) {
+  const slug = `fixture-app-${String(index).padStart(4, "0")}`;
+  componentFixtureEntries.push({
+    slug,
+    title: `Fixture app ${index + 1}`,
+    category: "Uncategorized",
+    logo: "",
+    tree: index.toString(16).padStart(40, "0"),
+    sourceUrl: `https://github.com/PipedreamHQ/pipedream/tree/${componentFixtureCommit}/components/${slug}`,
+  });
+}
+const componentDiscoveryFixture = { commit: componentFixtureCommit, tree: componentFixtureTree, entries: componentFixtureEntries };
+const apiDiscoveryFixture = {
+  items: [{
+    id: "apple.com:fixture",
+    title: "Apple API fixture",
+    category: "technology",
+    logo: "",
+    specification: "https://api.apis.guru/v2/specs/apple.com/fixture/openapi.json",
+    description: "Synthetic Apple metadata read used by the visual review fixture.",
+    version: "1.0.0",
+  }],
+  omitted: 0,
+};
 const json = (body, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body), headers: { "X-Mind-Workspace": "hosted", "cache-control": "no-store" } });
 const accountRuntime = { id: "hosted", label: "Account files", kind: "account", files: true, coding: false, shell: false, git: false, checkpoints: false, debugger: false, detail: "Fixture runtime unavailable. Account file editing remains available." };
 const buildFiles = {
@@ -42,6 +73,9 @@ export function fixtureResponse(name, method, pathname, body = {}, providerModel
     const rpc = (result) => json({ result, context: {} });
     if (/^readConnectorRegistryPage(?:_|$)/.test(exported)) return rpc({ok:true,items:[],cursor:""});
     if (/^readCatalogApiContractFn(?:_|$)/.test(exported)) return rpc({ok:true,operations:[{id:"/fixture",title:"Fixture metadata read",url:"https://publisher.example/fixture",auth:"none",fields:["q"]}],omitted:2,total:3});
+    if (/^readComponentDiscoveryCatalog(?:_|$)/.test(exported)) return rpc({ok:true,catalog:componentDiscoveryFixture,source:"Pipedream GitHub public catalog",status:"bundled",checkedAt:at});
+    if (/^readApiDiscoveryCatalog(?:_|$)/.test(exported)) return rpc({ok:true,catalog:apiDiscoveryFixture,source:"APIs.guru public catalog",status:"bundled",checkedAt:at});
+    if (/^searchPublicIntegrationPackages(?:_|$)/.test(exported)) return rpc({ok:true,query:body.query||"",items:[],total:0,offset:body.offset||0,hasMore:false,status:"live",checkedAt:at});
     if (/^listNotionWorkspaces(?:_|$)/.test(exported)) return rpc(fixture.notion ? [{ id: "fixture-workspace", name: "Synthetic workspace", active: true, issues: [] }] : []);
     if (/^(?:mcpList|mcpRegistryList)(?:_|$)/.test(exported)) return rpc({ servers: [] });
     if (/^mindStatus(?:_|$)/.test(exported)) return rpc({ ok: true, grok: "configured", model: "synthetic-fixture-model", modelTiers: [], environmentCatalogs: [], database: "Synthetic local fixture", isolation: "clear", executionHalted: false, executionHaltState: "off", signedIn: true, persistence: "Synthetic browser state only", databaseBackend: "pglite", providerModels, searchProvider: "Unavailable", providers: { grok: true, ...Object.fromEntries(Object.keys(providerModels).map((id) => [id, true])) }, logicRoutes: [], checkedAt: at });
