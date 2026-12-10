@@ -47,6 +47,7 @@ export function createBudgetedAgentModel(input: {
   taskId?: unknown;
   projectId?: unknown;
   extraTools?: readonly AgentExtraTool[];
+  includeBuiltinTools?: boolean;
   savedProviderSelection?: { id: string; model: string };
 }, deps: AgentDispatchDependencies = {}): { model: AgentModel; operationId: string; finish: (result: AgentRunResult) => BudgetedAgentResult } {
   const operationId = rpcOperationId(input.operationId, "agent");
@@ -100,8 +101,10 @@ export function createBudgetedAgentModel(input: {
   const model: AgentModel = async ({ messages, signal, revalidateContext }) => {
     const linked = AbortSignal.any([input.signal, signal]);
     const step = modelRounds.length + 1;
-    const body = buildAgentModelBody(messages, input.options, input.extraTools ?? []);
-    const context = dispatchContext({ operationId, taskId: input.taskId ?? operationId, projectId: input.projectId, provider: dispatchProviderId, model: input.options.model, stage: `agent-model-${step}`, args: body, textOnly: images === 0 });
+    const imageCount = messages.reduce((count, message) =>
+      count + (Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url").length : 0), 0);
+    const body = buildAgentModelBody(messages, input.options, input.extraTools ?? [], input.includeBuiltinTools !== false);
+    const context = dispatchContext({ operationId, taskId: input.taskId ?? operationId, projectId: input.projectId, provider: dispatchProviderId, model: input.options.model, stage: `agent-model-${step}`, args: body, textOnly: imageCount === 0 });
     const receipt: AgentModelRoundReceipt = { step, operationId: context.operationId, provider, requestedModel: input.options.model, reportedModel: null, state: "not_sent", requestId: null, usage: null };
     modelRounds.push(receipt);
     const refuse = (error: string, retryable = true, approvalId?: string): never => {
