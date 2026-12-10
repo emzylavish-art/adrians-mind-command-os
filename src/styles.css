@@ -7584,3 +7584,118 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+
+/* Connections / Plugins: focused toolbar, owner-state summary and scrollable source rail. */
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-toolbar {
+  display: grid;
+  grid-template-columns: auto minmax(12rem, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-search {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__icon {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 0.9rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input {
+  min-width: 0;
+  padding-left: 2.65rem !important;
+  border-color: color-mix(in srgb, var(--line) 82%, var(--accent) 18%) !important;
+  background: color-mix(in srgb, var(--surface) 94%, var(--accent) 6%) !important;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input:focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: none;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-top: 0.7rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary > span {
+  display: inline-flex;
+  min-height: 2rem;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--line) 84%, var(--accent) 16%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 95%, var(--accent) 5%);
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary strong {
+  color: var(--text);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary small {
+  font-size: inherit;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-chips > span {
+  display: inline-flex;
+  min-height: 1.75rem;
+  align-items: center;
+  padding: 0.2rem 0.58rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 94%, var(--accent) 6%);
+  color: var(--muted);
+  font-size: 0.68rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-tabs {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x proximity;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-tabs > button {
+  scroll-snap-align: start;
+}
+@media (max-width: 680px) {
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "search search"
+      "browse add";
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search { grid-area: search; }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-browse { grid-area: browse; }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-add { grid-area: add; }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary { gap: 0.4rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input {
+    transition: none;
+  }
+  .main-stage [aria-label="Connector directory"] .connector-source-tabs > button {
+    scroll-behavior: auto;
+  }
+}
