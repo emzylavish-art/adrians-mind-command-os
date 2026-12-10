@@ -145,7 +145,7 @@ function ApiResults({ query }: { query: string }) {
     return () => { active = false; };
   }, [retry]);
   const categories=useMemo(()=>[...new Set(rows.flatMap(item=>apiCategoryNames(item.category)))].sort(),[rows]);
-  const matches=useMemo(()=>rows.filter(item=>(!category||apiCategoryNames(item.category).includes(category))&&directoryMatches(deferredQuery,item.id,item.title,item.category)),[rows,category,deferredQuery]);
+  const matches=useMemo(()=>rows.filter(item=>(!category||apiCategoryNames(item.category).includes(category))&&directoryMatches(deferredQuery,item.id,item.title,item.category,item.description||"",item.version||"")),[rows,category,deferredQuery]);
   const groups=useMemo(()=>groupApiListings(matches),[matches]);
   const page=catalogPage(groups,paging.query===deferredQuery&&paging.category===category?paging.page:0,pageSize);
   if (failed&&!rows.length) return <p role="status" className="text-sm text-muted">The API directory could not be loaded: {failed} <button type="button" className="min-h-11 text-accent" onClick={() => {setFailed(""); setRetry(n => n + 1);}}>Retry live catalogue</button></p>;
