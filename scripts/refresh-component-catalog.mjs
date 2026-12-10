@@ -12,7 +12,7 @@ const root=await json(api+"/git/trees/"+head.commit.tree.sha);
 const components=root.tree?.find(row=>row.path==="components"&&row.type==="tree");
 if(root.truncated||!components||!/^[a-f0-9]{40}$/.test(components.sha))throw Error("No complete component tree");
 const tree=await json(api+"/git/trees/"+components.sha);
-if(tree.truncated||tree.sha!==components.sha||!Array.isArray(tree.tree)||tree.tree.length<1000)throw Error("Incomplete source tree; existing snapshot preserved");
+if(tree.truncated||tree.sha!==components.sha||!Array.isArray(tree.tree)||tree.tree.length<100)throw Error("Incomplete source tree; existing snapshot preserved");
 const entries=tree.tree.filter(row=>row.type==="tree").map(row=>({slug:row.path,tree:row.sha})).sort((a,b)=>a.slug.localeCompare(b.slug,"en"));
 if(entries.some(row=>! /^[a-zA-Z0-9_.-]{1,100}$/.test(row.slug)||[".",".."].includes(row.slug)||! /^[a-f0-9]{40}$/.test(row.tree))||new Set(entries.map(row=>row.slug)).size!==entries.length)throw Error("Invalid source entries");
 const target=new URL("../public/catalog/pipedream-components.json",import.meta.url);
