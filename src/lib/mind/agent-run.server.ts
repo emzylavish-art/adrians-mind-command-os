@@ -4,6 +4,7 @@ import { createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
 import { NEMOTRON_MODEL } from "./provider-call.ts";
 import { parseCustomProviderChoice, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
 import { createAgentReadOnlyTools } from "./agent-connected-tools.server.ts";
+import { refreshVerifiedFreePricing } from "./financial-policy.server.ts";
 import { resolveModelTier } from "./model-tiers";
 import { AGENT_TIMEOUT_REPLY, agentRunTimeoutMs, boundAbortSignal, isTimeoutAbort } from "./turn-timeouts";
 import { guardMindEnv } from "./isolation";
@@ -115,6 +116,10 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     if (images.length) return json({ ok: false, error: "The saved OpenRouter agent route is text-only in this workflow. Remove attachments; no other model was substituted.", log: [] }, 400);
     const selected = await validateCustomAgentProviderSelection(userId, savedProviderSelection);
     if (!selected.ok) return json({ ok: false, error: selected.error, log: [] }, 409);
+  }
+  if (agentProvider === "openrouter") {
+    const pricing = await refreshVerifiedFreePricing(userId);
+    if (!pricing.ok) return json({ ok: false, error: "OpenRouter free pricing could not be verified right now. No model request was sent.", log: [] }, 503);
   }
   let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
   try {
