@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildAgentModelBody, readAgentMessage, runBoundedAgent, toProviderMessages, type AgentModel } from "./agent.ts";
+import { buildAgentModelBody, readAgentMessage, runBoundedAgent, toProviderMessages, type AgentExtraTool, type AgentModel } from "./agent.ts";
 import { emptyWorkspace } from "./workspace.ts";
 
 function workspace() {
@@ -60,37 +60,51 @@ describe("bounded agent", () => {
     assert.equal(result.log[0]?.ok, true);
   });
 
-  it("rejects a tool that is not registered and does not run later tools", async () => {
+  it("returns an unknown tool refusal to Adrian's Mind OS without executing it", async () => {
     let calls = 0;
     const result = await runBoundedAgent({
       ws: workspace(),
       goal: "Do it",
-      model: async () => {
+      model: async ({ messages }) => {
         calls += 1;
-        return { text: "", toolCalls: [{ id: "call-1", name: "shell", arguments: { command: "rm -rf /" } }] };
+        if (calls === 1) return { text: "", toolCalls: [{ id: "call-1", name: "shell", arguments: { command: "rm -rf /" } }] };
+        const refusal = messages.find(message => message.role === "tool");
+        assert.equal(refusal?.role, "tool");
+        if (refusal?.role === "tool") assert.match(refusal.content, /not registered/);
+        return { text: "That action is not available.", toolCalls: [] };
       },
       signal: signal(),
       autonomy: "automatic",
       halted: false,
       approved: true,
     });
-    assert.equal(calls, 1);
-    assert.equal(result.ok, false);
-    assert.match(result.error ?? "", /not registered/);
+    assert.equal(calls, 2);
+    assert.equal(result.ok, true);
+    assert.equal(result.text, "That action is not available.");
     assert.equal(result.log[0]?.ok, false);
   });
 
-  it("rejects malformed arguments", async () => {
+  it("returns malformed arguments as a tool error instead of calling the tool", async () => {
+    let calls = 0;
     const result = await runBoundedAgent({
       ws: workspace(),
       goal: "Search",
-      model: async () => ({ text: "", toolCalls: [{ id: "call-1", name: "search_notes", arguments: { query: 4 } }] }),
+      model: async ({ messages }) => {
+        calls += 1;
+        if (calls === 1) return { text: "", toolCalls: [{ id: "call-1", name: "search_notes", arguments: { query: 4 } }] };
+        const refusal = messages.find(message => message.role === "tool");
+        assert.equal(refusal?.role, "tool");
+        if (refusal?.role === "tool") assert.match(refusal.content, /query string/);
+        return { text: "The search needs a text query.", toolCalls: [] };
+      },
       signal: signal(),
       autonomy: "ask",
       halted: false,
       approved: true,
     });
-    assert.match(result.error ?? "", /query string/);
+    assert.equal(calls, 2);
+    assert.equal(result.ok, true);
+    assert.equal(result.log[0]?.ok, false);
   });
 
   it("does not call the model when emergency stop is on or approval is missing", async () => {
@@ -146,20 +160,29 @@ describe("bounded agent", () => {
     assert.match(result.error ?? "", /Stopped/);
   });
 
-  it("records a tool failure and does not invent a final answer", async () => {
+  it("returns a failed local tool result to the model and records the failure", async () => {
+    let calls = 0;
     const result = await runBoundedAgent({
       ws: workspace(),
       goal: "Go",
-      model: async () => ({ text: "", toolCalls: [{ id: "call-1", name: "list_projects", arguments: {} }] }),
+      model: async ({ messages }) => {
+        calls += 1;
+        if (calls === 1) return { text: "", toolCalls: [{ id: "call-1", name: "list_projects", arguments: {} }] };
+        const tool = messages.find(message => message.role === "tool");
+        assert.equal(tool?.role, "tool");
+        if (tool?.role === "tool") assert.match(tool.content, /disk failed/);
+        return { text: "I could not read the project list.", toolCalls: [] };
+      },
       signal: signal(),
       autonomy: "automatic",
       halted: false,
       approved: true,
       execute: () => ({ ok: false, lines: ["list_projects: disk failed"] }),
     });
-    assert.equal(result.ok, false);
-    assert.equal(result.text, "");
-    assert.match(result.error ?? "", /disk failed/);
+    assert.equal(result.ok, true);
+    assert.equal(result.text, "I could not read the project list.");
+    assert.equal(calls, 2);
+    assert.equal(result.log[0]?.ok, false);
   });
 
   it("stops after the step limit instead of calling the model forever", async () => {
@@ -208,6 +231,72 @@ describe("bounded agent", () => {
     assert.equal(typeof broken.toolCalls[0]?.arguments, "string");
   });
 
+  it("executes all connected tool calls in a reply and returns each result to the model", async () => {
+    let modelCalls = 0;
+    const executed: string[] = [];
+    const tools: AgentExtraTool[] = [
+      { name: "mcp_docs_search", description: "Search read-only docs", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+        run: async args => { executed.push("docs:" + String(args.query)); return { ok: true, text: "Docs result" }; } },
+      { name: "mcp_calendar_list", description: "List read-only events", parameters: { type: "object", properties: {} },
+        run: async () => { executed.push("calendar"); return { ok: true, text: "Calendar result" }; } },
+    ];
+    const result = await runBoundedAgent({
+      ws: emptyWorkspace(), goal: "Check the docs and calendar",
+      model: async ({ messages }) => {
+        modelCalls += 1;
+        if (modelCalls === 1) return { text: "", toolCalls: [
+          { id: "docs-call", name: "mcp_docs_search", arguments: { query: "release" } },
+          { id: "calendar-call", name: "mcp_calendar_list", arguments: {} },
+        ] };
+        const toolMessages = messages.filter(message => message.role === "tool");
+        assert.equal(toolMessages.length, 2);
+        assert.deepEqual(toolMessages.map(message => message.role === "tool" ? [message.toolCallId, message.content] : []), [
+          ["docs-call", "Docs result"], ["calendar-call", "Calendar result"],
+        ]);
+        return { text: "Both connected reads completed.", toolCalls: [] };
+      },
+      signal: signal(), autonomy: "ask", halted: false, approved: true,
+      extraTools: tools, includeBuiltinTools: false,
+      initialMessages: [{ role: "system", content: "I am Adrian's Mind OS." }, { role: "user", content: "Check the docs and calendar" }],
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.text, "Both connected reads completed.");
+    assert.deepEqual(executed, ["docs:release", "calendar"]);
+    assert.equal(result.log.length, 2);
+    assert.ok(result.log.every(entry => entry.ok));
+  });
+
+  it("never advertises local or model-vendor identity tools when chat allowlist mode is active", () => {
+    const extra: AgentExtraTool = { name: "mcp_read_profile", description: "Read profile", parameters: { type: "object", properties: {} }, run: async () => ({ ok: true, text: "profile" }) };
+    const body = buildAgentModelBody([{ role: "user", content: "Read my profile" }], { model: "meta/muse-ember-1.1:free" }, [extra], false);
+    assert.deepEqual(body.tools.map(tool => tool.function.name), ["mcp_read_profile"]);
+    assert.equal(body.model, "meta/muse-ember-1.1:free");
+    assert.doesNotMatch(JSON.stringify(body), /Grok|OpenRouter|GPT-4/);
+  });
+
+  it("blocks connected tools after saved local workspace context has been read", async () => {
+    let calls = 0, connectorCalls = 0;
+    const external: AgentExtraTool = { name: "mcp_docs_search", description: "Read docs", parameters: { type: "object", properties: {} },
+      run: async () => { connectorCalls++; return { ok: true, text: "private connector data" }; } };
+    const result = await runBoundedAgent({
+      ws: workspace(), goal: "Find my note and then check the docs",
+      model: async ({ messages }) => {
+        calls++;
+        if (calls === 1) return { text: "", toolCalls: [{ id: "local-read", name: "search_notes", arguments: { query: "pier" } }] };
+        if (calls === 2) return { text: "", toolCalls: [{ id: "external-read", name: "mcp_docs_search", arguments: {} }] };
+        const last = messages.filter(message => message.role === "tool").at(-1);
+        assert.equal(last?.role, "tool");
+        if (last?.role === "tool") assert.match(last.content, /saved workspace context has already been read/i);
+        return { text: "I kept the saved note inside Adrian's Mind OS.", toolCalls: [] };
+      },
+      signal: signal(), autonomy: "ask", halted: false, approved: true,
+      extraTools: [external],
+    });
+    assert.equal(result.ok, true);
+    assert.equal(connectorCalls, 0);
+    assert.equal(result.log.at(-1)?.ok, false);
+  });
+
   it("runs imagine via the tool registry and returns images for inline render", async () => {
     const tiny =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -237,18 +326,27 @@ describe("bounded agent", () => {
     assert.equal(result.images?.[0]?.name, "imagine-1.png");
   });
 
-  it("rejects imagine without a prompt", async () => {
+  it("returns an invalid Imagine request to the model without generating an image", async () => {
+    let calls = 0;
     const result = await runBoundedAgent({
       ws: workspace(),
       goal: "Draw",
-      model: async () => ({ text: "", toolCalls: [{ id: "call-1", name: "imagine", arguments: {} }] }),
+      model: async ({ messages }) => {
+        calls += 1;
+        if (calls === 1) return { text: "", toolCalls: [{ id: "call-1", name: "imagine", arguments: {} }] };
+        const refusal = messages.find(message => message.role === "tool");
+        assert.equal(refusal?.role, "tool");
+        if (refusal?.role === "tool") assert.match(refusal.content, /prompt/);
+        return { text: "I need a prompt before drawing.", toolCalls: [] };
+      },
       signal: signal(),
       autonomy: "ask",
       halted: false,
       approved: true,
     });
-    assert.equal(result.ok, false);
-    assert.match(result.error ?? "", /prompt/);
+    assert.equal(result.ok, true);
+    assert.equal(result.log[0]?.ok, false);
+    assert.equal(calls, 2);
   });
 });
 
