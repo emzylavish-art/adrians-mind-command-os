@@ -5,7 +5,7 @@ const DEFAULT_REPOSITORY = "emzylavish-art/adrians-mind-command-os";
 const defaultTask = "Review recent commits, open pull requests, open issues, security risks, architecture gaps, test coverage, and likely failure points. Give an evidence-backed prioritized analysis with direct GitHub source URLs. Do not change files or perform any GitHub write action.";
 
 type BridgeHealth = { ok: boolean; gateway?: boolean; agent?: string; error?: string };
-type ResearchReply = { ok: boolean; repository?: string; analysis?: string; model?: string | null; error?: string; reminder?: string };
+type ResearchReply = { ok: boolean; repository?: string; analysis?: string; model?: string | null; requestId?: string | null; sources?: string[]; error?: string; reminder?: string };
 
 function localError(error: unknown): string {
   const detail = error instanceof Error ? error.message : "";
@@ -22,6 +22,7 @@ export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: strin
   const [analysis, setAnalysis] = useState("");
   const [analysisModel, setAnalysisModel] = useState<string | null>(null);
   const [analysisRequestId, setAnalysisRequestId] = useState<string | null>(null);
+  const [analysisSources, setAnalysisSources] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,6 +65,7 @@ export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: strin
           analysis,
           analysisModel,
           analysisRequestId,
+          analysisSources,
         }),
       });
       const result = await response.json() as {
@@ -97,6 +99,7 @@ export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: strin
     setBusy(true);
     setStatus("Running the dedicated read-only Adrian Research agent on your local Gateway…");
     setAnalysis("");
+    setAnalysisSources([]);
     try {
       const response = await fetch(BRIDGE + "/research", {
         method: "POST", mode: "cors", credentials: "omit", cache: "no-store",
@@ -108,6 +111,7 @@ export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: strin
       setAnalysis(value.analysis);
       setAnalysisModel(value.model ?? null);
       setAnalysisRequestId(value.requestId ?? null);
+      setAnalysisSources(Array.isArray(value.sources) ? value.sources.slice(0, 32) : []);
       setStatus("Local OpenClaw analysis completed for " + (value.repository || repository) + (value.model ? " · " + value.model : "") + ".");
     } catch (error) {
       setStatus(localError(error));
