@@ -222,7 +222,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
     {mode === "New & updated" && <section className="space-y-2" aria-label="Recently updated MCP servers">
       <h4 className="font-semibold">New and updated MCP servers</h4>
       <p className="text-sm text-muted">Live updates from the official MCP Registry. New or changed listings are shown here automatically; discovery does not mean the server is connected.</p>
-      <RemoteResults key={"updated-"+needle} query={needle} choose={choose} updatedSince={new Date(Date.now()-7*24*60*60_000).toISOString()} />
+      {needle.length>0&&needle.length<3?<p className="text-sm text-muted">Enter at least three characters to filter updated server names.</p>:<RemoteResults key={"updated-"+needle} query={needle} choose={choose} updatedSince={new Date(Date.now()-7*24*60*60_000).toISOString()} />}
     </section>}
     {(mode === "API directory" || mode === "All") && <section className="space-y-2" aria-label="Discover API specifications"><h4 className="font-semibold">API directory</h4><ApiResults query={query} /></section>}
     {(mode === "Component library" || mode === "All") && <section className="space-y-2" aria-label="Discover source components"><h4 className="font-semibold">Component library</h4><ComponentResults query={query} choose={choose} openProvider={openProvider} oauthAction={oauthAction}/></section>}
