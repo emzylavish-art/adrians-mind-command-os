@@ -8,6 +8,7 @@ const meta = { "io.modelcontextprotocol.registry/official": { status: "active", 
 test("registry search and cursor are scoped and encoded", () => {
   const url = registryPageUrl("  test & a  ", "x:y&limit=1");
   assert.equal(registryPageUrl("Superbase").searchParams.get("search"), "supabase");
+  assert.equal(registryPageUrl("Hyperbroswer").searchParams.get("search"), "hyperbrowser");
   assert.equal(url.hostname, "registry.modelcontextprotocol.io");
   assert.equal(url.searchParams.get("search"), "test & a");
   assert.equal(url.searchParams.get("cursor"), "x:y&limit=1");
