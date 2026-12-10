@@ -1512,6 +1512,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMindResearchReportsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mind/research-watch': {
+      id: '/api/mind/research-watch'
+      path: '/api/mind/research-watch'
+      fullPath: '/api/mind/research-watch'
+      preLoaderRoute: typeof ApiMindResearchWatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/mind/resources': {
       id: '/api/mind/resources'
       path: '/api/mind/resources'
