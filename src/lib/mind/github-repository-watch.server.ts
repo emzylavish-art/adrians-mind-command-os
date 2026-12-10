@@ -225,10 +225,10 @@ export async function inspectGithubRepository(
     };
     const list = deps.list ?? listResearchReports;
     const save = deps.save ?? saveResearchReport;
-    const existingPage = await list(input.repository, { query: question, archived: false, limit: 10 }).catch(() => ({ items: [] as Array<{ reportId: string; revision: number; question: string; archived: boolean }>, nextCursor: null }));
+    const existingPage = await list(owner, { query: question, archived: false, limit: 10 }).catch(() => ({ items: [] as Array<{ reportId: string; revision: number; question: string; archived: boolean }>, nextCursor: null }));
     const existing = existingPage.items.find(item => item.question === question && !item.archived);
     try {
-      const saved = await save(input.repository, {
+      const saved = await save(owner, {
         question,
         result,
         tags: ["github-watch", "source-audit", "awaiting-execute"],
