@@ -1001,3 +1001,19 @@ export const readApiDiscoveryCatalog = createServerFn({ method: "GET" })
     const { readLiveApiDirectory } = await import("./connector-catalog.server");
     return readLiveApiDirectory({ refresh: data.refresh });
   });
+
+/** Broad public NPM metadata search; results are discoveries, never automatically installed. */
+export const searchPublicIntegrationPackages = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input: { query: string; offset?: number }) => ({
+    query: typeof input?.query === "string" ? input.query.slice(0, 120) : "",
+    offset: typeof input?.offset === "number" ? input.offset : 0,
+  }))
+  .handler(async ({ data, context }) => {
+    if (data.query.trim().length < 2 || data.query.length > 120 || !Number.isSafeInteger(data.offset) || data.offset < 0 || data.offset > 500) {
+      return { ok: false as const, error: "Enter a valid package search query." };
+    }
+    if (!await allowMindRequest("public-npm-integration-search", context.userId, 20)) return { ok: false as const, error: "Package discovery is rate limited. Try again shortly." };
+    const { searchPublicNpmIntegrations } = await import("./connector-catalog.server");
+    return searchPublicNpmIntegrations(data.query, data.offset);
+  });
