@@ -63,10 +63,11 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   if (customSelection && !customSelection.ok) return json({ ok: false, error: customSelection.error, log: [] }, 400);
   if (rawProvider && !["grok", "nemotron", "openrouter"].includes(rawProvider.toLowerCase()) && !rawProvider.startsWith("custom:")) return json({ ok: false, error: "That agent provider is not available. Nothing was sent.", log: [] }, 400);
   const savedProviderSelection = customSelection?.ok ? { id: customSelection.id, model: customSelection.model } : undefined;
-  const agentProvider = savedProviderSelection || ["nemotron", "openrouter"].includes(rawProvider.toLowerCase()) ? "openrouter" as const : "xai" as const;
+  const agentProvider = savedProviderSelection ? "custom" as const
+    : ["nemotron", "openrouter"].includes(rawProvider.toLowerCase()) ? "openrouter" as const : "xai" as const;
   const native = (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? nativeReadRequest(goal) : null;
   const savedRead = !native && (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? savedReadIntent(goal) : null;
-  if (read.body.freeOnly === true && !native && !savedRead && agentProvider !== "openrouter") return json({ ok: false, error: "Free-only mode requires an explicit OpenRouter free model. Nothing was sent.", log: [] }, 403);
+  if (read.body.freeOnly === true && !native && !savedRead && !savedProviderSelection && agentProvider !== "openrouter") return json({ ok: false, error: "Free-only mode requires an explicit OpenRouter free model. Nothing was sent.", log: [] }, 403);
   const tierField = parseModelTierField(body.modelTier);
   if (!tierField.ok) return json({ ok: false, error: tierField.error, log: [] }, 400);
   const { haltIsOn } = await import("./halt.server");
@@ -107,17 +108,19 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   const apiKey = keyed.key;
   const ws = currentContext.workspace;
   const tier = resolveModelTier(tierField.tier, goal || (Array.isArray(body.images) && body.images.length ? "image" : ""), process.env);
-  if (agentProvider === "openrouter") {
+  if (agentProvider === "openrouter" || savedProviderSelection) {
     tier.model = savedProviderSelection?.model ?? NEMOTRON_MODEL;
     tier.params = { ...tier.params, temperature: 0.2, max_tokens: 500 };
   }
   const images = sanitizeAttachments(body.images);
+  let savedProviderRoute: { providerId: string; openRouterFree: boolean } | undefined;
   if (savedProviderSelection) {
-    if (images.length) return json({ ok: false, error: "The saved OpenRouter agent route is text-only in this workflow. Remove attachments; no other model was substituted.", log: [] }, 400);
-    const selected = await validateCustomAgentProviderSelection(userId, savedProviderSelection);
+    if (images.length) return json({ ok: false, error: "The selected connected provider's tool workflow is text-only. Remove attachments; no other model was substituted.", log: [] }, 400);
+    const selected = await validateCustomAgentProviderSelection(userId, savedProviderSelection, { freeOnly: read.body.freeOnly === true });
     if (!selected.ok) return json({ ok: false, error: selected.error, log: [] }, 409);
+    savedProviderRoute = selected;
   }
-  if (agentProvider === "openrouter") {
+  if (agentProvider === "openrouter" || savedProviderRoute?.openRouterFree) {
     const pricing = await refreshVerifiedFreePricing(userId);
     if (!pricing.ok) return json({ ok: false, error: "OpenRouter free pricing could not be verified right now. No model request was sent.", log: [] }, 503);
   }
@@ -136,7 +139,8 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     operationId: body.operationId, projectId: body.projectId, taskId: body.taskId,
     options: { model: tier.model, temperature: tier.params.temperature, max_tokens: tier.params.max_tokens, reasoning_effort: tier.params.reasoning_effort },
     extraTools,
-    ...(savedProviderSelection ? { savedProviderSelection } : {}),
+    freeOnly: read.body.freeOnly === true,
+    ...(savedProviderSelection ? { savedProviderSelection, savedProviderFinancialProviderId: savedProviderRoute?.providerId } : {}),
   });
   try {
     const result = budgeted.finish(await runBoundedAgent({
