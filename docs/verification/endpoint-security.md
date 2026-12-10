@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-89 routes · 129 HTTP method contracts · 71 RPC exports.
+90 routes · 130 HTTP method contracts · 71 RPC exports.
 
 ## Shared policies
 
