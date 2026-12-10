@@ -970,12 +970,16 @@ export const readOperatorService = createServerFn({ method: "POST" })
 /** Public catalog metadata, fetched from a fixed registry origin without account credentials. */
 export const readConnectorRegistryPage = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
-  .validator((input: { query: string; cursor: string }) => input)
+  .validator((input: { query: string; cursor: string; updatedSince?: string }) => ({
+    query: typeof input?.query === "string" ? input.query : "",
+    cursor: typeof input?.cursor === "string" ? input.cursor : "",
+    updatedSince: typeof input?.updatedSince === "string" ? input.updatedSince : undefined,
+  }))
   .handler(async ({ data, context }) => {
-    if (!data || typeof data.query !== "string" || typeof data.cursor !== "string" || data.query.length > 200 || data.cursor.length > 600) return { ok: false as const, error: "Invalid directory query." };
+    if (!data || data.query.length > 200 || data.cursor.length > 600) return { ok: false as const, error: "Invalid directory query." };
     if (!await allowMindRequest("mcp-public-directory", context.userId, 40)) return { ok: false as const, error: "Too many directory requests. Try again shortly." };
     const { fetchPublicRegistryPage } = await import("./connector-directory.server");
-    return fetchPublicRegistryPage(data.query, data.cursor);
+    return fetchPublicRegistryPage(data.query, data.cursor, fetch, data.updatedSince);
   });
 
 /** Live source-backed component metadata. Upstream package code is never imported or executed. */
