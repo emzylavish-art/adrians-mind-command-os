@@ -21,13 +21,10 @@ if ($nodeVersion -lt $RequiredNode) {
 $npm = Get-Command npm -ErrorAction SilentlyContinue
 if (-not $npm) { throw "npm was not found with Node.js. Repair the Node.js installation and retry." }
 
+Write-Host "Installing or aligning the MIT-licensed OpenClaw CLI to pinned version $PinnedOpenClaw..."
+& npm install --global "openclaw@$PinnedOpenClaw"
+if ($LASTEXITCODE -ne 0) { throw "OpenClaw installation failed. No Mind OS files were changed." }
 $openclaw = Get-Command openclaw -ErrorAction SilentlyContinue
-if (-not $openclaw) {
-  Write-Host "Installing the MIT-licensed OpenClaw CLI version $PinnedOpenClaw on this computer..."
-  & npm install --global "openclaw@$PinnedOpenClaw"
-  if ($LASTEXITCODE -ne 0) { throw "OpenClaw installation failed. No Mind OS files were changed." }
-  $openclaw = Get-Command openclaw -ErrorAction SilentlyContinue
-}
 if (-not $openclaw) { throw "OpenClaw was not found after installation." }
 
 Write-Host ""
