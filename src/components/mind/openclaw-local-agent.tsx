@@ -15,11 +15,14 @@ function localError(error: unknown): string {
   return detail || "The local OpenClaw request failed.";
 }
 
-export function OpenClawLocalAgent() {
+export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: string | null; accessToken?: string | null }) {
   const [repository, setRepository] = useState(DEFAULT_REPOSITORY);
   const [task, setTask] = useState(defaultTask);
   const [health, setHealth] = useState<BridgeHealth | null>(null);
   const [analysis, setAnalysis] = useState("");
+  const [analysisModel, setAnalysisModel] = useState<string | null>(null);
+  const [analysisRequestId, setAnalysisRequestId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -36,6 +39,50 @@ export function OpenClawLocalAgent() {
       setHealth({ ok: false, error: localError(error) });
       setStatus(localError(error));
     } finally { setBusy(false); }
+  }
+
+  async function saveAnalysis() {
+    const owner = ownerKey?.trim();
+    if (!owner) {
+      setStatus("Sign in to Adrian's Mind OS before saving this research.");
+      return;
+    }
+    if (!analysis.trim()) return;
+    setSaving(true);
+    setStatus("Refreshing GitHub evidence and saving the local synthesis to Research Library…");
+    try {
+      const response = await fetch("/api/mind/research-watch", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "content-type": "application/json",
+          ...(accessToken ? { authorization: "Bearer " + accessToken } : {}),
+          "x-mind-expected-owner": owner,
+        },
+        body: JSON.stringify({
+          repository: repository.trim(),
+          analysis,
+          analysisModel,
+          analysisRequestId,
+        }),
+      });
+      const result = await response.json() as {
+        ok: boolean;
+        error?: string;
+        report?: { persistence?: { saved?: boolean; reportId?: string; revision?: number; error?: string } };
+      };
+      if (!response.ok || !result.ok) throw new Error(result.error || "Research report could not be saved.");
+      if (result.report?.persistence?.saved) {
+        setStatus("OpenClaw analysis and fresh GitHub evidence saved to Research Library · " +
+          result.report.persistence.reportId + " · revision " + result.report.persistence.revision);
+      } else {
+        setStatus(result.report?.persistence?.error || "GitHub was read, but the Research Library did not confirm a save.");
+      }
+    } catch (error) {
+      setStatus(localError(error));
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function runResearch() {
@@ -59,6 +106,8 @@ export function OpenClawLocalAgent() {
       const value = await response.json() as ResearchReply;
       if (!response.ok || !value.ok || !value.analysis) throw new Error(value.error || "OpenClaw did not return a research report.");
       setAnalysis(value.analysis);
+      setAnalysisModel(value.model ?? null);
+      setAnalysisRequestId(value.requestId ?? null);
       setStatus("Local OpenClaw analysis completed for " + (value.repository || repository) + (value.model ? " · " + value.model : "") + ".");
     } catch (error) {
       setStatus(localError(error));
@@ -86,6 +135,12 @@ export function OpenClawLocalAgent() {
     <p role="status" aria-live="polite" className="text-sm text-muted">{status || "Requires OpenClaw and the local Adrian bridge to be installed and running on this same computer."}</p>
     {analysis && <details open className="space-y-2">
       <summary className="min-h-11 cursor-pointer text-sm font-medium">Research report</summary>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => void saveAnalysis()} disabled={busy || saving || !ownerKey} className="min-h-11 rounded-panel border border-line px-3 text-sm">
+          {saving ? "Saving…" : "Save analysis to Research Library"}
+        </button>
+        {!ownerKey && <span className="self-center text-xs text-muted">Sign in to save.</span>}
+      </div>
       <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line p-3 text-sm font-sans">{analysis}</pre>
     </details>}
     <p className="text-xs text-muted">Security boundary: loopback only; the local bridge accepts the configured Adrian Mind OS origins and routes only to the fixed <code>adrian-research</code> agent. This browser client cannot choose arbitrary Gateway routes or access the Gateway token. Open the app on the computer running the bridge; on an iPad, 127.0.0.1 refers to the iPad itself.</p>
