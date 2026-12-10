@@ -33,6 +33,7 @@ test("OpenClaw BotBuilder integration never asks the browser for the Gateway's o
   assert.match(bridge, /model: "openclaw\/adrian-research"/);
   assert.match(bridge, /authorization: "Bearer " \+ TOKEN/);
   assert.match(bridge, /readGithubRepositoryEvidence/);
+  assert.match(bridge, /!\\p\\{Cc\\}\\/u\\.test\\(part\\)/);
   assert.match(bridge, /commits\?per_page=8/);
   assert.match(bridge, /pulls\?state=open&per_page=8/);
   assert.match(bridge, /issues\?state=open&per_page=8/);
