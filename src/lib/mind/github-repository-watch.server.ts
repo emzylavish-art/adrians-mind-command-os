@@ -112,7 +112,7 @@ function source(
  * A successful snapshot is stored in the existing owner-scoped Research Library.
  */
 export async function inspectGithubRepository(
-  input: { repository: string; accountOwnerId: string; projectId?: string | null; signal?: AbortSignal; analysis?: unknown; analysisModel?: unknown; analysisRequestId?: unknown },
+  input: { repository: string; accountOwnerId: string; projectId?: string | null; signal?: AbortSignal; analysis?: unknown; analysisModel?: unknown; analysisRequestId?: unknown; analysisSources?: unknown },
   deps: WatchDependencies = {},
 ): Promise<GithubWatchResult> {
   const accountOwnerId = input.accountOwnerId.trim();
@@ -205,6 +205,32 @@ export async function inspectGithubRepository(
     const citations: ResearchCitation[] = evidence.map(item => ({
       title: item.title, url: item.url, retrievedAt: at, query: question, excerpt: item.excerpt,
     }));
+    const knownUrls = new Set(citations.map(item => item.url));
+    const additionalSources = Array.isArray(input.analysisSources) ? input.analysisSources.slice(0, 32) : [];
+    for (const raw of additionalSources) {
+      if (typeof raw !== "string" || raw.length > 1000) continue;
+      try {
+        const url = new URL(raw);
+        const repoPath = ("/" + owner + "/" + repo).toLowerCase();
+        if (url.protocol !== "https:" || url.hostname !== "github.com" ||
+            (url.pathname.toLowerCase() !== repoPath && !url.pathname.toLowerCase().startsWith(repoPath + "/")) ||
+            url.search || url.hash || knownUrls.has(url.href)) continue;
+        const urlPath = url.pathname.split("/").slice(3).join("/");
+        const title = "Local OpenClaw reference — " + safeText(urlPath || fullName, 180);
+        citations.push({
+          title, url: url.href, retrievedAt: at, query: question,
+          excerpt: "This GitHub reference URL was supplied by the local OpenClaw bridge. Its source body is not included in this hosted snapshot.",
+        });
+        evidence.push({
+          title, url: url.href, query: question, status: "discovered", excerpt: "",
+          fetchedAt: null, contentHash: null, at, providerId: "openclaw-local-reference",
+          routeFingerprint: fingerprint,
+        });
+        knownUrls.add(url.href);
+      } catch {
+        // Malformed or non-GitHub references are omitted from the saved report.
+      }
+    }
     const summary = [
       `Read-only GitHub snapshot for ${fullName}.`,
       `Default branch: ${defaultBranch}. Stars: ${stats.stars ?? "not reported"}; forks: ${stats.forks ?? "not reported"}; open issues + pull requests reported by GitHub: ${stats.openIssuesAndPullRequests ?? "not reported"}.`,
