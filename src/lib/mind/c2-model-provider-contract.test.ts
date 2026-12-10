@@ -7,6 +7,7 @@ import * as fixtureProviderDependencies from "./provider-dependencies.ts";
 import * as fixtureModelCapabilities from "./model-capabilities.ts";
 import * as fixtureStream from "./stream.ts";
 import * as fixtureProviderReceipt from "./provider-receipt.ts";
+import { readAgentMessage, toProviderMessages } from "./agent.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -39,6 +40,7 @@ function registryFixture(profile: catalogue.CatalogModelProfile | undefined, res
     "./model-capabilities.ts": fixtureModelCapabilities,
     "./stream.ts": fixtureStream,
     "./provider-receipt.ts": fixtureProviderReceipt,
+    "./agent.ts": { readAgentMessage, toProviderMessages },
 
     "node:crypto": { randomUUID: () => row.id },
     "./provider-catalog.ts": catalogue,
