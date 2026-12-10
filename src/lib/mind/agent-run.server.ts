@@ -2,6 +2,8 @@ import { requireUserId } from "../auth/verify.server";
 import { runBoundedAgent } from "./agent";
 import { createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
 import { NEMOTRON_MODEL } from "./provider-call.ts";
+import { parseCustomProviderChoice, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
+import { createAgentReadOnlyTools } from "./agent-connected-tools.server.ts";
 import { resolveModelTier } from "./model-tiers";
 import { AGENT_TIMEOUT_REPLY, agentRunTimeoutMs, boundAbortSignal, isTimeoutAbort } from "./turn-timeouts";
 import { guardMindEnv } from "./isolation";
@@ -55,12 +57,15 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   if ([['projectId', 160], ['taskId', 240]].some(([key, max]) => { const value = read.body[String(key)]; return value != null && (typeof value !== "string" || !value.trim() || value.length > Number(max) || /\p{Cc}/u.test(value)); })) return json({ ok: false, dispatched: false, error: "The agent project or task scope is invalid. Nothing was sent.", log: [] }, 400);
   if (read.body.expectedOwnerId !== undefined && read.body.expectedOwnerId !== userId) return json({ ok: false, error: "The signed-in account changed. Nothing was called.", log: [], dispatched: false, retryable: false }, 409);
   const goal = typeof body.goal === "string" ? body.goal : "";
-  const requestedProvider = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
-  if (requestedProvider && !["grok", "nemotron", "openrouter"].includes(requestedProvider)) return json({ ok: false, error: "That agent provider is not available. Nothing was sent.", log: [] }, 400);
-  const agentProvider = requestedProvider === "nemotron" || requestedProvider === "openrouter" ? "openrouter" as const : "xai" as const;
+  const rawProvider = typeof body.provider === "string" ? body.provider.trim() : "";
+  const customSelection = rawProvider.startsWith("custom:") ? parseCustomProviderChoice(rawProvider) : null;
+  if (customSelection && !customSelection.ok) return json({ ok: false, error: customSelection.error, log: [] }, 400);
+  if (rawProvider && !["grok", "nemotron", "openrouter"].includes(rawProvider.toLowerCase()) && !rawProvider.startsWith("custom:")) return json({ ok: false, error: "That agent provider is not available. Nothing was sent.", log: [] }, 400);
+  const savedProviderSelection = customSelection?.ok ? { id: customSelection.id, model: customSelection.model } : undefined;
+  const agentProvider = savedProviderSelection || ["nemotron", "openrouter"].includes(rawProvider.toLowerCase()) ? "openrouter" as const : "xai" as const;
   const native = (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? nativeReadRequest(goal) : null;
   const savedRead = !native && (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? savedReadIntent(goal) : null;
-  if (read.body.freeOnly === true && !native && !savedRead && agentProvider !== "openrouter") return json({ ok: false, error: "Free-only mode requires the explicit Nemotron provider. Nothing was sent.", log: [] }, 403);
+  if (read.body.freeOnly === true && !native && !savedRead && agentProvider !== "openrouter") return json({ ok: false, error: "Free-only mode requires an explicit OpenRouter free model. Nothing was sent.", log: [] }, 403);
   const tierField = parseModelTierField(body.modelTier);
   if (!tierField.ok) return json({ ok: false, error: tierField.error, log: [] }, 400);
   const { haltIsOn } = await import("./halt.server");
@@ -92,24 +97,41 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     const result=await runAuthorizedSavedRead(userId,savedRead,request.signal);
     return json({ok:result.ok,text:result.ok?result.text:"",...(result.ok?{}:{error:result.text}),operationId:body.operationId,retryable:false,modelRounds:[],log:[{step:1,tool:result.label,ok:result.ok,detail:result.ok?"Saved connector result; no model called.":"Saved connector operation not completed."}]});
   }
-  const keyed = agentProvider === "openrouter"
-    ? (process.env.OPENROUTER_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENROUTER_API_KEY.trim() } : { ok: false as const, error: "Nemotron is selected, but no OpenRouter key is connected. Nothing was sent and Grok was not substituted." })
-    : resolveXaiInferenceApiKey(process.env);
+  const keyed = savedProviderSelection
+    ? { ok: true as const, key: "owner-saved-provider" }
+    : agentProvider === "openrouter"
+      ? (process.env.OPENROUTER_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENROUTER_API_KEY.trim() } : { ok: false as const, error: "Nemotron is selected, but no server OpenRouter key is configured. Select the saved OpenRouter connection; no Grok fallback was used." })
+      : resolveXaiInferenceApiKey(process.env);
   if (!keyed.ok) return json({ ok: false, error: keyed.error, log: [] });
   const apiKey = keyed.key;
   const ws = currentContext.workspace;
   const tier = resolveModelTier(tierField.tier, goal || (Array.isArray(body.images) && body.images.length ? "image" : ""), process.env);
   if (agentProvider === "openrouter") {
-    tier.model = NEMOTRON_MODEL;
+    tier.model = savedProviderSelection?.model ?? NEMOTRON_MODEL;
     tier.params = { ...tier.params, temperature: 0.2, max_tokens: 500 };
   }
   const images = sanitizeAttachments(body.images);
+  if (savedProviderSelection) {
+    if (images.length) return json({ ok: false, error: "The saved OpenRouter agent route is text-only in this workflow. Remove attachments; no other model was substituted.", log: [] }, 400);
+    const selected = await validateCustomAgentProviderSelection(userId, savedProviderSelection);
+    if (!selected.ok) return json({ ok: false, error: selected.error, log: [] }, 409);
+  }
+  let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
+  try {
+    const { databaseConfigured } = await import("./mcp/registry-store.ts");
+    const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
+    extraTools = await createAgentReadOnlyTools(userId, db);
+  } catch {
+    // The agent can still answer text-only; no unverified connector tools are advertised.
+  }
   const bound = boundAbortSignal(request.signal, agentRunTimeoutMs());
   const budgeted = createBudgetedAgentModel({
     ownerId: userId, apiKey, signal: bound.signal,
     provider: agentProvider,
     operationId: body.operationId, projectId: body.projectId, taskId: body.taskId,
     options: { model: tier.model, temperature: tier.params.temperature, max_tokens: tier.params.max_tokens, reasoning_effort: tier.params.reasoning_effort },
+    extraTools,
+    ...(savedProviderSelection ? { savedProviderSelection } : {}),
   });
   try {
     const result = budgeted.finish(await runBoundedAgent({
@@ -127,6 +149,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
       },
       approved: true,
       images,
+      extraTools,
     }));
     if (!result.ok && isTimeoutAbort(bound.signal, bound.signal.reason)) {
       return json({
