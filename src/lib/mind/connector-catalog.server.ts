@@ -29,6 +29,25 @@ export type ApiDirectoryResult = {
   checkedAt: string;
   warning?: string;
 };
+export type NpmIntegrationPackage = {
+  name: string;
+  version: string;
+  description: string;
+  keywords: string[];
+  npmUrl: string;
+  repositoryUrl: string | null;
+};
+export type NpmIntegrationSearchResult = {
+  ok: true;
+  query: string;
+  items: NpmIntegrationPackage[];
+  total: number;
+  offset: number;
+  hasMore: boolean;
+  status: "live" | "cached";
+  checkedAt: string;
+  warning?: string;
+};
 type Failure = { ok: false; error: string };
 
 const cache = new Map<string, CacheEntry<unknown>>();
@@ -192,5 +211,66 @@ export async function readLiveApiDirectory(options: { refresh?: boolean; fetchIm
     } catch {
       return { ok: false, error: "No valid live or bundled API directory is available." };
     }
+  }
+}
+\n
+
+function safeNpmRepository(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 500) return null;
+  const raw = value.replace(/^git\+/, "").replace(/\.git$/, "");
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.hostname !== "github.com" || url.username || url.password || url.search || url.hash) return null;
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (parts.length < 2 || !/^[A-Za-z0-9_.-]+$/.test(parts[0]) || !/^[A-Za-z0-9_.-]+$/.test(parts[1])) return null;
+    return "https://github.com/" + parts[0] + "/" + parts[1];
+  } catch { return null; }
+}
+
+/**
+ * Query the public NPM search index by package name, description and keywords.
+ * It returns metadata and links only. Package tarballs are never downloaded or executed.
+ */
+export async function searchPublicNpmIntegrations(
+  query: string,
+  offset = 0,
+  options: { refresh?: boolean; fetchImpl?: typeof fetch } = {},
+): Promise<NpmIntegrationSearchResult | Failure> {
+  const needle = query.trim().replace(/\s+/g, " ");
+  if (needle.length < 2 || needle.length > 120 || /\p{Cc}/u.test(needle) ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset > 500) {
+    return { ok: false, error: "Enter at least two searchable characters and a valid package result page." };
+  }
+  const request = options.fetchImpl ?? fetch;
+  const key = "npm-search:" + needle.toLowerCase() + ":" + offset;
+  const cached = options.fetchImpl ? null : checkedCache<{items:NpmIntegrationPackage[];total:number;offset:number;hasMore:boolean}>(key, options.refresh === true);
+  if (cached) return { ok:true, query:needle, ...cached.value, status:"cached", checkedAt:cached.checkedAt, warning:cached.warning };
+  const url = new URL("https://registry.npmjs.org/-/v1/search");
+  url.searchParams.set("text", needle);
+  url.searchParams.set("size", "20");
+  url.searchParams.set("from", String(offset));
+  try {
+    const raw = object(await readJson(url.href, 3_000_000, request));
+    const rows = Array.isArray(raw.objects) ? raw.objects.map(object) : [];
+    const items: NpmIntegrationPackage[] = [];
+    for (const row of rows) {
+      const pkg = object(row.package);
+      const name = typeof pkg.name === "string" ? pkg.name.trim().slice(0, 214) : "";
+      if (!/^(?:@[a-z0-9_.-]+\/)?[a-z0-9][a-z0-9._-]*$/i.test(name)) continue;
+      const version = typeof pkg.version === "string" ? pkg.version.slice(0, 80) : "";
+      const description = typeof pkg.description === "string" ? pkg.description.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, 500) : "";
+      const keywords = Array.isArray(pkg.keywords) ? pkg.keywords.filter((x): x is string => typeof x === "string").map(x => x.replace(/\p{Cc}/gu," ").trim().slice(0,60)).filter(Boolean).slice(0,12) : [];
+      const npmUrl = "https://www.npmjs.com/package/" + name.split("/").map(encodeURIComponent).join("/");
+      const repositoryUrl = safeNpmRepository(object(pkg.links).repository);
+      items.push({ name, version, description, keywords, npmUrl, repositoryUrl });
+    }
+    const total = typeof raw.total === "number" && Number.isSafeInteger(raw.total) && raw.total >= 0 ? raw.total : items.length;
+    const value = { items, total, offset, hasMore: offset + items.length < total };
+    const entry = options.fetchImpl ? { checkedAt:new Date().toISOString() } : store(key, value, "live");
+    return { ok:true, query:needle, ...value, status:"live", checkedAt:entry.checkedAt };
+  } catch (error) {
+    const previous = options.fetchImpl ? null : cache.get(key) as CacheEntry<{items:NpmIntegrationPackage[];total:number;offset:number;hasMore:boolean}> | undefined;
+    if (previous) return { ok:true, query:needle, ...previous.value, status:"cached", checkedAt:previous.checkedAt, warning:error instanceof Error?error.message:"NPM search is unavailable." };
+    return { ok:false, error:error instanceof Error?error.message:"The public NPM package search is unavailable." };
   }
 }
