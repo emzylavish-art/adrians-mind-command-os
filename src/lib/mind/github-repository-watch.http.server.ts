@@ -1,0 +1,44 @@
+import { requireUserId } from "../auth/verify.server.ts";
+import { assertSameOrigin } from "./connectors/oauth-csrf.ts";
+import { readJsonObjectBody } from "./request-body.ts";
+import { readHaltState } from "./halt.server.ts";
+import { consumeSharedMindRateLimit } from "./rate-limit.server.ts";
+import { inspectGithubRepository } from "./github-repository-watch.server.ts";
+
+const MAX_BODY = 8_000;
+
+export async function handleGithubRepositoryWatch(request: Request): Promise<Response> {
+  const json = (value: unknown, status = 200) => Response.json(value, {
+    status,
+    headers: { "cache-control": "no-store" },
+  });
+  if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
+  const origin = assertSameOrigin(request);
+  if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
+  let owner: string;
+  try {
+    const bearer = request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+    owner = await requireUserId(bearer);
+  } catch {
+    return json({ ok: false, error: "Sign in is required. No repository was inspected." }, 401);
+  }
+  if (request.headers.get("x-mind-expected-owner") !== owner) {
+    return json({ ok: false, error: "The account changed or could not be confirmed. No repository was inspected." }, 403);
+  }
+  const stopped = await readHaltState(owner);
+  if (stopped !== "off") return json({ ok: false, error: stopped === "on"
+    ? "Emergency stop is on. No repository was inspected."
+    : "Emergency-stop storage could not be checked. No repository was inspected." }, 423);
+  const limit = await consumeSharedMindRateLimit("github-research-watch", owner, 4);
+  if (!limit.ok) return json({ ok: false, error: "Repository research is rate limited or shared storage is unavailable. No request was sent.", retryAfterSec: limit.retryAfterSec }, 429);
+  const body = await readJsonObjectBody(request, MAX_BODY);
+  if (!body.ok) return json({ ok: false, error: body.error }, body.status);
+  const repository = typeof body.body.repository === "string" ? body.body.repository.trim() : "";
+  const projectId = typeof body.body.projectId === "string" && body.body.projectId.trim()
+    ? body.body.projectId.trim().slice(0, 100) : null;
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
+    return json({ ok: false, error: "Enter a public GitHub repository as owner/repository." }, 400);
+  }
+  const result = await inspectGithubRepository({ repository, projectId, signal: request.signal });
+  return json(result, result.ok ? 200 : 502);
+}
