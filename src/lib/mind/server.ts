@@ -977,3 +977,23 @@ export const readConnectorRegistryPage = createServerFn({ method: "GET" })
     const { fetchPublicRegistryPage } = await import("./connector-directory.server");
     return fetchPublicRegistryPage(data.query, data.cursor);
   });
+
+/** Live source-backed component metadata. Upstream package code is never imported or executed. */
+export const readComponentDiscoveryCatalog = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input: { refresh?: boolean }) => ({ refresh: input?.refresh === true }))
+  .handler(async ({ data, context }) => {
+    if (!await allowMindRequest("component-discovery-catalog", context.userId, 20)) return { ok: false as const, error: "Component catalogue refresh is rate limited. Try again shortly." };
+    const { readLiveComponentCatalog } = await import("./connector-catalog.server");
+    return readLiveComponentCatalog({ refresh: data.refresh });
+  });
+
+/** Live API-spec metadata. Specifications remain discovery-only until an adapter is reviewed. */
+export const readApiDiscoveryCatalog = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input: { refresh?: boolean }) => ({ refresh: input?.refresh === true }))
+  .handler(async ({ data, context }) => {
+    if (!await allowMindRequest("api-discovery-catalog", context.userId, 20)) return { ok: false as const, error: "API catalogue refresh is rate limited. Try again shortly." };
+    const { readLiveApiDirectory } = await import("./connector-catalog.server");
+    return readLiveApiDirectory({ refresh: data.refresh });
+  });
