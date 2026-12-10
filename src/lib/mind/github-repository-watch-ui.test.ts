@@ -40,7 +40,7 @@ test("OpenClaw BotBuilder integration never asks the browser for the Gateway's o
   assert.match(bridge, /contents/);
   assert.match(bridge, /treeTruncated/);
   assert.match(bridge, /const RATE_LIMIT = 1/);
-  assert.match(bridge, /const RATE_WINDOW_MS = 12 \* 60_000/);
+  assert.match(bridge, /const RATE_WINDOW_MS = 30 \* 60_000/);
   assert.match(bridge, /untrusted repository data/);
   assert.match(bridge, /access-control-allow-private-network/);
   assert.match(bridge, /const ORIGINS = new Set/);
