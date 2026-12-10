@@ -137,7 +137,7 @@ export function createBudgetedAgentModel(input: {
             messages,
             body.tools as Array<{ type: "function"; function: { name: string; description: string; parameters: object } }>,
             linked,
-            { freeOnly: input.freeOnly, onDispatch: () => { dispatches++; receipt.state = "unknown"; deps.onDispatch?.(); } },
+            { freeOnly: input.freeOnly, options: { controls: { answerTokens: input.options.max_tokens } }, onDispatch: () => { dispatches++; receipt.state = "unknown"; deps.onDispatch?.(); } },
           );
           receipt.requestId = response.ok ? response.requestId : null;
           if (!response.ok) {
