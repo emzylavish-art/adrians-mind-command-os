@@ -188,7 +188,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
   const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
   const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
   return <section className="intelligence-group min-w-0 space-y-4" aria-label="Connector directory">
-    <header><h3>Browse connections</h3><p className="mt-1 text-sm text-muted">Discover apps and tools. Connect supported services using your account.</p></header>
+    <header><h3>Integration marketplace</h3><p className="mt-1 text-sm text-muted">One search spans curated integrations, the live MCP Registry, OpenAPI specifications and the public component catalogue. Listings are discovery records; connection and tool status are verified separately.</p></header>
     <div className="flex min-w-0 flex-wrap gap-2" role="group" aria-label="Browse connector sources">
       {(["All", "Featured", "MCP servers", "New & updated", "API directory", "Component library"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
         className={`min-h-11 rounded-full border border-line px-3 text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}
