@@ -206,15 +206,27 @@ try {
     await cataloguePage.locator('#mind-workspace[data-workspace-ready="true"]').waitFor();
     await check(cataloguePage,`connector-marketplace-${viewport.width}`,async()=>{
       const pane=cataloguePage.getByTestId("plugins-pane");
-      await pane.getByRole("button",{name:"Browse",exact:true}).click();
+      await pane.getByRole("button",{name:"Browse integrations",exact:true}).click();
+      const summary=pane.getByRole("group",{name:"Integration connection summary",exact:true});
+      await summary.waitFor();
+      assert.equal(await summary.locator(":scope > span").count(),4,"The saved connection summary should show the four live account counts.");
+      const toolbarSearch=pane.getByRole("textbox",{name:"Search plugins",exact:true});
+      assert.equal(await toolbarSearch.isVisible(),true);
       const directory=pane.getByRole("region",{name:"Connector directory",exact:true});
-      await directory.getByRole("button",{name:"Component library",exact:true}).click();
+      for(const source of ["Publisher directory","MCP Registry","OpenAPI catalog","Pipedream components","NPM packages"]) {
+        await directory.getByText(source,{exact:true}).waitFor();
+      }
+      const sourceTabs=directory.getByRole("group",{name:"Browse connector sources",exact:true});
+      assert.equal(await sourceTabs.getByRole("button").count(),7);
+      await sourceTabs.getByRole("button",{name:"Public packages",exact:true}).click();
+      await directory.getByText("Enter at least two characters to search the live public NPM package registry.",{exact:true}).waitFor();
+      await sourceTabs.getByRole("button",{name:"Component library",exact:true}).click();
       const library=directory.getByRole("region",{name:"Discover source components",exact:true});
       await library.getByText(/3,399 of 3,399 component packages/).waitFor();
       assert.equal(await library.locator("article").count(),12);
       await library.getByRole("button",{name:"Next",exact:true}).click();
       await library.getByText(/Page 2 of/).waitFor();
-      const search=pane.getByRole("textbox",{name:"Search plugins",exact:true});
+      const search=toolbarSearch;
       await search.fill("github");
       await library.getByRole("heading",{name:"GitHub",exact:true}).waitFor();
       const card=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"GitHub",exact:true})}).first();
