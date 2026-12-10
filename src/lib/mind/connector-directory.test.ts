@@ -128,6 +128,12 @@ test("reviewed catalog logos are local publisher assets with recorded upstream p
 
 
 test("catalogue source tabs and explicit component discovery remain mounted",()=>{const source=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");assert.match(source,/Component library/);assert.match(source,/catalogPage\(groups/);assert.match(source,/catalogPage\(matches/);assert.match(source,/useDeferredValue\(query\)/);});
+test("the New and Updated registry feed keeps one stable seven-day cursor window per mounted directory",()=>{
+ const source=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
+ assert.match(source,/const updatedSince = useMemo\(\(\) => new Date\(Date\.now\(\) - 7\*24\*60\*60_000\)\.toISOString\(\), \[\]\)/);
+ assert.match(source,/updatedSince=\{updatedSince\}/);
+ assert.doesNotMatch(source,/updatedSince=\{new Date\(/);
+});
 
 test("every curated and publisher plugin has a real, locally served brand mark",()=>{
  for(const item of curatedConnectors) assert.ok(existsSync(new URL("../../../public/brand/logos/"+item.logo+".svg",import.meta.url)),`${item.title} logo missing`);
