@@ -7,7 +7,7 @@ import { executeCustomAgentRound, validateCustomAgentProviderSelection } from ".
 
 type GuardResult = { ok: true } | { ok: false; error: string };
 type ModelOptions = { model: string; temperature: number; max_tokens: number; reasoning_effort?: "low" | "medium" | "high" | "xhigh" };
-export type AgentProvider = "xai" | "openrouter";
+export type AgentProvider = "xai" | "openrouter" | "custom";
 export type AgentModelRoundReceipt = {
   step: number;
   operationId: string;
@@ -49,11 +49,14 @@ export function createBudgetedAgentModel(input: {
   extraTools?: readonly AgentExtraTool[];
   includeBuiltinTools?: boolean;
   savedProviderSelection?: { id: string; model: string };
+  savedProviderFinancialProviderId?: string;
+  freeOnly?: boolean;
 }, deps: AgentDispatchDependencies = {}): { model: AgentModel; operationId: string; finish: (result: AgentRunResult) => BudgetedAgentResult } {
   const operationId = rpcOperationId(input.operationId, "agent");
   const provider = input.provider ?? "xai";
   const catalogProviderId = provider === "openrouter" ? "openrouter" : "grok";
-  const dispatchProviderId = provider === "openrouter" ? "openrouter" : "xai";
+  const dispatchProviderId = input.savedProviderFinancialProviderId
+    ?? (provider === "openrouter" ? "openrouter" : provider === "custom" ? "custom" : "xai");
   const modelRounds: AgentModelRoundReceipt[] = [];
   let dispatches = 0;
   let failure: { error: string; approvalId?: string; retryable: boolean } | null = null;
@@ -75,7 +78,7 @@ export function createBudgetedAgentModel(input: {
       const images = messages.reduce((count, message) => count + (Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url").length : 0), 0);
       const requirements = { images, outputTokens: input.options.max_tokens };
       const catalogue = input.savedProviderSelection
-        ? await validateCustomAgentProviderSelection(input.ownerId, input.savedProviderSelection)
+        ? await validateCustomAgentProviderSelection(input.ownerId, input.savedProviderSelection, { freeOnly: input.freeOnly })
         : deps.catalogue
           ? await deps.catalogue(input.ownerId, input.options.model, requirements)
           : await (await import("./environment-model-catalog.server.ts")).validateEnvironmentModel(input.ownerId, catalogProviderId, input.options.model, requirements);
@@ -133,7 +136,7 @@ export function createBudgetedAgentModel(input: {
             messages,
             body.tools as Array<{ type: "function"; function: { name: string; description: string; parameters: object } }>,
             linked,
-            { onDispatch: () => { dispatches++; receipt.state = "unknown"; } },
+            { freeOnly: input.freeOnly, onDispatch: () => { dispatches++; receipt.state = "unknown"; } },
           );
           receipt.requestId = response.ok ? response.requestId : null;
           if (!response.ok) {
