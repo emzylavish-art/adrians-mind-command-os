@@ -101,7 +101,7 @@ export function createBudgetedAgentModel(input: {
     const linked = AbortSignal.any([input.signal, signal]);
     const step = modelRounds.length + 1;
     const body = buildAgentModelBody(messages, input.options, input.extraTools ?? []);
-    const context = dispatchContext({ operationId, taskId: input.taskId ?? operationId, projectId: input.projectId, provider: dispatchProviderId, model: input.options.model, stage: `agent-model-${step}`, args: body, textOnly: false });
+    const context = dispatchContext({ operationId, taskId: input.taskId ?? operationId, projectId: input.projectId, provider: dispatchProviderId, model: input.options.model, stage: `agent-model-${step}`, args: body, textOnly: images === 0 });
     const receipt: AgentModelRoundReceipt = { step, operationId: context.operationId, provider, requestedModel: input.options.model, reportedModel: null, state: "not_sent", requestId: null, usage: null };
     modelRounds.push(receipt);
     const refuse = (error: string, retryable = true, approvalId?: string): never => {
