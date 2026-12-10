@@ -87,3 +87,36 @@ test("GitHub public API authentication, 404 and rate-limit errors do not create 
     assert.match(result.error ?? "", status === 404 ? /private or does not exist/ : status === 403 || status === 429 ? /rate limit or access policy/ : /HTTP 401/);
   }
 });
+
+test("local OpenClaw synthesis is saved separately from inspected GitHub facts and only same-repository source URLs are retained", async () => {
+  const f = fixtures();
+  const result = await inspectGithubRepository({
+    repository: "acme/owned-project",
+    accountOwnerId: "mind-account-1",
+    analysis: "The local agent found a potential orchestration gap. This is a model-generated hypothesis.",
+    analysisModel: "local/qwen-fixture",
+    analysisRequestId: "gateway-request-1",
+    analysisSources: [
+      "https://github.com/acme/owned-project/blob/main/AGENTS.md",
+      "https://github.com/acme/owned-project/blob/main/src/agent.ts",
+      "https://example.com/not-github",
+      "https://github.com/other/repo/blob/main/secret.md",
+      "javascript:alert(1)",
+    ],
+  }, {
+    fetchImpl: f.fetchImpl, save: f.save as never, list: f.list as never,
+    now: () => new Date("2026-12-10T12:00:00.000Z"),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.report?.route?.provider, "openclaw-local");
+  assert.equal(result.report?.providerAnswer, "The local agent found a potential orchestration gap. This is a model-generated hypothesis.");
+  assert.equal(result.report?.route?.reportedModel, "local/qwen-fixture");
+  assert.equal(result.report?.route?.requestId, "gateway-request-1");
+  const localReferences = result.report?.evidence?.filter(source => source.providerId === "openclaw-local-reference") ?? [];
+  assert.equal(localReferences.length, 2);
+  assert.ok(localReferences.every(source => source.status === "discovered" && source.fetchedAt === null && source.contentHash === null));
+  assert.equal(result.report?.report?.findings.some(finding => finding.status === "provider-synthesis"), true);
+  assert.equal(result.report?.report?.uncertainties.some(line => /provider synthesis/i.test(line)), true);
+  assert.deepEqual(f.saved[0].input.tags, ["github-watch", "source-audit", "awaiting-execute", "openclaw-analysis"]);
+  assert.equal(f.saved[0].owner, "mind-account-1");
+});
