@@ -5,7 +5,7 @@ const DEFAULT_REPOSITORY = "emzylavish-art/adrians-mind-command-os";
 const defaultTask = "Review recent commits, open pull requests, open issues, security risks, architecture gaps, test coverage, and likely failure points. Give an evidence-backed prioritized analysis with direct GitHub source URLs. Do not change files or perform any GitHub write action.";
 
 type BridgeHealth = { ok: boolean; gateway?: boolean; agent?: string; error?: string };
-type ResearchReply = { ok: boolean; repository?: string; analysis?: string; model?: string | null; requestId?: string | null; sources?: string[]; error?: string; reminder?: string };
+type ResearchReply = { ok: boolean; repository?: string; analysis?: string; modelTarget?: string | null; agent?: string; requestId?: string | null; sources?: string[]; error?: string; reminder?: string };
 
 function localError(error: unknown): string {
   const detail = error instanceof Error ? error.message : "";
@@ -109,10 +109,10 @@ export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: strin
       const value = await response.json() as ResearchReply;
       if (!response.ok || !value.ok || !value.analysis) throw new Error(value.error || "OpenClaw did not return a research report.");
       setAnalysis(value.analysis);
-      setAnalysisModel(value.model ?? null);
+      setAnalysisModel(null);
       setAnalysisRequestId(value.requestId ?? null);
       setAnalysisSources(Array.isArray(value.sources) ? value.sources.slice(0, 32) : []);
-      setStatus("Local OpenClaw analysis completed for " + (value.repository || repository) + (value.model ? " · " + value.model : "") + ".");
+      setStatus("Local OpenClaw analysis completed for " + (value.repository || repository) + " · agent " + (value.agent || "adrian-research") + ".");
     } catch (error) {
       setStatus(localError(error));
     } finally { setBusy(false); }
