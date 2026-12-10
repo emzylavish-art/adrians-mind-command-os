@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-89 routes · 129 HTTP method contracts · 71 RPC exports.
+89 routes · 129 HTTP method contracts · 74 RPC exports.
 
 ## Shared policies
 
@@ -162,6 +162,8 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/mind/server.ts#notionDisconnect` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#notionStatus` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#paperclipStatus` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
+| `src/lib/mind/server.ts#readApiDiscoveryCatalog` | GET | owner_rpc | Authenticated, rate-limited OpenAPI metadata discovery from the fixed APIs.guru catalog; specifications are not invoked and require a separate reviewed adapter. |
+| `src/lib/mind/server.ts#readComponentDiscoveryCatalog` | GET | owner_rpc | Authenticated, rate-limited source-metadata discovery; Pipedream component source trees are parsed as metadata only and are never downloaded or executed. |
 | `src/lib/mind/server.ts#readConnectorRegistryPage` | GET | owner_rpc | Authenticated, rate-limited public catalog discovery at a fixed registry origin; no provider credentials or execution authority. |
 | `src/lib/mind/server.ts#readExecutionControl` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#readOperatorGithub` | POST | owner_rpc | The signed-in owner and current stop state gate GitHub calls through the account OAuth grant. An update runs only when the owner command includes the current 40-character file SHA. |
@@ -173,6 +175,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/mind/server.ts#saveAccountAttachment` | POST | owner_rpc | Verifies the current owner before accessing the associated account operation. |
 | `src/lib/mind/server.ts#saveMindChanges` | POST | owner_rpc | Verifies the current owner before accessing the associated account operation. |
 | `src/lib/mind/server.ts#saveMindCopy` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
+| `src/lib/mind/server.ts#searchPublicIntegrationPackages` | GET | owner_rpc | Authenticated, rate-limited public NPM metadata search with bounded query and pagination; package archives are never fetched or executed. |
 | `src/lib/mind/server.ts#searchWeb` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#sendTurn` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#setExecutionHalt` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
