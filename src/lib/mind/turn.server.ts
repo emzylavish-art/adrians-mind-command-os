@@ -840,7 +840,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                 timed.cleanup();
               }
             }, result => result.ok ? {
-              text: result.text,
+              text: "text" in result ? result.text : "",
               model: result.model,
               provider: result.provider,
               requestedModel: chosen.model,
@@ -992,10 +992,10 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
               extraTools,
               includeBuiltinTools: false,
             }, { onDispatch: markPrimaryDispatched });
-            const initialMessages: AgentMessage[] = prepared.assembled.messages.map(message => ({
+            const initialMessages = prepared.assembled.messages.map(message => ({
               role: message.role,
               content: message.content,
-            }));
+            })) as AgentMessage[];
             const result = budgeted.finish(await runBoundedAgent({
               ws: emptyWorkspace(),
               goal: typeof body.text === "string" ? body.text : "",
