@@ -136,6 +136,8 @@ test("NPM discovery searches package metadata only and validates repository link
 test("NPM discovery bounds query and pagination and handles upstream rate limits", async () => {
   const invalid = await searchPublicNpmIntegrations("x", 0, { fetchImpl: fetch });
   assert.equal(invalid.ok, false);
+  const overlong = await searchPublicNpmIntegrations("browser".repeat(20), 0, { fetchImpl: fetch });
+  assert.equal(overlong.ok, false);
   const invalidOffset = await searchPublicNpmIntegrations("browser", 501, { fetchImpl: fetch });
   assert.equal(invalidOffset.ok, false);
   const limited = await searchPublicNpmIntegrations("browser", 0, {
