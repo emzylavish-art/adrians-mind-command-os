@@ -277,7 +277,17 @@ export async function runBoundedAgent(input: {
   let extraToolCalls = 0;
   while (toolsRun <= maxSteps) {
     if (input.signal.aborted) return { ok: false, text: "", log, error: STOPPED, images: collectedImages.length ? collectedImages : undefined };
-    if (no
+    if (now() >= deadline) return { ok: false, text: "", log, error: "The agent stopped because it ran out of time. Nothing was marked finished.", images: collectedImages.length ? collectedImages : undefined };
+
+    let reply: { text: string; toolCalls: AgentToolCall[] };
+    try {
+      await revalidateContext();
+      reply = await input.model({ messages, signal: input.signal, revalidateContext });
+    } catch {
+      return { ok: false, text: "", log, error: input.signal.aborted ? STOPPED : "The model did not answer. Nothing was marked finished.", images: collectedImages.length ? collectedImages : undefined };
+    }
+    if (input.signal.aborted) return { ok: false, text: "", log, error: STOPPED, images: collectedImages.length ? collectedImages : undefined };
+
     const calls = reply.toolCalls;
     if (!calls.length) {
       const text = reply.text.trim();
@@ -322,13 +332,15 @@ export async function runBoundedAgent(input: {
       const parsed = validateToolCall(call);
       if (!parsed.ok) {
         log.push({ step: toolsRun, tool: call.name || "unknown", ok: false, detail: parsed.error });
-        return { ok: false, text: "", log, error: parsed.error, images: collectedImages.length ? collectedImages : undefined };
+        toolResults.push({ role: "tool", toolCallId: call.id, name: call.name || "unknown", content: parsed.error });
+        continue;
       }
       if (parsed.tool === "imagine") {
         if (imagineCalls >= maxImaginePerRun) {
           const detail = `imagine: Too many Imagine calls in this run (limit ${maxImaginePerRun}).`;
           log.push({ step: toolsRun, tool: "imagine", ok: false, detail });
-          return { ok: false, text: "", log, error: detail, images: collectedImages.length ? collectedImages : undefined };
+          toolResults.push({ role: "tool", toolCallId: call.id, name: call.name, content: detail });
+          continue;
         }
         imagineCalls += 1;
       }
@@ -342,23 +354,11 @@ export async function runBoundedAgent(input: {
       const detail = executed.lines.join(" ").slice(0, 500);
       log.push({ step: toolsRun, tool: parsed.tool, ok: executed.ok, detail });
       if (executed.images?.length) collectedImages.push(...executed.images);
-      if (!executed.ok) return { ok: false, text: "", log, error: detail || "The tool failed.", images: collectedImages.length ? collectedImages : undefined };
       if (localRead) retainedReads.push(localRead);
-      toolResults.push({ role: "tool", toolCallId: call.id, name: parsed.tool, content: detail });
+      toolResults.push({ role: "tool", toolCallId: call.id, name: parsed.tool, content: detail || (executed.ok ? "Tool completed." : "The tool failed.") });
     }
     messages.push({ role: "assistant", content: reply.text, toolCalls: calls });
     messages.push(...toolResults);
-arsed.tool, parsed.query) };
-    const executed = await Promise.resolve(
-      execute(input.ws, parsed.tool, { query: parsed.query, prompt: parsed.prompt }),
-    );
-    const detail = executed.lines.join(" ").slice(0, 500);
-    log.push({ step: toolsRun, tool: parsed.tool, ok: executed.ok, detail });
-    if (executed.images?.length) collectedImages.push(...executed.images);
-    if (!executed.ok) return { ok: false, text: "", log, error: detail || "The tool failed.", images: collectedImages.length ? collectedImages : undefined };
-    if (localRead) retainedReads.push(localRead);
-    messages.push({ role: "assistant", content: reply.text, toolCalls: [call] });
-    messages.push({ role: "tool", toolCallId: call.id, name: parsed.tool, content: detail });
   }
   return { ok: false, text: "", log, error: `Stopped after ${maxSteps} tool steps.`, images: collectedImages.length ? collectedImages : undefined };
 }
