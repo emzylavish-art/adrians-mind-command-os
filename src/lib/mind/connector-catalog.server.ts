@@ -97,23 +97,26 @@ async function bundled<T>(path: string, parse: (value: unknown) => T): Promise<T
 
 async function fetchComponents(request: typeof fetch = fetch) {
   const head = object(await readJson(PIPEDREAM_API + "/commits/master", 300_000, request));
+  const commitSha = head.sha;
   const commit = head.commit && object(head.commit);
   const commitTree = commit?.tree && object(commit.tree);
-  if (!safeSha(head.sha) || !safeSha(commitTree?.sha)) throw new Error("Pipedream returned an invalid commit or tree identity.");
-  const root = object(await readJson(PIPEDREAM_API + "/git/trees/" + commitTree.sha, MAX_ROOT_BYTES, request));
+  const rootTreeSha = commitTree?.sha;
+  if (!safeSha(commitSha) || !safeSha(rootTreeSha)) throw new Error("Pipedream returned an invalid commit or tree identity.");
+  const root = object(await readJson(PIPEDREAM_API + "/git/trees/" + rootTreeSha, MAX_ROOT_BYTES, request));
   const rootEntries = Array.isArray(root.tree) ? root.tree.map(object) : [];
   const components = rootEntries.find(row => row.path === "components" && row.type === "tree");
-  if (root.truncated === true || !components || !safeSha(components.sha)) throw new Error("Pipedream component root tree was incomplete.");
-  const tree = object(await readJson(PIPEDREAM_API + "/git/trees/" + components.sha, MAX_TREE_BYTES, request));
+  const componentsTreeSha = components?.sha;
+  if (root.truncated === true || !safeSha(componentsTreeSha)) throw new Error("Pipedream component root tree was incomplete.");
+  const tree = object(await readJson(PIPEDREAM_API + "/git/trees/" + componentsTreeSha, MAX_TREE_BYTES, request));
   const rows = Array.isArray(tree.tree) ? tree.tree.map(object) : [];
-  if (tree.truncated === true || tree.sha !== components.sha || rows.length < 100) throw new Error("Pipedream component catalogue was incomplete; previous snapshot retained.");
+  if (tree.truncated === true || tree.sha !== componentsTreeSha || rows.length < 100) throw new Error("Pipedream component catalogue was incomplete; previous snapshot retained.");
   const entries = rows.filter(row => row.type === "tree").map(row => ({ slug: row.path, tree: row.sha }));
   if (entries.some(row => typeof row.slug !== "string" || !/^[a-zA-Z0-9_.-]{1,100}$/.test(row.slug) || row.slug === "." || row.slug === ".." || !safeSha(row.tree)) ||
       new Set(entries.map(row => row.slug)).size !== entries.length) throw new Error("Pipedream returned invalid component metadata.");
   return parseComponentCatalog({
     source: "https://github.com/PipedreamHQ/pipedream",
-    commit: head.sha,
-    tree: components.sha,
+    commit: commitSha,
+    tree: componentsTreeSha,
     entries,
   });
 }
