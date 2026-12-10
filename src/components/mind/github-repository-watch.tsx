@@ -4,12 +4,13 @@ type WatchConfig = {
   enabled: boolean;
   repository: string;
   intervalMinutes: 30 | 60 | 240;
+  useLocalAnalysis: boolean;
   nextRunAt: number | null;
   lastRunAt: number | null;
 };
 type WatchPayload = {
   ok: boolean;
-  report?: { summary?: string; persistence?: { saved?: boolean; error?: string; reportId?: string; revision?: number } };
+  report?: { summary?: string; providerAnswer?: string; persistence?: { saved?: boolean; error?: string; reportId?: string; revision?: number } };
   error?: string;
 };
 const DEFAULT_REPOSITORY = "emzylavish-art/adrians-mind-command-os";
@@ -18,6 +19,7 @@ const baseConfig = (): WatchConfig => ({
   enabled: false,
   repository: DEFAULT_REPOSITORY,
   intervalMinutes: 30,
+  useLocalAnalysis: true,
   nextRunAt: null,
   lastRunAt: null,
 });
@@ -30,6 +32,7 @@ function validConfig(value: unknown): WatchConfig {
     repository: typeof row.repository === "string" && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(row.repository)
       ? row.repository : DEFAULT_REPOSITORY,
     intervalMinutes: intervals.includes(row.intervalMinutes as (typeof intervals)[number]) ? row.intervalMinutes as WatchConfig["intervalMinutes"] : 30,
+    useLocalAnalysis: row.useLocalAnalysis !== false,
     nextRunAt: typeof row.nextRunAt === "number" && Number.isFinite(row.nextRunAt) ? row.nextRunAt : null,
     lastRunAt: typeof row.lastRunAt === "number" && Number.isFinite(row.lastRunAt) ? row.lastRunAt : null,
   };
@@ -81,9 +84,42 @@ export function GithubRepositoryWatch({ ownerKey, accessToken, onSaved }: {
     }
     running.current = true;
     setBusy(true);
-    setStatus("Reading public GitHub repository metadata, commits, pull requests and issues…");
+    setStatus(current.useLocalAnalysis
+      ? "Checking the local OpenClaw agent, then reading fresh GitHub evidence…"
+      : "Reading public GitHub repository metadata, commits, pull requests and issues…");
     const started = Date.now();
     try {
+      let analysis: string | undefined;
+      let analysisRequestId: string | undefined;
+      let analysisSources: string[] | undefined;
+      let localNote = "";
+      if (current.useLocalAnalysis) {
+        try {
+          const localResponse = await fetch("http://127.0.0.1:18790/research", {
+            method: "POST",
+            mode: "cors",
+            credentials: "omit",
+            cache: "no-store",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              repository: current.repository,
+              task: "Review recent commits, open pull requests, open issues, security risks, architecture gaps, test coverage, and likely failure points. Give a prioritized analysis with direct GitHub source URLs. Separate observed facts from hypotheses. Do not modify code or perform GitHub writes. End by stating implementation remains blocked until Adrian explicitly says Execute.",
+            }),
+          });
+          const local = await localResponse.json() as {
+            ok: boolean; analysis?: string; requestId?: string | null; sources?: string[]; error?: string;
+          };
+          if (!localResponse.ok || !local.ok || typeof local.analysis !== "string" || !local.analysis.trim()) {
+            throw new Error(local.error || "The local OpenClaw research agent did not return an analysis.");
+          }
+          analysis = local.analysis.slice(0, 40_000);
+          analysisRequestId = local.requestId || undefined;
+          analysisSources = Array.isArray(local.sources) ? local.sources.slice(0, 32) : undefined;
+        } catch (error) {
+          localNote = error instanceof Error ? error.message : "The local OpenClaw agent is unavailable.";
+        }
+      }
+      if (ownerRef.current !== owner) return;
       const response = await fetch("/api/mind/research-watch", {
         method: "POST",
         credentials: "same-origin",
@@ -92,16 +128,22 @@ export function GithubRepositoryWatch({ ownerKey, accessToken, onSaved }: {
           ...(accessToken ? { authorization: "Bearer " + accessToken } : {}),
           "x-mind-expected-owner": owner,
         },
-        body: JSON.stringify({ repository: current.repository }),
+        body: JSON.stringify({
+          repository: current.repository,
+          ...(analysis ? { analysis, analysisRequestId, analysisSources } : {}),
+        }),
       });
       const result = await response.json() as WatchPayload;
+      if (ownerRef.current !== owner) return;
       if (!response.ok || !result.ok) throw new Error(result.error || "Repository research could not be completed.");
       if (result.report?.persistence?.saved !== true) {
         setStatus(result.report?.persistence?.error || "The repository was inspected but the snapshot was not saved.");
       } else {
-        setStatus("Research snapshot saved to your Research Library · " + result.report.persistence.reportId);
+        setStatus((analysis ? "OpenClaw analysis + fresh GitHub evidence" : "GitHub research snapshot") +
+          " saved to your Research Library · " + result.report.persistence.reportId +
+          (localNote ? " · local agent not used: " + localNote : ""));
       }
-      setSummary(result.report?.summary || "");
+      setSummary([result.report?.summary, result.report?.providerAnswer].filter(Boolean).join("\\n\\n"));
       const next: WatchConfig = {
         ...configRef.current,
         enabled: enableAfter,
@@ -111,6 +153,7 @@ export function GithubRepositoryWatch({ ownerKey, accessToken, onSaved }: {
       update(next);
       if (result.report?.persistence?.saved) onSaved?.();
     } catch (error) {
+      if (ownerRef.current !== owner) return;
       setStatus(error instanceof Error ? error.message : "GitHub repository research failed.");
       const next: WatchConfig = {
         ...configRef.current,
@@ -158,6 +201,10 @@ export function GithubRepositoryWatch({ ownerKey, accessToken, onSaved }: {
           <option value={240}>Every 4 hours</option>
         </select>
       </label>
+      <label className="flex min-h-11 items-center gap-2 text-sm">
+        <input type="checkbox" checked={config.useLocalAnalysis} onChange={event => changeConfig({ useLocalAnalysis: event.target.checked })} disabled={busy} />
+        Use local OpenClaw to analyze each scheduled GitHub snapshot
+      </label>
       <div className="grid gap-1 text-xs text-muted sm:grid-cols-2">
         <p>Last checked: {when(config.lastRunAt)}</p>
         <p>Next local check: {config.enabled ? when(config.nextRunAt) : "Paused"}</p>
@@ -172,7 +219,7 @@ export function GithubRepositoryWatch({ ownerKey, accessToken, onSaved }: {
       </div>
       <p role="status" aria-live="polite" className="text-sm text-muted">{status}</p>
       {summary && <details className="text-sm"><summary className="min-h-11 cursor-pointer font-medium">Latest repository findings</summary><p className="whitespace-pre-wrap pt-2 text-muted">{summary}</p></details>}
-      <p className="text-xs text-muted">No VPS or model API is used. The timer runs only while this Adrian Mind OS tab is open, visible and the device is awake; closing the browser or sleeping the device pauses checks. Each run reads public GitHub API data and never edits code, commits, opens PRs or deploys.</p>
+      <p className="text-xs text-muted">No VPS is used. The timer runs only while this Adrian Mind OS tab is open, visible and the device is awake; closing the browser or sleeping the device pauses checks. The GitHub snapshot uses the public GitHub API without a GitHub token. When local OpenClaw analysis is enabled, the local agent uses the model already configured in your Gateway; local inference can avoid API charges, while cloud-provider inference remains subject to its own price and quota. Every run is analysis-only: no code, commits, pull requests or deployments are changed.</p>
     </>}
   </section>;
 }
