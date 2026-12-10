@@ -48,33 +48,6 @@ Merge the following policy into your existing `~/.openclaw/openclaw.json`. It is
       },
     },
   },
-  tools: {
-    profile: "minimal",
-    deny: [
-      "gateway",
-      "cron",
-      "nodes",
-      "sessions_spawn",
-      "sessions_send",
-      "openclaw",
-      "group:automation",
-      "group:runtime",
-      "group:fs",
-      "group:web",
-      "browser",
-      "web_search",
-      "web_fetch",
-      "exec",
-      "process",
-      "write",
-      "edit",
-      "apply_patch",
-    ],
-    exec: { security: "deny", ask: "always" },
-    elevated: { enabled: false },
-    sessions: { visibility: "agent" },
-    agentToAgent: { enabled: false },
-  },
   agents: {
     entries: {
       "adrian-research": {
@@ -84,8 +57,13 @@ Merge the following policy into your existing `~/.openclaw/openclaw.json`. It is
           deny: [
             "gateway",
             "cron",
+            "nodes",
             "sessions_spawn",
             "sessions_send",
+            "sessions_list",
+            "sessions_history",
+            "sessions_search",
+            "session_status",
             "openclaw",
             "group:automation",
             "group:runtime",
@@ -100,6 +78,8 @@ Merge the following policy into your existing `~/.openclaw/openclaw.json`. It is
             "write",
             "edit",
             "apply_patch",
+            "memory_search",
+            "memory_get",
           ],
           exec: { security: "deny", ask: "always" },
           elevated: { enabled: false },
@@ -110,7 +90,7 @@ Merge the following policy into your existing `~/.openclaw/openclaw.json`. It is
 }
 ```
 
-This keeps the Gateway local, disables the automation/runtime/filesystem tool groups and control-plane/scheduling tools for the research agent, and prevents it from using shell commands. A GitHub MCP/plugin is not required for public repository research: the local bridge fetches metadata, eight recent commits, up to eight open pull requests/issues, the default-branch tree, and up to five bounded source/configuration files, then passes those records and exact source URLs to the agent. The bridge permits one GitHub research run every thirty minutes to respect unauthenticated public API limits. Private repositories return a clear inaccessible response; no GitHub token is requested or stored. A future private-repository adapter must use an owner-scoped read-only token and never add write scopes.
+This keeps the Gateway local and restricts only the dedicated research agent. Its policy denies browser/web access, filesystem reads and writes, shell/process execution, session history/search/messaging, gateway control, scheduling, nodes and cross-agent orchestration. The existing default OpenClaw agent's tool policy is not changed by this example. A GitHub MCP/plugin is not required for public repository research: the local bridge fetches metadata, eight recent commits, up to eight open pull requests/issues, the default-branch tree, and up to five bounded source/configuration files, then passes those records and exact source URLs to the agent. The bridge permits one GitHub research run every thirty minutes to respect unauthenticated public API limits. Private repositories return a clear inaccessible response; no GitHub token is requested or stored. A future private-repository adapter must use an owner-scoped read-only token and never add write scopes.
 
 Do not grant this agent `exec`, `process`, `write`, `edit`, `apply_patch`, `gateway`, `cron`, `sessions_spawn`, or unrestricted browser/computer access. The local repository research watcher in Adrian's Mind OS already reads public GitHub REST endpoints without an AI model; OpenClaw is an optional deeper analysis layer.
 
