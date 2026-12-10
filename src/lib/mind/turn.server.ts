@@ -934,6 +934,111 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     if (!keyed.ok) {
       return json({ ok: false, error: keyed.error, provider: "grok" }, 503);
     }
+
+    // Give built-in Grok the same bounded read-only tools as a saved custom model.
+    // Any saved notes, retrieved knowledge, project instructions, skills or images
+    // keep this turn on the normal private-context path instead.
+    const extraContext = body.skillApplications || body.projectContext || body.projectInstructions ||
+      body.botKnowledge || body.knowledgePassages || body.checkpoints;
+    const hasSavedContext = prepared.assembled.usedIds.length > 0 ||
+      (Array.isArray(body.memoryContext) && body.memoryContext.length > 0) ||
+      Boolean(extraContext) || Boolean(consultHelp);
+    if (!prepared.images.length && !prepared.saveMemoryText && !hasSavedContext) {
+      let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
+      try {
+        const { databaseConfigured } = await import("./mcp/registry-store.ts");
+        const db = databaseConfigured() ? await (await import("../db")).getSql() : null;
+        extraTools = await createAgentReadOnlyTools(userId, db);
+      } catch {
+        // No registry proof means no remote tools are exposed; ordinary Grok chat remains available.
+      }
+      if (extraTools.length > 0) {
+        setPrimaryContext(prepared.assembled.messages, prepared.model);
+        const blocked = await preflight(primaryDispatchContext, undefined, false);
+        if (blocked) return blocked;
+        return providerResponse(async (onDelta, signal) => {
+          const timed = boundAbortSignal(signal, Math.max(1_000, Math.min(chatTurnTimeoutMs(), 28_000)));
+          try {
+            const budgeted = createBudgetedAgentModel({
+              ownerId: userId,
+              apiKey: keyed.key,
+              signal: timed.signal,
+              provider: "xai",
+              operationId: taskId,
+              taskId,
+              projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+              options: {
+                model: prepared.model,
+                temperature: prepared.modelTier.params.temperature,
+                max_tokens: prepared.modelTier.params.max_tokens,
+                reasoning_effort: prepared.modelTier.params.reasoning_effort,
+              },
+              extraTools,
+              includeBuiltinTools: false,
+            }, { onDispatch: markPrimaryDispatched });
+            const initialMessages: AgentMessage[] = prepared.assembled.messages.map(message => ({
+              role: message.role,
+              content: message.content,
+            }));
+            const result = budgeted.finish(await runBoundedAgent({
+              ws: emptyWorkspace(),
+              goal: typeof body.text === "string" ? body.text : "",
+              model: budgeted.model,
+              signal: timed.signal,
+              autonomy: "ask",
+              halted: false,
+              approved: true,
+              extraTools,
+              includeBuiltinTools: false,
+              initialMessages,
+              deadlineMs: Math.max(1_000, Math.min(chatTurnTimeoutMs() - 1_000, 25_000)),
+              beforeStep: async () => {
+                const permission = await assertCurrentMemoryContext(userId, body);
+                if (!permission.ok) throw new Error(permission.error);
+              },
+            }));
+            if (result.ok && result.text) onDelta(result.text);
+            const lastRound = result.modelRounds.at(-1);
+            return {
+              ok: result.ok,
+              ...(result.ok ? { text: result.text } : { error: result.error || "The connected tool run did not complete." }),
+              model: lastRound?.reportedModel || prepared.model,
+              provider: "xai",
+              requestedModel: prepared.model,
+              requestId: lastRound?.requestId ?? null,
+              usage: lastRound?.usage ?? null,
+              modelRounds: result.modelRounds,
+              toolLog: result.log,
+              usedIds: prepared.assembled.usedIds,
+              contextReceipt: prepared.assembled.contextReceipt,
+              skillReceipts: prepared.assembled.skillReceipts,
+              consultation,
+              delivery: "buffered" as const,
+              memorySaved: false,
+              savedMemoryId: null,
+            };
+          } finally {
+            timed.cleanup();
+          }
+        }, result => result.ok ? {
+          text: result.text,
+          model: result.model,
+          provider: result.provider,
+          requestedModel: prepared.model,
+          requestId: result.requestId ?? null,
+          usage: result.usage ?? null,
+          modelRounds: result.modelRounds,
+          toolLog: result.toolLog,
+          usedIds: result.usedIds,
+          contextReceipt: result.contextReceipt,
+          skillReceipts: result.skillReceipts,
+          consultation,
+          delivery: result.delivery,
+          memorySaved: result.memorySaved,
+          savedMemoryId: result.savedMemoryId,
+        } : {}, request.signal);
+      }
+    }
     setPrimaryContext(prepared.assembled.messages, prepared.model);
     const blocked = await preflight();
     if (blocked) return blocked;
