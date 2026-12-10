@@ -204,22 +204,23 @@ export async function inspectGithubRepository(
       reportedModel: null,
       requestId: null,
     };
+    const steps = [
+      { query: "repository metadata", ok: true, count: 1, status: "succeeded" as const, at, providerId, routeFingerprint: fingerprint },
+      { query: "recent commits", ok: true, count: recentCommits.length, status: "succeeded" as const, at, providerId, routeFingerprint: fingerprint },
+      { query: "open pull requests", ok: true, count: openPulls.length, status: "succeeded" as const, at, providerId, routeFingerprint: fingerprint },
+      { query: "open issues", ok: true, count: activeIssues.length, status: "succeeded" as const, at, providerId, routeFingerprint: fingerprint },
+    ];
     const result: ResearchResult = {
       ok: true,
       configured: true,
       citations,
       error: "",
       evidence,
-      steps: [
-        { query: "repository metadata", ok: true, count: 1, status: "succeeded", at, providerId, routeFingerprint: fingerprint },
-        { query: "recent commits", ok: true, count: recentCommits.length, status: "succeeded", at, providerId, routeFingerprint: fingerprint },
-        { query: "open pull requests", ok: true, count: openPulls.length, status: "succeeded", at, providerId, routeFingerprint: fingerprint },
-        { query: "open issues", ok: true, count: activeIssues.length, status: "succeeded", at, providerId, routeFingerprint: fingerprint },
-      ],
+      steps,
       route,
       providerIdentity: { id: providerId, label: "GitHub public API", strategy: "multi_query", routeFingerprint: fingerprint },
       summary,
-      report: buildEvidenceReport({ ok: true, configured: true, citations, error: "", evidence }, "deep", at),
+      report: buildEvidenceReport({ ok: true, configured: true, citations, error: "", evidence, steps }, "deep", at),
       claims: [],
       partial: false,
     };
