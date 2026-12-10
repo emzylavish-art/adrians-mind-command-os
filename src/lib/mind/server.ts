@@ -1006,7 +1006,7 @@ export const readApiDiscoveryCatalog = createServerFn({ method: "GET" })
 export const searchPublicIntegrationPackages = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .validator((input: { query: string; offset?: number }) => ({
-    query: typeof input?.query === "string" ? input.query.slice(0, 120) : "",
+    query: typeof input?.query === "string" ? input.query : "",
     offset: typeof input?.offset === "number" ? input.offset : 0,
   }))
   .handler(async ({ data, context }) => {
