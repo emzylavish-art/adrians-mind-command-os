@@ -127,8 +127,10 @@ test("catalogue source tabs and explicit component discovery remain mounted",()=
 test("every curated and publisher plugin has a real, locally served brand mark",()=>{
  for(const item of curatedConnectors) assert.ok(existsSync(new URL("../../../public/brand/logos/"+item.logo+".svg",import.meta.url)),`${item.title} logo missing`);
  for(const item of publisherConnectors) {
-   assert.ok(item.logo.startsWith("/brand/logos/"),`${item.title} logo must be local`);
-   assert.ok(existsSync(new URL("../../../public"+item.logo,import.meta.url)),`${item.title} logo asset missing`);
+   if(item.logo.startsWith("/brand/logos/")) assert.ok(existsSync(new URL("../../../public"+item.logo,import.meta.url)),`${item.title} logo asset missing`);
+   else if(["Hyper Browser (via One MCP)","Tiny Browser (Chrome extension bridge)","Tiny Browser (web-embedded)"].includes(item.title)) {
+     assert.match(item.logo,/^https:\/\//,`${item.title} publisher icon must use HTTPS`);
+   } else assert.fail(`${item.title} logo must be a reviewed local asset`);
  }
  assert.equal(knownBrandLogo("canva.com"),"/brand/logos/canva.ico");
  assert.equal(knownBrandLogo("higgsfield.ai"),"/brand/logos/higgsfield.png");
@@ -136,3 +138,22 @@ test("every curated and publisher plugin has a real, locally served brand mark",
  assert.equal(componentPublisherImage("https://github.com/publisher/project"),"https://github.com/publisher.png?size=96");
 }
 );
+
+test("Hyper Browser and both Tiny Browser projects are discoverable without being represented as connected",()=>{
+ const expected=[
+  ["Hyper Browser (via One MCP)","hyper browser","https://www.withone.ai/connect/opencode/hyper-browser"],
+  ["Tiny Browser (Chrome extension bridge)","tiny browser","https://github.com/TheAdamLabs/tiny-browser"],
+  ["Tiny Browser (web-embedded)","tinybrowser","https://github.com/tinyaifoundation/tiny-browser"],
+ ] as const;
+ for(const [title,query,website] of expected){
+  const item=publisherConnectors.find(row=>row.title===title);
+  assert.ok(item, title+" is missing from plugin discovery");
+  assert.equal(item.endpoint,"",title+" must not look preconnected");
+  assert.equal(item.website,website);
+  assert.equal(item.category,"Browser automation");
+  assert(directoryMatches(query,item.title,item.keywords,item.description),title+" is not searchable");
+ }
+ const ui=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
+ assert.match(ui,/"Browser automation"/);
+ assert.match(ui,/Discovery only · adapter, bridge, or account setup required/);
+});
