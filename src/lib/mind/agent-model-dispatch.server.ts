@@ -79,7 +79,7 @@ export function createBudgetedAgentModel(input: {
       const images = messages.reduce((count, message) => count + (Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url").length : 0), 0);
       const requirements = { images, outputTokens: input.options.max_tokens };
       const catalogue = input.savedProviderSelection
-        ? await validateCustomAgentProviderSelection(input.ownerId, input.savedProviderSelection, { freeOnly: input.freeOnly })
+        ? await validateCustomAgentProviderSelection(input.ownerId, input.savedProviderSelection, { freeOnly: input.freeOnly, options: { controls: { answerTokens: input.options.max_tokens } } })
         : deps.catalogue
           ? await deps.catalogue(input.ownerId, input.options.model, requirements)
           : await (await import("./environment-model-catalog.server.ts")).validateEnvironmentModel(input.ownerId, catalogProviderId, input.options.model, requirements);
