@@ -12,7 +12,7 @@ const secondary = "bot-control min-h-11 rounded-panel border px-3 text-sm";
 const primary = "bot-control bot-control--primary min-h-11 rounded-panel border px-4 text-sm font-semibold";
 const blank = (): BotDraft => ({ name: "", description: "", instructions: "", tools: ["list_projects"], projectId: null });
 
-export function BotBuilder({ ws, setWs, onChat, onRun, onSchedule, onSelect, focusBotId, onDeploy, onPin, catalogModels = [] }: {
+export function BotBuilder({ ws, setWs, onChat, onRun, onSchedule, onSelect, focusBotId, onDeploy, onPin, ownerKey, accessToken, catalogModels = [] }: {
   ws: Workspace;
   setWs: (fn: (prev: Workspace) => Workspace) => void;
   onChat?: (id: string, newThread?: boolean) => void;
@@ -22,6 +22,8 @@ export function BotBuilder({ ws, setWs, onChat, onRun, onSchedule, onSelect, foc
   focusBotId?: string | null;
   onDeploy?: (id: string, target: DeploymentRecord["target"]) => void;
   onPin?: (id: string) => void;
+  ownerKey?: string | null;
+  accessToken?: string | null;
   catalogModels?: { id: string; label: string }[];
 }) {
   const [draft, setDraft] = useState<BotDraft | null>(null);
@@ -93,7 +95,7 @@ export function BotBuilder({ ws, setWs, onChat, onRun, onSchedule, onSelect, foc
         {!draft && <button className={primary} type="button" onClick={() => start()}>Create bot</button>}
       </div>
       <p data-testid="owned-bot-note" className="text-sm">Create bot saves an Adrian-owned bot on this device. It does not need Paperclip. Telegram is a name until you paste that bot’s token. Nothing is sent before that.</p>
-      <OpenClawLocalAgent />
+      <OpenClawLocalAgent ownerKey={ownerKey ?? null} accessToken={accessToken} />
       {status && <p role="status" className="text-sm text-fg">{status}</p>}
       {draft && (
         <form aria-label={editingId ? "Edit bot" : "Create bot"} className="bot-builder-card space-y-4 p-4" onSubmit={(event) => { event.preventDefault(); save(); }}>
