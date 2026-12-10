@@ -239,7 +239,7 @@ export async function inspectGithubRepository(
         : { id: providerId, label: "GitHub public API", strategy: "multi_query", routeFingerprint: fingerprint },
       ...(analysis ? { providerAnswer: analysis } : {}),
       summary,
-      report: buildEvidenceReport({ ok: true, configured: true, citations, error: "", evidence, steps }, "deep", at),
+      report: buildEvidenceReport({ ok: true, configured: true, citations, error: "", evidence, steps, ...(analysis ? { providerAnswer: analysis } : {}) }, "deep", at),
       claims: [],
       partial: false,
     };
