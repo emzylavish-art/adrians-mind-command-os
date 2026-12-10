@@ -43,7 +43,7 @@ type PullRow = { number?: unknown; title?: unknown; html_url?: unknown; updated_
 type IssueRow = { number?: unknown; title?: unknown; html_url?: unknown; updated_at?: unknown; user?: { login?: unknown } | null; pull_request?: unknown; state?: unknown };
 
 function safeText(value: unknown, limit = 500): string {
-  return typeof value === "string" ? value.replace(/\\p{Cc}/gu, " ").replace(/\\s+/g, " ").trim().slice(0, limit) : "";
+  return typeof value === "string" ? value.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, limit) : "";
 }
 function safeNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
@@ -135,7 +135,7 @@ export async function inspectGithubRepository(
     const openIssues = issues.filter(issue => !issue.pull_request);
     const recentCommits = commits.slice(0, 8).map(row => {
       const sha = safeText(row.sha, 64);
-      const message = safeText(row.commit?.message, 220).split("\\n")[0];
+      const message = safeText(row.commit?.message, 220).split(/\r?\n/)[0];
       const url = safeGithubUrl(row.html_url, `/${owner}/${repo}/commit/`, `${htmlRepo}/commit/${encodeURIComponent(sha)}`);
       return { sha: sha.slice(0, 12), message, date: safeDate(row.commit?.author?.date), url };
     });
@@ -196,7 +196,7 @@ export async function inspectGithubRepository(
       `This snapshot lists ${recentCommits.length} recent commits, ${openPulls.length} open pull requests, and ${activeIssues.length} open issues (each listing is capped at eight).`,
       stats.pushedAt ? `Last repository push recorded by GitHub: ${stats.pushedAt}.` : "",
       "No code was edited, merged, deployed, or executed. The saved report is a research backlog item and waits for the owner's explicit Execute instruction.",
-    ].filter(Boolean).join("\\n");
+    ].filter(Boolean).join("\n");
     const route: ResearchRoute = {
       provider: "github-public-api",
       configurationRevision: fingerprint,
