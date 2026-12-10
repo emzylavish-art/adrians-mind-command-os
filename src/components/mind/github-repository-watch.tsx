@@ -53,6 +53,7 @@ export function GithubRepositoryWatch({ ownerKey, accessToken, onSaved }: {
   const [status, setStatus] = useState("");
   const [summary, setSummary] = useState("");
   const running = useRef(false);
+  const runNowRef = useRef<(enableAfter?: boolean) => Promise<void>>(async () => {});
   const configRef = useRef(config);
   const ownerRef = useRef(ownerKey);
   const update = (next: WatchConfig) => {
@@ -123,14 +124,16 @@ export function GithubRepositoryWatch({ ownerKey, accessToken, onSaved }: {
     }
   }
 
+  runNowRef.current = runNow;
+
   useEffect(() => {
     const timer = window.setInterval(() => {
       const current = configRef.current;
-      if (!ownerRef.current || !current.enabled || busy || running.current || document.visibilityState !== "visible") return;
-      if (current.nextRunAt !== null && Date.now() >= current.nextRunAt) void runNow(true);
+      if (!ownerRef.current || !current.enabled || running.current || document.visibilityState !== "visible") return;
+      if (current.nextRunAt !== null && Date.now() >= current.nextRunAt) void runNowRef.current(true);
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [busy, accessToken]);
+  }, []);
 
   function changeConfig(fields: Partial<WatchConfig>) {
     update({ ...configRef.current, ...fields });
