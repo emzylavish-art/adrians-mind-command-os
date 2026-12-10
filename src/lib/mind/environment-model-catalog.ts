@@ -37,17 +37,21 @@ export function normalizeEnvironmentCatalog(value: unknown, now = Date.now()): E
 }
 
 /** Shared by picker, Auto validation and the last server preflight; never selects a replacement. */
-export function environmentModelReadiness(catalog: EnvironmentModelCatalog | null | undefined, model: string, requirements: { images?: number; outputTokens?: number } = {}, now = Date.now()):
+export function environmentModelReadiness(catalog: EnvironmentModelCatalog | null | undefined, model: string, requirements: { images?: number; outputTokens?: number; tools?: boolean } = {}, now = Date.now()):
   { ok: true; availability: "unverified" | "catalogued"; verifiedInference: false; capabilities?: ModelCapabilities } |
   { ok: false; availability: "unavailable" | "stale" | "unconfigured"; verifiedInference: false; error: string } {
   const snapshot = normalizeEnvironmentCatalog(catalog, now);
-  if (!snapshot || snapshot.state === "unverified") return { ok: true, availability: "unverified", verifiedInference: false };
+  if (!snapshot || snapshot.state === "unverified") {
+    if (requirements.tools) return { ok: false, availability: "unavailable", verifiedInference: false, error: "Function/tool calling is not confirmed by the current model catalogue. Refresh model details; this model remains text-only until tool support is explicitly listed. Nothing was sent." };
+    return { ok: true, availability: "unverified", verifiedInference: false };
+  }
   const fail = (availability: "unavailable" | "stale" | "unconfigured", error: string) => ({ ok: false as const, availability, verifiedInference: false as const, error });
   if (snapshot.state === "unconfigured") return fail("unconfigured", "The selected environment provider is not configured. Nothing was substituted.");
   if (snapshot.state === "stale") return fail("stale", "The selected provider's model catalogue is stale. Refresh models explicitly before this request; another model is not substituted.");
   if (snapshot.state === "unavailable") return fail("unavailable", snapshot.error || "The selected provider catalogue is unavailable. Refresh it before sending; another model is not substituted.");
   if (!snapshot.models.includes(model)) return fail("unavailable", `The selected model ${model} is absent from the current provider catalogue. Your choice was preserved; choose another model explicitly.`);
   const capabilities = snapshot.capabilities[model];
+  if (requirements.tools && capabilities?.supportsTools !== true) return fail("unavailable", capabilities?.supportsTools === false ? "The current catalogue declares this model does not support function/tool calls. No tool definitions were sent." : "Function/tool calling is not explicitly declared for this model. Refresh model details or select a model whose catalogue lists tool support. No tool definitions were sent.");
   if (requirements.images && capabilities?.imageInput !== "supported") return fail("unavailable", capabilities?.imageInput === "unsupported" ? "The current catalogue declares this model text-only. The current image request is blocked." : "Image support is not declared for this model. The current image request is blocked.");
   if (requirements.outputTokens !== undefined && capabilities?.maxOutputTokens !== undefined && requirements.outputTokens > capabilities.maxOutputTokens) return fail("unavailable", `The selected model declares at most ${capabilities.maxOutputTokens} output tokens. Reduce the answer budget explicitly.`);
   return { ok: true, availability: "catalogued", verifiedInference: false, ...(capabilities ? { capabilities } : {}) };
