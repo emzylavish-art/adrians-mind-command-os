@@ -18,6 +18,7 @@ import { isLocalHostname, isPrivateAddressLiteral, pinnedHttpFetch, resolveAndPi
 import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, rankCatalogModels, normalizeCatalogModels, modelCompatibility, textModelBlockReason, type CatalogModelProfile, type ModelExecution, validCatalogModelId } from "./provider-catalog.ts";
 import { normalizeProviderReceipt } from "./provider-receipt.ts";
 import { reportedModel } from "./stream.ts";
+import { readAgentMessage, toProviderMessages, type AgentMessage, type AgentToolCall } from "./agent.ts";
 
 export type PublicAiProvider = {
   id: string;
@@ -424,6 +425,122 @@ export async function validateCustomProviderSelection(userId: string, selection:
   if (deps.options?.images?.length) { const imageReason = imageCapabilityBlockReason(publicRow(row).host, selection.model, row.model_capabilities); if (imageReason) return { ok: false, error: imageReason }; }
   if (!(deps.decrypt || decryptSecret)(row.key_ciphertext)) return { ok: false, error: "The selected provider credential could not be read. No helpers were called." };
   return { ok: true, capabilities };
+}
+
+/**
+ * Agent-only OpenRouter validation. Tool calls are enabled only when the saved
+ * account model catalogue explicitly reports supportsTools=true and zero token
+ * prices. The model must be an OpenRouter :free model; no environment key or
+ * fallback provider is consulted.
+ */
+export async function validateCustomAgentProviderSelection(
+  userId: string,
+  selection: { id: string; model: string },
+  deps: AiProviderDependencies = {},
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const row = (await rows(await providerSql(deps), userId)).find(item => item.id === selection.id);
+  if (!row) return { ok: false, error: "The selected OpenRouter connection is not saved for this account." };
+  const provider = publicRow(row);
+  if (provider.host !== "openrouter.ai") return { ok: false, error: "Connected agent tools currently require the official OpenRouter endpoint." };
+  const blocked = customProviderBlockReason({ ...provider, model: selection.model });
+  if (blocked) return { ok: false, error: blocked };
+  if (!isOpenRouterFreeModel(selection.model) || !provider.models.includes(selection.model)) {
+    return { ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED };
+  }
+  const profile = asProfiles(row.model_profiles).find(item => item.id === selection.model);
+  const compatibility = modelCompatibility(profile, { input: ["text"], output: ["text"], tools: true, freeOnly: true });
+  if (!compatibility.compatible || profile?.supportsTools !== true) {
+    return { ok: false, error: compatibility.reason || "The selected model has no verified tool-calling capability. Nothing was sent." };
+  }
+  if (!(deps.decrypt || decryptSecret)(row.key_ciphertext)) {
+    return { ok: false, error: "The saved OpenRouter credential could not be read. Nothing was sent." };
+  }
+  return { ok: true };
+}
+
+export type CustomAgentRoundResult =
+  | { ok: true; text: string; toolCalls: AgentToolCall[]; model: string; requestId: string | null; usage: ProviderReceipt["usage"]; dispatched: true }
+  | { ok: false; error: string; dispatched: boolean; httpStatus?: number };
+
+/**
+ * One metered OpenRouter agent round using the signed-in owner's saved BYOK
+ * record. It shares the same HTTPS/DNS-pinned transport and encrypted key store
+ * as normal custom chat; callers reserve and settle each round independently.
+ */
+export async function executeCustomAgentRound(
+  userId: string,
+  selection: { id: string; model: string },
+  messages: AgentMessage[],
+  tools: Array<{ type: "function"; function: { name: string; description: string; parameters: object } }>,
+  signal: AbortSignal,
+  deps: AiProviderDependencies = {},
+): Promise<CustomAgentRoundResult> {
+  let dispatched = false;
+  const sql = await providerSql(deps);
+  const row = (await rows(sql, userId)).find(item => item.id === selection.id);
+  if (!row) return { ok: false, error: "The selected OpenRouter connection is no longer saved for this account.", dispatched };
+  const validation = await validateCustomAgentProviderSelection(userId, selection, { ...deps, sql });
+  if (!validation.ok) return { ...validation, dispatched };
+  if (!tools.length || tools.length > 80 || tools.some(tool => !tool?.function?.name || !tool.function.parameters)) {
+    return { ok: false, error: "The connected tool catalogue is invalid or exceeds the supported bound. Nothing was sent.", dispatched };
+  }
+  const key = (deps.decrypt || decryptSecret)(row.key_ciphertext);
+  if (!key) return { ok: false, error: "The saved OpenRouter credential could not be decrypted.", dispatched };
+  const profile = asProfiles(row.model_profiles).find(item => item.id === selection.model);
+  if (!profile || profile.supportsTools !== true) {
+    return { ok: false, error: "The selected model no longer declares tool calling. Nothing was sent.", dispatched };
+  }
+  const payload = {
+    model: selection.model,
+    messages: toProviderMessages(messages),
+    tools,
+    tool_choice: "auto",
+    max_tokens: 500,
+    temperature: 0.2,
+    stream: false,
+    provider: OPENROUTER_FREE_ROUTING,
+  };
+  try {
+    const result = await (deps.request || requestProvider)(row, "chat/completions", {
+      method: "POST",
+      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    }, undefined, () => { dispatched = true; deps.onDispatch?.(); });
+    if (result.status < 200 || result.status >= 300) {
+      const error = providerError(result.status);
+      await recordModelExecution(sql, userId, row.id, selection.model, {
+        outcome: result.status === 429 ? "rate_limited" : result.status === 403 ? "permission_denied" : "failed",
+        at: new Date().toISOString(), requestedModel: selection.model, error,
+      }).catch(() => undefined);
+      return { ok: false, error, dispatched, httpStatus: result.status >= 400 && result.status < 500 ? result.status : undefined };
+    }
+    let data: unknown;
+    try { data = JSON.parse(result.text); } catch { data = null; }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return { ok: false, error: "OpenRouter returned an unreadable agent response.", dispatched };
+    }
+    const parsed = readAgentMessage(data);
+    if (!parsed.text.trim() && !parsed.toolCalls.length) {
+      await recordModelExecution(sql, userId, row.id, selection.model, {
+        outcome: "failed", at: new Date().toISOString(), requestedModel: selection.model,
+        error: "No usable assistant message or tool call was returned.",
+      }).catch(() => undefined);
+      return { ok: false, error: "OpenRouter returned no usable assistant message or tool call.", dispatched };
+    }
+    const receipt = readProviderReceipt("openrouter", data as Record<string, unknown>);
+    const reported = (data as { model?: unknown }).model;
+    await recordModelExecution(sql, userId, row.id, selection.model, {
+      outcome: "succeeded", at: new Date().toISOString(), requestedModel: selection.model,
+      ...(typeof reported === "string" ? { reportedModel: reported } : {}),
+    }).catch(() => undefined);
+    return {
+      ok: true, ...parsed, model: typeof reported === "string" ? reported : selection.model,
+      requestId: result.requestId ?? receipt.requestId ?? null, usage: receipt.usage ?? null, dispatched: true,
+    };
+  } catch {
+    return { ok: false, error: "The saved OpenRouter connection could not complete this request. No other provider was substituted.", dispatched };
+  }
 }
 
 export async function executeCustomChat(
