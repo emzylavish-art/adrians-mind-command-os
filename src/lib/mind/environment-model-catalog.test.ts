@@ -132,3 +132,37 @@ test("the mounted dispatch checks current catalogue before helpers and immediate
   const route = readFileSync(new URL("../../routes/api/mind/providers.ts", import.meta.url), "utf8");
   assert.match(route, /discover-environment/); assert.match(route, /refreshEnvironmentModelCatalog\(userId, data\.provider\)/);
 });
+
+test("agent dispatch requires current catalogue evidence for function/tool calling", async () => {
+  const unverified = normalizeEnvironmentCatalog({
+    provider: "grok", configured: true, discoverySupported: true, state: "unverified",
+    models: ["grok-fixture"], capabilities: {},
+  });
+  assert.equal(environmentModelReadiness(unverified, "grok-fixture", { tools: true }).ok, false);
+
+  const f = fixture();
+  const first = await refreshEnvironmentModelCatalog("A", "grok", {
+    ...f.deps,
+    fetchImpl: async () => Response.json({ models: [
+      { id: "grok-fixture-tools", input_modalities: ["text"], supported_parameters: ["tools"] },
+    ] }),
+  });
+  assert.equal(first.ok, true);
+  if (!first.ok) throw new Error("Expected function-capable fixture catalogue");
+  assert.equal(first.catalog.capabilities["grok-fixture-tools"].supportsTools, true);
+  assert.equal((await validateEnvironmentModel("A", "grok", "grok-fixture-tools", { tools: true }, f.deps)).ok, true);
+
+  const textOnly = await refreshEnvironmentModelCatalog("A", "grok", {
+    ...f.deps,
+    fetchImpl: async () => Response.json({ models: [
+      { id: "grok-fixture-tools", input_modalities: ["text"], supported_parameters: ["json_schema"] },
+    ] }),
+  });
+  assert.equal(textOnly.ok, true);
+  if (!textOnly.ok) throw new Error("Expected text-only fixture catalogue");
+  assert.equal(textOnly.catalog.capabilities["grok-fixture-tools"].supportsTools, false);
+  const denied = await validateEnvironmentModel("A", "grok", "grok-fixture-tools", { tools: true }, f.deps);
+  assert.equal(denied.ok, false);
+  if (!denied.ok) assert.match(denied.error, /does not support function\/tool calls/);
+  assert.equal((await validateEnvironmentModel("A", "grok", "grok-fixture-tools", {}, f.deps)).ok, true);
+});
