@@ -318,7 +318,11 @@ export async function runBoundedAgent(input: {
       if (extra) {
         let detail = "";
         let ok = false;
-        if (retainedReads.length > 0) {
+        const hasPriorConnectorResult = messages.some(message =>
+          message.role === "tool" && input.extraTools?.some(tool => tool.name === message.name));
+        if (hasPriorConnectorResult) {
+          detail = "A connected service has already returned data in this turn. A later connector call is blocked so one service's output is not forwarded to another service.";
+        } else if (retainedReads.length > 0) {
           detail = "Saved workspace context has already been read in this run. Connected tools are blocked so saved context is never sent to a connector.";
         } else if (extraToolCalls >= 8) {
           detail = "The connected read-only tool limit for this run is eight calls. No further connector call was made.";
