@@ -34,6 +34,7 @@ import { Route as ApiMindProvidersRouteImport } from './routes/api/mind/provider
 import { Route as ApiMindQueueTransferRouteImport } from './routes/api/mind/queue-transfer'
 import { Route as ApiMindReceiptsRouteImport } from './routes/api/mind/receipts'
 import { Route as ApiMindResearchReportsRouteImport } from './routes/api/mind/research-reports'
+import { Route as ApiMindResearchWatchRouteImport } from './routes/api/mind/research-watch'
 import { Route as ApiMindResourcesRouteImport } from './routes/api/mind/resources'
 import { Route as ApiMindSessionRouteImport } from './routes/api/mind/session'
 import { Route as ApiMindSessionsRouteImport } from './routes/api/mind/sessions'
@@ -232,6 +233,11 @@ const ApiMindReceiptsRoute = ApiMindReceiptsRouteImport.update({
 const ApiMindResearchReportsRoute = ApiMindResearchReportsRouteImport.update({
   id: '/api/mind/research-reports',
   path: '/api/mind/research-reports',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindResearchWatchRoute = ApiMindResearchWatchRouteImport.update({
+  id: '/api/mind/research-watch',
+  path: '/api/mind/research-watch',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindResourcesRoute = ApiMindResourcesRouteImport.update({
@@ -642,6 +648,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
   '/api/mind/receipts': typeof ApiMindReceiptsRoute
   '/api/mind/research-reports': typeof ApiMindResearchReportsRoute
+  '/api/mind/research-watch': typeof ApiMindResearchWatchRoute
   '/api/mind/resources': typeof ApiMindResourcesRoute
   '/api/mind/session': typeof ApiMindSessionRoute
   '/api/mind/sessions': typeof ApiMindSessionsRoute
@@ -1252,6 +1259,7 @@ export interface RootRouteChildren {
   ApiMindQueueTransferRoute: typeof ApiMindQueueTransferRoute
   ApiMindReceiptsRoute: typeof ApiMindReceiptsRoute
   ApiMindResearchReportsRoute: typeof ApiMindResearchReportsRoute
+  ApiMindResearchWatchRoute: typeof ApiMindResearchWatchRoute
   ApiMindResourcesRoute: typeof ApiMindResourcesRoute
   ApiMindSessionRoute: typeof ApiMindSessionRoute
   ApiMindSessionsRoute: typeof ApiMindSessionsRoute
@@ -2062,6 +2070,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindQueueTransferRoute: ApiMindQueueTransferRoute,
   ApiMindReceiptsRoute: ApiMindReceiptsRoute,
   ApiMindResearchReportsRoute: ApiMindResearchReportsRoute,
+  ApiMindResearchWatchRoute: ApiMindResearchWatchRoute,
   ApiMindResourcesRoute: ApiMindResourcesRoute,
   ApiMindSessionRoute: ApiMindSessionRoute,
   ApiMindSessionsRoute: ApiMindSessionsRoute,
