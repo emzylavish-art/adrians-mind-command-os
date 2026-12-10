@@ -128,13 +128,14 @@ export const curatedConnectors = [
   { title: "Grok", keywords: "xai x.ai model provider api", logo: "grok", description: "Connect a separate xAI API credential. Your chat subscription does not supply API credit.", endpoint: "", website: "https://console.x.ai/" },
 ] as const;
 
-export function registryPageUrl(query: string, cursor = "") {
+export function registryPageUrl(query: string, cursor = "", updatedSince?: string) {
   query = normalizeDirectoryQuery(query);
   const url = new URL("/v0.1/servers", registryOrigin);
   url.searchParams.set("version", "latest");
   url.searchParams.set("limit", "20");
   if (query.trim()) url.searchParams.set("search", query.trim().slice(0, 200));
   if (cursor) url.searchParams.set("cursor", cursor);
+  if (updatedSince && Number.isFinite(Date.parse(updatedSince))) url.searchParams.set("updated_since", new Date(updatedSince).toISOString());
   return url;
 }
 
