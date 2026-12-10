@@ -94,6 +94,14 @@ This keeps the Gateway local and restricts only the dedicated research agent. It
 
 Do not grant this agent `exec`, `process`, `write`, `edit`, `apply_patch`, `gateway`, `cron`, `sessions_spawn`, or unrestricted browser/computer access. The local repository research watcher in Adrian's Mind OS already reads public GitHub REST endpoints without an AI model; OpenClaw is an optional deeper analysis layer.
 
+## Optional browser runtimes
+
+Hyperbrowser publishes a separate local stdio MCP package at [hyperbrowserai/mcp](https://github.com/hyperbrowserai/mcp). It runs with `npx hyperbrowser-mcp` and requires a locally held `HYPERBROWSER_API_KEY`. Its tools include webpage scrape/crawl/extraction, screenshots and browser-agent actions. This is **not** a remote HTTP MCP URL and cannot be pasted into Adrian's existing remote MCP endpoint form. A separately reviewed local stdio bridge is required.
+
+Tiny Browser is a different project: its Chrome extension talks to a local Node HTTP/WebSocket bridge and CLI. Its documented CLI assumes shell access. Do not give the `adrian-research` agent unrestricted `exec`/shell permission to make Tiny Browser work. A dedicated browser adapter must expose a narrow allowlist of actions, bind to loopback, authenticate the paired device, restrict target origins and record screenshots/action receipts.
+
+Neither browser runtime is enabled by this setup document. Both require a separate reviewed installation and configuration on the local computer.
+
 ## Start the Gateway and bridge
 
 Open PowerShell window 1 and start the Gateway:
