@@ -266,6 +266,29 @@ describe("bounded agent", () => {
     assert.ok(result.log.every(entry => entry.ok));
   });
 
+  it("prepends Adrian's Mind OS identity when a supplied transcript has no system message", async () => {
+    const result = await runBoundedAgent({
+      ws: emptyWorkspace(),
+      goal: "Who are you?",
+      signal: signal(),
+      autonomy: "ask",
+      halted: false,
+      approved: true,
+      includeBuiltinTools: false,
+      initialMessages: [{ role: "user", content: "Who are you?" }],
+      model: async ({ messages }) => {
+        assert.equal(messages[0]?.role, "system");
+        if (messages[0]?.role === "system") {
+          assert.match(messages[0].content, /Your identity is Adrian’s Mind OS/);
+          assert.match(messages[0].content, /Never invent a tool/);
+        }
+        return { text: "I am Adrian's Mind OS.", toolCalls: [] };
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.text, "I am Adrian's Mind OS.");
+  });
+
   it("never advertises local or model-vendor identity tools when chat allowlist mode is active", () => {
     const extra: AgentExtraTool = { name: "mcp_read_profile", description: "Read profile", parameters: { type: "object", properties: {} }, run: async () => ({ ok: true, text: "profile" }) };
     const body = buildAgentModelBody([{ role: "user", content: "Read my profile" }], { model: "meta/muse-ember-1.1:free" }, [extra], false);
