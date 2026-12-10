@@ -743,7 +743,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
         || (Array.isArray(body.knowledgePassages) && body.knowledgePassages.length > 0)
         || Boolean(consultHelp);
       if (!images.length && !hasImagesInHistory && !hasSavedContext) {
-        const toolReady = await validateCustomAgentProviderSelection(userId, chosen, { freeOnly: body.freeOnly === true });
+        const toolReady = await validateCustomAgentProviderSelection(userId, chosen, { freeOnly: body.freeOnly === true, options: { controls: { answerTokens: controls.controls.answerTokens ?? 500 } } });
         if (toolReady.ok) {
           let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
           try {
