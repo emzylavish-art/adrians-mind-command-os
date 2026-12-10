@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-88 routes · 128 HTTP method contracts · 71 RPC exports.
+89 routes · 129 HTTP method contracts · 71 RPC exports.
 
 ## Shared policies
 
@@ -104,6 +104,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/queue-transfer` | POST | owner_origin | Authenticated same-origin transfer of held drafts inside the original owner and workspace scope. It confers no execution or connector permission. Sources: `src/routes/api/mind/queue-transfer.ts`, `src/lib/mind/queue-transfer.server.ts` |
 | `/api/mind/receipts` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/routes/api/mind/receipts.ts` |
 | `/api/mind/research-reports` | DELETE, GET, PATCH | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/research-http.server.ts` |
+| `/api/mind/research-watch` | POST | owner_origin | Verified owner and expected-owner continuity, same-origin mutation guard, emergency-stop and shared rate-limit checks; only public read-only GitHub API data is saved into the owner's Research Library. Sources: `src/lib/mind/github-repository-watch.http.server.ts` |
 | `/api/mind/resources` | GET, PUT | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/resource-http.server.ts` |
 | `/api/mind/schedules/tick` | POST | schedule_worker | Rejects missing or mismatched worker authorization and checks stop state before a bounded pass. Sources: `src/lib/mind/schedule-tick.server.ts` |
 | `/api/mind/session` | GET | session_probe | Returns the canonical signed-in owner, a signed-out response, an identity conflict or an unavailable status. Sources: `src/routes/api/mind/session.ts` |
