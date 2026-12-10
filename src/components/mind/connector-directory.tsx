@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
-import { catalogPage, filterComponents, parseComponentCatalog, type ComponentRecord } from "@/lib/mind/component-catalog";
-import { readConnectorRegistryPage } from "@/lib/mind/server";
+import { catalogPage, filterComponents, type ComponentRecord } from "@/lib/mind/component-catalog";
+import { readApiDiscoveryCatalog, readComponentDiscoveryCatalog, readConnectorRegistryPage } from "@/lib/mind/server";
 import { ApiContractSetup } from "./api-contract-setup";
 import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, parseApiDirectory, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
@@ -72,30 +72,32 @@ function PageControls({page,pageCount,onPage}: {page:number;pageCount:number;onP
 }
 function ComponentResults({query,choose,openProvider,oauthAction}: {query:string;choose?:RemoteSetup;openProvider:(name:DirectoryModelName)=>void;oauthAction:(name:DirectoryOauthName)=>ReactNode}) {
   const [catalog,setCatalog] = useState<{commit:string;tree:string;entries:ComponentRecord[]}|null>(null);
-  const [error,setError] = useState(false);
+  const [sourceState,setSourceState] = useState<{status:"live"|"cached"|"bundled";checkedAt:string;warning?:string}|null>(null);
+  const [error,setError] = useState("");
   const [retry,setRetry] = useState(0);
   const [category,setCategory] = useState("");
   const [supportedOnly,setSupportedOnly] = useState(false);
   const [paging,setPaging] = useState({query,category,supportedOnly,page:0});
   const deferredQuery = useDeferredValue(query);
   useEffect(()=>{
-    const abort = new AbortController();
     let active = true;
-    setError(false);
-    void fetch("/catalog/pipedream-components.json",{signal:abort.signal}).then(async response=>{
-      if(!response.ok) throw Error("Catalog request failed");
-      const result = parseComponentCatalog(await response.json());
-      if(active) setCatalog(result);
-    }).catch(()=>{if(active)setError(true)});
-    return ()=>{active=false;abort.abort()};
+    setError("");
+    void readComponentDiscoveryCatalog({data:{refresh:retry>0}}).then(result=>{
+      if(!active)return;
+      if(!result.ok)throw new Error(result.error);
+      setCatalog(result.catalog);
+      setSourceState({status:result.status,checkedAt:result.checkedAt,warning:result.warning});
+    }).catch(error=>{if(active)setError(error instanceof Error?error.message:"The live component catalogue is unavailable.")});
+    return ()=>{active=false};
   },[retry]);
   const categories = useMemo(()=>[...new Set(catalog?.entries.map(row=>row.category)||[])].sort(),[catalog]);
   const matches = useMemo(()=>filterComponents(catalog?.entries||[],deferredQuery,category,supportedOnly),[catalog,deferredQuery,category,supportedOnly]);
   const page = catalogPage(matches,paging.query===deferredQuery&&paging.category===category&&paging.supportedOnly===supportedOnly?paging.page:0);
-  if(error)return <p role="status" className="text-sm text-muted">The component catalogue could not be loaded. <button type="button" className="min-h-11 text-accent" onClick={()=>setRetry(value=>value+1)}>Retry</button></p>;
+  if(error&&!catalog)return <p role="status" className="text-sm text-muted">The component catalogue could not be loaded: {error} <button type="button" className="min-h-11 text-accent" onClick={()=>setRetry(value=>value+1)}>Retry live catalogue</button></p>;
   if(!catalog)return <p role="status" className="text-sm text-muted">Loading source-backed component library…</p>;
   return <div className="space-y-3 min-w-0">
-    <p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {catalog.entries.length.toLocaleString()} component packages · Source discovery; supported native setups are separate</p>
+    <div className="flex flex-wrap items-center justify-between gap-2"><p role="status" className="text-sm text-muted">{matches.length.toLocaleString()} of {catalog.entries.length.toLocaleString()} component packages · {sourceState?.status==="live"?"Live source":sourceState?.status==="cached"?"Cached source":"Bundled fallback"} · checked {sourceState?new Date(sourceState.checkedAt).toLocaleString():"unknown"}</p><button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={()=>setRetry(value=>value+1)}>Refresh catalogue</button></div>
+    {sourceState?.warning&&<p role="status" className="text-xs text-muted">Live refresh could not be completed. Showing the last verified catalogue snapshot: {sourceState.warning}</p>}
     <label className="flex flex-wrap items-center gap-2 text-sm">Component category <select className="min-h-11 max-w-full rounded-panel border border-line bg-surface px-3" value={category} onChange={event=>setCategory(event.target.value)}><option value="">All categories</option>{categories.map(name=><option key={name}>{name}</option>)}</select></label>
     <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={supportedOnly} onChange={event=>{setSupportedOnly(event.target.checked);setPaging({query:deferredQuery,category,supportedOnly:event.target.checked,page:0});}}/>Show only supported native setups</label>
     {!matches.length && <p className="text-sm text-muted">No matching component packages.</p>}
@@ -125,26 +127,28 @@ function ApiGroup({group}: {group: ReturnType<typeof groupApiListings>[number]})
 function ApiResults({ query }: { query: string }) {
   const [rows, setRows] = useState<ApiListing[]>([]);
   const [omitted, setOmitted] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const [sourceState,setSourceState] = useState<{status:"live"|"cached"|"bundled";checkedAt:string;warning?:string}|null>(null);
+  const [failed, setFailed] = useState("");
   const [retry, setRetry] = useState(0);
   const [category, setCategory] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [paging,setPaging]=useState({query,category,page:0});
   useEffect(() => {
     let active = true;
-    const controller = new AbortController();
-    void fetch("/catalog/apis.json", { signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error();
-      const data = parseApiDirectory(await response.json());
-      if (active) { setRows(data.items); setOmitted(data.omitted); }
-    }).catch(() => { if (active) setFailed(true); });
-    return () => { active = false; controller.abort(); };
+    void readApiDiscoveryCatalog({data:{refresh:retry>0}}).then(result=>{
+      if(!active)return;
+      if(!result.ok)throw new Error(result.error);
+      setRows(result.catalog.items);
+      setOmitted(result.catalog.omitted);
+      setSourceState({status:result.status,checkedAt:result.checkedAt,warning:result.warning});
+    }).catch(error=>{if(active)setFailed(error instanceof Error?error.message:"The live API directory is unavailable.")});
+    return () => { active = false; };
   }, [retry]);
   const categories=useMemo(()=>[...new Set(rows.flatMap(item=>apiCategoryNames(item.category)))].sort(),[rows]);
   const matches=useMemo(()=>rows.filter(item=>(!category||apiCategoryNames(item.category).includes(category))&&directoryMatches(deferredQuery,item.id,item.title,item.category)),[rows,category,deferredQuery]);
   const groups=useMemo(()=>groupApiListings(matches),[matches]);
   const page=catalogPage(groups,paging.query===deferredQuery&&paging.category===category?paging.page:0,pageSize);
-  if (failed) return <button type="button" className="min-h-11 text-accent" onClick={() => {setFailed(false); setRetry(n => n + 1);}}>Retry loading API directory</button>;
+  if (failed&&!rows.length) return <p role="status" className="text-sm text-muted">The API directory could not be loaded: {failed} <button type="button" className="min-h-11 text-accent" onClick={() => {setFailed(""); setRetry(n => n + 1);}}>Retry live catalogue</button></p>;
   if (!rows.length) return <p role="status">Loading API directory…</p>;
   return <div className="space-y-3">
     <label className="flex flex-wrap items-center gap-2 text-sm">API category
@@ -153,7 +157,8 @@ function ApiResults({ query }: { query: string }) {
         {categories.map(name => <option key={name} value={name}>{name}</option>)}
       </select>
     </label>
-    <p role="status" className="text-sm text-muted">{groups.length.toLocaleString()} publishers · {matches.length.toLocaleString()} of {rows.length.toLocaleString()} API contracts · Discovery only</p>
+    <div className="flex flex-wrap items-center justify-between gap-2"><p role="status" className="text-sm text-muted">{groups.length.toLocaleString()} publishers · {matches.length.toLocaleString()} of {rows.length.toLocaleString()} API contracts · {sourceState?.status==="live"?"Live source":sourceState?.status==="cached"?"Cached source":"Bundled fallback"} · checked {sourceState?new Date(sourceState.checkedAt).toLocaleString():"unknown"}</p><button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={()=>{setFailed("");setRetry(n=>n+1)}}>Refresh API index</button></div>
+    {sourceState?.warning&&<p role="status" className="text-xs text-muted">Live refresh could not be completed. Showing the last verified API snapshot: {sourceState.warning}</p>}
     {omitted > 0 && <p role="status" className="text-xs text-muted">{omitted} invalid or duplicate catalog entries were omitted.</p>}
     {!groups.length && <p className="text-sm text-muted">No API publisher matches this search and category.</p>}
     {page.items.map(group=><ApiGroup key={group.domain} group={group}/>)}
