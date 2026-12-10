@@ -1,6 +1,6 @@
 # Live integration and plugin discovery
 
-Adrian's Mind OS now combines four discovery surfaces in the Connections marketplace. These are catalog sources, not runtime credentials or permission grants.
+Adrian's Mind OS now combines five discovery sources in the Connections marketplace. These are catalog sources, not runtime credentials or permission grants.
 
 ## Sources
 
@@ -10,10 +10,11 @@ Adrian's Mind OS now combines four discovery surfaces in the Connections marketp
 | Official MCP Registry | Live on search; cursor-paginated | The registry's `search` parameter is a server-name substring search. The `New & updated` view uses `updated_since` for the previous seven days | An active/latest MCP server metadata record exists. Its transport and required headers still need compatibility review |
 | Pipedream component source tree | On first access and after a six-hour in-process cache TTL; manual Refresh bypasses the cache | Component slug/name; curated descriptions for reviewed records | A public component source directory exists. The package is not installed, imported or executed |
 | APIs.guru OpenAPI directory | On first access and after a six-hour in-process cache TTL; manual Refresh bypasses the cache | API ID, title, category, description and version | A public OpenAPI specification is discoverable. It is not proof that authentication, write operations or the whole API are supported |
+| Public NPM registry | Live query on search; six-hour per-query in-process cache | Package name, description and keywords; bounded pagination | A public package is published. It is unreviewed metadata, not a verified connector or permission to install code |
 
 The marketplace refreshes the Pipedream and APIs.guru sources on first access and then automatically every six hours while the directory is mounted and the browser tab is visible. It also checks for an overdue refresh when the tab returns to the foreground. The source fetch pauses when the marketplace is unmounted, the browser is closed or the device sleeps. The server keeps the last successfully read catalogue in memory for the lifetime of the instance. When a live refresh fails it serves the most recent cached value, or the bundled file snapshot on a cold instance, and displays that state and warning in the UI. Bundled snapshots can be refreshed for release maintenance with `node scripts/refresh-component-catalog.mjs` and `node scripts/refresh-api-directory.mjs`; the marketplace does not depend on those scripts running during a deployment.
 
-The MCP Registry's own reference describes `search` as a server-name substring match and recommends a subregistry for advanced filtering. Therefore the MCP tab is not represented as a full description/capability search. The API-spec index searches descriptions and versions supplied by APIs.guru; the component catalogue searches source names and metadata available from the Pipedream tree.
+The MCP Registry's own reference describes `search` as a server-name substring match and recommends a subregistry for advanced filtering. Therefore the MCP tab is not represented as a full description/capability search. The API-spec index searches descriptions and versions supplied by APIs.guru; the component catalogue searches source names and metadata available from the Pipedream tree; public NPM search matches package names, descriptions and keywords.
 
 ## Connection and execution states
 
