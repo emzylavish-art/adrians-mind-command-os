@@ -1042,7 +1042,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
         return json({
           ok: false,
           error: `${selected.id} cannot see images in this app. Choose Grok, or remove the attached images. Another provider is not substituted.`,
-          provider: agentProviderForConnection(selected.id === "grok" ? "xai" : selected.id),
+          provider: agentProviderForConnection(selected.id),
         }, 400);
       }
       const { haltIsOn } = await import("./halt.server");
@@ -1086,7 +1086,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                   ownerId: userId,
                   apiKey: key,
                   signal: timed.signal,
-                  provider: agentProviderForConnection(selected.id === "grok" ? "xai" : selected.id),
+                  provider: agentProviderForConnection(selected.id),
                   operationId: taskId,
                   taskId,
                   projectId: typeof body.projectId === "string" ? body.projectId : undefined,
@@ -1124,7 +1124,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                   ok: result.ok,
                   ...(result.ok ? { text: result.text } : { error: result.error || "The connected tool run did not complete." }),
                   model: lastRound?.reportedModel || primary.model,
-                  provider: selected.id,
+                  provider: agentProviderForConnection(selected.id),
                   requestedModel: primary.model,
                   requestId: lastRound?.requestId ?? null,
                   usage: lastRound?.usage ?? null,
