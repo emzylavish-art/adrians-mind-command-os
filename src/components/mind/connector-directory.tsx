@@ -254,14 +254,14 @@ const categories = ["All", "Communication", "Productivity", "Developer", "Creati
 function featuredCategory(title: string) {
   if (title === "Gmail") return "Communication";
   if (["Notion", "Google Drive", "Google Calendar"].includes(title)) return "Productivity";
-  if (["OpenAI API", "Gemini", "OpenRouter", "Nemotron", "Claude", "Grok"].includes(title)) return "AI models";
+  if (["OpenAI API", "Gemini", "OpenRouter", "Nemotron", "Claude", "Grok", "Groq"].includes(title)) return "AI models";
   if (["Hyperbrowser", "Browserless"].includes(title)) return "Browser automation";
   if (title === "YouTube") return "Creativity";
   return "Developer";
 }
 function modelSetupName(name: string): DirectoryModelName | null {
   if (name === "OpenAI API") return "OpenAI";
-  return ["Gemini", "OpenRouter", "Nemotron", "Claude", "Grok"].includes(name) ? name as DirectoryModelName : null;
+  return ["Gemini", "OpenRouter", "Nemotron", "Claude", "Grok", "Groq"].includes(name) ? name as DirectoryModelName : null;
 }
 function isNativeOauth(name: string): name is DirectoryOauthName {
   return ["Vercel", "GitHub", "Notion", "Gmail", "Google Drive", "Google Calendar", "YouTube"].includes(name);

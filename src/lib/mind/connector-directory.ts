@@ -32,7 +32,7 @@ export function componentPublisherImage(raw: string | undefined): string {
   catch { return ""; }
 }
 export type DirectoryOauthName = "Notion" | "GitHub" | "Vercel" | "Gmail" | "Google Drive" | "Google Calendar" | "YouTube";
-export type DirectoryModelName = "OpenAI" | "Gemini" | "OpenRouter" | "Claude" | "Grok" | "Nemotron";
+export type DirectoryModelName = "OpenAI" | "Gemini" | "OpenRouter" | "Claude" | "Grok" | "Groq" | "Nemotron";
 
 /** Explicitly selectable discovery entry, not a credential or a silent replacement for older selections. */
 export const NEMOTRON_TEST_MODEL = "nvidia/nemotron-3.5-lightning:free";
@@ -130,6 +130,7 @@ export const curatedConnectors = [
   { title: "Nemotron", keywords: "nvidia nemotron free model openrouter reasoning coding tools", logo: "nvidia", description: "NVIDIA Nemotron 3.5 Lightning via OpenRouter. Free quota and provider data terms apply; use non-sensitive test prompts.", endpoint: "", website: "https://openrouter.ai/nvidia/nemotron-3.5-lightning:free" },
   { title: "Claude", keywords: "anthropic language model provider api", logo: "claude", description: "Connect your own Anthropic API credential and select a supported model.", endpoint: "", website: "https://console.anthropic.com/settings/keys" },
   { title: "Grok", keywords: "xai x.ai model provider api", logo: "grok", description: "Connect a separate xAI API credential. Your chat subscription does not supply API credit.", endpoint: "", website: "https://console.x.ai/" },
+  { title: "Groq", keywords: "groq llama models inference api key model provider", logo: "groq", description: "Connect your own Groq API credential and choose a model from its discovered catalogue.", endpoint: "", website: "https://console.groq.com/keys" },
 ] as const;
 
 export function registryPageUrl(query: string, cursor = "", updatedSince?: string) {

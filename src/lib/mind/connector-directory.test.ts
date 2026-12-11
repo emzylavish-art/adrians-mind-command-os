@@ -150,6 +150,7 @@ test("every curated and publisher plugin has a real, locally served brand mark",
      assert.match(item.logo,/^https:\/\//,`${item.title} publisher icon must use HTTPS`);
    } else assert.fail(`${item.title} logo must be a reviewed local asset`);
  }
+ assert.equal(knownBrandLogo("api.groq.com"),"/brand/logos/groq.svg");
  assert.equal(knownBrandLogo("canva.com"),"/brand/logos/canva.ico");
  assert.equal(knownBrandLogo("higgsfield.ai"),"/brand/logos/higgsfield.png");
  assert.equal(officialFaviconUrl("javascript:alert(1)"),"");
