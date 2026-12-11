@@ -1042,8 +1042,8 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       }
       const { haltIsOn } = await import("./halt.server");
       if ((await haltIsOn(userId)) || body.halted === true) return json({ ok: false, error: "Emergency stop is on. No new action can run." }, 403);
-      const key = process.env[selected.id === "openai" ? "OPENAI_API_KEY" : selected.id === "anthropic" ? "ANTHROPIC_API_KEY" : selected.id === "gemini" ? "GEMINI_API_KEY" : "OPENROUTER_API_KEY"] ?? "";
-      if (selected.id === "openai" && shouldUseConnectedReadTools(typeof body.text === "string" ? body.text : "")) {
+      const key = process.env[selected.id === "groq" ? "GROQ_API_KEY" : selected.id === "openai" ? "OPENAI_API_KEY" : selected.id === "anthropic" ? "ANTHROPIC_API_KEY" : selected.id === "gemini" ? "GEMINI_API_KEY" : "OPENROUTER_API_KEY"] ?? "";
+      if ((selected.id === "openai" || selected.id === "groq") && shouldUseConnectedReadTools(typeof body.text === "string" ? body.text : "")) {
         const text = typeof body.text === "string" ? body.text.trim() : "";
         const history = Array.isArray(body.history) ? body.history.filter(isHistory) : [];
         if (!text) return json({ ok: false, error: "Write a message first." }, 400);
@@ -1064,11 +1064,11 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
           }
           if (extraTools.length > 0) {
             if (selectedCapabilities?.supportsTools !== true) {
-              return json({ ok: false, dispatched: false, provider: "openai",
-                error: "The selected OpenAI model has no confirmed tool-calling capability in the current catalogue. Refresh model details or choose a model marked tool-capable; no tool definitions or model request were sent." }, 409);
+              return json({ ok: false, dispatched: false, provider: selected.id,
+                error: `The selected ${selected.id} model has no confirmed tool-calling capability in the current catalogue. Refresh model details or choose a model marked tool-capable; no tool definitions or model request were sent.` }, 409);
             }
             if (body.freeOnly === true) {
-              return json({ ok: false, dispatched: false, provider: "openai",
+              return json({ ok: false, dispatched: false, provider: selected.id,
                 error: "Free-only mode does not permit this OpenAI route. No model or tool request was sent." }, 403);
             }
             setPrimaryContext(context.messages, primary.model);
@@ -1081,7 +1081,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                   ownerId: userId,
                   apiKey: key,
                   signal: timed.signal,
-                  provider: "openai",
+                  provider: selected.id,
                   operationId: taskId,
                   taskId,
                   projectId: typeof body.projectId === "string" ? body.projectId : undefined,
@@ -1119,7 +1119,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                   ok: result.ok,
                   ...(result.ok ? { text: result.text } : { error: result.error || "The connected tool run did not complete." }),
                   model: lastRound?.reportedModel || primary.model,
-                  provider: "openai",
+                  provider: selected.id,
                   requestedModel: primary.model,
                   requestId: lastRound?.requestId ?? null,
                   usage: lastRound?.usage ?? null,
@@ -1141,7 +1141,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
               requestId: result.requestId ?? null, usage: result.usage ?? null, modelRounds: result.modelRounds,
               toolLog: result.toolLog, usedIds: context.usedIds, contextReceipt: context.contextReceipt,
               skillReceipts: context.skillReceipts, consultation, delivery: "buffered",
-            } : { error: "error" in result && result.error ? result.error : "The connected tool run did not complete.", provider: "openai", requestedModel: primary.model }, request.signal);
+            } : { error: "error" in result && result.error ? result.error : "The connected tool run did not complete.", provider: selected.id, requestedModel: primary.model }, request.signal);
           }
         }
       }
