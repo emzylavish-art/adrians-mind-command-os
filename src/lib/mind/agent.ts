@@ -5,6 +5,7 @@ import { runLocalPlan, type LocalTool } from "./local-tools.ts";
 import type { Autonomy } from "./policy.ts";
 import type { Workspace } from "./types.ts";
 import { ADRIAN_MIND_IDENTITY } from "./model-consult.ts";
+import type { AgentCapabilityMetadata } from "./module-capabilities.ts";
 
 export const AGENT_MAX_STEPS = 4;
 export const AGENT_DEADLINE_MS = 20_000;
@@ -52,6 +53,8 @@ export type AgentExtraTool = {
   name: string;
   description: string;
   parameters: object;
+  /** Public policy/provenance metadata. It is not sent to the provider as part of the tool schema. */
+  capability?: AgentCapabilityMetadata;
   run(args: Record<string, unknown>, signal: AbortSignal): Promise<{ ok: boolean; text: string }>;
 };
 
