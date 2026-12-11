@@ -26,6 +26,10 @@ returns a bounded list, and honours the workspace tool-permission switch.
 It cannot create, update or delete tasks; those actions continue through their
 separate review and approval path.
 
+The Agent run also offers owner-scoped `Agents.list` and `Scheduled.list` inventory reads. These re-read the authenticated owner's snapshot at execution time and return only limited summaries: agent name/role/description, and schedule name/enabled state/next-run time/timezone/last status. Agent instructions and knowledge, schedule instructions, credentials, run/chat/agent IDs, leases and execution controls are excluded. Both operations are read-only and stop when the account emergency stop is active.
+
+The `Research.search` Agent capability reuses the same configured-search or xAI web-search provider path as the Research server function. It accepts one query of at most 300 characters, is omitted in free-only mode, enforces the per-account search and shared dispatch/financial reservation limits, rechecks emergency stop immediately before dispatch, and conservatively retains unknown-cost reservations. The returned source list is provider-supplied evidence only; it is not independently verified. Research query text is sent to the configured provider, and private workspace excerpts must never be copied into those queries.
+
 Environment-managed xAI and separately configured server routes remain
 distinct from interactive owner BYOK credentials. A saved Groq connection
 must not fall back to a global `GROQ_API_KEY`, another model, or another
