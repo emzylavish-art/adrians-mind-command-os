@@ -105,6 +105,21 @@ describe("owner-scoped Agent and Schedule inventory capabilities", () => {
     assert.equal(noSchedule.text, "No schedules are configured in this account.");
   });
 
+  it("honors explicit account tool revocation for Agents and Schedules", async () => {
+    const workspace = accountWorkspace();
+    workspace.toolPermissions = { list_agents: false, list_schedules: true };
+    const tools = createAgentAccountReadTools("owner-a", {
+      load: async () => workspace,
+      isHalted: async () => false,
+    });
+    const denied = await tools[0]!.run({}, new AbortController().signal);
+    assert.equal(denied.ok, false);
+    assert.match(denied.text, /turned off/);
+    const allowed = await tools[1]!.run({}, new AbortController().signal);
+    assert.equal(allowed.ok, true);
+    assert.match(allowed.text, /Weekly review/);
+  });
+
   it("blocks reads during emergency stop and never loads the owner snapshot", async () => {
     let loads = 0;
     const tools = createAgentAccountReadTools("owner-a", {
