@@ -1042,7 +1042,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
         return json({
           ok: false,
           error: `${selected.id} cannot see images in this app. Choose Grok, or remove the attached images. Another provider is not substituted.`,
-          provider: selected.id,
+          provider: agentProviderForConnection(selected.id === "grok" ? "xai" : selected.id),
         }, 400);
       }
       const { haltIsOn } = await import("./halt.server");
