@@ -346,7 +346,8 @@ export async function runBoundedAgent(input: {
               const localModule = extra.capability?.module;
               if (ok && (localModule === "projects" || localModule === "memory")) {
                 const localTool: LocalTool = localModule === "projects" ? "list_projects" : "search_notes";
-                const query = localTool === "search_notes" && typeof args.query === "string" ? args.query.trim().slice(0, 200) : undefined;
+                const toolArgs = args as Record<string, unknown>;
+                const query = localTool === "search_notes" && typeof toolArgs.query === "string" ? toolArgs.query.trim().slice(0, 200) : undefined;
                 retainedReads.push({ tool: localTool, ...(query ? { query } : {}), fingerprint: localReadFingerprint(localTool, query) });
               }
             }
