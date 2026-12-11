@@ -225,15 +225,13 @@ test("saved Groq model discovery and tool rounds use only the matching owner's e
       };
     },
   });
-  assert.equal(discovery.ok, true);
-  if (!discovery.ok) throw new Error(discovery.error);
+  assert.ok(discovery.ok);
   assert.deepEqual(discovery.provider.models, [model]);
   assert.equal(discovery.provider.modelProfiles?.[0]?.supportsTools, true);
   assert.equal(discovery.provider.inferenceVerifiedAt, null);
 
   const valid = await validateCustomAgentProviderSelection("owner", selection, { ...f, options: { controls: { answerTokens: 1024 } } });
-  assert.equal(valid.ok, true);
-  if (!valid.ok) throw new Error(valid.error);
+  assert.ok(valid.ok);
   assert.equal(valid.providerId, "groq");
   assert.equal(valid.openRouterFree, false);
 
@@ -276,8 +274,7 @@ test("saved Groq model discovery and tool rounds use only the matching owner's e
       };
     },
   });
-  assert.equal(result.ok, true);
-  if (!result.ok) throw new Error(result.error);
+  assert.ok(result.ok);
   assert.equal(observedPath, "chat/completions");
   assert.equal(observedBody.model, model);
   assert.equal(observedBody.tool_choice, "auto");
