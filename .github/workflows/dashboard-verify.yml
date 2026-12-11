@@ -26,9 +26,11 @@ on:
 permissions:
   contents: read
 
+# Keep one verification run per PR/ref. New commits supersede stale queued/running
+# runs instead of building an unbounded queue while a fix series is being pushed.
 concurrency:
-  group: mind-verification-${{ github.ref }}-${{ github.sha }}
-  cancel-in-progress: false
+  group: mind-verification-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   migration-rehearsal:
