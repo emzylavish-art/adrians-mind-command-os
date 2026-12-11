@@ -218,6 +218,8 @@ test("C5 actual orchestration records two helpers and one primary without losing
       assertCurrentMemoryContext: async () => ({ ok: true }), assertOwnerMemoryDispatch: async () => ({ ok: true }),
       turnErrorCode, parseModelControls: () => ({ ok: true, controls: {} }), listEnvironmentModelCatalogs: async () => [],
       validateCustomProviderSelection: async () => ({ ok: true, capabilities: { imageInput: "unsupported" } }),
+      // This fixture isolates helper/primary accounting; provider tool dispatch is covered by agent-specific tests.
+      validateCustomAgentProviderSelection: async () => ({ ok: false, error: "Agent tool capability is not part of this accounting fixture." }),
       createChatTurnPreflight: () => async () => null,
       modulesConnectedNow: async () => ["custom:fixture:primary", "openai", "gemini"].map(id => ({ id, label: id, connected: true })),
       planModelConsult, collectConsultHelp, orchestratorInstruction,
