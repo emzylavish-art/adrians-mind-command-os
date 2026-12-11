@@ -1,11 +1,11 @@
 import { decide, type Autonomy } from "./policy.ts";
 import type { Workspace } from "./types.ts";
 
-export const LOCAL_TOOLS = ["search_notes", "list_chats", "list_projects"] as const;
+export const LOCAL_TOOLS = ["search_notes", "list_chats", "list_projects", "search_files"] as const;
 export type LocalTool = (typeof LOCAL_TOOLS)[number];
 
 export type LocalStep = { id: string; tool: LocalTool; query?: string };
-export type LocalRecord = { kind: "memory" | "project" | "chat"; id: string; title?: string; text?: string; projectId: string | null; source?: string; updatedAt?: string; scope?: string };
+export type LocalRecord = { kind: "memory" | "project" | "chat" | "file"; id: string; title?: string; text?: string; projectId: string | null; source?: string; updatedAt?: string; scope?: string };
 export type LocalResult = { stepId: string; tool: LocalTool; ok: boolean; output: string; error?: string; records: LocalRecord[] };
 
 function one(ws: Workspace, step: LocalStep): { ok: true; output: string; records: LocalRecord[] } | { ok: false; error: string } {
@@ -23,6 +23,19 @@ function one(ws: Workspace, step: LocalStep): { ok: true; output: string; record
     const hits = ws.memories.filter((note) => !note.archived && note.text.toLowerCase().includes(query));
     const records: LocalRecord[] = hits.map((note) => ({ kind: "memory", id: note.id, text: note.text, projectId: note.projectId, source: note.source, updatedAt: note.updatedAt, scope: note.scope }));
     return { ok: true, output: records.length ? records.map((note) => `[${note.id} · ${note.scope} · ${note.source || "source unknown"} · ${note.updatedAt || "date unknown"}] ${note.text}`).join("\n") + (records.length > 1 ? "\nThese are separate saved records; disagreement has not been resolved." : "") : "No matching notes.", records };
+  }
+  if (step.tool === "search_files") {
+    const query = (step.query ?? "").trim().toLowerCase();
+    if (!query) return { ok: false, error: "File search needs a word or phrase." };
+    const hits = ws.files.filter((file) => !file.archived && !file.retrievalDisabled && (file.name.toLowerCase().includes(query) || file.text.toLowerCase().includes(query))).slice(0, 5);
+    const records: LocalRecord[] = hits.map((file) => {
+      const matchAt = file.text.toLowerCase().indexOf(query);
+      const start = matchAt < 0 ? 0 : Math.max(0, matchAt - 500);
+      const excerpt = file.text.slice(start, start + 1600);
+      return { kind: "file", id: file.id, title: file.name, text: excerpt, projectId: file.projectId, updatedAt: file.updatedAt ?? file.createdAt, source: file.partial ? "document excerpt · partial extraction" : "document excerpt" };
+    });
+    const output = records.length ? records.map((file) => "[" + file.title + " · " + file.id + "] " + (file.text ?? "")).join("\n\n") : "No matching accessible documents.";
+    return { ok: true, output, records };
   }
   return { ok: false, error: "That tool is not available." };
 }
