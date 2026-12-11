@@ -46,6 +46,7 @@ export function knownBrandLogo(host: string | undefined): string {
     "api.openai.com": "openai", "openai.com": "openai", "chatgpt.com": "openai",
     "api.anthropic.com": "claude", "anthropic.com": "claude", "claude.ai": "claude",
     "api.x.ai": "grok", "x.ai": "grok", "grok.com": "grok",
+    "api.groq.com": "groq", "groq.com": "groq",
     "generativelanguage.googleapis.com": "gemini", "aistudio.google.com": "gemini", "gemini.google.com": "gemini",
     "openrouter.ai": "openrouter", "api.github.com": "github", "github.com": "github",
     "api.notion.com": "notion", "notion.so": "notion", "www.notion.so": "notion",
