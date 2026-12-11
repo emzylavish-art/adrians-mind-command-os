@@ -332,11 +332,12 @@ export function ServiceBoard({
   return (
     <div className="intelligence-main" data-testid="plugins-pane">
     {(() => {
-      const readyState = (state: string) => state === "Key present" || state === "Connected" || state === "API token present";
+      const readyState = (state: string) => state === "Connected";
       const rows = services.filter((service) => catalogBand(service.name) !== "Models");
       const unresolved = (state: string) => state === "Checking" || state === "Status unavailable" || state.includes("review access");
       const connected = rows.filter((service) => (readyState(service.state) || oauthByName[service.name]?.state === "connected") && catalogBand(service.name) !== "Models");
-      const waiting = rows.filter((service) => !connected.includes(service) && !unresolved(service.state));
+      const configured = rows.filter(service => !connected.includes(service) && ["Key present", "API token present"].includes(service.state));
+      const waiting = rows.filter((service) => !connected.includes(service) && !configured.includes(service) && !unresolved(service.state));
       const needsSetupCount = waiting.filter((service) => !["Off", "Setup unavailable"].includes(service.state)).length;
       const needle = catalogQuery.trim().toLowerCase();
       const matchesSearch = (service: Service) => !needle || `${service.name} ${service.detail}`.toLowerCase().includes(needle);
@@ -365,6 +366,7 @@ export function ServiceBoard({
           </div>
           <div className="plugin-marketplace-summary" role="group" aria-label="Integration connection summary">
             <span><strong>{connected.length}</strong><small>Connected</small></span>
+            <span><strong>{configured.length}</strong><small>Configured · unverified</small></span>
             <span><strong>{savedMcp.length}</strong><small>MCP servers</small></span>
             <span><strong>{providers.length}</strong><small>Model providers</small></span>
             <span><strong>{needsSetupCount}</strong><small>Needs setup</small></span>
@@ -389,6 +391,7 @@ export function ServiceBoard({
             if (action === "unavailable") return <span className="text-xs text-muted">{status?.detail || "Setup unavailable"}</span>;
             return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy !== null} onClick={() => connectOauth(name)}>{action === "reconnect" ? "Reconnect" : "Connect"}</button>;
           }} />}</div>
+          {configured.length > 0 && <section className="intelligence-group" aria-label="Configured but not verified"><h3>Configured · awaiting verification</h3><p className="text-sm text-muted">Credentials or tokens are present. This is not proof of a successful live connection.</p><div className="service-board plugin-links">{configured.filter(matchesSearch).map(renderService)}</div></section>}
           <section className="intelligence-group" aria-label="Model providers">
             <h3>Model providers</h3>
             {matchesSearch(grok) && <p className="text-sm">{grok.name} · {grok.state}</p>}
@@ -423,9 +426,9 @@ export function ServiceBoard({
           </div>
           <aside className="plugins-dashboard-rail" aria-label="Integration overview">
             <section className="plugins-rail-card" aria-label="Your connections">
-              <div className="plugins-rail-heading"><div><h3>Your connections</h3><p>Live account status</p></div><span className="plugins-live-dot" aria-label="Status data loaded" /></div>
+              <div className="plugins-rail-heading"><div><h3>Your connections</h3><p>Verified connection snapshot</p></div><span className="plugins-live-dot" aria-label="Connection data loaded" /></div>
               <div className="plugins-connection-grid">{connected.slice(0,8).map(service => <div className="plugins-connection-item" key={service.name}><ServiceMark name={service.name}/><span>{service.name}</span><i aria-hidden="true"/></div>)}</div>
-              <p className="plugins-rail-footnote">{connected.length} connected · {waiting.length} awaiting setup</p>
+              <p className="plugins-rail-footnote">{connected.length} verified · {configured.length} configured, unverified · {waiting.length} awaiting setup</p>
               <button type="button" className="plugins-rail-link" onClick={() => setShowWaiting(true)}>Manage connection status <span aria-hidden="true">→</span></button>
             </section>
             <section className="plugins-rail-card" aria-label="Quick actions">

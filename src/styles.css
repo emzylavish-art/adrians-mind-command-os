@@ -7838,8 +7838,8 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
   height: 0.58rem;
   flex: 0 0 auto;
   border-radius: 50%;
-  background: #22c55e;
-  box-shadow: 0 0 0 0.28rem color-mix(in srgb, #22c55e 14%, transparent);
+  background: var(--mind-accent);
+  box-shadow: 0 0 0 0.28rem color-mix(in srgb, var(--mind-accent) 14%, transparent);
 }
 .main-stage [data-testid="plugins-pane"] .plugins-connection-grid {
   display: grid;
