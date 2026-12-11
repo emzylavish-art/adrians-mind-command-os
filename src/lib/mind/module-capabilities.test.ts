@@ -79,5 +79,9 @@ describe("module capability registry", () => {
       connectionRevision: undefined,
       operationRevision: undefined,
     }]), /requires current connection and operation revisions/);
+    assert.throws(() => createModuleCapabilityRegistry([{
+      ...capability,
+      execute: undefined,
+    }]), /requires an executable handler/);
   });
 });
