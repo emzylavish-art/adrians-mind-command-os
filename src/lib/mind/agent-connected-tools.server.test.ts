@@ -91,6 +91,16 @@ describe("registered connected read capabilities", () => {
     assert.deepEqual(tools, []);
   });
 
+  it("does not advertise a stale ready state when the bearer credential is missing", async () => {
+    const missingCredential = connection({ hasToken: false });
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [missingCredential],
+      call: async () => { throw new Error("A missing credential must never be dispatched."); },
+      isHalted: async () => false,
+    });
+    assert.deepEqual(tools, []);
+  });
+
   it("rechecks the saved connection and operation revision immediately before calling", async () => {
     const saved = connection();
     let listings = 0, calls = 0;
