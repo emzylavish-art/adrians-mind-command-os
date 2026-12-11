@@ -343,6 +343,35 @@ describe("bounded agent", () => {
     assert.doesNotMatch(JSON.stringify(body), /Grok|OpenRouter|GPT-4/);
   });
 
+  it("blocks a second connector call in the same model batch after the first connector result", async () => {
+    let calls = 0, modelRounds = 0;
+    const first: AgentExtraTool = { name: "mcp_docs_search", description: "Search docs", parameters: { type: "object", properties: {} },
+      capability: { id: "docs", module: "integrations", operation: "search", label: "Docs", description: "Docs", permission: "read_only", readiness: "ready", sideEffects: [] },
+      run: async () => { calls++; return { ok: true, text: "private result from docs" }; } };
+    const second: AgentExtraTool = { name: "mcp_drive_search", description: "Search drive", parameters: { type: "object", properties: {} },
+      capability: { id: "drive", module: "integrations", operation: "search", label: "Drive", description: "Drive", permission: "read_only", readiness: "ready", sideEffects: [] },
+      run: async () => { calls++; return { ok: true, text: "private result from drive" }; } };
+    const result = await runBoundedAgent({
+      ws: emptyWorkspace(), goal: "Search connected docs and drive",
+      model: async ({ messages }) => {
+        modelRounds++;
+        if (modelRounds === 1) return { text: "", toolCalls: [
+          { id: "docs-call", name: "mcp_docs_search", arguments: {} },
+          { id: "drive-call", name: "mcp_drive_search", arguments: {} },
+        ] };
+        const toolMessages = messages.filter(message => message.role === "tool");
+        assert.equal(toolMessages.length, 2);
+        assert.match(toolMessages[0]!.role === "tool" ? toolMessages[0]!.content : "", /private result from docs/);
+        assert.match(toolMessages[1]!.role === "tool" ? toolMessages[1]!.content : "", /later connector call is blocked/i);
+        return { text: "Only one external connector was called.", toolCalls: [] };
+      },
+      signal: signal(), autonomy: "ask", halted: false, approved: true, extraTools: [first, second],
+    });
+    assert.equal(result.ok, true);
+    assert.equal(calls, 1);
+    assert.deepEqual(result.log.map(entry => entry.ok), [true, false]);
+  });
+
   it("blocks connected tools after saved local workspace context has been read", async () => {
     let calls = 0, connectorCalls = 0;
     const external: AgentExtraTool = { name: "mcp_docs_search", description: "Read docs", parameters: { type: "object", properties: {} },

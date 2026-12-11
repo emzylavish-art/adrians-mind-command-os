@@ -323,7 +323,7 @@ export async function runBoundedAgent(input: {
       if (extra) {
         let detail = "";
         let ok = false;
-        const hasPriorConnectorResult = messages.some(message =>
+        const hasPriorConnectorResult = [...messages, ...toolResults].some(message =>
           message.role === "tool" && input.extraTools?.some(tool =>
             tool.name === message.name && (!tool.capability || tool.capability.module === "integrations")));
         if (hasPriorConnectorResult) {
