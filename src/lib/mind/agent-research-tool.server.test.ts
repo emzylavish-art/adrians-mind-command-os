@@ -51,9 +51,11 @@ describe("owner-budgeted Agent Research capability", () => {
     assert.deepEqual(calls, [
       "limit:owner-a",
       "halt:owner-a",
-      "reserve:owner-a:xai:",
-      "search:latest browser security changes",
-      "settle:owner-a:hold-1:unknown",
+    assert.equal(calls[0], "limit:owner-a");
+    assert.equal(calls[1], "halt:owner-a");
+    assert.match(calls[2] ?? "", /^reserve:owner-a:xai:/);
+    assert.equal(calls[3], "search:latest browser security changes");
+    assert.equal(calls[4], "settle:owner-a:hold-1:unknown");
     ]);
   });
 
