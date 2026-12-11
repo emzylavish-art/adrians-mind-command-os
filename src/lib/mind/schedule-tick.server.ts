@@ -6,8 +6,10 @@ export async function handleScheduleTick(request: Request, deps: {
   pass?: () => Promise<WorkerPass>;
 } = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
-  if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
-  const expected = deps.token ?? process.env.MIND_SCHEDULE_WORKER_TOKEN;
+  if (request.method !== "POST" && request.method !== "GET") return json({ ok: false, error: "Method not allowed." }, 405);
+  // Vercel Cron invokes GET with Authorization: Bearer $CRON_SECRET.
+  // Manual/hosted POST calls retain their independent worker token.
+  const expected = deps.token ?? (request.method === "GET" ? process.env.CRON_SECRET : process.env.MIND_SCHEDULE_WORKER_TOKEN);
   if (!expected || expected.length < 32) return json({ ok: false, error: "The hosted schedule worker is not configured." }, 503);
   const provided = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || "";
   const left = Buffer.from(expected), right = Buffer.from(provided);

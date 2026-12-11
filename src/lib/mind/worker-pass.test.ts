@@ -144,7 +144,16 @@ it("C5 hosted worker dispatch is explicit, secret-authorized, and bounded", asyn
   const noToken = await handleScheduleTick(new Request("https://fixture.example/api/mind/schedules/tick", { method: "POST" }), { token, pass });
   assert.equal(noToken.status, 401);
   assert.equal(passes, 0);
+  const cronMissing = await handleScheduleTick(new Request("https://fixture.example/api/mind/schedules/tick", { method: "GET" }), { token, pass });
+  assert.equal(cronMissing.status, 401);
+  assert.equal(passes, 0);
+  const cronConfigured = await handleScheduleTick(new Request("https://fixture.example/api/mind/schedules/tick", { method: "GET", headers: { authorization: `Bearer ${token}` } }), { token, pass });
+  assert.equal(cronConfigured.status, 200);
+  assert.equal(passes, 1);
   const configured = await handleScheduleTick(new Request("https://fixture.example/api/mind/schedules/tick", { method: "POST", headers: { authorization: `Bearer ${token}` } }), { token, pass });
   assert.equal(configured.status, 200);
-  assert.equal(passes, 1);
+  assert.equal(passes, 2);
+  const unsupported = await handleScheduleTick(new Request("https://fixture.example/api/mind/schedules/tick", { method: "PUT", headers: { authorization: `Bearer ${token}` } }), { token, pass });
+  assert.equal(unsupported.status, 405);
+  assert.equal(passes, 2);
 });
