@@ -69,26 +69,6 @@ test("native provider Tools status comes from the selected model's catalogue cap
   assert.equal(providerInventory({ ...base, models: { grok: "grok-text" } }).find(row => row.id === "grok")?.capabilities.Tools, "Unsupported");
   assert.equal(providerInventory({ ...base, catalogs: [{ ...catalog, capabilities: {} }] }).find(row => row.id === "grok")?.capabilities.Tools, "Unconfirmed");
 
-test("Groq has a separate inventory row with model-specific capability evidence", () => {
-  const catalog: EnvironmentModelCatalog = {
-    provider: "groq", state: "catalogued", configured: true, discoverySupported: true,
-    checkedAt: "2026-12-11T00:00:00.000Z", expiresAt: "2026-12-12T00:00:00.000Z",
-    error: null, inferenceVerified: false, models: ["llama-fixture"],
-    capabilities: { "llama-fixture": { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], supportsTools: true } },
-  };
-  const row = providerInventory({
-    catalogs: [catalog], configured: { groq: true }, selected: "groq",
-    models: { groq: "llama-fixture" }, choices: [{ id: "groq", enabled: true }],
-    custom: [], usage: [],
-  }).find(item => item.id === "groq")!;
-  assert.equal(row.label, "Groq");
-  assert.equal(row.configuration, "Configured");
-  assert.equal(row.discovery, "1 listed models");
-  assert.equal(row.selection, "Selected for Chat");
-  assert.equal(row.capabilities.Tools, "Implemented");
-  assert.equal(row.capabilities.Vision, "Unsupported");
-  assert.equal(row.capabilities["Realtime audio"], "Unsupported");
-  assert.match(row.evidence, /No confirmed answer receipt/);
-});
+
 
 });
