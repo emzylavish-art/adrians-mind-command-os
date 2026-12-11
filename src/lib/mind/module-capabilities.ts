@@ -72,6 +72,9 @@ export function createModuleCapabilityRegistry(initial: readonly CapabilityRegis
     if (capability.permission === "read_only" && capability.sideEffects.length > 0) {
       throw new Error("A read-only capability cannot declare side effects.");
     }
+    if (capability.readiness === "ready" && typeof capability.execute !== "function") {
+      throw new Error("A ready capability requires an executable handler.");
+    }
     if (capability.permission === "read_only" && capability.readiness === "ready" &&
         (!capability.connectionRevision || !capability.operationRevision) && capability.module === "integrations") {
       throw new Error("A ready integration read capability requires current connection and operation revisions.");
