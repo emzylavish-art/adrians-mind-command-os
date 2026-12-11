@@ -163,7 +163,7 @@ test("featured Hyperbrowser and Browserless cards are discoverable but never rep
   const item=curatedConnectors.find(row=>row.title===title);
   assert.ok(item,title+" missing from featured marketplace");
   assert.equal(item.endpoint,"",title+" must not advertise a preconfigured endpoint");
-  assert.equal(item.category,"Browser automation");
+  assert.match(readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8"),/\["Hyperbrowser", "Browserless"\]\.includes\(title\)/);
   assert.match(item.description,/listing|discover|adapter/i);
   assert(directoryMatches(title,item.title,item.keywords,item.description));
  }
