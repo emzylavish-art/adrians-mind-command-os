@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  createAgentReadOnlyTools,
+} from "./agent-connected-tools.server.ts";
+import {
+  callCustomConnection,
+  type ConnectionDb,
+  type PublicConnection,
+} from "./custom-connection.ts";
+
+function connection(overrides: Partial<PublicConnection> = {}): PublicConnection {
+  return {
+    id: "11111111-2222-4333-8444-555555555555",
+    label: "Gmail read connector",
+    kind: "mcp",
+    host: "mcp.example.test",
+    method: "MCP",
+    auth: "bearer",
+    hasToken: true,
+    enabled: true,
+    state: "ready",
+    revision: "connection-r1",
+    operations: [{
+      name: "list_messages",
+      description: "List inbox messages",
+      compatible: true,
+      inputSchema: {
+        type: "object",
+        properties: { query: { type: "string" } },
+        required: ["query"],
+      },
+      annotations: { readOnlyHint: true },
+      revision: "operation-r1",
+    }],
+    error: "",
+    ...overrides,
+  };
+}
+
+const db = {} as ConnectionDb;
+const signal = () => new AbortController().signal;
+
+describe("registered connected read capabilities", () => {
+  it("registers an owner-scoped read tool with revision and permission metadata", async () => {
+    const saved = connection();
+    const calls: Parameters<typeof callCustomConnection>[0][] = [];
+    const call: typeof callCustomConnection = async input => {
+      calls.push(input);
+      return {
+        ok: true, status: "ok", text: "Two unread emails.", connection: saved,
+        transport: null, rpc: null,
+      };
+    };
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async (_db, owner) => {
+        assert.equal(owner, "owner-a");
+        return [saved];
+      },
+      call,
+      isHalted: async owner => { assert.equal(owner, "owner-a"); return false; },
+    });
+    assert.equal(tools.length, 1);
+    const tool = tools[0]!;
+    assert.equal(tool.name, "mcp_8a0a1e9d_list_messages");
+    assert.equal(tool.capability?.module, "integrations");
+    assert.equal(tool.capability?.permission, "read_only");
+    assert.equal(tool.capability?.readiness, "ready");
+    assert.deepEqual(tool.capability?.sideEffects, []);
+    assert.equal(tool.capability?.connectionRevision, "connection-r1");
+    assert.equal(tool.capability?.operationRevision, "operation-r1");
+
+    const result = await tool.run({ query: "unread" }, signal());
+    assert.deepEqual(result, { ok: true, text: "Two unread emails." });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.userId, "owner-a");
+    assert.equal(calls[0]?.confirmed, true);
+    assert.equal(calls[0]?.expectedRevision, "connection-r1");
+    assert.equal(calls[0]?.reviewedRevision, "operation-r1");
+    assert.equal(calls[0]?.args?.query, "unread");
+  });
+
+  it("does not register unclassified MCP writes or HTTP POST operations", async () => {
+    const unclassified = connection({ operations: [{ ...connection().operations[0]!, annotations: {} }] });
+    const post = connection({ id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", kind: "http", method: "POST" });
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [unclassified, post],
+      call: async () => { throw new Error("No write capability may be called."); },
+      isHalted: async () => false,
+    });
+    assert.deepEqual(tools, []);
+  });
+
+  it("rechecks the saved connection and operation revision immediately before calling", async () => {
+    const saved = connection();
+    let listings = 0, calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => {
+        listings++;
+        return [listings === 1 ? saved : connection({ revision: "connection-r2" })];
+      },
+      call: async () => {
+        calls++;
+        throw new Error("A stale capability must not dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const result = await tools[0]!.run({ query: "unread" }, signal());
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /permission changed/);
+  });
+});
