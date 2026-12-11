@@ -37,7 +37,7 @@ export function buildSpeakModelRouting(input: {
   providerModels: Record<string, string>;
   voiceStages: { inputProvider: string; outputProvider: string };
   grokConfigured: boolean | null;
-  liveProviders: Readonly<Record<string, boolean | undefined>>;
+  liveProviders: { openai?: boolean };
   customProviders: readonly { id: string; label: string; host: string; hasKey: boolean; status: string }[];
   freeOnly: boolean;
 }): {
