@@ -269,7 +269,7 @@ test("saved Groq model discovery and tool rounds use only the matching owner's e
           model: "llama-fixture-reported",
           choices: [{ message: { content: "", tool_calls: [{
             id: "groq-call-1", type: "function",
-            function: { name: "mcp_docs_search", arguments: "{\\"query\\":\\"release notes\\"}" },
+            function: { name: "mcp_docs_search", arguments: JSON.stringify({ query: "release notes" }) },
           }] } }],
           usage: { prompt_tokens: 37, completion_tokens: 9 },
         }),
