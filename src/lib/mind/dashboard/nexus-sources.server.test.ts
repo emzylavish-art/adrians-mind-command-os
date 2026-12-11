@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { projectMcpHealthRecords, projectProviderHealthRecords } from "./nexus-sources.server.ts";
+import { projectEnvironmentProviderRecords, projectMcpHealthRecords, projectProviderHealthRecords } from "./nexus-sources.server.ts";
 import type { PublicAiProvider } from "../ai-provider-config.server.ts";
 import type { PublicConnection } from "../custom-connection.ts";
+import type { EnvironmentModelCatalog } from "../environment-model-catalog.ts";
 
 test("provider projection separates saved credentials, catalogue and successful inference evidence", () => {
   const rows = [{
@@ -95,4 +96,52 @@ test("MCP projection preserves discovery and explicit read-only state without cl
   assert.equal(result[1]?.state, "attention");
   const serialized = JSON.stringify(result);
   assert.doesNotMatch(serialized, /private\.example|other\.example|DO_NOT_EXPOSE/);
+});
+
+test("environment provider projection separates configuration, catalogue discovery and inference", () => {
+  const rows = [{
+    provider: "openai",
+    configured: true,
+    discoverySupported: true,
+    state: "catalogued",
+    models: ["gpt-fixture", "gpt-fixture-mini"],
+    capabilities: {},
+    checkedAt: "2026-12-11T11:00:00.000Z",
+    expiresAt: "2026-12-12T11:00:00.000Z",
+    error: null,
+    inferenceVerified: false,
+  }, {
+    provider: "grok",
+    configured: true,
+    discoverySupported: true,
+    state: "stale",
+    models: ["grok-fixture"],
+    capabilities: {},
+    checkedAt: "2026-12-09T11:00:00.000Z",
+    expiresAt: "2026-12-10T11:00:00.000Z",
+    error: "DO_NOT_EXPOSE",
+    inferenceVerified: false,
+  }, {
+    provider: "ollama",
+    configured: false,
+    discoverySupported: false,
+    state: "unconfigured",
+    models: [],
+    capabilities: {},
+    checkedAt: null,
+    expiresAt: null,
+    error: null,
+    inferenceVerified: false,
+  }] as EnvironmentModelCatalog[];
+  const result = projectEnvironmentProviderRecords(rows);
+  assert.equal(result.length, 3);
+  assert.equal(result[0]?.state, "saved");
+  assert.match(result[0]?.detail || "", /2 models listed/);
+  assert.match(result[0]?.detail || "", /successful inference not verified/);
+  assert.equal(result[1]?.state, "attention");
+  assert.match(result[1]?.detail || "", /Catalogue stale/);
+  assert.equal(result[2]?.state, "unavailable");
+  assert.match(result[2]?.facts?.find(fact => fact.label === "Successful inference")?.value || "", /Not verified/);
+  const serialized = JSON.stringify(result);
+  assert.doesNotMatch(serialized, /DO_NOT_EXPOSE|secret|api\.openai\.com/);
 });
