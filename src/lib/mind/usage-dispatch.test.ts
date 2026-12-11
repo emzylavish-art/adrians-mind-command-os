@@ -226,7 +226,10 @@ test("C5 actual orchestration records two helpers and one primary without losing
       sanitizeAttachments: () => [], parseModeInstruction, parseModelTierField: () => ({ ok: true }), resolveRequestedRoute: () => ({ ok: true, route: null }),
       parseCustomProviderChoice: () => ({ ok: true, model: "primary" }), isHistory: () => true, isNote: () => true,
       checkTurnSize: () => ({ ok: true }), envCheck: () => ({ ok: true }),
-      assembleTurn: (body: { consultHelp: string }) => ({ ok: true, messages: [{ role: "system", content: body.consultHelp }], usedIds: [] }),
+      assembleTurn: (body: { consultHelp: string; text: string }) => ({ ok: true, messages: [
+        { role: "system", content: body.consultHelp },
+        { role: "user", content: body.text },
+      ], usedIds: [] }),
       toAdapterMessages: (messages: unknown[]) => ({ ok: true, messages }),
       askConnectedModule: async (_owner: string, id: string, _text: string, mark: () => void) => {
         calls.push(id); mark();
