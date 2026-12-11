@@ -172,8 +172,8 @@ export function createAgentWorkspaceReadTools(workspace: Workspace): AgentExtraT
     additionalProperties: false,
   };
   const definitions: {
-    name: "list_projects" | "search_notes" | "search_files";
-    module: "projects" | "memory" | "files";
+    name: "list_projects" | "search_notes" | "search_files" | "list_project_tasks";
+    module: "projects" | "memory" | "files" | "build";
     operation: string;
     label: string;
     description: string;
@@ -188,6 +188,19 @@ export function createAgentWorkspaceReadTools(workspace: Workspace): AgentExtraT
       description: "List project names and descriptions from the current owner-authorized agent context.",
       localTool: "list_projects",
       inputSchema: { type: "object", properties: {}, required: [] },
+    },
+    {
+      name: "list_project_tasks",
+      module: "build",
+      operation: "list_tasks",
+      label: "Build",
+      description: "List tasks and their current todo, doing or done status from the projects already authorized for this agent conversation. This is read-only.",
+      localTool: "list_project_tasks",
+      inputSchema: {
+        type: "object",
+        properties: { query: { type: "string", minLength: 1, maxLength: 80 } },
+        required: [],
+      },
     },
     {
       name: "search_notes",
