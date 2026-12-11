@@ -84,6 +84,40 @@ function limited(req) {
 }
 
 
+async function readBoundedResponse(response, maxBytes) {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error("A GitHub research response exceeded the local evidence limit.");
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("A GitHub research response exceeded the local evidence limit.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
 async function githubJson(url, signal, maxBytes = 500_000) {
   const response = await fetch(url, {
     method: "GET",
@@ -95,8 +129,7 @@ async function githubJson(url, signal, maxBytes = 500_000) {
       "user-agent": "AdrianMindOS-LocalOpenClawResearch/1.0",
     },
   });
-  const raw = await response.text();
-  if (Buffer.byteLength(raw, "utf8") > maxBytes) throw new Error("A GitHub research response exceeded the local evidence limit.");
+  const raw = await readBoundedResponse(response, maxBytes);
   if (!response.ok) {
     if (response.status === 403 || response.status === 429) throw new Error("GitHub public API rate limit or access policy prevented local research. Retry after the reset window.");
     if (response.status === 404) throw new Error("The public GitHub repository or one of its source records was not found.");
