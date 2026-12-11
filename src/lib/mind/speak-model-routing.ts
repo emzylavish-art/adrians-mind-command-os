@@ -36,13 +36,25 @@ export function buildSpeakModelRouting(input: {
   grokModel: string | null;
   providerModels: Record<string, string>;
   voiceStages: { inputProvider: string; outputProvider: string };
-  speechProviders: readonly ProviderChoice[];
+  grokConfigured: boolean | null;
+  liveProviders: Readonly<Record<string, boolean | undefined>>;
+  customProviders: readonly { id: string; label: string; host: string; hasKey: boolean; status: string }[];
+  freeOnly: boolean;
 }): {
   modelChoices: SpeakModelChoice[];
   selectedModel: string;
   inputLabel: string;
   outputLabel: string;
 } {
+  const speechProviders: ProviderChoice[] = [
+    { id: "xai", label: "xAI", enabled: input.grokConfigured === true && !input.freeOnly, reason: input.grokConfigured === true ? "Cloud speech is disabled by free-only mode." : "The server has not reported xAI speech as ready." },
+    { id: "openai", label: "OpenAI", enabled: input.liveProviders.openai === true && !input.freeOnly, reason: input.liveProviders.openai === true ? "Cloud speech is disabled by free-only mode." : "The server has not reported OpenAI speech as ready." },
+    ...input.customProviders.filter((row) => row.hasKey && (row.host === "api.x.ai" || row.host === "api.openai.com")).map((row) => ({
+      id: `custom:${row.id}`, label: `${row.label} · ${row.host}`,
+      enabled: !input.freeOnly && row.status !== "credentials_rejected" && row.status !== "billing_required",
+      reason: input.freeOnly ? "Cloud speech is disabled by free-only mode." : row.status === "credentials_rejected" || row.status === "billing_required" ? "This provider needs connection repair before it can be selected." : "The selected provider is checked when used.",
+    })),
+  ];
   const modelChoices: SpeakModelChoice[] = [
     ...input.logicRoutes.map((route) => ({
       id: `logic::${route.id}`,
@@ -109,10 +121,10 @@ export function buildSpeakModelRouting(input: {
 
   const inputLabel = input.voiceStages.inputProvider === "handy"
     ? "Local Handy"
-    : input.speechProviders.find((choice) => choice.id === input.voiceStages.inputProvider)?.label ?? input.voiceStages.inputProvider;
+    : speechProviders.find((choice) => choice.id === input.voiceStages.inputProvider)?.label ?? input.voiceStages.inputProvider;
   const outputLabel = input.voiceStages.outputProvider === "browser"
     ? "Browser speech"
-    : input.speechProviders.find((choice) => choice.id === input.voiceStages.outputProvider)?.label ?? input.voiceStages.outputProvider;
+    : speechProviders.find((choice) => choice.id === input.voiceStages.outputProvider)?.label ?? input.voiceStages.outputProvider;
 
   return { modelChoices, selectedModel, inputLabel, outputLabel };
 }
