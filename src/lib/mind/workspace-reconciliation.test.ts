@@ -191,14 +191,18 @@ test("missing common ancestor never guesses whether a missing record was deleted
 });
 
 test("missing-ancestor tool settings have an explicit resolvable conflict instead of an invisible sync hold", () => {
-  const local = { ...emptyWorkspace(), toolPermissions: { search_notes: true } };
-  const server = { ...emptyWorkspace(), toolPermissions: { search_notes: false } };
+  const local = { ...emptyWorkspace(), toolPermissions: { search_notes: true, search_files: true, list_project_tasks: true, list_agents: true, list_schedules: true } };
+  const server = { ...emptyWorkspace(), toolPermissions: { search_notes: false, search_files: false, list_project_tasks: false, list_agents: false, list_schedules: false } };
   const merged = reconcileServerWorkspace(local, server, null);
   assert.equal(merged.needsReview, true);
   const conflict = merged.workspace.syncConflicts![0];
   assert.equal(conflict.collection, "workspace");
   const resolved = resolveWorkspaceConflict(merged.workspace, conflict.id, "remote");
   assert.equal(resolved.toolPermissions?.search_notes, false);
+  assert.equal(resolved.toolPermissions?.search_files, false);
+  assert.equal(resolved.toolPermissions?.list_project_tasks, false);
+  assert.equal(resolved.toolPermissions?.list_agents, false);
+  assert.equal(resolved.toolPermissions?.list_schedules, false);
   assert.equal(resolved.syncConflicts?.length, 0);
 });
 
