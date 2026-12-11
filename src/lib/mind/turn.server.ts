@@ -16,7 +16,7 @@ import type { ModelCapabilities } from "./model-capabilities.ts";
 import type { SkillApplicationReceipt } from "./skill-activation.ts";
 import { runBoundedAgent, type AgentMessage } from "./agent.ts";
 import { createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
-import { createAgentReadOnlyTools, selectRelevantConnectedTools } from "./agent-connected-tools.server.ts";
+import { createAgentReadOnlyTools, selectRelevantConnectedTools, shouldUseConnectedReadTools } from "./agent-connected-tools.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
 import { isOpenRouterFreeModel } from "./provider-catalog.ts";
@@ -748,7 +748,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       const hasSavedContext = assembled.usedIds.length > 0 || memoryContext.length > 0
         || [body.botKnowledge, body.projectInstructions, body.projectContext, body.skillApplications,
           body.knowledgePassages, body.checkpoints].some(hasContextValue)
-        || Boolean(consultHelp);
+;
       if (!images.length && !hasImagesInHistory && !hasSavedContext) {
         const toolReady = await validateCustomAgentProviderSelection(userId, chosen, { freeOnly: body.freeOnly === true, options: { controls: { answerTokens: controls.controls.answerTokens ?? 500 } } });
         if (toolReady.ok) {
@@ -882,6 +882,120 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       const history = Array.isArray(body.history) ? body.history.filter(isHistory) : [];
       const context = directTurnContext(body, text, history, consultHelp, { model: primary.model, capabilities: selectedCapabilities });
       if (!context.ok) return json(context, 400);
+      if ((requestedProvider === "nemotron" || requestedProvider === "openrouter") && shouldUseConnectedReadTools(text)) {
+        const hasPrivateContext = context.usedIds.length > 0
+          || (Array.isArray(body.memoryContext) && body.memoryContext.length > 0)
+          || [body.skillApplications, body.projectContext, body.projectInstructions, body.botKnowledge,
+            body.knowledgePassages, body.checkpoints].some(hasContextValue);
+        if (!hasPrivateContext) {
+          let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
+          try {
+            const { databaseConfigured } = await import("./mcp/registry-store.ts");
+            const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
+            extraTools = selectRelevantConnectedTools(await createAgentReadOnlyTools(userId, db), text);
+          } catch {
+            // No registry proof means no remote tools are advertised; normal provider chat remains available.
+          }
+          if (extraTools.length > 0) {
+            if (selectedCapabilities?.supportsTools !== true) {
+              return json({ ok: false, dispatched: false, provider: "openrouter",
+                error: "The selected OpenRouter model has no verified tool-calling capability in the current model catalogue. Choose a model marked as tool-capable; no tool or model request was sent." }, 409);
+            }
+            if (body.freeOnly === true && !isOpenRouterFreeModel(primary.model)) {
+              return json({ ok: false, dispatched: false, provider: "openrouter",
+                error: "Free-only mode requires an explicitly free OpenRouter model. No model or tool request was sent." }, 403);
+            }
+            if (isOpenRouterFreeModel(primary.model)) {
+              try {
+                const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
+                let snapshot = await readFinancialSnapshot(userId).catch(() => null);
+                let verified = snapshot?.verifiedFreeModels.some(row =>
+                  row.provider === "openrouter" && row.model === primary.model && Date.parse(row.expiresAt) > Date.now()) === true;
+                if (!verified) {
+                  const refreshed = await refreshVerifiedFreePricing(userId);
+                  snapshot = await readFinancialSnapshot(userId).catch(() => null);
+                  verified = refreshed.ok && snapshot?.verifiedFreeModels.some(row =>
+                    row.provider === "openrouter" && row.model === primary.model && Date.parse(row.expiresAt) > Date.now()) === true;
+                }
+                if (!verified) return json({ ok: false, dispatched: false, provider: "openrouter",
+                  error: "The selected OpenRouter free model could not be verified at zero price. No model or tool request was sent." }, 503);
+              } catch {
+                return json({ ok: false, dispatched: false, provider: "openrouter",
+                  error: "OpenRouter free pricing could not be verified. No model or tool request was sent." }, 503);
+              }
+            }
+            setPrimaryContext(context.messages, primary.model);
+            const blocked = await preflight(primaryDispatchContext, undefined, false);
+            if (blocked) return blocked;
+            return providerResponse(async (onDelta, signal) => {
+              const timed = boundAbortSignal(signal, Math.max(1_000, Math.min(chatTurnTimeoutMs(), 28_000)));
+              try {
+                const budgeted = createBudgetedAgentModel({
+                  ownerId: userId,
+                  apiKey: process.env.OPENROUTER_API_KEY!.trim(),
+                  signal: timed.signal,
+                  provider: "openrouter",
+                  operationId: taskId,
+                  taskId,
+                  projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+                  options: { model: primary.model, temperature: 0.2, max_tokens: controls.controls.answerTokens ?? 500 },
+                  extraTools,
+                  includeBuiltinTools: false,
+                  freeOnly: body.freeOnly === true,
+                }, { onDispatch: markPrimaryDispatched });
+                const initialMessages: AgentMessage[] = context.messages.map(message => ({
+                  role: message.role,
+                  content: message.content,
+                }));
+                const result = budgeted.finish(await runBoundedAgent({
+                  ws: emptyWorkspace(),
+                  goal: text,
+                  model: budgeted.model,
+                  signal: timed.signal,
+                  autonomy: "ask",
+                  halted: false,
+                  approved: true,
+                  extraTools,
+                  includeBuiltinTools: false,
+                  initialMessages,
+                  deadlineMs: Math.max(1_000, Math.min(chatTurnTimeoutMs() - 1_000, 25_000)),
+                  beforeStep: async () => {
+                    const permission = await assertCurrentMemoryContext(userId, body);
+                    if (!permission.ok) throw new Error(permission.error);
+                  },
+                }));
+                if (result.ok && result.text) onDelta(result.text);
+                const lastRound = result.modelRounds.at(-1);
+                return {
+                  ok: result.ok,
+                  ...(result.ok ? { text: result.text } : { error: result.error || "The connected tool run did not complete." }),
+                  model: lastRound?.reportedModel || primary.model,
+                  provider: "openrouter",
+                  requestedModel: primary.model,
+                  requestId: lastRound?.requestId ?? null,
+                  usage: lastRound?.usage ?? null,
+                  modelRounds: result.modelRounds,
+                  toolLog: result.log,
+                  usedIds: context.usedIds,
+                  contextReceipt: context.contextReceipt,
+                  skillReceipts: context.skillReceipts,
+                  consultation,
+                  delivery: "buffered" as const,
+                  memorySaved: false,
+                  savedMemoryId: null,
+                };
+              } finally {
+                timed.cleanup();
+              }
+            }, result => result.ok ? {
+              text: result.text, model: result.model, provider: result.provider, requestedModel: primary.model,
+              requestId: result.requestId ?? null, usage: result.usage ?? null, modelRounds: result.modelRounds,
+              toolLog: result.toolLog, usedIds: context.usedIds, contextReceipt: context.contextReceipt,
+              skillReceipts: context.skillReceipts, consultation, delivery: "buffered",
+            } : { error: result.error || "The connected tool run did not complete.", provider: "openrouter", requestedModel: primary.model }, request.signal);
+          }
+        }
+      }
       if ((requestedProvider === "nemotron" || requestedProvider === "openrouter") && !process.env.OPENROUTER_API_KEY?.trim()) {
         return json({ ok: false, error: "OpenRouter is selected, but no OpenRouter key is connected. Nothing was sent.", provider: requestedProvider }, 503);
       }
