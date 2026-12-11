@@ -102,8 +102,8 @@ export function helpRequest(question: string, role: ConsultRole = "analysis"): s
   return `Answer this request with the information you have. ${roleInstruction} Do not ask what the answer will be used for.\n\n${asked}`;
 }
 export function consultTaskRoles(question: string): ConsultRole[] {
-  if (/\b(debug|code|coding|implement|implementation|regression|refactor|architecture)\b/i.test(question)) return ["implementation", "critique"];
-  if (/\b(research|evidence|sources|verify|investigate|compare|tradeoffs?|decision|analy[sz]e|review)\b/i.test(question) || question.length > 800) return ["evidence", "critique"];
+  if (/\b(debug|code|coding|implement|implementation|regression|refactor|architecture|troubleshoot|integration|migrate|deployment|deploy)\b/i.test(question)) return ["implementation", "critique"];
+  if (/\b(research|evidence|sources|verify|investigate|compare|tradeoffs?|decision|analy[sz]e|review|audit|due diligence|fact[- ]?check|security review|multi[- ]?step|end[- ]to[- ]end|blueprint)\b/i.test(question)) return ["evidence", "critique"];
   return [];
 }
 export function planModelConsult(input: {
