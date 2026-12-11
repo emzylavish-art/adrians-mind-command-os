@@ -94,59 +94,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  dependency-remediation-preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/agent-provider-tool-routing'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: true
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24.24.0"
-          cache: npm
-      - run: npm ci
-      - name: Resolve only semver-compatible npm audit fixes (no force, no package.json edits)
-        continue-on-error: true
-        run: |
-          set +e
-          npm audit fix --package-lock-only 2>&1 | tee "$RUNNER_TEMP/npm-audit-fix.log"
-          status=${PIPESTATUS[0]}
-          printf '%s\n' "$status" > "$RUNNER_TEMP/npm-audit-fix.exit"
-          exit 0
-      - name: Commit lockfile remediation only after a clean audit
-        run: |
-          test "$(cat "$RUNNER_TEMP/npm-audit-fix.exit")" = "0"
-          npm audit --json > "$RUNNER_TEMP/npm-audit-after.json" || true
-          node -e 'const a=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); const total=a.metadata?.vulnerabilities?.total; console.log("Post-fix vulnerability count:", total); if(total!==0) process.exit(1);' "$RUNNER_TEMP/npm-audit-after.json"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          if ! git diff --cached --quiet; then
-            git commit -m "fix(deps): remediate npm audit advisories"
-            git push origin HEAD:refs/heads/fix/agent-provider-tool-routing
-          fi
-      - name: Capture post-fix advisory metadata
-        if: always()
-        run: |
-          npm audit --json > "$RUNNER_TEMP/npm-audit-after.json" || true
-          mkdir -p "$RUNNER_TEMP/dependency-preview"
-          cp package-lock.json "$RUNNER_TEMP/dependency-preview/package-lock.json"
-          cp "$RUNNER_TEMP/npm-audit-fix.log" "$RUNNER_TEMP/dependency-preview/" || true
-          cp "$RUNNER_TEMP/npm-audit-fix.exit" "$RUNNER_TEMP/dependency-preview/" || true
-          cp "$RUNNER_TEMP/npm-audit-after.json" "$RUNNER_TEMP/dependency-preview/"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: dependency-remediation-preview
-          path: ${{ runner.temp }}/dependency-preview
-          if-no-files-found: error
-          retention-days: 3
-
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 20
