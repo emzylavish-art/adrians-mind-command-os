@@ -82,6 +82,8 @@ it("C2 AA044/090: simple requests make no helper calls, and paid helpers require
   const modules = builtinModules({ grokConfigured: true, providers: { openai: true, openrouter: true }, openrouterModel: "vendor/free:free" });
   const direct = planModelConsult({ orchestrator: "grok", modules, question: "Hello" });
   assert.equal(direct.ok && direct.plan.helpers.length, 0);
+  const longRoutine = planModelConsult({ orchestrator: "grok", modules, question: "Please restate this routine information. ".repeat(30) });
+  assert.equal(longRoutine.ok && longRoutine.plan.helpers.length, 0);
   const complex = planModelConsult({ orchestrator: "grok", modules, question: "Review the implementation and test failure paths" });
   assert.equal(complex.ok && complex.plan.helpers.length, 2);
   if (complex.ok) {
