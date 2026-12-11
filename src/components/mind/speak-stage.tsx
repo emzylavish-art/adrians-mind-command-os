@@ -123,10 +123,6 @@ export function SpeakStage(props: {
   onSelectModel?: (id: string) => void;
   selectedInputProvider?: string;
   selectedOutputProvider?: string;
-  inputProviderChoices?: { id: string; label: string; enabled: boolean; reason?: string }[];
-  outputProviderChoices?: { id: string; label: string; enabled: boolean; reason?: string }[];
-  onSelectInputProvider?: (id: string) => void;
-  onSelectOutputProvider?: (id: string) => void;
   onStopSelected?: () => void;
   onOutputSettings?: (muted: boolean, volume: number) => void;
   onVoice: (voice: XaiBuiltinVoice) => void;
@@ -528,16 +524,11 @@ export function SpeakStage(props: {
                 {props.modelChoices.map(choice => <option key={choice.id} value={choice.id} disabled={!choice.enabled}>{choice.label}{choice.enabled ? "" : " · unavailable"}</option>)}
               </select>
             </label> : null}
-            {props.inputProviderChoices?.length ? <label className="grid min-w-0 gap-1 text-xs text-muted">Speech input
-              <select aria-label="Speak speech input provider" className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-2 text-sm text-fg" value={props.selectedInputProvider || ""} disabled={props.selectedBusy || props.halted || props.live || connecting} onChange={event => props.onSelectInputProvider?.(event.target.value)}>
-                {props.inputProviderChoices.map(choice => <option key={choice.id} value={choice.id} disabled={!choice.enabled}>{choice.label}{choice.enabled ? "" : " · unavailable"}</option>)}
-              </select>
-            </label> : null}
-            {props.outputProviderChoices?.length ? <label className="grid min-w-0 gap-1 text-xs text-muted">Speech output
-              <select aria-label="Speak speech output provider" className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-2 text-sm text-fg" value={props.selectedOutputProvider || ""} disabled={props.selectedBusy || props.halted || props.live || connecting} onChange={event => props.onSelectOutputProvider?.(event.target.value)}>
-                {props.outputProviderChoices.map(choice => <option key={choice.id} value={choice.id} disabled={!choice.enabled}>{choice.label}{choice.enabled ? "" : " · unavailable"}</option>)}
-              </select>
-            </label> : null}
+            <div className="grid min-w-0 gap-2 text-xs text-muted">
+              <p>Speech input: <strong className="text-fg">{props.selectedInputProvider || "Not selected"}</strong></p>
+              <p>Speech output: <strong className="text-fg">{props.selectedOutputProvider || "Not selected"}</strong></p>
+              <p>Change speech engines in Settings → Voice. The answer model can be changed here independently.</p>
+            </div>
           </section>
         ) : null}
         {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) props.onStopSelected?.(); else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
