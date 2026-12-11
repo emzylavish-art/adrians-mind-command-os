@@ -26,7 +26,7 @@ export function projectProviderHealthRecords(providers: readonly PublicAiProvide
       && latestExecutionAt && (!inferenceAt || Date.parse(latestExecutionAt) > Date.parse(inferenceAt)));
     const failureIsNewer = Boolean(failedAt && (!inferenceAt || Date.parse(failedAt) > Date.parse(inferenceAt)))
       || executionFailureIsNewer;
-    const blocked = ["credentials_rejected", "failed", "unavailable", "rate_limited", "permission_denied"].includes(provider.status);
+    const blocked = ["credentials_rejected", "failed", "unavailable", "rate_limited", "quota_or_rate_limited", "billing_required", "permission_denied"].includes(provider.status);
     const state: NexusRecord["state"] = blocked || failureIsNewer ? "attention"
       : inferenceAt && provider.inferenceModel ? "observed"
       : provider.hasKey ? "saved" : "unavailable";
@@ -37,7 +37,7 @@ export function projectProviderHealthRecords(providers: readonly PublicAiProvide
       ? "Last successful inference receipt: " + txt(provider.inferenceModel, 180) + " at " + inferenceAt
       : "No confirmed successful inference receipt";
     const statusText = blocked ? "Provider needs attention"
-      : failureIsNewer ? "Latest inference attempt failed after the last success"
+      : failureIsNewer ? inferenceAt ? "Latest provider attempt failed after the last successful inference" : "Latest provider attempt failed; successful inference is not confirmed"
       : provider.hasKey ? "Credential saved; live readiness not implied"
       : "No usable saved credential";
     const detail = [
