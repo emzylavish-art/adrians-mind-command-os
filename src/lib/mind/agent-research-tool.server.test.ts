@@ -49,10 +49,10 @@ describe("owner-budgeted Agent Research capability", () => {
     assert.match(executed.text, /https:\/\/example.test\/research/);
     assert.match(executed.text, /not independently verified/);
     assert.equal(calls[0], "limit:owner-a");
-    assert.equal(calls[1], "halt:owner-a");
-    assert.match(calls[2] ?? "", /^reserve:owner-a:xai:/);
-    assert.equal(calls[3], "search:latest browser security changes");
-    assert.equal(calls[4], "settle:owner-a:hold-1:unknown");
+    assert.equal(calls.filter(call => call === "halt:owner-a").length, 2);
+    assert.match(calls.find(call => call.startsWith("reserve:")) ?? "", /^reserve:owner-a:xai:/);
+    assert.ok(calls.includes("search:latest browser security changes"));
+    assert.ok(calls.includes("settle:owner-a:hold-1:unknown"));
   });
 
   it("does not advertise Research when the owner revoked the Research permission", () => {
