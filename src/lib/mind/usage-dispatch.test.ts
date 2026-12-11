@@ -198,7 +198,8 @@ test("C5 actual orchestration records two helpers and one primary without losing
     const initial: UsageReceipt = { id: `${operationId}/answer`, operationId, stage: "answer", channel: "orchestrator", chatId: "fixture-chat", at: "2026-11-01T00:00:00Z", provider: "custom:fixture:primary", model: "unknown", requestId: null, promptTokens: null, completionTokens: null, outcome: "unconfirmed", dispatched: false };
     const rows = new Map<string, UsageReceipt>([[initial.id, initial]]);
     const calls: string[] = [];
-    const exported: { dispatch?: (request: Request, owner: string, body: unknown, mark: () => void, usage: UsageReceipt, record: (row: UsageReceipt) => Promise<void>) => Promise<Response> } = {};
+    let primaryFailure = "";
+    const exported: { dispatch?: (request: Request, owner: string, body: unknown, mark: () => void, usage: UsageReceipt, record: (row: UsageReceipt) => Promise<void>, persist?: undefined, onPrimaryFailure?: (error: unknown) => void) => Promise<Response> } = {};
     const record = async (row: UsageReceipt) => { rows.set(row.id, structuredClone(row)); };
     runInNewContext(code, {
       exports: exported, Response, Error, Date, crypto, DEV_USER_ID: "dev-user",
@@ -242,10 +243,10 @@ test("C5 actual orchestration records two helpers and one primary without losing
       },
     });
     const body = { text: "Fixture question", memory: "off", provider: initial.provider, orchestrator: initial.provider, composerMode: "orchestrator", modelTier: "Fast", consult: { helperIds: ["openai", "gemini"], allowPaidHelpers: true } };
-    const response = await exported.dispatch!(new Request("https://fixture.example/api/mind/turn", { method: "POST" }), "fixture-owner", body, () => {}, initial, record);
+    const response = await exported.dispatch!(new Request("https://fixture.example/api/mind/turn", { method: "POST" }), "fixture-owner", body, () => {}, initial, record, undefined, (error) => { primaryFailure = error instanceof Error ? `${error.name}: ${error.message}` : String(error); });
     assert.equal(response.status, 200);
     const streamText = await trackUsageResponse(response, { ...initial, dispatched: true }, record).text();
-    assert.deepEqual(calls, ["openai", "gemini", "primary"], streamText);
+    assert.deepEqual(calls, ["openai", "gemini", "primary"], primaryFailure || streamText);
     assert.equal(rows.size, 3);
     const entries = [...rows.values()].map(row => ({ ...row, kind: row.promptTokens == null || row.completionTokens == null ? "unknown" as const : "actual" as const }));
     assert.deepEqual(usageTotals(entries), { operations: 3, incomplete: unknownHelper ? 1 : 0, knownPromptTokens: unknownHelper ? 14 : 21, knownCompletionTokens: unknownHelper ? 18 : 27 });

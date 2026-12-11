@@ -475,7 +475,7 @@ export async function handleMindTurn(request: Request): Promise<Response> {
   return recoverableTurnResponse({ response, sql, owner: userId, operation: operationId, retain: read.body.temporary !== true && read.body.retainResponse !== false, dispatched: streaming ? () => dispatched : dispatched });
 }
 
-async function dispatchMindTurn(request: Request, userId: string, data: Record<string, unknown>, onDispatched: (stage: "answer" | "helper") => void = () => {}, usage?: UsageReceipt, recordUsage?: (receipt: UsageReceipt) => Promise<void>, persistExecution?: (receipt: ConsultExecutionReceipt) => Promise<void>): Promise<Response> {
+async function dispatchMindTurn(request: Request, userId: string, data: Record<string, unknown>, onDispatched: (stage: "answer" | "helper") => void = () => {}, usage?: UsageReceipt, recordUsage?: (receipt: UsageReceipt) => Promise<void>, persistExecution?: (receipt: ConsultExecutionReceipt) => Promise<void>, onPrimaryFailure?: (error: unknown) => void): Promise<Response> {
   let anyDispatched = false;
   const markDispatched = (stage: "answer" | "helper" = "answer") => { anyDispatched = true; onDispatched(stage); };
   if (request.signal.aborted) return json({ ok: false, error: "This send was canceled before it started.", code: "user_stopped" }, 499);
@@ -1332,7 +1332,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   };
   const safePrimary = async () => {
     try { return await finishPrimary(); }
-    catch { await settlePrimary({ ok: false, dispatched: primaryDispatched }); return json({ ok: false, code: "unknown", error: "The selected request could not be completed. Its outcome is retained for review.", consultation }, 502); }
+    catch (error) { onPrimaryFailure?.(error); await settlePrimary({ ok: false, dispatched: primaryDispatched }); return json({ ok: false, code: "unknown", error: "The selected request could not be completed. Its outcome is retained for review.", consultation }, 502); }
   };
   const finished = consultation.length ? consultationResponse(safePrimary, consultation, request.signal) : await safePrimary();
   return withExecutionReceipts(finished, executions);
