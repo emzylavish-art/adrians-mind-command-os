@@ -7,7 +7,7 @@ import { executeCustomAgentRound, validateCustomAgentProviderSelection } from ".
 
 type GuardResult = { ok: true } | { ok: false; error: string };
 type ModelOptions = { model: string; temperature: number; max_tokens: number; reasoning_effort?: "low" | "medium" | "high" | "xhigh" };
-export type AgentProvider = "xai" | "openrouter" | "custom";
+export type AgentProvider = "xai" | "openai" | "openrouter" | "custom";
 export type AgentModelRoundReceipt = {
   step: number;
   operationId: string;
@@ -55,9 +55,9 @@ export function createBudgetedAgentModel(input: {
 }, deps: AgentDispatchDependencies = {}): { model: AgentModel; operationId: string; finish: (result: AgentRunResult) => BudgetedAgentResult } {
   const operationId = rpcOperationId(input.operationId, "agent");
   const provider = input.provider ?? "xai";
-  const catalogProviderId = provider === "openrouter" ? "openrouter" : "grok";
+  const catalogProviderId = provider === "openrouter" ? "openrouter" : provider === "openai" ? "openai" : "grok";
   const dispatchProviderId = input.savedProviderFinancialProviderId
-    ?? (provider === "openrouter" ? "openrouter" : provider === "custom" ? "custom" : "xai");
+    ?? (provider === "openrouter" ? "openrouter" : provider === "openai" ? "openai" : provider === "custom" ? "custom" : "xai");
   const modelRounds: AgentModelRoundReceipt[] = [];
   let dispatches = 0;
   let failure: { error: string; approvalId?: string; retryable: boolean } | null = null;
@@ -65,7 +65,9 @@ export function createBudgetedAgentModel(input: {
     ? { ok: true as const, key: "owner-saved-provider" }
     : provider === "openrouter"
       ? (process.env.OPENROUTER_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENROUTER_API_KEY.trim() } : { ok: false as const, error: "No OpenRouter key is configured. Nothing was sent." })
-      : resolveXaiInferenceApiKey(process.env));
+      : provider === "openai"
+        ? (process.env.OPENAI_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENAI_API_KEY.trim() } : { ok: false as const, error: "No OpenAI key is configured. Nothing was sent." })
+        : resolveXaiInferenceApiKey(process.env));
 
   const guard = async (messages: AgentMessage[], signal: AbortSignal, revalidateContext?: () => Promise<void>): Promise<GuardResult> => {
     if (signal.aborted) return { ok: false, error: "The agent was stopped before the next model request." };
@@ -152,7 +154,7 @@ export function createBudgetedAgentModel(input: {
         dispatches++;
         receipt.state = "unknown";
         deps.onDispatch?.();
-        const response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {
+        const response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {
           method: "POST", signal: linked, redirect: "error",
           headers: { "content-type": "application/json", authorization: "Bearer " + input.apiKey },
           body: JSON.stringify(body),
