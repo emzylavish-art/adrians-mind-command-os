@@ -60,7 +60,7 @@ export function projectProviderHealthRecords(providers: readonly PublicAiProvide
       facts: [
         { label: "Configuration", value: provider.hasKey ? "Credential saved" : "Unavailable" },
         { label: "Selected model", value: model || "Not selected" },
-        { label: "Inference", value: inferenceAt ? "Receipt recorded" : "Not verified" },
+        { label: "Inference", value: inferenceAt && provider.inferenceModel ? "Receipt recorded" : "Not verified" },
         { label: "Tool calling", value: profile?.supportsTools === true ? "Catalogue-supported" : profile?.supportsTools === false ? "Unsupported" : "Unconfirmed" },
       ],
     };
