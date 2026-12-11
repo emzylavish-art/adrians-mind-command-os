@@ -948,10 +948,13 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                   includeBuiltinTools: false,
                   freeOnly: body.freeOnly === true,
                 }, { onDispatch: markPrimaryDispatched });
-                const initialMessages: AgentMessage[] = context.messages.map(message => ({
-                  role: message.role,
-                  content: message.content,
-                }));
+                const initialMessages: AgentMessage[] = [
+                  { role: "system", content: context.systemPrompt },
+                  ...context.history.map(message => message.role === "assistant"
+                    ? { role: "assistant" as const, content: message.content }
+                    : { role: "user" as const, content: message.content }),
+                  { role: "user", content: text },
+                ];
                 const result = budgeted.finish(await runBoundedAgent({
                   ws: emptyWorkspace(),
                   goal: text,
@@ -993,11 +996,11 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                 timed.cleanup();
               }
             }, result => result.ok ? {
-              text: result.text, model: result.model, provider: result.provider, requestedModel: primary.model,
+              text: "text" in result ? result.text : "", model: result.model, provider: result.provider, requestedModel: primary.model,
               requestId: result.requestId ?? null, usage: result.usage ?? null, modelRounds: result.modelRounds,
               toolLog: result.toolLog, usedIds: context.usedIds, contextReceipt: context.contextReceipt,
               skillReceipts: context.skillReceipts, consultation, delivery: "buffered",
-            } : { error: result.error || "The connected tool run did not complete.", provider: "openrouter", requestedModel: primary.model }, request.signal);
+            } : { error: "error" in result && result.error ? result.error : "The connected tool run did not complete.", provider: "openrouter", requestedModel: primary.model }, request.signal);
           }
         }
       }
@@ -1086,10 +1089,13 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                   extraTools,
                   includeBuiltinTools: false,
                 }, { onDispatch: markPrimaryDispatched });
-                const initialMessages: AgentMessage[] = context.messages.map(message => ({
-                  role: message.role,
-                  content: message.content,
-                }));
+                const initialMessages: AgentMessage[] = [
+                  { role: "system", content: context.systemPrompt },
+                  ...context.history.map(message => message.role === "assistant"
+                    ? { role: "assistant" as const, content: message.content }
+                    : { role: "user" as const, content: message.content }),
+                  { role: "user", content: text },
+                ];
                 const result = budgeted.finish(await runBoundedAgent({
                   ws: emptyWorkspace(),
                   goal: text,
@@ -1131,11 +1137,11 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                 timed.cleanup();
               }
             }, result => result.ok ? {
-              text: result.text, model: result.model, provider: result.provider, requestedModel: primary.model,
+              text: "text" in result ? result.text : "", model: result.model, provider: result.provider, requestedModel: primary.model,
               requestId: result.requestId ?? null, usage: result.usage ?? null, modelRounds: result.modelRounds,
               toolLog: result.toolLog, usedIds: context.usedIds, contextReceipt: context.contextReceipt,
               skillReceipts: context.skillReceipts, consultation, delivery: "buffered",
-            } : { error: result.error || "The connected tool run did not complete.", provider: "openai", requestedModel: primary.model }, request.signal);
+            } : { error: "error" in result && result.error ? result.error : "The connected tool run did not complete.", provider: "openai", requestedModel: primary.model }, request.signal);
           }
         }
       }

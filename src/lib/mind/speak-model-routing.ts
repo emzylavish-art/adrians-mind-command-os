@@ -199,3 +199,118 @@ export function applySpeakModelSelection(
   }
   input.setNotice(`Speak answer model selected: ${chosen.label}. The next voice turn will use this exact provider/model route.`);
 }
+
+
+import {
+  enterStage,
+  failStage,
+  normalizeVoiceConnectError,
+  stageTimeoutMessage,
+  VOICE_STAGE_TIMEOUT_MS,
+  type VoiceConnectStage,
+  type VoiceConnectState,
+} from "./voice/connection-stages.ts";
+import {
+  reduceBargeIn,
+  shouldCutPlayback,
+  SPEAKING_MIN_VISIBLE_MS,
+  type BargeInAction,
+  type BargeInState,
+} from "./voice/barge-in.ts";
+import type { VoiceOverlayPhase } from "@/components/mind/voice-mode-overlay";
+export { createBargeInState, type BargeInAction } from "./voice/barge-in.ts";
+
+type MutableRef<T> = { current: T };
+
+export function createVoiceStageTransitions(input: {
+  stageGenRef: MutableRef<number>;
+  stageTimerRef: MutableRef<number>;
+  overlayOpenRef: MutableRef<boolean>;
+  connectStateRef: MutableRef<VoiceConnectState>;
+  voiceActiveRef: MutableRef<boolean>;
+  speakStageOpenRef: MutableRef<boolean>;
+  clearStageTimeout: () => void;
+  setOverlayPhase: (phase: VoiceOverlayPhase) => void;
+  setOverlayError: (message: string | null) => void;
+  setError: (message: string) => void;
+  setVoiceListening: (listening: boolean) => void;
+  setSpeakCallError: (message: string) => void;
+  stopVoiceSession: () => void;
+  schedule: (callback: () => void, delay: number) => number;
+  cancelTimer: (handle: number) => void;
+}) {
+  function armStageTimeout(stage: Exclude<VoiceConnectStage, "error" | "idle" | "listening">) {
+    const generation = ++input.stageGenRef.current;
+    if (input.stageTimerRef.current) input.cancelTimer(input.stageTimerRef.current);
+    if (!input.overlayOpenRef.current) return;
+    input.stageTimerRef.current = input.schedule(() => {
+      if (generation !== input.stageGenRef.current || !input.overlayOpenRef.current) return;
+      const message = stageTimeoutMessage(stage);
+      const failed = failStage(stage, message);
+      input.connectStateRef.current = failed;
+      input.setOverlayPhase("error");
+      input.setOverlayError(failed.error);
+      input.setError(message);
+      input.stopVoiceSession();
+    }, VOICE_STAGE_TIMEOUT_MS);
+  }
+
+  function publishConnectStage(stage: Exclude<VoiceConnectStage, "error">) {
+    input.connectStateRef.current = enterStage(stage);
+    if (!input.overlayOpenRef.current) return;
+    if (stage === "listening" || stage === "idle") {
+      input.clearStageTimeout();
+      input.setOverlayError(null);
+      input.setOverlayPhase(stage);
+      return;
+    }
+    input.setOverlayPhase(stage);
+    armStageTimeout(stage);
+  }
+
+  function noteConnectFailure(stage: VoiceConnectStage, message: string) {
+    input.clearStageTimeout();
+    input.voiceActiveRef.current = false;
+    const normalized = normalizeVoiceConnectError(new Error(message));
+    const shown = /sign in/i.test(normalized) ? normalized : message;
+    const failed = failStage(stage, shown);
+    input.connectStateRef.current = failed;
+    input.setError(shown);
+    input.setVoiceListening(false);
+    if (input.speakStageOpenRef.current) input.setSpeakCallError(shown);
+    if (input.overlayOpenRef.current) {
+      input.setOverlayPhase("error");
+      input.setOverlayError(failed.error);
+    }
+  }
+
+  return { armStageTimeout, publishConnectStage, noteConnectFailure };
+}
+
+export function createBargeInTransition(input: {
+  bargeRef: MutableRef<BargeInState>;
+  holdInterruptedRef: MutableRef<boolean>;
+  overlayOpenRef: MutableRef<boolean>;
+  voiceSessionRef: MutableRef<{ interruptPlayback: () => void; isOpen: boolean } | null>;
+  interruptSpeakPlayback: () => void;
+  setOverlayPhase: (phase: VoiceOverlayPhase) => void;
+  schedule: (callback: () => void, delay: number) => number;
+}) {
+  return (action: BargeInAction): BargeInState => {
+    const prev = input.bargeRef.current;
+    const next = reduceBargeIn(prev, action);
+    input.bargeRef.current = next;
+    if (!shouldCutPlayback(prev, next)) return next;
+    input.interruptSpeakPlayback();
+    input.voiceSessionRef.current?.interruptPlayback();
+    input.holdInterruptedRef.current = true;
+    if (input.overlayOpenRef.current) input.setOverlayPhase("interrupted");
+    input.schedule(() => {
+      if (!input.holdInterruptedRef.current) return;
+      input.holdInterruptedRef.current = false;
+      input.bargeRef.current = reduceBargeIn(input.bargeRef.current, { type: "resume_listening" });
+      if (input.overlayOpenRef.current && input.voiceSessionRef.current?.isOpen) input.setOverlayPhase("listening");
+    }, SPEAKING_MIN_VISIBLE_MS);
+    return next;
+  };
+}

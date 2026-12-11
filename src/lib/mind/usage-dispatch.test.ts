@@ -241,8 +241,8 @@ test("C5 actual orchestration records two helpers and one primary without losing
     const body = { text: "Fixture question", memory: "off", provider: initial.provider, orchestrator: initial.provider, composerMode: "orchestrator", modelTier: "Fast", consult: { helperIds: ["openai", "gemini"], allowPaidHelpers: true } };
     const response = await exported.dispatch!(new Request("https://fixture.example/api/mind/turn", { method: "POST" }), "fixture-owner", body, () => {}, initial, record);
     assert.equal(response.status, 200);
-    await trackUsageResponse(response, { ...initial, dispatched: true }, record).text();
-    assert.deepEqual(calls, ["openai", "gemini", "primary"]);
+    const streamText = await trackUsageResponse(response, { ...initial, dispatched: true }, record).text();
+    assert.deepEqual(calls, ["openai", "gemini", "primary"], streamText);
     assert.equal(rows.size, 3);
     const entries = [...rows.values()].map(row => ({ ...row, kind: row.promptTokens == null || row.completionTokens == null ? "unknown" as const : "actual" as const }));
     assert.deepEqual(usageTotals(entries), { operations: 3, incomplete: unknownHelper ? 1 : 0, knownPromptTokens: unknownHelper ? 14 : 21, knownCompletionTokens: unknownHelper ? 18 : 27 });

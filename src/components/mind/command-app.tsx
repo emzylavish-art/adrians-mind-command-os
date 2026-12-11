@@ -219,20 +219,10 @@ import {
 import { dictationTranscriptForTestAudio } from "@/lib/mind/voice/test-audio";
 import {
   createVoiceConnectState,
-  enterStage,
   failStage,
   normalizeVoiceConnectError,
-  stageTimeoutMessage,
-  VOICE_STAGE_TIMEOUT_MS,
-  type VoiceConnectStage,
 } from "@/lib/mind/voice/connection-stages";
-import {
-  createBargeInState,
-  reduceBargeIn,
-  shouldCutPlayback,
-  SPEAKING_MIN_VISIBLE_MS,
-  type BargeInAction,
-} from "@/lib/mind/voice/barge-in";
+
 import {
   allowCancel,
   beginFlight,
@@ -295,7 +285,14 @@ import { ModelTierChip } from "@/components/mind/model-tier-chip";
 import { AnchoredCard, MenuCluster, MenuGroup, MenuMotion, MenuShelf, ComposerMore, ModulePickerGroups, finishMenu, menuChip, pinShelf } from "@/components/mind/menu-material";
 import { MODEL_TIERS, type ConcreteModelTier, type ModelTier, type modelTierCatalog } from "@/lib/mind/model-tiers";
 import { catalogForProvider, environmentModelReadiness, type EnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog";
-import { applySpeakModelSelection, buildSpeakModelRouting } from "@/lib/mind/speak-model-routing";
+import {
+  applySpeakModelSelection,
+  buildSpeakModelRouting,
+  createVoiceStageTransitions,
+  createBargeInTransition,
+  createBargeInState,
+} from "@/lib/mind/speak-model-routing";
+import type { BargeInAction } from "@/lib/mind/speak-model-routing";
 import { chosenProvider, failover, providerChoicesWithKeys } from "@/lib/mind/providers";
 import { discoveredCapabilities, mcpToolCallText, parseCustomProviderChoice } from "@/lib/mind/provider-catalog";
 import { emitFailure, mountFailure, surfaceForReport } from "@/lib/mind/failure-mount";
@@ -5886,70 +5883,33 @@ ${message.content}`;
     }
   }
 
-  function armStageTimeout(stage: Exclude<VoiceConnectStage, "error" | "idle" | "listening">) {
-    const gen = ++stageGenRef.current;
-    if (stageTimerRef.current) window.clearTimeout(stageTimerRef.current);
-    if (!overlayOpenRef.current) return;
-    stageTimerRef.current = window.setTimeout(() => {
-      if (gen !== stageGenRef.current) return;
-      if (!overlayOpenRef.current) return;
-      const message = stageTimeoutMessage(stage);
-      const failed = failStage(stage, message);
-      connectStateRef.current = failed;
-      setOverlayPhase("error");
-      setOverlayError(failed.error);
-      setError(message);
-      stopVoiceSession();
-    }, VOICE_STAGE_TIMEOUT_MS);
-  }
+  const { armStageTimeout, publishConnectStage, noteConnectFailure } = createVoiceStageTransitions({
+    stageGenRef,
+    stageTimerRef,
+    overlayOpenRef,
+    connectStateRef,
+    voiceActiveRef,
+    speakStageOpenRef,
+    clearStageTimeout,
+    setOverlayPhase,
+    setOverlayError,
+    setError,
+    setVoiceListening,
+    setSpeakCallError: (message) => setSpeakCall((current) => ({ ...current, error: message })),
+    stopVoiceSession,
+    schedule: (callback, delay) => window.setTimeout(callback, delay),
+    cancelTimer: (handle) => window.clearTimeout(handle),
+  });
 
-  function publishConnectStage(stage: Exclude<VoiceConnectStage, "error">) {
-    const entered = enterStage(stage);
-    connectStateRef.current = entered;
-    if (!overlayOpenRef.current) return;
-    if (stage === "listening" || stage === "idle") {
-      clearStageTimeout();
-      setOverlayError(null);
-      setOverlayPhase(stage === "listening" ? "listening" : "idle");
-      return;
-    }
-    setOverlayPhase(stage);
-    armStageTimeout(stage);
-  }
-
-  function noteConnectFailure(stage: VoiceConnectStage, message: string) {
-    clearStageTimeout();
-    voiceActiveRef.current = false;
-    const normalized = normalizeVoiceConnectError(new Error(message));
-    const shown = /sign in/i.test(normalized) ? normalized : message;
-    const failed = failStage(stage, shown);
-    connectStateRef.current = failed;
-    setError(shown);
-    setVoiceListening(false);
-    if (speakStageOpenRef.current) setSpeakCall((current) => ({ ...current, error: shown }));
-    if (overlayOpenRef.current) {
-      setOverlayPhase("error");
-      setOverlayError(failed.error);
-    }
-  }
-
-  function pushBarge(action: BargeInAction) {
-    const prev = bargeRef.current;
-    const next = reduceBargeIn(prev, action);
-    bargeRef.current = next;
-    if (!shouldCutPlayback(prev, next)) return next;
-    interruptSpeakPlayback();
-    voiceSession.current?.interruptPlayback();
-    holdInterruptedRef.current = true;
-    if (overlayOpenRef.current) setOverlayPhase("interrupted");
-    window.setTimeout(() => {
-      if (!holdInterruptedRef.current) return;
-      holdInterruptedRef.current = false;
-      bargeRef.current = reduceBargeIn(bargeRef.current, { type: "resume_listening" });
-      if (overlayOpenRef.current && voiceSession.current?.isOpen) setOverlayPhase("listening");
-    }, SPEAKING_MIN_VISIBLE_MS);
-    return next;
-  }
+  const pushBarge = createBargeInTransition({
+    bargeRef,
+    holdInterruptedRef,
+    overlayOpenRef,
+    voiceSessionRef: voiceSession,
+    interruptSpeakPlayback,
+    setOverlayPhase,
+    schedule: (callback, delay) => window.setTimeout(callback, delay),
+  });
 
   function commitDictation(action: DictationAction, announce = true) {
     const prev = { ...dictationRef.current, draft: draftRef.current };
