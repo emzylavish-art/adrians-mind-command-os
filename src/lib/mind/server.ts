@@ -814,7 +814,16 @@ export const mcpRegistryTools = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { listRegistryTools, databaseConfigured } = await import("./mcp/registry");
     const db = databaseConfigured() ? await (await import("../db")).getSql() : null;
-    return { tools: await listRegistryTools(context.userId, undefined, { registryDb: db }) };
+    const tools = await listRegistryTools(context.userId, undefined, { registryDb: db });
+    // This is deliberately separate from discovered MCP tools: it reports the
+    // exact owner-scoped read-only capabilities currently admitted to the model loop.
+    const { createAgentReadOnlyTools } = await import("./agent-connected-tools.server.ts");
+    const modelTools = await createAgentReadOnlyTools(context.userId, db);
+    const capabilities = modelTools.flatMap(tool => tool.capability ? [{
+      ...tool.capability,
+      sideEffects: [...tool.capability.sideEffects],
+    }] : []);
+    return { tools, capabilities };
   });
 
 export const mcpRegistryCall = createServerFn({ method: "POST" })
