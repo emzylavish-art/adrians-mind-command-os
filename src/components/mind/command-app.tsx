@@ -57,7 +57,7 @@ import { SurfaceErrorBoundary } from "@/components/mind/surface-error-boundary";
 import { SessionCenter } from "@/components/mind/session-center";
 import { ProjectWorkspace } from "@/components/mind/project-workspace";
 import { projectInstructionsForChat, removeProject } from "@/lib/mind/project-workspace";
-import { loadVoiceStages, VOICE_STAGES_KEY, type VoiceStages } from "@/lib/mind/voice/provider-selection";
+import { loadVoiceStages } from "@/lib/mind/voice/provider-selection";
 import { VoiceProviderSettings } from "@/components/mind/voice-provider-settings";
 import { ModelResponseSettings } from "@/components/mind/model-response-settings";
 import { canRetryAgentRequest, isNativeAgentRead, snapshotAgentRequest, summarizeAgentModelRounds, type AgentRequestSnapshot } from "@/lib/mind/agent-request";
