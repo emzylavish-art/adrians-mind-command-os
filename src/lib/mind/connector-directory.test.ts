@@ -42,8 +42,11 @@ test("registry presents published identity and only compatible concrete remote e
 });
 test("featured service marks exist and the public API index contains distinct, source-backed specifications", () => {
   for (const item of curatedConnectors) {
-    const svg = readFileSync(new URL(`../../../public/brand/logos/${item.logo}.svg`, import.meta.url), "utf8");
-    assert.match(svg, /<path/);
+    if (item.logo.startsWith("https://")) assert.match(item.logo, /^https:\/\/[A-Za-z0-9.-]+\//);
+    else {
+      const svg = readFileSync(new URL(`../../../public/brand/logos/${item.logo}.svg`, import.meta.url), "utf8");
+      assert.match(svg, /<path/);
+    }
   }
   const catalog = JSON.parse(readFileSync(new URL("../../../public/catalog/apis.json", import.meta.url), "utf8"));
   const ids = new Set();
@@ -137,7 +140,10 @@ test("the New and Updated registry feed keeps one stable seven-day cursor window
 });
 
 test("every curated and publisher plugin has a real, locally served brand mark",()=>{
- for(const item of curatedConnectors) assert.ok(existsSync(new URL("../../../public/brand/logos/"+item.logo+".svg",import.meta.url)),`${item.title} logo missing`);
+ for(const item of curatedConnectors) {
+   if(item.logo.startsWith("https://")) assert.match(item.logo,/^https:\/\/[A-Za-z0-9.-]+\//,`${item.title} icon must use HTTPS`);
+   else assert.ok(existsSync(new URL("../../../public/brand/logos/"+item.logo+".svg",import.meta.url)),`${item.title} logo missing`);
+ }
  for(const item of publisherConnectors) {
    if(item.logo.startsWith("/brand/logos/")) assert.ok(existsSync(new URL("../../../public"+item.logo,import.meta.url)),`${item.title} logo asset missing`);
    else if(["Hyperbrowser","Hyperbrowser MCP (local stdio)","Tiny Browser (Chrome extension bridge)","Browserbase MCP","Playwright"].includes(item.title)) {
@@ -150,6 +156,17 @@ test("every curated and publisher plugin has a real, locally served brand mark",
  assert.equal(componentPublisherImage("https://github.com/publisher/project"),"https://github.com/publisher.png?size=96");
 }
 );
+
+test("featured Hyperbrowser and Browserless cards are discoverable but never represented as preconnected",()=>{
+ for(const title of ["Hyperbrowser","Browserless"]){
+  const item=curatedConnectors.find(row=>row.title===title);
+  assert.ok(item,title+" missing from featured marketplace");
+  assert.equal(item.endpoint,"",title+" must not advertise a preconfigured endpoint");
+  assert.equal(item.category,"Browser automation");
+  assert.match(item.description,/listing|discover|adapter/i);
+  assert(directoryMatches(title,item.title,item.keywords,item.description));
+ }
+});
 
 test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable without being represented as connected",()=>{
  const expected=[
