@@ -30,29 +30,46 @@
 .composer-queue button:enabled:active, .queue-sheet button:enabled:active { transform: scale(.96); }
 .composer-queue button:enabled:hover, .queue-sheet button:enabled:hover { background: color-mix(in srgb, var(--color-fg) 13%, var(--color-surface)); }
 .composer-queue button:focus-visible, .queue-sheet :is(button, textarea):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.queue-sheet { padding: .3rem; animation: queue-appear 240ms cubic-bezier(.2, .74, .26, 1) both; }
+.queue-sheet { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; padding: .3rem; overflow-wrap: anywhere; animation: queue-appear 240ms cubic-bezier(.2, .74, .26, 1) both; }
+.queue-sheet :where(*) { box-sizing: border-box; min-width: 0; max-width: 100%; }
 .queue-sheet-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-.queue-sheet-heading h2 { font-size: 1.14rem; font-weight: 700; }
-.queue-description, .queue-empty { margin-block: .4rem .8rem; color: var(--color-muted); font-size: .875rem; }
-.queue-list { display: grid; gap: .55rem; margin-top: .65rem; }
-.queue-row { border: 1px solid var(--color-line); border-radius: 1rem; padding: .75rem; min-width: 0; }
-.queue-row-header { display: flex; justify-content: space-between; gap: .5rem; color: var(--color-muted); font-size: .75rem; }
-.queue-message { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow: auto; margin-block: .4rem; }
-.queue-row textarea { display: block; resize: vertical; width: 100%; min-height: 6rem; margin-block: .55rem; padding: .6rem; border: 1px solid var(--color-line); border-radius: .6rem; }
+.queue-sheet-heading h2 { min-width: 0; overflow-wrap: anywhere; font-size: 1.14rem; font-weight: 700; }
+.queue-description, .queue-empty { margin-block: .4rem .8rem; color: var(--color-muted); font-size: .875rem; overflow-wrap: anywhere; }
+.queue-list { display: grid; gap: .55rem; margin: .65rem 0 0; padding: 0; list-style: none; }
+.queue-row { border: 1px solid var(--color-line); border-radius: 1rem; padding: .75rem; min-width: 0; max-width: 100%; overflow: hidden; }
+.queue-row-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem; color: var(--color-muted); font-size: .75rem; }
+.queue-message { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; max-height: 9rem; overflow: auto; margin-block: .4rem; }
+.queue-row textarea { display: block; resize: vertical; width: 100%; min-width: 0; min-height: 6rem; margin-block: .55rem; padding: .6rem; border: 1px solid var(--color-line); border-radius: .6rem; }
 .queue-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.queue-actions > * { flex: 0 1 auto; }
 
 @media (max-width: 640px) {
   .composer-queue { gap: .25rem; }
   .composer-queue :is(.queue-add, .queue-view) { gap: .3rem; padding-inline: .45rem; }
   .composer-queue .queue-view { width: 44px; padding-inline: .3rem; }
   .overlay-panel.composer-queue-dialog {
-    inset: auto .5rem max(.5rem, env(safe-area-inset-bottom)) .5rem;
-    translate: none;
-    transform: none;
-    width: auto;
-    max-width: none;
-    max-height: min(78dvh, 42rem);
+    position: fixed !important;
+    inset: auto .5rem max(.5rem, env(safe-area-inset-bottom)) .5rem !important;
+    left: .5rem !important;
+    right: .5rem !important;
+    top: auto !important;
+    bottom: max(.5rem, env(safe-area-inset-bottom)) !important;
+    translate: none !important;
+    transform: none !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    max-height: min(78dvh, 42rem) !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
     overscroll-behavior: contain;
+    box-sizing: border-box !important;
+  }
+  .overlay-panel.composer-queue-dialog .queue-sheet {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
   }
 }
 
