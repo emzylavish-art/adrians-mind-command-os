@@ -1042,8 +1042,8 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       }
       const { haltIsOn } = await import("./halt.server");
       if ((await haltIsOn(userId)) || body.halted === true) return json({ ok: false, error: "Emergency stop is on. No new action can run." }, 403);
-      const key = process.env[selected.id === "groq" ? "GROQ_API_KEY" : selected.id === "openai" ? "OPENAI_API_KEY" : selected.id === "anthropic" ? "ANTHROPIC_API_KEY" : selected.id === "gemini" ? "GEMINI_API_KEY" : "OPENROUTER_API_KEY"] ?? "";
-      if ((selected.id === "openai" || selected.id === "groq") && shouldUseConnectedReadTools(typeof body.text === "string" ? body.text : "")) {
+      const key = process.env[selected.id === "openai" ? "OPENAI_API_KEY" : selected.id === "anthropic" ? "ANTHROPIC_API_KEY" : selected.id === "gemini" ? "GEMINI_API_KEY" : "OPENROUTER_API_KEY"] ?? "";
+      if (selected.id === "openai" && shouldUseConnectedReadTools(typeof body.text === "string" ? body.text : "")) {
         const text = typeof body.text === "string" ? body.text.trim() : "";
         const history = Array.isArray(body.history) ? body.history.filter(isHistory) : [];
         if (!text) return json({ ok: false, error: "Write a message first." }, 400);
