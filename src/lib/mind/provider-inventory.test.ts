@@ -79,7 +79,7 @@ test("Groq environment catalogue appears as a distinct configured provider with 
     provider: "groq", state: "catalogued", configured: true, discoverySupported: true,
     checkedAt: "2026-11-27", expiresAt: "2026-11-28", error: null, inferenceVerified: false,
     models: ["llama-3.3-70b-versatile"],
-    capabilities: { "llama-3.3-70b-versatile": { supportsTools: true, source: "catalogue", reasoningLevels: [] } },
+    capabilities: { "llama-3.3-70b-versatile": { imageInput: "unknown", supportsTools: true, source: "catalogue", reasoningLevels: [] } },
   };
   const input = {
     catalogs: [catalog], configured: { groq: true }, selected: "groq",
