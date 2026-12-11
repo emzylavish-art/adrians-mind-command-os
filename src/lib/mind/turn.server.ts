@@ -1086,7 +1086,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                   ownerId: userId,
                   apiKey: key,
                   signal: timed.signal,
-                  provider: selected.id,
+                  provider: agentProviderForConnection(selected.id === "grok" ? "xai" : selected.id),
                   operationId: taskId,
                   taskId,
                   projectId: typeof body.projectId === "string" ? body.projectId : undefined,
