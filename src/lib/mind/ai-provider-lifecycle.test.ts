@@ -172,7 +172,7 @@ test("saved OpenRouter agent rounds use the encrypted account connection, free r
           model,
           choices: [{ message: { content: "", tool_calls: [{
             id: "call-1", type: "function",
-            function: { name: "mcp_docs_search", arguments: "{\"query\":\"release notes\"}" },
+            function: { name: "mcp_docs_search", arguments: JSON.stringify({ query: "release notes" }) },
           }] } }],
           usage: { prompt_tokens: 45, completion_tokens: 12 },
         }),
@@ -206,6 +206,31 @@ test("saved Groq model discovery and tool rounds use only the matching owner's e
     model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue", supportsTools: true } },
   });
   const selection = { id, model };
+  const discovery = await discoverAiModels("owner", id, {
+    ...f,
+    request: async (row, path, init) => {
+      assert.equal(row.base_url, "https://api.groq.com/openai/v1");
+      assert.equal(path, "models");
+      assert.equal(new Headers(init.headers).get("authorization"), "Bearer synthetic-key");
+      return {
+        status: 200,
+        requestId: "groq-models-request",
+        text: JSON.stringify({ data: [{
+          id: model,
+          context_length: 8192,
+          supported_parameters: ["tools"],
+          pricing: { prompt: "0", completion: "0" },
+          architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+        }] }),
+      };
+    },
+  });
+  assert.equal(discovery.ok, true);
+  if (!discovery.ok) throw new Error(discovery.error);
+  assert.deepEqual(discovery.provider.models, [model]);
+  assert.equal(discovery.provider.modelProfiles?.[0]?.supportsTools, true);
+  assert.equal(discovery.provider.inferenceVerifiedAt, null);
+
   const valid = await validateCustomAgentProviderSelection("owner", selection, { ...f, options: { controls: { answerTokens: 1024 } } });
   assert.equal(valid.ok, true);
   if (!valid.ok) throw new Error(valid.error);
