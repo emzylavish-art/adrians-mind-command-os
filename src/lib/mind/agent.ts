@@ -344,10 +344,10 @@ export async function runBoundedAgent(input: {
               detail = (result.text || (result.ok ? "The read-only tool returned no text." : "The read-only tool failed without a safe error message.")).slice(0, 4000);
               ok = result.ok;
               const localModule = extra.capability?.module;
-              if (ok && (localModule === "projects" || localModule === "memory")) {
-                const localTool: LocalTool = localModule === "projects" ? "list_projects" : "search_notes";
+              if (ok && (localModule === "projects" || localModule === "memory" || localModule === "files")) {
+                const localTool: LocalTool = localModule === "projects" ? "list_projects" : localModule === "memory" ? "search_notes" : "search_files";
                 const toolArgs = args as Record<string, unknown>;
-                const query = localTool === "search_notes" && typeof toolArgs.query === "string" ? toolArgs.query.trim().slice(0, 200) : undefined;
+                const query = (localTool === "search_notes" || localTool === "search_files") && typeof toolArgs.query === "string" ? toolArgs.query.trim().slice(0, 200) : undefined;
                 retainedReads.push({ tool: localTool, ...(query ? { query } : {}), fingerprint: localReadFingerprint(localTool, query) });
               }
             }
