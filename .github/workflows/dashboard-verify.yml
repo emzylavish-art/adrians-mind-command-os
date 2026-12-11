@@ -68,6 +68,32 @@ jobs:
           REHEARSAL_PORT: ${{ job.services.postgres.ports[5432] }}
           REHEARSAL_CONTAINER: ${{ job.services.postgres.id }}
 
+  dependency-audit-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+          cache: npm
+      - run: npm ci
+      - name: Capture exact npm advisory metadata (diagnostic; not a release gate yet)
+        run: |
+          report="$RUNNER_TEMP/npm-audit.json"
+          npm audit --json > "$report" || true
+          node -e 'const a=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); const rows=Object.entries(a.vulnerabilities ?? {}).map(([name,v])=>({name,severity:v.severity,range:v.range,isDirect:v.isDirect,fixAvailable:v.fixAvailable,via:(v.via ?? []).map(x=>typeof x==="string"?x:{title:x.title,url:x.url,range:x.range})})); console.log(JSON.stringify({counts:a.metadata?.vulnerabilities,rows},null,2));' "$report"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-audit-evidence
+          path: ${{ runner.temp }}/npm-audit.json
+          if-no-files-found: warn
+          retention-days: 7
+
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 20
