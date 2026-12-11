@@ -159,7 +159,7 @@ export function normalizeWorkspace(input: unknown): Workspace {
   base.halted = input.halted === true;
   if (isRecord(input.toolPermissions)) {
     const permissions = input.toolPermissions;
-    base.toolPermissions = Object.fromEntries(["list_projects", "list_chats", "search_notes", "search_files", "list_project_tasks"].filter((key) => typeof permissions[key] === "boolean").map((key) => [key, permissions[key] as boolean]));
+    base.toolPermissions = Object.fromEntries(["list_projects", "list_chats", "search_notes", "search_files", "list_project_tasks", "list_agents", "list_schedules", "research_web"].filter((key) => typeof permissions[key] === "boolean").map((key) => [key, permissions[key] as boolean]));
   }
   if (Array.isArray(input.syncConflicts)) {
     base.syncConflicts = input.syncConflicts.filter((row) => isRecord(row) && typeof row.id === "string" && typeof row.collection === "string" && typeof row.recordId === "string" && typeof row.field === "string" && !["__proto__", "constructor", "prototype"].includes(row.field))
