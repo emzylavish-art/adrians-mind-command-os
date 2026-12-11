@@ -196,6 +196,20 @@ it("reports every explicitly selected helper through synthesis beyond the initia
   assert.equal(report.help.length, 8);
 });
 
+it("defaults to the connected free route while preserving explicit owner selection", async () => {
+  const { CONSULT_MODEL_KEY, loadConsultModel } = await import("./model-consult.ts");
+  const modules = [
+    { id: "grok", label: "Grok", connected: true, cost: "paid-or-unknown" as const },
+    { id: "openai", label: "OpenAI", connected: true, cost: "paid-or-unknown" as const },
+    { id: "nemotron", label: "Nemotron", connected: true, cost: "free" as const },
+    { id: "ollama", label: "Local", connected: true, cost: "local" as const },
+  ];
+  assert.equal(loadConsultModel(null, modules), "nemotron");
+  const storage = { getItem: (key: string) => key === CONSULT_MODEL_KEY ? "grok" : null };
+  assert.equal(loadConsultModel(storage, modules), "grok");
+  assert.equal(loadConsultModel(null, modules.filter((item) => item.id !== "nemotron" && item.id !== "ollama")), "grok");
+});
+
 it("keeps a stored phone model that is not in the connected list", async () => {
   const { CONSULT_MODEL_KEY, PHONE_MODEL_NOT_CALLED, liveOrchestratorConductor, liveOrchestratorRefusal, loadConsultModel, readStoredConsultIds } = await import("./model-consult.ts");
   const storage = {
