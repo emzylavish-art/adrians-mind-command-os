@@ -4,6 +4,7 @@ import { agentProviderForConnection, createBudgetedAgentModel } from "./agent-mo
 import { NEMOTRON_MODEL, selectProvider } from "./provider-call.ts";
 import { parseCustomProviderChoice, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
 import { createAgentReadOnlyTools, createAgentWorkspaceReadTools, selectRelevantConnectedTools } from "./agent-connected-tools.server.ts";
+import { createAgentResearchTools } from "./agent-research-tool.server.ts";
 import { refreshVerifiedFreePricing } from "./financial-policy.server.ts";
 import { resolveModelTier } from "./model-tiers";
 import { AGENT_TIMEOUT_REPLY, agentRunTimeoutMs, boundAbortSignal, isTimeoutAbort } from "./turn-timeouts";
@@ -137,6 +138,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     if (!pricing.ok) return json({ ok: false, error: "OpenRouter free pricing could not be verified right now. No model request was sent.", log: [] }, 503);
   }
   const workspaceTools = createAgentWorkspaceReadTools(ws);
+  const researchTools = createAgentResearchTools(userId, { freeOnly: read.body.freeOnly === true });
   let connectedTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
   try {
     const { databaseConfigured } = await import("./mcp/registry-store.ts");
@@ -145,7 +147,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   } catch {
     // Owner-authorized local reads remain available; no unverified connector tools are advertised.
   }
-  const extraTools = selectRelevantConnectedTools([...workspaceTools, ...connectedTools], goal);
+  const extraTools = selectRelevantConnectedTools([...workspaceTools, ...researchTools, ...connectedTools], goal);
   const bound = boundAbortSignal(request.signal, agentRunTimeoutMs());
   const budgetProvider = savedProviderRoute ? agentProviderForConnection(savedProviderRoute.providerId) : agentProvider;
   const budgeted = createBudgetedAgentModel({
