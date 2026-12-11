@@ -28,9 +28,9 @@ export type CapabilityDescriptor = {
   operationRevision?: string;
 };
 
-export type ExecutableCapability = CapabilityDescriptor & {
-  execute: (args: Record<string, unknown>, signal: AbortSignal) => Promise<{ ok: boolean; text: string }>;
-};
+export type CapabilityExecutor = (args: Record<string, unknown>, signal: AbortSignal) => Promise<{ ok: boolean; text: string }>;
+export type CapabilityRegistration = CapabilityDescriptor & { execute?: CapabilityExecutor };
+export type ExecutableCapability = CapabilityDescriptor & { execute: CapabilityExecutor };
 
 export type AgentCapabilityMetadata = Omit<CapabilityDescriptor, "inputSchema" | "outputSchema">;
 
@@ -57,10 +57,10 @@ function publicMetadata(capability: ExecutableCapability): AgentCapabilityMetada
   };
 }
 
-export function createModuleCapabilityRegistry(initial: readonly ExecutableCapability[] = []) {
-  const entries = new Map<string, ExecutableCapability>();
+export function createModuleCapabilityRegistry(initial: readonly CapabilityRegistration[] = []) {
+  const entries = new Map<string, CapabilityRegistration>();
 
-  const register = (capability: ExecutableCapability): void => {
+  const register = (capability: CapabilityRegistration): void => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(capability.id)) {
       throw new Error("Capability id is invalid.");
     }
@@ -103,7 +103,8 @@ export function createModuleCapabilityRegistry(initial: readonly ExecutableCapab
 
   const agentTools = (): RegisteredAgentTool[] =>
     [...entries.values()]
-      .filter(item => item.permission === "read_only" && item.readiness === "ready")
+      .filter((item): item is ExecutableCapability =>
+      item.permission === "read_only" && item.readiness === "ready" && typeof item.execute === "function")
       .map(item => ({
         name: item.id,
         description: `${item.label}: ${item.description}`.slice(0, 240),
