@@ -235,6 +235,81 @@ test("the free Nemotron agent route uses OpenRouter tools with no provider fallb
   assert.equal(controller.finish({ ok: true, text: answer.text, log: [] }).modelRounds[0]?.provider, "openrouter");
 });
 
+test("OpenAI tool-capable model runs the same bounded connected read tool loop", async () => {
+  let calls = 0, reservations = 0;
+  const toolName = "mcp_gmail_list_messages";
+  const extraTools = [{
+    name: toolName,
+    description: "Read-only connected tool on Gmail: list inbox messages",
+    parameters: { type: "object", properties: { query: { type: "string" } }, additionalProperties: false },
+    run: async (args: Record<string, unknown>) => {
+      assert.equal(args.query, "unread");
+      return { ok: true, text: "Two unread messages." };
+    },
+  }];
+  const controller = createBudgetedAgentModel({
+    ownerId: "openai-agent-fixture-owner",
+    apiKey: "fixture-openai-key",
+    signal: signal(),
+    provider: "openai",
+    options: { model: "gpt-fixture-tools", temperature: 0.2, max_tokens: 500 },
+    operationId: "openai-connected-tool-loop",
+    extraTools,
+    includeBuiltinTools: false,
+  }, {
+    halt: async () => "off",
+    memory: async () => ({ ok: true }),
+    catalogue: async () => ({ ok: true }),
+    resolveKey: () => ({ ok: true, key: "fixture-openai-key" }),
+    reserve: async () => ({ ok: true, reservationId: `openai-reservation-${++reservations}` }),
+    settle: async () => {},
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://api.openai.com/v1/chat/completions");
+      assert.equal(init?.redirect, "error");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, "gpt-fixture-tools");
+      assert.equal(body.tools[0].function.name, toolName);
+      calls++;
+      if (calls === 1) return Response.json({
+        model: "gpt-fixture-tools-reported",
+        choices: [{ message: { content: "", tool_calls: [{
+          id: "call-openai-gmail-1",
+          type: "function",
+          function: { name: toolName, arguments: '{"query":"unread"}' },
+        }] } }],
+      }, { headers: { "x-request-id": "openai-tool-round-1" } });
+      const toolResult = body.messages.find((message: { role: string; tool_call_id?: string }) =>
+        message.role === "tool" && message.tool_call_id === "call-openai-gmail-1");
+      assert.ok(toolResult, "the OpenAI tool_call_id and the tool result must round-trip");
+      assert.equal(toolResult.content, "Two unread messages.");
+      return Response.json({
+        model: "gpt-fixture-tools-reported",
+        choices: [{ message: { content: "There are two unread messages.", tool_calls: [] } }],
+      }, { headers: { "x-request-id": "openai-tool-round-2" } });
+    },
+  });
+  const result = controller.finish(await runBoundedAgent({
+    ws: emptyWorkspace(),
+    goal: "Find my unread emails in Gmail",
+    model: controller.model,
+    signal: signal(),
+    autonomy: "ask",
+    halted: false,
+    approved: true,
+    extraTools,
+    includeBuiltinTools: false,
+    initialMessages: [{ role: "user", content: "Find my unread emails in Gmail" }],
+  }));
+  assert.equal(result.ok, true);
+  assert.equal(result.text, "There are two unread messages.");
+  assert.equal(calls, 2);
+  assert.deepEqual(result.modelRounds.map(row => row.provider), ["openai", "openai"]);
+  assert.deepEqual(result.modelRounds.map(row => row.requestId), ["openai-tool-round-1", "openai-tool-round-2"]);
+  assert.equal(result.log.length, 1);
+  assert.equal(result.log[0]!.tool, toolName);
+  assert.equal(result.log[0]!.ok, true);
+});
+
 for (const change of ["scope", "removed", "replacement", "moved", "archived", "edited", "permission", "unchanged", "unrelated"] as const) test(`V-006 retained note: ${change} during second reservation is checked before dispatch`, async () => {
   const id = await owner();
   const ws = emptyWorkspace();
