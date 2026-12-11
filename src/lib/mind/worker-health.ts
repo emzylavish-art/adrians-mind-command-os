@@ -3,6 +3,7 @@ export type WorkerFile = {
   heartbeatAt?: string;
   mode?: string;
   hosted?: boolean;
+  localOnly?: boolean;
   owners?: number;
   ran?: number;
   failed?: number;
