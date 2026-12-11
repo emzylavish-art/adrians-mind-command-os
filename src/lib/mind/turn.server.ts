@@ -816,7 +816,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                     if (!permission.ok) throw new Error(permission.error);
                   },
                 }));
-                if (result.ok && result.text) onDelta(result.text);
+                if (result.ok && "text" in result && result.text) onDelta(result.text);
                 const lastRound = result.modelRounds.at(-1);
                 return {
                   ok: result.ok,
@@ -1036,7 +1036,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
           } finally {
             timed.cleanup();
           }
-        }, result => result.ok ? {
+        }, result => result.ok && "text" in result ? {
           text: result.text,
           model: result.model,
           provider: result.provider,
