@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   createAgentReadOnlyTools,
+  createAgentWorkspaceReadTools,
 } from "./agent-connected-tools.server.ts";
+import { emptyWorkspace } from "./workspace.ts";
 import {
   callCustomConnection,
   type ConnectionDb,
@@ -160,3 +162,31 @@ describe("registered connected read capabilities", () => {
     assert.match(result.text, /permission changed/);
   });
 });
+
+
+  it("registers Projects and Memory as owner-context read-only capabilities", () => {
+    const ws = emptyWorkspace();
+    ws.projects.push({ id: "project-1", name: "Lake", description: "Pier restoration", createdAt: "2026-01-01T00:00:00.000Z" });
+    ws.memories.push({ id: "note-1", scope: "global", projectId: null, chatId: null, text: "The pier needs paint.", source: "owner", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", archived: false, versions: [] });
+    const tools = createAgentWorkspaceReadTools(ws);
+    assert.deepEqual(tools.map(tool => tool.name), ["list_projects", "search_notes"]);
+    assert.equal(tools[0]?.capability?.module, "projects");
+    assert.equal(tools[1]?.capability?.module, "memory");
+    assert.ok(tools.every(tool => tool.capability?.permission === "read_only" && tool.capability.readiness === "ready" && tool.capability.sideEffects.length === 0));
+    assert.match((await tools[0]!.run({}, signal())).text, /Lake/);
+    assert.match((await tools[1]!.run({ query: "pier" }, signal())).text, /The pier needs paint/);
+    assert.equal((await tools[1]!.run({ query: "missing" }, signal())).text, "search_notes: No matching notes.");
+  });
+
+  it("uses workspace tool permissions and rejects unexpected local capability arguments", async () => {
+    const ws = emptyWorkspace();
+    ws.projects.push({ id: "project-1", name: "Lake", description: "", createdAt: "2026-01-01T00:00:00.000Z" });
+    ws.toolPermissions = { list_projects: false };
+    const tools = createAgentWorkspaceReadTools(ws);
+    const denied = await tools[0]!.run({}, signal());
+    assert.equal(denied.ok, false);
+    assert.match(denied.text, /turned off/);
+    const invalid = await tools[0]!.run({ ownerId: "another-user" }, signal());
+    assert.equal(invalid.ok, false);
+    assert.match(invalid.text, /Unexpected argument/);
+  });

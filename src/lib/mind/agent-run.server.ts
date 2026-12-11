@@ -3,7 +3,7 @@ import { runBoundedAgent } from "./agent";
 import { createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
 import { NEMOTRON_MODEL, selectProvider } from "./provider-call.ts";
 import { parseCustomProviderChoice, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
-import { createAgentReadOnlyTools, selectRelevantConnectedTools } from "./agent-connected-tools.server.ts";
+import { createAgentReadOnlyTools, createAgentWorkspaceReadTools, selectRelevantConnectedTools } from "./agent-connected-tools.server.ts";
 import { refreshVerifiedFreePricing } from "./financial-policy.server.ts";
 import { resolveModelTier } from "./model-tiers";
 import { AGENT_TIMEOUT_REPLY, agentRunTimeoutMs, boundAbortSignal, isTimeoutAbort } from "./turn-timeouts";
@@ -135,14 +135,16 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     const pricing = await refreshVerifiedFreePricing(userId);
     if (!pricing.ok) return json({ ok: false, error: "OpenRouter free pricing could not be verified right now. No model request was sent.", log: [] }, 503);
   }
-  let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
+  const workspaceTools = createAgentWorkspaceReadTools(ws);
+  let connectedTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
   try {
     const { databaseConfigured } = await import("./mcp/registry-store.ts");
     const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
-    extraTools = selectRelevantConnectedTools(await createAgentReadOnlyTools(userId, db), goal);
+    connectedTools = await createAgentReadOnlyTools(userId, db);
   } catch {
-    // The agent can still answer text-only; no unverified connector tools are advertised.
+    // Owner-authorized local reads remain available; no unverified connector tools are advertised.
   }
+  const extraTools = selectRelevantConnectedTools([...workspaceTools, ...connectedTools], goal);
   const bound = boundAbortSignal(request.signal, agentRunTimeoutMs());
   const budgeted = createBudgetedAgentModel({
     ownerId: userId, apiKey, signal: bound.signal,

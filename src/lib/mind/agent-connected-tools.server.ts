@@ -7,6 +7,8 @@ import {
   type PublicConnection,
 } from "./custom-connection.ts";
 import type { AgentExtraTool } from "./agent.ts";
+import { runLocalPlan, type LocalTool } from "./local-tools.ts";
+import type { Workspace } from "./types.ts";
 import { createModuleCapabilityRegistry } from "./module-capabilities.ts";
 
 type ReadOnlyToolDeps = {
@@ -150,6 +152,87 @@ export async function createAgentReadOnlyTools(
       });
       if (names.size >= 64) return registry.agentTools();
     }
+  }
+  return registry.agentTools();
+}
+
+
+/**
+ * Expose local Project and Memory reads only from the already authorized workspace
+ * snapshot supplied by the authenticated Agent handler. The handler revalidates
+ * that snapshot before every model/tool step; this factory never reads an account
+ * store or accepts an owner/project identifier from model arguments.
+ */
+export function createAgentWorkspaceReadTools(workspace: Workspace): AgentExtraTool[] {
+  const registry = createModuleCapabilityRegistry();
+  const outputSchema = {
+    type: "object",
+    properties: { ok: { type: "boolean" }, text: { type: "string" } },
+    required: ["ok", "text"],
+    additionalProperties: false,
+  };
+  const definitions: {
+    name: "list_projects" | "search_notes";
+    module: "projects" | "memory";
+    operation: string;
+    label: string;
+    description: string;
+    localTool: LocalTool;
+    inputSchema: import("./custom-connection.ts").OperationSchema;
+  }[] = [
+    {
+      name: "list_projects",
+      module: "projects",
+      operation: "list",
+      label: "Projects",
+      description: "List project names and descriptions from the current owner-authorized agent context.",
+      localTool: "list_projects",
+      inputSchema: { type: "object", properties: {}, required: [] },
+    },
+    {
+      name: "search_notes",
+      module: "memory",
+      operation: "search",
+      label: "Memory",
+      description: "Search notes already selected and authorized for this agent conversation. This does not search the web.",
+      localTool: "search_notes",
+      inputSchema: {
+        type: "object",
+        properties: { query: { type: "string", minLength: 1, maxLength: 200 } },
+        required: ["query"],
+      },
+    },
+  ];
+
+  for (const definition of definitions) {
+    registry.register({
+      id: definition.name,
+      module: definition.module,
+      operation: definition.operation,
+      label: definition.label,
+      description: definition.description,
+      inputSchema: definition.inputSchema,
+      outputSchema,
+      permission: "read_only",
+      readiness: "ready",
+      sideEffects: [],
+      execute: async (args, signal) => {
+        if (signal.aborted) return { ok: false, text: "The local workspace read was stopped before it ran." };
+        const checked = validateArgs(definition.inputSchema, args);
+        if (!checked.ok) return { ok: false, text: checked.error };
+        const query = typeof checked.args.query === "string" ? checked.args.query : undefined;
+        const result = runLocalPlan(workspace, [{
+          id: definition.name,
+          tool: definition.localTool,
+          ...(query ? { query } : {}),
+        }], {
+          autonomy: "automatic",
+          halted: workspace.halted === true,
+          tokens: { [definition.name]: `approve:${definition.name}` },
+        });
+        return { ok: result.ok, text: result.lines.join("\\n").slice(0, 4000) };
+      },
+    });
   }
   return registry.agentTools();
 }

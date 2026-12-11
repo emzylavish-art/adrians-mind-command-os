@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildAgentModelBody, readAgentMessage, runBoundedAgent, toProviderMessages, type AgentExtraTool, type AgentModel } from "./agent.ts";
 import { emptyWorkspace } from "./workspace.ts";
-import { selectRelevantConnectedTools, shouldUseConnectedReadTools } from "./agent-connected-tools.server.ts";
+import { createAgentWorkspaceReadTools, selectRelevantConnectedTools, shouldUseConnectedReadTools } from "./agent-connected-tools.server.ts";
 
 function workspace() {
   const ws = emptyWorkspace();
@@ -35,6 +35,20 @@ function workspace() {
 const signal = () => new AbortController().signal;
 
 describe("connected read-tool selection", () => {
+  it("uses the registered local capability schema once instead of duplicating its built-in name", () => {
+    const local: AgentExtraTool = {
+      name: "list_projects",
+      description: "Owner-authorized Projects capability",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      capability: { id: "list_projects", module: "projects", operation: "list", label: "Projects", description: "Read the current owner-scoped project context.", permission: "read_only", readiness: "ready", sideEffects: [] },
+      run: async () => ({ ok: true, text: "Lake" }),
+    };
+    const body = buildAgentModelBody([{ role: "user", content: "List my projects" }], {}, [local]);
+    assert.deepEqual(body.tools.map(tool => tool.function.name), ["list_chats", "search_notes", "imagine", "list_projects"]);
+    assert.equal(body.tools.filter(tool => tool.function.name === "list_projects").length, 1);
+    assert.equal(JSON.stringify(body).includes("permission"), false);
+  });
+
   const makeTool = (name: string, description: string): AgentExtraTool => ({
     name, description, parameters: { type: "object", properties: {}, additionalProperties: false },
     run: async () => ({ ok: true, text: "fixture" }),
@@ -493,3 +507,32 @@ describe("adversarial: agent imagine spend owner required", () => {
     assert.match(result.error || "", /owner/i);
   });
 });
+
+
+  it("routes owner-scoped Projects and Memory reads through module capabilities without leaking them to connectors", async () => {
+    const ws = workspace();
+    const workspaceTools = createAgentWorkspaceReadTools(ws);
+    let calls = 0, connectorCalls = 0;
+    const external: AgentExtraTool = { name: "mcp_docs_search", description: "Search external read-only docs", parameters: { type: "object", properties: {} },
+      capability: { id: "mcp_docs_search", module: "integrations", operation: "search", label: "Docs", description: "Search external docs", permission: "read_only", readiness: "ready", sideEffects: [] },
+      run: async () => { connectorCalls++; return { ok: true, text: "external docs" }; } };
+    const result = await runBoundedAgent({
+      ws, goal: "Search my notes and then check the docs",
+      model: async ({ messages }) => {
+        calls++;
+        if (calls === 1) return { text: "", toolCalls: [{ id: "local-memory", name: "search_notes", arguments: { query: "pier" } }] };
+        if (calls === 2) return { text: "", toolCalls: [{ id: "remote-docs", name: "mcp_docs_search", arguments: {} }] };
+        const last = messages.filter(message => message.role === "tool").at(-1);
+        assert.equal(last?.role, "tool");
+        if (last?.role === "tool") assert.match(last.content, /saved workspace context has already been read/i);
+        return { text: "The private note stayed in Adrian's Mind OS.", toolCalls: [] };
+      },
+      signal: signal(), autonomy: "ask", halted: false, approved: true,
+      extraTools: [...workspaceTools, external],
+    });
+    assert.equal(result.ok, true);
+    assert.equal(connectorCalls, 0);
+    assert.equal(result.log[0]?.ok, true);
+    assert.equal(result.log[0]?.tool, "search_notes");
+    assert.equal(result.log.at(-1)?.ok, false);
+  });
