@@ -164,7 +164,7 @@ describe("registered connected read capabilities", () => {
 });
 
 
-  it("registers Projects and Memory as owner-context read-only capabilities", async () => {
+  it("registers Projects, Memory and Files as owner-context read-only capabilities", async () => {
     const ws = emptyWorkspace();
     ws.projects.push({ id: "project-1", name: "Lake", description: "Pier restoration", createdAt: "2026-01-01T00:00:00.000Z" });
     ws.memories.push({ id: "note-1", scope: "global", projectId: null, chatId: null, text: "The pier needs paint.", source: "owner", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", archived: false, versions: [] });
