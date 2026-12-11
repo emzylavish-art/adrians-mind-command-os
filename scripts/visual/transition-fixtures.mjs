@@ -244,7 +244,7 @@ try {
       const summary=pane.getByRole("group",{name:"Integration connection summary",exact:true});
       stage = "Integration summary render";
       await summary.waitFor();
-      assert.equal(await summary.locator(":scope > span").count(),4,"The saved connection summary should show the four live account counts.");
+      assert.equal(await summary.locator(":scope > span").count(),5,"The saved connection summary should show all five account-state counts, including needs-setup.");
       const toolbarSearch=pane.getByRole("textbox",{name:"Search plugins",exact:true});
       stage = "Search field visibility";
       assert.equal(await toolbarSearch.isVisible(),true);
