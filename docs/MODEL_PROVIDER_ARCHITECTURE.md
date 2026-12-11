@@ -19,6 +19,13 @@ validated against the saved model profile's zero-price evidence and retains
 the zero-price routing constraint. A `:free` suffix alone does not prove
 availability or quota.
 
+The owner-authorized workspace registry also exposes `Build.list_tasks` as a
+read-only capability. It reads only tasks from the project snapshot that the
+conversation-context policy has already selected, ignores archived projects,
+returns a bounded list, and honours the workspace tool-permission switch.
+It cannot create, update or delete tasks; those actions continue through their
+separate review and approval path.
+
 Environment-managed xAI and separately configured server routes remain
 distinct from interactive owner BYOK credentials. A saved Groq connection
 must not fall back to a global `GROQ_API_KEY`, another model, or another
