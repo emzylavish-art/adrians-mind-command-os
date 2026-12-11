@@ -1,4 +1,4 @@
-export type ProviderId = "grok" | "groq" | "openai" | "anthropic" | "gemini" | "openrouter";
+export type ProviderId = "grok" | "openai" | "anthropic" | "gemini" | "openrouter";
 
 export type ProviderRecord = {
   id: ProviderId;
@@ -10,7 +10,6 @@ export type ProviderRecord = {
 
 export const PROVIDERS: ProviderRecord[] = [
   { id: "grok", label: "Grok 4.5", live: true, model: "grok-4.5", reason: "The server key is used only when you send." },
-  { id: "groq", label: "Groq", live: false, model: null, reason: "Configure GROQ_API_KEY and GROQ_MODEL on the server." },
   { id: "openai", label: "GPT", live: false, model: null, reason: "No OpenAI key is configured." },
   { id: "anthropic", label: "Claude", live: false, model: null, reason: "No Anthropic key is configured." },
   { id: "gemini", label: "Gemini", live: false, model: null, reason: "No Gemini key is configured." },
@@ -33,7 +32,7 @@ export function providerChoices(grokConfigured: boolean | null, verifiedModel?: 
 export function providerChoicesWithKeys(
   grokConfigured: boolean | null,
   verifiedModel: string | null | undefined,
-  keys: Partial<Record<"groq" | "openai" | "anthropic" | "gemini" | "openrouter", boolean>>,
+  keys: Partial<Record<"openai" | "anthropic" | "gemini" | "openrouter", boolean>>,
 ) {
   const verified = typeof verifiedModel === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,80}$/.test(verifiedModel)
     ? verifiedModel
