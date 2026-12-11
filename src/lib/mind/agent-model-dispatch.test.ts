@@ -3,12 +3,20 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
-import { createBudgetedAgentModel, type AgentDispatchDependencies } from "./agent-model-dispatch.server.ts";
+import { agentProviderForConnection, createBudgetedAgentModel, type AgentDispatchDependencies } from "./agent-model-dispatch.server.ts";
 import { runBoundedAgent } from "./agent.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { DEFAULT_FINANCIAL_POLICY, type FinancialPolicy } from "./financial-policy.ts";
 import { approveFinancialRequest, readFinancialSnapshot, saveFinancialPolicy } from "./financial-policy.server.ts";
 import { readDispatchPolicy, reserveOwnerDispatch, settleOwnerDispatch } from "./dispatch-controls.server.ts";
+
+test("saved BYOK host mappings preserve canonical provider identity in Agent receipts", () => {
+  assert.equal(agentProviderForConnection("groq"), "groq");
+  assert.equal(agentProviderForConnection("openrouter"), "openrouter");
+  assert.equal(agentProviderForConnection("openai"), "openai");
+  assert.equal(agentProviderForConnection("xai"), "xai");
+  assert.equal(agentProviderForConnection("custom:11111111-1111-4111-8111-111111111111"), "custom");
+});
 
 const pg = new PGlite();
 function sqlFor(db: Pick<PGlite, "query"> & Partial<Pick<PGlite, "transaction">>): Sql {
