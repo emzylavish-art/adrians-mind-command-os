@@ -226,6 +226,42 @@ test("the HTTP agent mounts the guarded per-round adapter and returns receipts w
   assert.doesNotMatch(source, /fetch\("https:\/\/api\.x\.ai/);
 });
 
+test("server-managed Groq dispatch uses the selected Groq model, exact endpoint and tool schema", async () => {
+  const controller = createBudgetedAgentModel({
+    ownerId: "groq-agent-fixture-owner", apiKey: "fixture-groq-key", signal: signal(), provider: "groq",
+    options: { model: "llama-3.3-70b-versatile", temperature: 0.2, max_tokens: 500 }, operationId: "groq-agent-fixture",
+    extraTools: [{ name: "mcp_docs_search", description: "Read-only docs search", parameters: { type: "object", properties: { query: { type: "string" } } }, run: async () => ({ ok: true, text: "docs" }) }],
+    includeBuiltinTools: false,
+  }, {
+    halt: async () => "off", memory: async () => ({ ok: true }), catalogue: async (_owner, model, requirements) => {
+      assert.equal(model, "llama-3.3-70b-versatile"); assert.equal(requirements.tools, true); return { ok: true };
+    },
+    resolveKey: () => ({ ok: true, key: "fixture-groq-key" }), reserve: async () => ({ ok: true, reservationId: "groq-reservation" }), settle: async () => {},
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
+      assert.equal(init?.redirect, "error");
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fixture-groq-key");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, "llama-3.3-70b-versatile");
+      assert.deepEqual(body.tools.map((tool: { function: { name: string } }) => tool.function.name), ["mcp_docs_search"]);
+      return Response.json({ model: "llama-3.3-70b-versatile", choices: [{ message: { content: "Groq fixture answer" } }] }, { headers: { "x-request-id": "groq-request-fixture" } });
+    },
+  });
+  const answer = await controller.model({ messages: [{ role: "user", content: "Search docs" }], signal: signal() });
+  assert.equal(answer.text, "Groq fixture answer");
+  const receipt = controller.finish({ ok: true, text: answer.text, log: [] }).modelRounds[0]!;
+  assert.equal(receipt.provider, "groq");
+  assert.equal(receipt.requestId, "groq-request-fixture");
+});
+
+test("the HTTP agent exposes Groq only as an explicit server-managed route and keeps free-only BYOK policy", () => {
+  const source = readFileSync(new URL("./agent-run.server.ts", import.meta.url), "utf8");
+  assert.match(source, /"grok", "groq", "openai", "nemotron", "openrouter"/);
+  assert.match(source, /GROQ_API_KEY/);
+  assert.match(source, /GROQ_AGENT_MODEL/);
+  assert.match(source, /agentProvider !== "openrouter"/);
+});
+
 test("the free Nemotron agent route uses OpenRouter tools with no provider fallback", async () => {
   let called = false;
   const controller = createBudgetedAgentModel({
