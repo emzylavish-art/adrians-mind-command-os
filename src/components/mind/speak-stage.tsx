@@ -517,7 +517,7 @@ export function SpeakStage(props: {
         <div className="speak-call__symbol" aria-hidden="true"><AudioLines /></div>
         <h2>Speak with Adrian</h2>
         <p role="status" data-testid="speak-status">{status}</p>
-        {(props.modelChoices?.length || props.inputProviderChoices?.length || props.outputProviderChoices?.length) ? (
+        {(props.modelChoices?.length || props.selectedInputProvider || props.selectedOutputProvider) ? (
           <section className="mx-auto mt-3 grid w-full max-w-3xl grid-cols-1 gap-2 rounded-panel border border-line bg-surface/80 p-3 text-left sm:grid-cols-3" aria-label="Speak model and voice routes" data-testid="speak-route-selectors">
             {props.modelChoices?.length ? <label className="grid min-w-0 gap-1 text-xs text-muted">Answer model
               <select aria-label="Speak answer model" className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-2 text-sm text-fg" value={props.selectedModel || ""} disabled={props.selectedBusy || props.halted} onChange={event => props.onSelectModel?.(event.target.value)}>
