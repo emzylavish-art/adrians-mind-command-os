@@ -1,17 +1,40 @@
 import { decide, type Autonomy } from "./policy.ts";
 import type { Workspace } from "./types.ts";
 
-export const LOCAL_TOOLS = ["search_notes", "list_chats", "list_projects", "search_files"] as const;
+export const LOCAL_TOOLS = ["search_notes", "list_chats", "list_projects", "search_files", "list_project_tasks"] as const;
 export type LocalTool = (typeof LOCAL_TOOLS)[number];
 
 export type LocalStep = { id: string; tool: LocalTool; query?: string };
-export type LocalRecord = { kind: "memory" | "project" | "chat" | "file"; id: string; title?: string; text?: string; projectId: string | null; source?: string; updatedAt?: string; scope?: string };
+export type LocalRecord = { kind: "memory" | "project" | "chat" | "file" | "task"; id: string; title?: string; text?: string; projectId: string | null; source?: string; updatedAt?: string; scope?: string; status?: "todo" | "doing" | "done" };
 export type LocalResult = { stepId: string; tool: LocalTool; ok: boolean; output: string; error?: string; records: LocalRecord[] };
 
 function one(ws: Workspace, step: LocalStep): { ok: true; output: string; records: LocalRecord[] } | { ok: false; error: string } {
   if (step.tool === "list_projects") {
     const records: LocalRecord[] = ws.projects.map((project) => ({ kind: "project", id: project.id, title: project.name, text: project.description, projectId: project.id }));
     return { ok: true, output: records.length ? records.map((row) => `${row.title} [${row.id}]`).join(", ") : "No projects.", records };
+  }
+  if (step.tool === "list_project_tasks") {
+    const query = (step.query ?? "").trim().toLocaleLowerCase();
+    const projects = ws.projects.filter((project) => !project.archived &&
+      (!query || project.name.toLocaleLowerCase().includes(query)));
+    const records: LocalRecord[] = projects.flatMap((project) =>
+      (project.tasks ?? []).map((task) => ({
+        kind: "task" as const,
+        id: task.id,
+        title: task.title,
+        text: `${project.name} · ${task.status}`,
+        projectId: project.id,
+        updatedAt: task.updatedAt,
+        status: task.status,
+      })),
+    ).slice(0, 40);
+    const output = records.length
+      ? records.map((task) => {
+          const project = projects.find((item) => item.id === task.projectId);
+          return `[${project?.name ?? "Project"}] ${task.title} — ${task.status}`;
+        }).join("\\n")
+      : projects.length ? "No tasks in the accessible projects." : query ? "No accessible project matched that name." : "No accessible projects.";
+    return { ok: true, output, records };
   }
   if (step.tool === "list_chats") {
     const records: LocalRecord[] = ws.chats.filter((chat) => !chat.archived && !chat.temporary).map((chat) => ({ kind: "chat", id: chat.id, title: chat.title, projectId: chat.projectId, updatedAt: chat.updatedAt }));
