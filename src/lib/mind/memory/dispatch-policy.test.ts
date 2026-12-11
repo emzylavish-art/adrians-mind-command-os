@@ -42,7 +42,7 @@ test("authoritative dispatch rereads the authenticated owner, including revocati
   const sql = (async (_strings: TemplateStringsArray, owner: unknown) => {
     owners.push(owner);
     return owner === "a" ? [{ payload: current }] : [];
-  }) as Sql;
+  }) as unknown as Sql;
   sql.query = async () => [];
   assert.equal((await assertCurrentMemoryContext("a", body, sql)).ok, true);
   current = deleteMemory(current, current.memories[0].id);
@@ -73,7 +73,7 @@ test("explicit project-document permission is independent of personal memory and
 test("planner uses current owner records and rejects revoked legacy name/title/note payloads at each step", async () => {
   const { workspace, chat } = await setup();
   let current = { ...workspace, projects: [{ id: "p", name: "Private project", description: "", createdAt: "2026-01-01T00:00:00.000Z" }] };
-  const sql = (async (_strings: TemplateStringsArray, owner: unknown) => owner === "owner" ? [{ payload: current }] : []) as Sql;
+  const sql = (async (_strings: TemplateStringsArray, owner: unknown) => owner === "owner" ? [{ payload: current }] : []) as unknown as Sql;
   sql.query = async () => [];
   const body = { chatId: chat.id, projects: ["Private project"], chats: [chat.title], notes: current.memories.map((note) => note.text) };
   const allowed = await readAuthorizedAgentContext("owner", body, sql);
@@ -178,7 +178,7 @@ test("agent Files context is limited to current project documents explicitly aut
       { id: "disabled", name: "Disabled.md", text: "retrieval disabled", bytes: 18, projectId: "project-a", createdAt: "2026-01-01T00:00:00.000Z", retrievalDisabled: true },
     ],
   };
-  const sql = (async () => [{ payload: current }]) as Sql;
+  const sql = (async () => [{ payload: current }]) as unknown as Sql;
   sql.query = async () => [];
   const body = { chatId: projectChat.id, projects: [], chats: [], notes: [] };
   const allowed = await readAuthorizedAgentContext("owner", body, sql);
@@ -186,12 +186,12 @@ test("agent Files context is limited to current project documents explicitly aut
   if (allowed.ok) assert.deepEqual(allowed.workspace.files.map(file => file.id), ["allowed"]);
 
   const deniedChat = { ...projectChat, contextPolicy: { projectDocuments: false } };
-  const denied = await readAuthorizedAgentContext("owner", body, (async () => [{ payload: { ...current, chats: [deniedChat] } }]) as Sql);
+  const denied = await readAuthorizedAgentContext("owner", body, (async () => [{ payload: { ...current, chats: [deniedChat] } }]) as unknown as Sql);
   assert.equal(denied.ok, true);
   if (denied.ok) assert.deepEqual(denied.workspace.files, []);
 
   const temporary = { ...projectChat, temporary: true };
-  const tempResult = await readAuthorizedAgentContext("owner", body, (async () => [{ payload: { ...current, chats: [temporary] } }]) as Sql);
+  const tempResult = await readAuthorizedAgentContext("owner", body, (async () => [{ payload: { ...current, chats: [temporary] } }]) as unknown as Sql);
   assert.equal(tempResult.ok, true);
   if (tempResult.ok) assert.deepEqual(tempResult.workspace.files, []);
 });
