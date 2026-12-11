@@ -49,7 +49,8 @@ describe("owner-budgeted Agent Research capability", () => {
     assert.match(executed.text, /A bounded research answer/);
     assert.match(executed.text, /https:\/\/example.test\/research/);
     assert.match(executed.text, /not independently verified/);
-    assert.equal(calls[0], "limit:owner-a");
+    assert.equal(calls[0], "permission:owner-a");
+    assert.equal(calls[1], "limit:owner-a");
     assert.equal(calls.filter(call => call === "permission:owner-a").length, 2);
     assert.equal(calls.filter(call => call === "halt:owner-a").length, 3);
     assert.match(calls.find(call => call.startsWith("reserve:")) ?? "", /^reserve:owner-a:xai:/);
