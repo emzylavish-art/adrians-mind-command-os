@@ -310,7 +310,10 @@ test("OpenAI tool-capable model runs the same bounded connected read tool loop",
   assert.equal(result.log[0]!.ok, true);
 });
 
-test("Groq agent dispatch refuses global credentials and requires an owner-saved BYOK connection", async () => {
+test("Groq agent dispatch refuses global credentials and requires an owner-saved BYOK connection", async t => {
+  const priorGroqKey = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "synthetic-global-groq-key";
+  t.after(() => { if (priorGroqKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorGroqKey; });
   let calls = 0, reservations = 0;
   const controller = createBudgetedAgentModel({
     ownerId: "groq-agent-fixture-owner",
