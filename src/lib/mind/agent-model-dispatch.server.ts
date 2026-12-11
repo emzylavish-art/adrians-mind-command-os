@@ -68,7 +68,7 @@ export function createBudgetedAgentModel(input: {
       : provider === "openai"
         ? (process.env.OPENAI_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENAI_API_KEY.trim() } : { ok: false as const, error: "No OpenAI key is configured. Nothing was sent." })
         : provider === "groq"
-          ? (process.env.GROQ_API_KEY?.trim() ? { ok: true as const, key: process.env.GROQ_API_KEY.trim() } : { ok: false as const, error: "No Groq key is configured. Nothing was sent." })
+          ? { ok: false as const, error: "Groq requires an owner-saved encrypted provider connection. Select your Groq model in Connections; no server key fallback was used." }
           : resolveXaiInferenceApiKey(process.env));
 
   const guard = async (messages: AgentMessage[], signal: AbortSignal, revalidateContext?: () => Promise<void>): Promise<GuardResult> => {
