@@ -4,6 +4,7 @@ import { createModuleCapabilityRegistry } from "./module-capabilities.ts";
 import { rpcDispatchContext, rpcOperationId } from "./rpc-provider-request.server.ts";
 import type { reserveOwnerDispatch, settleOwnerDispatch } from "./dispatch-controls.server.ts";
 import type { ResearchResult } from "./research.ts";
+import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 
 type SearchInput = {
   query: string;
@@ -41,6 +42,8 @@ export function createAgentResearchTools(
   deps: ResearchToolDeps = {},
 ): AgentExtraTool[] {
   if (!ownerId || options.enabled === false || options.freeOnly === true) return [];
+  const configuredSearch = Boolean(process.env.MIND_SEARCH_ENDPOINT?.trim() && process.env.MIND_SEARCH_KEY?.trim());
+  if (!deps.search && !configuredSearch && !resolveXaiInferenceApiKey()) return [];
   const registry = createModuleCapabilityRegistry();
   const registryKey = "research_web";
   registry.register({
