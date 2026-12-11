@@ -3,6 +3,9 @@ import { describe, it } from "node:test";
 import {
   applySpeakModelSelection,
   buildSpeakModelRouting,
+  createVoiceStageTransitions,
+  createBargeInTransition,
+  createBargeInState,
   type SpeakModelChoice,
 } from "./speak-model-routing.ts";
 import type { EnvironmentModelCatalog } from "./environment-model-catalog.ts";
@@ -123,5 +126,84 @@ describe("Speak answer routing", () => {
     });
     assert.equal(changed, false);
     assert.equal(notice, "LUNA_API_KEY is missing");
+  });
+});
+
+
+describe("extracted Speak voice transitions", () => {
+  it("publishes stages, times out the active stage, and reports an honest normalized sign-in failure", () => {
+    const stageGenRef = { current: 0 };
+    const stageTimerRef = { current: 0 };
+    const overlayOpenRef = { current: true };
+    const connectStateRef = { current: { stage: "idle" as const, status: "Voice mode", error: null as string | null } };
+    const voiceActiveRef = { current: true };
+    const speakStageOpenRef = { current: true };
+    let timer: (() => void) | null = null;
+    let canceled = 0;
+    let stopped = 0;
+    let listening = true;
+    let overlayPhase = "idle";
+    let overlayError: string | null = null;
+    let error = "";
+    let speakError = "";
+    const transitions = createVoiceStageTransitions({
+      stageGenRef, stageTimerRef, overlayOpenRef, connectStateRef, voiceActiveRef, speakStageOpenRef,
+      clearStageTimeout: () => { stageGenRef.current++; stageTimerRef.current = 0; canceled++; },
+      setOverlayPhase: (phase) => { overlayPhase = phase; },
+      setOverlayError: (message) => { overlayError = message; },
+      setError: (message) => { error = message; },
+      setVoiceListening: (value) => { listening = value; },
+      setSpeakCallError: (message) => { speakError = message; },
+      stopVoiceSession: () => { stopped++; },
+      schedule: (callback, delay) => { assert.equal(delay, 10_000); timer = callback; return 7; },
+      cancelTimer: (handle) => { assert.equal(handle, 7); canceled++; },
+    });
+
+    transitions.publishConnectStage("connecting");
+    assert.equal(connectStateRef.current.stage, "connecting");
+    assert.equal(overlayPhase, "connecting");
+    assert.equal(stageTimerRef.current, 7);
+    timer?.();
+    assert.equal(connectStateRef.current.stage, "error");
+    assert.match(connectStateRef.current.error ?? "", /timed out/i);
+    assert.equal(overlayPhase, "error");
+    assert.match(overlayError ?? "", /timed out/i);
+    assert.match(error, /timed out/i);
+    assert.equal(stopped, 1);
+
+    transitions.noteConnectFailure("connecting", "Unauthorized");
+    assert.equal(voiceActiveRef.current, false);
+    assert.equal(listening, false);
+    assert.match(error, /Sign in is required/);
+    assert.equal(speakError, error);
+    assert.equal(overlayPhase, "error");
+    assert.equal(canceled, 1);
+  });
+
+  it("cuts playback only on a real speak-to-interrupted transition and resumes listening after the guard window", () => {
+    const bargeRef = { current: createBargeInState() };
+    const holdInterruptedRef = { current: false };
+    const overlayOpenRef = { current: true };
+    const voiceSessionRef = { current: { isOpen: true, interruptPlayback: () => { interrupted++; } } };
+    let interrupted = 0;
+    let phase = "idle";
+    let timer: (() => void) | null = null;
+    const push = createBargeInTransition({
+      bargeRef, holdInterruptedRef, overlayOpenRef, voiceSessionRef,
+      interruptSpeakPlayback: () => { interrupted++; },
+      setOverlayPhase: (next) => { phase = next; },
+      schedule: (callback, delay) => { assert.equal(delay, 900); timer = callback; return 1; },
+    });
+    push({ type: "session_speaking" });
+    assert.equal(bargeRef.current.phase, "speaking");
+    push({ type: "manual_interrupt" });
+    assert.equal(bargeRef.current.phase, "interrupted");
+    assert.equal(interrupted, 2);
+    assert.equal(holdInterruptedRef.current, true);
+    assert.equal(phase, "interrupted");
+    timer?.();
+    assert.equal(bargeRef.current.phase, "listening");
+    assert.equal(holdInterruptedRef.current, false);
+    assert.equal(phase, "listening");
   });
 });
