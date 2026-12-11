@@ -747,8 +747,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       const hasImagesInHistory = formatted.messages.some(message => Boolean(message.images?.length));
       const hasSavedContext = assembled.usedIds.length > 0 || memoryContext.length > 0
         || [body.botKnowledge, body.projectInstructions, body.projectContext, body.skillApplications,
-          body.knowledgePassages, body.checkpoints].some(hasContextValue)
-;
+          body.knowledgePassages, body.checkpoints].some(hasContextValue);
       if (!images.length && !hasImagesInHistory && !hasSavedContext) {
         const toolReady = await validateCustomAgentProviderSelection(userId, chosen, { freeOnly: body.freeOnly === true, options: { controls: { answerTokens: controls.controls.answerTokens ?? 500 } } });
         if (toolReady.ok) {
@@ -882,6 +881,12 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       const history = Array.isArray(body.history) ? body.history.filter(isHistory) : [];
       const context = directTurnContext(body, text, history, consultHelp, { model: primary.model, capabilities: selectedCapabilities });
       if (!context.ok) return json(context, 400);
+      const openRouterKey = requestedProvider === "nemotron" || requestedProvider === "openrouter"
+        ? process.env.OPENROUTER_API_KEY?.trim()
+        : undefined;
+      if ((requestedProvider === "nemotron" || requestedProvider === "openrouter") && !openRouterKey) {
+        return json({ ok: false, error: "OpenRouter is selected, but no OpenRouter key is connected. Nothing was sent.", provider: requestedProvider }, 503);
+      }
       if ((requestedProvider === "nemotron" || requestedProvider === "openrouter") && shouldUseConnectedReadTools(text)) {
         const hasPrivateContext = context.usedIds.length > 0
           || (Array.isArray(body.memoryContext) && body.memoryContext.length > 0)
@@ -932,7 +937,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
               try {
                 const budgeted = createBudgetedAgentModel({
                   ownerId: userId,
-                  apiKey: process.env.OPENROUTER_API_KEY!.trim(),
+                  apiKey: openRouterKey!,
                   signal: timed.signal,
                   provider: "openrouter",
                   operationId: taskId,
