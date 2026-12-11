@@ -36,7 +36,7 @@ export type AgentDispatchDependencies = {
   settle?: SettleDispatch;
   halt?: (ownerId: string) => Promise<"on" | "off" | "unknown">;
   memory?: (ownerId: string, usedSavedContext: boolean) => Promise<GuardResult>;
-  catalogue?: (ownerId: string, model: string, requirements: { images: number; outputTokens: number }) => Promise<GuardResult>;
+  catalogue?: (ownerId: string, model: string, requirements: { images: number; outputTokens: number; tools: boolean }) => Promise<GuardResult>;
   resolveKey?: () => { ok: true; key: string } | { ok: false; error: string };
   onDispatch?: () => void;
 };
