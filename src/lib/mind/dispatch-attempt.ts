@@ -48,6 +48,7 @@ export async function runSettledDispatch<T extends DispatchOutcome>(ownerId: str
 }
 export function financialProviderId(provider: string): string {
   if (provider === "grok") return "xai";
+  if (provider === "groq") return "groq";
   if (provider === "nemotron") return "openrouter";
   // Custom chat choices append an encoded model after the connection UUID.
   return provider.startsWith("custom:") ? provider.split(":").slice(0, 2).join(":") : provider;
