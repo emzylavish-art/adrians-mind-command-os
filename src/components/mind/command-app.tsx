@@ -295,6 +295,7 @@ import { ModelTierChip } from "@/components/mind/model-tier-chip";
 import { AnchoredCard, MenuCluster, MenuGroup, MenuMotion, MenuShelf, ComposerMore, ModulePickerGroups, finishMenu, menuChip, pinShelf } from "@/components/mind/menu-material";
 import { MODEL_TIERS, type ConcreteModelTier, type ModelTier, type modelTierCatalog } from "@/lib/mind/model-tiers";
 import { catalogForProvider, environmentModelReadiness, type EnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog";
+import { applySpeakModelSelection, buildSpeakModelRouting } from "@/lib/mind/speak-model-routing";
 import { chosenProvider, failover, providerChoicesWithKeys } from "@/lib/mind/providers";
 import { discoveredCapabilities, mcpToolCallText, parseCustomProviderChoice } from "@/lib/mind/provider-catalog";
 import { emitFailure, mountFailure, surfaceForReport } from "@/lib/mind/failure-mount";
@@ -2056,73 +2057,14 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const controlsModelLabel = effectiveProvider === "grok" ? grokModel ?? effectiveRoute.modelTier
     : providerOptions.find((option) => option.id === effectiveProvider)?.label
       ?? logicRoutes.find((option) => option.id === effectiveProvider)?.label ?? "Selected module unavailable";
-  const speakModelChoices: { id: string; label: string; enabled: boolean; reason?: string }[] = [
-    ...logicRoutes.map((route) => ({
-      id: `logic::${route.id}`,
-      label: `${route.label} · ${route.model || "configured route"}`,
-      enabled: route.ready,
-      reason: route.reason,
-    })),
-    ...providerOptions.flatMap((option) => {
-    if (option.id.startsWith("custom:")) {
-      return [{ id: option.id, label: option.label, enabled: option.enabled, reason: option.reason }];
-    }
-    if (option.id === "nemotron") {
-      return [{ id: "nemotron", label: `${option.label} · OpenRouter free route`, enabled: option.enabled, reason: option.reason }];
-    }
-    if (!["grok", "openai", "anthropic", "gemini", "openrouter", "ollama"].includes(option.id)) return [];
-    const catalog = catalogForProvider(environmentCatalogs, option.id);
-    const current = option.id === "grok" ? grokModel : providerModels[option.id];
-    const models = [...new Set([...(catalog?.models ?? []), ...(current ? [current] : [])])];
-    const rows = models.map((model) => {
-      const readiness = environmentModelReadiness(catalog, model);
-      return {
-        id: `${option.id}::${encodeURIComponent(model)}`,
-        label: `${option.label} · ${model}`,
-        enabled: option.enabled && readiness.ok,
-        reason: readiness.ok ? (catalog?.capabilities[model]?.supportsTools === true
-          ? "Tool-capable model listed in the current catalogue; execution still requires a successful tool receipt."
-          : "Model is available for text routing; tool-calling capability is not confirmed.") : readiness.error,
-      };
-    });
-    if (option.id === "grok") rows.unshift({
-      id: "grok::tier",
-      label: `Grok · ${effectiveRoute.modelTier}`,
-      enabled: option.enabled,
-      reason: "Uses the existing Grok model-tier policy.",
-    });
-    if (rows.length) return rows;
-    return current ? [{
-      id: `${option.id}::${encodeURIComponent(current)}`,
-      label: `${option.label} · ${current}`,
-      enabled: option.enabled,
-      reason: option.reason,
-    }] : [{ id: `${option.id}::unselected`, label: option.label, enabled: option.enabled, reason: option.reason }];
-    }),
-  ];
   const currentVoiceStages = loadVoiceStages(preferenceStorage);
-  const speechProviderChoices = [
-    { id: "xai", label: "xAI", enabled: grokConfigured === true && !researchFreeOnly, reason: grokConfigured === true ? "Cloud speech is disabled by free-only mode." : "The server has not reported the xAI speech provider as ready." },
-    { id: "openai", label: "OpenAI", enabled: liveProviders.openai === true && !researchFreeOnly, reason: liveProviders.openai === true ? "Cloud speech is disabled by free-only mode." : "The server has not reported the OpenAI speech provider as ready." },
-    ...customAiProviders.filter((row) => row.hasKey && (row.host === "api.x.ai" || row.host === "api.openai.com")).map((row) => ({
-      id: `custom:${row.id}`, label: `${row.label} · ${row.host}`,
-      enabled: !researchFreeOnly && row.status !== "credentials_rejected" && row.status !== "billing_required",
-      reason: researchFreeOnly ? "Cloud speech is disabled by free-only mode." : row.status === "credentials_rejected" || row.status === "billing_required" ? "This provider needs connection repair before it can be selected." : "The selected provider is checked when used.",
-    })),
-  ];
-  const voiceInputLabel = currentVoiceStages.inputProvider === "handy" ? "Local Handy"
-    : speechProviderChoices.find((choice) => choice.id === currentVoiceStages.inputProvider)?.label ?? currentVoiceStages.inputProvider;
-  const voiceOutputLabel = currentVoiceStages.outputProvider === "browser" ? "Browser speech"
-    : speechProviderChoices.find((choice) => choice.id === currentVoiceStages.outputProvider)?.label ?? currentVoiceStages.outputProvider;
-  const speakSelectedModel = isLogicRouteId(effectiveProvider) ? `logic::${effectiveProvider}`
-    : effectiveProvider === "grok"
-      ? grokModel ? `grok::${encodeURIComponent(grokModel)}` : "grok::tier"
-      : effectiveProvider === "nemotron" ? "nemotron"
-      : effectiveProvider.startsWith("custom:") ? effectiveProvider
-      : `${effectiveProvider}::${providerModels[effectiveProvider] ? encodeURIComponent(providerModels[effectiveProvider]) : "unselected"}`;
-  if (!speakModelChoices.some((option) => option.id === speakSelectedModel)) {
-    speakModelChoices.unshift({ id: speakSelectedModel, label: `${controlsModelLabel} · current selection`, enabled: false, reason: "This saved model selection is unavailable or not present in the current catalogue. Refresh or select another model explicitly." });
-  }
+  const speakRouting = buildSpeakModelRouting({
+    logicRoutes, providerOptions, catalogs: environmentCatalogs, effectiveProvider,
+    modelTier: effectiveRoute.modelTier, grokModel, providerModels, voiceStages: currentVoiceStages,
+    grokConfigured, liveProviders, customProviders: customAiProviders, freeOnly: researchFreeOnly,
+  });
+  const { modelChoices: speakModelChoices, selectedModel: speakSelectedModel,
+    inputLabel: voiceInputLabel, outputLabel: voiceOutputLabel } = speakRouting;
   const storedBytes = useMemo(() => view === "settings" && settingsPane === "data" ? new Blob([JSON.stringify(ws)]).size : 0, [view, settingsPane, ws]);
 
   useEffect(() => {
@@ -6301,60 +6243,25 @@ ${message.content}`;
   }
 
   function selectSpeakAnswerModel(id: string) {
-    const chosen = speakModelChoices.find((option) => option.id === id);
-    if (!chosen?.enabled) {
-      setNotice(chosen?.reason || "That model is unavailable. The current Speak model remains selected.");
-      return;
-    }
-    if (id.startsWith("logic::")) {
-      const route = id.slice("logic::".length);
-      if (!isLogicRouteId(route)) { setNotice("The selected logic route is invalid. The previous model remains selected."); return; }
-      if (failure?.target === "provider") clearFailure();
-      if (active?.agentId || active?.botProvider || active?.botTier) {
-        setWs((prev) => ({ ...prev, chats: prev.chats.map((chat) => chat.id === active.id ? { ...chat, botProvider: route, botTier: chat.botTier ?? modelTier } : chat) }));
-      } else {
-        setLogicRoute(route);
-      }
-      setNotice(`Speak answer route selected: ${chosen.label}. The next voice turn will use this route.`);
-      return;
-    }
-    let providerId = id;
-    let modelId = "";
-    if (!id.startsWith("custom:") && id !== "nemotron") {
-      const separator = id.indexOf("::");
-      if (separator < 1) { setNotice("The selected model route is invalid. The previous model remains selected."); return; }
-      providerId = id.slice(0, separator);
-      const encodedModel = id.slice(separator + 2);
-      if (encodedModel === "tier") {
-        if (providerId !== "grok") return;
-        modelId = "tier";
-      } else if (encodedModel === "unselected") {
-        setNotice("Choose a discovered model for this provider before using it.");
-        return;
-      } else {
-        try { modelId = decodeURIComponent(encodedModel); }
-        catch { setNotice("The selected model identifier is invalid. The previous model remains selected."); return; }
-      }
-    }
-    if (failure?.target === "provider") clearFailure();
-    if (active?.agentId || active?.botProvider || active?.botTier) {
-      setWs((prev) => ({
-        ...prev,
-        chats: prev.chats.map((chat) => chat.id === active.id
-          ? { ...chat, botProvider: id.startsWith("custom:") || id === "nemotron" ? id : providerId, botTier: chat.botTier ?? modelTier }
-          : chat),
-      }));
-    } else {
-      setLogicRoute(null);
-      setProviderChoice(id.startsWith("custom:") || id === "nemotron" ? id : providerId);
-    }
-    if (providerId === "grok") {
-      if (modelId === "tier") setGrokModel(null);
-      else setGrokModel(modelId);
-    } else if (modelId) {
-      setProviderModels((previous) => ({ ...previous, [providerId]: modelId }));
-    }
-    setNotice(`Speak answer model selected: ${chosen.label}. The next voice turn will use this exact provider/model route.`);
+    applySpeakModelSelection(id, {
+      choices: speakModelChoices,
+      isBotChat: Boolean(active?.agentId || active?.botProvider || active?.botTier),
+      clearProviderFailure: () => { if (failure?.target === "provider") clearFailure(); },
+      setNotice,
+      setLogicRoute,
+      setProviderChoice: (provider) => { setLogicRoute(null); setProviderChoice(provider); },
+      setBotProvider: (provider) => {
+        if (!active) return;
+        setWs((prev) => ({
+          ...prev,
+          chats: prev.chats.map((chat) => chat.id === active.id
+            ? { ...chat, botProvider: provider, botTier: chat.botTier ?? modelTier }
+            : chat),
+        }));
+      },
+      setGrokModel,
+      setProviderModel: (provider, model) => setProviderModels((previous) => ({ ...previous, [provider]: model })),
+    });
   }
 
   function openSpeakStage() {
