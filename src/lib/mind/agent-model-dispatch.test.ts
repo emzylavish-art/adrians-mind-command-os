@@ -3,12 +3,18 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
-import { agentProviderForConnection, createBudgetedAgentModel, type AgentDispatchDependencies } from "./agent-model-dispatch.server.ts";
+import { agentProviderForConnection, createBudgetedAgentModel, usesSavedWorkspaceContext, type AgentDispatchDependencies } from "./agent-model-dispatch.server.ts";
 import { runBoundedAgent } from "./agent.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { DEFAULT_FINANCIAL_POLICY, type FinancialPolicy } from "./financial-policy.ts";
 import { approveFinancialRequest, readFinancialSnapshot, saveFinancialPolicy } from "./financial-policy.server.ts";
 import { readDispatchPolicy, reserveOwnerDispatch, settleOwnerDispatch } from "./dispatch-controls.server.ts";
+
+test("Files search is treated as saved workspace context at every model-dispatch guard", () => {
+  assert.equal(usesSavedWorkspaceContext([{ role: "tool", toolCallId: "files-1", name: "search_files", content: "synthetic file result" }]), true);
+  assert.equal(usesSavedWorkspaceContext([{ role: "tool", toolCallId: "notes-1", name: "search_notes", content: "synthetic note result" }]), true);
+  assert.equal(usesSavedWorkspaceContext([{ role: "tool", toolCallId: "mcp-1", name: "mcp_docs_search", content: "synthetic remote result" }]), false);
+});
 
 test("saved BYOK host mappings preserve canonical provider identity in Agent receipts", () => {
   assert.equal(agentProviderForConnection("groq"), "groq");
