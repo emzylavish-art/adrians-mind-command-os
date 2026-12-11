@@ -21,8 +21,11 @@ export function projectProviderHealthRecords(providers: readonly PublicAiProvide
     const inferenceAt = stamp(provider.inferenceVerifiedAt);
     const failedAt = stamp(provider.inferenceFailedAt);
     const latestExecution = profile?.lastExecution;
-    const latestExecutionFailed = latestExecution?.outcome !== "succeeded";
-    const failureIsNewer = Boolean(failedAt && (!inferenceAt || Date.parse(failedAt) > Date.parse(inferenceAt)));
+    const latestExecutionAt = stamp(latestExecution?.at);
+    const executionFailureIsNewer = Boolean(latestExecution && latestExecution.outcome !== "succeeded"
+      && latestExecutionAt && (!inferenceAt || Date.parse(latestExecutionAt) > Date.parse(inferenceAt)));
+    const failureIsNewer = Boolean(failedAt && (!inferenceAt || Date.parse(failedAt) > Date.parse(inferenceAt)))
+      || executionFailureIsNewer;
     const blocked = ["credentials_rejected", "failed", "unavailable", "rate_limited", "permission_denied"].includes(provider.status);
     const state: NexusRecord["state"] = blocked || failureIsNewer ? "attention"
       : inferenceAt && provider.inferenceModel ? "observed"
