@@ -8,7 +8,7 @@ import { normalizeProviderReceipt as executionReceipt } from "./provider-receipt
 import { parseModelControls, type ModelControls } from "./model-tiers.ts";
 import { readProviderReceipt, type ProviderReceipt as UsageReceipt, normalizeProviderUsage, providerRequestId } from "./provider-usage.ts";
 
-export type ProviderName = "grok" | "openai" | "anthropic" | "gemini" | "openrouter";
+export type ProviderName = "grok" | "groq" | "openai" | "anthropic" | "gemini" | "openrouter";
 
 export type ProviderReceipt = {
   usage?: ModelUsage | null;
@@ -35,15 +35,16 @@ type OtherProvider = Exclude<ProviderName, "grok">;
 type History = { role: "user" | "assistant"; content: string };
 export type ProviderCallResult = { dispatched?: boolean; ok: boolean; text: string; error: string; model?: string; httpStatus?: number; retryAfter?: string; delivery?: "streamed" | "buffered" } & Partial<ProviderReceipt & UsageReceipt>;
 const KEYS: Record<OtherProvider, string> = {
-  openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY",
+  groq: "GROQ_API_KEY", openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY",
   gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY",
 };
 const MODELS: Record<OtherProvider, string> = {
-  openai: "gpt-4.1-mini", anthropic: "claude-sonnet-4-5",
+  groq: "", openai: "gpt-4.1-mini", anthropic: "claude-sonnet-4-5",
   gemini: "gemini-3.1-flash-lite", openrouter: "",
 };
 export function configuredProviders(env: Record<string, string | undefined>): Record<OtherProvider, boolean> {
   return {
+    groq: Boolean(env.GROQ_API_KEY?.trim() && env.GROQ_MODEL?.trim()),
     openai: Boolean(env.OPENAI_API_KEY?.trim()), anthropic: Boolean(env.ANTHROPIC_API_KEY?.trim()),
     gemini: Boolean(env.GEMINI_API_KEY?.trim()), openrouter: Boolean(env.OPENROUTER_API_KEY?.trim()),
   };
@@ -52,11 +53,12 @@ export function selectProvider(id: unknown, env: Record<string, string | undefin
   { ok: true; id: ProviderName; model: string } | { ok: false; error: string } {
   const name = id == null || id === "" ? "grok" : id;
   if (name === "grok") return { ok: true, id: "grok", model: "grok-4.5" };
-  if (name !== "openai" && name !== "anthropic" && name !== "gemini" && name !== "openrouter") {
+  if (name !== "groq" && name !== "openai" && name !== "anthropic" && name !== "gemini" && name !== "openrouter") {
     return { ok: false, error: "That provider is not known. Another provider is not substituted." };
   }
   if (!env[KEYS[name]]?.trim()) return { ok: false, error: "No " + name + " key is configured. Another provider is not substituted." };
-  const model = name === "openrouter" ? env.OPENROUTER_MODEL?.trim() || NEMOTRON_FREE_MODEL : MODELS[name];
+  const model = name === "openrouter" ? env.OPENROUTER_MODEL?.trim() || NEMOTRON_FREE_MODEL : name === "groq" ? env.GROQ_MODEL?.trim() || "" : MODELS[name];
+  if (name === "groq" && !model) return { ok: false, error: "GROQ_MODEL is not configured. Select an explicit Groq model before sending." };
   if (name === "openrouter" && !isOpenRouterFreeModel(model)) return { ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED };
   return { ok: true, id: name, model };
 }
@@ -81,7 +83,7 @@ export function parseProviderText(id: OtherProvider, raw: string): string {
 
 function extractAssistantText(id: OtherProvider, json: Record<string, any>): string {
   let text = "";
-  if (id === "openai" || id === "openrouter") {
+  if (id === "openai" || id === "openrouter" || id === "groq") {
     text = readableBlocks(json.choices?.[0]?.message?.content);
   } else if (id === "anthropic") {
     text = readableBlocks(json.content);
@@ -123,6 +125,11 @@ export async function callConfiguredProvider(input: {
     return { dispatched: false, ok: false, text: "", error: OPENROUTER_FREE_MODEL_REQUIRED, httpStatus: 400 };
   }
   const endpoints: Record<OtherProvider, { url: string; init: RequestInit }> = {
+    groq: {
+      url: "https://api.groq.com/openai/v1/chat/completions",
+      init: { headers: { authorization: "Bearer " + input.key, "content-type": "application/json" },
+        body: JSON.stringify({ model: models.groq, messages: completionMessages, ...(answerTokens === undefined ? {} : { max_tokens: answerTokens }) }) },
+    },
     openai: {
       url: "https://api.openai.com/v1/chat/completions",
       init: { headers: { authorization: "Bearer " + input.key, "content-type": "application/json" },
@@ -150,7 +157,7 @@ export async function callConfiguredProvider(input: {
   const target = endpoints[input.id];
   if (input.onDelta) {
     if (input.id === "gemini") target.url = target.url.replace(":generateContent", ":streamGenerateContent?alt=sse");
-    else target.init.body = JSON.stringify({ ...JSON.parse(String(target.init.body)), stream: true, ...(["openai", "openrouter"].includes(input.id) ? { stream_options: { include_usage: true } } : {}) });
+    else target.init.body = JSON.stringify({ ...JSON.parse(String(target.init.body)), stream: true, ...(["openai", "openrouter", "groq"].includes(input.id) ? { stream_options: { include_usage: true } } : {}) });
   }
   if (input.signal?.aborted) return { dispatched: false, ok: false, text: "", error: "Canceled before dispatch." };
   let response: Awaited<ReturnType<FetchLike>>;
