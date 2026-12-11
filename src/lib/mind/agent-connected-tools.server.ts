@@ -172,8 +172,8 @@ export function createAgentWorkspaceReadTools(workspace: Workspace): AgentExtraT
     additionalProperties: false,
   };
   const definitions: {
-    name: "list_projects" | "search_notes";
-    module: "projects" | "memory";
+    name: "list_projects" | "search_notes" | "search_files";
+    module: "projects" | "memory" | "files";
     operation: string;
     label: string;
     description: string;
@@ -196,6 +196,19 @@ export function createAgentWorkspaceReadTools(workspace: Workspace): AgentExtraT
       label: "Memory",
       description: "Search notes already selected and authorized for this agent conversation. This does not search the web.",
       localTool: "search_notes",
+      inputSchema: {
+        type: "object",
+        properties: { query: { type: "string", minLength: 1, maxLength: 200 } },
+        required: ["query"],
+      },
+    },
+    {
+      name: "search_files",
+      module: "files",
+      operation: "search",
+      label: "Files",
+      description: "Search document text and filenames already authorized for this conversation project context. Returns bounded excerpts, not arbitrary account files.",
+      localTool: "search_files",
       inputSchema: {
         type: "object",
         properties: { query: { type: "string", minLength: 1, maxLength: 200 } },
