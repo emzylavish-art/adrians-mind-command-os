@@ -37,7 +37,7 @@ export type ProviderReceipt = {
   actualCostMicros?: number;
   costScope?: "openrouter_credits";
 };
-type UsageProtocol = "openai" | "openrouter" | "anthropic" | "gemini" | "ollama";
+type UsageProtocol = "openai" | "groq" | "openrouter" | "anthropic" | "gemini" | "ollama";
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const identifier = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9._~:/+=-]{1,300}$/.test(value) ? value : null;
