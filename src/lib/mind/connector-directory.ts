@@ -112,6 +112,8 @@ export function groupApiListings(items: readonly ApiListing[]) {
   }));
 }
 export const curatedConnectors = [
+  { title: "Hyperbrowser", keywords: "hyperbrowser browser automation cloud browser playwright sessions extraction scraping", logo: "https://www.hyperbrowser.ai/favicon.ico", description: "Discover cloud browser sessions, automation and web extraction. A dedicated account and reviewed server-side adapter are required before execution.", endpoint: "", website: "https://www.hyperbrowser.ai/" },
+  { title: "Browserless", keywords: "browserless browser automation chromium playwright puppeteer remote browser", logo: "https://www.browserless.io/favicon.ico", description: "Discover hosted Chromium and browser automation APIs. Listing only; account authorization and a reviewed browser adapter are required before execution.", endpoint: "", website: "https://www.browserless.io/" },
   { title: "Supabase", keywords: "superbase database postgres", logo: "supabase", description: "Inspect database projects with a scoped access token.", endpoint: "https://mcp.supabase.com/mcp?read_only=true", website: "https://supabase.com/docs/guides/ai-tools/mcp" },
   { title: "Vercel", keywords: "hosting deployments web", logo: "vercel", description: "Browse deployments and projects. Vercel requires an OAuth client.", endpoint: "", website: "https://vercel.com/docs/agent-resources/vercel-mcp" },
   { title: "Cloudflare", keywords: "workers DNS R2 developer", logo: "cloudflare", description: "Access account tools using a scoped Cloudflare API token.", endpoint: "https://mcp.cloudflare.com/mcp", website: "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/" },
