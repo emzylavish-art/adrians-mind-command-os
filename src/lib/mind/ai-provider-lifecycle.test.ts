@@ -192,3 +192,80 @@ test("saved OpenRouter agent rounds use the encrypted account connection, free r
   assert.equal(result.requestId, "fixture-openrouter-request");
   assert.equal(result.dispatched, true);
 });
+
+
+test("saved Groq model discovery and tool rounds use only the matching owner's encrypted BYOK connection", async () => {
+  const model = "llama-fixture";
+  const profile = { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: null, completionPrice: null, supportsTools: true };
+  const f = fixture({
+    label: "My Groq",
+    base_url: "https://api.groq.com/openai/v1",
+    default_model: model,
+    models: [model],
+    model_profiles: { [model]: profile },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue", supportsTools: true } },
+  });
+  const selection = { id, model };
+  const valid = await validateCustomAgentProviderSelection("owner", selection, { ...f, options: { controls: { answerTokens: 1024 } } });
+  assert.equal(valid.ok, true);
+  if (!valid.ok) throw new Error(valid.error);
+  assert.equal(valid.providerId, "groq");
+  assert.equal(valid.openRouterFree, false);
+
+  const wrongOwner = await validateCustomAgentProviderSelection("other", selection, f);
+  assert.equal(wrongOwner.ok, false);
+  const freeOnly = await validateCustomAgentProviderSelection("owner", selection, { ...f, freeOnly: true });
+  assert.equal(freeOnly.ok, false);
+
+  const tool = { type: "function" as const, function: {
+    name: "mcp_docs_search", description: "Search approved docs",
+    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+  } };
+  let dispatched = 0, observedBody: Record<string, unknown> = {}, observedPath = "";
+  const result = await executeCustomAgentRound("owner", selection, [
+    { role: "system", content: "I am Adrian's Mind OS." },
+    { role: "user", content: "Find the release notes." },
+  ], [tool], new AbortController().signal, {
+    ...f,
+    options: { controls: { answerTokens: 1024 } },
+    request: async (row, path, init, _stream, onDispatch) => {
+      assert.equal(row.base_url, "https://api.groq.com/openai/v1");
+      observedPath = path;
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer synthetic-key");
+      const rawBody = String(init?.body);
+      assert.equal(rawBody.includes("synthetic-key"), false);
+      observedBody = JSON.parse(rawBody);
+      dispatched++;
+      onDispatch?.();
+      return {
+        status: 200,
+        requestId: "groq-owner-request-1",
+        text: JSON.stringify({
+          model: "llama-fixture-reported",
+          choices: [{ message: { content: "", tool_calls: [{
+            id: "groq-call-1", type: "function",
+            function: { name: "mcp_docs_search", arguments: "{\\"query\\":\\"release notes\\"}" },
+          }] } }],
+          usage: { prompt_tokens: 37, completion_tokens: 9 },
+        }),
+      };
+    },
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) throw new Error(result.error);
+  assert.equal(observedPath, "chat/completions");
+  assert.equal(observedBody.model, model);
+  assert.equal(observedBody.tool_choice, "auto");
+  assert.deepEqual(observedBody.tools, [tool]);
+  assert.equal(result.toolCalls[0]?.id, "groq-call-1");
+  assert.equal(result.toolCalls[0]?.name, "mcp_docs_search");
+  assert.deepEqual(result.toolCalls[0]?.arguments, { query: "release notes" });
+  assert.equal(result.model, "llama-fixture-reported");
+  assert.equal(result.requestId, "groq-owner-request-1");
+  assert.deepEqual(result.usage, { prompt_tokens: 37, completion_tokens: 9 });
+  assert.equal(result.dispatched, true);
+  assert.equal(dispatched, 1);
+
+  const unsupported = fixture({ ...f.row, model_profiles: { [model]: { ...profile, supportsTools: false } } });
+  assert.equal((await executeCustomAgentRound("owner", selection, [], [tool], new AbortController().signal, unsupported)).ok, false);
+});
