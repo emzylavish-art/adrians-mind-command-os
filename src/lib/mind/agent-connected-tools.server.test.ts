@@ -190,3 +190,35 @@ describe("registered connected read capabilities", () => {
     assert.equal(invalid.ok, false);
     assert.match(invalid.text, /Unexpected argument/);
   });
+
+
+it("registers Files search only against the supplied authorized workspace snapshot", async () => {
+  const ws = emptyWorkspace();
+  ws.files.push(
+    { id: "file-1", name: "Pier plan.md", text: "The pier repair plan requires fresh paint and timber.", bytes: 52, projectId: "project-1", createdAt: "2026-01-01T00:00:00.000Z" },
+    { id: "file-2", name: "Archived note.md", text: "pier archived", bytes: 14, projectId: "project-1", createdAt: "2026-01-01T00:00:00.000Z", archived: true },
+    { id: "file-3", name: "Disabled note.md", text: "pier restricted", bytes: 15, projectId: "project-1", createdAt: "2026-01-01T00:00:00.000Z", retrievalDisabled: true },
+  );
+  const fileTool = createAgentWorkspaceReadTools(ws).find(tool => tool.name === "search_files")!;
+  assert.equal(fileTool.capability?.module, "files");
+  assert.equal(fileTool.capability?.permission, "read_only");
+  assert.equal(fileTool.capability?.readiness, "ready");
+  const result = await fileTool.run({ query: "pier" }, signal());
+  assert.equal(result.ok, true);
+  assert.match(result.text, /Pier plan/);
+  assert.match(result.text, /fresh paint/);
+  assert.doesNotMatch(result.text, /Archived note|Disabled note|pier archived|pier restricted/);
+});
+
+it("honors the Files tool permission and rejects injected account identifiers", async () => {
+  const ws = emptyWorkspace();
+  ws.files.push({ id: "file-1", name: "Pier plan.md", text: "pier plan", bytes: 9, projectId: "project-1", createdAt: "2026-01-01T00:00:00.000Z" });
+  ws.toolPermissions = { search_files: false };
+  const fileTool = createAgentWorkspaceReadTools(ws).find(tool => tool.name === "search_files")!;
+  const denied = await fileTool.run({ query: "pier" }, signal());
+  assert.equal(denied.ok, false);
+  assert.match(denied.text, /turned off/);
+  const invalid = await fileTool.run({ query: "pier", ownerId: "another-user" }, signal());
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.text, /Unexpected argument/);
+});
