@@ -637,9 +637,14 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   }, process.env);
   if (!primary.ok) return json({ ok: false, error: primary.error }, primary.status);
   const primaryOutputTokens = controls.controls.answerTokens ?? (primary.provider === "grok" ? resolveModelTier(body.modelTier, typeof body.text === "string" ? body.text : "image", process.env, { controls: controls.controls, previousTier: ["Fast", "Expert", "Heavy", "Build"].includes(String(body.previousTier)) ? body.previousTier as Exclude<import("./model-tiers").ModelTier, "Auto"> : undefined }).params.max_tokens : primary.provider === "anthropic" ? 400 : undefined);
-  const primaryReadiness = await validateEnvironmentModel(userId, primary.provider, primary.model, { images: sanitizeAttachments(body.images).length, outputTokens: primaryOutputTokens });
-  if (!primaryReadiness.ok) return json({ ...primaryReadiness, ...(!anyDispatched ? { dispatched: false } : {}) }, 409);
-  if (!customSelection && "capabilities" in primaryReadiness) selectedCapabilities = primaryReadiness.capabilities;
+  // Saved BYOK connections were already validated against their own owner-scoped
+  // model catalogue above. Do not pass a custom:<connection-id> through the
+  // separate environment-provider catalogue or treat unknown IDs as executable.
+  if (!customSelection) {
+    const primaryReadiness = await validateEnvironmentModel(userId, primary.provider, primary.model, { images: sanitizeAttachments(body.images).length, outputTokens: primaryOutputTokens });
+    if (!primaryReadiness.ok) return json({ ...primaryReadiness, ...(!anyDispatched ? { dispatched: false } : {}) }, 409);
+    if ("capabilities" in primaryReadiness) selectedCapabilities = primaryReadiness.capabilities;
+  }
   const initialText = typeof body.text === "string" && body.text.trim() ? body.text.trim() : "Describe the attached image.";
   const contextValidation = directTurnContext(body, initialText, initialHistory, "", { model: primary.model, capabilities: selectedCapabilities, supportsImages: primary.supportsImages });
   if (!contextValidation.ok) return json(contextValidation, 400);
