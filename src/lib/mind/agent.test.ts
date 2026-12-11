@@ -616,7 +616,9 @@ it("revalidates an authorized Files read before the next model step", async () =
     extraTools: [fileTool],
     beforeStep: async () => {
       validationCalls += 1;
-      if (validationCalls === 2) ws.files[0] = { ...ws.files[0]!, text: "The pier plan has been replaced." };
+      // Calls 1 and 2 validate the first model step and its tool dispatch.
+      // Call 3 is the next model step, after the file tool has read its result.
+      if (validationCalls === 3) ws.files[0] = { ...ws.files[0]!, text: "The pier plan has been replaced." };
     },
     model: async () => {
       modelCalls += 1;
