@@ -84,6 +84,7 @@ import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
 import { WorkspaceControlCenter } from "./workspace-control-center";
+import { ToolPermissionSettings } from "./tool-permission-settings";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import "./workspace-layout.css";
@@ -9378,6 +9379,7 @@ ${message.content}`;
                 </select>
               </label>}
               {settingsPane === "personalization" && <><ModeInstructionsSettings key={draftOwner ?? "guest"} /><AccessibilitySettings onChange={applyAccessibility} /></>}
+              {settingsPane === "safety" && <ToolPermissionSettings workspace={ws} onChange={setWs} halted={ws.halted} />}
               {settingsPane === "browser" && <CloudBrowserSettings key={draftOwner ?? "signed-out"} owner={draftOwner} halted={ws.halted} />}
               {settingsPane === "notifications" && <div className="space-y-3">
                 <InboxNotificationSettings preferences={notificationPreferences} change={changeNotificationPreferences} browser={browserNotices} />
