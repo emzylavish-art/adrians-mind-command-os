@@ -32,7 +32,7 @@ function one(ws: Workspace, step: LocalStep): { ok: true; output: string; record
       ? records.map((task) => {
           const project = projects.find((item) => item.id === task.projectId);
           return `[${project?.name ?? "Project"}] ${task.title} — ${task.status}`;
-        }).join("\\n")
+        }).join("\n")
       : projects.length ? "No tasks in the accessible projects." : query ? "No accessible project matched that name." : "No accessible projects.";
     return { ok: true, output, records };
   }
