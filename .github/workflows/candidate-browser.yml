@@ -4,6 +4,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+
+# Browser fixtures are expensive; only the latest candidate for a PR/ref matters.
+concurrency:
+  group: mind-browser-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   browser:
     runs-on: ubuntu-latest
