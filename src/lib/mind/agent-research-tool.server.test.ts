@@ -55,6 +55,10 @@ describe("owner-budgeted Agent Research capability", () => {
     assert.equal(calls[4], "settle:owner-a:hold-1:unknown");
   });
 
+  it("does not advertise Research when the owner revoked the Research permission", () => {
+    assert.deepEqual(createAgentResearchTools("owner-a", { enabled: false }, { search: async () => result }), []);
+  });
+
   it("does not advertise Research in free-only mode", () => {
     assert.deepEqual(createAgentResearchTools("owner-a", { freeOnly: true }), []);
   });
