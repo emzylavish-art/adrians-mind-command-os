@@ -255,6 +255,7 @@ function featuredCategory(title: string) {
   if (title === "Gmail") return "Communication";
   if (["Notion", "Google Drive", "Google Calendar"].includes(title)) return "Productivity";
   if (["OpenAI API", "Gemini", "OpenRouter", "Nemotron", "Claude", "Grok"].includes(title)) return "AI models";
+  if (["Hyperbrowser", "Browserless"].includes(title)) return "Browser automation";
   if (title === "YouTube") return "Creativity";
   return "Developer";
 }
@@ -290,7 +291,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
       </div>
       <div className="connector-catalog-grid">
         {featured.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 flex-col items-start gap-3">
-          <BrandImage src={`/brand/logos/${item.logo}.svg`} label={item.title} />
+          <BrandImage src={item.logo.startsWith("https://") ? item.logo : `/brand/logos/${item.logo}.svg`} label={item.title} />
           <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
               {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
