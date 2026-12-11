@@ -38,8 +38,8 @@ export function projectProviderHealthRecords(providers: readonly PublicAiProvide
     const inference = inferenceAt && provider.inferenceModel
       ? "Last successful inference receipt: " + txt(provider.inferenceModel, 180) + " at " + inferenceAt
       : "No confirmed successful inference receipt";
-    const statusText = blocked ? "Provider needs attention"
-      : failureIsNewer ? inferenceAt ? "Latest provider attempt failed after the last successful inference" : "Latest provider attempt failed; successful inference is not confirmed"
+    const statusText = failureIsNewer ? inferenceAt ? "Latest provider attempt failed after the last successful inference" : "Latest provider attempt failed; successful inference is not confirmed"
+      : blocked ? "Provider needs attention"
       : provider.hasKey ? "Credential saved; live readiness not implied"
       : "No usable saved credential";
     const detail = [
