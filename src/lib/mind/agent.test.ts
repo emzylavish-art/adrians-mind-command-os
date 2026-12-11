@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildAgentModelBody, readAgentMessage, runBoundedAgent, toProviderMessages, type AgentExtraTool, type AgentModel } from "./agent.ts";
 import { emptyWorkspace } from "./workspace.ts";
+import { selectRelevantConnectedTools, shouldUseConnectedReadTools } from "./agent-connected-tools.server.ts";
 
 function workspace() {
   const ws = emptyWorkspace();
@@ -32,6 +33,37 @@ function workspace() {
 }
 
 const signal = () => new AbortController().signal;
+
+describe("connected read-tool selection", () => {
+  const makeTool = (name: string, description: string): AgentExtraTool => ({
+    name, description, parameters: { type: "object", properties: {}, additionalProperties: false },
+    run: async () => ({ ok: true, text: "fixture" }),
+  });
+
+  it("does not attach remote tool schemas to simple conversation turns", () => {
+    assert.equal(shouldUseConnectedReadTools("Hello, please explain what a webhook is."), false);
+    assert.deepEqual(selectRelevantConnectedTools([
+      makeTool("mcp_notion_search", "Read-only connected tool on Notion: search pages"),
+      makeTool("mcp_gmail_list", "Read-only connected tool on Gmail: list messages"),
+    ], "Hello, please explain what a webhook is."), []);
+  });
+
+  it("selects only tools relevant to the requested connected service", () => {
+    const tools = [
+      makeTool("mcp_notion_search_pages", "Read-only connected tool on Notion: search pages and databases"),
+      makeTool("mcp_gmail_list_messages", "Read-only connected tool on Gmail: list inbox messages"),
+      makeTool("mcp_drive_find_files", "Read-only connected tool on Google Drive: find files"),
+    ];
+    assert.equal(shouldUseConnectedReadTools("Find my emails in Gmail"), true);
+    assert.deepEqual(selectRelevantConnectedTools(tools, "Find my emails in Gmail").map((tool) => tool.name), ["mcp_gmail_list_messages"]);
+    assert.equal(selectRelevantConnectedTools(tools, "What's in my Notion workspace?").some((tool) => tool.name === "mcp_notion_search_pages"), true);
+  });
+
+  it("bounds connected tool definitions", () => {
+    const tools = Array.from({ length: 32 }, (_, index) => makeTool(`mcp_test_${index}`, `Read-only connected tool on project: project record ${index}`));
+    assert.equal(selectRelevantConnectedTools(tools, "list project records", 8).length, 8);
+  });
+});
 
 describe("bounded agent", () => {
   it("runs the tool the model chose and returns the model's final text", async () => {
