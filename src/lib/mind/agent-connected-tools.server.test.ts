@@ -181,6 +181,7 @@ describe("registered connected read capabilities", () => {
     assert.equal(tools[1]?.capability?.readiness, "ready");
     const taskList = await tools[1]!.run({}, signal());
     assert.equal(taskList.ok, true);
+    assert.ok(selectRelevantConnectedTools(tools, "What tasks do I have?").some(tool => tool.name === "list_project_tasks"));
     assert.match(taskList.text, /Prepare dock plan — doing/);
     assert.match(taskList.text, /Paint the pier — todo/);
     const filteredTasks = await tools[1]!.run({ query: "not this project" }, signal());
