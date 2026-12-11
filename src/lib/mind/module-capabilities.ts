@@ -43,8 +43,18 @@ export type RegisteredAgentTool = {
 };
 
 function publicMetadata(capability: ExecutableCapability): AgentCapabilityMetadata {
-  const { inputSchema: _input, outputSchema: _output, execute: _execute, ...metadata } = capability;
-  return { ...metadata, sideEffects: [...metadata.sideEffects] };
+  return {
+    id: capability.id,
+    module: capability.module,
+    operation: capability.operation,
+    label: capability.label,
+    description: capability.description,
+    permission: capability.permission,
+    readiness: capability.readiness,
+    sideEffects: [...capability.sideEffects],
+    ...(capability.connectionRevision ? { connectionRevision: capability.connectionRevision } : {}),
+    ...(capability.operationRevision ? { operationRevision: capability.operationRevision } : {}),
+  };
 }
 
 export function createModuleCapabilityRegistry(initial: readonly ExecutableCapability[] = []) {
@@ -76,10 +86,20 @@ export function createModuleCapabilityRegistry(initial: readonly ExecutableCapab
       .filter(item => (!filter.module || item.module === filter.module) &&
         (!filter.readiness || item.readiness === filter.readiness))
       .sort((a, b) => a.module.localeCompare(b.module) || a.label.localeCompare(b.label))
-      .map(item => {
-        const { execute: _execute, ...descriptor } = item;
-        return { ...descriptor, sideEffects: [...descriptor.sideEffects] };
-      });
+      .map(item => ({
+        id: item.id,
+        module: item.module,
+        operation: item.operation,
+        label: item.label,
+        description: item.description,
+        inputSchema: item.inputSchema,
+        outputSchema: item.outputSchema,
+        permission: item.permission,
+        readiness: item.readiness,
+        sideEffects: [...item.sideEffects],
+        ...(item.connectionRevision ? { connectionRevision: item.connectionRevision } : {}),
+        ...(item.operationRevision ? { operationRevision: item.operationRevision } : {}),
+      }));
 
   const agentTools = (): RegisteredAgentTool[] =>
     [...entries.values()]
