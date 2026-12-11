@@ -60,7 +60,7 @@ export function validateWorkspaceChanges(value: unknown): { ok: true; changes: W
   if (row.version !== 1 || !row.upserts || typeof row.upserts !== "object" || Array.isArray(row.upserts) || !row.deletes || typeof row.deletes !== "object" || Array.isArray(row.deletes)) return invalid;
   if (Object.keys(row).some((key) => !["version", "upserts", "deletes", "order", "halted", "deletedChatIds", "deletedMemoryIds", "deletedFileIds", "toolPermissions", "syncConflicts"].includes(key))) return invalid;
   if (row.toolPermissions !== undefined && (!row.toolPermissions || typeof row.toolPermissions !== "object" || Array.isArray(row.toolPermissions) ||
-      Object.entries(row.toolPermissions).some(([key, flag]) => !["list_projects", "list_chats", "search_notes"].includes(key) || typeof flag !== "boolean"))) return invalid;
+      Object.entries(row.toolPermissions).some(([key, flag]) => !["list_projects", "list_chats", "search_notes", "search_files", "list_project_tasks", "list_agents", "list_schedules"].includes(key) || typeof flag !== "boolean"))) return invalid;
   if (row.syncConflicts !== undefined && (!Array.isArray(row.syncConflicts) || row.syncConflicts.some((item) =>
       !item || typeof item !== "object" || ![item.id, item.collection, item.recordId, item.field].every((field) => typeof field === "string") ||
       ["constructor", "prototype", "__proto__"].includes(item.field)))) return invalid;
