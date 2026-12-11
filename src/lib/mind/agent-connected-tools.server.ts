@@ -23,8 +23,13 @@ const TERM_ALIASES: Record<string, string[]> = {
   github: ["repo", "repository", "issue", "pull"], slack: ["channel", "messages"],
 };
 function terms(value: string): string[] {
-  return [...new Set((value.toLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/g) ?? [])
-    .filter((term) => !STOP_WORDS.has(term)))];
+  const raw = (value.toLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/g) ?? [])
+    .filter((term) => !STOP_WORDS.has(term));
+  // Match common singular/plural wording without widening to unrelated tools.
+  const normalized = raw.flatMap((term) => [term, ...(term.endsWith("ies") && term.length > 4
+    ? [term.slice(0, -3) + "y"]
+    : term.endsWith("s") && !term.endsWith("ss") && term.length > 3 ? [term.slice(0, -1)] : [])]);
+  return [...new Set(normalized)];
 }
 
 /** Only invoke the remote read-tool agent for an actual retrieval intent. */
