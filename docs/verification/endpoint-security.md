@@ -17,7 +17,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | framework_auth | Authentication framework owns session establishment, trusted-origin and callback checks. |
 | credential_establishment | Origin-protected pre-login action; supplied credentials/provider flow establishes identity, no preexisting owner required. |
 | session_probe | Verify current session or return signed-out state; no mutation or provider dispatch. |
-| schedule_worker | Vercel Cron GET requires `CRON_SECRET`; hosted POST requires the dedicated worker bearer. Both authorize a bounded scheduler pass with owner-scoped claims and emergency-stop checks. |
+| schedule_worker | Vercel Cron GET requires CRON_SECRET; hosted POST requires the dedicated worker bearer. Both authorize a bounded scheduler pass with owner-scoped claims and emergency-stop checks. |
 | notification_worker | A dedicated worker bearer authorizes bounded delivery for current account opt-ins. Each outbound attempt requires a durable claim. |
 | paired_device | Verify device token/code, revocation and job ownership. Cookie presence alone never authorizes device execution. |
 | mixed_owner_device | Dispatch-specific owner or device credentials; browser owner mutations require origin guard; device actions keep job binding. |
@@ -106,7 +106,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/research-reports` | DELETE, GET, PATCH | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/research-http.server.ts` |
 | `/api/mind/research-watch` | POST | owner_origin | Verified owner and expected-owner continuity, same-origin mutation guard, emergency-stop and shared rate-limit checks; only public read-only GitHub API data is saved into the owner's Research Library. Sources: `src/lib/mind/github-repository-watch.http.server.ts` |
 | `/api/mind/resources` | GET, PUT | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/resource-http.server.ts` |
-| `/api/mind/schedules/tick` | GET, POST | schedule_worker | Vercel Cron GET and dedicated worker POST each require their own bearer secret; checks stop state before a bounded pass. Sources: `src/lib/mind/schedule-tick.server.ts` |
+| `/api/mind/schedules/tick` | GET, POST | schedule_worker | Vercel Cron GET requires CRON_SECRET; hosted POST requires the dedicated worker bearer. Both reject missing or mismatched authorization and check stop state before a bounded owner-scoped pass. Sources: `src/lib/mind/schedule-tick.server.ts` |
 | `/api/mind/session` | GET | session_probe | Returns the canonical signed-in owner, a signed-out response, an identity conflict or an unavailable status. Sources: `src/routes/api/mind/session.ts` |
 | `/api/mind/sessions` | GET, POST | owner_origin | Lists the verified owner’s Better Auth devices. Requires the configured PIN to revoke another device or all other sessions. PIN changes use recent sign-in and verify the password for credential accounts. Sources: `src/routes/api/mind/sessions.ts` |
 | `/api/mind/shared-chats` | GET, POST | owner_origin | Owners list, issue and revoke their own grants. Signed-in readers must present a live link for the exact reviewed text. Sources: `src/routes/api/mind/shared-chats.ts` |
