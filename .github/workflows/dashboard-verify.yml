@@ -110,8 +110,11 @@ jobs:
       - name: Resolve only semver-compatible npm audit fixes (no force, no package.json edits)
         continue-on-error: true
         run: |
+          set +e
           npm audit fix --package-lock-only 2>&1 | tee "$RUNNER_TEMP/npm-audit-fix.log"
-          echo "${PIPESTATUS[0]}" > "$RUNNER_TEMP/npm-audit-fix.exit"
+          status=${PIPESTATUS[0]}
+          printf '%s\n' "$status" > "$RUNNER_TEMP/npm-audit-fix.exit"
+          exit 0
       - name: Capture post-fix advisory metadata
         if: always()
         run: |
