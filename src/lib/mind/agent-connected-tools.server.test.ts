@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   createAgentReadOnlyTools,
   createAgentWorkspaceReadTools,
+  selectRelevantConnectedTools,
 } from "./agent-connected-tools.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import {
