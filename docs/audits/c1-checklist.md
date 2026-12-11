@@ -476,10 +476,10 @@ The initial complete 400-file run had 390 passing files and 10 failures. A later
 **Status:** **fixed and tested**.
 
 - **Expected behavior:** Explicit tool permission must apply through every local dispatch route, independently of automatic skill selection.
-- **What actually changed:** Known persisted toolPermissions enforced centrally in runLocalPlan and synchronized through workspace normalization.
-- **Affected files:** `src/lib/mind/local-tools.ts`; `src/lib/mind/types.ts`; `src/lib/mind/workspace.ts`; `src/lib/mind/skills.ts`.
-- **Tests/evidence:** AA030/031 direct-tool and named-skill rejection fixtures; permission state reconciliation tests.
-- **Still needed / boundary:** An unknown new tool needs an explicit policy before being added.
+- **What actually changed:** The known read-capability allowlist is now explicit in Settings → Safety → Tool permissions. Local project/chat/note/file/task reads, owner-scoped Agent/Schedule inventories and provider-backed Research each enforce the corresponding persisted revocation. Normalization, incremental save validation, cross-device merges and explicit conflict resolution retain all eight permission keys. Unknown permission keys still fail validation.
+- **Affected files:** `src/lib/mind/local-tools.ts`; `src/lib/mind/types.ts`; `src/lib/mind/workspace.ts`; `src/lib/mind/workspace-edits.ts`; `src/lib/mind/workspace-changes.ts`; `src/components/mind/tool-permission-settings.tsx`; `src/components/mind/command-app.tsx`; the Agent capability adapters.
+- **Tests/evidence:** Existing AA030/031 direct-tool and named-skill rejection fixtures plus new normalization, incremental-save, revocation, merge-conflict, and Agent/Schedule/Research permission tests.
+- **Still needed / boundary:** Any future capability must be added deliberately to the known permission allowlist and Safety UI, with an executor-side enforcement test; adding a registry label alone is not authorization.
 
 ### C1-AA-032
 
