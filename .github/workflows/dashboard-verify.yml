@@ -94,6 +94,41 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  dependency-remediation-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+          cache: npm
+      - run: npm ci
+      - name: Resolve only semver-compatible npm audit fixes (no force, no package.json edits)
+        continue-on-error: true
+        run: |
+          npm audit fix --package-lock-only 2>&1 | tee "$RUNNER_TEMP/npm-audit-fix.log"
+          echo "${PIPESTATUS[0]}" > "$RUNNER_TEMP/npm-audit-fix.exit"
+      - name: Capture post-fix advisory metadata
+        if: always()
+        run: |
+          npm audit --json > "$RUNNER_TEMP/npm-audit-after.json" || true
+          mkdir -p "$RUNNER_TEMP/dependency-preview"
+          cp package-lock.json "$RUNNER_TEMP/dependency-preview/package-lock.json"
+          cp "$RUNNER_TEMP/npm-audit-fix.log" "$RUNNER_TEMP/dependency-preview/" || true
+          cp "$RUNNER_TEMP/npm-audit-fix.exit" "$RUNNER_TEMP/dependency-preview/" || true
+          cp "$RUNNER_TEMP/npm-audit-after.json" "$RUNNER_TEMP/dependency-preview/"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-remediation-preview
+          path: ${{ runner.temp }}/dependency-preview
+          if-no-files-found: error
+          retention-days: 3
+
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 20
