@@ -232,8 +232,15 @@ try {
       let stage = "Marketplace fixture initialisation";
       try {
       const pane=cataloguePage.getByTestId("plugins-pane");
-      stage = "Browse integrations click";
-      await pane.getByRole("button",{name:"Browse integrations",exact:true}).click();
+      // The connected route now opens directly into the discovery catalogue.
+      // Assert that state instead of clicking the optional quick-action entry:
+      // the quick-action rail is intentionally absent on narrow/mobile layouts.
+      const closeBrowse=pane.getByRole("button",{name:"Close browse",exact:true});
+      stage = "Browse integrations initial state";
+      if (!(await closeBrowse.isVisible().catch(()=>false))) {
+        await pane.getByRole("button",{name:"Browse integrations",exact:true}).click();
+      }
+      await closeBrowse.waitFor({state:"visible"});
       const summary=pane.getByRole("group",{name:"Integration connection summary",exact:true});
       stage = "Integration summary render";
       await summary.waitFor();
