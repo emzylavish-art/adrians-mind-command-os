@@ -1265,7 +1265,25 @@ async function validateHelperConfiguration(userId: string, id: string, text: str
   const selected = validatePrimaryConfiguration({ provider: id, requestedModel: id === "grok" ? requestedGrokModel : undefined, text, imageCount: 0, controls: {}, memory: "off", xai: id === "grok" ? resolveXaiInferenceApiKey(process.env) : { ok: false } }, process.env);
   if (!selected.ok) return selected;
   const readiness = await validateEnvironmentModel(userId, selected.provider, selected.model, { outputTokens: id === "grok" || id === "anthropic" ? 400 : undefined });
-  return readiness.ok ? selected : readiness;
+  if (!readiness.ok) return readiness;
+  if (id === "nemotron" || isOpenRouterFreeModel(selected.model)) {
+    try {
+      const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
+      let snapshot = await readFinancialSnapshot(userId).catch(() => null);
+      let verified = snapshot?.verifiedFreeModels.some(row =>
+        row.provider === "openrouter" && row.model === selected.model && Date.parse(row.expiresAt) > Date.now()) === true;
+      if (!verified) {
+        const refreshed = await refreshVerifiedFreePricing(userId);
+        snapshot = await readFinancialSnapshot(userId).catch(() => null);
+        verified = refreshed.ok && snapshot?.verifiedFreeModels.some(row =>
+          row.provider === "openrouter" && row.model === selected.model && Date.parse(row.expiresAt) > Date.now()) === true;
+      }
+      if (!verified) return { ok: false, error: "The OpenRouter helper model is not verified at zero price. No helper call was sent." };
+    } catch {
+      return { ok: false, error: "OpenRouter free pricing could not be verified. No helper call was sent." };
+    }
+  }
+  return selected;
 }
 
 export async function callFleetProvider(userId: string, id: string, requestText: string, onDispatch: () => void, signal: AbortSignal, options: { operationId: string; tier?: import("./model-tiers.ts").ModelTier; freeOnly: boolean }): Promise<ConsultReply> {
