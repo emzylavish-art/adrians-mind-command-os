@@ -1,13 +1,21 @@
 # Model provider architecture
 
-The repository model router supports explicit Astra, Sol, Luna, Grok, OpenRouter,
-and Ollama routes. The `auto` route attempts Astra, then Sol, then Luna and
-records the actual successful provider. Astra/Sol/Luna require endpoint, model,
-and key bindings; no model identifier or endpoint is guessed from a label.
+The model router supports explicit Grok (xAI), Groq, OpenAI, Anthropic,
+Gemini, OpenRouter, owner-saved compatible providers and Ollama routes.
+Provider selection is explicit: an unavailable provider or missing model/key
+fails closed, and another provider is never silently substituted.
 
-Connected apps can store extra connection labels. `secretStored` is always false. Keys typed into the browser are not accepted. A Grok label is not marked server-configured by the form, so the record cannot pretend the live key was verified.
+For Groq, configure both `GROQ_API_KEY` and `GROQ_MODEL` in the server
+environment. The Connections model catalogue uses the authenticated Groq
+`/openai/v1/models` endpoint for metadata discovery. Discovery is not an
+inference test and does not mark a model as inference-verified. The standard
+Chat adapter and bounded Agent adapter use Groq's OpenAI-compatible
+`/openai/v1/chat/completions` endpoint.
 
-Ollama remains an explicit local route. No local model server was detected or
-called during onboarding.
+Tool schemas are sent only when the selected model's current, owner-scoped
+catalogue explicitly declares tool support. The bounded Agent path retains
+the existing emergency-stop, context revalidation, budget reservation and
+per-round dispatch/receipt controls. Groq routes are text-only in the current
+image workflow; image attachments are rejected rather than rerouted.
 
-The bounded planner remains a separate Grok path on the Agents screen. The new worker refuses the `model` tool so a queue tick cannot spend a credit.
+Keys stay on the server. The browser never receives provider credentials.
