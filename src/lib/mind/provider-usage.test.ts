@@ -15,6 +15,7 @@ test("provider receipts preserve reported token counts and distinguish request a
     usage: { prompt_tokens: 30, completion_tokens: 8, total_tokens: 45, cached_input_tokens: 5, reasoning_tokens: 7 }, requestId: null, responseId: "gemini-response",
   });
   assert.deepEqual(readProviderReceipt("ollama", { prompt_eval_count: 7, eval_count: 12 }), { usage: { prompt_tokens: 7, completion_tokens: 12 }, requestId: null, responseId: null });
+  assert.deepEqual(readProviderReceipt("groq", { id: "groq-completion", model: "llama-fixture", usage: { prompt_tokens: 17, completion_tokens: 9, total_tokens: 26 } }, new Headers({ "x-request-id": "groq-request" })), { usage: { prompt_tokens: 17, completion_tokens: 9, total_tokens: 26 }, requestId: "groq-request", responseId: "groq-completion" });
 });
 
 test("missing or malformed usage stays unknown rather than zero, totals are not inferred", () => {
