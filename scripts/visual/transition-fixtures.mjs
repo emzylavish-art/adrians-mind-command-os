@@ -135,18 +135,42 @@ try {
     await draft.fill("Synthetic first request for the new queue");
     await composer.getByRole("button", { name: "Send", exact: true }).click();
     await page.waitForFunction(() => window.__syntheticTurn.started === 2);
-    await draft.fill("Synthetic queued follow-up");
+    const queuedLongText = "https://example.test/" + "unbroken-segment-".repeat(32);
+    await draft.fill(queuedLongText);
     await composer.getByRole("button", { name: "Queue", exact: true }).click();
     assert.equal(await draft.inputValue(), "");
     const list = composer.getByRole("button", { name: "Open chat queue, 1 waiting", exact: true });
+    await page.setViewportSize({ width: 390, height: 844 });
     await list.click();
-    await page.getByRole("dialog", { name: "Chat queue" }).getByText("Waiting", { exact: true }).waitFor();
+    const queueDialog = page.getByRole("dialog", { name: "Chat queue" });
+    await queueDialog.getByText("Waiting", { exact: true }).waitFor();
+    const mobileBounds = await queueDialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const row = element.querySelector(".queue-row");
+      const rowRect = row?.getBoundingClientRect();
+      return {
+        left: rect.left, right: rect.right, width: rect.width,
+        clientWidth: element.clientWidth, scrollWidth: element.scrollWidth,
+        rowLeft: rowRect?.left ?? null, rowRight: rowRect?.right ?? null,
+        pageWidth: document.documentElement.scrollWidth,
+      };
+    });
+    assert.ok(mobileBounds.left >= 0 && mobileBounds.right <= 390, `Queue panel escaped the 390px mobile viewport: ${JSON.stringify(mobileBounds)}`);
+    assert.ok(mobileBounds.scrollWidth <= mobileBounds.clientWidth + 1, `Queue panel has horizontal overflow: ${JSON.stringify(mobileBounds)}`);
+    assert.ok((mobileBounds.rowLeft ?? -1) >= mobileBounds.left && (mobileBounds.rowRight ?? 9999) <= mobileBounds.right, `Queue row escaped its parent: ${JSON.stringify(mobileBounds)}`);
+    assert.ok(mobileBounds.pageWidth <= 390, `Queue panel expanded the document width: ${JSON.stringify(mobileBounds)}`);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const desktopBounds = await queueDialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, width: rect.width, pageWidth: document.documentElement.scrollWidth };
+    });
+    assert.ok(desktopBounds.left >= 0 && desktopBounds.right <= 1440, `Queue panel escaped the desktop viewport: ${JSON.stringify(desktopBounds)}`);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Open chat queue, 1 waiting");
     assert.equal(await page.evaluate(() => window.__syntheticTurn.started), 2);
     await page.evaluate(() => window.__syntheticTurn.done());
     await page.waitForFunction(() => window.__syntheticTurn.started === 3);
-    await page.getByText("Synthetic queued follow-up", { exact: true }).waitFor();
+    await page.getByText(queuedLongText, { exact: true }).waitFor();
     await page.evaluate(() => window.__syntheticTurn.done());
     await composer.getByRole("button", { name: "Open chat queue, 0 waiting", exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.__syntheticTurn.started), 3);
