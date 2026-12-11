@@ -149,4 +149,5 @@ export async function createAgentReadOnlyTools(
       if (names.size >= 64) return registry.agentTools();
     }
   }
+  return registry.agentTools();
 }
