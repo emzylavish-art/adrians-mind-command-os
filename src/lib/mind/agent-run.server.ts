@@ -61,11 +61,11 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   const rawProvider = typeof body.provider === "string" ? body.provider.trim() : "";
   const customSelection = rawProvider.startsWith("custom:") ? parseCustomProviderChoice(rawProvider) : null;
   if (customSelection && !customSelection.ok) return json({ ok: false, error: customSelection.error, log: [] }, 400);
-  if (rawProvider && !["grok", "openai", "nemotron", "openrouter"].includes(rawProvider.toLowerCase()) && !rawProvider.startsWith("custom:")) return json({ ok: false, error: "That agent provider is not available. Nothing was sent.", log: [] }, 400);
+  if (rawProvider && !["grok", "groq", "openai", "nemotron", "openrouter"].includes(rawProvider.toLowerCase()) && !rawProvider.startsWith("custom:")) return json({ ok: false, error: "That agent provider is not available. Nothing was sent.", log: [] }, 400);
   const savedProviderSelection = customSelection?.ok ? { id: customSelection.id, model: customSelection.model } : undefined;
   const agentProvider = savedProviderSelection ? "custom" as const
     : ["nemotron", "openrouter"].includes(rawProvider.toLowerCase()) ? "openrouter" as const
-    : rawProvider.toLowerCase() === "openai" ? "openai" as const : "xai" as const;
+    : rawProvider.toLowerCase() === "openai" ? "openai" as const : rawProvider.toLowerCase() === "groq" ? "groq" as const : "xai" as const;
   const native = (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? nativeReadRequest(goal) : null;
   const savedRead = !native && (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? savedReadIntent(goal) : null;
   if (read.body.freeOnly === true && !native && !savedRead && !savedProviderSelection && agentProvider !== "openrouter") return json({ ok: false, error: "Free-only mode requires an explicit OpenRouter free model. Nothing was sent.", log: [] }, 403);
@@ -106,7 +106,9 @@ export async function handleAgentRun(request: Request): Promise<Response> {
       ? (process.env.OPENROUTER_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENROUTER_API_KEY.trim() } : { ok: false as const, error: "Nemotron is selected, but no server OpenRouter key is configured. Select the saved OpenRouter connection; no Grok fallback was used." })
       : agentProvider === "openai"
         ? (process.env.OPENAI_API_KEY?.trim() ? { ok: true as const, key: process.env.OPENAI_API_KEY.trim() } : { ok: false as const, error: "OpenAI is selected, but no OpenAI key is connected. Nothing was sent." })
-        : resolveXaiInferenceApiKey(process.env);
+        : agentProvider === "groq"
+          ? (process.env.GROQ_API_KEY?.trim() ? { ok: true as const, key: process.env.GROQ_API_KEY.trim() } : { ok: false as const, error: "Groq is selected, but no server-managed Groq key is configured. Select your owner-saved Groq connection instead; nothing was sent." })
+          : resolveXaiInferenceApiKey(process.env);
   if (!keyed.ok) return json({ ok: false, error: keyed.error, log: [] });
   const apiKey = keyed.key;
   const ws = currentContext.workspace;
@@ -119,9 +121,12 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     if (!selectedProvider.ok) return json({ ok: false, error: selectedProvider.error, log: [] }, 503);
     tier.model = selectedProvider.model;
     tier.params = { ...tier.params, temperature: 0.2, max_tokens: 500 };
+  } else if (agentProvider === "groq") {
+    tier.model = process.env.GROQ_AGENT_MODEL?.trim() || "llama-3.3-70b-versatile";
+    tier.params = { ...tier.params, temperature: 0.2, max_tokens: 500 };
   }
   const images = sanitizeAttachments(body.images);
-  if (images.length && agentProvider === "openai") {
+  if (images.length && ["openai", "groq"].includes(agentProvider)) {
     return json({ ok: false, error: "The bounded provider tool route is text-only in this workflow. Remove attachments; no other model was substituted.", log: [] }, 400);
   }
   let savedProviderRoute: { providerId: string; openRouterFree: boolean } | undefined;
