@@ -427,7 +427,7 @@ export function ServiceBoard({
           <aside className="plugins-dashboard-rail" aria-label="Integration overview">
             <section className="plugins-rail-card" aria-label="Your connections">
               <div className="plugins-rail-heading"><div><h3>Your connections</h3><p>Verified connection snapshot</p></div><span className="plugins-live-dot" aria-label="Connection data loaded" /></div>
-              <div className="plugins-connection-grid">{connected.slice(0,8).map(service => <div className="plugins-connection-item" key={service.name}><ServiceMark name={service.name}/><span>{service.name}</span><i aria-hidden="true"/></div>)}</div>
+              <div className="plugins-connection-grid">{connected.length ? connected.slice(0,8).map(service => <div className="plugins-connection-item" key={service.name}><ServiceMark name={service.name}/><span>{service.name}</span><i aria-hidden="true"/></div>) : <p className="col-span-4 text-center text-xs text-muted">No verified connections yet. Configure a service and run its connection check.</p>}</div>
               <p className="plugins-rail-footnote">{connected.length} verified · {configured.length} configured, unverified · {waiting.length} awaiting setup</p>
               <button type="button" className="plugins-rail-link" onClick={() => setShowWaiting(true)}>Manage connection status <span aria-hidden="true">→</span></button>
             </section>
