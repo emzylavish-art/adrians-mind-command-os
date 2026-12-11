@@ -16,9 +16,9 @@ function one(ws: Workspace, step: LocalStep): { ok: true; output: string; record
   if (step.tool === "list_project_tasks") {
     const query = (step.query ?? "").trim().toLocaleLowerCase();
     const projects = ws.projects.filter((project) => !project.archived &&
-      (!query || project.name.toLocaleLowerCase().includes(query)));
+      (!query || project.name.toLocaleLowerCase().includes(query) || (project.tasks ?? []).some((task) => task.title.toLocaleLowerCase().includes(query))));
     const records: LocalRecord[] = projects.flatMap((project) =>
-      (project.tasks ?? []).map((task) => ({
+      (project.tasks ?? []).filter((task) => !query || project.name.toLocaleLowerCase().includes(query) || task.title.toLocaleLowerCase().includes(query)).map((task) => ({
         kind: "task" as const,
         id: task.id,
         title: task.title,
