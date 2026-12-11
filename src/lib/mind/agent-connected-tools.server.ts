@@ -7,6 +7,7 @@ import {
   type PublicConnection,
 } from "./custom-connection.ts";
 import type { AgentExtraTool } from "./agent.ts";
+import { createModuleCapabilityRegistry } from "./module-capabilities.ts";
 
 type ReadOnlyToolDeps = {
   list?: typeof listCustomConnections;
@@ -77,7 +78,7 @@ export async function createAgentReadOnlyTools(
   const list = deps.list ?? listCustomConnections;
   const call = deps.call ?? callCustomConnection;
   const connections = await list(db, ownerId);
-  const tools: AgentExtraTool[] = [];
+  const registry = createModuleCapabilityRegistry();
   const names = new Set<string>();
 
   for (const connection of connections) {
@@ -86,21 +87,35 @@ export async function createAgentReadOnlyTools(
       if (!operation.compatible || !operation.inputSchema || !isReadOnly(connection, operation)) continue;
       const name = toolName(connection.id, operation.name);
       if (names.has(name)) continue;
-      names.add(name);
       const revision = connection.revision;
       const operationRevision = operation.revision;
       if (!revision || !operationRevision) continue;
+      names.add(name);
 
-      tools.push({
-        name,
-        description: `Read-only connected tool on ${connection.label}: ${operation.description || operation.name}`.slice(0, 240),
-        parameters: {
+      registry.register({
+        id: name,
+        module: "integrations",
+        operation: operation.name,
+        label: connection.label,
+        description: operation.description || operation.name,
+        inputSchema: {
           type: "object",
           properties: operation.inputSchema.properties,
           required: operation.inputSchema.required,
           additionalProperties: false,
         },
-        run: async (args, signal) => {
+        outputSchema: {
+          type: "object",
+          properties: { ok: { type: "boolean" }, text: { type: "string" } },
+          required: ["ok", "text"],
+          additionalProperties: false,
+        },
+        permission: "read_only",
+        readiness: "ready",
+        sideEffects: [],
+        connectionRevision: revision,
+        operationRevision,
+        execute: async (args, signal) => {
           if (signal.aborted) return { ok: false, text: "The request was stopped before the connected tool ran." };
           const latest = (await list(db, ownerId)).find((item) => item.id === connection.id);
           const currentOperation = latest?.operations.find((item) => item.name === operation.name);
@@ -122,9 +137,6 @@ export async function createAgentReadOnlyTools(
             id: latest.id,
             operation: currentOperation.name,
             args: checked.args,
-            // The model may invoke only operations already proven read-only.
-            // callCustomConnection still enforces owner, schema, DNS, revision,
-            // transport and emergency-stop gates.
             confirmed: true,
             expectedRevision: revision,
             reviewedRevision: operationRevision,
@@ -134,8 +146,7 @@ export async function createAgentReadOnlyTools(
           return { ok: result.ok, text: result.ok ? result.text : result.text || "The connected tool did not complete." };
         },
       });
-      if (tools.length >= 64) return tools;
+      if (names.size >= 64) return registry.agentTools();
     }
   }
-  return tools;
 }
