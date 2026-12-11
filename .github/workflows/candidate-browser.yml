@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.11.1'
+          node-version: '24.24.0'
           cache: npm
       - run: npm ci
       - name: Run isolated Chromium fixtures
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.11.1'
+          node-version: '24.24.0'
           cache: npm
       - run: npm ci
       - name: Measure historical message parser work
@@ -104,7 +104,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.11.1'
+          node-version: '24.24.0'
           cache: npm
       - run: npm ci
       - run: npx --no-install playwright install --with-deps webkit
@@ -132,7 +132,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.11.1'
+          node-version: '24.24.0'
           cache: npm
       - run: npm ci
       - run: npx --no-install playwright install --with-deps --no-shell chromium
