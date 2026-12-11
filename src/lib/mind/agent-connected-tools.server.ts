@@ -14,6 +14,44 @@ type ReadOnlyToolDeps = {
   isHalted?: (ownerId: string) => boolean | Promise<boolean>;
 };
 
+const READ_INTENT = /\\b(search|find|lookup|look up|browse|open|read|list|check|fetch|retrieve|query|show|view|get|pull)\\b/i;
+const STOP_WORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "about", "please", "could", "would", "what", "where", "when", "which", "have", "your", "mine", "need", "want", "find", "search", "read", "show", "list", "open", "check", "fetch", "look", "look up", "my", "our"]);
+const TERM_ALIASES: Record<string, string[]> = {
+  email: ["gmail", "inbox", "mail", "message"], emails: ["gmail", "inbox", "mail", "messages"],
+  inbox: ["gmail", "email", "mail", "messages"], drive: ["file", "files", "storage", "document"],
+  notion: ["page", "pages", "database", "workspace", "notes"], calendar: ["event", "events", "schedule"],
+  github: ["repo", "repository", "issue", "pull"], slack: ["channel", "messages"],
+};
+function terms(value: string): string[] {
+  return [...new Set((value.toLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/g) ?? [])
+    .filter((term) => !STOP_WORDS.has(term)))];
+}
+
+/** Only invoke the remote read-tool agent for an actual retrieval intent. */
+export function shouldUseConnectedReadTools(question: string): boolean {
+  return READ_INTENT.test(question) || /\\b(my|our|connected)\\s+(notion|drive|calendar|email|emails|inbox|github|slack|workspace|files?)\\b/i.test(question);
+}
+
+/** Keep only a bounded, query-relevant subset of read-only connection schemas. */
+export function selectRelevantConnectedTools<T extends { name: string; description: string; parameters: object }>(
+  tools: readonly T[], question: string, limit = 8,
+): T[] {
+  const queryTerms = terms(question);
+  if (!tools.length || !queryTerms.length || !shouldUseConnectedReadTools(question)) return [];
+  const expanded = new Set(queryTerms.flatMap((term) => [term, ...(TERM_ALIASES[term] ?? [])]));
+  const scored = tools.map((tool, index) => {
+    const text = `${tool.name.replace(/_/g, " ")} ${tool.description} ${JSON.stringify(tool.parameters)}`.toLowerCase();
+    const score = [...expanded].reduce((total, term) => total + (new RegExp(`(^|[^a-z0-9])${term.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\type ReadOnlyToolDeps = {
+  list?: typeof listCustomConnections;
+  call?: typeof callCustomConnection;
+  isHalted?: (ownerId: string) => boolean | Promise<boolean>;
+};
+")}([^a-z0-9]|$)`, "i").test(text) ? 1 : 0), 0);
+    return { tool, index, score };
+  }).filter((item) => item.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
+  return scored.slice(0, Math.max(1, Math.min(16, limit))).map((item) => item.tool);
+}
+
 function toolName(connectionId: string, operationName: string): string {
   const connectionKey = createHash("sha256").update(connectionId).digest("hex").slice(0, 8);
   const operationKey = operationName.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40);
