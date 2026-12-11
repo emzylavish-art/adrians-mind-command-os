@@ -15,7 +15,7 @@ import { toNativeProviderTurns } from "./ai-provider-native.ts";
 import type { ModelCapabilities } from "./model-capabilities.ts";
 import type { SkillApplicationReceipt } from "./skill-activation.ts";
 import { runBoundedAgent, type AgentMessage } from "./agent.ts";
-import { createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
+import { agentProviderForConnection, createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
 import { createAgentReadOnlyTools, selectRelevantConnectedTools, shouldUseConnectedReadTools } from "./agent-connected-tools.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
@@ -779,7 +779,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
                   ownerId: userId,
                   apiKey: "owner-saved-provider",
                   signal: timed.signal,
-                  provider: toolReady.providerId === "openrouter" ? "openrouter" : "custom",
+                  provider: agentProviderForConnection(toolReady.providerId),
                   operationId: taskId,
                   taskId,
                   projectId: typeof body.projectId === "string" ? body.projectId : undefined,
