@@ -73,6 +73,7 @@ export function projectProviderHealthRecords(providers: readonly PublicAiProvide
 export function projectEnvironmentProviderRecords(catalogs: readonly EnvironmentModelCatalog[]): NexusRecord[] {
   const labels: Record<EnvironmentModelCatalog["provider"], string> = {
     grok: "Grok / xAI",
+    groq: "Groq",
     openai: "OpenAI",
     anthropic: "Anthropic",
     gemini: "Gemini",
