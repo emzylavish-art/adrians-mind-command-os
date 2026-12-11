@@ -8,6 +8,12 @@ import { executeCustomAgentRound, validateCustomAgentProviderSelection } from ".
 type GuardResult = { ok: true } | { ok: false; error: string };
 type ModelOptions = { model: string; temperature: number; max_tokens: number; reasoning_effort?: "low" | "medium" | "high" | "xhigh" };
 export type AgentProvider = "xai" | "groq" | "openai" | "openrouter" | "custom";
+
+/** Preserve canonical provider identity when a saved BYOK connection enters the bounded Agent runtime. */
+export function agentProviderForConnection(providerId: string): AgentProvider {
+  if (providerId === "xai" || providerId === "groq" || providerId === "openai" || providerId === "openrouter") return providerId;
+  return "custom";
+}
 export type AgentModelRoundReceipt = {
   step: number;
   operationId: string;
