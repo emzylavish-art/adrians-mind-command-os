@@ -3461,7 +3461,10 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     const helperConsent = orchestrating && !currentFreeOnly.current && approvedHelperDraft === helperDraftKey
       && text.trim() === draft.trim() && (!savedRoute || savedRoute.provider === consultModel);
     const consultPlan = orchestrating
-      ? planModelConsult({ orchestrator: savedRoute?.provider ?? consultModel, modules: consultModules, question: text, helperIds: consultHelpers, allowPaidHelpers: helperConsent, freeOnly: currentFreeOnly.current })
+      ? planModelConsult({ orchestrator: savedRoute?.provider ?? consultModel, modules: consultModules, question: text,
+        // No manually selected helpers means task-aware automatic free/local help, never paid/unknown routes.
+        helperIds: consultHelpers.length ? consultHelpers : undefined,
+        allowPaidHelpers: helperConsent, freeOnly: currentFreeOnly.current })
       : null;
     if (consultPlan && !consultPlan.ok) {
       reportFailure(consultPlan.error, "model_unavailable", "provider", () => {
@@ -9578,6 +9581,7 @@ ${message.content}`;
                       {consultModules.filter(model => model.connected).map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
                     </select>
                   </label>
+                  <p className="text-sm text-muted">Automatic by default: simple requests use only this answer model. Complex coding or research tasks may use up to two relevant connected free/local helpers. Choosing helpers here replaces the automatic selection; paid or unknown-cost helpers need explicit approval.</p>
                   <fieldset>
                     <legend>{consultHelpers.length} helpers selected · choose up to eight</legend>
                     {consultModules.filter(model => model.connected && model.id !== consultModel).map(model =>
