@@ -1379,7 +1379,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [databasePill, setDatabasePill] = useState("Checking");
   const [databaseDetail, setDatabaseDetail] = useState("The status check has not finished.");
   const [grokConfigured, setGrokConfigured] = useState<boolean | null>(null);
-  const [liveProviders, setLiveProviders] = useState<Partial<Record<"groq" | "openai" | "anthropic" | "gemini" | "openrouter", boolean>>>({});
+  const [liveProviders, setLiveProviders] = useState<Partial<Record<"openai" | "anthropic" | "gemini" | "openrouter", boolean>>>({});
   const [environmentCatalogs, setEnvironmentCatalogs] = useState<EnvironmentModelCatalog[]>([]);
   const [tierCatalog, setTierCatalog] = useState<ReturnType<typeof modelTierCatalog>>([]);
   const [selectionLoaded, setSelectionLoaded] = useState(false);
