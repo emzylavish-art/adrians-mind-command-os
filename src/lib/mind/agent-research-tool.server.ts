@@ -23,7 +23,7 @@ function citationText(result: ResearchResult): string {
   const answer = result.providerAnswer?.trim() || result.summary?.trim() || "";
   const citations = result.citations.slice(0, 8).map((source, index) => {
     const publication = source.publishedAt ? ` · published ${source.publishedAt}` : "";
-    const excerpt = source.excerpt ? `\\n${source.excerpt.slice(0, 900)}` : "";
+    const excerpt = source.excerpt ? `\n${source.excerpt.slice(0, 900)}` : "";
     return `${index + 1}. ${source.title}${publication} — ${source.url}${excerpt}`;
   });
   return [
@@ -31,7 +31,7 @@ function citationText(result: ResearchResult): string {
     citations.length ? "Sources returned by the search provider (not independently verified):" : "",
     ...citations,
     "Evidence boundary: these are provider-returned search sources/snippets. Adrian has not independently inspected or verified the pages.",
-  ].filter(Boolean).join("\\n\\n").slice(0, 10_000);
+  ].filter(Boolean).join("\n\n").slice(0, 10_000);
 }
 
 /** Authenticated Agent-side adapter for the same bounded Research route used by searchWeb. */
