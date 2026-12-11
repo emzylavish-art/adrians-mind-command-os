@@ -15,10 +15,20 @@ type SearchInput = {
 type ResearchToolDeps = {
   allow?: (ownerId: string) => boolean | Promise<boolean>;
   isHalted?: (ownerId: string) => boolean | Promise<boolean>;
+  isPermitted?: (ownerId: string) => boolean | Promise<boolean>;
   reserve?: typeof reserveOwnerDispatch;
   settle?: typeof settleOwnerDispatch;
   search?: (input: SearchInput) => Promise<ResearchResult>;
 };
+
+async function ownerCanUseResearch(ownerId: string): Promise<boolean> {
+  const { getSql } = await import("../db.ts");
+  const { readSnapshot } = await import("./store.ts");
+  const { normalizeWorkspace } = await import("./workspace.ts");
+  const sql = await getSql();
+  const workspace = normalizeWorkspace(await readSnapshot(sql, ownerId));
+  return workspace.toolPermissions?.research_web !== false;
+}
 
 function citationText(result: ResearchResult): string {
   const answer = result.providerAnswer?.trim() || result.summary?.trim() || "";
@@ -73,6 +83,11 @@ export function createAgentResearchTools(
       if (!query || query.length > 300 || Object.keys(args).some((key) => key !== "query")) {
         return { ok: false, text: "Research needs one query of 1 to 300 characters. No search was sent." };
       }
+      const canUseResearch = async () => {
+        try { return await (deps.isPermitted ?? ownerCanUseResearch)(ownerId); }
+        catch { return false; }
+      };
+      if (!(await canUseResearch())) return { ok: false, text: "Research permission is turned off or could not be verified. No search was sent." };
       const allowed = await (deps.allow ?? ((id: string) => allowMindRequest("search", id, 6)))(ownerId);
       if (!allowed) return { ok: false, text: "The account search limit has been reached. No search was sent." };
       const isHalted = deps.isHalted ?? (async (id: string) => {
@@ -90,6 +105,7 @@ export function createAgentResearchTools(
       const settle = deps.settle ?? (await import("./dispatch-controls.server.ts")).settleOwnerDispatch;
       const beforeDispatch = async (): Promise<string | null> => {
         if (signal.aborted) return "Research was stopped before the provider call. No search was sent.";
+        if (!(await canUseResearch())) return "Research permission was revoked or could not be verified. No provider request was sent.";
         if (await isHalted(ownerId)) return "Emergency stop is on. No search was sent.";
         const model = configuredSearch ? "" : (await import("./xai-search.ts")).SEARCH_MODEL;
         const dispatch = rpcDispatchContext({
@@ -138,6 +154,7 @@ export function createAgentResearchTools(
           result = withResearchProvenance(await searchWithGrok(query, { apiKey, signal, beforeDispatch }), route, query);
         }
         if (signal.aborted) return { ok: false, text: "Research was interrupted. The provider result was not presented as complete." };
+        if (await isHalted(ownerId)) return { ok: false, text: "Emergency stop was enabled while Research was running. The provider result was withheld." };
         return result.ok
           ? { ok: true, text: citationText(result) }
           : { ok: false, text: result.error || "Research returned no verified source records." };
