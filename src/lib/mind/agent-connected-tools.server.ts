@@ -82,7 +82,8 @@ export async function createAgentReadOnlyTools(
   const names = new Set<string>();
 
   for (const connection of connections) {
-    if (connection.enabled !== true || connection.state !== "ready") continue;
+    if (connection.enabled !== true || connection.state !== "ready" ||
+        (connection.auth === "bearer" && connection.hasToken !== true)) continue;
     for (const operation of connection.operations) {
       if (!operation.compatible || !operation.inputSchema || !isReadOnly(connection, operation)) continue;
       const name = toolName(connection.id, operation.name);
@@ -120,6 +121,7 @@ export async function createAgentReadOnlyTools(
           const latest = (await list(db, ownerId)).find((item) => item.id === connection.id);
           const currentOperation = latest?.operations.find((item) => item.name === operation.name);
           if (!latest || latest.enabled !== true || latest.state !== "ready" ||
+              (latest.auth === "bearer" && latest.hasToken !== true) ||
               latest.revision !== revision || !currentOperation?.compatible ||
               !currentOperation.inputSchema || currentOperation.revision !== operationRevision ||
               !isReadOnly(latest, currentOperation)) {
