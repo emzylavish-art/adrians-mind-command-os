@@ -254,11 +254,13 @@ test("server-managed Groq dispatch uses the selected Groq model, exact endpoint 
   assert.equal(receipt.requestId, "groq-request-fixture");
 });
 
-test("the HTTP agent exposes Groq only as an explicit server-managed route and keeps free-only BYOK policy", () => {
+test("the interactive HTTP agent requires the owner-saved Groq BYOK connection and never uses a global key", () => {
   const source = readFileSync(new URL("./agent-run.server.ts", import.meta.url), "utf8");
   assert.match(source, /"grok", "groq", "openai", "nemotron", "openrouter"/);
-  assert.match(source, /GROQ_API_KEY/);
-  assert.match(source, /GROQ_AGENT_MODEL/);
+  assert.match(source, /agentProvider === "groq" && !savedProviderSelection/);
+  assert.match(source, /owner.s encrypted API connection/i);
+  assert.doesNotMatch(source, /process\.env\.GROQ_API_KEY/);
+  assert.doesNotMatch(source, /GROQ_AGENT_MODEL/);
   assert.match(source, /agentProvider !== "openrouter"/);
 });
 
