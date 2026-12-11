@@ -138,7 +138,7 @@ describe("extracted Speak voice transitions", () => {
     const connectStateRef = { current: { stage: "idle" as const, status: "Voice mode", error: null as string | null } };
     const voiceActiveRef = { current: true };
     const speakStageOpenRef = { current: true };
-    let timer: (() => void) | null = null;
+    const scheduled = { callback: null as (() => void) | null };
     let canceled = 0;
     let stopped = 0;
     let listening = true;
@@ -155,7 +155,7 @@ describe("extracted Speak voice transitions", () => {
       setVoiceListening: (value) => { listening = value; },
       setSpeakCallError: (message) => { speakError = message; },
       stopVoiceSession: () => { stopped++; },
-      schedule: (callback, delay) => { assert.equal(delay, 10_000); timer = callback; return 7; },
+      schedule: (callback, delay) => { assert.equal(delay, 10_000); scheduled.callback = callback; return 7; },
       cancelTimer: (handle) => { assert.equal(handle, 7); canceled++; },
     });
 
@@ -163,7 +163,7 @@ describe("extracted Speak voice transitions", () => {
     assert.equal(connectStateRef.current.stage, "connecting");
     assert.equal(overlayPhase, "connecting");
     assert.equal(stageTimerRef.current, 7);
-    timer?.();
+    scheduled.callback?.();
     assert.equal(connectStateRef.current.stage, "error");
     assert.match(connectStateRef.current.error ?? "", /timed out/i);
     assert.equal(overlayPhase, "error");
@@ -187,12 +187,12 @@ describe("extracted Speak voice transitions", () => {
     const voiceSessionRef = { current: { isOpen: true, interruptPlayback: () => { interrupted++; } } };
     let interrupted = 0;
     let phase = "idle";
-    let timer: (() => void) | null = null;
+    const scheduled = { callback: null as (() => void) | null };
     const push = createBargeInTransition({
       bargeRef, holdInterruptedRef, overlayOpenRef, voiceSessionRef,
       interruptSpeakPlayback: () => { interrupted++; },
       setOverlayPhase: (next) => { phase = next; },
-      schedule: (callback, delay) => { assert.equal(delay, 900); timer = callback; return 1; },
+      schedule: (callback, delay) => { assert.equal(delay, 900); scheduled.callback = callback; return 1; },
     });
     push({ type: "session_speaking" });
     assert.equal(bargeRef.current.phase, "speaking");
@@ -201,7 +201,7 @@ describe("extracted Speak voice transitions", () => {
     assert.equal(interrupted, 2);
     assert.equal(holdInterruptedRef.current, true);
     assert.equal(phase, "interrupted");
-    timer?.();
+    scheduled.callback?.();
     assert.equal(bargeRef.current.phase, "listening");
     assert.equal(holdInterruptedRef.current, false);
     assert.equal(phase, "listening");
