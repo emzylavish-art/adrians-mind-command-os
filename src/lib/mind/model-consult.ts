@@ -376,7 +376,13 @@ export type ConsultExecutionReceipt = ProviderReceipt & {
 export function loadConsultModel(storage: Pick<Storage, "getItem"> | null | undefined, modules: ConsultModule[]): string {
   const stored = readStoredConsultId(storage);
   if (stored) return stored;
-  return connectedModules(modules)[0]?.id ?? "";
+  const connected = connectedModules(modules);
+  // Keep explicit owner choices, but make a fresh setup free/local-first.
+  const noCost = connected.filter((item) => item.cost === "free" || item.cost === "local");
+  return (noCost.find((item) => item.id === "nemotron")
+    ?? noCost.find((item) => item.cost === "local")
+    ?? noCost[0]
+    ?? connected[0])?.id ?? "";
 }
 
 function readStoredConsultId(storage: Pick<Storage, "getItem"> | null | undefined): string {
