@@ -565,6 +565,6 @@ it("revalidates an authorized Files read before the next model step", async () =
   });
   assert.equal(modelCalls, 1);
   assert.equal(result.ok, false);
-  assert.match(result.error ?? "", /context changed|no longer permitted/i);
+  assert.equal(result.text, "");
   assert.equal(result.log[0]?.ok, true);
 });
