@@ -190,9 +190,21 @@ test("missing common ancestor never guesses whether a missing record was deleted
   assert.notEqual(serverCheckpointKey("a"), serverCheckpointKey("b"));
 });
 
+test("concurrent tool permission edits preserve all new read revocations", () => {
+  const base = { ...emptyWorkspace(), toolPermissions: {
+    list_agents: true, list_schedules: true, research_web: true,
+  } };
+  const local = { ...base, toolPermissions: { list_agents: false, list_schedules: true, research_web: true } };
+  const remote = { ...base, toolPermissions: { list_agents: true, list_schedules: false, research_web: false } };
+  const merged = mergeWorkspaceEdits(remote, base, local);
+  assert.equal(merged.toolPermissions?.list_agents, false);
+  assert.equal(merged.toolPermissions?.list_schedules, false);
+  assert.equal(merged.toolPermissions?.research_web, false);
+});
+
 test("missing-ancestor tool settings have an explicit resolvable conflict instead of an invisible sync hold", () => {
-  const local = { ...emptyWorkspace(), toolPermissions: { search_notes: true, search_files: true, list_project_tasks: true, list_agents: true, list_schedules: true } };
-  const server = { ...emptyWorkspace(), toolPermissions: { search_notes: false, search_files: false, list_project_tasks: false, list_agents: false, list_schedules: false } };
+  const local = { ...emptyWorkspace(), toolPermissions: { search_notes: true, search_files: true, list_project_tasks: true, list_agents: true, list_schedules: true, research_web: true } };
+  const server = { ...emptyWorkspace(), toolPermissions: { search_notes: false, search_files: false, list_project_tasks: false, list_agents: false, list_schedules: false, research_web: false } };
   const merged = reconcileServerWorkspace(local, server, null);
   assert.equal(merged.needsReview, true);
   const conflict = merged.workspace.syncConflicts![0];
@@ -203,6 +215,7 @@ test("missing-ancestor tool settings have an explicit resolvable conflict instea
   assert.equal(resolved.toolPermissions?.list_project_tasks, false);
   assert.equal(resolved.toolPermissions?.list_agents, false);
   assert.equal(resolved.toolPermissions?.list_schedules, false);
+  assert.equal(resolved.toolPermissions?.research_web, false);
   assert.equal(resolved.syncConflicts?.length, 0);
 });
 
