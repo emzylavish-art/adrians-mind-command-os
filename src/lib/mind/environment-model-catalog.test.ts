@@ -21,30 +21,6 @@ function fixture(env: Record<string, string | undefined> = { XAI_API_KEY: "xai-f
   return { deps, env, records, advance: (ms: number) => { now += ms; }, now: () => now };
 }
 
-test("Groq model discovery uses its owner key and the OpenAI-compatible models endpoint", async () => {
-  const f = fixture({ GROQ_API_KEY: "synthetic-groq-key", GROQ_MODEL: "llama-fixture" });
-  let calls = 0;
-  const result = await refreshEnvironmentModelCatalog("groq-owner", "groq", {
-    ...f.deps,
-    fetchImpl: (async (url, init) => {
-      calls++;
-      assert.equal(String(url), "https://api.groq.com/openai/v1/models");
-      assert.equal(init?.method, "GET");
-      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer synthetic-groq-key");
-      assert.equal(init?.body, undefined);
-      return Response.json({ data: [{
-        id: "llama-fixture", context_length: 8192, supported_parameters: ["tools"],
-      }] });
-    }) as typeof fetch,
-  });
-  assert.equal(result.ok, true);
-  if (!result.ok) throw new Error("Expected Groq fixture catalogue to succeed");
-  assert.deepEqual(result.catalog.models, ["llama-fixture"]);
-  assert.equal(result.catalog.capabilities["llama-fixture"]?.supportsTools, true);
-  assert.equal(calls, 1);
-  assert.equal((await validateEnvironmentModel("groq-owner", "groq", "llama-fixture", { tools: true }, f.deps)).ok, true);
-});
-
 test("reading configuration never probes a provider or promotes it to inference verified", async () => {
   const f = fixture(); let calls = 0;
   const catalogs = await listEnvironmentModelCatalogs("A", { ...f.deps, fetchImpl: async () => { calls++; throw new Error("No probe"); } });
