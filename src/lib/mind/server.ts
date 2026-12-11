@@ -45,7 +45,7 @@ export const mindStatus = createServerFn({ method: "GET" }).handler(async () => 
   const described = describePersistence(resolveDatabaseUrl(process.env));
   const providerModels: Record<string, string> = { nemotron: NEMOTRON_MODEL };
   if (process.env.LOCAL_MODEL_URL?.trim()) providerModels.ollama = process.env.OLLAMA_MODEL?.trim() || "local";
-  for (const id of ["gemini", "openai", "anthropic", "openrouter", "groq"]) {
+  for (const id of ["gemini", "openai", "anthropic", "openrouter"]) {
     const selected = selectProvider(id, process.env);
     if (selected.ok) providerModels[id] = selected.model;
   }
