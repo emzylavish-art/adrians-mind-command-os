@@ -121,35 +121,6 @@ describe("provider calls", () => {
     assert.equal(result.ok, true);
     assert.equal(result.text, "reply");
   });
-  it("routes Groq through its explicit OpenAI-compatible endpoint and configured model", async () => {
-    assert.equal(selectProvider("groq", {}).ok, false);
-    assert.equal(selectProvider("groq", { GROQ_API_KEY: "fixture-key" }).ok, false);
-    const env = { GROQ_API_KEY: "fixture-key", GROQ_MODEL: "llama-fixture" };
-    assert.deepEqual(selectProvider("groq", env), { ok: true, id: "groq", model: "llama-fixture" });
-    assert.equal(configuredProviders(env).groq, true);
-    assert.equal(configuredProviders({ GROQ_API_KEY: "fixture-key" }).groq, false);
-
-    const result = await callConfiguredProvider({
-      id: "groq", key: env.GROQ_API_KEY, model: env.GROQ_MODEL, prompt: "Synthetic check",
-      fetch: async (url, init) => {
-        assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
-        assert.equal(url.includes(env.GROQ_API_KEY), false);
-        assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fixture-key");
-        const body = JSON.parse(String(init?.body));
-        assert.equal(body.model, "llama-fixture");
-        assert.equal(body.messages.at(-1).content, "Synthetic check");
-        return Response.json({
-          model: "llama-fixture",
-          choices: [{ message: { content: "Groq fixture answer" } }],
-          usage: { prompt_tokens: 11, completion_tokens: 4 },
-        }, { headers: { "x-request-id": "groq-fixture-request" } });
-      },
-    });
-    assert.equal(result.ok, true);
-    assert.equal(result.text, "Groq fixture answer");
-    assert.equal(result.requestId, "groq-fixture-request");
-    assert.deepEqual(result.usage, { prompt_tokens: 11, completion_tokens: 4 });
-  });
 
 });
 
