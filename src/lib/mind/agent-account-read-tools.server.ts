@@ -100,7 +100,7 @@ export function createAgentAccountReadTools(ownerId: string, deps: AccountReadDe
           const records = definition.render(workspace, query);
           return {
             ok: true,
-            text: records.length ? records.join("\\n").slice(0, 5000) : definition.empty,
+            text: records.length ? records.join("\n").slice(0, 5000) : definition.empty,
           };
         } catch {
           return { ok: false, text: "The current owner account snapshot could not be verified. No empty result or completion was assumed." };
