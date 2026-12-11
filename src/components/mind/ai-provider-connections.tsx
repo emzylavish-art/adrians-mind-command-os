@@ -25,6 +25,7 @@ const PRESETS: Record<ProviderKind, string> = {
 const PROVIDER_LOGOS: Partial<Record<ProviderKind, string>> = {
   openai: "/brand/logos/openai.svg",
   xai: "/brand/logos/grok.svg",
+  groq: "/brand/logos/groq.svg",
   openrouter: "/brand/logos/openrouter.svg",
   anthropic: "/brand/logos/claude.svg",
   gemini: "/brand/logos/gemini.svg",

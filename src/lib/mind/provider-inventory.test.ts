@@ -72,3 +72,25 @@ test("native provider Tools status comes from the selected model's catalogue cap
 
 
 });
+
+
+test("Groq environment catalogue appears as a distinct configured provider with model-specific tool evidence", () => {
+  const catalog: EnvironmentModelCatalog = {
+    provider: "groq", state: "catalogued", configured: true, discoverySupported: true,
+    checkedAt: "2026-11-27", expiresAt: "2026-11-28", error: null, inferenceVerified: false,
+    models: ["llama-3.3-70b-versatile"],
+    capabilities: { "llama-3.3-70b-versatile": { supportsTools: true, source: "catalogue", reasoningLevels: [] } },
+  };
+  const input = {
+    catalogs: [catalog], configured: { groq: true }, selected: "groq",
+    models: { groq: "llama-3.3-70b-versatile" }, choices: [{ id: "groq", enabled: true }],
+    custom: [], usage: [],
+  };
+  const row = providerInventory(input, Date.parse("2026-11-27T18:00:00Z")).find(item => item.id === "groq")!;
+  assert.equal(row.label, "Groq");
+  assert.equal(row.configuration, "Configured");
+  assert.equal(row.discovery, "1 listed models");
+  assert.equal(row.selection, "Selected for Chat");
+  assert.equal(row.capabilities.Tools, "Implemented");
+  assert.match(row.evidence, /No confirmed answer receipt/);
+});
