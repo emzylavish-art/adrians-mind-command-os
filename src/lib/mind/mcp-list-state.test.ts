@@ -30,6 +30,7 @@ import {
   type FleetListState,
   type McpListState,
   type McpToolRow,
+  type McpToolsListState,
   type PcApprovalRow,
   type WorkerHealthState,
 } from "./mcp-list-state.ts";
@@ -37,7 +38,7 @@ import {
 const renderServers = (state: McpListState, viewLog = true) =>
   renderToStaticMarkup(createElement(McpListStatusRows, { state, onRetry: () => {}, onViewLog: viewLog ? () => {} : null }));
 
-const renderTools = (state: FleetListState<McpToolRow>, viewLog = true) =>
+const renderTools = (state: McpToolsListState, viewLog = true) =>
   renderToStaticMarkup(createElement(McpToolsListStatusRows, { state, onRetry: () => {}, onViewLog: viewLog ? () => {} : null }));
 
 const renderApprovals = (state: FleetListState<PcApprovalRow>, viewLog = true) =>
@@ -249,7 +250,7 @@ describe("MCP tools list: empty vs error", () => {
 
   it("empty only on a successful zero-tool payload", async () => {
     const state = await loadMcpToolsList(async () => ({ tools: [] }));
-    assert.deepEqual(state, { status: "ready", items: [] });
+    assert.deepEqual(state, { status: "ready", items: [], capabilities: [] });
     const html = renderTools(state);
     assert.match(html, /data-testid="mcp-tools-list-empty"/);
     assert.match(html, new RegExp(MCP_TOOLS_EMPTY_COPY));
@@ -260,6 +261,33 @@ describe("MCP tools list: empty vs error", () => {
     const html = renderTools({ status: "loading" });
     assert.match(html, new RegExp(MCP_TOOLS_LOADING_COPY));
     assert.doesNotMatch(html, new RegExp(MCP_TOOLS_EMPTY_COPY));
+  });
+
+  it("keeps server-discovered tools separate from revision-checked model-callable read capabilities", async () => {
+    const capability = {
+      id: "mcp_mail_list",
+      module: "integrations",
+      operation: "list_messages",
+      label: "Gmail",
+      description: "List messages",
+      permission: "read_only",
+      readiness: "ready",
+      sideEffects: [],
+      connectionRevision: "connection-r1",
+      operationRevision: "operation-r1",
+    };
+    const state = await loadMcpToolsList(async () => ({ tools: [sampleTool], capabilities: [capability] }));
+    assert.equal(state.status, "ready");
+    if (state.status !== "ready") return;
+    assert.deepEqual(state.items, [sampleTool]);
+    assert.deepEqual(state.capabilities, [capability]);
+    assert.equal(renderTools(state), "");
+  });
+
+  it("rejects malformed capability metadata instead of hiding it as an empty success", async () => {
+    const state = await loadMcpToolsList(async () => ({ tools: [], capabilities: [{ id: "shell", permission: "read_only" }] }));
+    assert.equal(state.status, "error");
+    if (state.status === "error") assert.match(state.message, /not JSON/);
   });
 
   it("ready with tools renders no status row", async () => {
