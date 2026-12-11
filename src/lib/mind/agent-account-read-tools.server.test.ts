@@ -98,11 +98,11 @@ describe("owner-scoped Agent and Schedule inventory capabilities", () => {
     const agents = await tools[0]!.run({ query: "research" }, new AbortController().signal);
     assert.match(agents.text, /Researcher/);
     const noAgent = await tools[0]!.run({ query: "missing" }, new AbortController().signal);
-    assert.equal(noAgent.text, "No non-archived agents are available in this account.");
+    assert.equal(noAgent.text, "No agents matched that filter.");
     const schedules = await tools[1]!.run({ query: "weekly" }, new AbortController().signal);
     assert.match(schedules.text, /Weekly review/);
     const noSchedule = await tools[1]!.run({ query: "monthly" }, new AbortController().signal);
-    assert.equal(noSchedule.text, "No schedules are configured in this account.");
+    assert.equal(noSchedule.text, "No schedules matched that filter.");
   });
 
   it("honors explicit account tool revocation for Agents and Schedules", async () => {
