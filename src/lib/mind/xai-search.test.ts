@@ -31,3 +31,46 @@ it("converts provider character offsets and keeps citation markers out of the fi
   const evidence = researchEvidenceFromResponse(response, [{ title: "Docs", url: url + "/" }]);
   assert.deepEqual(evidence.claims, [{ text: "First claim", sourceUrls: [url + "/"], kind: "provider-cited" }]);
 });
+
+
+it("rejects oversized xAI search responses before parsing them", async () => {
+  const result = await searchWithGrok("fixture research", {
+    apiKey: "fixture-not-real",
+    fetchImpl: async () => new Response(JSON.stringify({ output_text: "x".repeat(500_100) })),
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.citations, []);
+  assert.match(result.error, /too large/i);
+});
+
+it("maps an aborted timeout to an honest research timeout", async () => {
+  const controller = new AbortController();
+  controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+  const result = await searchWithGrok("fixture research", {
+    apiKey: "fixture-not-real",
+    signal: controller.signal,
+    fetchImpl: async (_url, init) => {
+      if (init?.signal?.aborted) throw init.signal.reason;
+      return Response.json({});
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.citations, []);
+  assert.match(result.error, /timed out/i);
+});
+
+it("reports an owner stop separately from an upstream search timeout", async () => {
+  const controller = new AbortController();
+  controller.abort(new DOMException("Stopped", "AbortError"));
+  const result = await searchWithGrok("fixture research", {
+    apiKey: "fixture-not-real",
+    signal: controller.signal,
+    fetchImpl: async (_url, init) => {
+      if (init?.signal?.aborted) throw init.signal.reason;
+      return Response.json({});
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.citations, []);
+  assert.match(result.error, /stopped/i);
+});
