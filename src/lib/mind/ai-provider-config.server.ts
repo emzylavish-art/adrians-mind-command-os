@@ -430,10 +430,10 @@ export async function validateCustomProviderSelection(userId: string, selection:
 }
 
 /**
- * Agent-only OpenRouter validation. Tool calls are enabled only when the saved
- * account model catalogue explicitly reports supportsTools=true and zero token
- * prices. The model must be an OpenRouter :free model; no environment key or
- * fallback provider is consulted.
+ * Agent validation for a saved owner BYOK connection. Tool calls are enabled
+ * only when the saved model catalogue explicitly confirms supportsTools=true.
+ * OpenRouter additionally requires a :free model and verified zero token prices.
+ * The exact owner credential and saved model are used; no environment key or fallback is consulted.
  */
 export async function validateCustomAgentProviderSelection(
   userId: string,
@@ -475,7 +475,12 @@ export async function validateCustomAgentProviderSelection(
   if (!(deps.decrypt || decryptSecret)(row.key_ciphertext)) {
     return { ok: false, error: "The saved API credential could not be read. Nothing was sent." };
   }
-  return { ok: true, providerId: openRouterFree ? "openrouter" : `custom:${row.id}`, openRouterFree };
+  const providerId = openRouterFree ? "openrouter"
+    : provider.host === "api.groq.com" ? "groq"
+    : provider.host === "api.openai.com" ? "openai"
+    : provider.host === "api.x.ai" ? "xai"
+    : `custom:${row.id}`;
+  return { ok: true, providerId, openRouterFree };
 }
 
 export type CustomAgentRoundResult =
@@ -561,7 +566,7 @@ export async function executeCustomAgentRound(
       requestId: result.requestId ?? receipt.requestId ?? null, usage: receipt.usage ?? null, dispatched: true,
     };
   } catch {
-    return { ok: false, error: "The saved OpenRouter connection could not complete this request. No other provider was substituted.", dispatched };
+    return { ok: false, error: "The saved provider connection could not complete this request. No other provider was substituted.", dispatched };
   }
 }
 
