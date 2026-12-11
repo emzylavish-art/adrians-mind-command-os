@@ -16,6 +16,7 @@ test("primary and helper reservations share a task but bind exact distinct argum
   assert.equal(validateMonetaryContext(primary), true);
   assert.equal(JSON.stringify(primary).includes("Synthetic input"), false);
   assert.equal(financialProviderId("grok"), "xai");
+  assert.equal(financialProviderId("groq"), "groq");
   assert.equal(financialProviderId("nemotron"), "openrouter");
   assert.equal(financialProviderId("custom:11111111-1111-4111-8111-111111111111:encoded-model"), "custom:11111111-1111-4111-8111-111111111111");
   const long = "helper-" + "same-prefix".repeat(10);
