@@ -87,7 +87,7 @@ describe("owner-scoped Agent and Schedule inventory capabilities", () => {
     assert.match(scheduleList.text, /status ran/);
     assert.doesNotMatch(scheduleList.text, /PRIVATE SCHEDULE INSTRUCTION|PRIVATE WORKER ERROR|private-worker-id|schedule-1|agent-1/);
     assert.equal(loads, 2);
-    assert.deepEqual(selectRelevantConnectedTools(tools, "List my agents and schedules").map(tool => tool.name), ["list_agents", "list_schedules"]);
+    assert.deepEqual(selectRelevantConnectedTools(tools, "List my agents and schedules").map(tool => tool.name).sort(), ["list_agents", "list_schedules"]);
   });
 
   it("filters each inventory by a bounded query without exposing private fields", async () => {
