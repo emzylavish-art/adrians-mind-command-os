@@ -187,8 +187,9 @@ describe("registered connected read capabilities", () => {
     assert.match(filteredTasks.text, /No accessible project matched/);
     assert.ok(tools.every(tool => tool.capability?.permission === "read_only" && tool.capability.readiness === "ready" && tool.capability.sideEffects.length === 0));
     assert.match((await tools[0]!.run({}, signal())).text, /Lake/);
-    assert.match((await tools[1]!.run({ query: "pier" }, signal())).text, /The pier needs paint/);
-    assert.equal((await tools[1]!.run({ query: "missing" }, signal())).text, "search_notes: No matching notes.");
+    const noteTool = tools.find(tool => tool.name === "search_notes")!;
+    assert.match((await noteTool.run({ query: "pier" }, signal())).text, /The pier needs paint/);
+    assert.equal((await noteTool.run({ query: "missing" }, signal())).text, "search_notes: No matching notes.");
   });
 
   it("uses workspace tool permissions and rejects unexpected local capability arguments", async () => {
