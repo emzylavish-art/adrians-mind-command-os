@@ -1,12 +1,17 @@
 export type WorkerFile = {
   running?: boolean;
   heartbeatAt?: string;
+  lastPassAt?: string | null;
   mode?: string;
   hosted?: boolean;
   localOnly?: boolean;
   owners?: number;
   ran?: number;
   failed?: number;
+  skipped?: number;
+  recovered?: number;
+  passCount?: number;
+  lastError?: string;
 };
 
 export function interpretWorkerHealth(file: WorkerFile | null, nowMs: number, staleMs: number) {
