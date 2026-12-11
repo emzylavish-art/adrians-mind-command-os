@@ -555,7 +555,8 @@ export async function executeCustomAgentRound(
       }).catch(() => undefined);
       return { ok: false, error: "The connected API returned no usable assistant message or tool call.", dispatched };
     }
-    const receiptProvider = openRouterFree ? "openrouter" : provider.host === "api.groq.com" ? "groq" : provider.host === "api.x.ai" ? "xai" : provider.host === "api.openai.com" ? "openai" : "openai";
+    const providerHost = publicRow(row).host;
+    const receiptProvider = openRouterFree ? "openrouter" : providerHost === "api.groq.com" ? "groq" : providerHost === "api.x.ai" ? "xai" : "openai";
     const receipt = readProviderReceipt(receiptProvider, data as Record<string, unknown>);
     const reported = (data as { model?: unknown }).model;
     await recordModelExecution(sql, userId, row.id, selection.model, {
