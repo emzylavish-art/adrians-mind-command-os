@@ -17,7 +17,7 @@ type ReadOnlyToolDeps = {
   isHalted?: (ownerId: string) => boolean | Promise<boolean>;
 };
 
-const READ_INTENT = /\b(search|find|lookup|look up|browse|open|read|list|check|fetch|retrieve|query|show|view|get|pull)\b/i;
+const READ_INTENT = /\b(research|search|find|lookup|look up|browse|open|read|list|check|fetch|retrieve|query|show|view|get|pull)\b/i;
 const STOP_WORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "about", "please", "could", "would", "what", "where", "when", "which", "have", "your", "mine", "need", "want", "find", "search", "read", "show", "list", "open", "check", "fetch", "look", "my", "our"]);
 const TERM_ALIASES: Record<string, string[]> = {
   email: ["gmail", "inbox", "mail", "message"], emails: ["gmail", "inbox", "mail", "messages"],
