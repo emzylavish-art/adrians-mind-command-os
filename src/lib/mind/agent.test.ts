@@ -536,3 +536,35 @@ describe("adversarial: agent imagine spend owner required", () => {
     assert.equal(result.log[0]?.tool, "search_notes");
     assert.equal(result.log.at(-1)?.ok, false);
   });
+
+
+it("revalidates an authorized Files read before the next model step", async () => {
+  const ws = workspace();
+  ws.files.push({ id: "f1", name: "Pier plan.md", text: "The pier needs fresh paint.", bytes: 27, projectId: "p1", createdAt: "2026-01-01T00:00:00.000Z" });
+  const fileTool = createAgentWorkspaceReadTools(ws).find(tool => tool.name === "search_files")!;
+  let modelCalls = 0;
+  let validationCalls = 0;
+  const result = await runBoundedAgent({
+    ws,
+    goal: "Search the pier document",
+    signal: signal(),
+    autonomy: "ask",
+    halted: false,
+    approved: true,
+    extraTools: [fileTool],
+    beforeStep: async () => {
+      validationCalls += 1;
+      if (validationCalls === 2) ws.files[0] = { ...ws.files[0]!, text: "The pier plan has been replaced." };
+    },
+    model: async () => {
+      modelCalls += 1;
+      return modelCalls === 1
+        ? { text: "", toolCalls: [{ id: "file-read", name: "search_files", arguments: { query: "pier" } }] }
+        : { text: "This should not be reached.", toolCalls: [] };
+    },
+  });
+  assert.equal(modelCalls, 1);
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /context changed|no longer permitted/i);
+  assert.equal(result.log[0]?.ok, true);
+});
