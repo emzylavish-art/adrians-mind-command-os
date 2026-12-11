@@ -149,20 +149,17 @@ export function projectMcpHealthRecords(connections: readonly PublicConnection[]
 /** Bounded, owner-filtered read adapters. Never select secrets, prompts, shell commands or browser URLs. */
 export async function readNexusSupplement(sql:Sql,owner:string,now:number,workspace?:unknown,workspaceReadable=true){
   const sources = [
-    ["Owner providers and MCP connections",async()=>{
-      const [providers,connections,environment]=await Promise.all([
-        listAiProviders(owner,{sql}),
-        listCustomConnections(sql,owner),
-        listEnvironmentModelCatalogs(owner,{sql}),
-      ]);
-      return {
-        records:[
-          ...projectProviderHealthRecords(providers),
-          ...projectEnvironmentProviderRecords(environment),
-          ...projectMcpHealthRecords(connections),
-        ],
-        partial:providers.length>80||connections.length>80,
-      };
+    ["Owner-saved AI providers",async()=>{
+      const providers=await listAiProviders(owner,{sql});
+      return {records:projectProviderHealthRecords(providers),partial:providers.length>80};
+    }],
+    ["Environment provider catalogue",async()=>{
+      const catalogs=await listEnvironmentModelCatalogs(owner,{sql});
+      return {records:projectEnvironmentProviderRecords(catalogs),partial:false};
+    }],
+    ["Owner MCP and HTTP connections",async()=>{
+      const connections=await listCustomConnections(sql,owner);
+      return {records:projectMcpHealthRecords(connections),partial:connections.length>80};
     }],
     ["Durable usage ledger",async()=>{
       if(!workspaceReadable)throw Error("Privacy exclusions could not be reconciled");
