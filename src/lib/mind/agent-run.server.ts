@@ -1,6 +1,6 @@
 import { requireUserId } from "../auth/verify.server";
 import { runBoundedAgent } from "./agent";
-import { createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
+import { agentProviderForConnection, createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
 import { NEMOTRON_MODEL, selectProvider } from "./provider-call.ts";
 import { parseCustomProviderChoice, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
 import { createAgentReadOnlyTools, createAgentWorkspaceReadTools, selectRelevantConnectedTools } from "./agent-connected-tools.server.ts";
@@ -146,11 +146,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   }
   const extraTools = selectRelevantConnectedTools([...workspaceTools, ...connectedTools], goal);
   const bound = boundAbortSignal(request.signal, agentRunTimeoutMs());
-  const budgetProvider = savedProviderRoute?.providerId === "groq" ? "groq"
-    : savedProviderRoute?.providerId === "openai" ? "openai"
-    : savedProviderRoute?.providerId === "openrouter" ? "openrouter"
-    : savedProviderRoute?.providerId === "xai" ? "xai"
-    : agentProvider;
+  const budgetProvider = savedProviderRoute ? agentProviderForConnection(savedProviderRoute.providerId) : agentProvider;
   const budgeted = createBudgetedAgentModel({
     ownerId: userId, apiKey, signal: bound.signal,
     provider: budgetProvider,
