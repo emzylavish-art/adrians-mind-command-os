@@ -80,6 +80,44 @@ describe("registered connected read capabilities", () => {
     assert.equal(calls[0]?.args?.query, "unread");
   });
 
+  it("registers a compatible HTTP GET operation as read-only", async () => {
+    const get = connection({
+      id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      kind: "http",
+      method: "GET",
+      operations: [{
+        name: "search_messages",
+        description: "Search inbox messages",
+        compatible: true,
+        inputSchema: {
+          type: "object",
+          properties: { query: { type: "string" } },
+          required: ["query"],
+        },
+        revision: "http-operation-r1",
+      }],
+    });
+    let called = false;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [get],
+      call: async input => {
+        called = true;
+        assert.equal(input.operation, "search_messages");
+        assert.equal(input.expectedRevision, "connection-r1");
+        assert.equal(input.reviewedRevision, "http-operation-r1");
+        return {
+          ok: true, status: "ok", text: "One result.", connection: get,
+          transport: null, rpc: null,
+        };
+      },
+      isHalted: async () => false,
+    });
+    assert.equal(tools.length, 1);
+    assert.equal(tools[0]?.capability?.permission, "read_only");
+    assert.deepEqual(await tools[0]!.run({ query: "adrian" }, signal()), { ok: true, text: "One result." });
+    assert.equal(called, true);
+  });
+
   it("does not register unclassified MCP writes or HTTP POST operations", async () => {
     const unclassified = connection({ operations: [{ ...connection().operations[0]!, annotations: {} }] });
     const post = connection({ id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", kind: "http", method: "POST" });
