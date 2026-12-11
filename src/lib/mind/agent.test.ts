@@ -375,6 +375,36 @@ describe("bounded agent", () => {
     assert.deepEqual(result.log.map(entry => entry.ok), [true, true]);
   });
 
+  it("allows eight sequential read-only MCP calls and refuses the ninth without executing it", async () => {
+    const executed: string[] = [];
+    const tools: AgentExtraTool[] = Array.from({ length: 9 }, (_, index) => ({
+      name: `mcp_read_${index + 1}`,
+      description: "Read-only integration test operation",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      capability: { id: `mcp_read_${index + 1}`, module: "integrations", operation: "read", label: "Fixture", description: "Read-only fixture", permission: "read_only", readiness: "ready", sideEffects: [] },
+      run: async () => { executed.push(`mcp_read_${index + 1}`); return { ok: true, text: `result-${index + 1}` }; },
+    }));
+    let rounds = 0;
+    const result = await runBoundedAgent({
+      ws: workspace(), goal: "Read nine independent sources", maxSteps: 9,
+      model: async ({ messages }) => {
+        rounds++;
+        if (rounds === 1) return { text: "", toolCalls: tools.map((tool, index) => ({ id: `call-${index + 1}`, name: tool.name, arguments: {} })) };
+        const results = messages.filter(message => message.role === "tool");
+        assert.equal(results.length, 9);
+        assert.match(results[7]!.role === "tool" ? results[7]!.content : "", /result-8/);
+        assert.match(results[8]!.role === "tool" ? results[8]!.content : "", /limit for this run is eight/i);
+        return { text: "Eight MCP reads completed; the ninth was refused.", toolCalls: [] };
+      },
+      signal: signal(), autonomy: "ask", halted: false, approved: true, extraTools: tools,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(executed.length, 8);
+    assert.deepEqual(executed, tools.slice(0, 8).map(tool => tool.name));
+    assert.equal(result.log.filter(entry => entry.ok).length, 8);
+    assert.equal(result.log.at(-1)?.ok, false);
+  });
+
   it("blocks connected tools after saved local workspace context has been read", async () => {
     let calls = 0, connectorCalls = 0;
     const external: AgentExtraTool = { name: "mcp_docs_search", description: "Read docs", parameters: { type: "object", properties: {} },

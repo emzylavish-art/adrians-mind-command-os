@@ -293,7 +293,7 @@ export async function runBoundedAgent(input: {
     }
   };
   let toolsRun = 0;
-  let extraToolCalls = 0;
+  let mcpToolCalls = 0;
   while (toolsRun <= maxSteps) {
     if (input.signal.aborted) return { ok: false, text: "", log, error: STOPPED, images: collectedImages.length ? collectedImages : undefined };
     if (now() >= deadline) return { ok: false, text: "", log, error: "The agent stopped because it ran out of time. Nothing was marked finished.", images: collectedImages.length ? collectedImages : undefined };
@@ -325,8 +325,8 @@ export async function runBoundedAgent(input: {
         let ok = false;
         if (retainedReads.length > 0) {
           detail = "Saved workspace context has already been read in this run. Connected tools are blocked so saved context is never sent to a connector.";
-        } else if (extraToolCalls >= 8) {
-          detail = "The connected read-only tool limit for this run is eight calls. No further connector call was made.";
+        } else if (extra.capability?.module === "integrations" && mcpToolCalls >= 8) {
+          detail = "The connected read-only MCP tool limit for this run is eight calls. No further connector call was made.";
         } else {
           try {
             await revalidateContext();
@@ -334,7 +334,7 @@ export async function runBoundedAgent(input: {
             if (!args || typeof args !== "object" || Array.isArray(args)) {
               detail = "Tool arguments must be a JSON object. Nothing was called.";
             } else {
-              extraToolCalls += 1;
+              if (extra.capability?.module === "integrations") mcpToolCalls += 1;
               const result = await extra.run(args as Record<string, unknown>, input.signal);
               detail = (result.text || (result.ok ? "The read-only tool returned no text." : "The read-only tool failed without a safe error message.")).slice(0, 4000);
               ok = result.ok;
