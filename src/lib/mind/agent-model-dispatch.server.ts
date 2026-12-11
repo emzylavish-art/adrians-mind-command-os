@@ -192,7 +192,14 @@ export function createBudgetedAgentModel(input: {
       }
       return { text: result.text, toolCalls: result.toolCalls };
     } catch {
-      failure = { error: linked.aborted ? "Stopped. The last model request may have been sent; it cannot be replayed automatically." : receipt.state === "failed" ? "The agent model request failed. No substitute model was called; any earlier tool results remain in the activity log." : "The model response could not be confirmed. Nothing was marked finished; the request cannot be replayed automatically.", retryable: false };
+      // Preserve an exact guard/reservation refusal raised by refuse(). Only
+      // classify an error as ambiguous when this round had no prior decision.
+      failure ??= { error: linked.aborted
+        ? "Stopped. The last model request may have been sent; it cannot be replayed automatically."
+        : receipt.state === "failed"
+          ? "The agent model request failed. No substitute model was called; any earlier tool results remain in the activity log."
+          : "The model response could not be confirmed. Nothing was marked finished; the request cannot be replayed automatically.",
+        retryable: false };
       throw new Error(failure.error);
     }
   };
