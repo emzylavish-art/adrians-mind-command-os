@@ -117,9 +117,9 @@ async function bundled<T>(path: string, parse: (value: unknown) => T): Promise<T
 async function fetchComponents(request: typeof fetch = fetch) {
   const head = object(await readJson(PIPEDREAM_API + "/commits/master", 300_000, request));
   const commitSha = head.sha;
-  const commit = head.commit && object(head.commit);
-  const commitTree = commit?.tree && object(commit.tree);
-  const rootTreeSha = commitTree?.sha;
+  const commit = object(head.commit);
+  const commitTree = object(commit.tree);
+  const rootTreeSha = commitTree.sha;
   if (!safeSha(commitSha) || !safeSha(rootTreeSha)) throw new Error("Pipedream returned an invalid commit or tree identity.");
   const root = object(await readJson(PIPEDREAM_API + "/git/trees/" + rootTreeSha, MAX_ROOT_BYTES, request));
   const rootEntries = Array.isArray(root.tree) ? root.tree.map(object) : [];
@@ -179,7 +179,7 @@ export async function readLiveComponentCatalog(options: { refresh?: boolean; fet
     return { ok: true, catalog, source: "Pipedream GitHub public catalog", status: entry.status, checkedAt: entry.checkedAt };
   } catch (error) {
     const warning = error instanceof Error ? error.message : "The live component catalog is unavailable.";
-    const previous = cache.get(key) as CacheEntry<ReturnType<typeof parseComponentCatalog>> | undefined;
+    const previous = options.fetchImpl ? undefined : cache.get(key) as CacheEntry<ReturnType<typeof parseComponentCatalog>> | undefined;
     if (previous) return { ok: true, catalog: previous.value, source: "Pipedream GitHub public catalog", status: "cached", checkedAt: previous.checkedAt, warning };
     try {
       const catalog = await bundled("../../../public/catalog/pipedream-components.json", parseComponentCatalog);
@@ -202,7 +202,7 @@ export async function readLiveApiDirectory(options: { refresh?: boolean; fetchIm
     return { ok: true, catalog, source: "APIs.guru public catalog", status: entry.status, checkedAt: entry.checkedAt };
   } catch (error) {
     const warning = error instanceof Error ? error.message : "The API specification directory is unavailable.";
-    const previous = cache.get(key) as CacheEntry<ReturnType<typeof parseApiDirectory>> | undefined;
+    const previous = options.fetchImpl ? undefined : cache.get(key) as CacheEntry<ReturnType<typeof parseApiDirectory>> | undefined;
     if (previous) return { ok: true, catalog: previous.value, source: "APIs.guru public catalog", status: "cached", checkedAt: previous.checkedAt, warning };
     try {
       const catalog = await bundled("../../../public/catalog/apis.json", parseApiDirectory);
@@ -260,7 +260,7 @@ export async function searchPublicNpmIntegrations(
       const version = typeof pkg.version === "string" ? pkg.version.slice(0, 80) : "";
       const description = typeof pkg.description === "string" ? pkg.description.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, 500) : "";
       const keywords = Array.isArray(pkg.keywords) ? pkg.keywords.filter((x): x is string => typeof x === "string").map(x => x.replace(/\p{Cc}/gu," ").trim().slice(0,60)).filter(Boolean).slice(0,12) : [];
-      const npmUrl = "https://www.npmjs.com/package/" + name.split("/").map(encodeURIComponent).join("/");
+      const npmUrl = "https://www.npmjs.com/package/" + name;
       const repositoryUrl = safeNpmRepository(object(pkg.links).repository);
       items.push({ name, version, description, keywords, npmUrl, repositoryUrl });
     }
