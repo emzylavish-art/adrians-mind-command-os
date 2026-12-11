@@ -42,6 +42,7 @@ export async function readAuthorizedAgentContext(ownerId: string, body: AgentCon
       projects: allowed.projects.filter((project) => projects.includes(project.name)).slice(0, 20),
       chats: allowed.chats.filter((thread) => chats.includes(thread.title)).slice(0, 20),
       memories: allowed.memories.filter((note) => notes.includes(note.text)).slice(0, 12),
+      files: allowed.files.filter((file) => !file.archived && !file.retrievalDisabled).slice(0, 20),
     } };
   } catch {
     return { ok: false, code: "context_unavailable", error: "Current planner context could not be verified. No new model request was sent." };
