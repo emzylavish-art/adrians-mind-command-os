@@ -1324,8 +1324,8 @@ export function FleetPanel({
           {mcpToolsState.status === "ready" ? (
             <li className="list-none">
               <section className="mt-4 rounded-panel border border-line bg-surface p-3" aria-label="Model-callable connected tools" data-testid="model-callable-tools">
-              <h4 className="font-semibold">Callable by Adrian’s model</h4>
-              <p className="mt-1 text-xs text-muted">These are separate from tools merely discovered in a server list. Only enabled, ready, revision-checked read-only operations appear here. Writes and side effects stay in their explicit approval flows.</p>
+              <h4 className="font-semibold">Read-only capabilities for supported model routes</h4>
+              <p className="mt-1 text-xs text-muted">These are separate from tools merely discovered in a server list. Only enabled, ready, revision-checked read-only operations appear here. Adrian exposes them only when the selected provider/model explicitly supports tool calling; writes and side effects stay in their explicit approval flows.</p>
               {modelCallableTools.length ? (
                 <ul className="mt-2 space-y-2">
                   {modelCallableTools.map((capability) => (
