@@ -186,6 +186,8 @@ test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable wi
   assert(directoryMatches(query,item.title,item.keywords,item.description),title+" is not searchable");
  }
  const ui=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
+ assert.match(ui,/useState<BrowseMode>\("Featured"\)/);
+ assert.match(ui,/setMode\(query\.trim\(\) \? "All" : "Featured"\)/);
  assert.match(ui,/"Browser automation"/);
  assert.match(ui,/Discovery only · adapter, bridge, or account setup required/);
 });

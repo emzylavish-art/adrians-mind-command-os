@@ -267,9 +267,10 @@ function isNativeOauth(name: string): name is DirectoryOauthName {
   return ["Vercel", "GitHub", "Notion", "Gmail", "Google Drive", "Google Calendar", "YouTube"].includes(name);
 }
 export function ConnectorDirectory({ query, choose, openProvider, oauthAction }: { query: string; choose?: RemoteSetup; openProvider: (name: DirectoryModelName) => void; oauthAction: (name: DirectoryOauthName) => ReactNode }) {
-  const [mode, setMode] = useState<BrowseMode>("All");
+  const [mode, setMode] = useState<BrowseMode>("Featured");
   const [category, setCategory] = useState<(typeof categories)[number]>("All");
   const updatedSince = useMemo(() => new Date(Date.now() - 7*24*60*60_000).toISOString(), []);
+  useEffect(() => { setMode(query.trim() ? "All" : "Featured"); }, [query]);
   const needle = normalizeDirectoryQuery(query);
   const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
   const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
