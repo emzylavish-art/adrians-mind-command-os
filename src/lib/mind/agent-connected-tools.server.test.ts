@@ -195,7 +195,7 @@ describe("registered connected read capabilities", () => {
 it("registers Files search only against the supplied authorized workspace snapshot", async () => {
   const ws = emptyWorkspace();
   ws.files.push(
-    { id: "file-1", name: "Pier plan.md", text: "The pier repair plan requires fresh paint and timber.", bytes: 52, projectId: "project-1", createdAt: "2026-01-01T00:00:00.000Z" },
+    { id: "file-1", name: "Pier plan.md", text: "The pier repair plan requires fresh paint and timber.", bytes: 52, projectId: "project-1", createdAt: "2026-01-01T00:00:00.000Z", partial: true },
     { id: "file-2", name: "Archived note.md", text: "pier archived", bytes: 14, projectId: "project-1", createdAt: "2026-01-01T00:00:00.000Z", archived: true },
     { id: "file-3", name: "Disabled note.md", text: "pier restricted", bytes: 15, projectId: "project-1", createdAt: "2026-01-01T00:00:00.000Z", retrievalDisabled: true },
   );
@@ -207,6 +207,7 @@ it("registers Files search only against the supplied authorized workspace snapsh
   assert.equal(result.ok, true);
   assert.match(result.text, /Pier plan/);
   assert.match(result.text, /fresh paint/);
+  assert.match(result.text, /PARTIAL EXTRACTION/);
   assert.doesNotMatch(result.text, /Archived note|Disabled note|pier archived|pier restricted/);
 });
 

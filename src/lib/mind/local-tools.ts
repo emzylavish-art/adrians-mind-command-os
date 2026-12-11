@@ -34,7 +34,7 @@ function one(ws: Workspace, step: LocalStep): { ok: true; output: string; record
       const excerpt = file.text.slice(start, start + 1600);
       return { kind: "file", id: file.id, title: file.name, text: excerpt, projectId: file.projectId, updatedAt: file.updatedAt ?? file.createdAt, source: file.partial ? "document excerpt · partial extraction" : "document excerpt" };
     });
-    const output = records.length ? records.map((file) => "[" + file.title + " · " + file.id + "] " + (file.text ?? "")).join("\n\n") : "No matching accessible documents.";
+    const output = records.length ? records.map((file) => "[" + file.title + " · " + file.id + (file.source?.includes("partial extraction") ? " · PARTIAL EXTRACTION" : "") + "] " + (file.text ?? "")).join("\n\n") : "No matching accessible documents.";
     return { ok: true, output, records };
   }
   return { ok: false, error: "That tool is not available." };
