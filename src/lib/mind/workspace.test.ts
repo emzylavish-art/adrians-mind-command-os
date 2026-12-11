@@ -216,3 +216,28 @@ it("chat attachment copies cannot evict saved files at the Library capacity", ()
   for (let i = 0; i < MAX_LIBRARY_FILES; i++) workspace = addLocalFile(workspace, { name: i + ".txt", text: "saved", projectId: null });
   assert.equal(addLocalFile(workspace, { name: "extra.txt", text: "turn only", projectId: null }), workspace);
 });
+
+
+it("normalizes the complete supported read capability permission set and drops unknown keys", () => {
+  const permissions = normalizeWorkspace({ toolPermissions: {
+    list_projects: true,
+    list_chats: false,
+    search_notes: true,
+    search_files: false,
+    list_project_tasks: true,
+    list_agents: false,
+    list_schedules: true,
+    research_web: false,
+    unknown_permission: true,
+  } }).toolPermissions;
+  assert.deepEqual(permissions, {
+    list_projects: true,
+    list_chats: false,
+    search_notes: true,
+    search_files: false,
+    list_project_tasks: true,
+    list_agents: false,
+    list_schedules: true,
+    research_web: false,
+  });
+});
