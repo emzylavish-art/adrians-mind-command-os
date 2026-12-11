@@ -121,13 +121,13 @@ export function KimiDeviceConnect() {
   return <section className="plugin-catalog rounded-panel border border-line p-3" aria-label="Plugins">
     <h3 className="font-semibold">Plugins</h3>
     <p className="mt-1 text-sm text-muted" role="status">{notice}</p>
-    <div className="workspace-tabs mt-3 flex flex-wrap gap-1" role="tablist" aria-label="Plugin views" onKeyDown={event => {
+    <div className="workspace-tabs mt-3 flex min-w-0 flex-nowrap gap-1 overflow-x-auto pb-1" role="tablist" aria-label="Plugin views" onKeyDown={event => {
       const index = PLUGIN_TABS.indexOf(tab), last = PLUGIN_TABS.length - 1;
       const next = event.key === "ArrowRight" ? (index + 1) % PLUGIN_TABS.length : event.key === "ArrowLeft" ? (index + last) % PLUGIN_TABS.length : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
       if (next < 0) return; event.preventDefault(); setTab(PLUGIN_TABS[next]); event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
-    }}>{PLUGIN_TABS.map(item => <button key={item} id={`${tabId}-${item}`} ref={item === "curated" ? curatedTab : undefined} type="button" role="tab" aria-selected={tab === item} aria-controls={`${tabId}-panel`} tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)} className="min-h-11 rounded-panel border px-3 text-sm capitalize">{item}</button>)}</div>
-    {(tab === "added" || tab === "curated") && <nav className="plugin-group-filter mt-3 flex flex-wrap gap-2" aria-label="Plugin categories">
-      {PLUGIN_GROUPS.map(item => <button key={item} type="button" aria-pressed={group === item} className={`min-h-10 rounded-full border px-3 text-xs font-semibold ${group === item ? "border-accent bg-accent text-accent-ink" : "border-line text-muted"}`} onClick={() => setGroup(item)}>{item}</button>)}
+    }}>{PLUGIN_TABS.map(item => <button key={item} id={`${tabId}-${item}`} ref={item === "curated" ? curatedTab : undefined} type="button" role="tab" aria-selected={tab === item} aria-controls={`${tabId}-panel`} tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)} className="min-h-11 shrink-0 rounded-panel border px-3 text-sm capitalize">{item}</button>)}</div>
+    {(tab === "added" || tab === "curated") && <nav className="plugin-group-filter mt-3 flex min-w-0 flex-nowrap gap-2 overflow-x-auto pb-1" aria-label="Plugin categories">
+      {PLUGIN_GROUPS.map(item => <button key={item} type="button" aria-pressed={group === item} className={`min-h-10 shrink-0 rounded-full border px-3 text-xs font-semibold ${group === item ? "border-accent bg-accent text-accent-ink" : "border-line text-muted"}`} onClick={() => setGroup(item)}>{item}</button>)}
     </nav>}
     <div id={`${tabId}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
       <div className="mt-3 grid gap-2" role="group" aria-label="Adrian plugins">
