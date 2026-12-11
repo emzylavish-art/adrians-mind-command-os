@@ -31,15 +31,27 @@ test("provider projection separates saved credentials, catalogue and successful 
     inferenceFailedAt: "2026-12-11T10:00:00.000Z",
     inferenceModel: "gpt-fixture",
     modelProfiles: [{ id: "gpt-fixture", inputModalities: ["text"], outputModalities: ["text"], contextTokens: 4096, promptPrice: null, completionPrice: null, supportsTools: false }],
+  }, {
+    id: "provider-billing",
+    label: "Billing required",
+    host: "api.groq.com",
+    defaultModel: "llama-fixture",
+    models: ["llama-fixture"],
+    status: "billing_required",
+    lastError: "Billing required",
+    hasKey: true,
+    inferenceVerifiedAt: null,
   }] as PublicAiProvider[];
   const result = projectProviderHealthRecords(rows);
-  assert.equal(result.length, 2);
+  assert.equal(result.length, 3);
   assert.equal(result[0]?.state, "saved");
   assert.match(result[0]?.detail || "", /Credential saved; live readiness not implied/);
   assert.match(result[0]?.detail || "", /No confirmed successful inference receipt/);
   assert.match(result[0]?.detail || "", /Catalogue declares tool calling/);
   assert.equal(result[1]?.state, "attention");
-  assert.match(result[1]?.detail || "", /Latest inference attempt failed/);
+  assert.match(result[1]?.detail || "", /Latest provider attempt failed after the last successful inference/);
+  assert.equal(result[2]?.state, "attention");
+  assert.match(result[2]?.detail || "", /Provider needs attention/);
   const serialized = JSON.stringify(result);
   assert.doesNotMatch(serialized, /DO_NOT_EXPOSE|api\.groq\.com|api\.openai\.com/);
 });
