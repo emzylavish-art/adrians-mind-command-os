@@ -187,7 +187,7 @@ export function mergeWorkspaceEdits(stored: Workspace, base: Workspace, edited: 
   const unique = [...new Map(conflicts.map((conflict) => [conflict.id, conflict])).values()];
   if (stored.toolPermissions || edited.toolPermissions) {
     next.toolPermissions = { ...stored.toolPermissions };
-    for (const key of ["list_projects", "list_chats", "search_notes"]) {
+    for (const key of ["list_projects", "list_chats", "search_notes", "search_files", "list_project_tasks", "list_agents", "list_schedules"]) {
       const local = edited.toolPermissions?.[key], old = base.toolPermissions?.[key], remote = stored.toolPermissions?.[key];
       if (local !== old && local !== undefined) next.toolPermissions[key] = remote !== old && remote !== local ? false : local;
     }
@@ -210,7 +210,7 @@ export function resolveWorkspaceConflict(workspace: Workspace, id: string, choic
   let next = { ...workspace, syncConflicts: workspace.syncConflicts!.filter((item) => item.id !== id) };
   if (conflict.collection === "workspace" && conflict.field === "toolPermissions") {
     const permissions = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-    next = { ...next, toolPermissions: Object.fromEntries(["list_projects", "list_chats", "search_notes"].filter((key) => typeof permissions[key] === "boolean").map((key) => [key, permissions[key] as boolean])) };
+    next = { ...next, toolPermissions: Object.fromEntries(["list_projects", "list_chats", "search_notes", "search_files", "list_project_tasks", "list_agents", "list_schedules"].filter((key) => typeof permissions[key] === "boolean").map((key) => [key, permissions[key] as boolean])) };
   } else if (conflict.collection === "workspace" && conflict.field === "halted") {
     next = { ...next, halted: value === true };
   } else if (conflict.collection.startsWith("messages/")) {
