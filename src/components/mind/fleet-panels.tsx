@@ -1322,7 +1322,8 @@ export function FleetPanel({
           />
           <McpListStatusRows state={mcpListState} onRetry={onceListRetry(loadMcpServers)} />
           {mcpToolsState.status === "ready" ? (
-            <section className="mt-4 rounded-panel border border-line bg-surface p-3" aria-label="Model-callable connected tools" data-testid="model-callable-tools">
+            <li className="list-none">
+              <section className="mt-4 rounded-panel border border-line bg-surface p-3" aria-label="Model-callable connected tools" data-testid="model-callable-tools">
               <h4 className="font-semibold">Callable by Adrian’s model</h4>
               <p className="mt-1 text-xs text-muted">These are separate from tools merely discovered in a server list. Only enabled, ready, revision-checked read-only operations appear here. Writes and side effects stay in their explicit approval flows.</p>
               {modelCallableTools.length ? (
@@ -1339,7 +1340,8 @@ export function FleetPanel({
                   ))}
                 </ul>
               ) : <p className="mt-2 text-sm text-muted">No connected read-only model tools are currently ready. Discovery alone does not grant model execution.</p>}
-            </section>
+              </section>
+            </li>
           ) : null}
           <McpToolsListStatusRows state={mcpToolsState} onRetry={onceListRetry(loadMcpTools)} />
         </ul>
