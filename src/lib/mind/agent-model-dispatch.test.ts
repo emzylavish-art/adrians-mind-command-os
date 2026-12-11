@@ -310,81 +310,41 @@ test("OpenAI tool-capable model runs the same bounded connected read tool loop",
   assert.equal(result.log[0]!.ok, true);
 });
 
-test("Groq agent runs preserve the selected endpoint, tool result and per-round receipts", async () => {
+test("Groq agent dispatch refuses global credentials and requires an owner-saved BYOK connection", async () => {
   let calls = 0, reservations = 0;
-  const toolName = "mcp_notion_search";
-  const extraTools = [{
-    name: toolName,
-    description: "Read-only connected tool on Notion: search workspace",
-    parameters: { type: "object", properties: { query: { type: "string" } }, additionalProperties: false },
-    run: async (args: Record<string, unknown>) => {
-      assert.equal(args.query, "project brief");
-      return { ok: true, text: "One matching project brief." };
-    },
-  }];
   const controller = createBudgetedAgentModel({
     ownerId: "groq-agent-fixture-owner",
-    apiKey: "fixture-groq-key",
+    apiKey: "fixture-global-key-that-must-not-be-used",
     signal: signal(),
     provider: "groq",
     options: { model: "llama-fixture", temperature: 0.2, max_tokens: 500 },
-    operationId: "groq-connected-tool-loop",
-    extraTools,
+    operationId: "groq-global-key-refusal",
     includeBuiltinTools: false,
   }, {
     halt: async () => "off",
     memory: async () => ({ ok: true }),
     catalogue: async () => ({ ok: true }),
-    resolveKey: () => ({ ok: true, key: "fixture-groq-key" }),
-    reserve: async () => ({ ok: true, reservationId: `groq-reservation-${++reservations}` }),
+    reserve: async () => { reservations++; return { ok: true, reservationId: "must-not-reserve" }; },
     settle: async () => {},
-    fetchImpl: async (url, init) => {
-      assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
-      assert.equal(init?.redirect, "error");
-      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fixture-groq-key");
-      const body = JSON.parse(String(init?.body));
-      assert.equal(body.model, "llama-fixture");
-      assert.equal(body.tools[0].function.name, toolName);
-      calls++;
-      if (calls === 1) return Response.json({
-        model: "llama-fixture-reported",
-        choices: [{ message: { content: "", tool_calls: [{
-          id: "call-groq-notion-1",
-          type: "function",
-          function: { name: toolName, arguments: '{"query":"project brief"}' },
-        }] } }],
-      }, { headers: { "x-request-id": "groq-tool-round-1" } });
-      const toolResult = body.messages.find((message: { role: string; tool_call_id?: string }) =>
-        message.role === "tool" && message.tool_call_id === "call-groq-notion-1");
-      assert.ok(toolResult, "the Groq tool_call_id and the tool result must round-trip");
-      assert.equal(toolResult.content, "One matching project brief.");
-      return Response.json({
-        model: "llama-fixture-reported",
-        choices: [{ message: { content: "I found one matching project brief.", tool_calls: [] } }],
-      }, { headers: { "x-request-id": "groq-tool-round-2" } });
-    },
+    fetchImpl: async () => { calls++; throw new Error("The global key route must never dispatch."); },
   });
   const result = controller.finish(await runBoundedAgent({
     ws: emptyWorkspace(),
-    goal: "Search Notion for the project brief",
+    goal: "Answer with the selected Groq connection",
     model: controller.model,
     signal: signal(),
     autonomy: "ask",
     halted: false,
     approved: true,
-    extraTools,
     includeBuiltinTools: false,
-    initialMessages: [{ role: "user", content: "Search Notion for the project brief" }],
+    initialMessages: [{ role: "user", content: "Answer with the selected Groq connection" }],
   }));
-  assert.equal(result.ok, true);
-  assert.equal(result.text, "I found one matching project brief.");
-  assert.equal(calls, 2);
-  assert.deepEqual(result.modelRounds.map(row => row.provider), ["groq", "groq"]);
-  assert.deepEqual(result.modelRounds.map(row => row.requestId), ["groq-tool-round-1", "groq-tool-round-2"]);
-  assert.equal(result.log.length, 1);
-  assert.equal(result.log[0]!.tool, toolName);
-  assert.equal(result.log[0]!.ok, true);
+  assert.equal(result.ok, false);
+  assert.match(result.error || result.text, /owner-saved encrypted provider connection/);
+  assert.equal(calls, 0);
+  assert.equal(reservations, 0);
 });
+
 
 for (const change of ["scope", "removed", "replacement", "moved", "archived", "edited", "permission", "unchanged", "unrelated"] as const) test(`V-006 retained note: ${change} during second reservation is checked before dispatch`, async () => {
   const id = await owner();
