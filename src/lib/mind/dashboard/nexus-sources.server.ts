@@ -50,7 +50,6 @@ export function projectProviderHealthRecords(providers: readonly PublicAiProvide
       world: "models",
       source: "durable:provider",
       name: txt(provider.label, 120) || "Saved AI provider",
-      recordedProvider: txt(provider.host, 120) || undefined,
       state,
       detail: detail.slice(0, 1000),
       at: inferenceAt || checkedAt || failedAt,
