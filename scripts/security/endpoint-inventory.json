@@ -1566,15 +1566,16 @@
       "file": "src/routes/api/mind/schedules/tick.ts",
       "path": "/api/mind/schedules/tick",
       "methods": [
+        "GET",
         "POST"
       ],
       "policy": "schedule_worker",
-      "notes": "Rejects missing or mismatched worker authorization and checks stop state before a bounded pass.",
+      "notes": "Vercel Cron GET requires CRON_SECRET; hosted POST requires the dedicated worker bearer. Both reject missing or mismatched authorization and check stop state before a bounded owner-scoped pass.",
       "evidence": [
         {
           "file": "src/lib/mind/schedule-tick.server.ts",
           "requires": [
-            "MIND_SCHEDULE_WORKER_TOKEN",
+            "request.method === \"GET\" ? process.env.CRON_SECRET : process.env.MIND_SCHEDULE_WORKER_TOKEN",
             "expected.length < 32",
             "timingSafeEqual",
             "runLocalSchedulePass",
