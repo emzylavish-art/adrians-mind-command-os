@@ -1,10 +1,10 @@
 import type { Sql } from "@/lib/db";
-import type { NexusRecord } from "./nexus-data";
-import { readUsageLedger } from "../usage-ledger.server";
-import { readFinancialSnapshot } from "../financial-policy.server";
-import { readDispatchPolicy } from "../dispatch-controls.server";
-import { projectNexusWorkspace } from "./nexus-data";
-import { listAiProviders, type PublicAiProvider } from "../ai-provider-config.server";
+import type { NexusRecord } from "./nexus-data.ts";
+import { readUsageLedger } from "../usage-ledger.server.ts";
+import { readFinancialSnapshot } from "../financial-policy.server.ts";
+import { readDispatchPolicy } from "../dispatch-controls.server.ts";
+import { projectNexusWorkspace } from "./nexus-data.ts";
+import { listAiProviders, type PublicAiProvider } from "../ai-provider-config.server.ts";
 import { listCustomConnections, type PublicConnection } from "../custom-connection.ts";
 import { listEnvironmentModelCatalogs } from "../environment-model-catalog.server.ts";
 import type { EnvironmentModelCatalog } from "../environment-model-catalog.ts";
