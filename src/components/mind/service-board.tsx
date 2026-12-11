@@ -144,7 +144,7 @@ export function ServiceBoard({
   const [mcpStorage, setMcpStorage] = useState<{ state: "checking" | "ready" | "error"; detail: string } | null>(null);
   const [showWaiting, setShowWaiting] = useState(false);
   const [catalogQuery, setCatalogQuery] = useState("");
-  const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(true);
   const inFlight = useRef(new Map<string, AbortController>());
   const mounted = useRef(false);
   const activeAction = useRef<AbortController | null>(null);
@@ -349,6 +349,12 @@ export function ServiceBoard({
         .filter((band) => band.items.length > 0);
       return (
         <>
+          <div className="plugins-dashboard-layout">
+          <div className="plugins-dashboard-main">
+          <header className="plugins-discovery-hero">
+            <div><p className="plugins-eyebrow">ADRIAN’S MIND OS · CONNECTION CENTER</p><h2>Discover your next integration</h2><p>Search trusted MCP servers, APIs, model providers and productivity tools. Review each connection before granting access.</p></div>
+            <div className="plugins-hero-mark" aria-hidden="true">✦</div>
+          </header>
           <div className="plugin-marketplace-toolbar">
             <button type="button" className="plugin-marketplace-browse min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" aria-expanded={browseOpen} aria-controls="adrian-connector-browse" onClick={() => setBrowseOpen(value => !value)}>{browseOpen ? "Close browse" : "Browse integrations"}</button>
             <label className="plugin-marketplace-search">
@@ -414,6 +420,28 @@ export function ServiceBoard({
               </div>
             ) : null}
           </section>
+          </div>
+          <aside className="plugins-dashboard-rail" aria-label="Integration overview">
+            <section className="plugins-rail-card" aria-label="Your connections">
+              <div className="plugins-rail-heading"><div><h3>Your connections</h3><p>Live account status</p></div><span className="plugins-live-dot" aria-label="Status data loaded" /></div>
+              <div className="plugins-connection-grid">{connected.slice(0,8).map(service => <div className="plugins-connection-item" key={service.name}><ServiceMark name={service.name}/><span>{service.name}</span><i aria-hidden="true"/></div>)}</div>
+              <p className="plugins-rail-footnote">{connected.length} connected · {waiting.length} awaiting setup</p>
+              <button type="button" className="plugins-rail-link" onClick={() => setShowWaiting(true)}>Manage connection status <span aria-hidden="true">→</span></button>
+            </section>
+            <section className="plugins-rail-card" aria-label="Quick actions">
+              <div className="plugins-rail-heading"><div><h3>Quick actions</h3><p>Configure your workspace</p></div><span aria-hidden="true">⚡</span></div>
+              <button type="button" className="plugins-quick-action" onClick={() => onOpenConnect?.("MCP")}><span className="plugins-quick-icon">⌘</span><span><strong>Add custom MCP</strong><small>Connect a supported MCP server</small></span><b aria-hidden="true">›</b></button>
+              <button type="button" className="plugins-quick-action" onClick={() => openSavedRow("owner-api-connect")}><span className="plugins-quick-icon">◇</span><span><strong>Add API key</strong><small>Connect a model provider</small></span><b aria-hidden="true">›</b></button>
+              <button type="button" className="plugins-quick-action" onClick={() => { setBrowseOpen(true); document.getElementById("adrian-connector-browse")?.scrollIntoView({behavior:"smooth",block:"start"}); }}><span className="plugins-quick-icon">✧</span><span><strong>Browse integrations</strong><small>Explore supported tools</small></span><b aria-hidden="true">›</b></button>
+            </section>
+            <section className="plugins-rail-card" aria-label="Integration status">
+              <div className="plugins-rail-heading"><div><h3>Integration status</h3><p>Based on current connection checks</p></div><span className="plugins-status-pulse" aria-hidden="true"/></div>
+              <div className="plugins-status-total"><strong>{connected.length}</strong><span>of {rows.length} services connected</span></div>
+              <div className="plugins-status-track"><span style={{width:`${rows.length?Math.min(100,connected.length/rows.length*100):0}%`}}/></div>
+              <div className="plugins-status-metrics"><span><strong>{savedMcp.length}</strong><small>MCP servers</small></span><span><strong>{providers.length}</strong><small>Model providers</small></span><span><strong>{needsSetupCount}</strong><small>Need setup</small></span></div>
+            </section>
+          </aside>
+          </div>
         </>
       );
     })()}

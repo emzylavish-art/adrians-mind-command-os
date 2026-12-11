@@ -285,11 +285,11 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
     </div>
     {(mode === "Featured" || mode === "All") && <section className="space-y-3" aria-label="Featured connections">
       <h4 className="font-semibold">Featured apps</h4>
-      <div role="group" aria-label="App categories" className="flex min-w-0 flex-wrap gap-2 pb-1">
+      <div role="group" aria-label="App categories" className="integration-category-rail flex min-w-0 flex-nowrap gap-2 overflow-x-auto pb-1">
         {categories.map(name => <button type="button" key={name} aria-pressed={category === name} className={`min-h-11 shrink-0 rounded-full border border-line px-3 text-sm ${category === name ? "bg-accent text-accent-ink" : ""}`} onClick={() => setCategory(name)}>{name}</button>)}
       </div>
       <div className="connector-catalog-grid">
-        {featured.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
+        {featured.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 flex-col items-start gap-3">
           <BrandImage src={`/brand/logos/${item.logo}.svg`} label={item.title} />
           <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
