@@ -169,7 +169,7 @@ describe("registered connected read capabilities", () => {
     ws.projects.push({ id: "project-1", name: "Lake", description: "Pier restoration", createdAt: "2026-01-01T00:00:00.000Z" });
     ws.memories.push({ id: "note-1", scope: "global", projectId: null, chatId: null, text: "The pier needs paint.", source: "owner", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", archived: false, versions: [] });
     const tools = createAgentWorkspaceReadTools(ws);
-    assert.deepEqual(tools.map(tool => tool.name), ["list_projects", "search_notes"]);
+    assert.deepEqual(tools.map(tool => tool.name), ["list_projects", "search_notes", "search_files"]);
     assert.equal(tools[0]?.capability?.module, "projects");
     assert.equal(tools[1]?.capability?.module, "memory");
     assert.ok(tools.every(tool => tool.capability?.permission === "read_only" && tool.capability.readiness === "ready" && tool.capability.sideEffects.length === 0));
