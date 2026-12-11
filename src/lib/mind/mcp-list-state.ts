@@ -5,7 +5,7 @@
  * Classification reuses failure-states.ts kinds.
  */
 import { createElement, useState, type ReactNode } from "react";
-import type { AgentCapabilityMetadata } from "./module-capabilities.ts";
+import { MIND_MODULES, type AgentCapabilityMetadata } from "./module-capabilities.ts";
 import {
   HONEST_FAILURE_MESSAGES,
   MCP_AUTH_REQUIRED_NOTICE,
@@ -159,13 +159,15 @@ function isAgentCapability(value: unknown): value is AgentCapabilityMetadata {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
   return typeof row.id === "string" &&
-    typeof row.module === "string" &&
+    typeof row.module === "string" && MIND_MODULES.includes(row.module as (typeof MIND_MODULES)[number]) &&
     typeof row.operation === "string" &&
     typeof row.label === "string" &&
     typeof row.description === "string" &&
     ["read_only", "requires_confirmation", "external_effect", "destructive", "credential_change", "device_control"].includes(String(row.permission)) &&
     ["ready", "requires_confirmation", "unavailable", "planned"].includes(String(row.readiness)) &&
-    Array.isArray(row.sideEffects) && row.sideEffects.every(effect => typeof effect === "string");
+    Array.isArray(row.sideEffects) && row.sideEffects.every(effect => typeof effect === "string") &&
+    (row.connectionRevision === undefined || typeof row.connectionRevision === "string") &&
+    (row.operationRevision === undefined || typeof row.operationRevision === "string");
 }
 
 function isApproval(value: unknown): value is PcApprovalRow {
