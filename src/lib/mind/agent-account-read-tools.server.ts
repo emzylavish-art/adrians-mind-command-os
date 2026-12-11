@@ -97,6 +97,7 @@ export function createAgentAccountReadTools(ownerId: string, deps: AccountReadDe
           const workspace = await load(ownerId);
           if (signal.aborted) return { ok: false, text: "The account read was interrupted. No result was returned." };
           if (await halt(ownerId)) return { ok: false, text: "Emergency stop is on. No account records were returned." };
+          if (workspace.toolPermissions?.[definition.name] === false) return { ok: false, text: "This tool is turned off for the workspace. Nothing was read." };
           const records = definition.render(workspace, query);
           return {
             ok: true,
