@@ -62,7 +62,7 @@ describe("registered connected read capabilities", () => {
     });
     assert.equal(tools.length, 1);
     const tool = tools[0]!;
-    assert.equal(tool.name, "mcp_8a0a1e9d_list_messages");
+    assert.equal(tool.name, "mcp_cf4c4732_list_messages");
     assert.equal(tool.capability?.module, "integrations");
     assert.equal(tool.capability?.permission, "read_only");
     assert.equal(tool.capability?.readiness, "ready");
