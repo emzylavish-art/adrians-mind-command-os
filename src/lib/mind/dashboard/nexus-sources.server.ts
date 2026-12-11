@@ -6,6 +6,8 @@ import { readDispatchPolicy } from "../dispatch-controls.server";
 import { projectNexusWorkspace } from "./nexus-data";
 import { listAiProviders, type PublicAiProvider } from "../ai-provider-config.server";
 import { listCustomConnections, type PublicConnection } from "../custom-connection.ts";
+import { listEnvironmentModelCatalogs } from "../environment-model-catalog.server.ts";
+import type { EnvironmentModelCatalog } from "../environment-model-catalog.ts";
 
 const stamp=(v:unknown)=>{const d=v instanceof Date?v:typeof v==="string"?new Date(v):null;return d&&Number.isFinite(d.getTime())?d.toISOString():null;};
 const txt=(v:unknown,max=120)=>typeof v==="string"?v.replace(/[\u0000-\u001f\u007f]/g," ").slice(0,max):"";
@@ -67,6 +69,45 @@ export function projectProviderHealthRecords(providers: readonly PublicAiProvide
   });
 }
 
+/** Environment-managed providers are separate from user-saved BYOK records. The catalogue cannot verify inference. */
+export function projectEnvironmentProviderRecords(catalogs: readonly EnvironmentModelCatalog[]): NexusRecord[] {
+  const labels: Record<EnvironmentModelCatalog["provider"], string> = {
+    grok: "Grok / xAI",
+    openai: "OpenAI",
+    anthropic: "Anthropic",
+    gemini: "Gemini",
+    openrouter: "OpenRouter",
+    ollama: "Ollama",
+  };
+  return catalogs.map(catalog => {
+    const attention = catalog.state === "unavailable" || catalog.state === "stale";
+    const state: NexusRecord["state"] = attention ? "attention"
+      : catalog.configured ? "saved" : "unavailable";
+    const discovery = catalog.state === "catalogued" ? catalog.models.length + " models listed"
+      : catalog.state === "stale" ? "Catalogue stale"
+      : catalog.state === "unavailable" ? "Catalogue unavailable"
+      : catalog.state === "unconfigured" ? "Not configured"
+      : catalog.configured ? "Not checked" : "Not configured";
+    return {
+      id: "environment-provider:" + catalog.provider,
+      world: "models",
+      source: "environment:provider",
+      name: labels[catalog.provider],
+      state,
+      detail: (catalog.configured ? "Server credential or endpoint configured" : "Not configured")
+        + " · " + discovery
+        + " · successful inference not verified by this catalogue",
+      at: stamp(catalog.checkedAt),
+      href: "/?section=settings&pane=connections",
+      facts: [
+        { label: "Configuration", value: catalog.configured ? "Configured" : "Unavailable" },
+        { label: "Discovery", value: discovery },
+        { label: "Successful inference", value: "Not verified by catalogue" },
+      ],
+    };
+  });
+}
+
 /** Registry state is the last persisted discovery state, not proof a tool can be invoked now. */
 export function projectMcpHealthRecords(connections: readonly PublicConnection[]): NexusRecord[] {
   return connections.slice(0, 80).map(connection => {
@@ -109,13 +150,15 @@ export function projectMcpHealthRecords(connections: readonly PublicConnection[]
 export async function readNexusSupplement(sql:Sql,owner:string,now:number,workspace?:unknown,workspaceReadable=true){
   const sources = [
     ["Owner providers and MCP connections",async()=>{
-      const [providers,connections]=await Promise.all([
+      const [providers,connections,environment]=await Promise.all([
         listAiProviders(owner,{sql}),
         listCustomConnections(sql,owner),
+        listEnvironmentModelCatalogs(owner,{sql}),
       ]);
       return {
         records:[
           ...projectProviderHealthRecords(providers),
+          ...projectEnvironmentProviderRecords(environment),
           ...projectMcpHealthRecords(connections),
         ],
         partial:providers.length>80||connections.length>80,
