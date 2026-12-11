@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createModuleCapabilityRegistry, type ExecutableCapability } from "./module-capabilities.ts";
+import { createModuleCapabilityRegistry, type CapabilityRegistration, type ExecutableCapability } from "./module-capabilities.ts";
 
 function readCapability(id = "mcp_gmail_list_messages"): ExecutableCapability {
   return {
@@ -38,7 +38,7 @@ describe("module capability registry", () => {
   });
 
   it("does not expose writes to a model but retains their explicit review state", () => {
-    const write: ExecutableCapability = {
+    const write: CapabilityRegistration = {
       ...readCapability("notion.append_page"),
       module: "integrations",
       operation: "append_page",
@@ -46,14 +46,28 @@ describe("module capability registry", () => {
       permission: "requires_confirmation",
       readiness: "requires_confirmation",
       sideEffects: ["external_page_write"],
-      execute: async () => ({ ok: false, text: "Review required." }),
     };
-    const registry = createModuleCapabilityRegistry([readCapability(), write]);
+    const planned: CapabilityRegistration = {
+      ...readCapability("browser.session"),
+      module: "browser",
+      operation: "session",
+      label: "Browser",
+      permission: "device_control",
+      readiness: "planned",
+      sideEffects: ["browser_navigation"],
+      connectionRevision: undefined,
+      operationRevision: undefined,
+    };
+    const registry = createModuleCapabilityRegistry([readCapability(), write, planned]);
     assert.deepEqual(registry.agentTools().map(tool => tool.name), ["mcp_gmail_list_messages"]);
     const listedWrite = registry.list().find(item => item.id === "notion.append_page");
     assert.equal(listedWrite?.permission, "requires_confirmation");
     assert.equal(listedWrite?.readiness, "requires_confirmation");
     assert.deepEqual(listedWrite?.sideEffects, ["external_page_write"]);
+    const listedPlanned = registry.list().find(item => item.id === "browser.session");
+    assert.equal(listedPlanned?.readiness, "planned");
+    assert.equal(listedPlanned?.permission, "device_control");
+    assert.equal(registry.agentTools().some(tool => tool.name === "browser.session"), false);
   });
 
   it("rejects duplicate ids, false read-only declarations and unreviewed ready integrations", () => {
