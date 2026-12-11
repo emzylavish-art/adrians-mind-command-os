@@ -53,7 +53,7 @@ export function createAgentAccountReadTools(ownerId: string, deps: AccountReadDe
       module: "scheduled" as const,
       operation: "list",
       label: "Schedules",
-      description: "List schedule names, enabled/disabled state, next-run time, timezone and last run status from this signed-in owner's account. Schedule instructions, agent IDs, chat IDs, run IDs and execution controls are never returned.",
+      description: "List schedule names, enabled/disabled state, next-run time, timezone and last run status from this signed-in owner's account. Schedule instructions, internal account identifiers, chat IDs, run IDs and execution controls are never returned.",
       empty: "No schedules are configured in this account.",
       render: (workspace: Workspace, query: string) => workspace.schedules
         .filter(schedule => !query || schedule.name.toLowerCase().includes(query))
