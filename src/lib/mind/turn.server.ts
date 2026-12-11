@@ -16,7 +16,7 @@ import type { ModelCapabilities } from "./model-capabilities.ts";
 import type { SkillApplicationReceipt } from "./skill-activation.ts";
 import { runBoundedAgent, type AgentMessage } from "./agent.ts";
 import { createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
-import { createAgentReadOnlyTools } from "./agent-connected-tools.server.ts";
+import { createAgentReadOnlyTools, selectRelevantConnectedTools } from "./agent-connected-tools.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
 import { isOpenRouterFreeModel } from "./provider-catalog.ts";
@@ -756,7 +756,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
           try {
             const { databaseConfigured } = await import("./mcp/registry-store.ts");
             const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
-            extraTools = await createAgentReadOnlyTools(userId, db);
+            extraTools = selectRelevantConnectedTools(await createAgentReadOnlyTools(userId, db), text);
           } catch {
             // If the registry cannot be read, expose no remote tools and retain ordinary chat.
           }
@@ -964,7 +964,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       try {
         const { databaseConfigured } = await import("./mcp/registry-store.ts");
         const db = databaseConfigured() ? await (await import("../db")).getSql() : null;
-        extraTools = await createAgentReadOnlyTools(userId, db);
+        extraTools = selectRelevantConnectedTools(await createAgentReadOnlyTools(userId, db), typeof body.text === "string" ? body.text : "");
       } catch {
         // No registry proof means no remote tools are exposed; ordinary Grok chat remains available.
       }
