@@ -8033,3 +8033,20 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Dashboard 3D charts: preserve readable labels and bars in the light theme.
+   Later shared chart rules otherwise restore low-contrast dark-theme colors. */
+html[data-theme="light"] .dash3d-chart-card svg rect,
+html[data-theme="light"] .dash3d-chart-card svg path {
+  fill: #3f3f46 !important;
+  stroke: #52525b !important;
+}
+html[data-theme="light"] .dash3d-chart-card svg text,
+html[data-theme="light"] .dash3d-charts-panel .dash3d-muted,
+html[data-theme="light"] .dash3d-chart-card .dash3d-muted {
+  fill: #52525b !important;
+  color: #52525b !important;
+}
+html[data-theme="light"] .dash3d-chart-card svg line {
+  stroke: rgb(63 63 70 / 0.32) !important;
+}
