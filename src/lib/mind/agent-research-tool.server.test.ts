@@ -48,15 +48,11 @@ describe("owner-budgeted Agent Research capability", () => {
     assert.match(executed.text, /A bounded research answer/);
     assert.match(executed.text, /https:\/\/example.test\/research/);
     assert.match(executed.text, /not independently verified/);
-    assert.deepEqual(calls, [
-      "limit:owner-a",
-      "halt:owner-a",
     assert.equal(calls[0], "limit:owner-a");
     assert.equal(calls[1], "halt:owner-a");
     assert.match(calls[2] ?? "", /^reserve:owner-a:xai:/);
     assert.equal(calls[3], "search:latest browser security changes");
     assert.equal(calls[4], "settle:owner-a:hold-1:unknown");
-    ]);
   });
 
   it("does not advertise Research in free-only mode", () => {
