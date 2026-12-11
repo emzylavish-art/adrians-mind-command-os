@@ -14,6 +14,12 @@ export function agentProviderForConnection(providerId: string): AgentProvider {
   if (providerId === "xai" || providerId === "groq" || providerId === "openai" || providerId === "openrouter") return providerId;
   return "custom";
 }
+
+/** Saved workspace reads are never allowed to flow into a connector request. */
+export function usesSavedWorkspaceContext(messages: readonly AgentMessage[]): boolean {
+  const savedReads = new Set(["list_projects", "list_chats", "search_notes", "search_files"]);
+  return messages.some(message => message.role === "tool" && savedReads.has(message.name));
+}
 export type AgentModelRoundReceipt = {
   step: number;
   operationId: string;
@@ -83,7 +89,7 @@ export function createBudgetedAgentModel(input: {
       const readHalt = deps.halt ?? (await import("./halt.server.ts")).readHaltState;
       const halted = await readHalt(input.ownerId);
       if (halted !== "off") return { ok: false, error: halted === "on" ? "Emergency stop is on. No new model action can run." : "The current emergency-stop state is unavailable. No new model action can run." };
-      const usedSavedContext = messages.some(message => message.role === "tool" && ["search_notes", "list_projects", "list_chats"].includes(message.name));
+      const usedSavedContext = usesSavedWorkspaceContext(messages);
       const memory = await (deps.memory ?? (await import("./memory/policy.server.ts")).assertOwnerMemoryDispatch)(input.ownerId, usedSavedContext);
       if (!memory.ok) return memory;
       const images = messages.reduce((count, message) => count + (Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url").length : 0), 0);
