@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resolveActiveModelDisplay } from "./model-route-display.ts";
+import { resolveActiveModelDisplay } from "./model-consult.ts";
 import type { ConsultModule } from "./model-consult.ts";
 
 const modules: ConsultModule[] = [
