@@ -1,0 +1,400 @@
+import type {
+  ScheduleDiscoveryScope,
+  ScheduleDiscoverySettings,
+  ScheduleDiscoveryState,
+  ScheduleIndexEntry,
+  ScheduleSuggestion,
+  ScheduleSuggestionCandidate,
+  ScheduleSuggestionSource,
+  Workspace,
+} from "./types.ts";
+
+const EMPTY_SETTINGS: ScheduleDiscoverySettings = {
+  scope: "disabled",
+  selectedChatIds: [],
+  excludedChatIds: [],
+  reviewIntervalMinutes: 60,
+  timeZone: "UTC",
+};
+
+export function emptyScheduleDiscovery(): ScheduleDiscoveryState {
+  return { settings: { ...EMPTY_SETTINGS }, index: [], suggestions: [], lastIndexedAt: null, lastReviewedAt: null };
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function strings(value: unknown, limit = 500): string[] {
+  return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length > 0))].slice(0, limit) : [];
+}
+function validTimeZone(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: value }).format(0); return true; } catch { return false; }
+}
+function boundedDate(value: unknown): string | null {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return null;
+  return new Date(value).toISOString();
+}
+function cleanText(value: unknown, max: number): string {
+  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+function normalizeCandidate(value: unknown): ScheduleSuggestionCandidate | undefined {
+  if (!record(value)) return undefined;
+  const title = cleanText(value.title, 120);
+  if (!title || !["task", "meeting", "payment", "deadline", "follow_up", "personal"].includes(String(value.category))) return undefined;
+  const dueAt = boundedDate(value.dueAt);
+  const dateKind = ["explicit", "inferred", "suggested", "unknown"].includes(String(value.dateKind)) ? value.dateKind as ScheduleSuggestionCandidate["dateKind"] : "unknown";
+  const timeKind = value.timeKind === "explicit" ? "explicit" : "suggested";
+  const confidence = value.confidence === "high" || value.confidence === "medium" ? value.confidence : "low";
+  return {
+    title, description: cleanText(value.description, 300), category: value.category as ScheduleSuggestionCandidate["category"],
+    confidence, dateKind, timeKind, dueAt, timeZone: validTimeZone(value.timeZone) ? value.timeZone : "UTC",
+    quote: cleanText(value.quote, 500), terms: strings(value.terms, 30),
+  };
+}
+function normalizeSource(value: unknown): ScheduleSuggestionSource | null {
+  if (!record(value) || typeof value.chatId !== "string" || typeof value.messageId !== "string") return null;
+  return {
+    chatId: value.chatId.slice(0, 200), messageId: value.messageId.slice(0, 200),
+    chatTitle: cleanText(value.chatTitle, 100), messageAt: boundedDate(value.messageAt) ?? new Date(0).toISOString(),
+    quote: cleanText(value.quote, 500),
+  };
+}
+
+export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoveryState {
+  const base = emptyScheduleDiscovery();
+  if (!record(value)) return base;
+  const rawSettings = record(value.settings) ? value.settings : {};
+  const scope: ScheduleDiscoveryScope = ["disabled", "current_only", "all_non_archived", "all", "selected", "exclude_selected"].includes(String(rawSettings.scope))
+    ? rawSettings.scope as ScheduleDiscoveryScope : "disabled";
+  const settings: ScheduleDiscoverySettings = {
+    scope,
+    selectedChatIds: strings(rawSettings.selectedChatIds, 500),
+    excludedChatIds: strings(rawSettings.excludedChatIds, 500),
+    reviewIntervalMinutes: Number.isInteger(rawSettings.reviewIntervalMinutes) ? Math.max(15, Math.min(1440, Number(rawSettings.reviewIntervalMinutes))) : 60,
+    timeZone: validTimeZone(rawSettings.timeZone) ? rawSettings.timeZone : "UTC",
+  };
+  const index: ScheduleIndexEntry[] = Array.isArray(value.index) ? value.index.slice(-20_000).flatMap((raw) => {
+    if (!record(raw) || typeof raw.chatId !== "string" || typeof raw.messageId !== "string" || typeof raw.contentHash !== "string") return [];
+    return [{
+      chatId: raw.chatId.slice(0, 200), messageId: raw.messageId.slice(0, 200),
+      projectId: typeof raw.projectId === "string" ? raw.projectId.slice(0, 200) : null,
+      messageAt: boundedDate(raw.messageAt) ?? new Date(0).toISOString(),
+      contentHash: raw.contentHash.slice(0, 80), indexedAt: boundedDate(raw.indexedAt) ?? new Date(0).toISOString(),
+      ...(normalizeCandidate(raw.candidate) ? { candidate: normalizeCandidate(raw.candidate) } : {}),
+    }];
+  }) : [];
+  const suggestions: ScheduleSuggestion[] = Array.isArray(value.suggestions) ? value.suggestions.slice(-2000).flatMap((raw) => {
+    if (!record(raw) || typeof raw.id !== "string" || typeof raw.dedupeKey !== "string") return [];
+    const title = cleanText(raw.title, 120);
+    if (!title) return [];
+    const sources = Array.isArray(raw.sources) ? raw.sources.map(normalizeSource).filter((item): item is ScheduleSuggestionSource => item !== null).slice(0, 30) : [];
+    if (!sources.length) return [];
+    const status = ["pending", "approved", "rejected", "snoozed", "stale"].includes(String(raw.status)) ? raw.status as ScheduleSuggestion["status"] : "pending";
+    return [{
+      id: raw.id.slice(0, 200), dedupeKey: raw.dedupeKey.slice(0, 300), title,
+      description: cleanText(raw.description, 300),
+      category: ["task", "meeting", "payment", "deadline", "follow_up", "personal"].includes(String(raw.category)) ? raw.category as ScheduleSuggestion["category"] : "task",
+      confidence: raw.confidence === "high" || raw.confidence === "medium" ? raw.confidence : "low",
+      dateKind: ["explicit", "inferred", "suggested", "unknown"].includes(String(raw.dateKind)) ? raw.dateKind as ScheduleSuggestion["dateKind"] : "unknown",
+      timeKind: raw.timeKind === "explicit" ? "explicit" : "suggested",
+      dueAt: boundedDate(raw.dueAt), timeZone: validTimeZone(raw.timeZone) ? raw.timeZone : "UTC",
+      sources, status, createdAt: boundedDate(raw.createdAt) ?? new Date(0).toISOString(),
+      updatedAt: boundedDate(raw.updatedAt) ?? new Date(0).toISOString(),
+      ...(boundedDate(raw.snoozedUntil) ? { snoozedUntil: boundedDate(raw.snoozedUntil)! } : {}),
+      ...(typeof raw.scheduleId === "string" ? { scheduleId: raw.scheduleId.slice(0, 200) } : {}),
+    }];
+  }) : [];
+  return {
+    settings, index, suggestions,
+    lastIndexedAt: boundedDate(value.lastIndexedAt),
+    lastReviewedAt: boundedDate(value.lastReviewedAt),
+  };
+}
+
+function fnv1a(value: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) { hash ^= value.charCodeAt(i); hash = Math.imul(hash, 16777619); }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+function normalise(value: string): string {
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
+}
+function terms(value: string): string[] {
+  return [...new Set(normalise(value).split(" ").filter(word => word.length > 2 && !["the","and","for","with","from","that","this","then","have","need","will","would","should","could","please","remind","remember","about","into","your","our"].includes(word)))].slice(0, 30);
+}
+function localParts(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  const get = (name: string) => Number(parts.find(part => part.type === name)?.value ?? 0);
+  return { year: get("year"), month: get("month"), day: get("day"), hour: get("hour"), minute: get("minute") };
+}
+function zonedInstant(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): string | null {
+  try {
+    const target = Date.UTC(year, month - 1, day, hour, minute);
+    let guess = target;
+    for (let i = 0; i < 3; i++) {
+      const p = localParts(new Date(guess), timeZone);
+      const represented = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+      guess += target - represented;
+    }
+    return new Date(guess).toISOString();
+  } catch { return null; }
+}
+
+export function scheduleDateTimeToIso(value: string, timeZone: string): string | null {
+  const match = value.match(/^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})$/);
+  if (!match || !validTimeZone(timeZone)) return null;
+  const [, y, m, d, h, minute] = match;
+  return zonedInstant(Number(y), Number(m), Number(d), Number(h), Number(minute), timeZone);
+}
+export function scheduleDateTimeInput(value: string | null, timeZone: string): string {
+  if (!value || !Number.isFinite(Date.parse(value)) || !validTimeZone(timeZone)) return "";
+  const p = localParts(new Date(value), timeZone);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return String(p.year) + "-" + pad(p.month) + "-" + pad(p.day) + "T" + pad(p.hour) + ":" + pad(p.minute);
+}
+
+function addDays(parts: {year:number;month:number;day:number}, amount: number) {
+  const d = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + amount));
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+const WEEKDAYS = ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
+const MONTHS = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+function resolveDate(text: string, at: string, timeZone: string): { dueAt: string | null; dateKind: ScheduleSuggestionCandidate["dateKind"]; timeKind: ScheduleSuggestionCandidate["timeKind"] } {
+  const base = new Date(at);
+  const today = localParts(base, timeZone);
+  const lower = text.toLowerCase();
+  let day: {year:number;month:number;day:number} | null = null;
+  let dateKind: ScheduleSuggestionCandidate["dateKind"] = "unknown";
+  const iso = lower.match(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/);
+  const slash = lower.match(/\b(20\d{2})\/(\d{1,2})\/(\d{1,2})\b/);
+  const monthDay = lower.match(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(?:,?\s+(20\d{2}))?\b/);
+  if (iso || slash) {
+    const match = iso ?? slash!;
+    day = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
+    dateKind = "explicit";
+  } else if (monthDay) {
+    const month = MONTHS.indexOf(monthDay[1]) + 1;
+    const year = Number(monthDay[3] ?? today.year);
+    day = { year, month, day: Number(monthDay[2]) };
+    if (!monthDay[3] && Date.UTC(year, month - 1, day.day) < Date.UTC(today.year, today.month - 1, today.day)) day.year += 1;
+    dateKind = monthDay[3] ? "explicit" : "inferred";
+  } else if (/\btoday\b/.test(lower)) {
+    day = { year: today.year, month: today.month, day: today.day }; dateKind = "inferred";
+  } else if (/\btomorrow\b/.test(lower)) {
+    day = addDays(today, 1); dateKind = "inferred";
+  } else {
+    const inDays = lower.match(/\bin\s+(\d{1,2})\s+days?\b/);
+    const inWeeks = lower.match(/\bin\s+(\d{1,2})\s+weeks?\b/);
+    if (inDays || inWeeks) {
+      day = addDays(today, Number((inDays ?? inWeeks)![1]) * (inWeeks ? 7 : 1)); dateKind = "inferred";
+    } else {
+      const weekday = lower.match(/\b(?:next|by|on|this)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
+      if (weekday) {
+        const target = WEEKDAYS.indexOf(weekday[1]);
+        const current = new Date(Date.UTC(today.year, today.month - 1, today.day)).getUTCDay();
+        let offset = (target - current + 7) % 7;
+        if (offset === 0 || weekday[0].startsWith("next")) offset += 7;
+        day = addDays(today, offset); dateKind = "inferred";
+      } else if (/\bnext week\b|\bthis week\b|\bnext month\b/.test(lower)) {
+        dateKind = "unknown";
+      } else if (/\bend of (?:the )?month\b/.test(lower)) {
+        const last = new Date(Date.UTC(today.year, today.month, 0));
+        day = { year: last.getUTCFullYear(), month: last.getUTCMonth() + 1, day: last.getUTCDate() }; dateKind = "inferred";
+      }
+    }
+  }
+  if (!day || day.month < 1 || day.month > 12 || day.day < 1 || day.day > 31) return { dueAt: null, dateKind, timeKind: "suggested" };
+  const clock = lower.match(/\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
+  let hour = 9, minute = 0, timeKind: ScheduleSuggestionCandidate["timeKind"] = "suggested";
+  if (clock) {
+    hour = Number(clock[1]) % 12 + (clock[3] === "pm" ? 12 : 0);
+    minute = Number(clock[2] ?? 0);
+    if (hour > 23 || minute > 59) return { dueAt: null, dateKind, timeKind };
+    timeKind = "explicit";
+  }
+  return { dueAt: zonedInstant(day.year, day.month, day.day, hour, minute, timeZone), dateKind, timeKind };
+}
+
+function classify(text: string): ScheduleSuggestionCandidate | null {
+  const action = /\b(remind me|remember to|need to|have to|must|should|deadline|due|appointment|meeting|call|follow up|submit|send|pay|renew|return|review|finish|complete|deliver|apply|book|visit|schedule)\b/i;
+  if (!action.test(text)) return null;
+  const datePattern = /\b(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:,?\s+20\d{2})?|today|tomorrow|next week|this week|next month|in\s+\d{1,2}\s+(?:days?|weeks?)|(?:next|by|on|this)\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|end of (?:the )?month)\b/i;
+  const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const sentence = sentences.find(part => action.test(part) && (datePattern.test(part) || /\b(remind me|remember to|deadline|appointment|meeting)\b/i.test(part))) ?? text;
+  const date = resolveDate(sentence, "2000-01-01T00:00:00.000Z", "UTC");
+  // Date resolution is performed again with the actual message timestamp by indexMessage.
+  const dateMatch = sentence.match(datePattern);
+  const dateKind = dateMatch ? "inferred" : "unknown";
+  const category: ScheduleSuggestionCandidate["category"] =
+    /\b(meeting|appointment|call|visit|book)\b/i.test(sentence) ? "meeting" :
+    /\b(pay|payment|bill|renew)\b/i.test(sentence) ? "payment" :
+    /\b(deadline|due|submit|deliver|apply)\b/i.test(sentence) ? "deadline" :
+    /\b(follow up|call|send|reply)\b/i.test(sentence) ? "follow_up" : "task";
+  let title = sentence.replace(datePattern, " ").replace(/\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)|by|on|before|after|around)\s*$/i, " ")
+    .replace(/^(?:please\s+)?(?:remind me to|remember to|i need to|we need to|i have to|we have to|i will|we will|i'll|we'll)\s+/i, "")
+    .replace(/\b(?:today|tomorrow)\b/gi, " ").replace(/\s+/g, " ").replace(/^[,;:.?!\s]+|[,;:.?!\s]+$/g, "").trim();
+  title = title.slice(0, 120);
+  if (!title) title = sentence.slice(0, 120);
+  const strong = /\b(remind me|remember to|deadline|due|appointment|meeting)\b/i.test(sentence);
+  return {
+    title, description: sentence.slice(0, 300), category,
+    confidence: dateMatch && strong ? "high" : "medium",
+    dateKind: date.dateKind === "unknown" ? dateKind : date.dateKind,
+    timeKind: date.timeKind, dueAt: null, timeZone: "UTC",
+    quote: sentence.slice(0, 500), terms: terms(title),
+  };
+}
+
+function indexMessage(chat: Workspace["chats"][number], message: Workspace["chats"][number]["messages"][number], timeZone: string, now: string): ScheduleIndexEntry {
+  const contentHash = fnv1a(message.content);
+  let candidate = classify(message.content);
+  if (candidate) {
+    const date = resolveDate(candidate.description, message.at, timeZone);
+    candidate = { ...candidate, ...date, timeZone };
+    if (candidate.dueAt && Date.parse(candidate.dueAt) < Date.parse(message.at)) candidate = { ...candidate, dueAt: null, dateKind: "unknown", confidence: "low" };
+    if (candidate.confidence === "low") candidate = null;
+  }
+  return {
+    chatId: chat.id, messageId: message.id, projectId: chat.projectId,
+    messageAt: message.at, contentHash, indexedAt: now,
+    ...(candidate ? { candidate } : {}),
+  };
+}
+
+function allowedChats(ws: Workspace, settings: ScheduleDiscoverySettings) {
+  const chats = ws.chats.filter(chat => !chat.temporary);
+  const byRecent = [...chats].sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+  if (settings.scope === "current_only") return byRecent.slice(0, 1);
+  if (settings.scope === "selected") return chats.filter(chat => settings.selectedChatIds.includes(chat.id));
+  if (settings.scope === "exclude_selected") return chats.filter(chat => !chat.archived && !settings.excludedChatIds.includes(chat.id));
+  if (settings.scope === "all") return chats;
+  if (settings.scope === "all_non_archived") return chats.filter(chat => !chat.archived);
+  return [];
+}
+function similarity(a: string[], b: string[]) {
+  const left = new Set(a), right = new Set(b);
+  if (!left.size || !right.size) return 0;
+  let common = 0; for (const word of left) if (right.has(word)) common++;
+  return common / (left.size + right.size - common);
+}
+function dateKey(value: string | null) { return value ? value.slice(0, 10) : "unspecified"; }
+function suggestionKey(title: string, dueAt: string | null) { return normalise(title).slice(0, 160) + "|" + dateKey(dueAt); }
+function sameCandidate(a: ScheduleSuggestion, dueAt: string | null, words: string[]) {
+  if (dateKey(a.dueAt) !== dateKey(dueAt) && a.dueAt && dueAt) return false;
+  const existing = terms(a.title);
+  return similarity(existing, words) >= 0.55;
+}
+
+export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOString(), forceReview = false): Workspace {
+  const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
+  if (state.settings.scope === "disabled") {
+    const next: ScheduleDiscoveryState = {
+      ...state, index: [],
+      suggestions: state.suggestions.map(item => item.status === "pending" || item.status === "snoozed" ? { ...item, status: "stale", updatedAt: now } : item),
+    };
+    return JSON.stringify(next) === JSON.stringify(ws.scheduleDiscovery) ? ws : { ...ws, scheduleDiscovery: next };
+  }
+  const selected = new Set(allowedChats(ws, state.settings).map(chat => chat.id));
+  const old = new Map(state.index.map(entry => [entry.chatId + ":" + entry.messageId, entry]));
+  const nextIndex: ScheduleIndexEntry[] = [];
+  let changed = false;
+  for (const chat of ws.chats) {
+    if (!selected.has(chat.id)) continue;
+    for (const message of chat.messages) {
+      if (message.role !== "user") continue;
+      const key = chat.id + ":" + message.id;
+      const hash = fnv1a(message.content);
+      const previous = old.get(key);
+      if (previous && previous.contentHash === hash && previous.messageAt === message.at && previous.projectId === chat.projectId) {
+        nextIndex.push(previous); old.delete(key);
+      } else {
+        nextIndex.push(indexMessage(chat, message, state.settings.timeZone, now)); old.delete(key); changed = true;
+      }
+    }
+  }
+  if (old.size || nextIndex.length !== state.index.length) changed = true;
+  nextIndex.splice(20_000, Math.max(0, nextIndex.length - 20_000));
+  const candidates = nextIndex.flatMap(entry => entry.candidate ? [{ entry, candidate: entry.candidate }] : []);
+  const groups: Array<{ candidate: ScheduleSuggestionCandidate; sources: ScheduleSuggestionSource[] }> = [];
+  for (const item of candidates) {
+    const words = item.candidate.terms;
+    const group = groups.find(group => {
+      if (group.candidate.dueAt && item.candidate.dueAt && dateKey(group.candidate.dueAt) !== dateKey(item.candidate.dueAt)) return false;
+      return similarity(group.candidate.terms, words) >= 0.55;
+    });
+    const chat = ws.chats.find(row => row.id === item.entry.chatId);
+    const source: ScheduleSuggestionSource = {
+      chatId: item.entry.chatId, messageId: item.entry.messageId, chatTitle: cleanText(chat?.title, 100),
+      messageAt: item.entry.messageAt, quote: item.candidate.quote,
+    };
+    if (group) {
+      group.sources.push(source);
+      if (!group.candidate.dueAt && item.candidate.dueAt) group.candidate = item.candidate;
+      if (item.candidate.confidence === "high") group.candidate = { ...group.candidate, confidence: "high" };
+    } else groups.push({ candidate: item.candidate, sources: [source] });
+  }
+  const existing = state.suggestions;
+  const suggestions: ScheduleSuggestion[] = [];
+  for (const group of groups) {
+    const c = group.candidate;
+    const key = suggestionKey(c.title, c.dueAt);
+    const match = existing.find(item => item.dedupeKey === key || sameCandidate(item, c.dueAt, c.terms));
+    const sourceList = [...new Map([...(match?.sources ?? []), ...group.sources].map(source => [source.chatId + ":" + source.messageId, source])).values()].slice(0, 30);
+    const duplicateSchedule = ws.schedules.some(job => job.kind === "reminder" && normalise(job.name) === normalise(c.title) &&
+      (!c.dueAt || Math.abs(Date.parse(job.nextRunAt) - Date.parse(c.dueAt)) < 10 * 60_000));
+    if (duplicateSchedule && !match) continue;
+    const status = match?.status === "rejected" || match?.status === "approved" ? match.status :
+      match?.status === "snoozed" && match.snoozedUntil && Date.parse(match.snoozedUntil) > Date.parse(now) ? "snoozed" : "pending";
+    suggestions.push({
+      id: match?.id ?? "suggestion-" + fnv1a(key), dedupeKey: key,
+      title: c.title, description: c.description, category: c.category, confidence: c.confidence,
+      dateKind: c.dateKind, timeKind: c.timeKind, dueAt: c.dueAt, timeZone: c.timeZone,
+      sources: sourceList, status, createdAt: match?.createdAt ?? now, updatedAt: now,
+      ...(status === "snoozed" && match?.snoozedUntil ? { snoozedUntil: match.snoozedUntil } : {}),
+      ...(match?.scheduleId ? { scheduleId: match.scheduleId } : {}),
+    });
+  }
+  const activeSourceIds = new Set(nextIndex.map(entry => entry.chatId + ":" + entry.messageId));
+  for (const item of existing) {
+    if (suggestions.some(next => next.id === item.id)) continue;
+    const sources = item.sources.filter(source => activeSourceIds.has(source.chatId + ":" + source.messageId));
+    if (sources.length && (item.status === "approved" || item.status === "rejected")) suggestions.push({ ...item, sources });
+    else if (item.status === "approved" || item.status === "rejected") suggestions.push(item);
+    else suggestions.push({ ...item, status: "stale", updatedAt: now });
+  }
+  const reviewed = forceReview || !state.lastReviewedAt || Date.parse(now) - Date.parse(state.lastReviewedAt) >= state.settings.reviewIntervalMinutes * 60_000;
+  const next: ScheduleDiscoveryState = {
+    settings: state.settings, index: nextIndex, suggestions: suggestions.slice(-2000),
+    lastIndexedAt: changed ? now : state.lastIndexedAt,
+    lastReviewedAt: reviewed ? now : state.lastReviewedAt,
+  };
+  return JSON.stringify(next) === JSON.stringify(ws.scheduleDiscovery) ? ws : { ...ws, scheduleDiscovery: next };
+}
+
+export function updateScheduleDiscoverySettings(ws: Workspace, patch: Partial<ScheduleDiscoverySettings>): Workspace {
+  const current = normalizeScheduleDiscovery(ws.scheduleDiscovery);
+  const settings: ScheduleDiscoverySettings = {
+    ...current.settings, ...patch,
+    selectedChatIds: patch.selectedChatIds ?? current.settings.selectedChatIds,
+    excludedChatIds: patch.excludedChatIds ?? current.settings.excludedChatIds,
+  };
+  return { ...ws, scheduleDiscovery: { ...current, settings } };
+}
+
+export function setScheduleSuggestionStatus(
+  ws: Workspace, id: string, status: ScheduleSuggestion["status"], now = new Date().toISOString(), scheduleId?: string, snoozedUntil?: string,
+): Workspace {
+  const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
+  return {
+    ...ws,
+    scheduleDiscovery: {
+      ...state,
+      suggestions: state.suggestions.map(item => item.id !== id ? item : {
+        ...item, status, updatedAt: now,
+        ...(scheduleId ? { scheduleId } : {}),
+        ...(snoozedUntil ? { snoozedUntil } : {}),
+      }),
+    },
+  };
+}

@@ -51,3 +51,18 @@ The global conversation index, opportunity detector, approval-first suggestion q
 7. Check failed, skipped, recovered-lease, emergency-stop, and duplicate-invocation behavior.
 
 Schedule delivery is a trigger, not a durable execution guarantee. The schedule worker's durable records and leases remain the source of truth.
+
+## Conversation-based schedule discovery
+
+Conversation discovery is opt-in and account-scoped. In Schedule Centre, choose a scan scope before any conversation indexing begins:
+- **Disabled** (default): no conversation index is retained.
+- **Current conversation**: only the most recently updated non-temporary conversation.
+- **All non-archived conversations**: the recommended opt-in scope.
+- **All conversations**: includes archived conversations.
+- **Selected conversations / Exclude selected**: explicit per-conversation scope.
+
+The index stores message IDs, timestamps, a content fingerprint, extracted task terms, and short source excerpts needed to explain a suggestion. It does not copy full transcripts into a second store. The local rule-based extractor recognises date language and commitment/action phrases. It is not an LLM semantic scan and does not claim to understand every implicit commitment.
+
+Discovery only creates a **pending suggestion**. It never creates or enables a schedule automatically. The owner must review the source, supply a date/time when unclear, and explicitly approve. Approval creates a one-time reminder on the existing schedule engine. A due reminder is recorded as a workspace activity event; browser push/email delivery still depends on separately configured notification transports and preferences.
+
+The hourly worker refreshes the opted-in index and its review timestamp. The schedule worker remains bounded by the existing owner lock, emergency stop, and schedule execution target. Disabling discovery clears the derived index and marks unapproved suggestions stale. Rejected and approved decisions are retained to prevent repeated prompting.

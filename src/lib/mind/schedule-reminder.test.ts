@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { addReminderSchedule, runDueSchedules } from "./fleet.ts";
+import { emptyWorkspace } from "./workspace.ts";
+
+test("approved one-time reminders execute without an agent and emit an in-app activity receipt", () => {
+  const now = "2026-12-11T10:00:00.000Z";
+  const dueAt = "2026-12-11T11:00:00.000Z";
+  const created = addReminderSchedule(emptyWorkspace(), "Call the dentist", dueAt, "UTC", "Call the dentist about the appointment.", "suggestion-1", now);
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  assert.equal(created.job.kind, "reminder");
+  assert.equal(created.job.agentId, null);
+  assert.equal(created.job.enabled, true);
+  const ran = runDueSchedules(created.ws, dueAt, "hosted-worker");
+  const reminder = ran.schedules.find(job => job.id === created.job.id);
+  assert.equal(reminder?.enabled, false);
+  assert.equal(reminder?.lastStatus, "ran");
+  assert.equal(reminder?.occurrences?.[0]?.state, "completed");
+  assert.equal(ran.audit[0]?.action, "schedule_reminder_due");
+  assert.equal(ran.audit[0]?.result, "Call the dentist about the appointment.");
+});
+
+test("one-time reminder creation rejects past dates and invalid time zones", () => {
+  const ws = emptyWorkspace();
+  assert.equal(addReminderSchedule(ws, "Late", "2026-12-10T10:00:00.000Z", "UTC", "", undefined, "2026-12-11T10:00:00.000Z").ok, false);
+  assert.equal(addReminderSchedule(ws, "Bad zone", "2026-12-12T10:00:00.000Z", "Not/AZone", "", undefined, "2026-12-11T10:00:00.000Z").ok, false);
+});

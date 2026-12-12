@@ -1,4 +1,5 @@
 import { workflowKind } from "./workflow-skills.ts";
+import { emptyScheduleDiscovery, normalizeScheduleDiscovery } from "./schedule-intelligence.ts";
 import { mergeUsageEntries } from "./usage-ledger.ts";
 import { readPdfEvidenceIndex } from "./pdf-evidence.ts";
 import { readExecutionEvidence } from "./execution-evidence.ts";
@@ -72,7 +73,7 @@ export function readWorkspaceRawForAccount(storage: Pick<Storage, "getItem">, us
 }
 
 export function emptyWorkspace(): Workspace {
-  return { version: 1, halted: false, chats: [], memories: [], projects: [], files: [], usage: [], audit: [], ...emptyFleet() };
+  return { version: 1, halted: false, chats: [], memories: [], projects: [], files: [], usage: [], audit: [], scheduleDiscovery: emptyScheduleDiscovery(), ...emptyFleet() };
 }
 
 /** Clears chats, notes, projects, files, and bots. The emergency stop stays as it was. */
@@ -157,6 +158,7 @@ export function normalizeWorkspace(input: unknown): Workspace {
   if (!isRecord(input)) return base;
   if (Array.isArray(input.recovery)) base.recovery = normalizeRecovery(input.recovery);
   base.halted = input.halted === true;
+  base.scheduleDiscovery = normalizeScheduleDiscovery(input.scheduleDiscovery);
   if (isRecord(input.toolPermissions)) {
     const permissions = input.toolPermissions;
     base.toolPermissions = Object.fromEntries(["list_projects", "list_chats", "search_notes", "search_files", "list_project_tasks", "list_agents", "list_schedules", "research_web"].filter((key) => typeof permissions[key] === "boolean").map((key) => [key, permissions[key] as boolean]));

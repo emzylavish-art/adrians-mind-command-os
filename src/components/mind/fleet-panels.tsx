@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { RunCountsView, RunEvidence } from "./run-evidence";
 import { conversationSharePath } from "@/lib/mind/conversation-actions";
 import { BotBuilder } from "@/components/mind/bot-builder";
+import { ScheduleDiscoveryPanel } from "@/components/mind/schedule-discovery-panel";
 import { zoneIsValid } from "@/lib/mind/schedule-clock";
 import { getBearerToken } from "@/lib/auth/client";
 import { loadMcpWithHttpFallback } from "@/lib/mind/mcp-list-http";
@@ -847,6 +848,7 @@ export function FleetPanel({
             <button key={id} type="button" className={`min-h-11 rounded-panel border px-3 text-sm ${scheduleBand === id ? "border-accent bg-accent text-accent-ink" : "border-line"}`} aria-pressed={scheduleBand === id} onClick={() => setScheduleBand(id)}>{label}</button>
           ))}
         </nav>
+        <ScheduleDiscoveryPanel ws={ws} setWs={setWs} />
         <details className="mt-2 rounded-panel border border-line px-3 py-2 text-sm">
           <summary className="min-h-11 cursor-pointer">Worker command</summary>
           <p className="pb-2 text-xs text-muted">One pass: node --experimental-strip-types scripts/schedule-tick.mjs. Stay up: node --experimental-strip-types scripts/schedule-worker.mjs. Interval: MIND_WORKER_INTERVAL_MS.</p>
@@ -928,14 +930,15 @@ export function FleetPanel({
             </li>
           )}
           {ws.schedules.map((job) => {
+            const isReminder = job.kind === "reminder";
             const bot = ws.agents.find((agent) => agent.id === job.agentId);
-            const blocked = !bot || bot.archived;
+            const blocked = !isReminder && (!bot || bot.archived);
             return (
             <li key={job.id} id={`schedule-${job.id}`} tabIndex={-1} className="dense-card p-3 text-sm">
               <p className="font-semibold">{job.name}</p>
-              <p className="text-sm">Task: {job.instruction || job.name}</p>
-              <p className="text-sm text-muted">Runs in an open browser or a running local schedule worker.</p>
-              <p className="mt-1 text-sm text-muted">{job.enabled ? (blocked ? "Blocked" : "On") : "Off"} · {bot?.name ?? "No bot assigned"}</p>
+              <p className="text-sm">{isReminder ? "Reminder: " + (job.reminderText || job.name) : "Task: " + (job.instruction || job.name)}</p>
+              <p className="text-sm text-muted">{isReminder ? "One-time reminder. Due events are recorded in the in-app activity inbox; push/email delivery follows your notification settings." : "Runs in an open browser or a running local schedule worker."}</p>
+              <p className="mt-1 text-sm text-muted">{job.enabled ? (blocked ? "Blocked" : "On") : "Off"} · {isReminder ? "One-time reminder" : bot?.name ?? "No bot assigned"}</p>
               <p className="text-sm text-muted">{job.clockHour == null ? `Every ${job.intervalMinutes} minutes` : `Daily at ${String(job.clockHour).padStart(2, "0")}:${String(job.clockMinute ?? 0).padStart(2, "0")} ${job.timeZone || "UTC"}`}</p>
               {blocked ? <p className="text-sm text-danger">{bot?.archived ? "Agent archived" : "Agent unavailable"}</p> : <p className="text-sm text-muted">Next due in your local time <time dateTime={job.nextRunAt}>{new Date(job.nextRunAt).toLocaleString()}</time></p>}
               {job.chatId && ws.chats.some((chat) => chat.id === job.chatId) && <a className="underline" href={conversationSharePath(job.chatId, ["chat"])}>Open conversation</a>}
@@ -946,19 +949,19 @@ export function FleetPanel({
               {job.lastAdmissionError && <p className="text-sm text-danger"><span>Next occurrence: </span><span>{job.lastAdmissionError}</span></p>}
               {job.lastExecutionError && <p className="text-sm text-danger"><span>Last execution: </span><span>{job.lastExecutionError}</span></p>}
               {!!job.missedOccurrences && <p>Missed occurrences detected: {job.missedOccurrences}</p>}
-              {job.clockHour == null && <label className="mt-2 block">Interval timing <select aria-label={`Interval timing for ${job.name}`} value={job.timing ?? "fixed_rate"} className="min-h-11 rounded-panel border border-line bg-surface px-2" onChange={event => setWs(prev => configureSchedulePolicy(prev, job.id, { timing: event.target.value === "fixed_delay" ? "fixed_delay" : "fixed_rate" }))}>
+              {!isReminder && job.clockHour == null && <label className="mt-2 block">Interval timing <select aria-label={`Interval timing for ${job.name}`} value={job.timing ?? "fixed_rate"} className="min-h-11 rounded-panel border border-line bg-surface px-2" onChange={event => setWs(prev => configureSchedulePolicy(prev, job.id, { timing: event.target.value === "fixed_delay" ? "fixed_delay" : "fixed_rate" }))}>
                 <option value="fixed_rate">Keep original time</option><option value="fixed_delay">Delay from each execution</option>
               </select></label>}
-              {job.chatId && <label className="mt-2 block">Completed result destination
+              {!isReminder && job.chatId && <label className="mt-2 block">Completed result destination
                 <select disabled={ws.halted} value={job.resultDelivery ?? "runs"} className="ml-2 min-h-11 rounded-panel border border-line bg-surface px-2" onChange={(event) => setWs((prev) => setSchedulePolicy(prev, job.id, { resultDelivery: event.target.value === "conversation" ? "conversation" : "runs" }))}>
                   <option value="runs">Runs only</option><option value="conversation">Runs and linked conversation</option>
                 </select>
               </label>}
-              <label className="mt-2 block">Missed work <select aria-label={`Missed work for ${job.name}`} value={job.missedPolicy ?? "latest"} className="min-h-11 rounded-panel border border-line bg-surface px-2" onChange={event => setWs(prev => configureSchedulePolicy(prev, job.id, { missedPolicy: event.target.value as "latest" | "skip" | "ask" | "all" }))}>
+              {!isReminder && <label className="mt-2 block">Missed work <select aria-label={`Missed work for ${job.name}`} value={job.missedPolicy ?? "latest"} className="min-h-11 rounded-panel border border-line bg-surface px-2" onChange={event => setWs(prev => configureSchedulePolicy(prev, job.id, { missedPolicy: event.target.value as "latest" | "skip" | "ask" | "all" }))}>
                 <option value="latest">Run the latest occurrence once</option><option value="skip">Skip late work</option><option value="ask">Ask before recovering late work</option><option value="all">Recover all occurrences as capacity becomes available</option>
-              </select></label>
+              </select></label>}
               {job.recoveryPending && <div className="mt-2 flex flex-wrap gap-2"><button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs(prev => reviewMissedSchedule(prev, job.id, true))}>Recover latest missed occurrence</button><button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs(prev => reviewMissedSchedule(prev, job.id, false))}>Skip missed work and resume</button></div>}
-              {blocked && <label className="mt-2 block text-sm">Reassign bot
+              {!isReminder && blocked && <label className="mt-2 block text-sm">Reassign bot
                 <select value="" className="ml-2 min-h-11 max-w-full rounded-panel border border-line bg-surface px-2" onChange={(event) => {
                   const id = event.target.value;
                   setWs((prev) => ({ ...prev, schedules: prev.schedules.map((item) => item.id === job.id ? { ...item, agentId: id, lastAdmissionError: "", lastError: "" } : item) }));

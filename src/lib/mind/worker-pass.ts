@@ -4,6 +4,7 @@ import { clockZone } from "./schedule-clock.ts";
 import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 import { updateOwnerWorkspace } from "./store.ts";
+import { refreshScheduleDiscovery } from "./schedule-intelligence.ts";
 import type { AuditEntry } from "./types.ts";
 
 export type WorkerPass = {
@@ -36,7 +37,7 @@ export function claimSchedules(jobs: ScheduleJob[], now: string, workerId: strin
   const recovered: string[] = [];
   const nowMs = Date.parse(now);
   const next = jobs.map((job) => {
-    if (!job.enabled) return job;
+    if (!job.enabled || job.kind === "reminder") return job;
     if (!Number.isFinite(nowMs)) {
       skipped.push(job.id);
       return job;
@@ -146,7 +147,9 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
         const stopped = haltFleet({ ...current, halted: true }, now);
         return { workspace: { ...stopped, schedules: stopped.schedules.map((job) => ({ ...job, enabled: false })) }, result: { ran: 0, failed: 0, admission: emptyAdmission() } };
       }
-      const heartbeat = { ...current, schedules: current.schedules.map(job => job.enabled && job.executionTarget === environment ? { ...job, workerId, workerHeartbeatAt: now } : job) };
+      const discovered = refreshScheduleDiscovery(current, now);
+      const discoveryChanged = discovered !== current;
+      const heartbeat = { ...discovered, schedules: discovered.schedules.map(job => job.enabled && job.executionTarget === environment ? { ...job, workerId, workerHeartbeatAt: now } : job) };
       const passAdmission = emptyAdmission();
       const due = runDueSchedules(heartbeat, now, environment, outcome => { passAdmission[outcome]++; });
       // Use the same explicit/legacy ownership resolver as admission and tickFleet.
@@ -159,7 +162,8 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
       const active = scheduledRuns.some((run) => run.state === "queued" || run.state === "running");
       const justAttempted = due.schedules.some((job, i) => job !== heartbeat.schedules[i]);
       const heartbeatChanged = heartbeat.schedules.some((job, i) => job !== current.schedules[i]);
-      if (!active && !justAttempted && !heartbeatChanged) return { result: { ran: 0, failed: 0, admission: passAdmission } };
+      if (!active && !justAttempted && !heartbeatChanged && !discoveryChanged) return { result: { ran: 0, failed: 0, admission: passAdmission } };
+      if (!active && !justAttempted && !heartbeatChanged && discoveryChanged) return { workspace: discovered, result: { ran: 0, failed: 0, admission: passAdmission } };
       const stepped = tickFleet({ ...due, runs: scheduledRuns }, { workerId, now, runtime: "scheduled-local", environment });
       const changed = stepped.runs.filter((run) => !run.parentId && current.runs.find(old => old.id === run.id)?.state !== run.state);
       // This local step finished inside the owner snapshot transaction. A later one-shot

@@ -5,7 +5,7 @@ import { scheduleOccurrences, type ScheduleTiming, type MissedSchedulePolicy } f
 import { normalizeBotModel } from "./bot-model.ts";
 import { normalizeBotKnowledge } from "./bot-model.ts";
 import type { ModelTier } from "./model-tiers.ts";
-import type { Workspace } from "./types.ts";
+import type { AuditEntry, Workspace } from "./types.ts";
 
 export const FLEET_TOOLS = [
   "list_projects",
@@ -196,6 +196,10 @@ export type MailboxAccount = {
 
 export type ScheduleJob = {
   id: string;
+  kind?: "agent" | "reminder";
+  reminderText?: string;
+  suggestionId?: string;
+  oneTime?: boolean;
   name: string;
   agentId: string | null;
   intervalMinutes: number;
@@ -620,6 +624,10 @@ export function readFleet(input: unknown): FleetShape {
       fleet.schedules.push({
         id: row.id,
         name: row.name.slice(0, 80),
+        kind: row.kind === "reminder" ? "reminder" : "agent",
+        reminderText: typeof row.reminderText === "string" ? row.reminderText.slice(0, 500) : undefined,
+        suggestionId: typeof row.suggestionId === "string" ? row.suggestionId.slice(0, 200) : undefined,
+        oneTime: row.oneTime === true,
         agentId: typeof row.agentId === "string" ? row.agentId : null,
         intervalMinutes: typeof row.intervalMinutes === "number" ? Math.min(10_080, Math.max(5, row.intervalMinutes)) : 1440,
         nextRunAt: typeof row.nextRunAt === "string" ? row.nextRunAt : stamp(),
@@ -927,6 +935,27 @@ export function addSchedule(ws: Workspace, name: string, agentId: string | null,
     executionEnvironment: "device",
   };
   return { ok: true, ws: { ...ws, schedules: [job, ...ws.schedules] } };
+}
+
+/** An approval-created one-time reminder; it does not require an agent or model call. */
+export function addReminderSchedule(
+  ws: Workspace, name: string, dueAt: string, timeZone = "UTC", reminderText = "", suggestionId?: string, now = stamp(),
+): { ok: true; ws: Workspace; job: ScheduleJob } | { ok: false; error: string } {
+  const title = name.trim().slice(0, 80);
+  const due = Date.parse(dueAt), current = Date.parse(now);
+  if (!title) return { ok: false, error: "Name the reminder." };
+  if (!Number.isFinite(due) || !Number.isFinite(current) || due <= current) return { ok: false, error: "Choose a future date and time." };
+  if (!zoneIsValid(timeZone)) return { ok: false, error: "Enter a valid time zone." };
+  const job: ScheduleJob = {
+    id: nid("reminder"), kind: "reminder", oneTime: true, name: title,
+    reminderText: reminderText.trim().slice(0, 500), suggestionId, agentId: null,
+    intervalMinutes: 1440, nextRunAt: new Date(due).toISOString(), lastRunAt: null,
+    enabled: true, lastError: "", lastAdmissionError: "", lastExecutionError: "",
+    timeZone, clockHour: null, clockMinute: null, leaseWorker: null, leaseUntil: null,
+    lastStatus: "", timing: "fixed_rate", missedPolicy: "latest", resultDelivery: "runs",
+    overlapPolicy: "skip", executionTarget: "hosted-worker", occurrences: [],
+  };
+  return { ok: true, ws: { ...ws, schedules: [job, ...ws.schedules] }, job };
 }
 
 export function setScheduleEnabled(ws: Workspace, id: string, enabled: boolean, now = stamp(), runMissed = false): Workspace {
@@ -1538,6 +1567,7 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     (!Number.isFinite(Date.parse(job.nextRunAt)) || Date.parse(job.nextRunAt) <= nowMs);
   if (ws.halted || !Number.isFinite(nowMs) || !ws.schedules.some(dueForTarget)) return ws;
   let next = ws;
+  const reminderAudit: AuditEntry[] = [];
   const jobs = ws.schedules.map(job => {
     if (!dueForTarget(job)) return job;
     if (!Number.isFinite(Date.parse(job.nextRunAt))) {
@@ -1547,11 +1577,6 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     if (job.chatId && !next.chats.some(chat => chat.id === job.chatId && !chat.temporary && !chat.archived)) {
       report?.("rejected");
       return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "The scheduled conversation is unavailable.", lastError: "The scheduled conversation is unavailable." };
-    }
-    const agent = next.agents.find(item => item.id === job.agentId && !item.archived);
-    if (!agent) {
-      report?.("rejected");
-      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "That agent is not on this device. Nothing was queued.", lastError: "That agent is not on this device. Nothing was queued." };
     }
     if (job.clockHour != null && !clockZone(job.timeZone).ok) {
       report?.("rejected");
@@ -1567,6 +1592,25 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     if (recovery.needsReview) {
       report?.("review");
       return { ...job, enabled: false, recoveryPending: true, missedOccurrences: recovery.missed, lastAttemptAt: now, lastAdmissionError: "This schedule missed its time. Review the missed occurrence before resuming.", lastError: "This schedule missed its time. Review the missed occurrence before resuming." };
+    }
+    if (job.kind === "reminder") {
+      const dueAt = recovery.occurrences[0];
+      if (!dueAt) {
+        report?.("skipped");
+        const occurrence = { id: "reminder:" + job.id + ":" + job.nextRunAt, dueAt: job.nextRunAt, updatedAt: now, state: "skipped" as const, detail: "Skipped by the approved missed-reminder policy.", missedCount: recovery.missed };
+        return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "", lastError: "", occurrences: [...(job.occurrences ?? []), occurrence].slice(-100) };
+      }
+      const occurrence = { id: "reminder:" + job.id + ":" + dueAt, dueAt, updatedAt: now, state: "completed" as const, detail: job.reminderText || job.name, missedCount: recovery.missed };
+      reminderAudit.push({ id: nid("audit"), at: now, action: "schedule_reminder_due", target: job.id, result: job.reminderText || job.name });
+      report?.("queued");
+      return { ...job, enabled: false, lastAttemptAt: now, lastRunAt: now, lastStatus: "ran",
+        lastAdmissionError: "", lastExecutionError: "", lastError: "", nextRunAt: recovery.nextRunAt,
+        occurrences: [...(job.occurrences ?? []), occurrence].slice(-100) };
+    }
+    const agent = next.agents.find(item => item.id === job.agentId && !item.archived);
+    if (!agent) {
+      report?.("rejected");
+      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "That agent is not on this device. Nothing was queued.", lastError: "That agent is not on this device. Nothing was queued." };
     }
     const occurrences = [...(job.occurrences ?? [])];
     const recoveredIds = new Set(recovery.occurrences.map(due => "scheduled:" + job.id + ":" + due));
@@ -1632,7 +1676,7 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     }
     return progress(recovery.nextRunAt, "");
   });
-  return { ...next, schedules: jobs };
+  return { ...next, schedules: jobs, ...(reminderAudit.length ? { audit: [...reminderAudit, ...next.audit].slice(0, 200) } : {}) };
 }
 
 export type FleetModelRequest = {

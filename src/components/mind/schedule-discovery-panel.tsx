@@ -1,0 +1,112 @@
+import { useState, type Dispatch, type SetStateAction } from "react";
+import type { Workspace, ScheduleDiscoveryScope } from "@/lib/mind/types";
+import { addReminderSchedule } from "@/lib/mind/fleet";
+import { conversationSharePath } from "@/lib/mind/conversation-actions";
+import {
+  normalizeScheduleDiscovery, refreshScheduleDiscovery, scheduleDateTimeInput, scheduleDateTimeToIso,
+  setScheduleSuggestionStatus, updateScheduleDiscoverySettings,
+} from "@/lib/mind/schedule-intelligence";
+
+export function ScheduleDiscoveryPanel({ ws, setWs }: {
+  ws: Workspace; setWs: Dispatch<SetStateAction<Workspace>>;
+}) {
+  const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [error, setError] = useState("");
+  const pending = state.suggestions.filter(item => item.status === "pending");
+  const selectable = ws.chats.filter(chat => !chat.temporary).sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+  const chooseChat = (id: string, checked: boolean) => {
+    const field = state.settings.scope === "exclude_selected" ? "excludedChatIds" : "selectedChatIds";
+    const current = field === "selectedChatIds" ? state.settings.selectedChatIds : state.settings.excludedChatIds;
+    const next = checked ? [...new Set([...current, id])] : current.filter(value => value !== id);
+    setWs(prev => updateScheduleDiscoverySettings(prev, field === "selectedChatIds" ? { selectedChatIds: next } : { excludedChatIds: next }));
+  };
+  const approve = (suggestionId: string) => {
+    const suggestion = state.suggestions.find(item => item.id === suggestionId);
+    if (!suggestion) return;
+    const value = edits[suggestionId] ?? scheduleDateTimeInput(suggestion.dueAt, suggestion.timeZone);
+    const dueAt = scheduleDateTimeToIso(value, suggestion.timeZone);
+    if (!dueAt || Date.parse(dueAt) <= Date.now()) { setError("Choose a future date and time before approving this reminder."); return; }
+    const now = new Date().toISOString();
+    const created = addReminderSchedule(ws, suggestion.title, dueAt, suggestion.timeZone, suggestion.description, suggestion.id, now);
+    if (!created.ok) { setError(created.error); return; }
+    setError("");
+    setWs(setScheduleSuggestionStatus(created.ws, suggestionId, "approved", now, created.job.id));
+  };
+  return (
+    <section className="mt-4 rounded-panel border border-line bg-surface p-3" aria-labelledby="schedule-discovery-title">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 id="schedule-discovery-title" className="font-semibold">Conversation discovery</h3>
+          <p className="mt-1 max-w-2xl text-xs text-muted">Find possible commitments across the conversations you authorise. Suggestions require your approval; nothing is scheduled automatically.</p>
+        </div>
+        <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-sm" disabled={state.settings.scope === "disabled"} onClick={() => setWs(prev => refreshScheduleDiscovery(prev, new Date().toISOString(), true))}>Review now</button>
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-xs font-semibold text-muted">Conversation scan scope
+          <select aria-label="Conversation scan scope" value={state.settings.scope} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => updateScheduleDiscoverySettings(prev, { scope: event.target.value as ScheduleDiscoveryScope }))}>
+            <option value="disabled">Disabled (default)</option>
+            <option value="current_only">Current conversation</option>
+            <option value="all_non_archived">All non-archived conversations</option>
+            <option value="all">All conversations, including archived</option>
+            <option value="selected">Selected conversations only</option>
+            <option value="exclude_selected">All non-archived except selected</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs font-semibold text-muted">Periodic review
+          <select aria-label="Periodic review interval" value={state.settings.reviewIntervalMinutes} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => updateScheduleDiscoverySettings(prev, { reviewIntervalMinutes: Number(event.target.value) }))}>
+            <option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Daily</option>
+          </select>
+        </label>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span>Schedule timezone: {state.settings.timeZone}</span>
+        <button type="button" className="min-h-8 rounded border border-line px-2" onClick={() => setWs(prev => updateScheduleDiscoverySettings(prev, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }))}>Use device timezone</button>
+      </div>
+      {state.settings.scope === "selected" || state.settings.scope === "exclude_selected" ? (
+        <div className="mt-3 max-h-44 space-y-2 overflow-y-auto rounded-panel border border-line p-2">
+          {selectable.map(chat => <label key={chat.id} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={(state.settings.scope === "selected" ? state.settings.selectedChatIds : state.settings.excludedChatIds).includes(chat.id)} onChange={event => chooseChat(chat.id, event.target.checked)} />
+            <span className="min-w-0 flex-1 truncate">{chat.title}</span>{chat.archived ? <span className="text-xs text-muted">Archived</span> : null}
+          </label>)}
+        </div>
+      ) : null}
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+        <span>{state.index.length.toLocaleString()} user messages indexed</span>
+        <span>{new Set(state.index.map(item => item.chatId)).size} conversations</span>
+        <span>Last index: {state.lastIndexedAt ? new Date(state.lastIndexedAt).toLocaleString() : "Not run"}</span>
+        <span>Last review: {state.lastReviewedAt ? new Date(state.lastReviewedAt).toLocaleString() : "Not run"}</span>
+      </div>
+      <p className="mt-2 text-xs text-muted">Privacy: indexing is off until enabled. Only your selected account scope is scanned. This implementation uses local rule-based extraction, not an external model call. A detected date or task is evidence for review, not proof of your intent.</p>
+      {pending.length ? <ul className="mt-3 space-y-3">
+        {pending.map(suggestion => {
+          const input = edits[suggestion.id] ?? scheduleDateTimeInput(suggestion.dueAt, suggestion.timeZone);
+          return <li key={suggestion.id} className="rounded-panel border border-line p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-semibold">{suggestion.title}</p>
+              <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">{suggestion.confidence} confidence</span>
+              <span className="text-[11px] text-muted">{suggestion.dateKind} date · {suggestion.timeKind} time</span>
+            </div>
+            <p className="mt-1 text-sm text-muted">{suggestion.description}</p>
+            <label className="mt-3 block text-xs font-semibold text-muted">Proposed date and time ({suggestion.timeZone})
+              <input type="datetime-local" value={input} onChange={event => setEdits(prev => ({ ...prev, [suggestion.id]: event.target.value }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" />
+            </label>
+            <div className="mt-2 space-y-1">
+              {suggestion.sources.map(source => <p key={source.chatId + ":" + source.messageId} className="text-xs text-muted">
+                Source: <a className="underline" href={conversationSharePath(source.chatId, ["chat"])}>{source.chatTitle || "Open conversation"}</a>
+                <span className="ml-1">· {new Date(source.messageAt).toLocaleString()}</span>
+                <span className="mt-1 block">“{source.quote}”</span>
+              </p>)}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" disabled={ws.halted || !input} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" onClick={() => approve(suggestion.id)}>Approve one-time reminder</button>
+              <button type="button" disabled={ws.halted} className="min-h-10 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => setScheduleSuggestionStatus(prev, suggestion.id, "snoozed", new Date().toISOString(), undefined, new Date(Date.now() + 86_400_000).toISOString()))}>Snooze 24 hours</button>
+              <button type="button" disabled={ws.halted} className="min-h-10 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => setScheduleSuggestionStatus(prev, suggestion.id, "rejected"))}>Not a reminder</button>
+            </div>
+          </li>;
+        })}
+      </ul> : <p className="mt-3 text-sm text-muted">{state.settings.scope === "disabled" ? "Conversation discovery is off. Enable a scope to start indexing." : "No pending suggestions. New suggestions appear here after a review."}</p>}
+      {error ? <p role="alert" className="mt-2 text-sm text-danger">{error}</p> : null}
+    </section>
+  );
+}

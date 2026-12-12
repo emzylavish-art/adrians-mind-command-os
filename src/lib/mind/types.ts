@@ -250,6 +250,31 @@ export type LocalFile = {
   document?: { kind: "pdf"; pages: number; coverage: string; partial: boolean; chunks: import("./pdf-text.ts").PdfChunk[] };
 };
 
+export type ScheduleDiscoveryScope = "disabled" | "current_only" | "all_non_archived" | "all" | "selected" | "exclude_selected";
+export type ScheduleSuggestionCategory = "task" | "meeting" | "payment" | "deadline" | "follow_up" | "personal";
+export type ScheduleSuggestionCandidate = {
+  title: string; description: string; category: ScheduleSuggestionCategory;
+  confidence: "low" | "medium" | "high"; dateKind: "explicit" | "inferred" | "suggested" | "unknown";
+  timeKind: "explicit" | "suggested"; dueAt: string | null; timeZone: string; quote: string; terms: string[];
+};
+export type ScheduleSuggestionSource = { chatId: string; messageId: string; chatTitle: string; messageAt: string; quote: string };
+export type ScheduleIndexEntry = { chatId: string; messageId: string; projectId: string | null; messageAt: string; contentHash: string; indexedAt: string; candidate?: ScheduleSuggestionCandidate };
+export type ScheduleSuggestion = {
+  id: string; dedupeKey: string; title: string; description: string; category: ScheduleSuggestionCategory;
+  confidence: "low" | "medium" | "high"; dateKind: "explicit" | "inferred" | "suggested" | "unknown";
+  timeKind: "explicit" | "suggested"; dueAt: string | null; timeZone: string;
+  sources: ScheduleSuggestionSource[]; status: "pending" | "approved" | "rejected" | "snoozed" | "stale";
+  createdAt: string; updatedAt: string; snoozedUntil?: string; scheduleId?: string;
+};
+export type ScheduleDiscoverySettings = {
+  scope: ScheduleDiscoveryScope; selectedChatIds: string[]; excludedChatIds: string[];
+  reviewIntervalMinutes: number; timeZone: string;
+};
+export type ScheduleDiscoveryState = {
+  settings: ScheduleDiscoverySettings; index: ScheduleIndexEntry[]; suggestions: ScheduleSuggestion[];
+  lastIndexedAt: string | null; lastReviewedAt: string | null;
+};
+
 export type Workspace = {
   recovery?: RecoveryRecord[];
   version: 1;
@@ -275,6 +300,8 @@ export type Workspace = {
   syncConflicts?: WorkspaceConflict[];
   toolPermissions?: Record<string, boolean>;
   deletedFileIds?: string[];
+  /** Opt-in, account-scoped conversation index and approval-only schedule suggestions. */
+  scheduleDiscovery?: ScheduleDiscoveryState;
 };
 
 export type RecoveryRecord = {
