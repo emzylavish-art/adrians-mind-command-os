@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   STORAGE_KEY, LIMITS, emptyLibrary, loadLibrary, serializeLibrary,
-  createDraft, reviseDraft, reviewDraft, suggestCuration,
+  createDraft, reviseDraft, reviewDraft, restoreDraftVersion, suggestCuration,
 } from "@/lib/mind/skill-library";
 import type { DraftContent, SkillLibrary } from "@/lib/mind/skill-library";
 import { decide, suggestSkills } from "@/lib/mind/decision-router";
@@ -372,6 +372,31 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
             </label>
           ))}
 
+          {target && <details className="rounded-panel border border-line p-3">
+            <summary className="cursor-pointer text-sm font-semibold">Version history · {target.versions.length} versions</summary>
+            <ol className="mt-3 space-y-3">
+              {target.versions.map(version => <li key={version.version} className="flex flex-wrap items-start justify-between gap-2 border-t border-line pt-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">v{version.version} · {version.status}</p>
+                  <p className="text-xs text-muted">{version.content.title} — {version.content.summary}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => {
+                    if (editorDirty && !window.confirm("Replace unappended editor text with this historical version?")) return;
+                    setContent(version.content); setEditorBaseline(version.content); setValidation(null); setActivationApproved(false);
+                    setNotice("Loaded historical v" + version.version + " into the editor. No version was changed yet.");
+                  }}>Load into editor</button>
+                  <button type="button" disabled={full || version.version === target.versions[target.versions.length - 1]?.version} className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => {
+                    try {
+                      const next = restoreDraftVersion(library, selected, version.version);
+                      change(() => next, "Restored v" + version.version + " as a new inactive draft version. Review and validate it before activation.");
+                      setContent(version.content); setEditorBaseline(version.content); setValidation(null); setActivationApproved(false);
+                    } catch (cause) { setError(message(cause)); }
+                  }}>Restore as new version</button>
+                </div>
+              </li>)}
+            </ol>
+          </details>}
           {editorDirty && <p role="status">Editor text has not been appended to the library. Saving now will save only library versions.</p>}
           {libraryDirty && <p role="status">Library changes are in memory and need an explicit save.</p>}
           <div className="local-skills-actions flex flex-wrap gap-3">
