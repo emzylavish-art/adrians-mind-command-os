@@ -62,6 +62,7 @@ import { VoiceProviderSettings } from "@/components/mind/voice-provider-settings
 import { ModelResponseSettings } from "@/components/mind/model-response-settings";
 import { canRetryAgentRequest, isNativeAgentRead, snapshotAgentRequest, summarizeAgentModelRounds, type AgentRequestSnapshot } from "@/lib/mind/agent-request";
 import { loadModelControls, supportsTierReasoning } from "@/lib/mind/model-tiers";
+import { resolveActiveModelDisplay } from "@/lib/mind/model-route-display";
 import { LibraryDocumentPreview } from "@/components/mind/library-document-preview";
 import { accountOriginalFileStore, prepareLibraryDocument, readAccountOriginal, saveLibraryDocument, updateLibraryDocument } from "@/lib/mind/library-documents";
 import { createResearchRunGuard, loadResearchReports, makeResearchReport, researchAttachment, researchReferencesInText, saveResearchReport, type ResearchReport } from "@/lib/mind/research-reports";
@@ -2049,14 +2050,10 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   });
   const effectiveRoute = routeForBotChat(active, { provider: providerChoice, modelTier });
   const effectiveProvider = effectiveRoute.fromBot ? effectiveRoute.provider : logicRoute ?? effectiveRoute.provider;
-  const selectedOrchestratorModule = composerEffort === "orchestrator"
-    ? consultModules.find((item) => item.id === consultModel && item.connected)
-    : undefined;
-  const orchestratorFreeOnly = Boolean(selectedOrchestratorModule && (selectedOrchestratorModule.cost === "free" || selectedOrchestratorModule.cost === "local"));
-  const researchFreeOnly = composerEffort === "orchestrator"
-    ? orchestratorFreeOnly
-    : effectiveProvider === "openrouter" || effectiveProvider === "nemotron" || /(?:%3A|:)free$/i.test(effectiveProvider)
-      || /:free$/i.test(providerModels[effectiveProvider] || "");
+  const { selectedOrchestratorModule, researchFreeOnly, directControlsModelLabel, controlsModelLabel } = resolveActiveModelDisplay({
+    mode: composerEffort, consultModules, consultModel, effectiveProvider, grokModel,
+    modelTier: effectiveRoute.modelTier, providerOptions, logicRoutes, providerModels,
+  });
   const currentFreeOnly = useRef(researchFreeOnly);
   currentFreeOnly.current = researchFreeOnly;
   useEffect(() => {
@@ -2064,13 +2061,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     if (listenMintAbortRef.current || voiceSession.current) stopVoiceSession();
     if (speakAbortRef.current) interruptSpeakPlayback();
   }, [researchFreeOnly]);
-  const directControlsModelLabel = effectiveProvider === "grok"
-    ? `Grok · ${grokModel ?? effectiveRoute.modelTier}`
-    : providerOptions.find((option) => option.id === effectiveProvider)?.label
-      ?? logicRoutes.find((option) => option.id === effectiveProvider)?.label ?? "Selected module unavailable";
-  const controlsModelLabel = composerEffort === "orchestrator"
-    ? `Orchestrator · ${selectedOrchestratorModule?.label ?? "Choose a connected model"}`
-    : directControlsModelLabel;
   const currentVoiceStages = loadVoiceStages(preferenceStorage);
   const speakRouting = buildSpeakModelRouting({
     logicRoutes, providerOptions, catalogs: environmentCatalogs, effectiveProvider,
