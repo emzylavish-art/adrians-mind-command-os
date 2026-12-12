@@ -100,8 +100,9 @@ function toPublic(server: RegistryRecord): PublicConnection | null {
     kind,
     host: hostOf(server.url),
     method: kind === "http" ? (server.httpMethod === "POST" ? "POST" : "GET") : "MCP",
-    auth: server.token || server.tokenEnc ? "bearer" : "none",
-    hasToken: Boolean(server.token || server.tokenEnc),
+    auth: server.token || server.tokenEnc || server.id.startsWith("oauth-hyperbrowser-") ? "bearer" : "none",
+    // Hyperbrowser credentials are stored in the OAuth grant, not duplicated into the generic MCP registry.
+    hasToken: Boolean(server.token || server.tokenEnc || server.id.startsWith("oauth-hyperbrowser-")),
     state: needsDiscovery ? "unchecked" : (server.state as ConnectionState) || "unchecked",
     operations,
     error: server.secretUnreadable ? "The saved credential cannot be decrypted. Nothing was called." : needsDiscovery ? "Refresh tools to review the current full definitions before calling this connection." : server.error ?? "",
