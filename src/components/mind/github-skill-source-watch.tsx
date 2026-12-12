@@ -19,7 +19,7 @@ type Props = {
 };
 export type GitHubSkillImport = {
   repository: string; path: string; commitSha: string; license: string; sourceUrl: string;
-  contentHash: string; title: string; summary: string; markdown: string;
+  contentHash: string; draftId?: string | null; title: string; summary: string; markdown: string;
 };
 
 const button = "min-h-10 rounded-panel border border-line bg-surface px-3 text-sm disabled:opacity-50";
@@ -61,7 +61,7 @@ function sourceKey(watch: Pick<Watch, "repository" | "path">) {
 
 function freshWatch(repository: string, path: string): Watch {
   return {
-    id: sourceKey({ repository, path }), repository, path, importedCommit: "", autoCheck: true,
+    id: sourceKey({ repository, path }), repository, path, importedCommit: "", autoCheck: true, draftId: null,
     latestCommit: null, latestLicense: null, latestSourceUrl: null, latestContentHash: null,
     latestTitle: null, latestSummary: null, lastCheckedAt: null, status: "unchecked", lastError: "",
   };
@@ -160,7 +160,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watc
     const byKey = new Map(confirmed.map(item => [item.id, item.saved!.commitSha]));
     const next = watches.map(watch => {
       const commitSha = byKey.get(sourceKey(watch));
-      return commitSha ? { ...watch, importedCommit: commitSha, latestCommit: commitSha, status: "up_to_date" as const, lastError: "" } : watch;
+      return commitSha ? { ...watch, importedCommit: commitSha, latestCommit: commitSha, draftId: pending[sourceKey(watch)]?.draftId ?? watch.draftId, status: "up_to_date" as const, lastError: "" } : watch;
     });
     persist(next);
     setPending(current => {
@@ -218,7 +218,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watc
     const id = sourceKey(watch);
     const source: GitHubSkillImport = {
       repository: result.repository, path: result.path, commitSha: result.commitSha,
-      license: result.license, sourceUrl: result.sourceUrl, contentHash: result.contentHash || "",
+      license: result.license, sourceUrl: result.sourceUrl, contentHash: result.contentHash || "", draftId: watch.draftId,
       title: result.title, summary: result.summary, markdown: result.markdown,
     };
     const draftId = onImport(source);

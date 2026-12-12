@@ -185,23 +185,32 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
       summary,
       body: source.markdown,
     };
-    const existing = library.drafts.find(draft => draft.versions.some(version =>
+    const linked = source.draftId ? library.drafts.find(draft => draft.id === source.draftId) : undefined;
+    const existing = linked ?? library.drafts.find(draft => draft.versions.some(version =>
       version.content.body === draftContent.body &&
       version.content.summary.includes(source.commitSha) &&
       version.content.summary.includes(source.sourceUrl)));
-    if (existing) {
-      setNotice("This exact upstream commit is already present in the draft library.");
+    if (existing && existing.versions.some(version =>
+      version.content.body === draftContent.body &&
+      version.content.summary.includes(source.commitSha) &&
+      version.content.summary.includes(source.sourceUrl))) {
+      setNotice("This exact upstream commit is already present in the linked draft history.");
       setSelected(existing.id);
       return existing.id;
     }
     try {
-      const next = createDraft(library, draftContent);
-      change(() => next, "Upstream skill imported as an inactive draft. Save locally, then review and validate the exact version before activation.");
-      setSelected(next.drafts[next.drafts.length - 1].id);
+      const next = existing
+        ? reviseDraft(library, existing.id, draftContent)
+        : createDraft(library, draftContent);
+      const draftId = existing?.id ?? next.drafts[next.drafts.length - 1].id;
+      change(() => next, existing
+        ? "Upstream update appended as a new inactive version of the existing draft. Save locally, then review and validate it before activation."
+        : "Upstream skill imported as an inactive draft. Save locally, then review and validate the exact version before activation.");
+      setSelected(draftId);
       setContent(draftContent);
       setEditorBaseline(draftContent);
       if (libraryPanel.current) libraryPanel.current.open = true;
-      return next.drafts[next.drafts.length - 1].id;
+      return draftId;
     } catch (cause) {
       setError("Upstream skill was not imported: " + message(cause));
       return null;
