@@ -190,7 +190,7 @@ describe("Hyperbrowser automatic agent tool policy", () => {
     }).ok, true);
     assert.deepEqual(safeHyperbrowserAgentArguments("crawl_website", {
       url: "https://example.com",
-    }), { ok: true, args: { url: "https://example.com", maxPages: 10 } });
+    }), { ok: true, args: { url: "https://example.com", maxPages: 10, maxDepth: 3 } });
     assert.deepEqual(safeHyperbrowserAgentArguments("extract_json_from_webpage", {
       urls: "https://example.com", prompt: "Extract the title",
     }), { ok: true, args: { urls: "https://example.com", prompt: "Extract the title", maxUrls: 1 } });
