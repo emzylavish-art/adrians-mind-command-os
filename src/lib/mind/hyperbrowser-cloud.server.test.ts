@@ -32,7 +32,7 @@ test("Hyperbrowser API key is encrypted, owner-scoped and cannot be removed whil
   assert.deepEqual(saved, { ok: true });
   assert.equal(await readOwnerHyperbrowserApiKey("owner-a", { sql }), "hb_test_key_0123456789abcdef");
   assert.equal(await readOwnerHyperbrowserApiKey("owner-b", { sql }), null);
-  const rows = await sql.query<{ access_token_enc: string }>(
+  const rows = await sql.query<{ api_key_enc: string }>(
     "select api_key_enc from mind_hyperbrowser_credentials where user_id=$1",
     ["owner-a"],
   );

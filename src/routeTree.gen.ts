@@ -1589,6 +1589,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMindManagedBrowserRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mind/hyperbrowser/key': {
+      id: '/api/mind/hyperbrowser/key'
+      path: '/api/mind/hyperbrowser/key'
+      fullPath: '/api/mind/hyperbrowser/key'
+      preLoaderRoute: typeof ApiMindHyperbrowserKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/mind/memory-policy': {
       id: '/api/mind/memory-policy'
       path: '/api/mind/memory-policy'

@@ -669,19 +669,11 @@
         {
           "file": "src/routes/api/mind/managed-browser.ts",
           "requires": [
-            "assertSameOrigin(request)",
             "requireUserId",
-            "parsed.body.owner !== owner",
-            "managedBrowserRequest(await getSql(), owner"
-          ]
-        },
-        {
-          "file": "src/lib/mind/managed-browser.server.ts",
-          "requires": [
-            "workerId(owner, id)",
-            "where user_id=$1 and session_id=$2",
-            "options.origins.has(target.origin)",
-            "pending=$3"
+            "assertSameOrigin",
+            "readOwnerHyperbrowserApiKey",
+            "managedBrowserConfig",
+            "managedBrowserRequest(sql, owner, parsed.body, options)"
           ]
         }
       ]
