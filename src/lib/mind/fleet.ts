@@ -1603,7 +1603,7 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
       const occurrence = { id: "reminder:" + job.id + ":" + dueAt, dueAt, updatedAt: now, state: "completed" as const, detail: job.reminderText || job.name, missedCount: recovery.missed };
       reminderAudit.push({ id: nid("audit"), at: now, action: "schedule_reminder_due", target: job.id, result: job.reminderText || job.name });
       report?.("queued");
-      return { ...job, enabled: false, lastAttemptAt: now, lastRunAt: now, lastStatus: "ran",
+      return { ...job, enabled: false, lastAttemptAt: now, lastRunAt: now, lastStatus: "ran" as const,
         lastAdmissionError: "", lastExecutionError: "", lastError: "", nextRunAt: recovery.nextRunAt,
         occurrences: [...(job.occurrences ?? []), occurrence].slice(-100) };
     }

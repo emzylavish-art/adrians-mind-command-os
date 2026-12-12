@@ -8,7 +8,7 @@ import {
 } from "@/lib/mind/schedule-intelligence";
 
 export function ScheduleDiscoveryPanel({ ws, setWs }: {
-  ws: Workspace; setWs: Dispatch<SetStateAction<Workspace>>;
+  ws: Workspace; setWs: (updater: (prev: Workspace) => Workspace) => void;
 }) {
   const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
   const [edits, setEdits] = useState<Record<string, string>>({});
