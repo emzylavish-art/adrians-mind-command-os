@@ -110,6 +110,7 @@ test("owner schemas are globbed and the auth source stays in migrations/auth", (
       "0037_hosted_worker_heartbeat.sql",
       "0038_multi_gmail_accounts.sql",
       "0039_hyperbrowser_mcp_oauth.sql",
+      "0040_hyperbrowser_cloud_browser.sql",
     ],
   );
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));

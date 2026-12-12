@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-89 routes · 130 HTTP method contracts · 74 RPC exports.
+90 routes · 131 HTTP method contracts · 74 RPC exports.
 
 ## Shared policies
 
@@ -50,6 +50,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/fleet/execute` | POST | owner_origin | Rechecks the current account, emergency control and saved run for external steps. Sources: `src/routes/api/mind/fleet/execute.ts` |
 | `/api/mind/fleet/history` | POST | owner_origin | Clears selected terminal records from the verified owner’s workspace. Sources: `src/routes/api/mind/fleet/history.ts` |
 | `/api/mind/health` | GET | public_status | Compatibility probe redirects to the canonical sanitized dashboard health status and performs no account mutation or provider dispatch. Sources: `src/routes/api/mind/health.ts` |
+| `/api/mind/hyperbrowser/key` | POST | owner_origin | Verified session/bearer owner manages a per-account encrypted Hyperbrowser API key; same-origin protection and rate limiting precede credential changes. Sources: `src/routes/api/mind/hyperbrowser/key.ts` |
 | `/api/mind/kimi/browser` | DELETE, GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/hosted/browser-route.server.ts` |
 | `/api/mind/kimi/cancel` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/routes/api/mind/kimi/cancel.ts` |
 | `/api/mind/kimi/capabilities` | GET | owner_read | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/phase4.server.ts` |
@@ -202,4 +203,4 @@ This checked-in inventory covers every direct route handler and exported TanStac
 
 The inventory test checks the discovered handler surface against explicit policies and required guard call sites. Separate executable fixtures cover request isolation, OAuth state, owner continuity, device credential/job binding, durable halt and dispatch gates. Local-only key copy remains restricted to loopback and unavailable on hosted Vercel. Public manifest verification does not establish account or device authorization. OAuth callbacks retain their single-use state policy and must not be converted to an ordinary same-origin browser mutation.
 
-Changes in this branch add missing origin checks to owner pairing mutations and the local PC action route, and add origin-only middleware to credential establishment/sign-out and local key copy. Device-only token routes and OAuth callbacks preserve their distinct guards.
+Changes in this branch add missing origin checks to owner pairing mutations and the local PC action route, add origin-only middleware to credential establishment/sign-out and local key copy, and protect the owner-scoped Hyperbrowser API key route. Device-only token routes and OAuth callbacks preserve their distinct guards.

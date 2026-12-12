@@ -4,7 +4,8 @@ import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { getSql } from "@/lib/db";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
-import { managedBrowserRequest } from "@/lib/mind/managed-browser.server";
+import { managedBrowserConfig, managedBrowserRequest } from "@/lib/mind/managed-browser.server";
+import { readOwnerHyperbrowserApiKey } from "@/lib/mind/hyperbrowser-cloud.server";
 
 const reply = (body: object, status: number) => Response.json(body, { status, headers: { "cache-control": "private, no-store" } });
 
@@ -18,7 +19,10 @@ async function handle(request: Request) {
     const parsed = await readJsonObjectBody(request, 4096);
     if (!parsed.ok) return reply({ error: parsed.error }, parsed.status);
     if (parsed.body.owner !== owner) return reply({ error: "The account changed. Reopen the browser." }, 409);
-    const result = await managedBrowserRequest(await getSql(), owner, parsed.body);
+    const sql = await getSql();
+    const apiKey = await readOwnerHyperbrowserApiKey(owner, { sql });
+    const options = managedBrowserConfig(process.env, { sql, owner, apiKey });
+    const result = await managedBrowserRequest(sql, owner, parsed.body, options);
     return reply(result.body, result.status);
   } catch {
     return reply({ error: "Browser storage could not confirm this action. Reload the saved session." }, 503);

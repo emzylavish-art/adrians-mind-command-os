@@ -28,6 +28,7 @@ import { Route as ApiMindDesktopUpdateRouteImport } from './routes/api/mind/desk
 import { Route as ApiMindDispatchPolicyRouteImport } from './routes/api/mind/dispatch-policy'
 import { Route as ApiMindHealthRouteImport } from './routes/api/mind/health'
 import { Route as ApiMindManagedBrowserRouteImport } from './routes/api/mind/managed-browser'
+import { Route as ApiMindHyperbrowserKeyRouteImport } from './routes/api/mind/hyperbrowser/key'
 import { Route as ApiMindMemoryPolicyRouteImport } from './routes/api/mind/memory-policy'
 import { Route as ApiMindNotificationsRouteImport } from './routes/api/mind/notifications'
 import { Route as ApiMindProvidersRouteImport } from './routes/api/mind/providers'
@@ -203,6 +204,11 @@ const ApiMindHealthRoute = ApiMindHealthRouteImport.update({
 const ApiMindManagedBrowserRoute = ApiMindManagedBrowserRouteImport.update({
   id: '/api/mind/managed-browser',
   path: '/api/mind/managed-browser',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindHyperbrowserKeyRoute = ApiMindHyperbrowserKeyRouteImport.update({
+  id: '/api/mind/hyperbrowser/key',
+  path: '/api/mind/hyperbrowser/key',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindMemoryPolicyRoute = ApiMindMemoryPolicyRouteImport.update({
@@ -642,6 +648,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
+  '/api/mind/hyperbrowser/key': typeof ApiMindHyperbrowserKeyRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/providers': typeof ApiMindProvidersRoute
@@ -744,6 +751,7 @@ export interface FileRoutesByTo {
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
+  '/api/mind/hyperbrowser/key': typeof ApiMindHyperbrowserKeyRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/providers': typeof ApiMindProvidersRoute
@@ -845,6 +853,7 @@ export interface FileRoutesByTo {
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
+  '/api/mind/hyperbrowser/key': typeof ApiMindHyperbrowserKeyRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/providers': typeof ApiMindProvidersRoute
@@ -948,6 +957,7 @@ export interface FileRoutesById {
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
   '/api/mind/health': typeof ApiMindHealthRoute
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
+  '/api/mind/hyperbrowser/key': typeof ApiMindHyperbrowserKeyRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/providers': typeof ApiMindProvidersRoute
@@ -1052,6 +1062,7 @@ export interface FileRouteTypes {
     | '/api/mind/dispatch-policy'
     | '/api/mind/health'
     | '/api/mind/managed-browser'
+    | '/api/mind/hyperbrowser/key'
     | '/api/mind/memory-policy'
     | '/api/mind/notifications'
     | '/api/mind/providers'
@@ -1154,6 +1165,7 @@ export interface FileRouteTypes {
     | '/api/mind/dispatch-policy'
     | '/api/mind/health'
     | '/api/mind/managed-browser'
+    | '/api/mind/hyperbrowser/key'
     | '/api/mind/memory-policy'
     | '/api/mind/notifications'
     | '/api/mind/providers'
@@ -1256,6 +1268,7 @@ export interface FileRouteTypes {
     | '/api/mind/dispatch-policy'
     | '/api/mind/health'
     | '/api/mind/managed-browser'
+    | '/api/mind/hyperbrowser/key'
     | '/api/mind/memory-policy'
     | '/api/mind/notifications'
     | '/api/mind/providers'
@@ -2177,6 +2190,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindDispatchPolicyRoute: ApiMindDispatchPolicyRoute,
   ApiMindHealthRoute: ApiMindHealthRoute,
   ApiMindManagedBrowserRoute: ApiMindManagedBrowserRoute,
+  ApiMindHyperbrowserKeyRoute: ApiMindHyperbrowserKeyRoute,
   ApiMindMemoryPolicyRoute: ApiMindMemoryPolicyRoute,
   ApiMindNotificationsRoute: ApiMindNotificationsRouteWithChildren,
   ApiMindProvidersRoute: ApiMindProvidersRoute,

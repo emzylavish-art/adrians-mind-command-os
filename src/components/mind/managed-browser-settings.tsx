@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getBearerToken } from "@/lib/auth/client";
 import {
   managedBrowserHeight, managedBrowserUrl, managedBrowserWidth,
@@ -13,9 +13,23 @@ const phases: Record<BrowserPhase, string> = {
 };
 
 type BrowserReply = {
-  configured?: boolean; origins?: string[]; sessions?: ManagedBrowserSession[];
-  session?: ManagedBrowserSession; frame?: ManagedFrame; refusedLink?: boolean; error?: string;
+  configured?: boolean; origins?: string[]; allowOwnerApprovedOrigins?: boolean; sessions?: ManagedBrowserSession[];
+  session?: ManagedBrowserSession; frame?: ManagedFrame; refusedLink?: boolean; liveUrl?: string; error?: string;
 };
+type CredentialReply = { ok?: boolean; configured?: boolean; error?: string };
+
+async function hyperbrowserKeyRequest(body: object, signal: AbortSignal): Promise<CredentialReply> {
+  const prefix = previewPathPrefix(location.hostname, location.pathname) ?? "";
+  const bearer = getBearerToken();
+  const response = await fetch(prefix + "/api/mind/hyperbrowser/key", {
+    method: "POST", signal, credentials: "same-origin", cache: "no-store",
+    headers: { "content-type": "application/json", ...(bearer && { authorization: "Bearer " + bearer }) },
+    body: JSON.stringify(body),
+  });
+  const reply = await response.json() as CredentialReply;
+  if (!response.ok || !reply.ok) throw new Error(reply.error ?? "Hyperbrowser credentials could not be updated.");
+  return reply;
+}
 
 async function browserRequest(owner: string, body: object, signal: AbortSignal): Promise<BrowserReply> {
   const prefix = previewPathPrefix(location.hostname, location.pathname) ?? "";
@@ -36,7 +50,13 @@ export function ManagedBrowserSettings({ owner, halted, canOpen, initialAddress 
 }) {
   const request = useRef<AbortController | null>(null);
   const [origins, setOrigins] = useState<string[]>([]);
+  const [allowOwnerApprovedOrigins, setAllowOwnerApprovedOrigins] = useState(false);
   const [configured, setConfigured] = useState<boolean | null>(null);
+  const [keyConfigured, setKeyConfigured] = useState(false);
+  const [keyDraft, setKeyDraft] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyNotice, setKeyNotice] = useState("");
+  const [liveUrl, setLiveUrl] = useState<string>();
   const [sessions, setSessions] = useState<ManagedBrowserSession[]>([]);
   const [frame, setFrame] = useState<ManagedFrame>();
   const [address, setAddress] = useState(initialAddress);
@@ -59,13 +79,16 @@ export function ManagedBrowserSettings({ owner, halted, canOpen, initialAddress 
       if (reply.sessions) {
         setConfigured(reply.configured === true);
         setOrigins(reply.origins ?? []);
+        setAllowOwnerApprovedOrigins(reply.allowOwnerApprovedOrigins === true);
         setSessions(reply.sessions);
       }
       if (reply.session) {
         const saved = reply.session;
         setSessions(prev => [saved, ...prev.filter(item => item.id !== saved.id)].slice(0, 8));
         setFrame(reply.frame);
-        if (reply.refusedLink) setNotice("Choose a link inside the approved website.");
+        if (reply.liveUrl) setLiveUrl(reply.liveUrl);
+        if (saved.phase === "closed") setLiveUrl(undefined);
+        if (reply.refusedLink) setNotice("That link leaves the approved website and was blocked.");
       }
     } catch (error) {
       if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : "Browser state could not be confirmed.");
@@ -79,7 +102,11 @@ export function ManagedBrowserSettings({ owner, halted, canOpen, initialAddress 
 
   useEffect(() => {
     void send({ action: "list" });
-    return () => { request.current?.abort(); request.current = null; };
+    const controller = new AbortController();
+    void hyperbrowserKeyRequest({ action: "status" }, controller.signal)
+      .then(reply => setKeyConfigured(reply.configured === true))
+      .catch(error => { if (!controller.signal.aborted) setKeyNotice(error instanceof Error ? error.message : "Key status is unavailable."); });
+    return () => { controller.abort(); request.current?.abort(); request.current = null; };
     // The keyed parent remounts this section when the account changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -96,14 +123,62 @@ export function ManagedBrowserSettings({ owner, halted, canOpen, initialAddress 
   }
 
   const canView = session && !busy && !halted && !session.pending && canOpen(new URL(session.origin));
+
+  async function saveHyperbrowserKey(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (keyBusy || !keyDraft.trim()) return;
+    const controller = new AbortController();
+    setKeyBusy(true); setKeyNotice("");
+    try {
+      await hyperbrowserKeyRequest({ action: "save", key: keyDraft.trim() }, controller.signal);
+      setKeyConfigured(true); setKeyDraft(""); setConfigured(true); setAllowOwnerApprovedOrigins(true);
+      setKeyNotice("Key saved encrypted for this account. Its validity will be checked when the first browser session starts.");
+      await send({ action: "list" });
+    } catch (error) {
+      setKeyNotice(error instanceof Error ? error.message : "The key could not be saved.");
+    } finally { setKeyBusy(false); }
+  }
+
+  async function disconnectHyperbrowserKey() {
+    if (keyBusy) return;
+    const controller = new AbortController();
+    setKeyBusy(true); setKeyNotice("");
+    try {
+      await hyperbrowserKeyRequest({ action: "disconnect" }, controller.signal);
+      setKeyConfigured(false); setKeyDraft(""); setLiveUrl(undefined);
+      setKeyNotice("Hyperbrowser disconnected.");
+      await send({ action: "list" });
+    } catch (error) {
+      setKeyNotice(error instanceof Error ? error.message : "Hyperbrowser could not be disconnected.");
+    } finally { setKeyBusy(false); }
+  }
+
   return <section aria-label="Managed browsing" className="space-y-3 border-t border-line pt-4">
     <h4 className="font-semibold">Managed browsing</h4>
-    <p className="text-muted">View an approved public site in an isolated browser. Take control to follow links on that site and scroll. Use the personal browser for sign-in and forms.</p>
-    {configured === false && <p>The browser worker is unavailable.</p>}
+    <p className="text-muted">Uses an isolated Hyperbrowser cloud browser; no separate browser server or VPS is required. Sessions last up to 15 minutes and may consume credits on your Hyperbrowser plan. Proxy, stealth, CAPTCHA solving and persistent profiles are disabled. Use your personal browser for sign-ins and sensitive forms.</p>
+    <div className="space-y-2 rounded-panel border border-line p-3">
+      <p className="font-medium">Hyperbrowser cloud connection</p>
+      {keyConfigured
+        ? <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted">API key saved encrypted for this account (not yet live-verified).</span>
+            <button type="button" className={button} disabled={keyBusy || Boolean(session)} onClick={() => void disconnectHyperbrowserKey()}>Disconnect key</button>
+          </div>
+        : <form className="flex flex-wrap items-end gap-2" onSubmit={saveHyperbrowserKey}>
+            <label className="flex min-w-0 flex-1 flex-col gap-1">Hyperbrowser API key
+              <input className={button} type="password" autoComplete="off" value={keyDraft}
+                onChange={event => setKeyDraft(event.target.value)} placeholder="Enter your Hyperbrowser API key" />
+            </label>
+            <button type="submit" className={button} disabled={keyBusy || !keyDraft.trim()}>Save key</button>
+          </form>}
+      {keyNotice && <p role="status" className="text-sm text-muted">{keyNotice}</p>}
+    </div>
+    {configured === false && <p className="text-sm text-muted">{keyConfigured
+      ? "The cloud browser is not ready. Check the saved key and server encryption configuration."
+      : "Save your Hyperbrowser API key to enable cloud browsing."}</p>}
     {configured && !session && <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
       event.preventDefault();
       const url = managedBrowserUrl(address.trim());
-      if (!url || !origins.includes(url.origin) || !canOpen(url)) {
+      if (!url || (!allowOwnerApprovedOrigins && !origins.includes(url.origin)) || !canOpen(url)) {
         setNotice("Enter an approved HTTPS website that your preferences allow.");
         return;
       }
@@ -140,6 +215,7 @@ export function ManagedBrowserSettings({ owner, halted, canOpen, initialAddress 
           <button type="button" className={button} disabled={busy} onClick={() => act({ action: "stop" })}>Close session</button>
         </>}
       </div>
+      {canView && recent.phase === "manual" && liveUrl && <a className={button + " inline-flex items-center"} href={liveUrl} target="_blank" rel="noopener noreferrer">Open live Hyperbrowser session</a>}
       {canView && frame && <figure className="space-y-1">
         <img src={"data:image/jpeg;base64," + frame.image} alt={"Browser view of " + frame.path}
           width={managedBrowserWidth} height={managedBrowserHeight} className="h-auto w-full rounded-panel border border-line"
