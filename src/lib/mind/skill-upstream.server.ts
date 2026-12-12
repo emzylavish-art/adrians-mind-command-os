@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { resolveAndPinMcpHostname, pinnedHttpFetch } from "./mcp/http-dns-pin.ts";
+import type { SkillSourceWatch } from "./types.ts";
 
 const API_ORIGIN = "https://api.github.com";
 const MAX_SOURCE_BYTES = 20_000;
@@ -14,7 +15,7 @@ export type PublicSkillSourceResult =
   | { ok: true; unchanged: true; repository: string; path: string; commitSha: string; license: string; sourceUrl: string }
   | { ok: true; unchanged: false; repository: string; path: string; commitSha: string; blobSha: string; license: string; sourceUrl: string; contentHash: string; title: string; summary: string; markdown: string }
   | { ok: false; error: string };
-export type PublicSkillSourceDependencies = { request?: Request; lookup?: (hostname: string) => Promise<string[]> };
+export type PublicSkillSourceDependencies = { request?: Request; lookup?: (hostname: string) => Promise<string[]>; token?: string | null };
 
 function validRepository(value: string): { owner: string; repo: string } | null {
   const parts = value.trim().split("/");
@@ -32,12 +33,12 @@ function apiUrl(path: string): URL {
   if (url.origin !== API_ORIGIN) throw new Error("Invalid GitHub API destination.");
   return url;
 }
-async function defaultRequest(url: URL, signal: AbortSignal, lookup = resolveAndPinMcpHostname): Promise<GithubReply> {
+async function defaultRequest(url: URL, signal: AbortSignal, lookup = resolveAndPinMcpHostname, token?: string | null): Promise<GithubReply> {
   const pinned = await lookup(url.hostname);
   if (!pinned.ok) throw new Error("GitHub's API hostname could not be safely resolved.");
   return pinnedHttpFetch(url, pinned.pinnedAddress, url.hostname, {
     method: "GET",
-    headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "Adrians-MindOS-Skill-Source" },
+    headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "Adrians-MindOS-Skill-Source", ...(token ? { authorization: "Bearer " + token } : {}) },
     signal,
   });
 }
@@ -69,7 +70,7 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
   if (knownCommit && !/^[a-f0-9]{40}$/i.test(knownCommit)) return { ok: false, error: "The saved source commit is invalid; nothing was acknowledged." };
   const signal = AbortSignal.timeout(20_000);
   const request: Request = dependencies.request ?? ((url, abort) => defaultRequest(url, abort, hostname =>
-    resolveAndPinMcpHostname(hostname, dependencies.lookup)));
+    resolveAndPinMcpHostname(hostname, dependencies.lookup), dependencies.token ?? process.env.GITHUB_SKILL_SOURCE_TOKEN));
   const { owner, repo } = repository;
   const name = owner + "/" + repo;
   const root = "repos/" + encodeURIComponent(owner) + "/" + encodeURIComponent(repo);
@@ -124,4 +125,53 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "The GitHub skill source check failed." };
   }
+}
+
+const SKILL_SOURCE_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+export function skillSourceDue(watch: SkillSourceWatch, now: string): boolean {
+  if (!watch.autoCheck) return false;
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return false;
+  const last = watch.lastCheckedAt ? Date.parse(watch.lastCheckedAt) : Number.NaN;
+  return !Number.isFinite(last) || nowMs - last >= SKILL_SOURCE_REFRESH_INTERVAL_MS;
+}
+
+/** Checks a bounded set of opted-in sources and records metadata only, never source code. */
+export async function refreshSkillSourceWatches(
+  watches: readonly SkillSourceWatch[],
+  now: string,
+  limit = 1,
+  dependencies: PublicSkillSourceDependencies = {},
+): Promise<{ watches: SkillSourceWatch[]; checked: number }> {
+  const selected = watches
+    .filter(watch => skillSourceDue(watch, now))
+    .sort((a, b) => (a.lastCheckedAt ?? "").localeCompare(b.lastCheckedAt ?? ""))
+    .slice(0, Math.max(0, Math.min(100, Math.trunc(limit))));
+  if (!selected.length) return { watches: [...watches], checked: 0 };
+  const results = await Promise.all(selected.map(async watch => {
+    const checkedAt = new Date(now).toISOString();
+    const result = await inspectPublicGitHubSkillSource({
+      repository: watch.repository,
+      path: watch.path,
+      knownCommit: watch.latestCommit ?? watch.importedCommit ?? null,
+    }, dependencies);
+    if (!result.ok) return {
+      ...watch, lastCheckedAt: checkedAt, status: "error" as const, lastError: result.error.slice(0, 400),
+    };
+    if (result.unchanged) {
+      const pending = !!watch.latestCommit && watch.latestCommit !== watch.importedCommit;
+      return {
+        ...watch, latestCommit: result.commitSha, latestLicense: result.license, latestSourceUrl: result.sourceUrl,
+        lastCheckedAt: checkedAt, status: pending ? "update_available" as const : "up_to_date" as const, lastError: "",
+      };
+    }
+    return {
+      ...watch, latestCommit: result.commitSha, latestLicense: result.license, latestSourceUrl: result.sourceUrl,
+      latestContentHash: result.contentHash, latestTitle: result.title, latestSummary: result.summary,
+      lastCheckedAt: checkedAt, status: "update_available" as const, lastError: "",
+    };
+  }));
+  const byId = new Map(results.map(watch => [watch.id, watch]));
+  return { watches: watches.map(watch => byId.get(watch.id) ?? watch), checked: selected.length };
 }
