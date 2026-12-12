@@ -123,9 +123,26 @@ export function hyperbrowserAgentInputSchema(name: string, input: unknown): unkn
   if (!isHyperbrowserSafeAgentTool(name) || !input || typeof input !== "object" ||
       (input as { type?: unknown }).type !== "object") return undefined;
   const schema = input as { properties?: Record<string, unknown>; required?: unknown; [key: string]: unknown };
-  if (name !== "web_fetch" || !schema.properties || typeof schema.properties !== "object") return schema;
-  const { actions: _interactiveActions, ...properties } = schema.properties;
-  const required = Array.isArray(schema.required) ? schema.required.filter((value) => value !== "actions") : schema.required;
+  if (!schema.properties || typeof schema.properties !== "object") return schema;
+  const properties = { ...schema.properties };
+  const removed = new Set<string>();
+  if (name === "web_fetch") {
+    delete properties.actions;
+    removed.add("actions");
+  }
+  if (name === "extract_json_from_webpage") {
+    // The upstream endpoint accepts either one URL string or a string array.
+    // The agent adapter deliberately exposes only the single-URL form.
+    if (Object.hasOwn(properties, "urls")) {
+      properties.urls = { type: "string", description: "One HTTPS URL to extract structured data from." };
+    }
+    // JSON Schema payloads can be deeply nested; do not expose those in the bounded text tool loop.
+    delete properties.schema;
+    removed.add("schema");
+  }
+  const required = Array.isArray(schema.required)
+    ? schema.required.filter((value) => !removed.has(String(value)))
+    : schema.required;
   return { ...schema, properties, ...(required ? { required } : {}) };
 }
 
