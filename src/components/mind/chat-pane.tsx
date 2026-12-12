@@ -1,5 +1,5 @@
 import type { Chat } from "@/lib/mind/types";
-import { CONVERSATIONAL_PERSONALITIES, type PersonalityId } from "@/lib/mind/personalities";
+import { CONVERSATIONAL_PERSONALITIES, parseCustomStyle, updateCustomStyle, type PersonalityId } from "@/lib/mind/personalities";
 import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
 import { type CuedMessage } from "@/lib/mind/message-cue";
@@ -37,7 +37,6 @@ import { MenuCluster, ComposerMore, menuChip } from "@/components/mind/menu-mate
 import { VoiceWaveform } from "@/components/mind/voice-waveform";
 import { voiceMicAriaLabel, VOICE_TOGGLE_SHORTCUT } from "@/lib/mind/voice/shortcut";
 import { conversationSection } from "@/lib/mind/conversation-sections";
-import { parseCustomStyle, updateCustomStyle } from "@/lib/mind/personalities/custom-style";
 import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
