@@ -135,6 +135,7 @@ function prepareAuthorizeUrl(
     redirectUri: env.redirectUri,
     createdAt: new Date().toISOString(),
     scopes: provider.scopes.join(" "),
+    ...(env.clientId ? { clientId: env.clientId } : {}),
   };
   const url = new URL(env.authorizeUrl);
   url.searchParams.set("client_id", env.clientId);
@@ -208,6 +209,8 @@ export async function exchangeAuthorizationCode(
   if (env.redirectUri && pending.redirectUri !== env.redirectUri) {
     return { ok: false, error: "OAuth redirect URI mismatch. Nothing was stored." };
   }
+  const clientId = pending.clientId ?? env.clientId;
+  if (!clientId || !env.tokenUrl) return { ok: false, error: `${name} OAuth client registration is missing. Nothing was stored.` };
   if (!hasDurableOAuthStore()) savePendingOAuth({ ...pending, state: claim });
   const body = new URLSearchParams({
     grant_type: "authorization_code",
@@ -222,10 +225,10 @@ export async function exchangeAuthorizationCode(
     Accept: "application/json",
   };
   if (provider.tokenAuth === "basic" || provider.tokenAuth === "basic_and_body") {
-    headers.Authorization = `Basic ${Buffer.from(`${env.clientId}:${env.clientSecret}`).toString("base64")}`;
+    headers.Authorization = `Basic ${Buffer.from(`${clientId}:${env.clientSecret}`).toString("base64")}`;
   }
   if (provider.resource) body.set("resource", provider.resource);
-  if (provider.tokenAuth === "public") body.set("client_id", env.clientId);
+  if (provider.tokenAuth === "public") body.set("client_id", clientId);
   if ((provider.tokenAuth === "body" || provider.tokenAuth === "basic_and_body") && env.clientSecret) {
     body.set("client_id", env.clientId);
     body.set("client_secret", env.clientSecret);
@@ -261,6 +264,7 @@ export async function exchangeAuthorizationCode(
       ownerId: pending.ownerId,
       connector: provider.id,
       accessToken: json.access_token,
+      clientId,
       refreshToken: typeof json.refresh_token === "string" ? json.refresh_token : undefined,
       workspaceName: hints.workspaceName,
       workspaceId: hints.workspaceId,
