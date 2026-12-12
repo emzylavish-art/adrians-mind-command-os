@@ -314,6 +314,7 @@ export function ChatPane({
   onViewAudit: (auditId: string | null) => void;
 }) {
   const [filter, setFilter] = useState("");
+  const [styleSearch, setStyleSearch] = useState("");
   const [tools, setTools] = useState(false);
   const [context, setContext] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -470,12 +471,22 @@ export function ChatPane({
            <summary>Chat settings</summary>
             <p className="text-sm text-muted">Only a configured provider can be selected. Another provider is not substituted.</p>
             <ConversationComparison chats={chats} activeId={active?.id} onOpen={onPick} />
-           <div className="mt-2 flex flex-wrap items-center gap-2">
-           <label htmlFor="thread-personality" className="text-xs font-semibold text-muted">Conversation style</label>
-           <select id="thread-personality" value={personalityId} onChange={(event) => onPersonalityChange(event.target.value as PersonalityId)} className="min-h-10 rounded-panel border border-line bg-surface px-3 text-sm" disabled={!active || busy}>
-             {CONVERSATIONAL_PERSONALITIES.map((profile) => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
-           </select>
-          </div>
+           <div className="mt-2 grid max-w-xl gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+             <div className="min-w-0">
+               <label htmlFor="thread-style-search" className="text-xs font-semibold text-muted">Search the style library · 140 built-in styles</label>
+               <input id="thread-style-search" type="search" value={styleSearch} onChange={(event) => setStyleSearch(event.target.value)} placeholder="Search styles, categories and keywords…" className="mt-1 min-h-10 w-full rounded-panel border border-line bg-surface px-3 text-sm" disabled={!active || busy} />
+             </div>
+             <div className="min-w-0">
+               <label htmlFor="thread-personality" className="text-xs font-semibold text-muted">Active conversation style</label>
+               <select id="thread-personality" value={personalityId} onChange={(event) => onPersonalityChange(event.target.value as PersonalityId)} className="mt-1 min-h-10 w-full rounded-panel border border-line bg-surface px-3 text-sm" disabled={!active || busy}>
+                 {(["personality", "intelligence", "cybersecurity", "development", "business", "creative", "learning", "custom"] as const).map((category) => {
+                   const matches = CONVERSATIONAL_PERSONALITIES.filter((profile) => profile.category === category && [profile.label, profile.description, ...(profile.keywords ?? [])].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase()));
+                   return matches.length ? <optgroup key={category} label={category[0].toUpperCase() + category.slice(1)}>{matches.map((profile) => <option key={profile.id} value={profile.id}>{profile.label}</option>)}</optgroup> : null;
+                 })}
+               </select>
+             </div>
+           </div>
+           <p className="max-w-xl text-xs text-muted">{CONVERSATIONAL_PERSONALITIES.find((profile) => profile.id === personalityId)?.description ?? "Choose a conversation style."} {styleSearch.trim() ? `${CONVERSATIONAL_PERSONALITIES.filter((profile) => [profile.label, profile.description, ...(profile.keywords ?? [])].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())).length} matching styles.` : "The selected style is saved with this conversation and applied to Direct and voice instruction composition."}</p>
           {active && personalityId === "custom" && (
             <div className="mt-2 max-w-xl space-y-1">
               <label htmlFor="thread-custom-personality" className="text-xs font-semibold text-muted">Persona instructions</label>
