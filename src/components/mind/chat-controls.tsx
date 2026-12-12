@@ -194,43 +194,72 @@ export function ProviderPicker({
     ...logicRoutes.filter((route) => route.ready).map((route) => ({ id: route.id, label: route.label, enabled: true, reason: route.reason })),
   ];
   const seen = new Set<string>();
-  const groups = new Map<string, { title: string; items: typeof choices }>();
+  const categories = new Map<string, { title: string; groups: Map<string, { title: string; items: typeof choices }> }>();
   for (const item of visible) {
     if (!item.enabled || seen.has(item.id)) continue;
     seen.add(item.id);
     const [kind, source] = item.id.split(":");
-    const external = kind === "custom" || kind === "mcp";
-    const groupId = external ? `${kind}:${source}` : kind === "service" ? "services" : item.id;
-    const title = external ? item.label.split(": ")[0] : kind === "service" ? "Connected services" : item.label;
-    const group = groups.get(groupId) ?? { title, items: [] };
+    let category = "AI model providers";
+    let groupId = item.id;
+    let title = item.label;
+    if (kind === "custom") {
+      category = "Saved provider models";
+      groupId = `custom:${source}`;
+      title = item.label.split(": ")[0];
+    } else if (kind === "mcp") {
+      category = "MCP tools";
+      groupId = `mcp:${source}`;
+      title = item.label.split(": ")[0];
+    } else if (kind === "service") {
+      category = "Connected services";
+      groupId = "services";
+      title = "Connected services";
+    } else if (item.id === "ollama") {
+      category = "Local models";
+    } else if (item.id === "nemotron") {
+      category = "Free model routes";
+    } else if (["astra", "sol", "luna"].includes(item.id)) {
+      category = "Adrian logic routes";
+    }
+    const section = categories.get(category) ?? { title: category, groups: new Map() };
+    const group = section.groups.get(groupId) ?? { title, items: [] };
     group.items.push(item);
-    groups.set(groupId, group);
+    section.groups.set(groupId, group);
+    categories.set(category, section);
   }
   const selected = visible.find((item) => item.id === choice);
   return (
-    <div className="provider-pack">
-      <p className="text-sm font-semibold">Providers</p>
-      <p className="mt-1 text-xs text-muted">{selected ? selected.label : "Choose a provider"}</p>
-      {Array.from(groups, ([groupId, group]) => (
-        <details key={groupId} className="provider-group" data-testid={`provider-group-${groupId}`} open={group.items.some((item) => item.id === choice) || undefined}>
-          <summary className="flex items-center gap-2">
-            {PRODUCT_LOGO[group.title.toLowerCase()] ? <img src={PRODUCT_LOGO[group.title.toLowerCase()]} alt="" width={16} height={16} className="size-4 rounded" /> : null}
-            {group.title}
-            {groupId.startsWith("custom:") ? <span className="text-xs text-muted">{group.items.length} {group.items.length === 1 ? "model" : "models"}</span> : null}
-          </summary>
-          <div className="max-h-64 overflow-y-auto overflow-x-hidden">
-          {group.items.map((item) => (
-            <label key={item.id} className={`flex items-start gap-2 rounded-xl px-2 py-2 text-sm ${choice === item.id ? "model-option-active" : ""} ${!item.enabled ? "opacity-60" : ""}`}>
-              <input type="radio" name={name} className="mt-1" data-testid={`control-module-${item.id}`} checked={choice === item.id} disabled={!item.enabled} onChange={() => { if (item.enabled) onChoose(item.id); }} />
-              <span>
-                {item.label}
-                {item.id === "grok" && item.enabled ? <span className="text-muted"> · {grokVerified ? "A reply in this chat came from Grok" : "Configured"}</span> : null}
-                <span className="block text-xs text-muted">{item.reason}</span>
-              </span>
-            </label>
-          ))}
+    <div className="provider-pack min-w-0" data-testid="provider-module-picker">
+      <p className="text-sm font-semibold">Choose a provider or module</p>
+      <p className="mt-1 text-xs text-muted">{selected ? `Selected: ${selected.label}` : "Choose a connected module"}</p>
+      {Array.from(categories, ([categoryId, category]) => (
+        <section key={categoryId} className="mt-3 min-w-0" aria-label={category.title} data-testid={`module-category-${categoryId.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
+          <p className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted">{category.title}</p>
+          <div className="grid min-w-0 gap-2">
+            {Array.from(category.groups, ([groupId, group]) => (
+              <details key={groupId} className="provider-group min-w-0" data-testid={`provider-group-${groupId}`} open={group.items.some((item) => item.id === choice) || undefined}>
+                <summary className="flex min-h-11 items-center gap-2">
+                  {PRODUCT_LOGO[group.title.toLowerCase()] ? <img src={PRODUCT_LOGO[group.title.toLowerCase()]} alt="" width={18} height={18} className="size-4 shrink-0 rounded object-contain" /> : null}
+                  <span className="min-w-0 break-words">{group.title}</span>
+                  {groupId.startsWith("custom:") || groupId.startsWith("mcp:") ? <span className="ml-auto text-xs text-muted">{group.items.length} {groupId.startsWith("mcp:") ? "tools" : "models"}</span> : null}
+                </summary>
+                <div className="max-h-64 min-w-0 overflow-y-auto overflow-x-hidden">
+                  {group.items.map((item) => (
+                    <label key={item.id} className={`flex min-h-11 min-w-0 items-start gap-2 rounded-xl px-2 py-2 text-sm ${choice === item.id ? "model-option-active" : ""}`}>
+                      <input type="radio" name={name} className="mt-1 shrink-0" data-testid={`control-module-${item.id}`} checked={choice === item.id} onChange={() => onChoose(item.id)} />
+                      <span className="min-w-0 flex-1 break-words">
+                        {item.label}
+                        {item.id === "grok" && item.enabled ? <span className="text-muted"> · {grokVerified ? "A reply in this chat came from Grok" : "Configured"}</span> : null}
+                        <span className="block break-words text-xs text-muted">{item.reason}</span>
+                      </span>
+                      {choice === item.id ? <span className="shrink-0 text-xs text-accent">Selected</span> : null}
+                    </label>
+                  ))}
+                </div>
+              </details>
+            ))}
           </div>
-        </details>
+        </section>
       ))}
     </div>
   );
