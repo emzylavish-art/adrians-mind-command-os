@@ -111,8 +111,8 @@ function publicHttpsUrl(value: unknown): boolean {
     // loopback, link-local, private, single-label or literal-IP destinations.
     return url.protocol === "https:" && !url.username && !url.password &&
       hostname.includes(".") && !/^\d+(?:\.\d+){3}$/.test(hostname) &&
-      !hostname.includes(":") && !hostname.endsWith(".local") &&
-      !hostname.endsWith(".internal");
+      !hostname.includes(":") &&
+      ![".local", ".localhost", ".internal", ".test", ".invalid", ".example"].some((suffix) => hostname.endsWith(suffix));
   } catch { return false; }
 }
 
