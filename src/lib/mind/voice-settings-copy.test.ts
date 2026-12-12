@@ -10,3 +10,12 @@ test("hosted Voice settings do not claim the Speak key is stored on this compute
     true,
   );
 });
+
+
+test("Voice settings describe the configured local engine instead of claiming a fixed backend", () => {
+  const source = readFileSync(new URL("../../components/mind/voice-provider-settings.tsx", import.meta.url), "utf8");
+  assert.match(source, /Local speech service · configured engine/);
+  assert.match(source, /engine is configured on the voice host/);
+  assert.match(source, /CosyVoice3 and VoxCPM2 are optional local engines/);
+  assert.doesNotMatch(source, /Local speech service · Qwen3-TTS with Kokoro fallback/);
+});
