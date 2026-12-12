@@ -59,7 +59,7 @@ test("hosted cloud session starts without a worker URL, blocks external top-leve
   await sql.query("insert into mind_snapshot(user_id,payload) values($1,'{}'::jsonb)", ["owner-cloud"]);
   const apiCalls: { method: string; url: string; headers: Record<string, string>; body?: unknown }[] = [];
   const liveUrl = "https://app.hyperbrowser.ai/live?token=owner-session-token";
-  const wsEndpoint = "wss://connect.hyperbrowser.ai?sessionId=provider-session-01";
+  const wsEndpoint = "wss://connect.hyperbrowser.ai/?sessionId=provider-session-01";
   const request = async (method: string, url: URL, headers: Record<string, string>, body?: unknown) => {
     apiCalls.push({ method, url: url.toString(), headers, body });
     if (method === "POST" && url.pathname === "/api/session") {
