@@ -10,6 +10,7 @@ import type { AgentExtraTool } from "./agent.ts";
 import { runLocalPlan, type LocalTool } from "./local-tools.ts";
 import type { Workspace } from "./types.ts";
 import { createModuleCapabilityRegistry } from "./module-capabilities.ts";
+import { isHyperbrowserSafeAgentTool, safeHyperbrowserAgentArguments } from "./connectors/hyperbrowser-mcp.ts";
 
 type ReadOnlyToolDeps = {
   list?: typeof listCustomConnections;
@@ -62,6 +63,7 @@ function toolName(connectionId: string, operationName: string): string {
 }
 
 function isReadOnly(connection: PublicConnection, operation: PublicConnection["operations"][number]): boolean {
+  if (connection.id.startsWith("oauth-hyperbrowser-")) return isHyperbrowserSafeAgentTool(operation.name);
   if (connection.kind === "http") return connection.method === "GET";
   return operation.annotations?.readOnlyHint === true;
 }
@@ -131,6 +133,10 @@ export async function createAgentReadOnlyTools(
           }
           const checked = validateArgs(currentOperation.inputSchema, args);
           if (!checked.ok) return { ok: false, text: checked.error };
+          if (latest.id.startsWith("oauth-hyperbrowser-")) {
+            const bounded = safeHyperbrowserAgentArguments(currentOperation.name, checked.args);
+            if (!bounded.ok) return { ok: false, text: bounded.error };
+          }
           const isHalted = deps.isHalted ?? (async (id: string) => {
             const { readHaltState } = await import("./halt.server.ts");
             return (await readHaltState(id)) !== "off";
