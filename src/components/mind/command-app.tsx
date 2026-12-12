@@ -1754,6 +1754,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setComposerEffort(mode);
     const resolved = resolveSendPath(mode);
     if (resolved.notice) setNotice(resolved.notice);
+    if (mode === "orchestrator" && !consultModules.some((item) => item.id === consultModel && item.connected)) {
+      const preferred = consultModules.find((item) => item.id === providerChoice && item.connected)
+        ?? consultModules.find((item) => item.connected);
+      if (preferred) chooseConsultModel(preferred.id);
+    }
     const tier = effortModelTier(mode);
     if (tier) {
       setLogicRoute(null);
@@ -2030,20 +2035,25 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   ].map((option) => {
     const catalog = catalogForProvider(environmentCatalogs, option.id);
     const selectedModel = option.id === "grok" ? grokModel : providerModels[option.id];
+    const label = option.id === "openrouter" && selectedModel ? `OpenRouter · ${selectedModel}` : option.label;
     if (catalog && option.id === "grok" && !selectedModel) {
       const automatic = tierCatalog.find(row => row.id === "Auto");
       return automatic && !["catalogued", "unverified"].includes(automatic.availability)
-        ? { ...option, enabled: false, reason: automatic.note } : option;
+        ? { ...option, enabled: false, reason: automatic.note } : { ...option, label };
     }
-    if (!catalog || !selectedModel) return option;
+    if (!catalog || !selectedModel) return label === option.label ? option : { ...option, label };
     const readiness = environmentModelReadiness(catalog, selectedModel);
-    return readiness.ok ? { ...option, reason: `${option.reason} ${readiness.availability === "catalogued" ? "Model is listed; inference is not verified." : "Model availability is unverified."}` }
-      : { ...option, enabled: false, reason: readiness.error };
+    return readiness.ok
+      ? { ...option, label, reason: `${option.reason} ${readiness.availability === "catalogued" ? "Model is listed; inference is not verified." : "Model availability is unverified."}` }
+      : { ...option, label, enabled: false, reason: readiness.error };
   });
   const effectiveRoute = routeForBotChat(active, { provider: providerChoice, modelTier });
   const effectiveProvider = effectiveRoute.fromBot ? effectiveRoute.provider : logicRoute ?? effectiveRoute.provider;
-  const researchFreeOnly = effectiveProvider === "openrouter" || effectiveProvider === "nemotron" || /(?:%3A|:)free$/i.test(effectiveProvider)
-    || /:free$/i.test(providerModels[effectiveProvider] || "");
+  const orchestratorFreeOnly = Boolean(selectedOrchestratorModule && (selectedOrchestratorModule.cost === "free" || selectedOrchestratorModule.cost === "local"));
+  const researchFreeOnly = composerEffort === "orchestrator"
+    ? orchestratorFreeOnly
+    : effectiveProvider === "openrouter" || effectiveProvider === "nemotron" || /(?:%3A|:)free$/i.test(effectiveProvider)
+      || /:free$/i.test(providerModels[effectiveProvider] || "");
   const currentFreeOnly = useRef(researchFreeOnly);
   currentFreeOnly.current = researchFreeOnly;
   useEffect(() => {
@@ -2051,9 +2061,16 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     if (listenMintAbortRef.current || voiceSession.current) stopVoiceSession();
     if (speakAbortRef.current) interruptSpeakPlayback();
   }, [researchFreeOnly]);
-  const controlsModelLabel = effectiveProvider === "grok" ? grokModel ?? effectiveRoute.modelTier
+  const directControlsModelLabel = effectiveProvider === "grok"
+    ? `Grok · ${grokModel ?? effectiveRoute.modelTier}`
     : providerOptions.find((option) => option.id === effectiveProvider)?.label
       ?? logicRoutes.find((option) => option.id === effectiveProvider)?.label ?? "Selected module unavailable";
+  const selectedOrchestratorModule = composerEffort === "orchestrator"
+    ? consultModules.find((item) => item.id === consultModel && item.connected)
+    : undefined;
+  const controlsModelLabel = composerEffort === "orchestrator"
+    ? `Orchestrator · ${selectedOrchestratorModule?.label ?? "Choose a connected model"}`
+    : directControlsModelLabel;
   const currentVoiceStages = loadVoiceStages(preferenceStorage);
   const speakRouting = buildSpeakModelRouting({
     logicRoutes, providerOptions, catalogs: environmentCatalogs, effectiveProvider,
@@ -8247,6 +8264,7 @@ ${message.content}`;
               }}
               providerChoices={providerOptions}
               providerChoice={effectiveProvider}
+              activeModelLabel={directControlsModelLabel}
               onProvider={(id) => {
                 if (isLogicRouteId(id)) {
                   const view = logicRoutes.find((item) => item.id === id);
