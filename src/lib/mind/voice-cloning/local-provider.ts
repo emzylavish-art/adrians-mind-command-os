@@ -125,6 +125,9 @@ export function createLocalHttpVoiceProvider(deps: {
         backend?: string;
         watermark?: { enabled?: boolean; name?: string | null; note?: string };
         load_error?: string;
+        clone_ready?: boolean;
+        speak_ready?: boolean;
+        clone_error?: string;
       } = {};
       try {
         body = (await res.json()) as typeof body;
@@ -152,6 +155,7 @@ export function createLocalHttpVoiceProvider(deps: {
         : null;
       const backend = typeof body.backend === "string" ? body.backend : null;
       const healthy = body.ok === true || body.status === "ok" || body.status === "ready";
+      const canClone = typeof body.clone_ready === "boolean" ? body.clone_ready : body.weights_loaded !== false;
       if (!healthy) {
         const detail = body.load_error || "Engine reported not ready (weights may still need to be installed on your PC).";
         return {
@@ -160,6 +164,7 @@ export function createLocalHttpVoiceProvider(deps: {
           voiceKeyPresent: false,
           canList: false,
           canClone: false,
+          speakReady: false,
           reason: detail,
           banner: notRunningBanner(base, detail),
           probedAt,
@@ -173,9 +178,10 @@ export function createLocalHttpVoiceProvider(deps: {
         endpoint: base,
         voiceKeyPresent: false,
         canList: true,
-        canClone: true,
-        reason: "Local voice engine is healthy.",
-        banner: `Local voice engine is running at ${base}. Authorized cloning is available.`,
+        canClone,
+        reason: canClone ? "Local voice engine and cloning model are ready." : body.clone_error || "Local speech is ready, but the Qwen Base model is not loaded; cloning is unavailable.",
+        banner: canClone ? `Local voice engine is running at ${base}. Authorized cloning is available.` : `Local speech is running at ${base}. Voice cloning is unavailable until the Qwen Base model is loaded.`,
+        speakReady: body.speak_ready ?? healthy,
         probedAt,
         xaiOptionalEnabled: false,
         watermark,

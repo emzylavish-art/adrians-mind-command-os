@@ -52,6 +52,8 @@ class MockToneBackend(VoiceCloneBackend):
                 "note": "Mock tone has no perceptual watermark.",
             },
             "weights_loaded": False,
+            "clone_ready": True,
+            "speak_ready": True,
         }
 
     def create_voice(self, *, voice_id: str, name: str, profile_id: str | None, audio: bytes, filename: str) -> str:

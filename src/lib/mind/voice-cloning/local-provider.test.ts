@@ -79,6 +79,24 @@ describe("local provider health / attacker responses", () => {
     assert.equal(st.watermark?.name, "PerTh");
   });
 
+  it("reports Speak-ready but clone-unavailable when only the Kokoro fallback is loaded", async () => {
+    const provider = createLocalHttpVoiceProvider({
+      apiToken: testToken,
+      baseUrl: "http://127.0.0.1:7860",
+      fetchImpl: async () => new Response(JSON.stringify({
+        ok: true, status: "ready", backend: "auto", weights_loaded: false,
+        clone_ready: false, speak_ready: true,
+        clone_error: "Qwen Base is not loaded.",
+        watermark: { enabled: false, name: null, note: "No watermark." },
+      }), { status: 200, headers: { "content-type": "application/json" } }),
+    });
+    const st = await provider.status();
+    assert.equal(st.canList, true);
+    assert.equal(st.canClone, false);
+    assert.equal(st.speakReady, true);
+    assert.match(st.reason, /Qwen Base is not loaded/i);
+  });
+
   it("rejects huge TTS bodies", async () => {
     const provider = createLocalHttpVoiceProvider({ apiToken: testToken,
       baseUrl: "http://127.0.0.1:7860",

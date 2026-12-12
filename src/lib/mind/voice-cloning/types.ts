@@ -67,6 +67,8 @@ export type ProviderStatusReport = {
   /** From local /health — Chatterbox PerTh is enabled:true. */
   watermark: WatermarkStatus | null;
   backend: string | null;
+  /** General Speak may be ready while the dedicated reference-clone model is not. */
+  speakReady?: boolean;
 };
 
 export type ConsentChallenge = {
