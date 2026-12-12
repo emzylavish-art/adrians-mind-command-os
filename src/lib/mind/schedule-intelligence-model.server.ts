@@ -116,14 +116,20 @@ export type ScheduleModelAssistResult = {
   changed: boolean;
 };
 
+export type ScheduleModelAssistDependencies = {
+  isLocal?: (url: string | undefined) => boolean;
+  route?: (input: Parameters<typeof routeSelectedModel>[0]) => ReturnType<typeof routeSelectedModel>;
+};
+
 export async function modelAssistScheduleDiscovery(
   workspace: Pick<Workspace, "chats" | "scheduleDiscovery">,
   now: string,
   env: NodeJS.ProcessEnv = process.env,
+  dependencies: ScheduleModelAssistDependencies = {},
 ): Promise<ScheduleModelAssistResult> {
   const state = normalizeScheduleDiscovery(workspace.scheduleDiscovery);
   if (!state.settings.modelAssisted || state.settings.scope === "disabled") return { state, inputFingerprint: null, changed: false };
-  if (!isLocalConsultRunner(env.LOCAL_MODEL_URL)) {
+  if (!(dependencies.isLocal ?? isLocalConsultRunner)(env.LOCAL_MODEL_URL)) {
     const unavailable = { ...state, modelStatus: "unavailable" as const, modelName: null, modelError: "No loopback Ollama runner is configured on this worker. Rules-only discovery remains active." };
     return { state: unavailable, inputFingerprint: null, changed: true };
   }
@@ -164,7 +170,7 @@ export async function modelAssistScheduleDiscovery(
   const errors: string[] = [];
   for (const modelName of models) {
     try {
-      const response = await routeSelectedModel({
+      const response = await (dependencies.route ?? routeSelectedModel)({
         id: "ollama",
         prompt: JSON.stringify(payload),
         systemPrompt,
