@@ -125,12 +125,13 @@ openclaw security audit
 openclaw gateway
 ```
 
-Obtain the Gateway token from your local OpenClaw configuration without pasting it into ChatGPT, a GitHub issue, or the repository. In PowerShell window 2, set it only in that local process environment, then start the Mind OS bridge:
+In terminal / PowerShell window 2, run the secure local launcher from your Adrian's Mind OS checkout:
 
-```powershell
-$env:OPENCLAW_GATEWAY_TOKEN = "<your-local-gateway-token>"
-npm run openclaw:bridge
+```sh
+npm run openclaw:bridge:secure
 ```
+
+It prompts for the Gateway token with terminal echo disabled and passes it only to the child bridge process. The token is not typed into the website, saved in browser storage, or written to the repository. The lower-level `npm run openclaw:bridge` command remains available for operators who already inject the token through a local process manager.
 
 The bridge listens only on `127.0.0.1:18790`, reads a bounded public GitHub evidence snapshot, then forwards a fixed, read-only analysis request to `http://127.0.0.1:18789/v1/chat/completions` using the fixed agent target `openclaw/adrian-research`. Each GitHub run reads repository metadata, recent commits, open pull requests, open issues, a default-branch tree, and no more than five text source/configuration files. It accepts only the configured Adrian Mind OS web origins, limits request size and rate, and does not offer arbitrary Gateway routes, agent IDs, model overrides, or request headers.
 
