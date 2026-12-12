@@ -21,6 +21,9 @@ describe("visual polish contract", () => {
     }
     assert.match(css, /Visual polish lane[\s\S]*\.composer-toolbar \{[\s\S]*flex-wrap:\s*nowrap/);
     assert.match(css, /Visual polish lane[\s\S]*\.composer-send \{[\s\S]*position:\s*sticky/);
+    assert.match(css, /#mind-workspace #chat-thread \.composer-toolbar[\s\S]*flex-wrap:\s*wrap !important/);
+    assert.match(css, /#mind-workspace #chat-thread \.composer-toolbar[\s\S]*overflow-x:\s*hidden !important/);
+    assert.match(css, /#mind-workspace #chat-thread \.composer-toolbar > \.composer-queue[\s\S]*flex:\s*0 1 auto !important/);
   });
 
   it("names the command and chat fields and shows loading versus empty workspace panels", () => {
