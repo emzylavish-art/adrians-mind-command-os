@@ -479,7 +479,9 @@ export function replaceLocalGrant(expected: StoredConnection, next: StoredConnec
   const active = readConnection(expected.ownerId, expected.connector);
   const current = expected.connector === "notion" && expected.workspaceId
     ? localNotionWorkspaces(expected.ownerId).find((row) => row.workspaceId === expected.workspaceId)
-    : active;
+    : expected.connector === "gmail" && expected.externalAccountId
+      ? readGmailConnection(expected.ownerId, expected.externalAccountId)
+      : active;
   if (!current || current.connectedAt !== expected.connectedAt || current.accessTokenEnc !== expected.accessTokenEnc) return false;
   if (next.connector === "notion" && next.workspaceId) archiveWorkspace(next);
   if (expected.connector === "gmail" && expected.externalAccountId) {
