@@ -5,6 +5,7 @@ import { COMPOSER_MODES, resolveSendPath, type ComposerModeId } from "@/lib/mind
 import { type ConsultModule } from "@/lib/mind/model-consult";
 import { MODEL_TIERS, type ModelTier, type ModelTierCatalogRow } from "@/lib/mind/model-tiers";
 import { type LogicRouteId, type LogicRoutePublic } from "@/lib/mind/logic-routes";
+import { useState } from "react";
 
 import { PRODUCT_LOGO } from "./chat-presentation";
 
@@ -187,74 +188,67 @@ export function ModelTierPicker({
   );
 }
 
+type ProviderChoice = { id: string; label: string; enabled: boolean; reason: string };
+type ProviderChoiceGroup = { id: string; title: string; items: ProviderChoice[] };
+type ProviderChoiceCategory = { id: string; title: string; groups: ProviderChoiceGroup[] };
+
+function groupProviderChoices(items: ProviderChoice[]): ProviderChoiceCategory[] {
+  const categories = new Map<string, { title: string; groups: Map<string, ProviderChoiceGroup> }>();
+  for (const item of items) {
+    const [kind, source] = item.id.split(":");
+    let category = "AI model providers", groupId = item.id, title = item.label;
+    if (kind === "custom") {
+      category = "Saved provider models"; groupId = `custom:${source}`; title = item.label.split(": ")[0];
+    } else if (kind === "mcp") {
+      category = "MCP tools"; groupId = `mcp:${source}`; title = item.label.split(": ")[0];
+    } else if (kind === "service") {
+      category = "Connected services"; groupId = "services"; title = "Connected services";
+    } else if (item.id === "ollama") category = "Local models";
+    else if (item.id === "nemotron") category = "Free model routes";
+    else if (["astra", "sol", "luna"].includes(item.id)) category = "Adrian logic routes";
+    const section = categories.get(category) ?? { title: category, groups: new Map<string, ProviderChoiceGroup>() };
+    const group = section.groups.get(groupId) ?? { id: groupId, title, items: [] };
+    group.items.push(item); section.groups.set(groupId, group); categories.set(category, section);
+  }
+  return [...categories].map(([id, value]) => ({ id, title: value.title, groups: [...value.groups.values()] }));
+}
+
 export function ProviderPicker({
-  name,
-  choices,
-  choice,
-  onChoose,
-  logicRoutes = [],
-  grokVerified = false,
+  name, choices, choice, onChoose, logicRoutes = [], grokVerified = false,
 }: {
   name: string;
-  choices: { id: string; label: string; enabled: boolean; reason: string }[];
+  choices: ProviderChoice[];
   choice: string;
   onChoose: (id: string) => void;
   logicRoutes?: LogicRoutePublic[];
   grokVerified?: boolean;
 }) {
-  const visible = [
+  const [query, setQuery] = useState("");
+  const visible: ProviderChoice[] = [
     ...choices,
     ...logicRoutes.filter((route) => route.ready).map((route) => ({ id: route.id, label: route.label, enabled: true, reason: route.reason })),
   ];
-  const seen = new Set<string>();
-  const categories = new Map<string, { title: string; groups: Map<string, { title: string; items: typeof choices }> }>();
-  for (const item of visible) {
-    if (!item.enabled || seen.has(item.id)) continue;
-    seen.add(item.id);
-    const [kind, source] = item.id.split(":");
-    let category = "AI model providers";
-    let groupId = item.id;
-    let title = item.label;
-    if (kind === "custom") {
-      category = "Saved provider models";
-      groupId = `custom:${source}`;
-      title = item.label.split(": ")[0];
-    } else if (kind === "mcp") {
-      category = "MCP tools";
-      groupId = `mcp:${source}`;
-      title = item.label.split(": ")[0];
-    } else if (kind === "service") {
-      category = "Connected services";
-      groupId = "services";
-      title = "Connected services";
-    } else if (item.id === "ollama") {
-      category = "Local models";
-    } else if (item.id === "nemotron") {
-      category = "Free model routes";
-    } else if (["astra", "sol", "luna"].includes(item.id)) {
-      category = "Adrian logic routes";
-    }
-    const section = categories.get(category) ?? { title: category, groups: new Map() };
-    const group = section.groups.get(groupId) ?? { title, items: [] };
-    group.items.push(item);
-    section.groups.set(groupId, group);
-    categories.set(category, section);
-  }
+  const needle = query.trim().toLowerCase();
+  const matches = visible.filter((item) => item.enabled && (!needle || `${item.label} ${item.reason}`.toLowerCase().includes(needle)));
+  const categories = groupProviderChoices(matches);
   const selected = visible.find((item) => item.id === choice);
+  const orchestratorPicker = name === "orchestrator-model";
   return (
-    <div className="provider-pack min-w-0" data-testid="provider-module-picker">
-      <p className="text-sm font-semibold">Choose a provider or module</p>
+    <div className="provider-pack min-w-0" data-testid={orchestratorPicker ? "orchestrator-module-picker" : "provider-module-picker"}>
+      <p className="text-sm font-semibold">{orchestratorPicker ? "Choose the model that coordinates this message" : "Choose a provider or module"}</p>
       <p className="mt-1 text-xs text-muted">{selected ? `Selected: ${selected.label}` : "Choose a connected module"}</p>
-      {Array.from(categories, ([categoryId, category]) => (
-        <section key={categoryId} className="mt-3 min-w-0" aria-label={category.title} data-testid={`module-category-${categoryId.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
+      {(orchestratorPicker || visible.length > 6) && <input aria-label={orchestratorPicker ? "Search orchestrator models" : "Search providers or modules"} placeholder="Search providers or models" value={query} onChange={(event) => setQuery(event.target.value)} className="mt-2 min-h-11 w-full min-w-0 rounded-xl border border-line bg-transparent px-3 text-sm" />}
+      {categories.length === 0 ? <p className="px-2 py-3 text-xs text-muted">{visible.some((item) => item.enabled) ? "No matching modules." : "No connected module is currently available."}</p> : null}
+      {categories.map((category) => (
+        <section key={category.id} className="mt-3 min-w-0" aria-label={category.title} data-testid={`module-category-${category.id.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
           <p className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted">{category.title}</p>
           <div className="grid min-w-0 gap-2">
-            {Array.from(category.groups, ([groupId, group]) => (
-              <details key={groupId} className="provider-group min-w-0" data-testid={`provider-group-${groupId}`} open={group.items.some((item) => item.id === choice) || undefined}>
+            {category.groups.map((group) => (
+              <details key={group.id} className="provider-group min-w-0" data-testid={`provider-group-${group.id}`} open={group.items.some((item) => item.id === choice) || undefined}>
                 <summary className="flex min-h-11 items-center gap-2">
                   {PRODUCT_LOGO[group.title.toLowerCase()] ? <img src={PRODUCT_LOGO[group.title.toLowerCase()]} alt="" width={18} height={18} className="size-4 shrink-0 rounded object-contain" /> : null}
                   <span className="min-w-0 break-words">{group.title}</span>
-                  {groupId.startsWith("custom:") || groupId.startsWith("mcp:") ? <span className="ml-auto text-xs text-muted">{group.items.length} {groupId.startsWith("mcp:") ? "tools" : "models"}</span> : null}
+                  {group.id.startsWith("custom:") || group.id.startsWith("mcp:") ? <span className="ml-auto text-xs text-muted">{group.items.length} {group.id.startsWith("mcp:") ? "tools" : "models"}</span> : null}
                 </summary>
                 <div className="max-h-64 min-w-0 overflow-y-auto overflow-x-hidden">
                   {group.items.map((item) => (
