@@ -317,6 +317,37 @@ const vercelProvider: OAuthProvider = {
   notConfiguredDetail: "Vercel sign-in needs a published OAuth client metadata document and a matching callback on this deployment.",
 };
 
+const hyperbrowserProvider: OAuthProvider = {
+  id: "hyperbrowser",
+  displayName: "Hyperbrowser",
+  envKeys: {
+    clientId: "HYPERBROWSER_MCP_CLIENT_ID",
+    clientSecret: "",
+    redirectUri: "HYPERBROWSER_MCP_REDIRECT_URI",
+  },
+  defaults: {
+    authorizeUrl: "https://app.hyperbrowser.ai/oauth/authorize",
+    tokenUrl: "https://app.hyperbrowser.ai/oauth/token",
+  },
+  scopes: ["mcp:tools"],
+  pkce: true,
+  tokenAuth: "public",
+  revokeStyle: "none",
+  resource: "https://mcp.hyperbrowser.ai/mcp/web",
+  readEnv(env = process.env) {
+    const callbackBase = env.VERCEL_URL ? `https://${env.VERCEL_URL}`
+      : env.VERCEL_ENV === "production" ? "https://adrians-mind.vercel.app"
+      : "http://localhost:3000";
+    return {
+      clientId: trim(env, "HYPERBROWSER_MCP_CLIENT_ID") || "hyperbrowser-dynamic-registration",
+      redirectUri: trim(env, "HYPERBROWSER_MCP_REDIRECT_URI") || `${callbackBase}/api/mind/oauth/hyperbrowser/callback`,
+      ...this.defaults,
+    };
+  },
+  parseAccount: () => ({ accountLabel: "Hyperbrowser account" }),
+  notConfiguredDetail: "Hyperbrowser uses hosted OAuth with a narrowly scoped web-tool grant. Connect your Hyperbrowser account to authorize Adrian's Mind OS.",
+};
+
 export const OAUTH_PROVIDERS: Record<ConnectorId, OAuthProvider> = {
   notion: notionProvider,
   youtube: youtubeProvider,
@@ -326,6 +357,7 @@ export const OAUTH_PROVIDERS: Record<ConnectorId, OAuthProvider> = {
   slack: slackProvider,
   github: githubProvider,
   vercel: vercelProvider,
+  hyperbrowser: hyperbrowserProvider,
 };
 
 /** Connectors served by the dynamic /api/mind/oauth/$connector/* routes (Notion keeps dedicated routes). */
@@ -337,6 +369,7 @@ export const DYNAMIC_OAUTH_CONNECTORS = [
   "slack",
   "github",
   "vercel",
+  "hyperbrowser",
 ] as const satisfies readonly ConnectorId[];
 
 export type DynamicOauthConnector = (typeof DYNAMIC_OAUTH_CONNECTORS)[number];
