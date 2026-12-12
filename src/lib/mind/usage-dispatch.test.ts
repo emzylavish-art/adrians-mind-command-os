@@ -206,6 +206,7 @@ test("C5 actual orchestration records two helpers and one primary without losing
       require: (specifier: string) => { if (specifier === "./github-turn.ts") return githubTurn; assert.equal(specifier, "./halt.server.ts"); return { readHaltState: async () => "off", haltIsOn: async () => false }; },
       consumeSharedMindRateLimit: async () => true, randomUUID: () => operationId,
       process: { env: {} }, ADRIAN_MIND_IDENTITY: "fixture coordinator",
+      resolveTurnInstructions: async () => [], instructionContext: () => "", recordLoadedInstructions: async () => {},
       withExecutionReceipts, providerResponse, consultationResponse, validatePrimaryConfiguration, toNativeProviderTurns,
       catalogForProvider: () => undefined, validateEnvironmentModel: async () => ({ ok: true }),
       readCheckpoints: () => [],
