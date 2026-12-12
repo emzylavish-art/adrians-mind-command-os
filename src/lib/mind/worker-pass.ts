@@ -5,6 +5,8 @@ import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 import { updateOwnerWorkspace } from "./store.ts";
 import { refreshScheduleDiscovery } from "./schedule-intelligence.ts";
+import { refreshSkillSourceWatches } from "./skill-upstream.server.ts";
+import type { SkillSourceWatch } from "./types.ts";
 import type { AuditEntry } from "./types.ts";
 
 export type WorkerPass = {
@@ -14,6 +16,7 @@ export type WorkerPass = {
    * A partial batch can queue an occurrence and defer the remainder in one pass.
    */
   admission?: Record<ScheduleAdmissionOutcome, number>;
+  skillSourcesChecked?: number;
 };
 
 export type Claim = { jobs: ScheduleJob[]; claimed: string[]; skipped: string[]; recovered: string[] };
@@ -124,9 +127,36 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
   const owners = await sql<{ user_id: string }>`select user_id from mind_snapshot`;
   const emptyAdmission = (): Record<ScheduleAdmissionOutcome, number> => ({ queued: 0, reconciled: 0, rejected: 0, deferred: 0, review: 0, skipped: 0 });
   const admission = emptyAdmission();
-  const summary: WorkerPass = { owners: owners.length, ran: 0, failed: 0, skipped: 0, recovered: 0, admission };
+  const stopStates = new Map<string, "on" | "off" | "unknown">(
+    await Promise.all(owners.map(async owner => [owner.user_id, await readStop(owner.user_id)] as const))
+  );
+  const sourceSnapshots = environment === "hosted-worker"
+    ? await Promise.all(owners.map(async owner => {
+        if (stopStates.get(owner.user_id) !== "off") return { userId: owner.user_id, halted: true, watches: [] as SkillSourceWatch[] };
+        const snapshot = await updateOwnerWorkspace(sql, owner.user_id, current => ({
+          result: { halted: current.halted, watches: current.skillSources ?? [] },
+        }));
+        return { userId: owner.user_id, halted: snapshot.halted, watches: snapshot.watches };
+      }))
+    : [];
+  const sourceCandidates = sourceSnapshots
+    .filter(snapshot => !snapshot.halted)
+    .flatMap(snapshot => snapshot.watches.filter(watch => watch.autoCheck && (!watch.lastCheckedAt || Date.parse(now) - Date.parse(watch.lastCheckedAt) >= 6 * 60 * 60 * 1000))
+      .map(watch => ({ userId: snapshot.userId, watch })))
+    .sort((a, b) => (a.watch.lastCheckedAt ?? "").localeCompare(b.watch.lastCheckedAt ?? ""))
+    .slice(0, 6);
+  const sourceUpdates = new Map<string, Map<string, SkillSourceWatch>>();
+  await Promise.all(sourceCandidates.map(async ({ userId, watch }) => {
+    const refreshed = await refreshSkillSourceWatches([watch], now, 1);
+    const updated = refreshed.watches[0];
+    if (!updated) return;
+    const map = sourceUpdates.get(userId) ?? new Map<string, SkillSourceWatch>();
+    map.set(watch.id, updated);
+    sourceUpdates.set(userId, map);
+  }));
+  const summary: WorkerPass = { owners: owners.length, ran: 0, failed: 0, skipped: 0, recovered: 0, admission, skillSourcesChecked: sourceCandidates.length };
   for (const owner of owners) {
-    const stop = await readStop(owner.user_id);
+    const stop = stopStates.get(owner.user_id) ?? "unknown";
     if (stop === "unknown") {
       summary.skipped++;
       continue;
@@ -147,8 +177,20 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
         const stopped = haltFleet({ ...current, halted: true }, now);
         return { workspace: { ...stopped, schedules: stopped.schedules.map((job) => ({ ...job, enabled: false })) }, result: { ran: 0, failed: 0, admission: emptyAdmission() } };
       }
-      const discovered = refreshScheduleDiscovery(current, now);
-      const discoveryChanged = discovered !== current;
+      const pendingSourceUpdates = sourceUpdates.get(owner.user_id);
+      const skillSources = pendingSourceUpdates
+        ? (current.skillSources ?? []).map(watch => {
+            const updated = pendingSourceUpdates.get(watch.id);
+            if (!updated || updated.repository !== watch.repository || updated.path !== watch.path ||
+              updated.importedCommit !== watch.importedCommit || updated.autoCheck !== watch.autoCheck) return watch;
+            return updated;
+          })
+        : current.skillSources ?? [];
+      const sourceChanged = skillSources.some((watch, index) => watch !== (current.skillSources ?? [])[index]);
+      const sourceBase = sourceChanged ? { ...current, skillSources } : current;
+      const discovered = refreshScheduleDiscovery(sourceBase, now);
+      const discoveryChanged = discovered !== sourceBase;
+      const workspaceChanged = sourceChanged || discoveryChanged;
       const heartbeat = { ...discovered, schedules: discovered.schedules.map(job => job.enabled && job.executionTarget === environment ? { ...job, workerId, workerHeartbeatAt: now } : job) };
       const passAdmission = emptyAdmission();
       const due = runDueSchedules(heartbeat, now, environment, outcome => { passAdmission[outcome]++; });
@@ -162,8 +204,8 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
       const active = scheduledRuns.some((run) => run.state === "queued" || run.state === "running");
       const justAttempted = due.schedules.some((job, i) => job !== heartbeat.schedules[i]);
       const heartbeatChanged = heartbeat.schedules.some((job, i) => job !== current.schedules[i]);
-      if (!active && !justAttempted && !heartbeatChanged && !discoveryChanged) return { result: { ran: 0, failed: 0, admission: passAdmission } };
-      if (!active && !justAttempted && !heartbeatChanged && discoveryChanged) return { workspace: discovered, result: { ran: 0, failed: 0, admission: passAdmission } };
+      if (!active && !justAttempted && !heartbeatChanged && !workspaceChanged) return { result: { ran: 0, failed: 0, admission: passAdmission } };
+      if (!active && !justAttempted && !heartbeatChanged && workspaceChanged) return { workspace: discovered, result: { ran: 0, failed: 0, admission: passAdmission } };
       const stepped = tickFleet({ ...due, runs: scheduledRuns }, { workerId, now, runtime: "scheduled-local", environment });
       const changed = stepped.runs.filter((run) => !run.parentId && current.runs.find(old => old.id === run.id)?.state !== run.state);
       // This local step finished inside the owner snapshot transaction. A later one-shot
