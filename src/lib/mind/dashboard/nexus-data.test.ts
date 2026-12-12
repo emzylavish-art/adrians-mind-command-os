@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {readFileSync} from "node:fs";
 import {projectNexusWorkspace,makeNexusScene,nexusPath,NEXUS_LIMIT,NEXUS_WORLDS,NEXUS_REFRESH_MS,nexusHealthRuns,publicDevelopmentRecords} from "./nexus-data.ts";
 test("projection excludes temporary conversations, credentials, raw messages, memory and run content",()=>{
  const input={chats:[{id:"a",title:"Project chat",messages:[{content:"DO_NOT_EXPOSE"}]},{id:"b",title:"Temporary",temporary:true}],memories:[{id:"m",scope:"global",text:"DO_NOT_EXPOSE"}],agents:[{id:"x",name:"Agent",instructions:"DO_NOT_EXPOSE"}],runs:[{id:"r",agentId:"x",state:"running",goal:"DO_NOT_EXPOSE",result:"DO_NOT_EXPOSE"}],apiKey:"DO_NOT_EXPOSE"};
@@ -65,7 +66,7 @@ test("public development telemetry projects commits but never static bots", () =
 
 test("owner-facing Command Nexus does not publish the static Grok/MCP development roster", () => {
  const source=readFileSync(new URL("../../../components/mind/command-nexus.tsx",import.meta.url),"utf8");
- assert.match(source,/publicDevelopmentRecords\\(publicData\\)/);
- assert.doesNotMatch(source,/publicData\\.bots/);
+ assert.match(source,/publicDevelopmentRecords\(publicData\)/);
+ assert.doesNotMatch(source,/publicData\.bots/);
  assert.doesNotMatch(source,/constellationEdges/);
 });
