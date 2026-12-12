@@ -2,55 +2,52 @@
 
 ## Current implementation
 
-The existing shared-storage schedule pass is exposed at
-`POST /api/mind/schedules/tick` for an explicitly authorized worker and at
-`GET /api/mind/schedules/tick` for Vercel Cron.
+The shared-storage schedule pass is exposed at:
 
-The production Vercel configuration registers one daily invocation at
-05:00 UTC. Vercel invokes cron routes only on production deployments. The
-cron route requires a production environment variable named `CRON_SECRET`
-with at least 32 characters; Vercel sends it as
-`Authorization: Bearer <CRON_SECRET>`. Never put the value in Git, chat,
-client code, or logs.
+- `GET /api/mind/schedules/tick` for the Vercel Schedules path trigger.
+- `POST /api/mind/schedules/tick` for an explicitly authorized manual worker.
 
-The manual POST route keeps its separate `MIND_SCHEDULE_WORKER_TOKEN`
-environment variable. Both routes use constant-time token comparison and
-return no-store responses.
+The checked-in `vercel.json` defines exactly one static Vercel Schedules trigger:
+
+- Name: `mind-os-hourly-worker`
+- Cadence: `0 * * * *` (hourly)
+- Timezone: `UTC`
+- Target: `/api/mind/schedules/tick`
+- Method: `GET`
+
+Do not add a parallel legacy `crons` entry for the same route. That would cause duplicate worker invocations.
+
+Vercel Schedules path requests send `Authorization: Bearer <CRON_SECRET>`. The GET route validates this secret using constant-time comparison and requires at least 32 characters. The manual POST route keeps its separate `MIND_SCHEDULE_WORKER_TOKEN`; a cron secret alone cannot authorize manual POST calls.
+
+## Plan and usage
+
+Vercel Schedules is in public beta on all plans. The current connected Vercel team is on Hobby; Hobby includes 500 schedule creations and 5,000 runs per month. An hourly trigger is approximately 720 runs in a 30-day month, within that included run allowance. Pro and Enterprise usage is billed at $5 per million runs and $10 per million schedule creations. Verify the actual project and plan before activation.
+
+The repository is not currently linked to an Adrian's Mind OS project in the connected Vercel account. The checked-in configuration is therefore code-only until the owner links the existing project and authorizes deployment. No project was created and no deployment was performed as part of this change.
 
 ## Execution boundary
 
-This cron only calls `runLocalSchedulePass` with the hosted-worker policy.
-That pass uses the shared transactional database, owner-scoped schedule
-claims, lease checks, shared emergency-stop state, and the existing bounded
-local schedule execution path.
+This hourly trigger only calls `runLocalSchedulePass` with the hosted-worker policy. That pass uses the shared transactional database, owner-scoped schedule claims, lease checks, shared emergency-stop state, and the existing bounded local schedule execution path.
 
 It does **not**:
+
+- scan conversations for commitments or create proactive schedule suggestions;
 - call a model or spend provider credits;
 - invoke arbitrary MCP or HTTP tools;
 - perform unapproved external writes;
 - start or provision Paperclip;
 - create a persistent always-on Node.js worker.
 
-External actions remain blocked behind their separate reviewed execution
-and approval paths. This cron is a bounded schedule tick, not a replacement
-for Paperclip or a general-purpose job queue.
+The global conversation index, opportunity detector, approval-first suggestion queue, and full Schedule Centre intelligence remain separate implementation work. This hourly worker is only the reliable trigger for the existing due-schedule engine; it is not evidence that those additional capabilities are complete.
 
 ## Activation and verification
 
-1. Add `CRON_SECRET` in the existing Vercel project's Production environment.
-   Use a random secret of at least 32 characters. Do not commit it.
-2. Deploy the reviewed commit to the existing production project only after
-   its CI and release checks pass.
-3. Confirm the Cron entry appears in Vercel and that the protected GET returns
-   a successful worker summary when invoked by Vercel.
-4. Inspect the worker summary and durable run/schedule records. A 200 response
-   alone is not evidence that any schedule was due or completed.
-5. Check failure, skipped, recovered-lease, emergency-stop, and duplicate
-   invocation behavior.
+1. Link this repository to the owner's existing Adrian's Mind OS Vercel project. Do not create a replacement project.
+2. Add `CRON_SECRET` in that project's Production environment. Use a random secret of at least 32 characters. Never put it in Git.
+3. Deploy the reviewed commit only after the owner authorizes the production release. This change does not authorize deployment.
+4. Confirm the `mind-os-hourly-worker` schedule appears in the Vercel Schedules dashboard.
+5. Confirm a scheduled GET reaches the protected route and returns a successful worker summary.
+6. Inspect durable schedule/run records. A 200 response alone does not prove that a schedule was due or completed.
+7. Check failed, skipped, recovered-lease, emergency-stop, and duplicate-invocation behavior.
 
-Cron delivery is a trigger, not a durable execution guarantee. The schedule
-worker's own durable records and leases remain the source of truth. The
-configured schedule is intentionally daily so the repository does not assume
-a paid Vercel plan that permits more frequent cron expressions. Increase the
-frequency only after the actual Vercel plan and deployment configuration are
-verified.
+Schedule delivery is a trigger, not a durable execution guarantee. The schedule worker's durable records and leases remain the source of truth.
