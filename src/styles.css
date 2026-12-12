@@ -8314,15 +8314,15 @@ html[data-theme="light"] .dash3d-chart-card svg line {
 /* Preserve a usable chat reading area at high browser zoom and short landscape heights. */
 @media (max-height: 480px) {
   #chat-thread .transcript-pane {
-    min-height: 3rem !important;
-    flex: 1 1 3rem !important;
+    min-height: 3.5rem !important;
+    flex: 1 1 3.5rem !important;
   }
   #chat-thread .chat-route-indicator {
     position: relative !important;
     z-index: 0 !important;
   }
   #chat-thread .thread-shell form.thread-composer {
-    max-height: 38vh !important;
+    max-height: 36vh !important;
     z-index: 80 !important;
   }
 }
