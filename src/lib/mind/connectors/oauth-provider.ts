@@ -12,6 +12,7 @@ import {
   toPublic,
   type ConnectionPublic,
   type ConnectorId,
+  type StoredConnection,
   type PendingOAuth,
 } from "./store.ts";
 import { hasDurableOAuthStore, saveDurablePendingOAuth, takeDurablePendingOAuth, saveDurableConnection, readDurableConnection, listDurableGmailConnections, clearDurableConnection } from "./durable-oauth.server.ts";
