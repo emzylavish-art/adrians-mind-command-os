@@ -482,6 +482,8 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   const markDispatched = (stage: "answer" | "helper" = "answer") => { anyDispatched = true; onDispatched(stage); };
   if (request.signal.aborted) return json({ ok: false, error: "This send was canceled before it started.", code: "user_stopped" }, 499);
   let body = data as TurnBody;
+  let reviewedInstructions: LoadedInstruction[] = [];
+  let reviewedInstructionsRecorded = false;
   const { readHaltState } = await import("./halt.server.ts");
   const checkStop = async () => {
     const state = body.halted === true ? "on" : await readHaltState(userId);
@@ -599,8 +601,6 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   let primaryDispatchContext: MonetaryDispatchContext | undefined;
   let primaryReservationId: string | undefined;
   let primaryDispatched = false;
-  let reviewedInstructions: LoadedInstruction[] = [];
-  let reviewedInstructionsRecorded = false;
   const markPrimaryDispatched = () => {
     primaryDispatched = true;
     markDispatched();
