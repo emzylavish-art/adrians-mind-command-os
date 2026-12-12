@@ -83,6 +83,23 @@ try{
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
   await nexus.getByText("granted Notion pages loaded",{exact:false}).waitFor();
   await page.waitForTimeout(900);await snap(page,"nexus-owner-desktop-overview");
+  // Verify the keyboard-accessible list using the authenticated owner fixture.
+  // The unauthenticated transition suite must not expect private workspace records.
+  await nexus.getByRole("button",{name:"List mode",exact:true}).click();
+  await nexus.getByTestId("nexus-enter-agents").click();
+  await nexus.getByRole("heading",{name:"Agents World",exact:true}).waitFor();
+  const listAgent=nexus.getByTestId("nexus-enter-agent:research");
+  await listAgent.waitFor();
+  await listAgent.press("Enter");
+  await nexus.getByRole("heading",{name:"Research agent · fixture World",exact:true}).waitFor();
+  await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Research agent · fixture World");
+  await nexus.getByTestId("nexus-back").press("Enter");
+  await nexus.getByRole("heading",{name:"Agents World",exact:true}).waitFor();
+  await nexus.getByTestId("nexus-back").press("Enter");
+  await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+  await nexus.getByRole("button",{name:"3D mode",exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector(".nexus-scene")?.getAttribute("data-nexus-state")==="ready");
+
   const label=scene.getByTestId("nexus-spatial-node-agents");await label.waitFor();
   const xy=await label.evaluate(el=>({x:Number(el.dataset.nodeX),y:Number(el.dataset.nodeY)}));
   assert.ok(Number.isFinite(xy.x)&&Number.isFinite(xy.y));
