@@ -112,3 +112,38 @@ test("review fingerprint prevents repeating the same successful local model scan
   assert.equal(second.changed, false);
   assert.equal(calls, 0);
 });
+
+
+test("semantic review selects the globally newest 100 messages independent of chat storage order", async () => {
+  const state = emptyScheduleDiscovery();
+  state.settings = { ...state.settings, scope: "all", modelAssisted: true };
+  const chats: Chat[] = [];
+  const index = [];
+  for (let i = 0; i < 101; i++) {
+    const id = "message-" + i;
+    const chatId = "chat-" + i;
+    const at = new Date(Date.parse(now) + i * 60_000).toISOString();
+    chats.push({
+      id: chatId, title: "Conversation " + i, memory: "off", temporary: false, autonomy: "ask", projectId: null,
+      messages: [{ id, role: "user", content: "I need to follow up on task " + i + " tomorrow.", at }],
+      retrievalLog: [],
+    });
+    index.push({ chatId, messageId: id, projectId: null, messageAt: at, contentHash: String(i), indexedAt: now });
+  }
+  // Reverse storage order to prove batching is based on message time, not chat order.
+  state.index = index.reverse();
+  let captured: Array<{ id: string; at: string }> = [];
+  await modelAssistScheduleDiscovery({ chats, scheduleDiscovery: state }, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => true,
+    route: async input => {
+      const payload = JSON.parse(String(input.prompt)) as { messages: Array<{ id: string; at: string }> };
+      captured = payload.messages;
+      return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+    },
+  });
+  assert.equal(captured.length, 100);
+  assert.equal(captured[0]?.id, "message-1");
+  assert.equal(captured.at(-1)?.id, "message-100");
+});

@@ -95,3 +95,27 @@ test("deleted source messages are removed from the active index and pending sugg
   assert.equal(deleted.scheduleDiscovery?.index.length, 0);
   assert.equal(deleted.scheduleDiscovery?.suggestions[0]?.status, "stale");
 });
+
+
+test("ordinary re-indexing preserves the model review receipt and availability", () => {
+  const ws = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
+  const indexed = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
+  const fingerprint = "a".repeat(64);
+  const reviewed = {
+    ...indexed,
+    scheduleDiscovery: {
+      ...indexed.scheduleDiscovery!,
+      modelReviewedAt: "2026-12-11T10:02:00.000Z",
+      modelReviewedFingerprint: fingerprint,
+      modelStatus: "ready" as const,
+      modelName: "adrian-local",
+      modelError: null,
+    },
+  };
+  const refreshed = refreshScheduleDiscovery(reviewed, "2026-12-11T10:03:00.000Z");
+  assert.equal(refreshed.scheduleDiscovery?.modelReviewedAt, "2026-12-11T10:02:00.000Z");
+  assert.equal(refreshed.scheduleDiscovery?.modelReviewedFingerprint, fingerprint);
+  assert.equal(refreshed.scheduleDiscovery?.modelStatus, "ready");
+  assert.equal(refreshed.scheduleDiscovery?.modelName, "adrian-local");
+  assert.equal(refreshed.scheduleDiscovery?.modelError, null);
+});

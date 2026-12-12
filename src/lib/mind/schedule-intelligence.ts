@@ -378,7 +378,10 @@ export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOSt
   }
   const reviewed = forceReview || !state.lastReviewedAt || Date.parse(now) - Date.parse(state.lastReviewedAt) >= state.settings.reviewIntervalMinutes * 60_000;
   const next: ScheduleDiscoveryState = {
-    settings: state.settings, index: nextIndex, suggestions: suggestions.slice(-2000),
+    ...state,
+    settings: state.settings,
+    index: nextIndex,
+    suggestions: suggestions.slice(-2000),
     lastIndexedAt: changed ? now : state.lastIndexedAt,
     lastReviewedAt: reviewed ? now : state.lastReviewedAt,
   };

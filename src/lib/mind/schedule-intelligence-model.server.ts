@@ -117,7 +117,7 @@ function buildSuggestions(
 function indexedMessages(workspace: Pick<Workspace, "chats" | "scheduleDiscovery">, state: ScheduleDiscoveryState): LocalMessage[] {
   const chats = new Map(workspace.chats.map(chat => [chat.id, chat]));
   const messages: LocalMessage[] = [];
-  for (const entry of state.index.slice(-100)) {
+  for (const entry of state.index) {
     const chat = chats.get(entry.chatId);
     const message = chat?.messages.find(item => item.id === entry.messageId);
     if (!chat || !message || message.role !== "user") continue;
@@ -125,7 +125,12 @@ function indexedMessages(workspace: Pick<Workspace, "chats" | "scheduleDiscovery
     if (!text) continue;
     messages.push({ id: message.id, chatId: chat.id, chatTitle: clean(chat.title, 100), at: message.at, text, candidate: !!entry.candidate });
   }
-  return messages;
+  // The per-account index follows workspace/chat order, not global time. Select the
+  // newest bounded review window across every authorised conversation.
+  return messages
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.chatId.localeCompare(a.chatId) || b.id.localeCompare(a.id))
+    .slice(0, 100)
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.chatId.localeCompare(b.chatId) || a.id.localeCompare(b.id));
 }
 
 export function scheduleModelInputFingerprint(workspace: Pick<Workspace, "chats" | "scheduleDiscovery">): string | null {
