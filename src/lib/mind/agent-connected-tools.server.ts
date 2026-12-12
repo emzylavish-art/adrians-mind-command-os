@@ -150,9 +150,13 @@ export async function createAgentReadOnlyTools(
           }
           const checked = validateArgs(currentOperation.inputSchema, args);
           if (!checked.ok) return { ok: false, text: checked.error };
+          let dispatchArgs = checked.args;
           if (latest.id.startsWith("oauth-hyperbrowser-")) {
             const bounded = safeHyperbrowserAgentArguments(currentOperation.name, checked.args);
             if (!bounded.ok) return { ok: false, text: bounded.error };
+            // Pass the bounded values to the provider, not just validate them.
+            // Otherwise omitted crawl limits could fall through to provider defaults.
+            dispatchArgs = bounded.args;
           }
           const isHalted = deps.isHalted ?? (async (id: string) => {
             const { readHaltState } = await import("./halt.server.ts");
@@ -163,7 +167,7 @@ export async function createAgentReadOnlyTools(
             db,
             id: latest.id,
             operation: currentOperation.name,
-            args: checked.args,
+            args: dispatchArgs,
             confirmed: true,
             expectedRevision: revision,
             reviewedRevision: operationRevision,
