@@ -135,7 +135,7 @@ function prepareAuthorizeUrl(
     redirectUri: env.redirectUri,
     createdAt: new Date().toISOString(),
     scopes: provider.scopes.join(" "),
-    ...(env.clientId ? { clientId: env.clientId } : {}),
+    ...(provider.id === "hyperbrowser" && env.clientId ? { clientId: env.clientId } : {}),
   };
   const url = new URL(env.authorizeUrl);
   url.searchParams.set("client_id", env.clientId);
@@ -264,7 +264,7 @@ export async function exchangeAuthorizationCode(
       ownerId: pending.ownerId,
       connector: provider.id,
       accessToken: json.access_token,
-      clientId,
+      ...(provider.id === "hyperbrowser" ? { clientId } : {}),
       refreshToken: typeof json.refresh_token === "string" ? json.refresh_token : undefined,
       workspaceName: hints.workspaceName,
       workspaceId: hints.workspaceId,
