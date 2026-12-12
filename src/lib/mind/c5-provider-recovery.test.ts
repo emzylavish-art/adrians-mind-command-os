@@ -22,6 +22,7 @@ import { isStatusUnavailable, unavailableStatus } from "./service-board-status.t
 import { OwnerRequestGate } from "./owner-request-gate.ts";
 import { discoveryFailureState } from "./provider-health.ts";
 import { buildProviderChatRequest, parseProviderText, providerWireProtocol, modelDiscoveryHeaders } from "./ai-provider-native.ts";
+import { modelProviderDirectory } from "./service-board-provider.ts";
 
 function compile(path: URL, imports: Record<string, unknown>) {
   const module = { exports: {} as Record<string, any> };
@@ -190,6 +191,7 @@ test("C5 AA003 rendered Plugins badges distinguish sign-in, unavailable and a co
       "@/components/mind/kimi-device-connect": { KimiDeviceConnect: () => null },
       "@/lib/mind/mcp-storage-status": { checkMcpStorage: () => { throw new Error("no transport in render"); } },
       "@/lib/mind/connection-board": { oauthBoardState },
+      "@/lib/mind/service-board-provider": { modelProviderDirectory },
       "@/lib/mind/service-board-status": { isStatusUnavailable },
       "@/lib/mind/oauth-board-action": { OauthBoardActionStatusRows: () => null },
     }).ServiceBoard;
