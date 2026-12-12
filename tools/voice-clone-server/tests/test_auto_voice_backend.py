@@ -60,6 +60,6 @@ def test_auto_router_does_not_replace_a_configured_default_reference_voice(monke
     try:
         router.speak(text="Hello.")
     except RuntimeError as exc:
-        assert "not substituted" in str(exc).lower()
+        assert "not called" in str(exc).lower()
     else:
         raise AssertionError("configured reference voice must not switch to a generic fallback")
