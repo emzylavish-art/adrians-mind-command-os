@@ -115,7 +115,7 @@ function normalizeSkillSources(value: unknown): SkillSourceWatch[] {
     const status = ["unchecked", "up_to_date", "update_available", "error"].includes(str(raw.status)) ? raw.status as SkillSourceWatch["status"] : "unchecked";
     const checked = str(raw.lastCheckedAt);
     result.push({
-      id: str(raw.id, key).slice(0, 300), repository, path, importedCommit, latestCommit,
+      id: str(raw.id, key).slice(0, 300), repository, path, importedCommit, autoCheck: raw.autoCheck !== false, latestCommit,
       latestLicense: /^[A-Za-z0-9.+-]{1,80}$/.test(str(raw.latestLicense)) ? str(raw.latestLicense) : null,
       latestSourceUrl: /^https:\/\/github\.com\//.test(str(raw.latestSourceUrl)) ? str(raw.latestSourceUrl).slice(0, 500) : null,
       latestContentHash: /^[a-f0-9]{64}$/i.test(str(raw.latestContentHash)) ? str(raw.latestContentHash).toLowerCase() : null,

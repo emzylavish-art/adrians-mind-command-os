@@ -61,7 +61,7 @@ function sourceKey(watch: Pick<Watch, "repository" | "path">) {
 
 function freshWatch(repository: string, path: string): Watch {
   return {
-    id: sourceKey({ repository, path }), repository, path, importedCommit: "",
+    id: sourceKey({ repository, path }), repository, path, importedCommit: "", autoCheck: true,
     latestCommit: null, latestLicense: null, latestSourceUrl: null, latestContentHash: null,
     latestTitle: null, latestSummary: null, lastCheckedAt: null, status: "unchecked", lastError: "",
   };
@@ -142,7 +142,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watc
         if (Array.isArray(parsed)) {
           const migrated = parsed.filter(validLegacyWatch).slice(0, 12).map(item => freshWatch(item.repository, item.path));
           const imported = parsed.filter(validLegacyWatch).slice(0, 12);
-          persist(migrated.map((watch, index) => ({ ...watch, importedCommit: imported[index]!.importedCommit, latestCommit: imported[index]!.importedCommit || null })));
+          persist(migrated.map((watch, index) => ({ ...watch, importedCommit: imported[index]!.importedCommit, latestCommit: imported[index]!.importedCommit || null })));\n          try { storage.setItem(LEGACY_STORAGE_KEY, "[]"); } catch { /* account workspace already owns the migrated list */ }
         }
       }
     } catch {
@@ -258,6 +258,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watc
           <span className="text-xs text-muted">{watch.path}</span>
         </div>
         <p className="text-xs text-muted">{watch.importedCommit ? "Imported " + watch.importedCommit.slice(0, 12) : "No commit imported yet"} · {statusLabel[watch.status]}</p>
+        <label className="flex min-h-9 items-center gap-2 text-xs text-muted"><input type="checkbox" checked={watch.autoCheck} onChange={event => persist(watches.map(item => sourceKey(item) === id ? { ...item, autoCheck: event.target.checked } : item))} /> Automatic background checks</label>
         {watch.latestCommit && <p className="text-xs text-muted">Latest detected commit {watch.latestCommit.slice(0, 12)}{watch.latestLicense ? " · " + watch.latestLicense : ""}</p>}
         {watch.lastCheckedAt && <p className="text-xs text-muted">Last background check <time dateTime={watch.lastCheckedAt}>{new Date(watch.lastCheckedAt).toLocaleString()}</time></p>}
         {watch.lastError && <p role="alert" className="text-sm">{watch.lastError}</p>}
