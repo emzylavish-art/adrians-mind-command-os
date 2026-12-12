@@ -2049,6 +2049,9 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   });
   const effectiveRoute = routeForBotChat(active, { provider: providerChoice, modelTier });
   const effectiveProvider = effectiveRoute.fromBot ? effectiveRoute.provider : logicRoute ?? effectiveRoute.provider;
+  const selectedOrchestratorModule = composerEffort === "orchestrator"
+    ? consultModules.find((item) => item.id === consultModel && item.connected)
+    : undefined;
   const orchestratorFreeOnly = Boolean(selectedOrchestratorModule && (selectedOrchestratorModule.cost === "free" || selectedOrchestratorModule.cost === "local"));
   const researchFreeOnly = composerEffort === "orchestrator"
     ? orchestratorFreeOnly
@@ -2065,9 +2068,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     ? `Grok · ${grokModel ?? effectiveRoute.modelTier}`
     : providerOptions.find((option) => option.id === effectiveProvider)?.label
       ?? logicRoutes.find((option) => option.id === effectiveProvider)?.label ?? "Selected module unavailable";
-  const selectedOrchestratorModule = composerEffort === "orchestrator"
-    ? consultModules.find((item) => item.id === consultModel && item.connected)
-    : undefined;
   const controlsModelLabel = composerEffort === "orchestrator"
     ? `Orchestrator · ${selectedOrchestratorModule?.label ?? "Choose a connected model"}`
     : directControlsModelLabel;
