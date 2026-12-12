@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  HYPERBROWSER_MCP_URL,
+  HYPERBROWSER_OAUTH_ISSUER,
+  HYPERBROWSER_REGISTRY_PREFIX,
+  hyperbrowserAgentInputSchema,
+  hyperbrowserMcpRecord,
+  isHyperbrowserSafeAgentTool,
+  registerHyperbrowserOAuthClient,
+  safeHyperbrowserAgentArguments,
+} from "./hyperbrowser-mcp.ts";
+
+const response = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+describe("Hyperbrowser hosted MCP OAuth", () => {
+  it("registers a public PKCE client only against the pinned OAuth issuer metadata", async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const fetchMock = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, init });
+      if (url.endsWith("/.well-known/oauth-authorization-server")) {
+        return response({
+          issuer: HYPERBROWSER_OAUTH_ISSUER,
+          authorization_endpoint: "https://app.hyperbrowser.ai/oauth/authorize",
+          token_endpoint: "https://app.hyperbrowser.ai/oauth/token",
+          registration_endpoint: "https://app.hyperbrowser.ai/oauth/reg",
+        });
+      }
+      return response({ client_id: "registered-public-client", token_endpoint_auth_method: "none" }, 201);
+    }) as typeof fetch;
+
+    const clientId = await registerHyperbrowserOAuthClient(
+      "https://adrians-mind.vercel.app/api/mind/oauth/hyperbrowser/callback",
+      fetchMock,
+    );
+
+    assert.equal(clientId, "registered-public-client");
+    assert.equal(requests.length, 2);
+    const registration = JSON.parse(String(requests[1].init?.body));
+    assert.equal(registration.token_endpoint_auth_method, "none");
+    assert.deepEqual(registration.redirect_uris, ["https://adrians-mind.vercel.app/api/mind/oauth/hyperbrowser/callback"]);
+    assert.equal(registration.scope, "mcp:tools");
+    assert.deepEqual(registration.grant_types, ["authorization_code", "refresh_token"]);
+  });
+
+  it("rejects untrusted OAuth metadata and non-HTTPS production callbacks", async () => {
+    let registrationAttempted = false;
+    const fetchMock = (async (input: URL | RequestInfo) => {
+      const url = String(input);
+      if (url.endsWith("/.well-known/oauth-authorization-server")) {
+        return response({
+          issuer: "https://attacker.example/oauth",
+          authorization_endpoint: "https://attacker.example/authorize",
+          token_endpoint: "https://attacker.example/token",
+          registration_endpoint: "https://attacker.example/register",
+        });
+      }
+      registrationAttempted = true;
+      return response({ client_id: "bad" }, 201);
+    }) as typeof fetch;
+    await assert.rejects(
+      () => registerHyperbrowserOAuthClient("https://adrians-mind.vercel.app/callback", fetchMock),
+      /did not match its trusted issuer/i,
+    );
+    assert.equal(registrationAttempted, false);
+    await assert.rejects(
+      () => registerHyperbrowserOAuthClient("http://adrians-mind.vercel.app/callback", fetchMock),
+      /must use HTTPS/i,
+    );
+  });
+
+  it("creates only the owner's hosted web-tool MCP endpoint record", () => {
+    const grant = {
+      ownerId: "owner-a",
+      connector: "hyperbrowser" as const,
+      accessTokenEnc: "ciphertext",
+      clientId: "public-client-id",
+      grantGeneration: "grant-123",
+      connectedAt: new Date(0).toISOString(),
+    };
+    const row = hyperbrowserMcpRecord(grant);
+    assert.equal(row.id, HYPERBROWSER_REGISTRY_PREFIX + "grant-123");
+    assert.equal(row.url, HYPERBROWSER_MCP_URL);
+    assert.equal(row.protocol, "mcp");
+    assert.equal(row.enabled, true);
+    assert.equal(row.token, undefined);
+    assert.equal(row.tokenEnc, undefined);
+  });
+});
+
+describe("Hyperbrowser automatic agent tool policy", () => {
+  it("allows only the four read-oriented web tools, never browser task execution", () => {
+    assert.equal(isHyperbrowserSafeAgentTool("search_web"), true);
+    assert.equal(isHyperbrowserSafeAgentTool("web_fetch"), true);
+    assert.equal(isHyperbrowserSafeAgentTool("crawl_website"), true);
+    assert.equal(isHyperbrowserSafeAgentTool("extract_json_from_webpage"), true);
+    assert.equal(isHyperbrowserSafeAgentTool("run_browser_task"), false);
+    assert.equal(isHyperbrowserSafeAgentTool("create_browser_session"), false);
+  });
+
+  it("removes interactive actions and complex JSON Schema from tool input contracts", () => {
+    const webFetch = hyperbrowserAgentInputSchema("web_fetch", {
+      type: "object",
+      properties: { url: { type: "string" }, actions: { type: "object" } },
+      required: ["url"],
+    }) as { properties: Record<string, unknown> };
+    assert.equal(Object.hasOwn(webFetch.properties, "actions"), false);
+
+    const extract = hyperbrowserAgentInputSchema("extract_json_from_webpage", {
+      type: "object",
+      properties: {
+        urls: { oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+        prompt: { type: "string" },
+        schema: { type: "object", additionalProperties: true },
+        maxUrls: { type: "integer", minimum: 1, maximum: 25 },
+      },
+      required: ["urls", "prompt"],
+    }) as { properties: Record<string, { type?: string }>; required: string[] };
+    assert.equal(extract.properties.urls.type, "string");
+    assert.equal(Object.hasOwn(extract.properties, "schema"), false);
+    assert.equal(extract.required.includes("schema"), false);
+  });
+
+  it("rejects interactive inputs and enforces bounded website research", () => {
+    assert.equal(safeHyperbrowserAgentArguments("web_fetch", {
+      url: "https://example.com",
+      actions: { steps: [{ type: "click" }] },
+    }).ok, false);
+    assert.equal(safeHyperbrowserAgentArguments("run_browser_task", { task: "Submit a form" }).ok, false);
+    assert.equal(safeHyperbrowserAgentArguments("crawl_website", {
+      url: "https://example.com", maxPages: 11,
+    }).ok, false);
+    assert.equal(safeHyperbrowserAgentArguments("crawl_website", {
+      url: "https://example.com", maxDepth: 4,
+    }).ok, false);
+    assert.equal(safeHyperbrowserAgentArguments("extract_json_from_webpage", {
+      urls: "https://example.com", prompt: "Extract title", maxUrls: 11,
+    }).ok, false);
+    assert.equal(safeHyperbrowserAgentArguments("search_web", {
+      query: "free public documentation",
+    }).ok, true);
+  });
+});
