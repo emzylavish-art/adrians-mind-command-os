@@ -515,7 +515,7 @@ export async function listRegistryTools(
         tools.push({ serverId: server.id, serverLabel: server.label, name: fresh.discoveryStatus === "timeout" ? "(timeout)" : "(unavailable)", description: fresh.error, enabled: true, status: fresh.discoveryStatus === "timeout" ? "timeout" : "error" });
       } else if (server.id.startsWith("oauth-hyperbrowser-")) {
         const { isHyperbrowserSafeAgentTool, hyperbrowserAgentInputSchema } = await import("../connectors/hyperbrowser-mcp.ts");
-        const approved = fresh.operations.filter((operation) => isHyperbrowserSafeAgentTool(operation.name));
+        const approved = fresh.operations.filter((operation) => operation.compatible && operation.inputSchema && isHyperbrowserSafeAgentTool(operation.name));
         tools.push(...approved.map((operation) => ({
           serverId: server.id,
           serverLabel: server.label,
