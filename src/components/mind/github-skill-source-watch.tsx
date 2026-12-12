@@ -102,6 +102,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
         latestLicense: result.license,
         latestSourceUrl: result.sourceUrl,
         latestContentHash: result.contentHash ?? item.latestContentHash,
+        pendingMarkdown: result.unchanged ? null : result.markdown ?? item.pendingMarkdown,
         latestTitle: result.title ?? item.latestTitle,
         latestSummary: result.summary ?? item.latestSummary,
         lastCheckedAt: checkedAt,
@@ -256,12 +257,13 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {watches.map(watch => {
       const id = sourceKey(watch);
-      const result = results[id] ?? (watch.pendingMarkdown && watch.latestCommit && watch.latestLicense && watch.latestSourceUrl && watch.latestTitle && watch.latestSummary ? {
+      const backgroundResult = watch.pendingMarkdown && watch.latestCommit && watch.latestLicense && watch.latestSourceUrl && watch.latestTitle && watch.latestSummary ? {
         ok: true as const, unchanged: false, repository: watch.repository, path: watch.path,
         commitSha: watch.latestCommit, license: watch.latestLicense, sourceUrl: watch.latestSourceUrl,
         title: watch.latestTitle, summary: watch.latestSummary, markdown: watch.pendingMarkdown,
         contentHash: watch.latestContentHash ?? undefined,
-      } : undefined);
+      } : undefined;
+      const result = backgroundResult ?? results[id];
       const available = result && "ok" in result && result.ok && !result.unchanged;
       return <article key={id} className="space-y-2 rounded-panel border border-line p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
