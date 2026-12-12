@@ -13,6 +13,7 @@ export const CONNECTOR_IDS = [
   "slack",
   "github",
   "vercel",
+  "hyperbrowser",
 ] as const;
 
 export type ConnectorId = (typeof CONNECTOR_IDS)[number];
@@ -30,12 +31,15 @@ export const CONNECTOR_DISPLAY_NAMES: Record<ConnectorId, string> = {
   slack: "Slack",
   github: "GitHub",
   vercel: "Vercel",
+  hyperbrowser: "Hyperbrowser",
 };
 
 export type StoredConnection = {
   connector: ConnectorId;
   ownerId: string;
   accessTokenEnc: string;
+  /** Public OAuth DCR client identifier; never a bearer credential. */
+  clientId?: string;
   /** Unique authorization instance, independent of timestamps and labels. */
   grantGeneration?: string;
   /** Verified provider subject; display email is never an identity key. */
@@ -88,6 +92,8 @@ export type PendingOAuth = {
   redirectUri: string;
   createdAt: string;
   scopes?: string;
+  /** Public OAuth DCR client identifier for token exchange after the browser callback. */
+  clientId?: string;
 };
 
 let directory = localDataPath("mind-connectors");
@@ -286,6 +292,7 @@ export function storeAccessToken(input: {
   ownerId: string;
   connector: ConnectorId;
   accessToken: string;
+  clientId?: string;
   refreshToken?: string;
   workspaceName?: string;
   workspaceId?: string;
@@ -314,6 +321,7 @@ export function storeAccessToken(input: {
     connector: input.connector,
     ownerId: input.ownerId,
     accessTokenEnc: access.ciphertext,
+    ...(input.clientId ? { clientId: input.clientId } : {}),
     grantGeneration: randomUUID(),
     externalAccountId: input.externalAccountId,
     refreshTokenEnc: refresh?.ciphertext,
