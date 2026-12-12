@@ -342,6 +342,8 @@ export function ServiceBoard({
       const needle = catalogQuery.trim().toLowerCase();
       const matchesSearch = (service: Service) => !needle || `${service.name} ${service.detail}`.toLowerCase().includes(needle);
       const foundProviders = providers.filter((row) => [row.label, row.host, row.defaultModel].join(" ").toLowerCase().includes(needle));
+      const hasOpenRouterProvider = providers.some((row) => /openrouter/i.test([row.label, row.host].join(" ")));
+      const showOpenRouterCard = !hasOpenRouterProvider && (!needle || "openrouter model provider free models".includes(needle));
       const foundMcp = savedMcp.filter((row) => [row.label, ...row.tools.map((tool) => tool.name)].join(" ").toLowerCase().includes(needle));
       const checking = rows.filter((service) => !connected.includes(service) && unresolved(service.state) && matchesSearch(service));
       const catalog = waiting.filter((service) => !needle || `${service.name} ${service.detail}`.toLowerCase().includes(needle));
@@ -395,10 +397,14 @@ export function ServiceBoard({
           <section className="intelligence-group" aria-label="Model providers">
             <h3>Model providers</h3>
             {matchesSearch(grok) && <p className="text-sm">{grok.name} · {grok.state}</p>}
-            {foundProviders.map((provider) => <article key={provider.id} className="plugin-link">
+            {foundProviders.map((provider) => <article key={provider.id} className="plugin-link plugin-provider-row" data-testid="saved-model-provider">
               <div className="plugin-link__main"><ConnectionMark host={provider.host} label={provider.label} /><div className="min-w-0"><p className="font-semibold break-words">{provider.label}</p><p className="text-sm text-muted [overflow-wrap:anywhere]">{provider.hasKey ? "Key saved" : "Key missing"} · {provider.defaultModel || "No model selected"} · {provider.status}</p></div></div>
               <button className="min-h-11 text-accent" onClick={() => openSavedRow("provider-" + provider.id)}>Manage provider</button>
             </article>)}
+            {showOpenRouterCard && <article className="plugin-link plugin-provider-row plugin-provider-row--featured" data-testid="openrouter-provider-choice">
+              <div className="plugin-link__main"><ConnectionMark host="openrouter.ai" label="OpenRouter" /><div className="min-w-0"><p className="font-semibold">OpenRouter</p><p className="text-sm text-muted">Connect your account to choose from its model catalogue, including free models where currently available. No API key is stored yet, and no model is selected for you.</p><span className="plugin-link__state" data-state="setup">Available to connect · inference not verified</span></div></div>
+              <button className="min-h-11 font-semibold text-accent" onClick={() => { openSavedRow("owner-api-connect"); window.dispatchEvent(new CustomEvent("adrian-open-connect", { detail: { name: "OpenRouter" } })); }}>Connect OpenRouter</button>
+            </article>}
             <button className="min-h-11 text-accent" onClick={() => openSavedRow("owner-api-connect")}>Add model provider</button>
           </section>
           {checking.length > 0 && <section className="intelligence-group" aria-label="Connection status"><h3>Connection checks and recovery</h3><div className="service-board plugin-links">{checking.map(renderService)}</div></section>}
