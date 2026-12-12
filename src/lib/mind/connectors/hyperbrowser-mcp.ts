@@ -75,6 +75,20 @@ export async function savedHyperbrowserOAuthClientId(ownerId: string): Promise<s
   return grant?.clientId ?? null;
 }
 
+export function hyperbrowserConnectionPrerequisiteProblem(input: {
+  serverless: boolean;
+  durableDatabase: boolean;
+  encryptedTokenStore: boolean;
+}): string | null {
+  if (input.serverless && !input.durableDatabase) {
+    return "Hyperbrowser sign-in requires durable Postgres storage on Vercel. Configure DATABASE_URL or POSTGRES_URL in Production, then redeploy.";
+  }
+  if (!input.encryptedTokenStore) {
+    return "Hyperbrowser sign-in requires CONNECTOR_TOKEN_SECRET (at least 16 characters) so OAuth tokens can be stored encrypted. Configure it in the server environment, then redeploy.";
+  }
+  return null;
+}
+
 export function hyperbrowserMcpRecord(grant: StoredConnection): RegistryRecord {
   if (grant.connector !== "hyperbrowser" || !grant.grantGeneration) {
     throw new Error("A current Hyperbrowser authorization generation is required.");
