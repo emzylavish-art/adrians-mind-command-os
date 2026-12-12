@@ -321,18 +321,18 @@ function initialized(text: string): boolean {
   return !envelope.error && Boolean(envelope.result) && typeof envelope.result === "object" && !Array.isArray(envelope.result);
 }
 
-function operationFromTool(tool: { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown } }): PublicOperation | null {
+function operationFromTool(tool: { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown } }, sourceTool = tool): PublicOperation | null {
   if (typeof tool.name !== "string" || !tool.name.trim() || tool.name.toLowerCase() === "model.generate") return null;
   if (tool.name.length > 80) return null;
   const schema = readOperationSchema(tool.inputSchema);
   return {
     name: tool.name,
-    definitionFingerprint: toolDefinitionFingerprint(tool),
+    definitionFingerprint: toolDefinitionFingerprint(sourceTool),
     description: typeof tool.description === "string" ? tool.description.slice(0, 180) : "",
     inputSchema: schema,
     ...(typeof tool.annotations?.readOnlyHint === "boolean" ? { annotations: { readOnlyHint: tool.annotations.readOnlyHint } } : {}),
     compatible: Boolean(schema),
-    revision: createHash("sha256").update(canonical(tool)).digest("hex"),
+    revision: createHash("sha256").update(canonical(sourceTool)).digest("hex"),
   };
 }
 
@@ -464,7 +464,7 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
       const inputSchema = hyperbrowser
         ? (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserAgentInputSchema(String(raw?.name ?? ""), raw?.inputSchema)
         : raw?.inputSchema;
-      const item=operationFromTool({ ...raw, inputSchema });if(!item)continue;if(names.has(item.name))return fail("failed","Tool discovery returned duplicate tool names. Review the server before calling it.");names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS)return fail("failed","Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced.");}
+      const item=operationFromTool({ ...raw, inputSchema }, raw);if(!item)continue;if(names.has(item.name))return fail("failed","Tool discovery returned duplicate tool names. Review the server before calling it.");names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS)return fail("failed","Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced.");}
     cursor = typeof data.nextCursor === "string" ? data.nextCursor : undefined;
     if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return fail("failed", "Tool discovery was incomplete or repeated a cursor. Existing definitions were not replaced.");
     if (cursor) cursors.add(cursor);
