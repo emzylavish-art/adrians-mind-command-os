@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, type RefObject, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject, type UIEvent } from "react";
 
 /** Remember observed scrolling before React replaces a long view with a shorter one. */
 export function useViewScrollPosition(
@@ -75,4 +75,49 @@ export function useViewScrollPosition(
   return useCallback((event: Pick<UIEvent<HTMLElement>, "currentTarget">) => {
     if (observed.current && !observed.current.restoring) observed.current.top = event.currentTarget.scrollTop;
   }, []);
+}
+
+/** App-local back/forward history for workspace surfaces; never calls browser history. */
+export function useWorkspaceViewHistory<T extends string>(
+  view: T,
+  setView: (next: T) => void,
+  setNotice: (message: string) => void,
+  closeNavigation: () => void,
+) {
+  const history = useRef<{ current: T; back: T[]; forward: T[]; skipNext: boolean }>({
+    current: view, back: [], forward: [], skipNext: false,
+  });
+  useEffect(() => {
+    const state = history.current;
+    if (state.skipNext) { state.skipNext = false; state.current = view; return; }
+    if (state.current !== view) {
+      state.back.push(state.current);
+      if (state.back.length > 50) state.back.shift();
+      state.forward = [];
+      state.current = view;
+    }
+  }, [view]);
+  const back = () => {
+    const state = history.current;
+    const previous = state.back.pop();
+    if (!previous) { setNotice("There is no earlier Adrian workspace surface."); return false; }
+    state.forward.push(state.current);
+    state.current = previous;
+    state.skipNext = true;
+    setView(previous);
+    closeNavigation();
+    return true;
+  };
+  const forward = () => {
+    const state = history.current;
+    const next = state.forward.pop();
+    if (!next) { setNotice("There is no later Adrian workspace surface."); return false; }
+    state.back.push(state.current);
+    state.current = next;
+    state.skipNext = true;
+    setView(next);
+    closeNavigation();
+    return true;
+  };
+  return { back, forward };
 }

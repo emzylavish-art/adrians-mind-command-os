@@ -48,5 +48,5 @@ export async function speakSelected(input: { selected: SelectedSpeechCredential;
     : selected.provider === "xai"
       ? await callXaiTts({ ...input, apiKey: selected.key })
       : await openAiSpeech({ ...input, apiKey: selected.key, fetchImpl: input.fetchImpl || fetch });
-  return result.ok ? { ...result, mime: "mime" in result ? result.mime : "audio/mpeg", provider: selected.provider === "xai" ? "xAI" : selected.provider === "openai" ? "OpenAI" : "Local VPS" } : { ...result, provider: null };
+  return result.ok ? { ...result, mime: selected.provider === "local-vps" ? "audio/wav" as const : "audio/mpeg" as const, provider: selected.provider === "xai" ? "xAI" : selected.provider === "openai" ? "OpenAI" : "Local VPS" } : { ...result, provider: null };
 }

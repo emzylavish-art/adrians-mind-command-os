@@ -24,7 +24,7 @@ import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
-import { useViewScrollPosition } from "@/lib/mind/use-view-scroll-position";
+import { useViewScrollPosition, useWorkspaceViewHistory } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
@@ -848,17 +848,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     return !["section", "chat", "project", "file", "bot", "agentId"].some((key) => params.has(key));
   });
   const [view, setViewState] = useState<View>("command");
-  const viewHistoryRef = useRef<{ current: View; back: View[]; forward: View[]; skipNext: boolean }>({ current: "command", back: [], forward: [], skipNext: false });
-  useEffect(() => {
-    const history = viewHistoryRef.current;
-    if (history.skipNext) { history.skipNext = false; history.current = view; return; }
-    if (history.current !== view) {
-      history.back.push(history.current);
-      if (history.back.length > 50) history.back.shift();
-      history.forward = [];
-      history.current = view;
-    }
-  }, [view]);
   const [workspaceReturn, setWorkspaceReturn] = useState<
     { surface: "controls"; origin: View } |
     { surface: "connected"; origin: "command" | "chat" | "build" } |
@@ -992,30 +981,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setWorkspaceReturn((entry) => entry?.surface === next ? entry : null);
     setViewState(next);
   }
-  function navigateViewBack() {
-    const history = viewHistoryRef.current;
-    const previous = history.back.pop();
-    if (!previous) { setNotice("There is no earlier Adrian workspace surface."); return false; }
-    history.forward.push(history.current);
-    history.current = previous;
-    history.skipNext = true;
-    setView(previous);
-    setNavOpen(false);
-    closeMenus();
-    return true;
-  }
-  function navigateViewForward() {
-    const history = viewHistoryRef.current;
-    const next = history.forward.pop();
-    if (!next) { setNotice("There is no later Adrian workspace surface."); return false; }
-    history.back.push(history.current);
-    history.current = next;
-    history.skipNext = true;
-    setView(next);
-    setNavOpen(false);
-    closeMenus();
-    return true;
-  }
+  const viewHistory = useWorkspaceViewHistory(view, setView, setNotice, () => { setNavOpen(false); closeMenus(); });
   const [imagineEdit, setImagineEdit] = useState<{ image: string; source: EditableImage; chatId: string | null; draftScope: string; text: string; operationId: string; result?: ImageAttachment; returnFocus: HTMLElement | null } | null>(null);
   const [imagineEditError, setImagineEditError] = useState<string | null>(null);
   const [researchPending, setResearchPending] = useState(false);
@@ -6806,8 +6772,8 @@ ${message.content}`;
       if (!busy || !active) { setNotice("No response is currently running."); return true; }
       window.dispatchEvent(new Event("mind:stop-generation")); return true;
     }
-    if (id === "navigateBack") { navigateViewBack(); return true; }
-    if (id === "navigateForward") { navigateViewForward(); return true; }
+    if (id === "navigateBack") { viewHistory.back(); return true; }
+    if (id === "navigateForward") { viewHistory.forward(); return true; }
     if (id === "fontIncrease" || id === "fontDecrease" || id === "fontReset") {
       const current = readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY));
       const levels = [100, 125, 150, 200] as const;

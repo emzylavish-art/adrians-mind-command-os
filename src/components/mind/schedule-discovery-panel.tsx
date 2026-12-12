@@ -8,7 +8,7 @@ import {
 } from "@/lib/mind/schedule-intelligence";
 
 export function ScheduleDiscoveryPanel({ ws, setWs }: {
-  ws: Workspace; setWs: Dispatch<SetStateAction<Workspace>>;
+  ws: Workspace; setWs: (updater: (prev: Workspace) => Workspace) => void;
 }) {
   const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -29,10 +29,14 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
     const dueAt = scheduleDateTimeToIso(value, suggestion.timeZone);
     if (!dueAt || Date.parse(dueAt) <= Date.now()) { setError("Choose a future date and time before approving this reminder."); return; }
     const now = new Date().toISOString();
-    const created = addReminderSchedule(ws, (titles[suggestionId] ?? suggestion.title).trim(), dueAt, suggestion.timeZone, suggestion.description, suggestion.id, now);
-    if (!created.ok) { setError(created.error); return; }
-    setError("");
-    setWs(setScheduleSuggestionStatus(created.ws, suggestionId, "approved", now, created.job.id));
+    const title = (titles[suggestionId] ?? suggestion.title).trim();
+    if (!title) { setError("Give this reminder a title before approving it."); return; }
+    setWs(previous => {
+      const created = addReminderSchedule(previous, title, dueAt, suggestion.timeZone, suggestion.description, suggestion.id, now);
+      if (!created.ok) { setError(created.error); return previous; }
+      setError("");
+      return setScheduleSuggestionStatus(created.ws, suggestionId, "approved", now, created.job.id);
+    });
   };
   return (
     <section className="mt-4 rounded-panel border border-line bg-surface p-3" aria-labelledby="schedule-discovery-title">
