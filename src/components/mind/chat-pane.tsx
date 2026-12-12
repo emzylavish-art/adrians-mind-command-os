@@ -37,6 +37,7 @@ import { MenuCluster, ComposerMore, menuChip } from "@/components/mind/menu-mate
 import { VoiceWaveform } from "@/components/mind/voice-waveform";
 import { voiceMicAriaLabel, VOICE_TOGGLE_SHORTCUT } from "@/lib/mind/voice/shortcut";
 import { conversationSection } from "@/lib/mind/conversation-sections";
+import { parseCustomStyle, updateCustomStyle } from "@/lib/mind/personalities/custom-style";
 import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
@@ -315,6 +316,7 @@ export function ChatPane({
 }) {
   const [filter, setFilter] = useState("");
   const [styleSearch, setStyleSearch] = useState("");
+  const customStyleDraft = parseCustomStyle(customPersonality);
   const [tools, setTools] = useState(false);
   const [context, setContext] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -488,21 +490,48 @@ export function ChatPane({
            </div>
            <p className="max-w-xl text-xs text-muted">{CONVERSATIONAL_PERSONALITIES.find((profile) => profile.id === personalityId)?.description ?? "Choose a conversation style."} {styleSearch.trim() ? `${CONVERSATIONAL_PERSONALITIES.filter((profile) => [profile.label, profile.description, profile.category, ...(profile.keywords ?? [])].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())).length} matching styles.` : "The selected style is saved with this conversation and applied to Direct and voice instruction composition."}</p>
           {active && personalityId === "custom" && (
-            <div className="mt-2 max-w-xl space-y-1">
-              <label htmlFor="thread-custom-personality" className="text-xs font-semibold text-muted">Persona instructions</label>
-              <textarea
-                id="thread-custom-personality"
-                value={customPersonality}
-                onChange={(event) => onCustomPersonalityChange(event.target.value.slice(0, 800))}
-                maxLength={800}
-                rows={3}
-                disabled={busy}
-                placeholder="For example: concise, analytical, candid, and lightly humorous. Challenge weak assumptions respectfully."
-                className="w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm"
-                aria-describedby="thread-custom-personality-help"
-              />
-              <p id="thread-custom-personality-help" className="text-xs text-muted">Up to 800 characters. This changes tone and presentation only; it cannot change tools, access, approvals or safety rules.</p>
-              <p className="text-right text-[11px] tabular-nums text-muted">{customPersonality.length}/800</p>
+            <div className="mt-3 max-w-2xl space-y-3 rounded-panel border border-line p-3" data-testid="custom-style-builder">
+              <div>
+                <h4 className="text-sm font-semibold">Custom Style Builder</h4>
+                <p className="mt-1 text-xs text-muted">Create a named style for this conversation. Changes are saved with this conversation as you edit; they do not create a reusable account-wide library entry yet.</p>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="grid gap-1 text-xs font-semibold text-muted">Style name
+                  <input value={customStyleDraft.name} maxLength={48} onChange={(event) => onCustomPersonalityChange(updateCustomStyle(customPersonality, "name", event.target.value))} className="min-h-10 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" disabled={busy} />
+                </label>
+                <label className="grid gap-1 text-xs font-semibold text-muted">Description
+                  <input value={customStyleDraft.description} maxLength={72} onChange={(event) => onCustomPersonalityChange(updateCustomStyle(customPersonality, "description", event.target.value))} placeholder="What this style is best at" className="min-h-10 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" disabled={busy} />
+                </label>
+                <label className="grid gap-1 text-xs font-semibold text-muted">Category (you can create one)
+                  <input value={customStyleDraft.category} maxLength={24} onChange={(event) => onCustomPersonalityChange(updateCustomStyle(customPersonality, "category", event.target.value))} placeholder="personal, research, security…" className="min-h-10 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" disabled={busy} />
+                </label>
+                <label className="grid gap-1 text-xs font-semibold text-muted">Tone
+                  <select value={customStyleDraft.tone} onChange={(event) => onCustomPersonalityChange(updateCustomStyle(customPersonality, "tone", event.target.value))} className="min-h-10 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" disabled={busy}>
+                    {["formal", "casual", "direct", "assertive", "friendly", "humorous", "technical", "dark", "creative", "custom"].map((value) => <option key={value} value={value}>{value[0]!.toUpperCase() + value.slice(1)}</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-xs font-semibold text-muted">Response depth
+                  <select value={customStyleDraft.responseDepth} onChange={(event) => onCustomPersonalityChange(updateCustomStyle(customPersonality, "responseDepth", event.target.value))} className="min-h-10 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" disabled={busy}>
+                    {["concise", "balanced", "detailed", "comprehensive"].map((value) => <option key={value} value={value}>{value[0]!.toUpperCase() + value.slice(1)}</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-xs font-semibold text-muted">Technical level
+                  <select value={customStyleDraft.technicalLevel} onChange={(event) => onCustomPersonalityChange(updateCustomStyle(customPersonality, "technicalLevel", event.target.value))} className="min-h-10 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" disabled={busy}>
+                    {["beginner", "intermediate", "advanced", "expert"].map((value) => <option key={value} value={value}>{value[0]!.toUpperCase() + value.slice(1)}</option>)}
+                  </select>
+                </label>
+              </div>
+              <label className="grid gap-1 text-xs font-semibold text-muted">Search keywords
+                <input value={customStyleDraft.keywords} maxLength={72} onChange={(event) => onCustomPersonalityChange(updateCustomStyle(customPersonality, "keywords", event.target.value))} placeholder="strategy, security, writing…" className="min-h-10 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" disabled={busy} />
+              </label>
+              <label className="grid gap-1 text-xs font-semibold text-muted">Personality and behaviour instructions
+                <textarea value={customStyleDraft.instructions} onChange={(event) => onCustomPersonalityChange(updateCustomStyle(customPersonality, "instructions", event.target.value))} maxLength={430} rows={4} disabled={busy} placeholder="Define how this assistant should think, communicate and approach tasks. Do not put secrets here." className="w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm font-normal text-fg" />
+              </label>
+              <details className="rounded-panel border border-line p-2">
+                <summary className="cursor-pointer text-xs font-semibold">Preview custom style instructions</summary>
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs">{customPersonality || "Your custom style instructions will appear here."}</pre>
+              </details>
+              <p className="text-xs text-muted">This style changes communication and task approach only. It cannot grant tools, permissions, approvals or access. Maximum saved profile size: 800 characters.</p>
             </div>
           )}
           {active && (
