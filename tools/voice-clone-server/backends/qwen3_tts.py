@@ -165,6 +165,7 @@ class Qwen3TTSBackend(VoiceCloneBackend):
             "clone_repo": self._base_model_id,
             "license": "Apache-2.0",
             "weights_loaded": base_ready,
+            "custom_model_loaded": custom_ready,
             "clone_ready": base_ready,
             "speak_ready": custom_ready,
             "clone_model_loaded": base_ready,
