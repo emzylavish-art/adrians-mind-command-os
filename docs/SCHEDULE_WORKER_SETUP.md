@@ -38,7 +38,7 @@ It does **not**:
 - start or provision Paperclip;
 - create a persistent always-on Node.js worker.
 
-The global conversation index, opportunity detector, approval-first suggestion queue, and full Schedule Centre intelligence remain separate implementation work. This hourly worker is only the reliable trigger for the existing due-schedule engine; it is not evidence that those additional capabilities are complete.
+The opt-in conversation index, deterministic opportunity detector, approval-first suggestion queue, and one-time reminder path are implemented in the existing workspace and schedule engine. Model-assisted semantic scanning and richer cross-conversation inference are not part of this local deterministic pass. The hourly worker is the trigger for both opted-in review and due schedule execution.
 
 ## Activation and verification
 

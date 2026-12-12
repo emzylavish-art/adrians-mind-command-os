@@ -71,3 +71,27 @@ test("selected scope limits indexing to the explicitly selected conversation", (
   const selected = updateScheduleDiscoverySettings(next, { selectedChatIds: ["chat-a"] });
   assert.equal(refreshScheduleDiscovery(selected, "2026-12-11T10:01:00.000Z").scheduleDiscovery?.index.length, 1);
 });
+
+test("related commitments in two conversations are grouped with both source references", () => {
+  const base = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
+  const first = base.chats[0]!;
+  const second = { ...first, id: "chat-b", title: "Follow-up", messages: [{ id: "m2", role: "user" as const, content: "I need to call the dentist tomorrow.", at: "2026-12-11T10:05:00.000Z" }] };
+  const next = refreshScheduleDiscovery({ ...base, chats: [first, second] }, "2026-12-11T10:10:00.000Z");
+  assert.equal(next.scheduleDiscovery?.suggestions.length, 1);
+  assert.equal(next.scheduleDiscovery?.suggestions[0]?.sources.length, 2);
+});
+
+test("vague next-week language asks the owner to choose a date instead of inventing one", () => {
+  const ws = withChats([{ id: "m1", content: "Remind me to send the proposal next week.", at: "2026-12-11T10:00:00.000Z" }]);
+  const next = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
+  assert.equal(next.scheduleDiscovery?.suggestions[0]?.dueAt, null);
+  assert.equal(next.scheduleDiscovery?.suggestions[0]?.dateKind, "suggested");
+});
+
+test("deleted source messages are removed from the active index and pending suggestion is stale", () => {
+  const ws = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
+  const indexed = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
+  const deleted = refreshScheduleDiscovery({ ...indexed, chats: [] }, "2026-12-11T10:02:00.000Z");
+  assert.equal(deleted.scheduleDiscovery?.index.length, 0);
+  assert.equal(deleted.scheduleDiscovery?.suggestions[0]?.status, "stale");
+});

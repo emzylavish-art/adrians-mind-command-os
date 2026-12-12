@@ -939,11 +939,11 @@ export function FleetPanel({
               <p className="text-sm">{isReminder ? "Reminder: " + (job.reminderText || job.name) : "Task: " + (job.instruction || job.name)}</p>
               <p className="text-sm text-muted">{isReminder ? "One-time reminder. Due events are recorded in the in-app activity inbox; push/email delivery follows your notification settings." : "Runs in an open browser or a running local schedule worker."}</p>
               <p className="mt-1 text-sm text-muted">{job.enabled ? (blocked ? "Blocked" : "On") : "Off"} · {isReminder ? "One-time reminder" : bot?.name ?? "No bot assigned"}</p>
-              <p className="text-sm text-muted">{job.clockHour == null ? `Every ${job.intervalMinutes} minutes` : `Daily at ${String(job.clockHour).padStart(2, "0")}:${String(job.clockMinute ?? 0).padStart(2, "0")} ${job.timeZone || "UTC"}`}</p>
+              {isReminder ? <p className="text-sm text-muted">{job.lastStatus === "ran" ? "Completed once" : "Due once at"} · <time dateTime={job.lastRunAt ?? job.nextRunAt}>{new Date(job.lastRunAt ?? job.nextRunAt).toLocaleString()}</time></p> : <p className="text-sm text-muted">{job.clockHour == null ? `Every ${job.intervalMinutes} minutes` : `Daily at ${String(job.clockHour).padStart(2, "0")}:${String(job.clockMinute ?? 0).padStart(2, "0")} ${job.timeZone || "UTC"}`}</p>}
               {blocked ? <p className="text-sm text-danger">{bot?.archived ? "Agent archived" : "Agent unavailable"}</p> : <p className="text-sm text-muted">Next due in your local time <time dateTime={job.nextRunAt}>{new Date(job.nextRunAt).toLocaleString()}</time></p>}
               {job.chatId && ws.chats.some((chat) => chat.id === job.chatId) && <a className="underline" href={conversationSharePath(job.chatId, ["chat"])}>Open conversation</a>}
               {job.lastQueuedRunId && <p>Last occurrence: {ws.runs.find((run) => run.id === job.lastQueuedRunId)?.state ?? "Run record unavailable"}</p>}
-              {job.lastRunAt && <p>Last execution finished: {new Date(job.lastRunAt).toLocaleString()} · Objective {job.lastVerification === "verified" ? "verified" : "not verified"}</p>}
+              {job.lastRunAt && <p>{isReminder ? "Reminder recorded: " : "Last execution finished: "}{new Date(job.lastRunAt).toLocaleString()}{!isReminder ? " · Objective " + (job.lastVerification === "verified" ? "verified" : "not verified") : ""}</p>}
               {job.lastAttemptAt && <p>Last attempt: {new Date(job.lastAttemptAt).toLocaleString()}</p>}
               {job.lastAdmissionError === undefined && job.lastError && job.lastError !== job.lastExecutionError && <p className="text-sm text-danger"><span>Saved status: </span><span>{job.lastError}</span></p>}
               {job.lastAdmissionError && <p className="text-sm text-danger"><span>Next occurrence: </span><span>{job.lastAdmissionError}</span></p>}
@@ -970,8 +970,8 @@ export function FleetPanel({
                   {ws.agents.filter((agent) => !agent.archived).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </select>
               </label>}
-              <button type="button" disabled={!job.enabled && (blocked || ws.halted)} className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, !job.enabled))}>{job.enabled ? "Turn off" : "Turn on for next occurrence"}</button>
-              {!job.enabled && !blocked && job.nextRunAt < new Date().toISOString() && <button type="button" disabled={ws.halted} className="ml-2 min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, true, new Date().toISOString(), true))}>Queue one missed occurrence on next check</button>}
+              <button type="button" disabled={!job.enabled && (blocked || ws.halted || (isReminder && job.lastStatus === "ran"))} className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, !job.enabled))}>{job.enabled ? "Turn off" : "Turn on for next occurrence"}</button>
+              {!isReminder && !job.enabled && !blocked && job.nextRunAt < new Date().toISOString() && <button type="button" disabled={ws.halted} className="ml-2 min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, true, new Date().toISOString(), true))}>Queue one missed occurrence on next check</button>}
             </li>
           ); })}
         </ul>

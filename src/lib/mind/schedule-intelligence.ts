@@ -194,10 +194,10 @@ function resolveDate(text: string, at: string, timeZone: string): { dueAt: strin
         const target = WEEKDAYS.indexOf(weekday[1]);
         const current = new Date(Date.UTC(today.year, today.month - 1, today.day)).getUTCDay();
         let offset = (target - current + 7) % 7;
-        if (offset === 0 || weekday[0].startsWith("next")) offset += 7;
+        if (offset === 0 && weekday[0].startsWith("next")) offset = 7;
         day = addDays(today, offset); dateKind = "inferred";
       } else if (/\bnext week\b|\bthis week\b|\bnext month\b/.test(lower)) {
-        dateKind = "unknown";
+        dateKind = "suggested";
       } else if (/\bend of (?:the )?month\b/.test(lower)) {
         const last = new Date(Date.UTC(today.year, today.month, 0));
         day = { year: last.getUTCFullYear(), month: last.getUTCMonth() + 1, day: last.getUTCDate() }; dateKind = "inferred";
@@ -252,7 +252,13 @@ function indexMessage(chat: Workspace["chats"][number], message: Workspace["chat
   if (candidate) {
     const date = resolveDate(candidate.description, message.at, timeZone);
     candidate = { ...candidate, ...date, timeZone };
-    if (candidate.dueAt && Date.parse(candidate.dueAt) < Date.parse(message.at)) candidate = { ...candidate, dueAt: null, dateKind: "unknown", confidence: "low" };
+    if (candidate.dueAt && Date.parse(candidate.dueAt) < Date.parse(message.at)) {
+      const dueParts = localParts(new Date(candidate.dueAt), timeZone);
+      const messageParts = localParts(new Date(message.at), timeZone);
+      const sameLocalDay = dueParts.year === messageParts.year && dueParts.month === messageParts.month && dueParts.day === messageParts.day;
+      if (sameLocalDay && candidate.timeKind === "suggested") candidate = { ...candidate, dueAt: zonedInstant(dueParts.year, dueParts.month, dueParts.day, 17, 0, timeZone) };
+      else candidate = { ...candidate, dueAt: null, dateKind: "unknown", confidence: "low" };
+    }
     if (candidate.confidence === "low") candidate = null;
   }
   return {
@@ -335,12 +341,13 @@ export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOSt
     } else groups.push({ candidate: item.candidate, sources: [source] });
   }
   const existing = state.suggestions;
+  const activeSourceIds = new Set(nextIndex.map(entry => entry.chatId + ":" + entry.messageId));
   const suggestions: ScheduleSuggestion[] = [];
   for (const group of groups) {
     const c = group.candidate;
     const key = suggestionKey(c.title, c.dueAt);
     const match = existing.find(item => item.dedupeKey === key || sameCandidate(item, c.dueAt, c.terms));
-    const sourceList = [...new Map([...(match?.sources ?? []), ...group.sources].map(source => [source.chatId + ":" + source.messageId, source])).values()].slice(0, 30);
+    const sourceList = [...new Map([...(match?.sources ?? []).filter(source => activeSourceIds.has(source.chatId + ":" + source.messageId)), ...group.sources].map(source => [source.chatId + ":" + source.messageId, source])).values()].slice(0, 30);
     const duplicateSchedule = ws.schedules.some(job => job.kind === "reminder" && normalise(job.name) === normalise(c.title) &&
       (!c.dueAt || Math.abs(Date.parse(job.nextRunAt) - Date.parse(c.dueAt)) < 10 * 60_000));
     if (duplicateSchedule && !match) continue;
@@ -355,7 +362,6 @@ export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOSt
       ...(match?.scheduleId ? { scheduleId: match.scheduleId } : {}),
     });
   }
-  const activeSourceIds = new Set(nextIndex.map(entry => entry.chatId + ":" + entry.messageId));
   for (const item of existing) {
     if (suggestions.some(next => next.id === item.id)) continue;
     const sources = item.sources.filter(source => activeSourceIds.has(source.chatId + ":" + source.messageId));

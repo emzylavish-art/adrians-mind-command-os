@@ -12,6 +12,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
 }) {
   const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [titles, setTitles] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const pending = state.suggestions.filter(item => item.status === "pending");
   const selectable = ws.chats.filter(chat => !chat.temporary).sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
@@ -19,7 +20,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
     const field = state.settings.scope === "exclude_selected" ? "excludedChatIds" : "selectedChatIds";
     const current = field === "selectedChatIds" ? state.settings.selectedChatIds : state.settings.excludedChatIds;
     const next = checked ? [...new Set([...current, id])] : current.filter(value => value !== id);
-    setWs(prev => updateScheduleDiscoverySettings(prev, field === "selectedChatIds" ? { selectedChatIds: next } : { excludedChatIds: next }));
+    setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, field === "selectedChatIds" ? { selectedChatIds: next } : { excludedChatIds: next }), new Date().toISOString(), true));
   };
   const approve = (suggestionId: string) => {
     const suggestion = state.suggestions.find(item => item.id === suggestionId);
@@ -28,7 +29,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
     const dueAt = scheduleDateTimeToIso(value, suggestion.timeZone);
     if (!dueAt || Date.parse(dueAt) <= Date.now()) { setError("Choose a future date and time before approving this reminder."); return; }
     const now = new Date().toISOString();
-    const created = addReminderSchedule(ws, suggestion.title, dueAt, suggestion.timeZone, suggestion.description, suggestion.id, now);
+    const created = addReminderSchedule(ws, (titles[suggestionId] ?? suggestion.title).trim(), dueAt, suggestion.timeZone, suggestion.description, suggestion.id, now);
     if (!created.ok) { setError(created.error); return; }
     setError("");
     setWs(setScheduleSuggestionStatus(created.ws, suggestionId, "approved", now, created.job.id));
@@ -44,7 +45,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1 text-xs font-semibold text-muted">Conversation scan scope
-          <select aria-label="Conversation scan scope" value={state.settings.scope} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => updateScheduleDiscoverySettings(prev, { scope: event.target.value as ScheduleDiscoveryScope }))}>
+          <select aria-label="Conversation scan scope" value={state.settings.scope} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { scope: event.target.value as ScheduleDiscoveryScope }), new Date().toISOString(), true))}>
             <option value="disabled">Disabled (default)</option>
             <option value="current_only">Current conversation</option>
             <option value="all_non_archived">All non-archived conversations</option>
@@ -61,7 +62,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
         <span>Schedule timezone: {state.settings.timeZone}</span>
-        <button type="button" className="min-h-8 rounded border border-line px-2" onClick={() => setWs(prev => updateScheduleDiscoverySettings(prev, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }))}>Use device timezone</button>
+        <button type="button" className="min-h-8 rounded border border-line px-2" onClick={() => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }), new Date().toISOString(), true))}>Use device timezone</button>
       </div>
       {state.settings.scope === "selected" || state.settings.scope === "exclude_selected" ? (
         <div className="mt-3 max-h-44 space-y-2 overflow-y-auto rounded-panel border border-line p-2">
@@ -88,6 +89,9 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
               <span className="text-[11px] text-muted">{suggestion.dateKind} date · {suggestion.timeKind} time</span>
             </div>
             <p className="mt-1 text-sm text-muted">{suggestion.description}</p>
+            <label className="mt-3 block text-xs font-semibold text-muted">Reminder title
+              <input value={titles[suggestion.id] ?? suggestion.title} onChange={event => setTitles(prev => ({ ...prev, [suggestion.id]: event.target.value }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" />
+            </label>
             <label className="mt-3 block text-xs font-semibold text-muted">Proposed date and time ({suggestion.timeZone})
               <input type="datetime-local" value={input} onChange={event => setEdits(prev => ({ ...prev, [suggestion.id]: event.target.value }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" />
             </label>
