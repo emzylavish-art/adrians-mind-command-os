@@ -4,7 +4,6 @@ import { connectorTokenSecretStatus, decryptSecret, encryptSecret } from "./conn
 import { resolveAndPinMcpHostname, pinnedHttpFetch } from "./mcp/http-dns-pin.ts";
 import { managedBrowserHeight, managedBrowserWidth, type BrowserInput, type BrowserPhase, type ManagedFrame } from "./managed-browser.ts";
 
-const HYPERBROWSER_CONNECTOR = "hyperbrowser_api";
 const HYPERBROWSER_API = "https://api.hyperbrowser.ai";
 const SCREEN = { width: managedBrowserWidth, height: managedBrowserHeight };
 const SESSION_TIMEOUT_MINUTES = 15;
