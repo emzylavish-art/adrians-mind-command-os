@@ -137,6 +137,9 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
     overflow: auto !important;
     z-index: 80 !important;
   }
+  #mind-workspace #chat-thread form.thread-composer .composer-expand-toggle {
+    display: none !important;
+  }
   #mind-workspace #chat-thread form.thread-composer > .thread-draft {
     min-height: 2.75rem !important;
     max-height: 3rem !important;

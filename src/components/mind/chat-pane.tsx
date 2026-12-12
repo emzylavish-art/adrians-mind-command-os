@@ -759,7 +759,7 @@ export function ChatPane({
             for (const file of files.slice(0, 4)) onAddImageFile(file);
           }}
         >
-          <button type="button" className="min-h-9 self-end rounded-full px-3 text-xs md:hidden" aria-expanded={composerExpanded} onClick={() => setComposerExpanded((value) => !value)}>{composerExpanded ? "Compact draft" : "Expand draft"}</button>
+          <button type="button" className="composer-expand-toggle min-h-9 self-end rounded-full px-3 text-xs md:hidden" aria-expanded={composerExpanded} onClick={() => setComposerExpanded((value) => !value)}>{composerExpanded ? "Compact draft" : "Expand draft"}</button>
           {canStop && (
             <div className="mb-2 flex justify-end">
               <button type="button" className="chat-pill min-h-11 border border-line px-3 text-sm" data-testid="stop-reply" onClick={onStop}>Stop this reply</button>
