@@ -177,7 +177,7 @@ test("featured Hyperbrowser and Browserless cards are discoverable but never rep
 test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable without being represented as connected",()=>{
  const expected=[
   ["Hyperbrowser","hyper browser","https://www.hyperbrowser.ai/"],
-  ["Hyperbrowser MCP (local stdio)","hyperbrowser mcp local stdio","https://github.com/hyperbrowserai/mcp"],
+  ["Hyperbrowser MCP (local stdio)","hyperbrowser mcp local stdio","https://www.hyperbrowser.ai/"],
   ["Tiny Browser (Chrome extension bridge)","tiny browser","https://github.com/TheAdamLabs/tiny-browser"],
   ["Browserbase MCP","browserbase","https://www.browserbase.com/mcp"],
   ["Playwright","playwright browser automation","https://playwright.dev/"],
@@ -188,6 +188,10 @@ test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable wi
   assert.equal(item.endpoint,"",title+" must not look preconnected");
   assert.equal(item.website,website);
   assert.equal(item.category,"Browser automation");
+  if(title==="Hyperbrowser" || title==="Hyperbrowser MCP (local stdio)") {
+    assert.equal(item.accountUrl,"https://app.hyperbrowser.ai/signup");
+  }
+  if(title==="Hyperbrowser MCP (local stdio)") assert.equal(item.repository,"https://github.com/hyperbrowserai/mcp");
   if(title==="Hyperbrowser" || title==="Hyperbrowser MCP (local stdio)") {
     assert.equal(item.accountUrl,"https://app.hyperbrowser.ai/signup");
   }
