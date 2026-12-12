@@ -22,8 +22,16 @@ export function resolveActiveModelDisplay(input: {
     : input.providerOptions.find((option) => option.id === input.effectiveProvider)?.label
       ?? input.logicRoutes.find((option) => option.id === input.effectiveProvider)?.label
       ?? "Selected module unavailable";
+  const selectedRouteModel = selectedOrchestratorModule?.routeKey?.split(":").slice(1).join(":");
+  const selectedOrchestratorLabel = selectedOrchestratorModule?.id === "openrouter"
+    ? `OpenRouter · ${selectedRouteModel || "model not selected"}`
+    : selectedOrchestratorModule?.id === "nemotron"
+      ? `Nemotron · ${selectedRouteModel || "free model"}`
+      : selectedOrchestratorModule?.id === "ollama"
+        ? `Local model · ${selectedRouteModel || "model not selected"}`
+        : selectedOrchestratorModule?.label ?? "Choose a connected model";
   const controlsModelLabel = input.mode === "orchestrator"
-    ? `Orchestrator · ${selectedOrchestratorModule?.label ?? "Choose a connected model"}`
+    ? `Orchestrator · ${selectedOrchestratorLabel}`
     : directControlsModelLabel;
   const orchestratorFreeOnly = selectedOrchestratorModule?.cost === "free" || selectedOrchestratorModule?.cost === "local";
   const researchFreeOnly = input.mode === "orchestrator"
