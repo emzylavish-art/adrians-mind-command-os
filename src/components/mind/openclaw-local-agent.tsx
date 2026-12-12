@@ -10,7 +10,7 @@ type ResearchReply = { ok: boolean; repository?: string; analysis?: string; mode
 function localError(error: unknown): string {
   const detail = error instanceof Error ? error.message : "";
   if (/fetch|network|load failed|cors|private network/i.test(detail)) {
-    return "The local bridge could not be reached. Run the Adrian OpenClaw bridge on the same computer as this browser, then allow this site to access the local network when the browser asks.";
+    return "The local bridge could not be reached. Run the Adrian OpenClaw bridge on this computer, or keep the SSH tunnel to your VPS open, then allow this site to access the local network when the browser asks.";
   }
   return detail || "The local OpenClaw request failed.";
 }
@@ -122,7 +122,7 @@ export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: strin
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
         <h3 className="font-semibold">OpenClaw · Local research agent</h3>
-        <p className="mt-1 text-sm text-muted">Runs through your own OpenClaw Gateway on this computer. The Gateway token stays in the local bridge process and is never entered into this page.</p>
+        <p className="mt-1 text-sm text-muted">Runs through your own OpenClaw Gateway on this computer, or on an owner-controlled VPS reached through an SSH tunnel. The Gateway token stays in the local bridge process and is never entered into this page.</p>
         <details className="mt-3 rounded-lg border border-line p-3" data-testid="openclaw-install-guide">
           <summary className="min-h-11 cursor-pointer font-medium">Install and configure OpenClaw on your computer or VPS</summary>
           <div className="mt-3 space-y-3 text-sm">
