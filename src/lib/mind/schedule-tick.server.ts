@@ -4,6 +4,7 @@ import type { WorkerPass } from "./worker-pass.ts";
 export async function handleScheduleTick(request: Request, deps: {
   token?: string;
   pass?: () => Promise<WorkerPass>;
+  notifications?: () => Promise<unknown>;
 } = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   if (request.method !== "POST" && request.method !== "GET") return json({ ok: false, error: "Method not allowed." }, 405);
@@ -23,7 +24,22 @@ export async function handleScheduleTick(request: Request, deps: {
       if (!sql.transaction) throw new Error("Shared execution storage is unavailable.");
       return runLocalSchedulePass(sql, new Date().toISOString(), "hosted-schedule-worker", readHaltState, "hosted-worker");
     });
-    return json({ ok: true, execution: "bounded local tools only; model and external operations require separate reviewed execution", summary: await pass() });
+    const summary = await pass();
+    let notifications: unknown;
+    if (request.method === "GET") {
+      try {
+        const deliver = deps.notifications || (async () => {
+          const { getSql } = await import("../db.ts");
+          const { runNotificationPass } = await import("./notification-delivery.server.ts");
+          const { notificationTransports } = await import("./notification-transports.server.ts");
+          return runNotificationPass(await getSql(), notificationTransports());
+        });
+        notifications = await deliver();
+      } catch {
+        notifications = { error: "Notification delivery could not be verified; the saved inbox items remain available." };
+      }
+    }
+    return json({ ok: true, execution: "bounded local tools only; model and external operations require separate reviewed execution", summary, ...(notifications !== undefined ? { notifications } : {}) });
   } catch {
     return json({ ok: false, error: "The schedule pass could not be verified. No completion was assumed." }, 503);
   }

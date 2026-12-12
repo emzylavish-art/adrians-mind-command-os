@@ -65,3 +65,30 @@ test("unsupported methods fail closed", async () => {
   const response = await handleScheduleTick(new Request("https://example.test/api/mind/schedules/tick", { method: "PUT" }));
   assert.equal(response.status, 405);
 });
+
+test("hourly hosted schedule pass delivers newly recorded inbox notices", async () => {
+  const order: string[] = [];
+  const token = "cron-secret-for-tests-only-0123456789abcdef";
+  const response = await handleScheduleTick(new Request("https://example.test/api/mind/schedules/tick", {
+    method: "GET", headers: { authorization: "Bearer " + token },
+  }), {
+    token,
+    pass: async () => { order.push("schedule"); return summary; },
+    notifications: async () => { order.push("notifications"); return { checked: 1, accepted: 1, rejected: 0, unknown: 0 }; },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(order, ["schedule", "notifications"]);
+  const body = await response.json() as { notifications: { accepted: number } };
+  assert.equal(body.notifications.accepted, 1);
+});
+
+test("notification delivery failure does not mark a completed schedule pass as failed", async () => {
+  const token = "cron-secret-for-tests-only-0123456789abcdef";
+  const response = await handleScheduleTick(new Request("https://example.test/api/mind/schedules/tick", {
+    method: "GET", headers: { authorization: "Bearer " + token },
+  }), { token, pass: async () => summary, notifications: async () => { throw new Error("provider unavailable"); } });
+  assert.equal(response.status, 200);
+  const body = await response.json() as { ok: boolean; notifications: { error: string } };
+  assert.equal(body.ok, true);
+  assert.match(body.notifications.error, /inbox items remain available/i);
+});
