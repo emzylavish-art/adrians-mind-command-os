@@ -187,6 +187,7 @@ import { formatMicCaptureError, VOICE_CONNECTION_DROPPED } from "@/lib/mind/voic
 import {
   keyboardEventTargets,
   keyboardPathHasOpenDialog,
+  isEditableKeyboardTarget,
   matchesVoiceToggleShortcut,
   voiceMicAriaLabel,
   VOICE_TOGGLE_SHORTCUT,
@@ -848,6 +849,17 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     return !["section", "chat", "project", "file", "bot", "agentId"].some((key) => params.has(key));
   });
   const [view, setViewState] = useState<View>("command");
+  const viewHistoryRef = useRef<{ current: View; back: View[]; forward: View[]; skipNext: boolean }>({ current: "command", back: [], forward: [], skipNext: false });
+  useEffect(() => {
+    const history = viewHistoryRef.current;
+    if (history.skipNext) { history.skipNext = false; history.current = view; return; }
+    if (history.current !== view) {
+      history.back.push(history.current);
+      if (history.back.length > 50) history.back.shift();
+      history.forward = [];
+      history.current = view;
+    }
+  }, [view]);
   const [workspaceReturn, setWorkspaceReturn] = useState<
     { surface: "controls"; origin: View } |
     { surface: "connected"; origin: "command" | "chat" | "build" } |
@@ -980,6 +992,30 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   function setView(next: View) {
     setWorkspaceReturn((entry) => entry?.surface === next ? entry : null);
     setViewState(next);
+  }
+  function navigateViewBack() {
+    const history = viewHistoryRef.current;
+    const previous = history.back.pop();
+    if (!previous) { setNotice("There is no earlier Adrian workspace surface."); return false; }
+    history.forward.push(history.current);
+    history.current = previous;
+    history.skipNext = true;
+    setView(previous);
+    setNavOpen(false);
+    closeMenus();
+    return true;
+  }
+  function navigateViewForward() {
+    const history = viewHistoryRef.current;
+    const next = history.forward.pop();
+    if (!next) { setNotice("There is no later Adrian workspace surface."); return false; }
+    history.back.push(history.current);
+    history.current = next;
+    history.skipNext = true;
+    setView(next);
+    setNavOpen(false);
+    closeMenus();
+    return true;
   }
   const [imagineEdit, setImagineEdit] = useState<{ image: string; source: EditableImage; chatId: string | null; draftScope: string; text: string; operationId: string; result?: ImageAttachment; returnFocus: HTMLElement | null } | null>(null);
   const [imagineEditError, setImagineEditError] = useState<string | null>(null);
@@ -2366,14 +2402,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        const socialHost = keyboardEventTargets(event).some((node) => node instanceof Element && node.matches("[data-adrian-social]"));
-        if (socialHost || keyboardPathHasOpenDialog(event)) return;
-        event.preventDefault();
-        closeMenus("palette");
-        setPaletteOpen(true);
-        searchRef.current?.focus();
-      }
       if (event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof Element && event.target.closest("dialog[open]")) && !keyboardPathHasOpenDialog(event)) {
         if (speakStageOpenRef.current && !speakMinimized) {
           event.preventDefault();
@@ -2386,6 +2414,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
           closeVoiceOverlayRef.current();
           return;
         }
+        if (busy && active && !isEditableKeyboardTarget(event.target, event)) {
+          event.preventDefault();
+          window.dispatchEvent(new Event("mind:stop-generation"));
+          return;
+        }
         closeMenus();
         setNavOpen(false);
       }
@@ -2396,7 +2429,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [speakMinimized]);
+  }, [speakMinimized, busy, active]);
 
   useEffect(() => {
     const hold = createHoldToTalkController({
@@ -6746,6 +6779,7 @@ ${message.content}`;
       catch { return false; }
     });
     const target = editor instanceof HTMLElement ? editor : event.target instanceof HTMLElement ? event.target : null;
+    if (editor && !["send", "queue", "background", "focusComposer"].includes(id)) return false;
     if (id === "send" || id === "queue" || id === "background") {
       const composer = target?.matches("textarea") ? target.closest<HTMLFormElement>("form[data-mind-chat-composer]") : null;
       if (!composer || !["command", "chat"].includes(view)) return false;
@@ -6756,7 +6790,35 @@ ${message.content}`;
     }
     const socialHost = elements.some((node) => node.matches("[data-adrian-social]"));
     if (editor && socialHost) return false;
+    if (id === "commandPalette" || id === "searchChats") {
+      closeMenus("palette"); setPaletteOpen(true); searchRef.current?.focus(); return true;
+    }
     if (id === "newChat") { openChat(); return true; }
+    if (id === "settings") { setSettingsPane(null); setView("settings"); setNavOpen(false); closeMenus(); return true; }
+    if (id === "toggleSidebar") { setRailCollapsed(value => !value); return true; }
+    if (id === "scheduleCentre") { setView("scheduled"); setNavOpen(false); closeMenus(); return true; }
+    if (id === "focusComposer") { window.dispatchEvent(new Event("mind:focus-composer")); return true; }
+    if (id === "modelPicker") { closeMenus(); setView(active ? "chat" : "command"); setControlsOpen(true); setModelRowsOpen(true); setNavOpen(false); return true; }
+    if (id === "retryGeneration") {
+      if (!active || busy) { setNotice("Retry is available after a response finishes in an open conversation."); return true; }
+      window.dispatchEvent(new Event("mind:retry-last-message")); return true;
+    }
+    if (id === "stopGeneration") {
+      if (!busy || !active) { setNotice("No response is currently running."); return true; }
+      window.dispatchEvent(new Event("mind:stop-generation")); return true;
+    }
+    if (id === "navigateBack") { navigateViewBack(); return true; }
+    if (id === "navigateForward") { navigateViewForward(); return true; }
+    if (id === "fontIncrease" || id === "fontDecrease" || id === "fontReset") {
+      const current = readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY));
+      const levels = [100, 125, 150, 200] as const;
+      const index = Math.max(0, levels.indexOf(current.textScale));
+      const textScale = id === "fontReset" ? 100 : id === "fontIncrease" ? levels[Math.min(levels.length - 1, index + 1)] : levels[Math.max(0, index - 1)];
+      preferenceStorage.setItem(ACCESSIBILITY_KEY, JSON.stringify({ ...current, textScale }));
+      applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY)));
+      setNotice("Workspace text size: " + textScale + "%.");
+      return true;
+    }
     if (id === "branch") {
       if (!active?.messages.length || busy) { setNotice("Open a completed conversation to branch it."); return true; }
       const branchId = crypto.randomUUID();
@@ -6769,8 +6831,9 @@ ${message.content}`;
     }
     if (id === "documents") { setLibraryBand("files"); setView("files"); }
     else if (id === "build") setView("build");
-    else { setSettingsPane(id === "pets" ? "bits" : null); setView("settings"); }
-    setNavOpen(false); return true;
+    else if (id === "pets") { setSettingsPane("bits"); setView("settings"); }
+    else return false;
+    setNavOpen(false); closeMenus(); return true;
   };
   useEffect(() => {
     function handle(event: KeyboardEvent) {

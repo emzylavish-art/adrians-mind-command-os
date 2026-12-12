@@ -383,10 +383,24 @@ export function ChatPane({
     .map((label) => ({ label, items: visible.filter((chat) => chatBucket(chat) === label) }))
     .filter((group) => group.items.length > 0);
   const transcript = useRef<HTMLDivElement>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const turns = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const previousScrollTop = useRef(0);
   const lastScrollInput = useRef(-Infinity);
+  useEffect(() => {
+    const focusComposer = () => composerInput.current?.focus();
+    const stopGeneration = () => onStop();
+    const retryGeneration = () => onRetry();
+    window.addEventListener("mind:focus-composer", focusComposer);
+    window.addEventListener("mind:stop-generation", stopGeneration);
+    window.addEventListener("mind:retry-last-message", retryGeneration);
+    return () => {
+      window.removeEventListener("mind:focus-composer", focusComposer);
+      window.removeEventListener("mind:stop-generation", stopGeneration);
+      window.removeEventListener("mind:retry-last-message", retryGeneration);
+    };
+  }, [onStop, onRetry]);
   const [detached, setDetached] = useState(false);
   const chatId = active?.id;
   const [expandedHistory, setExpandedHistory] = useState<{ chatId?: string; count: number }>();
@@ -586,8 +600,49 @@ export function ChatPane({
         </details>
         <div
           ref={transcript}
+          tabIndex={0}
+          role="region"
+          aria-label="Conversation history. Use arrow keys to scroll and Ctrl or Command plus End to jump to the latest message."
+          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Control+End Meta+End"
+          data-testid="conversation-scroll-area"
           data-following={!detached}
-          className="transcript-pane min-h-0 flex-1 overflow-auto p-4"
+          className="transcript-pane min-h-0 flex-1 overflow-auto p-4 focus-visible:outline focus-visible:outline-2"
+          onClick={(event) => {
+            const target = event.target;
+            if (target instanceof Element && target.closest("button, a, input, textarea, select, [contenteditable='true'], [role='menu'], [role='menuitem']")) return;
+            event.currentTarget.focus({ preventScroll: true });
+          }}
+          onWheel={(event) => {
+            const pane = event.currentTarget;
+            if (event.shiftKey && pane.scrollWidth > pane.clientWidth) {
+              event.preventDefault();
+              pane.scrollLeft += event.deltaY || event.deltaX;
+              noteScrollInput();
+            }
+          }}
+          onKeyDown={(event) => {
+            const target = event.target;
+            if (target instanceof Element && target.closest("button, a, input, textarea, select, [contenteditable='true'], [role='menu'], [role='menuitem'], [data-shortcut-capture='true']")) return;
+            const pane = event.currentTarget;
+            const step = 56;
+            if ((event.ctrlKey || event.metaKey) && event.key === "End") {
+              event.preventDefault();
+              following.current = true;
+              lastScrollInput.current = -Infinity;
+              setDetached(false);
+              pane.scrollTop = pane.scrollHeight;
+              previousScrollTop.current = pane.scrollTop;
+              savePosition(pane.scrollTop);
+            } else if (event.key === "ArrowUp") { pane.scrollTop -= step; event.preventDefault(); }
+            else if (event.key === "ArrowDown") { pane.scrollTop += step; event.preventDefault(); }
+            else if (event.key === "ArrowLeft" && pane.scrollWidth > pane.clientWidth) { pane.scrollLeft -= step; event.preventDefault(); }
+            else if (event.key === "ArrowRight" && pane.scrollWidth > pane.clientWidth) { pane.scrollLeft += step; event.preventDefault(); }
+            else if (event.key === "PageUp") { pane.scrollTop -= pane.clientHeight * 0.85; event.preventDefault(); }
+            else if (event.key === "PageDown") { pane.scrollTop += pane.clientHeight * 0.85; event.preventDefault(); }
+            else if (event.key === "Home") { pane.scrollTop = 0; event.preventDefault(); }
+            else if (event.key === "End") { pane.scrollTop = pane.scrollHeight; event.preventDefault(); }
+            else if (event.key === " ") { pane.scrollTop += pane.clientHeight * 0.85; event.preventDefault(); }
+          }}
           onWheelCapture={noteScrollInput}
           onTouchMoveCapture={noteScrollInput}
           onPointerDown={(event) => { if (event.target === event.currentTarget) noteScrollInput(); }}
@@ -855,6 +910,8 @@ export function ChatPane({
           <div className="thread-draft">
           {onPickModule && (!active || active.messages.length === 0) ? <ModuleSuggestions draft={draft} onPick={onPickModule} /> : null}
           <textarea
+            ref={composerInput}
+            data-testid="chat-composer-input"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
