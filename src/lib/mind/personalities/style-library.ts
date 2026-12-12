@@ -102,3 +102,43 @@ export function applySavedStyle(ws: Workspace, chatId: string, id: string, now =
     } : chat),
   };
 }
+
+export function createSavedStyleHandlers(input: {
+  ws: Workspace;
+  activeChatId: string | null;
+  setWs: (value: Workspace | ((previous: Workspace) => Workspace)) => void;
+  setNotice: (message: string) => void;
+}) {
+  return {
+    styleLibrary: input.ws.styleLibrary ?? [],
+    onSaveCustomStyle(draft: CustomStyleDraft) {
+      const now = new Date().toISOString();
+      const result = createSavedStyle(input.ws, draft, now);
+      if (!result.ok) { input.setNotice(result.error); return; }
+      input.setWs(input.activeChatId ? applySavedStyle(result.ws, input.activeChatId, result.style.id, now) : result.ws);
+      input.setNotice("Saved reusable style " + result.style.name + ". It is now available in this account’s style library.");
+    },
+    onApplySavedStyle(id: string) {
+      if (input.activeChatId) input.setWs(previous => applySavedStyle(previous, input.activeChatId!, id));
+    },
+    onDuplicateSavedStyle(id: string) {
+      const result = duplicateSavedStyle(input.ws, id);
+      if (!result.ok) { input.setNotice(result.error); return; }
+      input.setWs(result.ws);
+      input.setNotice("Duplicated " + result.style.name + " in your reusable style library.");
+    },
+    onDeleteSavedStyle(id: string) {
+      input.setWs(previous => deleteSavedStyle(previous, id));
+      input.setNotice("Removed the library entry. Existing conversation style snapshots are preserved.");
+    },
+    onToggleSavedStyleFavorite(id: string) {
+      input.setWs(previous => toggleSavedStyleFavorite(previous, id));
+    },
+    onUpdateSavedStyle(id: string, draft: CustomStyleDraft) {
+      const result = updateSavedStyle(input.ws, id, draft);
+      if (!result.ok) { input.setNotice(result.error); return; }
+      input.setWs(result.ws);
+      input.setNotice("Updated the library version. Existing conversations keep their snapshots until you apply the updated style.");
+    },
+  };
+}

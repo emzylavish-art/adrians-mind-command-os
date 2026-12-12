@@ -1,6 +1,7 @@
 import { workflowKind } from "./workflow-skills.ts";
 import { emptyScheduleDiscovery, normalizeScheduleDiscovery } from "./schedule-intelligence.ts";
 import { normalizeSavedStyles } from "./personalities/style-library.ts";
+export { createSavedStyleHandlers } from "./personalities/style-library.ts";
 import { mergeUsageEntries } from "./usage-ledger.ts";
 import { readPdfEvidenceIndex } from "./pdf-evidence.ts";
 import { readExecutionEvidence } from "./execution-evidence.ts";
