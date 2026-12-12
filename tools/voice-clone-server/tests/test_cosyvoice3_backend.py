@@ -67,8 +67,14 @@ def test_unconfigured_backend_does_not_download_or_import_model(tmp_path, monkey
     backend = CosyVoice3Backend(data_dir=str(tmp_path), model_dir=str(tmp_path / "missing"), load_enabled=True)
     assert backend.health()["ok"] is False
     assert "automatic model downloads are disabled" in backend.health()["load_error"].lower()
-    with pytest.raises(RuntimeError, match="weights"):
-        backend.tts(voice_id="missing", text="Hello.")
+    with pytest.raises(RuntimeError, match="automatic model downloads are disabled"):
+        backend.create_voice(
+            voice_id="loc_testvoice",
+            name="No model",
+            profile_id=None,
+            audio=b"x",
+            filename="sample.wav",
+        )
 
 
 def test_invalid_reference_audio_is_rejected(tmp_path):
