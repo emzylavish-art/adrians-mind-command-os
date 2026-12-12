@@ -14,6 +14,9 @@ describe("conversation personalities", () => {
     assert.match(personalityInstruction("evil-ai"), /EVIL AI STYLE/);
     assert.notEqual(personalityInstruction("uncensored"), personalityInstruction("evil-ai"));
     assert.notEqual(personalityInstruction("unhinged"), personalityInstruction("evil-ai"));
+    const builtIns = CONVERSATIONAL_PERSONALITIES.filter((item) => item.id !== "custom");
+    assert.equal(new Set(builtIns.map((item) => item.systemInstruction)).size, 140);
+    assert.ok(builtIns.every((item) => item.category && item.description && item.keywords?.length));
   });
 
   it("puts the selected style in the Direct system message", () => {
