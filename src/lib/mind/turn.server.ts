@@ -126,6 +126,8 @@ export type TurnBody = {
   memoryPolicyRevision?: unknown;
   contextPolicy?: unknown;
   projectContext?: unknown;
+  /** Internal server-only field populated from the authenticated owner's reviewed skill assignments. */
+  reviewedInstructionContext?: string;
 };
 
 function loadParsedControls(value: unknown) { const parsed = parseModelControls(value); return parsed.ok ? parsed.controls : {}; }
@@ -151,7 +153,7 @@ function directTurnContext(body: TurnBody, text: string, history: HistoryInputMe
   const sized = checkTurnSize({ text, history, memoryContext, images });
   if (!sized.ok) return sized;
   const assembled = assembleTurn({ text, history, images, memory: body.memory === "on" ? "on" : "off", memoryContext,
-    personalityId: body.personalityId, customPersonality: body.customPersonality, modeInstruction: body.modeInstruction, botKnowledge: body.botKnowledge, skillApplications: body.skillApplications, projectContext: body.projectContext, knowledgePassages: body.knowledgePassages, projectInstructions: body.projectInstructions, contextOptions: { model: selected.model ?? (typeof body.requestedModel === "string" ? body.requestedModel : undefined), contextWindowTokens: selected.capabilities?.contextWindowTokens, maxInputTokens: selected.capabilities?.maxInputTokens, outputTokens: loadParsedControls(body.modelControls).answerTokens, supportsImages: selected.supportsImages === true, selectedImageMessageIds: Array.isArray(body.selectedImageMessageIds) ? body.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [] }, checkpoints: readCheckpoints(body.checkpoints), consultHelp });
+    personalityId: body.personalityId, customPersonality: body.customPersonality, modeInstruction: body.modeInstruction, botKnowledge: body.botKnowledge, skillApplications: body.skillApplications, projectContext: body.projectContext, knowledgePassages: body.knowledgePassages, projectInstructions: body.projectInstructions, reviewedInstructionContext: body.reviewedInstructionContext, contextOptions: { model: selected.model ?? (typeof body.requestedModel === "string" ? body.requestedModel : undefined), contextWindowTokens: selected.capabilities?.contextWindowTokens, maxInputTokens: selected.capabilities?.maxInputTokens, outputTokens: loadParsedControls(body.modelControls).answerTokens, supportsImages: selected.supportsImages === true, selectedImageMessageIds: Array.isArray(body.selectedImageMessageIds) ? body.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [] }, checkpoints: readCheckpoints(body.checkpoints), consultHelp });
   if (!assembled.ok) return assembled;
   const selectedHistory = assembled.messages.slice(1, -1).flatMap((message) => message.role === "user" || message.role === "assistant"
     ? [{ role: message.role, content: typeof message.content === "string" ? message.content : "[Historical image omitted: this route is text only.]" }]
@@ -588,7 +590,16 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   let primaryDispatchContext: MonetaryDispatchContext | undefined;
   let primaryReservationId: string | undefined;
   let primaryDispatched = false;
-  const markPrimaryDispatched = () => { primaryDispatched = true; markDispatched(); };
+  let reviewedInstructions: LoadedInstruction[] = [];
+  let reviewedInstructionsRecorded = false;
+  const markPrimaryDispatched = () => {
+    primaryDispatched = true;
+    markDispatched();
+    if (!reviewedInstructionsRecorded && reviewedInstructions.length > 0) {
+      reviewedInstructionsRecorded = true;
+      void recordLoadedInstructions(userId, reviewedInstructions, taskId).catch(() => undefined);
+    }
+  };
   const settlePrimary = (result: DispatchOutcome) => settleDispatchResult(userId, primaryReservationId, result);
   const preflight = async (context = primaryDispatchContext, onReserved?: (id: string | undefined) => void, reserve = true) => {
     if (request.signal.aborted) return json({ ok: false, error: "This send was canceled.", code: "user_stopped" }, 499);
@@ -608,6 +619,15 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     // A primary refusal cannot authorize whole-turn replay after a helper or local action ran.
     return reservation.ok ? null : json({ ok: false, error: reservation.error, approvalId: reservation.approvalId, ...(!anyDispatched ? { dispatched: false } : {}) }, reservation.status, reservation.retryAfter === undefined ? undefined : String(reservation.retryAfter));
   };
+  // Never trust instruction text from the browser. Resolve the exact current revision
+  // from this authenticated owner's reviewed assignments and the selected chat agent.
+  body = { ...body, reviewedInstructionContext: "" };
+  try {
+    reviewedInstructions = await resolveTurnInstructions(userId, body.chatId);
+    body = { ...body, reviewedInstructionContext: instructionContext(reviewedInstructions) };
+  } catch {
+    return json({ ok: false, error: "Owner-reviewed skill assignments could not be verified. Nothing was sent; refresh Skills and retry." }, 503);
+  }
   if (body.composerMode === "orchestrator") body = { ...body, provider: typeof body.orchestrator === "string" && body.orchestrator ? body.orchestrator : body.provider };
   const earlyLogic = resolveRequestedRoute({ logicRoute: body.logicRoute, provider: body.provider });
   if (!earlyLogic.ok) return json({ ok: false, error: earlyLogic.error }, 400);
