@@ -1,5 +1,6 @@
 import { AudioLines, Image, Monitor, Search, Cpu } from "lucide-react";
 import { ConnectorDirectory } from "./connector-directory";
+import { CloudBrowserSettings } from "./cloud-browser-settings";
 import { knownBrandLogo, officialFaviconUrl } from "@/lib/mind/connector-directory";
 import { rememberOAuthReturn } from "@/lib/mind/connectors/oauth-return";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -123,8 +124,12 @@ export function ServiceBoard({
   onChooseRemote,
   oauthReturnTo,
   temporaryDraft,
+  owner,
+  halted,
 }: {
   grokConfigured: boolean | null;
+  owner?: string | null;
+  halted?: boolean;
   providers?: { id: string; label: string; defaultModel: string; host: string; hasKey: boolean; status: string }[];
   savedMcp?: { id: string; label: string; host?: string; state: string; tools: { name: string }[] }[];
   onSetup: (message: string) => void;
@@ -400,6 +405,11 @@ export function ServiceBoard({
             return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy !== null} onClick={() => connectOauth(name)}>{action === "reconnect" ? "Reconnect" : "Connect"}</button>;
           }} />}</div>
           {configured.length > 0 && <section className="intelligence-group" aria-label="Configured but not verified"><h3>Configured · awaiting verification</h3><p className="text-sm text-muted">Credentials or tokens are present. This is not proof of a successful live connection.</p><div className="service-board plugin-links">{configured.filter(matchesSearch).map(renderService)}</div></section>}
+          {owner && owner !== "dev-user" && <section className="intelligence-group" aria-label="Hyperbrowser cloud browser" data-testid="hyperbrowser-cloud-browser">
+            <h3>Hyperbrowser cloud browser</h3>
+            <p className="mb-3 text-sm text-muted">Connect your Hyperbrowser API key to use hosted browser sessions without running a browser worker or VPS. Account authorization and live session health are shown separately.</p>
+            <CloudBrowserSettings owner={owner} halted={halted} />
+          </section>}
           <section className="intelligence-group" aria-label="Model providers">
             <h3>Model providers</h3>
             <div className="service-board plugin-links plugin-models-scroll">
