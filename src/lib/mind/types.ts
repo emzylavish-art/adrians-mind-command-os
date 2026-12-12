@@ -254,7 +254,7 @@ export type LocalFile = {
 };
 
 export type ScheduleDiscoveryScope = "disabled" | "current_only" | "all_non_archived" | "all" | "selected" | "exclude_selected";
-export type ScheduleSuggestionCategory = "task" | "meeting" | "payment" | "deadline" | "follow_up" | "personal";
+export type ScheduleSuggestionCategory = "task" | "meeting" | "appointment" | "payment" | "bill" | "deadline" | "follow_up" | "recurring" | "travel" | "event" | "personal" | "work" | "health" | "finance";
 export type ScheduleSuggestionCandidate = {
   title: string; description: string; category: ScheduleSuggestionCategory;
   confidence: "low" | "medium" | "high"; dateKind: "explicit" | "inferred" | "suggested" | "unknown";
@@ -271,11 +271,13 @@ export type ScheduleSuggestion = {
 };
 export type ScheduleDiscoverySettings = {
   scope: ScheduleDiscoveryScope; selectedChatIds: string[]; excludedChatIds: string[];
-  reviewIntervalMinutes: number; timeZone: string;
+  reviewIntervalMinutes: number; timeZone: string; modelAssisted: boolean;
 };
 export type ScheduleDiscoveryState = {
   settings: ScheduleDiscoverySettings; index: ScheduleIndexEntry[]; suggestions: ScheduleSuggestion[];
   lastIndexedAt: string | null; lastReviewedAt: string | null;
+  modelReviewedAt?: string | null; modelReviewedFingerprint?: string | null;
+  modelStatus?: "idle" | "ready" | "unavailable" | "error"; modelName?: string | null; modelError?: string | null;
 };
 
 export type SavedConversationStyle = {

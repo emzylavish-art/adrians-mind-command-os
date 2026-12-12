@@ -15,10 +15,11 @@ const EMPTY_SETTINGS: ScheduleDiscoverySettings = {
   excludedChatIds: [],
   reviewIntervalMinutes: 60,
   timeZone: "UTC",
+  modelAssisted: false,
 };
 
 export function emptyScheduleDiscovery(): ScheduleDiscoveryState {
-  return { settings: { ...EMPTY_SETTINGS }, index: [], suggestions: [], lastIndexedAt: null, lastReviewedAt: null };
+  return { settings: { ...EMPTY_SETTINGS }, index: [], suggestions: [], lastIndexedAt: null, lastReviewedAt: null, modelReviewedAt: null, modelReviewedFingerprint: null, modelStatus: "idle", modelName: null, modelError: null };
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -41,7 +42,7 @@ function cleanText(value: unknown, max: number): string {
 function normalizeCandidate(value: unknown): ScheduleSuggestionCandidate | undefined {
   if (!record(value)) return undefined;
   const title = cleanText(value.title, 120);
-  if (!title || !["task", "meeting", "payment", "deadline", "follow_up", "personal"].includes(String(value.category))) return undefined;
+  if (!title || !["task", "meeting", "appointment", "payment", "bill", "deadline", "follow_up", "recurring", "travel", "event", "personal", "work", "health", "finance"].includes(String(value.category))) return undefined;
   const dueAt = boundedDate(value.dueAt);
   const dateKind = ["explicit", "inferred", "suggested", "unknown"].includes(String(value.dateKind)) ? value.dateKind as ScheduleSuggestionCandidate["dateKind"] : "unknown";
   const timeKind = value.timeKind === "explicit" ? "explicit" : "suggested";
@@ -73,6 +74,7 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     excludedChatIds: strings(rawSettings.excludedChatIds, 500),
     reviewIntervalMinutes: Number.isInteger(rawSettings.reviewIntervalMinutes) ? Math.max(15, Math.min(1440, Number(rawSettings.reviewIntervalMinutes))) : 60,
     timeZone: validTimeZone(rawSettings.timeZone) ? rawSettings.timeZone : "UTC",
+    modelAssisted: rawSettings.modelAssisted === true,
   };
   const index: ScheduleIndexEntry[] = Array.isArray(value.index) ? value.index.slice(-20_000).flatMap((raw) => {
     if (!record(raw) || typeof raw.chatId !== "string" || typeof raw.messageId !== "string" || typeof raw.contentHash !== "string") return [];
@@ -94,7 +96,7 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     return [{
       id: raw.id.slice(0, 200), dedupeKey: raw.dedupeKey.slice(0, 300), title,
       description: cleanText(raw.description, 300),
-      category: ["task", "meeting", "payment", "deadline", "follow_up", "personal"].includes(String(raw.category)) ? raw.category as ScheduleSuggestion["category"] : "task",
+      category: ["task", "meeting", "appointment", "payment", "bill", "deadline", "follow_up", "recurring", "travel", "event", "personal", "work", "health", "finance"].includes(String(raw.category)) ? raw.category as ScheduleSuggestion["category"] : "task",
       confidence: raw.confidence === "high" || raw.confidence === "medium" ? raw.confidence : "low",
       dateKind: ["explicit", "inferred", "suggested", "unknown"].includes(String(raw.dateKind)) ? raw.dateKind as ScheduleSuggestion["dateKind"] : "unknown",
       timeKind: raw.timeKind === "explicit" ? "explicit" : "suggested",
@@ -109,6 +111,11 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     settings, index, suggestions,
     lastIndexedAt: boundedDate(value.lastIndexedAt),
     lastReviewedAt: boundedDate(value.lastReviewedAt),
+    modelReviewedAt: boundedDate(value.modelReviewedAt),
+    modelReviewedFingerprint: typeof value.modelReviewedFingerprint === "string" && /^[a-f0-9]{64}$/i.test(value.modelReviewedFingerprint) ? value.modelReviewedFingerprint.toLowerCase() : null,
+    modelStatus: ["idle", "ready", "unavailable", "error"].includes(String(value.modelStatus)) ? value.modelStatus as ScheduleDiscoveryState["modelStatus"] : "idle",
+    modelName: cleanText(value.modelName, 120) || null,
+    modelError: cleanText(value.modelError, 300) || null,
   };
 }
 
