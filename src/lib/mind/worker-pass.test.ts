@@ -92,7 +92,7 @@ describe("worker pass", () => {
     ws.skillSources = [{
       id: "example/skills:agent/SKILL.md", repository: "example/skills", path: "agent/SKILL.md",
       importedCommit: "", autoCheck: true, draftId: null, latestCommit: null, latestLicense: null,
-      latestSourceUrl: null, latestContentHash: null, latestTitle: null, latestSummary: null,
+      latestSourceUrl: null, latestContentHash: null, pendingMarkdown: null, latestTitle: null, latestSummary: null,
       lastCheckedAt: null, status: "unchecked", lastError: "",
     }];
     const { sql, snaps } = db([{ userId: "skill-owner", ws }]);

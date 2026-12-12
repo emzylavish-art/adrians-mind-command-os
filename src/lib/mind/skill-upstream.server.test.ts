@@ -93,12 +93,12 @@ function watch(overrides: Partial<SkillSourceWatch> = {}): SkillSourceWatch {
   return {
     id: "example/skills:agent/SKILL.md", repository: "example/skills", path: "agent/SKILL.md",
     importedCommit: "", autoCheck: true, draftId: null, latestCommit: null, latestLicense: null,
-    latestSourceUrl: null, latestContentHash: null, latestTitle: null, latestSummary: null,
+    latestSourceUrl: null, latestContentHash: null, pendingMarkdown: null, latestTitle: null, latestSummary: null,
     lastCheckedAt: null, status: "unchecked", lastError: "", ...overrides,
   };
 }
 
-test("background skill source check records an update without storing source code", async () => {
+test("background skill source check stores one bounded pending markdown for owner review", async () => {
   const f = fixture();
   const result = await refreshSkillSourceWatches([watch()], "2026-12-12T10:00:00.000Z", 1, { request: f.request });
   assert.equal(result.checked, 1);
@@ -107,6 +107,7 @@ test("background skill source check records an update without storing source cod
   assert.equal(result.watches[0]?.latestLicense, "MIT");
   assert.equal(result.watches[0]?.latestTitle, "safe-research-skill");
   assert.equal("markdown" in (result.watches[0] ?? {}), false);
+  assert.equal(result.watches[0]?.pendingMarkdown, "# Safe skill\\n\nUse only public information.");
   assert.equal(f.calls.length, 3);
 });
 
