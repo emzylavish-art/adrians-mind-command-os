@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
 import { modelProviderDirectory, type OwnerModelProvider } from "./service-board-provider.ts";
 
 const openRouter: OwnerModelProvider = {
@@ -33,4 +34,11 @@ describe("owner-scoped model provider directory", () => {
     assert.deepEqual(result.providers, [openRouter]);
     assert.equal(result.showOpenRouterCard, false);
   });
+});
+
+it("does not render a stale server-key OpenRouter placeholder in the Connections catalog", () => {
+  const source = readFileSync(new URL("../../components/mind/service-board.tsx", import.meta.url), "utf8");
+  assert.match(source, /modelProviderDirectory\(providers, catalogQuery\)/);
+  assert.doesNotMatch(source, /No OpenRouter key is on this server/);
+  assert.doesNotMatch(source, /name: "OpenRouter", state: "Not connected"/);
 });
