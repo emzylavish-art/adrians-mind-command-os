@@ -400,6 +400,7 @@ export function ServiceBoard({
           {configured.length > 0 && <section className="intelligence-group" aria-label="Configured but not verified"><h3>Configured · awaiting verification</h3><p className="text-sm text-muted">Credentials or tokens are present. This is not proof of a successful live connection.</p><div className="service-board plugin-links">{configured.filter(matchesSearch).map(renderService)}</div></section>}
           <section className="intelligence-group" aria-label="Model providers">
             <h3>Model providers</h3>
+            <div className="service-board plugin-links plugin-models-scroll">
             {matchesSearch(grok) && <p className="text-sm">{grok.name} · {grok.state}</p>}
             {foundProviders.map((provider) => <article key={provider.id} className="plugin-link plugin-provider-row" data-testid="saved-model-provider">
               <div className="plugin-link__main"><ConnectionMark host={provider.host} label={provider.label} /><div className="min-w-0"><p className="font-semibold break-words">{provider.label}</p><p className="text-sm text-muted [overflow-wrap:anywhere]">{provider.hasKey ? "Key saved" : "Key missing"} · {provider.defaultModel || "No model selected"} · {provider.status}</p></div></div>
@@ -409,6 +410,7 @@ export function ServiceBoard({
               <div className="plugin-link__main"><ConnectionMark host="openrouter.ai" label="OpenRouter" /><div className="min-w-0"><p className="font-semibold">OpenRouter</p><p className="text-sm text-muted">Connect your account to choose from its model catalogue, including free models where currently available. No API key is stored yet, and no model is selected for you.</p><span className="plugin-link__state" data-state="setup">Available to connect · inference not verified</span></div></div>
               <button className="min-h-11 font-semibold text-accent" onClick={() => { openSavedRow("owner-api-connect"); window.dispatchEvent(new CustomEvent("adrian-open-connect", { detail: { name: "OpenRouter" } })); }}>Connect OpenRouter</button>
             </article>}
+            </div>
             <button className="min-h-11 text-accent" onClick={() => openSavedRow("owner-api-connect")}>Add model provider</button>
           </section>
           {checking.length > 0 && <section className="intelligence-group" aria-label="Connection status"><h3>Connection checks and recovery</h3><div className="service-board plugin-links">{checking.map(renderService)}</div></section>}
