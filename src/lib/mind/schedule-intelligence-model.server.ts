@@ -32,8 +32,10 @@ function parseOutput(value: string): ModelOutput | null {
 }
 function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState): string {
   const body = [
+    state.settings.scope,
+    state.settings.selectedChatIds.join(","),
+    state.settings.excludedChatIds.join(","),
     ...messages.map(message => [message.chatId, message.id, message.at, message.text].join(":")),
-    ...state.suggestions.filter(item => item.status === "pending").map(item => [item.id, item.updatedAt, item.sources.map(source => source.messageId).join(",")].join(":")),
   ].join("\n");
   return createHash("sha256").update(body).digest("hex");
 }
