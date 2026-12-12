@@ -165,6 +165,47 @@ describe("registered connected read capabilities", () => {
 });
 
 
+  it("discovers a new Hyperbrowser connection before registering automatic read tools", async () => {
+    const unchecked = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      state: "unchecked",
+      operations: [],
+    });
+    const ready = connection({
+      ...unchecked,
+      state: "ready",
+      operations: [{
+        name: "search_web", description: "Search the web", compatible: true,
+        inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+        revision: "hb-search-r1",
+      }],
+    });
+    let discovered = false;
+    const refresh = async (_db: ConnectionDb | null, owner: string, id: string) => {
+      assert.equal(owner, "owner-a");
+      assert.equal(id, unchecked.id);
+      discovered = true;
+      return ready;
+    };
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [discovered ? ready : unchecked],
+      refresh: refresh as never,
+      call: async () => ({
+        ok: true, status: "ok", text: "Fresh Hyperbrowser search result.",
+        connection: ready, transport: null, rpc: null,
+      }),
+      isHalted: async () => false,
+    });
+    assert.equal(discovered, true);
+    assert.deepEqual(tools.map(tool => tool.capability?.operation), ["search_web"]);
+    assert.deepEqual(await tools[0]!.run({ query: "official documentation" }, signal()), {
+      ok: true, text: "Fresh Hyperbrowser search result.",
+    });
+  });
+
   it("exposes only Hyperbrowser read tools to automatic agents and refuses browser tasks", async () => {
     const saved = connection({
       id: "oauth-hyperbrowser-grant-123",
