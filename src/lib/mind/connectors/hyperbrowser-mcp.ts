@@ -119,6 +119,16 @@ export function safeHyperbrowserAgentArguments(name: string, args: Record<string
   return { ok: true, args };
 }
 
+export function hyperbrowserAgentInputSchema(name: string, input: unknown): unknown {
+  if (!isHyperbrowserSafeAgentTool(name) || !input || typeof input !== "object" ||
+      (input as { type?: unknown }).type !== "object") return undefined;
+  const schema = input as { properties?: Record<string, unknown>; required?: unknown; [key: string]: unknown };
+  if (name !== "web_fetch" || !schema.properties || typeof schema.properties !== "object") return schema;
+  const { actions: _interactiveActions, ...properties } = schema.properties;
+  const required = Array.isArray(schema.required) ? schema.required.filter((value) => value !== "actions") : schema.required;
+  return { ...schema, properties, ...(required ? { required } : {}) };
+}
+
 export async function hyperbrowserMcpCredential(ownerId: string, row: RegistryRecord) {
   if (!row.id.startsWith(HYPERBROWSER_REGISTRY_PREFIX) || row.kind !== "http" ||
       row.protocol !== "mcp" || row.url !== HYPERBROWSER_MCP_URL || !row.enabled) {
