@@ -103,7 +103,7 @@ const HYPERBROWSER_AGENT_FIELDS: Record<string, readonly string[]> = {
 };
 
 function publicHttpsUrl(value: unknown): boolean {
-  if (typeof value !== "string" || value.length > 1500 || /[\\s\\\\]/.test(value)) return false;
+  if (typeof value !== "string" || value.length > 1500 || /\s/.test(value) || value.includes("\\")) return false;
   try {
     const url = new URL(value);
     return url.protocol === "https:" && !url.username && !url.password &&
