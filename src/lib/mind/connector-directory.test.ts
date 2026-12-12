@@ -37,7 +37,9 @@ test("registry presents published identity and only compatible concrete remote e
   assert.equal(page.items.length, 1);
   assert.deepEqual(page.items[0].endpoints, ["https://mcp.publisher.com/api"]);
   assert.equal(page.items[0].logo, "https://cdn.publisher.com/logo.png");
-  assert.equal(page.items[0].website, "https://github.com/publisher/example");
+  assert.equal(page.items[0].website, "");
+  assert.equal(page.items[0].repository, "https://github.com/publisher/example");
+  assert.equal(page.items[0].accountUrl, "");
   assert.throws(() => parseRegistryPage({ error: "offline" }));
 });
 test("featured service marks exist and the public API index contains distinct, source-backed specifications", () => {
@@ -114,7 +116,10 @@ test("MCP registry does not trust unrelated GitHub-hosted artwork",()=>{
  assert.equal(parseRegistryPage({servers:[bad]}).items[0].logo,"");
  assert.match(parseRegistryPage({servers:[good]}).items[0].logo,/publisher\/repo/);
  const publisherFallback={server:{name:"io.github.publisher/demo",websiteUrl:"https://publisher.example",repository:{url:"https://github.com/publisher/demo"}},_meta:meta};
- assert.equal(parseRegistryPage({servers:[publisherFallback]}).items[0].logo,"https://publisher.example/favicon.ico");
+ const parsed=parseRegistryPage({servers:[publisherFallback]}).items[0];
+ assert.equal(parsed.logo,"https://publisher.example/favicon.ico");
+ assert.equal(parsed.website,"https://publisher.example/");
+ assert.equal(parsed.repository,"https://github.com/publisher/demo");
 });
 
 
@@ -183,6 +188,9 @@ test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable wi
   assert.equal(item.endpoint,"",title+" must not look preconnected");
   assert.equal(item.website,website);
   assert.equal(item.category,"Browser automation");
+  if(title==="Hyperbrowser" || title==="Hyperbrowser MCP (local stdio)") {
+    assert.equal(item.accountUrl,"https://app.hyperbrowser.ai/signup");
+  }
   assert(directoryMatches(query,item.title,item.keywords,item.description),title+" is not searchable");
  }
  const ui=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
