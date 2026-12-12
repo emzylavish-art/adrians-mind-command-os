@@ -112,16 +112,7 @@ function buildSuggestions(
   return suggestions.slice(0, 2000);
 }
 
-export type ScheduleModelAssistResult = {
-  state: ScheduleDiscoveryState;
-  inputFingerprint: string | null;
-  changed: boolean;
-};
 
-export type ScheduleModelAssistDependencies = {
-  isLocal?: (url: string | undefined) => boolean;
-  route?: (input: Parameters<typeof routeSelectedModel>[0]) => ReturnType<typeof routeSelectedModel>;
-};
 
 function indexedMessages(workspace: Pick<Workspace, "chats" | "scheduleDiscovery">, state: ScheduleDiscoveryState): LocalMessage[] {
   const chats = new Map(workspace.chats.map(chat => [chat.id, chat]));

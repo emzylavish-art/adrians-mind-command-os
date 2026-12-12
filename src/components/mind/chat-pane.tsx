@@ -1129,3 +1129,15 @@ export function ChatPane({
 function chatBucket(chat: Chat) {
   return conversationSection(chat);
 }
+
+
+export function NotionPreviewPanel({ text, onDismiss }: { text: string; onDismiss: () => void }) {
+  return <section aria-label="Notion result" className="mx-auto w-full max-w-3xl rounded-panel border border-line bg-surface p-3">
+    <div className="flex items-center justify-between">
+      <strong>Notion preview</strong>
+      <button type="button" className="min-h-11 px-2" onClick={onDismiss}>Dismiss</button>
+    </div>
+    <p className="text-sm text-muted">Visible here only. Copy any passage you want to include in your next message.</p>
+    <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words">{text}</pre>
+  </section>;
+}

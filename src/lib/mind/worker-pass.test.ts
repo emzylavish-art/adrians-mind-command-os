@@ -33,7 +33,8 @@ function db(initial: { userId: string; ws: Workspace }[]) {
     if (text.includes("on conflict (user_id) do nothing") && !snaps.has(String(values[0]))) snaps.set(String(values[0]), "{}");
     return [];
   }) as Sql;
-  sql.query = async (query: string) => query.includes("select halted from mind_control") ? [{ halted: false }] : [];
+  sql.query = async <T = Record<string, unknown>>(query: string): Promise<T[]> =>
+    (query.includes("select halted from mind_control") ? [{ halted: false }] : []) as T[];
   sql.transaction = async (fn) => fn(sql);
   return { sql, snaps };
 }
@@ -122,12 +123,13 @@ describe("worker pass", () => {
 
   it("hosted worker respects automatic source opt-out and the emergency stop", async () => {
     const optedOut = emptyWorkspace();
-    optedOut.skillSources = [{
+    const optedOutSource: import("./types.ts").SkillSourceWatch = {
       id: "example/skills:agent/SKILL.md", repository: "example/skills", path: "agent/SKILL.md",
       importedCommit: "", autoCheck: false, draftId: null, latestCommit: null, latestLicense: null,
-      latestSourceUrl: null, latestContentHash: null, latestTitle: null, latestSummary: null,
+      latestSourceUrl: null, latestContentHash: null, pendingMarkdown: null, latestTitle: null, latestSummary: null,
       lastCheckedAt: null, status: "unchecked", lastError: "",
-    }];
+    };
+    optedOut.skillSources = [optedOutSource];
     const first = db([{ userId: "opted-out", ws: optedOut }]);
     let calls = 0;
     const refresh = async (watches: readonly import("./types.ts").SkillSourceWatch[]) => { calls++; return { watches: [...watches], checked: watches.length }; };
@@ -136,7 +138,7 @@ describe("worker pass", () => {
     assert.equal(calls, 0);
 
     const optedIn = emptyWorkspace();
-    optedIn.skillSources = [{ ...optedOut.skillSources[0]!, autoCheck: true }];
+    optedIn.skillSources = [{ ...optedOutSource, autoCheck: true }];
     const second = db([{ userId: "stopped", ws: optedIn }]);
     const stopped = await runLocalSchedulePass(second.sql, "2026-12-12T12:00:00.000Z", "hosted", async () => "on", "hosted-worker", refresh);
     assert.equal(stopped.skillSourcesChecked, 0);

@@ -19,8 +19,8 @@ import { AppearanceSettings, KeyboardSettings, ModeInstructionsSettings, SendKey
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ComposerQueue } from "./chat-pane";
-import { EmergencyStopPanel, NotionPreviewPanel } from "./operational-safety-panels";
+import { ChatPane, ComposerQueue, NotionPreviewPanel } from "./chat-pane";
+
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO } from "./chat-presentation";
@@ -84,7 +84,7 @@ import "./visual-system.css";
 import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
-import { WorkspaceControlCenter, ToolPermissionSettings } from "./workspace-control-center";
+import { WorkspaceControlCenter, ToolPermissionSettings, EmergencyStopPanel } from "./workspace-control-center";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import "./workspace-layout.css";

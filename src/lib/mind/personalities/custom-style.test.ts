@@ -41,7 +41,7 @@ describe("conversation custom style builder", () => {
 });
 
 it("mounts the structured custom style editor in the existing chat settings", () => {
-  const chat = readFileSync(new URL("../../../components/mind/chat-pane.tsx", import.meta.url), "utf8");
+  const chat = readFileSync(new URL("../../../components/mind/conversation-style-settings.tsx", import.meta.url), "utf8");
   assert.match(chat, /data-testid="custom-style-builder"/);
   assert.match(chat, /Preview custom style instructions/);
   assert.match(chat, /updateCustomStyle\(customPersonality/);
