@@ -5,15 +5,17 @@ import {
   CONNECTOR_DISPLAY_NAMES,
   newOAuthState,
   readConnection,
+  listLocalGmailConnections,
   savePendingOAuth,
   storeAccessToken,
   takePendingOAuth,
   toPublic,
   type ConnectionPublic,
   type ConnectorId,
+  type StoredConnection,
   type PendingOAuth,
 } from "./store.ts";
-import { hasDurableOAuthStore, saveDurablePendingOAuth, takeDurablePendingOAuth, saveDurableConnection, readDurableConnection, clearDurableConnection } from "./durable-oauth.server.ts";
+import { hasDurableOAuthStore, saveDurablePendingOAuth, takeDurablePendingOAuth, saveDurableConnection, readDurableConnection, listDurableGmailConnections, clearDurableConnection } from "./durable-oauth.server.ts";
 import { updateDurableAccountIdentity } from "./durable-oauth.server.ts";
 import { googleAccountIdentity, type GoogleIdentity } from "./google-account.server.ts";
 import { tokenExpiresAt } from "./token-expiry.ts";
@@ -133,6 +135,7 @@ function prepareAuthorizeUrl(
     redirectUri: env.redirectUri,
     createdAt: new Date().toISOString(),
     scopes: provider.scopes.join(" "),
+    ...(provider.id === "hyperbrowser" && env.clientId ? { clientId: env.clientId } : {}),
   };
   const url = new URL(env.authorizeUrl);
   url.searchParams.set("client_id", env.clientId);
@@ -206,6 +209,8 @@ export async function exchangeAuthorizationCode(
   if (env.redirectUri && pending.redirectUri !== env.redirectUri) {
     return { ok: false, error: "OAuth redirect URI mismatch. Nothing was stored." };
   }
+  const clientId = pending.clientId ?? env.clientId;
+  if (!clientId || !env.tokenUrl) return { ok: false, error: `${name} OAuth client registration is missing. Nothing was stored.` };
   if (!hasDurableOAuthStore()) savePendingOAuth({ ...pending, state: claim });
   const body = new URLSearchParams({
     grant_type: "authorization_code",
@@ -220,10 +225,10 @@ export async function exchangeAuthorizationCode(
     Accept: "application/json",
   };
   if (provider.tokenAuth === "basic" || provider.tokenAuth === "basic_and_body") {
-    headers.Authorization = `Basic ${Buffer.from(`${env.clientId}:${env.clientSecret}`).toString("base64")}`;
+    headers.Authorization = `Basic ${Buffer.from(`${clientId}:${env.clientSecret}`).toString("base64")}`;
   }
   if (provider.resource) body.set("resource", provider.resource);
-  if (provider.tokenAuth === "public") body.set("client_id", env.clientId);
+  if (provider.tokenAuth === "public") body.set("client_id", clientId);
   if ((provider.tokenAuth === "body" || provider.tokenAuth === "basic_and_body") && env.clientSecret) {
     body.set("client_id", env.clientId);
     body.set("client_secret", env.clientSecret);
@@ -259,6 +264,7 @@ export async function exchangeAuthorizationCode(
       ownerId: pending.ownerId,
       connector: provider.id,
       accessToken: json.access_token,
+      ...(provider.id === "hyperbrowser" ? { clientId } : {}),
       refreshToken: typeof json.refresh_token === "string" ? json.refresh_token : undefined,
       workspaceName: hints.workspaceName,
       workspaceId: hints.workspaceId,
@@ -277,13 +283,35 @@ export async function exchangeAuthorizationCode(
   }
 }
 
+function publicGmailAccounts(rows: StoredConnection[], recoveries: Map<string, Awaited<ReturnType<typeof readOAuthRecovery>>>) {
+  return rows.map((row) => {
+    const recovery = recoveries.get(row.connectedAt) ?? null;
+    return {
+      accountId: row.externalAccountId || row.connectedAt,
+      accountLabel: row.accountLabel,
+      connectedAt: row.connectedAt,
+      ...(row.scopes ? { scopes: row.scopes.split(/\\s+/).filter(Boolean) } : {}),
+      ...(row.scopeEvidence ? { scopeEvidence: row.scopeEvidence } : {}),
+      ...(row.expiresAt ? { expiresAt: row.expiresAt } : {}),
+      authorization: row.expiresAt && Date.parse(row.expiresAt) <= Date.now() ? "expired" as const : "saved" as const,
+      ...(recovery ? { recovery } : {}),
+    };
+  });
+}
+
 export function connectionStatus(
   provider: OAuthProvider,
   ownerId: string,
   env?: OAuthProviderEnv,
 ): ConnectionPublic {
   const cfg = env ?? provider.readEnv();
-  return withOAuthRecovery(toPublic(provider.id, readConnection(ownerId, provider.id), providerConfigured(cfg, provider.tokenAuth)), readLocalOAuthRecovery(ownerId, provider.id));
+  const active = readConnection(ownerId, provider.id);
+  const publicStatus = toPublic(provider.id, active, providerConfigured(cfg, provider.tokenAuth));
+  if (provider.id === "gmail" && publicStatus.state === "connected") {
+    const rows = listLocalGmailConnections(ownerId);
+    publicStatus.accounts = publicGmailAccounts(rows, new Map(rows.map(row => [row.connectedAt, readLocalOAuthRecovery(ownerId, "gmail", row.connectedAt)])));
+  }
+  return withOAuthRecovery(publicStatus, readLocalOAuthRecovery(ownerId, provider.id));
 }
 
 /** Production status reads persisted connection rows across serverless instances. */
@@ -296,11 +324,20 @@ export async function connectionStatusPersistent(
   const conn = hasDurableOAuthStore()
     ? await readDurableConnection(ownerId, provider.id)
     : readConnection(ownerId, provider.id);
-  const labeled = conn && hasDurableOAuthStore() && (!conn.accountLabel?.includes("@") || !conn.externalAccountId)
-    && (provider.id === "gmail" || provider.id === "google_calendar" || provider.id === "google_drive" || provider.id === "youtube")
-    ? await labelFromGoogle(ownerId, provider.id, conn)
-    : conn;
-  return withOAuthRecovery(toPublic(provider.id, labeled, providerConfigured(cfg, provider.tokenAuth)), await readOAuthRecovery(ownerId, provider.id));
+  let labeled = conn;
+  if (conn && hasDurableOAuthStore() && (!conn.accountLabel?.includes("@") || !conn.externalAccountId)
+    && (provider.id === "gmail" || provider.id === "google_calendar" || provider.id === "google_drive" || provider.id === "youtube")) {
+    labeled = await labelFromGoogle(ownerId, provider.id, conn);
+  }
+  const publicStatus = toPublic(provider.id, labeled, providerConfigured(cfg, provider.tokenAuth));
+  if (provider.id === "gmail" && publicStatus.state === "connected") {
+    let rows = hasDurableOAuthStore() ? await listDurableGmailConnections(ownerId) : listLocalGmailConnections(ownerId);
+    rows = rows.map(row => row.externalAccountId === labeled?.externalAccountId && labeled ? labeled : row);
+    const recoveries = new Map<string, Awaited<ReturnType<typeof readOAuthRecovery>>>();
+    await Promise.all(rows.map(async row => recoveries.set(row.connectedAt, await readOAuthRecovery(ownerId, "gmail", row.connectedAt))));
+    publicStatus.accounts = publicGmailAccounts(rows, recoveries);
+  }
+  return withOAuthRecovery(publicStatus, await readOAuthRecovery(ownerId, provider.id));
 }
 /** Testable enrichment boundary: use one snapshot and reread after any asynchronous lookup. */
 export async function labelFromGoogle(ownerId: string, connector: ConnectorId, conn: NonNullable<Awaited<ReturnType<typeof readDurableConnection>>>, deps: {
@@ -319,12 +356,12 @@ export type DisconnectResult = ConnectionPublic & { revokeOk?: boolean; revokeDe
 
 export async function disconnectProvider(
   provider: OAuthProvider,
-  input: { ownerId: string; env?: OAuthProviderEnv; fetch?: FetchLike; expectedConnectedAt?: string },
+  input: { ownerId: string; env?: OAuthProviderEnv; fetch?: FetchLike; expectedConnectedAt?: string; accountId?: string },
 ): Promise<DisconnectResult> {
   const env = input.env ?? provider.readEnv();
   const removed = hasDurableOAuthStore()
-    ? await clearDurableConnection(input.ownerId, provider.id, input.expectedConnectedAt)
-    : clearConnection(input.ownerId, provider.id, input.expectedConnectedAt);
+    ? await clearDurableConnection(input.ownerId, provider.id, input.expectedConnectedAt, input.accountId)
+    : clearConnection(input.ownerId, provider.id, input.expectedConnectedAt, input.accountId);
   const token = removed ? decryptSecret(removed.accessTokenEnc) : null;
   let revokeOk: boolean | undefined;
   let revokeDetail: string | undefined;
@@ -388,7 +425,7 @@ export async function disconnectProvider(
       });
     } catch { revokeDetail = `${revokeDetail ?? "Local access was removed."} The final revocation record could not be saved; the pending recovery record remains.`; }
   }
-  const pub = withOAuthRecovery(toPublic(provider.id, null, providerConfigured(env, provider.tokenAuth)), await readOAuthRecovery(input.ownerId, provider.id).catch(() => null));
+  const pub = await connectionStatusPersistent(provider, input.ownerId, env);
   const detail =
     revokeDetail && !pub.recovery
       ? `${pub.detail} ${revokeDetail}`

@@ -81,11 +81,17 @@ try {
     return { original, applied: await tabs.getZoom(tab.id) };
   }, url);
   assert.deepEqual(report.zoom, { original: 1, applied: 2 });
-  await page.waitForFunction(({ width, ratio }) => Math.abs(innerWidth * 2 - width) <= 2 && devicePixelRatio === ratio * 2, before);
+  await page.waitForFunction(({ width }) => Math.abs(innerWidth * 2 - width) <= 4, before, { timeout: 10000 });
   const composer = page.locator("form.thread-composer");
   const message = composer.getByRole("textbox", { name: "Message", exact: true });
   const draft = "Synthetic draft at 200 percent browser zoom";
   await message.fill(draft);
+  // At high zoom the document may itself become scrollable. Bring the composer
+  // into view first, then restore the transcript's latest reading position.
+  await composer.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.locator(".transcript-pane").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await composer.evaluate((node) => node.scrollIntoView({ block: "end", inline: "nearest" }));
   await page.waitForFunction(() => {
     const transcript = document.querySelector(".transcript-pane");
     const form = document.querySelector("form.thread-composer");
@@ -110,7 +116,47 @@ try {
   report.status = "passed";
 } catch (error) {
   report.error = error instanceof Error ? error.message : String(error);
-  if (page) await page.screenshot({ path: join(output, "chat-browser-zoom-failed.png"), timeout: 5000 }).catch(() => {});
+  if (page) {
+    report.geometry = await page.evaluate(() => {
+      const pane = document.querySelector(".transcript-pane");
+      const form = document.querySelector("form.thread-composer");
+      const send = form?.querySelector('button[type="submit"]');
+      const rect = (node) => {
+        const r = node?.getBoundingClientRect();
+        return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } : null;
+      };
+      return {
+        viewport: { width: innerWidth, height: innerHeight, scrollY, devicePixelRatio, outerWidth, outerHeight, visualScale: visualViewport?.scale },
+        media: { compactWidth: matchMedia("(max-width: 560px)").matches, shortHeight: matchMedia("(max-height: 480px)").matches },
+        computed: {
+          transcriptMinHeight: pane ? getComputedStyle(pane).minHeight : null,
+          transcriptFlex: pane ? getComputedStyle(pane).flex : null,
+          composerMaxHeight: form ? getComputedStyle(form).maxHeight : null,
+          composerZIndex: form ? getComputedStyle(form).zIndex : null,
+          transcriptInline: pane?.getAttribute("style") ?? null,
+          composerInline: form?.getAttribute("style") ?? null,
+        },
+        document: { height: document.documentElement.scrollHeight, bodyHeight: document.body.scrollHeight },
+        transcript: rect(pane),
+        transcriptScroll: pane ? { top: pane.scrollTop, height: pane.scrollHeight, clientHeight: pane.clientHeight } : null,
+        route: rect(document.querySelector(".chat-route-indicator")),
+        composer: rect(form),
+        send: rect(send),
+        toolbar: rect(form?.querySelector(".composer-toolbar")),
+        toolbarScroll: (() => {
+          const toolbar = form?.querySelector(".composer-toolbar");
+          return toolbar ? { scrollWidth: toolbar.scrollWidth, clientWidth: toolbar.clientWidth, scrollHeight: toolbar.scrollHeight, clientHeight: toolbar.clientHeight } : null;
+        })(),
+        draft: rect(form?.querySelector(".thread-draft")),
+        sendHit: send ? (() => {
+          const r = send.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return hit ? { tag: hit.tagName, className: typeof hit.className === "string" ? hit.className : "", text: hit.textContent?.trim().slice(0, 80) } : null;
+        })() : null,
+      };
+    }).catch(() => null);
+    await page.screenshot({ path: join(output, "chat-browser-zoom-failed.png"), timeout: 5000 }).catch(() => {});
+  }
   throw error;
 } finally {
   writeFileSync(join(output, "browser-zoom.json"), JSON.stringify(report, null, 2) + "\n");

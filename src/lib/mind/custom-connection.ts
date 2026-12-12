@@ -100,8 +100,9 @@ function toPublic(server: RegistryRecord): PublicConnection | null {
     kind,
     host: hostOf(server.url),
     method: kind === "http" ? (server.httpMethod === "POST" ? "POST" : "GET") : "MCP",
-    auth: server.token || server.tokenEnc ? "bearer" : "none",
-    hasToken: Boolean(server.token || server.tokenEnc),
+    auth: server.token || server.tokenEnc || server.id.startsWith("oauth-hyperbrowser-") ? "bearer" : "none",
+    // Hyperbrowser credentials are stored in the OAuth grant, not duplicated into the generic MCP registry.
+    hasToken: Boolean(server.token || server.tokenEnc || server.id.startsWith("oauth-hyperbrowser-")),
     state: needsDiscovery ? "unchecked" : (server.state as ConnectionState) || "unchecked",
     operations,
     error: server.secretUnreadable ? "The saved credential cannot be decrypted. Nothing was called." : needsDiscovery ? "Refresh tools to review the current full definitions before calling this connection." : server.error ?? "",
@@ -321,18 +322,18 @@ function initialized(text: string): boolean {
   return !envelope.error && Boolean(envelope.result) && typeof envelope.result === "object" && !Array.isArray(envelope.result);
 }
 
-function operationFromTool(tool: { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown } }): PublicOperation | null {
+function operationFromTool(tool: { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown } }, sourceTool = tool): PublicOperation | null {
   if (typeof tool.name !== "string" || !tool.name.trim() || tool.name.toLowerCase() === "model.generate") return null;
   if (tool.name.length > 80) return null;
   const schema = readOperationSchema(tool.inputSchema);
   return {
     name: tool.name,
-    definitionFingerprint: toolDefinitionFingerprint(tool),
+    definitionFingerprint: toolDefinitionFingerprint(sourceTool),
     description: typeof tool.description === "string" ? tool.description.slice(0, 180) : "",
     inputSchema: schema,
     ...(typeof tool.annotations?.readOnlyHint === "boolean" ? { annotations: { readOnlyHint: tool.annotations.readOnlyHint } } : {}),
     compatible: Boolean(schema),
-    revision: createHash("sha256").update(canonical(tool)).digest("hex"),
+    revision: createHash("sha256").update(canonical(sourceTool)).digest("hex"),
   };
 }
 
@@ -416,9 +417,11 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
   const publish = async (next: RegistryRecord, discoveryStatus?: CallStatus) => await stillCurrent() && await publishDiscovery(db, userId, row, next) ? { ...toPublic(next)!, ...(discoveryStatus ? { discoveryStatus } : {}) }
     : { ...toPublic(row)!, state: "failed" as const, operations: [], error: "The connection or access changed during discovery. Refresh its current state." };
   const fail = (state: ConnectionState, error: string, status?: CallStatus) => publish({ ...row, state, error }, status);
-  const credential = row.id.startsWith("oauth-vercel-")
-    ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(userId, row)
-    : { ok: true as const, token: row.token ?? "" };
+  const credential = row.id.startsWith("oauth-hyperbrowser-")
+    ? await (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserMcpCredential(userId, row)
+    : row.id.startsWith("oauth-vercel-")
+      ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(userId, row)
+      : { ok: true as const, token: row.token ?? "" };
   if (!credential.ok) return fail("unauthorized", credential.error, "unauthorized");
   const token = credential.token;
   const opened = await send(row.url, {
@@ -457,7 +460,12 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
     if (!listed.ok) return fail(listed.status === "unauthorized" ? "unauthorized" : "failed", listed.error, listed.status);
     const data = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
     if (!Array.isArray(data?.tools)) return fail("failed", "Tool discovery returned an unreadable page.");
-    for(const raw of data.tools){const item=operationFromTool(raw);if(!item)continue;if(names.has(item.name))return fail("failed","Tool discovery returned duplicate tool names. Review the server before calling it.");names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS)return fail("failed","Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced.");}
+    for(const raw of data.tools){
+      const hyperbrowser = row.id.startsWith("oauth-hyperbrowser-");
+      const inputSchema = hyperbrowser
+        ? (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserAgentInputSchema(String(raw?.name ?? ""), raw?.inputSchema)
+        : raw?.inputSchema;
+      const item=operationFromTool({ ...raw, inputSchema }, raw);if(!item)continue;if(names.has(item.name))return fail("failed","Tool discovery returned duplicate tool names. Review the server before calling it.");names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS)return fail("failed","Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced.");}
     cursor = typeof data.nextCursor === "string" ? data.nextCursor : undefined;
     if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return fail("failed", "Tool discovery was incomplete or repeated a cursor. Existing definitions were not replaced.");
     if (cursor) cursors.add(cursor);
@@ -512,7 +520,7 @@ export async function callCustomConnection(input: {
   if (!operation?.compatible || !operation.inputSchema) {
     return { ok: false, status: "incompatible", text: "This operation has no compatible argument schema. Nothing was called.", connection, transport: null, rpc: null };
   }
-  if (connection.auth === "bearer" && !row.token) {
+  if (connection.auth === "bearer" && !row.token && !row.id.startsWith("oauth-hyperbrowser-")) {
     return { ok: false, status: "missing_config", text: "Bearer auth is selected and no usable token is stored. Nothing was called.", connection, transport: null, rpc: null };
   }
   const mutating = connection.kind === "mcp" || connection.method === "POST";
@@ -521,9 +529,22 @@ export async function callCustomConnection(input: {
   }
   const checked = validateArgs(operation.inputSchema, input.args ?? {});
   if (!checked.ok) return { ok: false, status: "incompatible", text: checked.error, connection, transport: null, rpc: null };
-  const credential = row.id.startsWith("oauth-vercel-")
-    ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, row)
-    : { ok: true as const, token: row.token ?? "" };
+  let dispatchArgs: Record<string, unknown> = checked.args;
+  if (row.id.startsWith("oauth-hyperbrowser-")) {
+    const { safeHyperbrowserApprovedTaskArguments } = await import("./connectors/hyperbrowser-mcp.ts");
+    const bounded = safeHyperbrowserApprovedTaskArguments(
+      input.operation,
+      checked.args,
+      Object.keys(operation.inputSchema.properties),
+    );
+    if (!bounded.ok) return { ok: false, status: "incompatible", text: bounded.error, connection, transport: null, rpc: null };
+    dispatchArgs = bounded.args;
+  }
+  const credential = row.id.startsWith("oauth-hyperbrowser-")
+    ? await (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserMcpCredential(input.userId, row)
+    : row.id.startsWith("oauth-vercel-")
+      ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, row)
+      : { ok: true as const, token: row.token ?? "" };
   if (!credential.ok) return { ok: false, status: "unauthorized", text: credential.error, connection, transport: null, rpc: null };
   const token = credential.token;
   const headers: Record<string, string> = { accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
@@ -621,7 +642,7 @@ export async function callCustomConnection(input: {
   const called = await send(row.url ?? "", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: operation.name, arguments: checked.args } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: operation.name, arguments: dispatchArgs } }),
   }, dispatchDeps, token);
   if (!called.ok) return reportTransportFailure(called);
   if (!await stillReviewed()) return withheld(called.status);

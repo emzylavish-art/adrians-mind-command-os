@@ -134,7 +134,7 @@ describe("shared durable registry", { concurrency: false }, () => {
             id: message.id,
             result: {
               isError: false,
-              content: [{ type: "text", text: `status:${args.id}` }, { type: "image", data: "abc", mimeType: "image/png" }],
+              content: [{ type: "text", text: `status:${args.id}` }, { type: "image", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=", mimeType: "image/png" }],
               structuredContent: { id: args.id },
             },
           }));

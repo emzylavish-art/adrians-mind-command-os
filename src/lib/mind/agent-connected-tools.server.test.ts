@@ -165,6 +165,154 @@ describe("registered connected read capabilities", () => {
 });
 
 
+  it("discovers a new Hyperbrowser connection before registering automatic read tools", async () => {
+    const unchecked = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      state: "unchecked",
+      operations: [],
+    });
+    const ready = connection({
+      ...unchecked,
+      state: "ready",
+      operations: [{
+        name: "search_web", description: "Search the web", compatible: true,
+        inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+        revision: "hb-search-r1",
+      }],
+    });
+    let discovered = false;
+    const refresh = async (_db: ConnectionDb | null, owner: string, id: string) => {
+      assert.equal(owner, "owner-a");
+      assert.equal(id, unchecked.id);
+      discovered = true;
+      return ready;
+    };
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [discovered ? ready : unchecked],
+      refresh,
+      call: async () => ({
+        ok: true, status: "ok", text: "Fresh Hyperbrowser search result.",
+        connection: ready, transport: null, rpc: null,
+      }),
+      isHalted: async () => false,
+    });
+    assert.equal(discovered, true);
+    assert.deepEqual(tools.map(tool => tool.capability?.operation), ["search_web"]);
+    assert.deepEqual(await tools[0]!.run({ query: "official documentation" }, signal()), {
+      ok: true, text: "Fresh Hyperbrowser search result.",
+    });
+  });
+
+  it("exposes only Hyperbrowser read tools to automatic agents and refuses browser tasks", async () => {
+    const saved = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      operations: [
+        {
+          name: "search_web", description: "Search the web", compatible: true,
+          inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+          revision: "hb-search-r1",
+        },
+        {
+          name: "web_fetch", description: "Fetch a public page", compatible: true,
+          inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
+          revision: "hb-fetch-r1",
+        },
+        {
+          name: "run_browser_task", description: "Run multi-step browser automation", compatible: true,
+          inputSchema: { type: "object", properties: { task: { type: "string" } }, required: ["task"] },
+          revision: "hb-task-r1",
+        },
+      ],
+    });
+    const called: string[] = [];
+    const call: typeof callCustomConnection = async input => {
+      called.push(input.operation);
+      return { ok: true, status: "ok", text: "Read-only result.", connection: saved, transport: null, rpc: null };
+    };
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [saved],
+      call,
+      isHalted: async () => false,
+    });
+    assert.deepEqual(tools.map(tool => tool.capability?.operation), ["search_web", "web_fetch"]);
+    assert.equal(tools.some(tool => tool.name.includes("run_browser_task")), false);
+    const result = await tools[0]!.run({ query: "public APIs" }, signal());
+    assert.deepEqual(result, { ok: true, text: "Read-only result." });
+    assert.deepEqual(called, ["search_web"]);
+  });
+
+  it("dispatches Hyperbrowser crawl with bounded page and depth defaults", async () => {
+    const saved = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      operations: [{
+        name: "crawl_website", description: "Crawl a public website", compatible: true,
+        inputSchema: {
+          type: "object",
+          properties: {
+            url: { type: "string" },
+            maxPages: { type: "integer" },
+            maxDepth: { type: "integer" },
+          },
+          required: ["url"],
+        },
+        revision: "hb-crawl-r1",
+      }],
+    });
+    const dispatched: Record<string, unknown>[] = [];
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [saved],
+      call: async input => {
+        dispatched.push(input.args ?? {});
+        return { ok: true, status: "ok", text: "Bounded crawl completed.", connection: saved, transport: null, rpc: null };
+      },
+      isHalted: async () => false,
+    });
+    assert.deepEqual(await tools[0]!.run({ url: "https://example.com" }, signal()), {
+      ok: true, text: "Bounded crawl completed.",
+    });
+    assert.deepEqual(dispatched, [{
+      url: "https://example.com",
+      maxPages: 10,
+      maxDepth: 3,
+    }]);
+  });
+
+  it("rejects interactive Hyperbrowser options even when a model submits additional arguments", async () => {
+    const saved = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      operations: [{
+        name: "web_fetch", description: "Fetch a public page", compatible: true,
+        inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
+        revision: "hb-fetch-r1",
+      }],
+    });
+    let calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [saved],
+      call: async () => {
+        calls++;
+        return { ok: true, status: "ok", text: "Unexpected", connection: saved, transport: null, rpc: null };
+      },
+      isHalted: async () => false,
+    });
+    const result = await tools[0]!.run({ url: "https://example.com", actions: { steps: [{ type: "click" }] } }, signal());
+    assert.equal(result.ok, false);
+    assert.match(result.text, /Unexpected argument actions/);
+    assert.equal(calls, 0);
+  });
+
   it("registers Projects, Memory and Files as owner-context read-only capabilities", async () => {
     const ws = emptyWorkspace();
     ws.projects.push({ id: "project-1", name: "Lake", description: "Pier restoration", createdAt: "2026-01-01T00:00:00.000Z" });

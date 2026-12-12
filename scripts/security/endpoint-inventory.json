@@ -426,6 +426,27 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/hyperbrowser/key.ts",
+      "path": "/api/mind/hyperbrowser/key",
+      "methods": [
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Verified session/bearer owner manages a per-account encrypted Hyperbrowser API key; same-origin protection and rate limiting precede credential changes.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/hyperbrowser/key.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin",
+            "allowSharedMindRequest",
+            "saveOwnerHyperbrowserApiKey",
+            "removeOwnerHyperbrowserApiKey"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/kimi/browser.ts",
       "path": "/api/mind/kimi/browser",
       "methods": [
@@ -648,19 +669,11 @@
         {
           "file": "src/routes/api/mind/managed-browser.ts",
           "requires": [
-            "assertSameOrigin(request)",
             "requireUserId",
-            "parsed.body.owner !== owner",
-            "managedBrowserRequest(await getSql(), owner"
-          ]
-        },
-        {
-          "file": "src/lib/mind/managed-browser.server.ts",
-          "requires": [
-            "workerId(owner, id)",
-            "where user_id=$1 and session_id=$2",
-            "options.origins.has(target.origin)",
-            "pending=$3"
+            "assertSameOrigin",
+            "readOwnerHyperbrowserApiKey",
+            "managedBrowserConfig",
+            "managedBrowserRequest(sql, owner, parsed.body, options)"
           ]
         }
       ]

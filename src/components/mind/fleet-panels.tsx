@@ -196,13 +196,13 @@ export function FleetPanel({
   const [connectionLabel, setConnectionLabel] = useState("");
   const [provider, setProvider] = useState<string>(providerChoice ?? "openai");
   const [gmailBoard, setGmailBoard] = useState<{ state: string; detail: string }>({ state: "Checking", detail: "Checking connection…" });
-  const [runGmailConnection, setRunGmailConnection] = useState<{ account: string; version: string } | null>(null);
+  const [runGmailConnections, setRunGmailConnections] = useState<{ account: string; version: string }[]>([]);
   const [runMailAccount, setRunMailAccount] = useState("");
   const [runMailRecipients, setRunMailRecipients] = useState("");
   const [runMailSubject, setRunMailSubject] = useState("");
   const [runMailBody, setRunMailBody] = useState("");
-  const [connectedRunId, setConnectedRunId] = useState<string | null>(null);
-  const connectedRunInFlight = useRef(false);
+  const [connectedRunIds, setConnectedRunIds] = useState<string[]>([]);
+  const connectedRunInFlight = useRef(new Set<string>());
   const connectedGeneration = useRef(0);
   const [batchApprovalIds, setBatchApprovalIds] = useState<string[]>([]);
   const [jobName, setJobName] = useState("");
@@ -393,7 +393,14 @@ export function FleetPanel({
     void fetchOauthStatusPayload("/api/mind/oauth/gmail/status").then((status) => {
       if (!cancel) {
         setGmailBoard(oauthBoardState(status));
-        setRunGmailConnection(status.state === "connected" && status.accountLabel && status.connectedAt ? { account: status.accountLabel, version: status.connectedAt } : null);
+        const accounts = (status.accounts ?? [])
+          .filter((account) => account.accountLabel && account.connectedAt)
+          .map((account) => ({ account: account.accountLabel!, version: account.connectedAt }));
+        const visibleAccounts = accounts.length ? accounts : status.state === "connected" && status.accountLabel && status.connectedAt
+          ? [{ account: status.accountLabel, version: status.connectedAt }]
+          : [];
+        setRunGmailConnections(visibleAccounts);
+        setRunMailAccount(current => visibleAccounts.some(account => account.account === current) ? current : visibleAccounts[0]?.account ?? "");
       }
     });
     return () => {
@@ -404,9 +411,9 @@ export function FleetPanel({
   useEffect(() => () => { connectedGeneration.current++; }, []);
 
   async function executeConnectedRun(runId: string, approvalId: string) {
-    if (connectedRunInFlight.current) return;
-    connectedRunInFlight.current = true;
-    setConnectedRunId(runId);
+    if (connectedRunInFlight.current.has(runId)) return;
+    connectedRunInFlight.current.add(runId);
+    setConnectedRunIds(current => current.includes(runId) ? current : [...current, runId]);
     const generation = connectedGeneration.current;
     const bearer = getBearerToken();
     try {
@@ -419,8 +426,8 @@ export function FleetPanel({
     } catch {
       if (generation === connectedGeneration.current) setNote("The connected-step response was lost. Refresh the saved run before any replacement; it will not be retried automatically.");
     } finally {
-      connectedRunInFlight.current = false;
-      if (generation === connectedGeneration.current) setConnectedRunId(null);
+      connectedRunInFlight.current.delete(runId);
+      if (generation === connectedGeneration.current) setConnectedRunIds(current => current.filter(id => id !== runId));
     }
   }
 
@@ -628,8 +635,8 @@ export function FleetPanel({
           </select></label>
           <label className="grid gap-1 text-sm">Task<input value={goal} onChange={(event) => setGoal(event.target.value)} placeholder="What should this run do?" className="min-h-11 min-w-0 rounded-panel border border-line bg-surface px-3 text-sm" /></label>
           {active?.tools.some(tool => tool === "gmail_read" || tool === "gmail_send") && <div className="grid min-w-0 gap-2 sm:col-span-2">
-            <label className="grid gap-1 text-sm">Gmail account<select value={runMailAccount} onChange={event => setRunMailAccount(event.target.value)} className="min-h-11 rounded-panel border border-line bg-surface px-3"><option value="">Select the connected account</option>{runGmailConnection && <option value={runGmailConnection.account}>{runGmailConnection.account}</option>}</select></label>
-            {!runGmailConnection && <p className="text-sm text-muted">Connect Gmail in Settings, then reopen Runs to load its current account and permissions.</p>}
+            <label className="grid gap-1 text-sm">Gmail account<select value={runMailAccount} onChange={event => setRunMailAccount(event.target.value)} className="min-h-11 rounded-panel border border-line bg-surface px-3"><option value="">Select the connected account</option>{runGmailConnections.map(account => <option key={account.account} value={account.account}>{account.account}</option>)}</select></label>
+            {!runGmailConnections.length && <p className="text-sm text-muted">Connect Gmail in Plugins. Each Google account appears separately here; multiple Runs can use different accounts at the same time.</p>}
             {active.tools.includes("gmail_send") && <><label className="grid gap-1 text-sm">Recipients<input value={runMailRecipients} onChange={event => setRunMailRecipients(event.target.value)} placeholder="recipient@example.com" className="min-h-11 rounded-panel border border-line bg-surface px-3" /></label><label className="grid gap-1 text-sm">Subject<input maxLength={1000} value={runMailSubject} onChange={event => setRunMailSubject(event.target.value)} className="min-h-11 rounded-panel border border-line bg-surface px-3" /></label><label className="grid gap-1 text-sm">Exact message<textarea maxLength={8000} value={runMailBody} onChange={event => setRunMailBody(event.target.value)} className="min-h-24 rounded-panel border border-line bg-surface p-3" /></label></>}
           </div>}
           <button
@@ -641,7 +648,8 @@ export function FleetPanel({
                 runMutation(snapshotFleetMutationParams({ kind: "enqueue_no_agent", goal }));
                 return;
               }
-              const gmail = runGmailConnection && runMailAccount === runGmailConnection.account ? { accountId: runMailAccount, connectionVersion: runGmailConnection.version, recipients: runMailRecipients.split(",").map(value => value.trim()).filter(Boolean), subject: runMailSubject, body: runMailBody } : undefined;
+              const selectedGmail = runGmailConnections.find(account => account.account === runMailAccount);
+              const gmail = selectedGmail ? { accountId: selectedGmail.account, connectionVersion: selectedGmail.version, recipients: runMailRecipients.split(",").map(value => value.trim()).filter(Boolean), subject: runMailSubject, body: runMailBody } : undefined;
               if (runMutation(snapshotFleetMutationParams({ kind: "enqueue", agentId: active.id, goal, inputs: { gmail_read: gmail, gmail_send: gmail } }))) setGoal("");
             }}
           >
@@ -735,7 +743,7 @@ export function FleetPanel({
                 {!["completed", "failed", "canceled"].includes(run.state) ? <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => cancelRun(prev, run.id))}>Stop run</button> : null}
                 {run.state === "waiting_approval" && run.pendingApproval?.state === "requested" ? <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => approveRunAction(prev, run.id, run.pendingApproval!.id))}>Approve this action once</button> : null}
                 {run.pendingApproval && ["requested", "granted"].includes(run.pendingApproval.state) ? <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => revokeRunApproval(prev, run.id))}>Revoke authorization</button> : null}
-                {run.pendingApproval?.state === "granted" && ["model", "gmail_read", "gmail_send"].includes(run.pendingApproval.tool) && !["paused", "failed", "canceled", "completed"].includes(run.state) && <button type="button" disabled={connectedRunId !== null || ws.halted} className="min-h-11 rounded-panel border border-line px-3" onClick={() => void executeConnectedRun(run.id, run.pendingApproval!.id)}>{connectedRunId === run.id ? "Running connected step…" : "Run connected step"}</button>}
+                {run.pendingApproval?.state === "granted" && ["model", "gmail_read", "gmail_send"].includes(run.pendingApproval.tool) && !["paused", "failed", "canceled", "completed"].includes(run.state) && <button type="button" disabled={connectedRunIds.includes(run.id) || ws.halted} className="min-h-11 rounded-panel border border-line px-3" onClick={() => void executeConnectedRun(run.id, run.pendingApproval!.id)}>{connectedRunIds.includes(run.id) ? "Running connected step…" : "Run connected step"}</button>}
               </div>
             </li>
           ); })}

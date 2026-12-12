@@ -7662,7 +7662,7 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
   min-height: 1.75rem;
   align-items: center;
   padding: 0.2rem 0.58rem;
-  border: 1px solid var(--mind-border);
+  border: 1px solid var(--color-line);
   border-radius: 999px;
   background: color-mix(in srgb, var(--mind-elevated) 94%, var(--mind-accent) 6%);
   color: var(--mind-muted);
@@ -8049,4 +8049,263 @@ html[data-theme="light"] .dash3d-chart-card .dash3d-muted {
 }
 html[data-theme="light"] .dash3d-chart-card svg line {
   stroke: rgb(63 63 70 / 0.32) !important;
+}
+
+
+/* Connections: model providers are selectable controls, including not-yet-configured OpenRouter. */
+.main-stage [data-testid="plugins-pane"] .plugin-provider-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: .9rem;
+  padding: .9rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--mind-accent) 28%, var(--mind-border));
+  border-radius: 1rem;
+  background: linear-gradient(125deg, color-mix(in srgb, var(--mind-accent) 9%, var(--mind-elevated)), var(--mind-elevated) 72%);
+  box-shadow: 0 8px 22px color-mix(in srgb, #000 9%, transparent);
+}
+.main-stage [data-testid="plugins-pane"] .plugin-provider-row--featured {
+  border-color: color-mix(in srgb, var(--mind-accent) 48%, var(--mind-border));
+  background:
+    radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--mind-accent) 18%, transparent), transparent 52%),
+    linear-gradient(125deg, color-mix(in srgb, var(--mind-accent) 11%, var(--mind-elevated)), var(--mind-elevated) 76%);
+}
+.main-stage [data-testid="plugins-pane"] .plugin-provider-row > button {
+  flex: 0 0 auto;
+  padding-inline: .7rem;
+  border: 1px solid color-mix(in srgb, var(--mind-accent) 32%, var(--mind-border));
+  border-radius: .75rem;
+  background: color-mix(in srgb, var(--mind-accent) 10%, var(--mind-elevated));
+}
+@media(max-width:560px) {
+  .main-stage [data-testid="plugins-pane"] .plugin-provider-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-provider-row > button {
+    width: 100%;
+  }
+}
+
+/* The queue was forced into a single horizontally scrolling toolbar by legacy
+   composer rules. Wrap controls inside the chat viewport instead of letting
+   the queue or send actions slide beyond the phone's visible width. */
+@media(max-width:767.98px) {
+  #mind-workspace #chat-thread .composer-toolbar,
+  #mind-workspace #command-home .composer-toolbar {
+    flex-wrap: wrap !important;
+    overflow-x: hidden !important;
+    overflow-y: visible !important;
+    align-items: center !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    padding-bottom: .2rem !important;
+  }
+  #mind-workspace #chat-thread .composer-toolbar > *,
+  #mind-workspace #command-home .composer-toolbar > * {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  #mind-workspace #chat-thread .composer-toolbar > .composer-queue {
+    flex: 0 1 auto !important;
+    width: auto !important;
+  }
+  #mind-workspace #chat-thread .composer-toolbar > .composer-send,
+  #mind-workspace #chat-thread .composer-toolbar > .composer-mic-dictate,
+  #mind-workspace #chat-thread .composer-toolbar > .gpt-voice,
+  #mind-workspace #command-home .composer-toolbar > .composer-send {
+    flex: 0 0 auto !important;
+  }
+  #mind-workspace #chat-thread .composer-toolbar .composer-queue :is(.queue-add, .queue-view) {
+    flex: 0 0 auto !important;
+    min-width: 44px !important;
+  }
+}
+
+/* Route identity stays visible in the transcript and mirrors the model that will receive the next send. */
+#chat-thread .chat-route-indicator {
+  background: color-mix(in srgb, var(--mind-elevated) 94%, var(--mind-accent) 6%);
+  border-color: color-mix(in srgb, var(--mind-border) 82%, var(--mind-accent) 18%);
+  line-height: 1.4;
+}
+#chat-thread .chat-route-indicator[data-mode="orchestrator"] {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--mind-accent) 13%, var(--mind-elevated)), var(--mind-elevated));
+  border-color: color-mix(in srgb, var(--mind-accent) 42%, var(--mind-border));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
+}
+#chat-thread .chat-route-indicator > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#chat-thread .chat-route-indicator strong {
+  white-space: nowrap;
+}
+.main-stage [data-testid="provider-module-picker"] > section,
+.main-stage [data-testid="orchestrator-module-picker"] > section {
+  min-width: 0;
+}
+.main-stage [data-testid="provider-module-picker"] > section > p,
+.main-stage [data-testid="orchestrator-module-picker"] > section > p {
+  letter-spacing: .1em;
+}
+@media (max-width: 560px) {
+  #chat-thread .chat-route-indicator {
+    margin-inline: .5rem !important;
+    padding-inline: .65rem !important;
+    gap: .35rem .5rem !important;
+  }
+}
+
+
+/* Independent scrolling for the Plugins workspace. Saved services, model providers
+   and the live directory each own their scroll region instead of sharing one long page. */
+.main-stage [data-testid="plugins-pane"] {
+  min-width: 0;
+  max-width: 100%;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-layout {
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-main,
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+  min-width: 0;
+  min-height: 0;
+  max-height: calc(100dvh - 8.5rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--mind-accent) 48%, var(--mind-border)) transparent;
+  scrollbar-gutter: stable;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-connections-scroll,
+.main-stage [data-testid="plugins-pane"] .plugin-models-scroll,
+.main-stage [data-testid="plugins-pane"] .connector-directory-viewport {
+  min-width: 0;
+  min-height: 0;
+  max-height: min(58dvh, 42rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--mind-accent) 48%, var(--mind-border)) transparent;
+  scrollbar-gutter: stable;
+}
+.main-stage [data-testid="plugins-pane"] .connector-directory-viewport {
+  max-height: min(68dvh, 52rem);
+  padding-right: .25rem;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-tabs,
+.main-stage [aria-label="Connector directory"] .integration-category-rail {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto !important;
+  overflow-y: hidden;
+  padding: .15rem .15rem .65rem;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--mind-accent) 60%, var(--mind-border)) transparent;
+  scrollbar-gutter: stable;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-tabs > *,
+.main-stage [aria-label="Connector directory"] .integration-category-rail > * {
+  flex: 0 0 auto !important;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .7rem;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card {
+  min-height: 0;
+  max-height: none;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-links {
+  min-width: 0;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-links > * {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (min-width: 901px) {
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-main {
+    padding-right: .35rem;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+    position: sticky;
+    top: .75rem;
+  }
+}
+@media (max-width: 900px) {
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-main {
+    max-height: 68dvh;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+    position: static;
+    max-height: 40dvh;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-connections-scroll,
+  .main-stage [data-testid="plugins-pane"] .plugin-models-scroll {
+    max-height: 42dvh;
+  }
+}
+@media (max-width: 560px) {
+  .main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-toolbar {
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-browse,
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-add {
+    width: 100%;
+  }
+  .main-stage [data-testid="plugins-pane"] .connector-directory-viewport {
+    max-height: 62dvh;
+  }
+}
+
+
+/* Keep Jump to latest above the fixed/sticky composer on compact and landscape viewports. */
+.jump-to-latest-anchor {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  height: 0;
+  pointer-events: none;
+}
+.jump-to-latest-anchor .jump-to-latest {
+  pointer-events: auto;
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--mind-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-fg);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.2);
+}
+@media (max-width: 1023.98px) {
+  .jump-to-latest-anchor {
+    position: fixed;
+    top: auto;
+    right: max(1rem, env(safe-area-inset-right));
+    bottom: calc(10rem + env(safe-area-inset-bottom));
+    z-index: 60;
+    height: auto;
+  }
 }

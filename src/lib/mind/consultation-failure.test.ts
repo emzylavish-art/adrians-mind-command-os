@@ -87,7 +87,7 @@ test("only explicit whole-turn no-dispatch receipts permit exact retry through J
 test("the mounted whole-turn receipt observes helpers before primary preflight can refuse", () => {
   const source = readFileSync(new URL("./turn.server.ts", import.meta.url), "utf8");
   assert.match(source, /const markDispatched = \(stage:[^)]*\) => \{ anyDispatched = true; onDispatched\(stage\); \}/);
-  assert.match(source, /const markPrimaryDispatched = \(\) => \{ primaryDispatched = true; markDispatched\(\); \}/);
+  assert.match(source, /const markPrimaryDispatched = \(\) => \{[\s\S]*?primaryDispatched = true;[\s\S]*?markDispatched\(\);[\s\S]*?recordLoadedInstructions\(userId, reviewedInstructions, taskId\)/);
   assert.match(source, /askConnectedModule\(userId, id, requestText, \(\) => \{ sent = true; markDispatched\("helper"\);/);
   assert.match(source, /approvalId: reservation\.approvalId, \.\.\.\(!anyDispatched \? \{ dispatched: false \} : \{\}\)/);
 });

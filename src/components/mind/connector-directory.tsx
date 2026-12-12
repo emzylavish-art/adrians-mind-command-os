@@ -50,7 +50,10 @@ function RemoteResults({ query, choose, updatedSince }: { query: string; choose?
       <div className="mt-2 space-y-2 break-words text-sm">
         <p className="break-all text-xs text-muted">{item.id}</p>
         {item.description && <p>{item.description}</p>}
-        {item.website && <a href={item.website} target="_blank" rel="noreferrer" className="inline-block py-2 text-accent">Publisher information ↗</a>}
+        {item.accountUrl && <a href={item.accountUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent" data-testid="publisher-account-link">Create account / Sign in ↗</a>}
+        {item.website && <a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Open publisher site ↗</a>}
+        {item.repository && <a href={item.repository} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent" data-testid="publisher-source-link">View source on GitHub ↗</a>}
+        {!item.accountUrl && item.website && <p className="text-xs text-muted">The registry does not publish a dedicated sign-in URL for this server. Use the official publisher site to sign in or create an account before completing setup here.</p>}
         {item.endpoints.length > 0 && choose ? item.endpoints.map(url => <button key={url} type="button" className="block min-h-11 w-full rounded-panel border border-line px-3 text-left" onClick={() => choose(item.title, url)}>Set up endpoint <span className="block break-all text-xs text-muted">{url}</span></button>) :
           <p className="text-xs text-muted">See the publisher’s installation requirements.</p>}
       </div>
@@ -274,7 +277,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
   const needle = normalizeDirectoryQuery(query);
   const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
   const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
-  return <section className="intelligence-group min-w-0 space-y-4" aria-label="Connector directory">
+  return <section className="intelligence-group min-w-0 space-y-4 connector-directory-viewport" aria-label="Connector directory">
     <header className="space-y-2">
       <div><h3>Integration marketplace</h3><p className="mt-1 max-w-3xl text-sm text-muted">Discover integrations across providers and public registries. Listings are discovery records; saved connection state, authentication and callable tools are checked separately.</p></div>
       <div className="integration-source-chips" aria-label="Search sources">
@@ -298,14 +301,19 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
               {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
               {modelSetupName(item.title) && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => { const name = modelSetupName(item.title); if (name) openProvider(name); }}>Set up API key</button>}
               {isNativeOauth(item.title) && oauthAction(item.title)}
-              <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Details</summary><a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
+              <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Account and provider links</summary>{"accountUrl" in item && typeof item.accountUrl === "string" && item.accountUrl.length > 0 && <a href={item.accountUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent">Create account / Sign in ↗</a>}<a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
             </div>
           </div>
         </article>)}
         {publishers.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
           <BrandImage src={item.logo} label={item.title} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
           <p className="mt-1 text-xs text-muted">{item.endpoint ? "Endpoint published · provider authorization required" : "Discovery only · adapter, bridge, or account setup required"}</p>
-          <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup</summary>{item.endpoint && <p className="break-all text-xs text-muted">{item.endpoint}</p>}<a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Official setup guide ↗</a></details></div>
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            {item.accountUrl && <a className="inline-flex min-h-11 items-center font-semibold text-accent" href={item.accountUrl} target="_blank" rel="noreferrer">Create account / Sign in ↗</a>}
+            {item.website && <a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Open publisher site ↗</a>}
+            {item.repository && <a className="inline-flex min-h-11 items-center text-accent" href={item.repository} target="_blank" rel="noreferrer">View source on GitHub ↗</a>}
+          </div>
+          <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup details</summary>{item.endpoint && <p className="break-all text-xs text-muted">{item.endpoint}</p>}{item.repository && <p className="break-all text-xs text-muted">Source: {item.repository}</p>}<p className="text-xs text-muted">Account sign-in and tool authorization are separate from discovering this listing. Mind OS will show tools only after a successful connection and handshake.</p></details></div>
         </article>)}
       </div>
       {!featured.length && !publishers.length && <p className="text-sm text-muted">No featured apps match. The broader directories can contain additional entries.</p>}

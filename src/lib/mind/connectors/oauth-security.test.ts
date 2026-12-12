@@ -104,12 +104,9 @@ describe("oauth security H3 TTL single-use cross-provider", () => {
     const started = buildConnectorAuthorizeUrl("gmail", { ownerId: "owner-a", env });
     assert.equal(started.ok, true);
     if (!started.ok) return;
-    const fetchOk = async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ access_token: "tok", token_type: "bearer", scope: "x" }),
-      text: async () => "",
-    });
+    const fetchOk = async (url: string) => url === "https://openidconnect.googleapis.com/v1/userinfo"
+      ? { ok: true, status: 200, json: async () => ({ sub: "google-subject-security", email: "security@example.test" }), text: async () => "" }
+      : { ok: true, status: 200, json: async () => ({ access_token: "tok", token_type: "bearer", scope: "x" }), text: async () => "" };
     const first = await exchangeConnectorCode("gmail", {
       code: "c1",
       state: started.state,
@@ -220,12 +217,9 @@ describe("oauth security attacker pass extras", () => {
       state: started.state,
       expectedOwnerId: "owner",
       env,
-      fetch: async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({ access_token: "secret-tok", token_type: "bearer" }),
-        text: async () => "",
-      }),
+      fetch: async (url: string) => url === "https://openidconnect.googleapis.com/v1/userinfo"
+        ? { ok: true, status: 200, json: async () => ({ sub: "google-subject-revoke", email: "revoke@example.test" }), text: async () => "" }
+        : { ok: true, status: 200, json: async () => ({ access_token: "secret-tok", token_type: "bearer" }), text: async () => "" },
     });
     const after = await disconnectConnector("gmail", {
       ownerId: "owner",

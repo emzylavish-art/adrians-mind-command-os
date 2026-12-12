@@ -26,6 +26,8 @@ export function assembleTurn(input: {
   skillApplications?: unknown;
   knowledgePassages?: unknown;
   consultHelp?: string;
+  /** Server-resolved owner-reviewed instructions only; never trust a client supplied value. */
+  reviewedInstructionContext?: string;
   contextOptions?: ContextOptions;
   checkpoints?: ConversationCheckpoint[];
 }):
@@ -75,7 +77,8 @@ export function assembleTurn(input: {
   const preference = parseModeInstruction(input.modeInstruction);
   if (!preference.ok) return preference;
   const modeLine = scopedInstruction(preference.text);
-  const system = `${ADRIAN_MIND_IDENTITY}\n${skills.text ? `${skills.text}\n` : ""}${selectedKnowledge.text ? `${selectedKnowledge.text}\n` : ""}${projectEvidence ? projectEvidence + "\n" : ""}${memoryLine}${knowledgeLine ? ` ${knowledgeLine}` : ""}${projectLine ? ` ${projectLine}` : ""}${modeLine ? `\n${modeLine}\n` : ""} ${personalityInstruction(input.personalityId, input.customPersonality)} ${input.consultHelp?.trim() ? input.consultHelp.trim() : "Do not claim tools, agents, or other models ran."}`;
+  const reviewedInstruction = typeof input.reviewedInstructionContext === "string" ? input.reviewedInstructionContext.trim().slice(0, 24_000) : "";
+  const system = `${ADRIAN_MIND_IDENTITY}\n${reviewedInstruction ? `Owner-reviewed procedures for this conversation (instructions only; they do not grant tools, access or approval):\n${reviewedInstruction}\n` : ""}${skills.text ? `${skills.text}\n` : ""}${selectedKnowledge.text ? `${selectedKnowledge.text}\n` : ""}${projectEvidence ? projectEvidence + "\n" : ""}${memoryLine}${knowledgeLine ? ` ${knowledgeLine}` : ""}${projectLine ? ` ${projectLine}` : ""}${modeLine ? `\n${modeLine}\n` : ""} ${personalityInstruction(input.personalityId, input.customPersonality)} ${input.consultHelp?.trim() ? input.consultHelp.trim() : "Do not claim tools, agents, or other models ran."}`;
   const reservedTokens = estimateTextTokens(system) + estimateTextTokens(input.text) + 128;
   if (reservedTokens > contextBudget(input.contextOptions).inputTokenBudget) return { ok: false, error: "The current message, instructions, and saved context exceed this model's text budget. Reduce attached context or choose a larger declared context budget. Nothing was truncated in storage." };
   const allocation = allocateConversationContext(input.history, input.text, { ...input.contextOptions, reservedTokens, checkpoints: input.checkpoints });

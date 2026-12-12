@@ -21,6 +21,16 @@ export type OauthStatusPayload = {
   authorization?: "saved" | "expired";
   expiresAt?: string;
   recovery?: { status: string; detail: string; at: string };
+  accounts?: {
+    accountId: string;
+    accountLabel?: string;
+    connectedAt: string;
+    scopes?: string[];
+    scopeEvidence?: "provider" | "requested" | "unknown";
+    authorization?: "saved" | "expired";
+    expiresAt?: string;
+    recovery?: { status: string; detail: string; at: string };
+  }[];
 };
 
 export const STATUS_UNAVAILABLE_DETAIL = "Connection status could not be read.";
@@ -103,6 +113,27 @@ export async function fetchOauthStatusPayload(
     if (typeof record.expiresAt === "string") status.expiresAt = record.expiresAt;
     const recovery = record.recovery as Record<string, unknown> | null;
     if (recovery && typeof recovery.status === "string" && typeof recovery.detail === "string" && typeof recovery.at === "string") status.recovery = { status: recovery.status.slice(0, 80), detail: recovery.detail.slice(0, 600), at: recovery.at };
+    if (Array.isArray(record.accounts)) {
+      status.accounts = record.accounts.slice(0, 100).flatMap((value) => {
+        if (!value || typeof value !== "object") return [];
+        const row = value as Record<string, unknown>;
+        if (typeof row.accountId !== "string" || typeof row.connectedAt !== "string") return [];
+        const account: NonNullable<OauthStatusPayload["accounts"]>[number] = {
+          accountId: row.accountId.slice(0, 200),
+          connectedAt: row.connectedAt,
+        };
+        if (typeof row.accountLabel === "string") account.accountLabel = row.accountLabel.slice(0, 254);
+        if (Array.isArray(row.scopes)) account.scopes = row.scopes.filter((scope): scope is string => typeof scope === "string" && scope.length <= 500).slice(0, 80);
+        if (row.scopeEvidence === "provider" || row.scopeEvidence === "requested" || row.scopeEvidence === "unknown") account.scopeEvidence = row.scopeEvidence;
+        if (row.authorization === "saved" || row.authorization === "expired") account.authorization = row.authorization;
+        if (typeof row.expiresAt === "string") account.expiresAt = row.expiresAt;
+        const grantRecovery = row.recovery as Record<string, unknown> | null;
+        if (grantRecovery && typeof grantRecovery.status === "string" && typeof grantRecovery.detail === "string" && typeof grantRecovery.at === "string") {
+          account.recovery = { status: grantRecovery.status.slice(0, 80), detail: grantRecovery.detail.slice(0, 600), at: grantRecovery.at };
+        }
+        return [account];
+      });
+    }
     return status;
   } catch {
     return unavailableStatus();

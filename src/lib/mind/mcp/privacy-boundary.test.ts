@@ -21,9 +21,24 @@ describe("MCP public failure boundary", () => {
     assert.equal(JSON.stringify(failed).includes("other-secret"), false);
   });
 
-  it("preserves successful text, images, and structured output", () => {
-    const result = { isError: false, content: [{ type: "text", text: "status:7" }, { type: "image", data: "abc", mimeType: "image/png" }], structuredContent: { id: "7" } };
-    assert.deepEqual(mcpRpcFromResult(result), result);
+  it("preserves validated screenshot bytes but drops malformed or oversized image content", () => {
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/6ZsAAAAASUVORK5CYII=";
+    const result = mcpRpcFromResult({
+      isError: false,
+      content: [
+        { type: "text", text: "screenshot captured" },
+        { type: "image", data: png, mimeType: "image/png" },
+        { type: "image", data: "not-base64-image", mimeType: "image/png" },
+        { type: "image", data: png, mimeType: "text/html" },
+      ],
+      structuredContent: { id: "7" },
+    });
+    assert.equal(result?.content.length, 2);
+    assert.equal(result?.content[0]?.text, "screenshot captured");
+    assert.equal(result?.content[1]?.type, "image");
+    assert.equal(result?.content[1]?.mimeType, "image/png");
+    assert.equal(result?.content[1]?.data, png);
+    assert.deepEqual(result?.structuredContent, { id: "7" });
   });
 
   it("keeps the known sign-in refusal and masks all other exceptions", () => {

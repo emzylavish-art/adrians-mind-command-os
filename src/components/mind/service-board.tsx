@@ -67,6 +67,7 @@ const SERVICES: Service[] = [
   { name: "Notion", state: "Not connected", detail: "No Notion OAuth. Nothing can be searched or updated." },
   { name: "GitHub", state: "Not connected", detail: "No repository connection. Nothing can be pushed." },
   { name: "Vercel", state: "Not connected", detail: "Connect to review the projects and tools available to your Vercel account." },
+  { name: "Hyperbrowser", state: "Not connected", detail: "Connect a Hyperbrowser account to enable hosted web search, page extraction and approved cloud-browser tasks." },
   { name: "Gmail", state: "Not connected", detail: "No mailbox is connected. Nothing is read or sent." },
   { name: "Google Drive", state: "Not connected", detail: "No Drive connection. No files are listed." },
   { name: "Google Docs", state: "Not connected", detail: "No Docs connection." },
@@ -98,6 +99,7 @@ const OAUTH_BOARD: Record<string, { connector: string; path: string; messageType
   Slack: { connector: "slack", path: "slack", messageType: "slack-oauth" },
   GitHub: { connector: "github", path: "github", messageType: "github-oauth" },
   Vercel: { connector: "vercel", path: "vercel", messageType: "vercel-oauth" },
+  Hyperbrowser: { connector: "hyperbrowser", path: "hyperbrowser", messageType: "hyperbrowser-oauth" },
 };
 
 function boardForOauth(name: string, oauth: OauthStatus | null | undefined, legacy?: { state: string; detail: string } | null) {
@@ -202,10 +204,10 @@ export function ServiceBoard({
   }, [refreshAll, refreshOne]);
 
   const grok: Service = grokConfigured === null
-    ? { name: "Grok", state: "Status unavailable", detail: "The account’s provider status has not been verified." }
+    ? { name: "Grok (xAI)", state: "Status unavailable", detail: "xAI/Grok key status is unverified. This is a separate credential from OpenRouter." }
     : grokConfigured
-    ? { name: "Grok", state: "Key present", detail: "Fast, Expert, and Heavy use the server key when you press Send. This page has not verified a reply." }
-    : { name: "Grok", state: "Not configured", detail: "No server key is visible to this page." };
+    ? { name: "Grok (xAI)", state: "Key present", detail: "This status refers only to the xAI/Grok server key. OpenRouter has its own separate provider row and credentials." }
+    : { name: "Grok (xAI)", state: "Not configured", detail: "No xAI/Grok server key is visible to this page. OpenRouter credentials are separate." };
 
   const services = SERVICES.map((service) => {
     if (service.name === "Voice" && grokConfigured) {
@@ -296,10 +298,14 @@ export function ServiceBoard({
     runOauthAction(snapshotOauthBoardActionParams({ action: "connect", name, path: meta.path }), returnTo);
   }
 
-  function disconnectOauth(name: string) {
+  function disconnectOauth(name: string, accountId?: string, expectedConnectedAt?: string) {
     const meta = OAUTH_BOARD[name];
     if (!meta) return;
-    runOauthAction(snapshotOauthBoardActionParams({ action: "disconnect", name, path: meta.path, expectedConnectedAt: oauthByName[name]?.connectedAt }));
+    runOauthAction(snapshotOauthBoardActionParams({
+      action: "disconnect", name, path: meta.path,
+      expectedConnectedAt: expectedConnectedAt ?? oauthByName[name]?.connectedAt,
+      accountId,
+    }));
   }
 
   function focusSavedRow(id: string) {
@@ -342,6 +348,8 @@ export function ServiceBoard({
       const needle = catalogQuery.trim().toLowerCase();
       const matchesSearch = (service: Service) => !needle || `${service.name} ${service.detail}`.toLowerCase().includes(needle);
       const foundProviders = providers.filter((row) => [row.label, row.host, row.defaultModel].join(" ").toLowerCase().includes(needle));
+      const hasOpenRouterProvider = providers.some((row) => /openrouter/i.test([row.label, row.host].join(" ")));
+      const showOpenRouterCard = !hasOpenRouterProvider && (!needle || "openrouter model provider free models".includes(needle));
       const foundMcp = savedMcp.filter((row) => [row.label, ...row.tools.map((tool) => tool.name)].join(" ").toLowerCase().includes(needle));
       const checking = rows.filter((service) => !connected.includes(service) && unresolved(service.state) && matchesSearch(service));
       const catalog = waiting.filter((service) => !needle || `${service.name} ${service.detail}`.toLowerCase().includes(needle));
@@ -375,7 +383,7 @@ export function ServiceBoard({
           <section className="intelligence-group" aria-label="Connected" data-testid="connected-services">
             <h3>Saved connections</h3>
             <p className="mb-2 text-sm text-muted">{connected.length || savedMcp.length ? "Check each service’s status before using it." : rows.some((r) => unresolved(r.state)) ? "Some connection statuses are pending or unavailable." : "No saved connections yet."}</p>
-            <div id="owner-service-board" className="service-board plugin-links">
+            <div id="owner-service-board" className="service-board plugin-links plugin-connections-scroll">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
                 <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><span className="plugin-link__state" data-state={/connected|ready|active/i.test(server.state)?"connected":/error|unavailable|revoked|expired/i.test(server.state)?"error":"setup"}>{server.state} · {server.tools.length} supported tools</span></div></div>
@@ -394,11 +402,17 @@ export function ServiceBoard({
           {configured.length > 0 && <section className="intelligence-group" aria-label="Configured but not verified"><h3>Configured · awaiting verification</h3><p className="text-sm text-muted">Credentials or tokens are present. This is not proof of a successful live connection.</p><div className="service-board plugin-links">{configured.filter(matchesSearch).map(renderService)}</div></section>}
           <section className="intelligence-group" aria-label="Model providers">
             <h3>Model providers</h3>
+            <div className="service-board plugin-links plugin-models-scroll">
             {matchesSearch(grok) && <p className="text-sm">{grok.name} · {grok.state}</p>}
-            {foundProviders.map((provider) => <article key={provider.id} className="plugin-link">
+            {foundProviders.map((provider) => <article key={provider.id} className="plugin-link plugin-provider-row" data-testid="saved-model-provider">
               <div className="plugin-link__main"><ConnectionMark host={provider.host} label={provider.label} /><div className="min-w-0"><p className="font-semibold break-words">{provider.label}</p><p className="text-sm text-muted [overflow-wrap:anywhere]">{provider.hasKey ? "Key saved" : "Key missing"} · {provider.defaultModel || "No model selected"} · {provider.status}</p></div></div>
               <button className="min-h-11 text-accent" onClick={() => openSavedRow("provider-" + provider.id)}>Manage provider</button>
             </article>)}
+            {showOpenRouterCard && <article className="plugin-link plugin-provider-row plugin-provider-row--featured" data-testid="openrouter-provider-choice">
+              <div className="plugin-link__main"><ConnectionMark host="openrouter.ai" label="OpenRouter" /><div className="min-w-0"><p className="font-semibold">OpenRouter</p><p className="text-sm text-muted">Connect your account to choose from its model catalogue, including free models where currently available. No API key is stored yet, and no model is selected for you.</p><span className="plugin-link__state" data-state="setup">Available to connect · inference not verified</span></div></div>
+              <button className="min-h-11 font-semibold text-accent" onClick={() => { openSavedRow("owner-api-connect"); window.dispatchEvent(new CustomEvent("adrian-open-connect", { detail: { name: "OpenRouter" } })); }}>Connect OpenRouter</button>
+            </article>}
+            </div>
             <button className="min-h-11 text-accent" onClick={() => openSavedRow("owner-api-connect")}>Add model provider</button>
           </section>
           {checking.length > 0 && <section className="intelligence-group" aria-label="Connection status"><h3>Connection checks and recovery</h3><div className="service-board plugin-links">{checking.map(renderService)}</div></section>}
@@ -501,9 +515,12 @@ export function ServiceBoard({
             ) : meta && oauthConnected ? (
               <>
               {(oauth?.authorization === "expired" || oauth?.recovery?.status === "reconnect_required") && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={isBusy} onClick={() => void connectOauth(service.name)}>Reconnect</button>}
-              <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={isBusy} onClick={() => void disconnectOauth(service.name)}>
+              {service.name !== "Gmail" && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={isBusy} onClick={() => void disconnectOauth(service.name)}>
                 Disconnect
-              </button>
+              </button>}
+              {service.name === "Gmail" && <button type="button" className="min-h-11 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" disabled={isBusy} onClick={() => void connectOauth("Gmail")}>
+                Connect another account
+              </button>}
               </>
             ) : meta && showOauthConnect ? (
               <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={isBusy} onClick={() => void connectOauth(service.name)}>
@@ -520,6 +537,32 @@ export function ServiceBoard({
               </button>
             )}
             </div>
+            {service.name === "Gmail" && oauth?.accounts?.length ? (
+              <div className="plugin-link__extra mt-2 grid min-w-0 gap-2" data-testid="gmail-connected-accounts">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong>{oauth.accounts.length} Google account{oauth.accounts.length === 1 ? "" : "s"} connected</strong>
+                  <span className="text-xs text-muted">Each account keeps its own authorization.</span>
+                </div>
+                {oauth.accounts.map((account) => (
+                  <article key={account.accountId} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3" data-testid="gmail-account-row">
+                    <div className="min-w-0">
+                      <p className="break-all font-semibold">{account.accountLabel || "Google account"}</p>
+                      <p className="text-xs text-muted">{account.authorization === "expired" ? "Authorization expired · reconnect this account" : "Authorization saved"} · connected {new Date(account.connectedAt).toLocaleDateString()}</p>
+                      {account.recovery && <p className="mt-1 break-words text-xs text-muted">{account.recovery.detail}</p>}
+                      <details className="mt-1 text-xs text-muted">
+                        <summary className="min-h-9 cursor-pointer py-2">Account permissions</summary>
+                        {account.scopes?.length ? <ul className="space-y-1">{account.scopes.map(scope => <li key={scope} className="break-all">{scope}</li>)}</ul> : <p>Provider did not return a scope list. Access is checked again for each operation.</p>}
+                        {account.expiresAt && <p className="mt-1">Token expiry: {new Date(account.expiresAt).toLocaleString()}</p>}
+                      </details>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      {(account.authorization === "expired" || account.recovery?.status === "reconnect_required") && <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" disabled={isBusy} onClick={() => void connectOauth("Gmail")}>Reconnect account</button>}
+                      <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" disabled={isBusy} onClick={() => disconnectOauth("Gmail", account.accountId, account.connectedAt)}>Disconnect this account</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : null}
             {oauthConnected && oauth && !slackOff && <details className="plugin-link__extra text-xs text-muted">
               <summary className="min-h-8 cursor-pointer py-2">Authorization details</summary>
               <p>{oauth.scopeEvidence === "provider" ? "Permissions reported by the provider" : oauth.scopeEvidence === "requested" ? "Permissions requested during connection; the provider did not report the granted list" : "Recorded permissions; grant evidence was not recorded for this older connection"}. Each action still checks resource access and owner approval.</p>

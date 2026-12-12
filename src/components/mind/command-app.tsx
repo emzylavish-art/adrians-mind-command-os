@@ -321,7 +321,7 @@ import { useComposerDraft } from "@/lib/mind/use-composer-draft";
 import { useMindWorkspace } from "@/lib/mind/use-mind-workspace";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { COMPOSER_MODES, effortForModelTier, effortModelTier, loadComposerEffort, resolveSendPath, saveComposerEffort, type ComposerModeId } from "@/lib/mind/composer-modes";
-import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
+import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, resolveActiveModelDisplay, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
 import { planRouting, readRatings, readRoutingMode, readRoutingPanel, ROUTING_MODE_LABEL, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
 import { canSend } from "@/lib/mind/send-gate";
 import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedFile, type CuedMessage } from "@/lib/mind/message-cue";
@@ -1754,6 +1754,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setComposerEffort(mode);
     const resolved = resolveSendPath(mode);
     if (resolved.notice) setNotice(resolved.notice);
+    if (mode === "orchestrator" && !consultModules.some((item) => item.id === consultModel && item.connected)) {
+      const preferred = consultModules.find((item) => item.id === providerChoice && item.connected)
+        ?? consultModules.find((item) => item.connected);
+      if (preferred) chooseConsultModel(preferred.id);
+    }
     const tier = effortModelTier(mode);
     if (tier) {
       setLogicRoute(null);
@@ -2030,20 +2035,24 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   ].map((option) => {
     const catalog = catalogForProvider(environmentCatalogs, option.id);
     const selectedModel = option.id === "grok" ? grokModel : providerModels[option.id];
+    const label = option.id === "openrouter" && selectedModel ? `OpenRouter · ${selectedModel}` : option.label;
     if (catalog && option.id === "grok" && !selectedModel) {
       const automatic = tierCatalog.find(row => row.id === "Auto");
       return automatic && !["catalogued", "unverified"].includes(automatic.availability)
-        ? { ...option, enabled: false, reason: automatic.note } : option;
+        ? { ...option, enabled: false, reason: automatic.note } : { ...option, label };
     }
-    if (!catalog || !selectedModel) return option;
+    if (!catalog || !selectedModel) return label === option.label ? option : { ...option, label };
     const readiness = environmentModelReadiness(catalog, selectedModel);
-    return readiness.ok ? { ...option, reason: `${option.reason} ${readiness.availability === "catalogued" ? "Model is listed; inference is not verified." : "Model availability is unverified."}` }
-      : { ...option, enabled: false, reason: readiness.error };
+    return readiness.ok
+      ? { ...option, label, reason: `${option.reason} ${readiness.availability === "catalogued" ? "Model is listed; inference is not verified." : "Model availability is unverified."}` }
+      : { ...option, label, enabled: false, reason: readiness.error };
   });
   const effectiveRoute = routeForBotChat(active, { provider: providerChoice, modelTier });
   const effectiveProvider = effectiveRoute.fromBot ? effectiveRoute.provider : logicRoute ?? effectiveRoute.provider;
-  const researchFreeOnly = effectiveProvider === "openrouter" || effectiveProvider === "nemotron" || /(?:%3A|:)free$/i.test(effectiveProvider)
-    || /:free$/i.test(providerModels[effectiveProvider] || "");
+  const { selectedOrchestratorModule, researchFreeOnly, directControlsModelLabel, controlsModelLabel } = resolveActiveModelDisplay({
+    mode: composerEffort, consultModules, consultModel, effectiveProvider, grokModel,
+    modelTier: effectiveRoute.modelTier, providerOptions, logicRoutes, providerModels,
+  });
   const currentFreeOnly = useRef(researchFreeOnly);
   currentFreeOnly.current = researchFreeOnly;
   useEffect(() => {
@@ -2051,9 +2060,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     if (listenMintAbortRef.current || voiceSession.current) stopVoiceSession();
     if (speakAbortRef.current) interruptSpeakPlayback();
   }, [researchFreeOnly]);
-  const controlsModelLabel = effectiveProvider === "grok" ? grokModel ?? effectiveRoute.modelTier
-    : providerOptions.find((option) => option.id === effectiveProvider)?.label
-      ?? logicRoutes.find((option) => option.id === effectiveProvider)?.label ?? "Selected module unavailable";
   const currentVoiceStages = loadVoiceStages(preferenceStorage);
   const speakRouting = buildSpeakModelRouting({
     logicRoutes, providerOptions, catalogs: environmentCatalogs, effectiveProvider,
@@ -8247,6 +8253,7 @@ ${message.content}`;
               }}
               providerChoices={providerOptions}
               providerChoice={effectiveProvider}
+              activeModelLabel={directControlsModelLabel}
               onProvider={(id) => {
                 if (isLogicRouteId(id)) {
                   const view = logicRoutes.find((item) => item.id === id);
@@ -8959,7 +8966,7 @@ ${message.content}`;
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="skill-refresh" data-asked-permission="false" onClick={() => setSkillRefreshNonce((n) => n + 1)}>Refresh</button>
               </div>
               <p role="status" className="text-sm text-muted" data-testid="skill-refresh-status">{skillInventoryStatus}</p>
-              <LocalSkillsTools chats={account && view === "skills" ? ws.chats : []} skills={visibleSkillCatalog} enabledSkills={Object.fromEntries(visibleSkillCatalog.map((skill) => [skill.id, skill.kind !== "not-installed" && enabledSkills[skill.id] !== false]))} />
+              <LocalSkillsTools chats={account && view === "skills" ? ws.chats : []} skills={visibleSkillCatalog} enabledSkills={Object.fromEntries(visibleSkillCatalog.map((skill) => [skill.id, skill.kind !== "not-installed" && enabledSkills[skill.id] !== false]))} ownerKey={account?.id ?? null} accessToken={getBearerToken()} agents={ws.agents.map((agent) => ({ id: agent.id, name: agent.name }))} />
               <input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Search skills" aria-label="Search skills" className="min-h-11 w-full rounded-panel border border-line bg-surface px-3 text-sm" />
               <nav className="flex flex-wrap gap-2" aria-label="Skill groups">
                 {([

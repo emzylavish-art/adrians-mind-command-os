@@ -119,3 +119,53 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
 
 /* An inactive popover must not inherit the legacy inline-menu display rule. */
 #mind-workspace .composer-more__menu[popover]:not(:popover-open) { display: none !important; }
+
+
+/* Short landscape / 200% zoom: keep the transcript readable and Send reachable. */
+@media (max-height: 480px) {
+  #mind-workspace #chat-thread .transcript-pane {
+    min-height: 3.5rem !important;
+    flex: 1 1 3.5rem !important;
+  }
+  #mind-workspace #chat-thread .chat-route-indicator {
+    position: relative !important;
+    z-index: 0 !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer {
+    min-height: min(100%, 7rem) !important;
+    max-height: min(36vh, 7.5rem) !important;
+    overflow: auto !important;
+    z-index: 80 !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer .composer-expand-toggle {
+    display: none !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer > .thread-draft {
+    min-height: 2.75rem !important;
+    max-height: 3rem !important;
+    overflow-y: auto !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer > .composer-toolbar {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 4px !important;
+    min-height: 2.75rem !important;
+    height: 2.75rem !important;
+    max-height: 2.75rem !important;
+    margin-top: 4px !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+  }
+  #mind-workspace #chat-thread .legacy-composer-voice {
+    display: none !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer .composer-send {
+    flex: 0 0 auto !important;
+    margin-left: auto !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer .composer-mic-dictate,
+  #mind-workspace #chat-thread form.thread-composer .gpt-voice {
+    flex: 0 0 auto !important;
+  }
+}

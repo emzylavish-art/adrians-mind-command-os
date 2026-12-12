@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 async function getSql() { return (await import("../../db.ts")).getSql(); }
 import { decryptSecret, encryptSecret } from "./crypto.ts";
-import { hasDurableOAuthStore, listDurableNotionWorkspaces, readDurableConnection, replaceDurableGrant } from "./durable-oauth.server.ts";
-import { localNotionWorkspaces, readConnection, replaceLocalGrant, type ConnectorId, type StoredConnection } from "./store.ts";
+import { hasDurableOAuthStore, listDurableNotionWorkspaces, readDurableConnection, readDurableGmailConnection, replaceDurableGrant } from "./durable-oauth.server.ts";
+import { localNotionWorkspaces, listLocalGmailConnections, readGmailConnection, readConnection, replaceLocalGrant, type ConnectorId, type StoredConnection } from "./store.ts";
 import { getProvider } from "./providers.ts";
 import type { FetchLike, OAuthProviderEnv } from "./oauth-provider.ts";
 import { readOAuthRecovery, saveOAuthRecovery } from "./recovery.ts";
@@ -25,24 +25,27 @@ async function claimRefresh(ownerId: string, connector: ConnectorId, workspaceId
   return async () => { await sql.query("DELETE FROM mind_oauth_refresh_claim WHERE owner_id=$1 AND connector=$2 AND workspace_id=$3 AND claim=$4", [ownerId, connector, workspaceId, claim]); };
 }
 
-async function selectedGrant(ownerId: string, connector: ConnectorId, workspaceId?: string): Promise<StoredConnection | null> {
+async function selectedGrant(ownerId: string, connector: ConnectorId, workspaceId?: string, accountId?: string): Promise<StoredConnection | null> {
   if (connector === "notion" && workspaceId) {
     const rows = hasDurableOAuthStore() ? await listDurableNotionWorkspaces(ownerId) : localNotionWorkspaces(ownerId);
     return rows.find((row) => (row.workspaceId || "legacy") === workspaceId) ?? null;
   }
+  if (connector === "gmail" && accountId) return hasDurableOAuthStore()
+    ? readDurableGmailConnection(ownerId, accountId)
+    : readGmailConnection(ownerId, accountId);
   return hasDurableOAuthStore() ? readDurableConnection(ownerId, connector) : readConnection(ownerId, connector);
 }
 
 /** Refresh credentials only; never retries an external action or changes the selected account/workspace. */
 export async function resolveOAuthAccessToken(input: {
-  ownerId: string; connector: ConnectorId; workspaceId?: string; forceRefresh?: boolean;
+  ownerId: string; connector: ConnectorId; workspaceId?: string; accountId?: string; forceRefresh?: boolean;
   env?: OAuthProviderEnv; fetch?: FetchLike; now?: number;
 }): Promise<TokenResult> {
   const provider = getProvider(input.connector);
   const now = input.now ?? Date.now();
   let release: (() => Promise<void>) | null = null;
   try {
-    let conn = await selectedGrant(input.ownerId, input.connector, input.workspaceId);
+    let conn = await selectedGrant(input.ownerId, input.connector, input.workspaceId, input.accountId);
     if (!conn) return { ok: false, error: `${provider.displayName} is not connected to this selected account or workspace.`, reconnect: true };
     const prior = await readOAuthRecovery(input.ownerId, input.connector, conn.connectedAt);
     if (prior?.connectionAt === conn.connectedAt && prior.status === "reconnect_required") return { ok: false, error: prior.detail, reconnect: true };
@@ -50,15 +53,16 @@ export async function resolveOAuthAccessToken(input: {
     if (!token) return { ok: false, error: "The saved authorization could not be read. Reconnect this integration.", reconnect: true };
     if (!input.forceRefresh && (!conn.expiresAt || Date.parse(conn.expiresAt) > now + 30_000)) return { ok: true, token, grant: conn, refreshed: false };
     const env = input.env ?? provider.readEnv();
+    const clientId = conn.clientId ?? env.clientId;
     const refresh = conn.refreshTokenEnc ? decryptSecret(conn.refreshTokenEnc) : null;
-    if (!refresh || !env.clientId || (provider.tokenAuth !== "public" && !env.clientSecret) || !env.tokenUrl) return { ok: false, error: `${provider.displayName} authorization expired. Reconnect the same account or workspace.`, reconnect: true };
+    if (!refresh || !clientId || (provider.tokenAuth !== "public" && !env.clientSecret) || !env.tokenUrl) return { ok: false, error: `${provider.displayName} authorization expired. Reconnect the same account or workspace.`, reconnect: true };
     const original = conn;
-    release = await claimRefresh(input.ownerId, input.connector, conn.workspaceId ?? "");
+    release = await claimRefresh(input.ownerId, input.connector, conn.workspaceId ?? (input.connector === "gmail" ? conn.externalAccountId ?? input.accountId ?? "" : ""));
     if (!release) return { ok: false, error: "Authorization renewal is already in progress. Retry this check shortly.", reconnect: false };
     // Re-read after claiming so a prior refresh cannot leave us using an obsolete rotating token.
-    conn = await selectedGrant(input.ownerId, input.connector, input.workspaceId);
+    conn = await selectedGrant(input.ownerId, input.connector, input.workspaceId, input.accountId);
     if (!conn) return { ok: false, error: "This integration was disconnected during renewal.", reconnect: true };
-    if (conn.connectedAt !== original.connectedAt || conn.workspaceId !== original.workspaceId || conn.accountLabel !== original.accountLabel) return { ok: false, error: "The selected connection changed before renewal. Retry from the current account; no action was sent.", reconnect: true };
+    if (conn.connectedAt !== original.connectedAt || conn.workspaceId !== original.workspaceId || conn.externalAccountId !== original.externalAccountId || conn.accountLabel !== original.accountLabel) return { ok: false, error: "The selected connection changed before renewal. Retry from the current account; no action was sent.", reconnect: true };
     if (!input.forceRefresh && conn.expiresAt && Date.parse(conn.expiresAt) > now + 30_000) {
       const current = decryptSecret(conn.accessTokenEnc);
       if (current) return { ok: true, token: current, grant: conn, refreshed: false };
@@ -68,9 +72,9 @@ export async function resolveOAuthAccessToken(input: {
     const body = new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken });
     const headers: Record<string, string> = { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" };
     if (provider.resource) body.set("resource", provider.resource);
-    if (provider.tokenAuth === "public") body.set("client_id", env.clientId);
-    if (provider.tokenAuth === "basic" || provider.tokenAuth === "basic_and_body") headers.Authorization = `Basic ${Buffer.from(`${env.clientId}:${env.clientSecret}`).toString("base64")}`;
-    if ((provider.tokenAuth === "body" || provider.tokenAuth === "basic_and_body") && env.clientSecret) { body.set("client_id", env.clientId); body.set("client_secret", env.clientSecret); }
+    if (provider.tokenAuth === "public") body.set("client_id", clientId);
+    if (provider.tokenAuth === "basic" || provider.tokenAuth === "basic_and_body") headers.Authorization = `Basic ${Buffer.from(`${clientId}:${env.clientSecret}`).toString("base64")}`;
+    if ((provider.tokenAuth === "body" || provider.tokenAuth === "basic_and_body") && env.clientSecret) { body.set("client_id", clientId); body.set("client_secret", env.clientSecret); }
     const requestBody = input.connector === "notion" ? JSON.stringify(Object.fromEntries(body)) : body;
     if (input.connector === "notion") { headers["Content-Type"] = "application/json"; headers["Notion-Version"] = "2022-06-28"; }
     const reject = async (): Promise<TokenResult> => {

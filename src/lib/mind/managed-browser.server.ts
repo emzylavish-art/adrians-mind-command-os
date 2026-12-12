@@ -1,14 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
 import { readHaltState } from "./halt.server.ts";
+import { createHyperbrowserCloudWorker, readOwnerHyperbrowserApiKey } from "./hyperbrowser-cloud.server.ts";
 import {
   browserInput, managedBrowserId, managedBrowserLifetimeMs, managedBrowserOrigins, managedBrowserUrl,
   type BrowserInput, type BrowserPhase, type BrowserReceipt, type ManagedBrowserSession, type ManagedFrame,
 } from "./managed-browser.ts";
 
-type WorkerResult = { phase: "managed" | "manual" | "closed"; frame?: ManagedFrame; refusedLink?: boolean };
-type Worker = (id: string, input: BrowserInput, target?: string, expires?: number) => Promise<WorkerResult>;
-type Options = { origins: Set<string>; worker?: Worker; localHalt?: typeof readHaltState };
+type WorkerResult = { phase: "managed" | "manual" | "closed"; frame?: ManagedFrame; refusedLink?: boolean; liveUrl?: string };
+type Worker = (id: string, input: BrowserInput, target?: string, expires?: number, currentPhase?: BrowserPhase, approvedOrigin?: string) => Promise<WorkerResult>;
+type Options = { origins: Set<string>; worker?: Worker; localHalt?: typeof readHaltState; allowOwnerApprovedOrigins?: boolean };
 type Row = {
   session_id: string; origin: string; phase: BrowserPhase; revision: number; pending: string | null;
   pending_at: string | null; expires_at: string; receipts: BrowserReceipt[];
@@ -28,8 +29,11 @@ function workerId(owner: string, id: string) {
   return [hash.slice(0, 8), hash.slice(8, 12), "4" + hash.slice(13, 16), "8" + hash.slice(17, 20), hash.slice(20, 32)].join("-");
 }
 
-export function managedBrowserConfig(env = process.env): Options {
+export function managedBrowserConfig(env = process.env, cloud?: { sql: Sql; owner: string; apiKey?: string | null }): Options {
   const origins = managedBrowserOrigins(env.ADRIAN_MANAGED_BROWSER_ORIGINS);
+  if (cloud?.apiKey) {
+    return { origins, allowOwnerApprovedOrigins: true, worker: createHyperbrowserCloudWorker({ sql: cloud.sql, owner: cloud.owner, apiKey: cloud.apiKey }) };
+  }
   const token = env.ADRIAN_MANAGED_BROWSER_TOKEN?.trim();
   try {
     const endpoint = new URL(env.ADRIAN_MANAGED_BROWSER_URL ?? "");
@@ -79,7 +83,7 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
   if (body.action === "list") {
     if (!options.worker) return result(200, { configured: false, sessions: [] });
     const rows = await sql.query<Row>(`select ${columns} from mind_managed_browser_control where user_id=$1 order by expires_at desc limit 8`, [owner]);
-    return result(200, { configured: Boolean(options.worker), origins: [...options.origins], sessions: rows.map(apiSession) });
+    return result(200, { configured: Boolean(options.worker), origins: [...options.origins], allowOwnerApprovedOrigins: options.allowOwnerApprovedOrigins === true, sessions: rows.map(apiSession) });
   }
   const input = browserInput(body);
   if (!input || typeof body.id !== "string" || !managedBrowserId.test(body.id)) return error(400, "Choose a valid browser action.");
@@ -87,7 +91,7 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
   const id = body.id;
   const worker = options.worker;
   const target = input.action === "start" ? managedBrowserUrl(body.target) : null;
-  if (input.action === "start" && (body.approved !== true || !target || !options.origins.has(target.origin))) return error(400, "Review and approve a supported HTTPS website.");
+  if (input.action === "start" && (body.approved !== true || !target || (!options.allowOwnerApprovedOrigins && !options.origins.has(target.origin)))) return error(400, "Review and approve a supported HTTPS website.");
   const canRunWhileHalted = input.action === "stop" || input.action === "recover";
   if (!canRunWhileHalted && (await (options.localHalt ?? readHaltState)(owner)) !== "off") return error(409, "Emergency control must be clear before browsing.");
   const claim = await sql.transaction(async tx => {
@@ -109,7 +113,7 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
     }
     if (input.action !== "start" && body.revision !== row.revision) return { failure: error(409, "Browser state changed. Reload the saved session.") } as const;
     if (row.phase === "closed") return { failure: result(200, { session: apiSession(row) }) } as const;
-    if (!canRunWhileHalted && (!options.origins.has(row.origin) || Date.parse(row.expires_at) <= Date.now())) {
+    if (!canRunWhileHalted && (!(options.allowOwnerApprovedOrigins || options.origins.has(row.origin)) || Date.parse(row.expires_at) <= Date.now())) {
       return { failure: error(409, "This session expired or its destination approval was removed. Close it or check its state.") } as const;
     }
     if (row.pending && input.action !== "stop") {
@@ -129,16 +133,18 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
   let phase: BrowserPhase = "uncertain";
   let frame: ManagedFrame | undefined;
   let refusedLink = false;
+  let liveUrl: string | undefined;
   try {
     // A halt committed while the claim was being persisted prevents dispatch.
     const halted = claim.halted || await (options.localHalt ?? readHaltState)(owner) !== "off";
     const checked = halted && input.action === "recover" ? { action: "stop" } as const : input;
     if (halted && checked.action !== "stop") throw new Error("Emergency control stopped the action");
-    const response = await worker(workerId(owner, id), checked, target?.href, Date.parse(row.expires_at));
+    const response = await worker(workerId(owner, id), checked, target?.href, Date.parse(row.expires_at), row.phase, row.origin);
     if (!["managed", "manual", "closed"].includes(response.phase) || (checked.action === "stop" && response.phase !== "closed")) throw new Error("Worker state unavailable");
     phase = response.phase;
     refusedLink = checked.action === "follow" && response.refusedLink === true;
-    frame = phase !== "closed" && options.origins.has(row.origin) && await (options.localHalt ?? readHaltState)(owner) === "off"
+    liveUrl = response.liveUrl;
+    frame = phase !== "closed" && (options.allowOwnerApprovedOrigins || options.origins.has(row.origin)) && await (options.localHalt ?? readHaltState)(owner) === "off"
       ? frameFor(row.origin, response.frame) : undefined;
   } catch { phase = "uncertain"; }
   if (!claimToken) {
@@ -146,21 +152,23 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
     if (!fresh || fresh.revision !== row.revision || fresh.pending || phase !== fresh.phase || !frame) {
       return error(409, "The saved browser state needs to be checked.");
     }
-    return result(200, { session: apiSession(fresh), frame });
+    return result(200, { session: apiSession(fresh), frame, ...(liveUrl ? { liveUrl } : {}) });
   }
   const receipts = [...row.receipts, { action: input.action, phase, at: new Date().toISOString() }].slice(-16);
   const [saved] = await sql.query<Row>(`update mind_managed_browser_control set phase=$4,pending=null,pending_at=null,receipts=$5::jsonb
     where user_id=$1 and session_id=$2 and pending=$3 returning ${columns}`, [owner, id, claimToken, phase, JSON.stringify(receipts)]);
-  return saved ? result(200, { session: apiSession(saved), frame, refusedLink }) : error(409, "Another action changed the browser. Reload the saved session.");
+  return saved ? result(200, { session: apiSession(saved), frame, refusedLink, ...(liveUrl ? { liveUrl } : {}) }) : error(409, "Another action changed the browser. Reload the saved session.");
 }
 
-export async function stopOwnerManagedBrowser(sql: Sql, owner: string, options = managedBrowserConfig()): Promise<void> {
-  if (!options.worker) return;
+export async function stopOwnerManagedBrowser(sql: Sql, owner: string, options?: Options): Promise<void> {
+  const apiKey = options ? null : await readOwnerHyperbrowserApiKey(owner, { sql });
+  const activeOptions = options ?? managedBrowserConfig(process.env, { sql, owner, apiKey });
+  if (!activeOptions.worker) return;
   for (let attempt = 0; attempt < 3; attempt++) {
     const [active] = await sql.query<Row>(`select ${columns} from mind_managed_browser_control
       where user_id=$1 and phase<>'closed' and expires_at>now() order by expires_at desc limit 1`, [owner]);
     if (!active) return;
-    const reply = await managedBrowserRequest(sql, owner, { action: "stop", id: active.session_id, revision: active.revision }, options);
+    const reply = await managedBrowserRequest(sql, owner, { action: "stop", id: active.session_id, revision: active.revision }, activeOptions);
     if (reply.status !== 409) return;
   }
 }

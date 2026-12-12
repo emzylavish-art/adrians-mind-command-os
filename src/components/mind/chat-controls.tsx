@@ -5,6 +5,7 @@ import { COMPOSER_MODES, resolveSendPath, type ComposerModeId } from "@/lib/mind
 import { type ConsultModule } from "@/lib/mind/model-consult";
 import { MODEL_TIERS, type ModelTier, type ModelTierCatalogRow } from "@/lib/mind/model-tiers";
 import { type LogicRouteId, type LogicRoutePublic } from "@/lib/mind/logic-routes";
+import { useState } from "react";
 
 import { PRODUCT_LOGO } from "./chat-presentation";
 
@@ -61,14 +62,55 @@ export function VoiceModeButton(props: { onClick: () => void; pressed?: boolean;
   );
 }
 
+function OrchestratorModuleControls({
+  connected, consultModel, onConsultModel, consultHelpers, onConsultHelper,
+}: {
+  connected: ConsultModule[];
+  consultModel: string;
+  onConsultModel?: (id: string) => void;
+  consultHelpers: string[];
+  onConsultHelper?: (id: string) => void;
+}) {
+  const selectedOrchestrator = connected.find((item) => item.id === consultModel);
+  const helperGroups = new Map<string, ConsultModule[]>();
+  for (const item of connected.filter((module) => module.id !== consultModel)) {
+    const category = item.id.startsWith("custom:") ? "Saved provider models" : item.id === "ollama" ? "Local models" : "AI model providers";
+    const group = helperGroups.get(category) ?? [];
+    group.push(item); helperGroups.set(category, group);
+  }
+  return <>
+    <section className="min-w-0 rounded-xl border border-line p-3" aria-label="Choose orchestrator model">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div><p className="text-sm font-semibold">Orchestrator model</p><p className="text-xs text-muted">Choose the model that coordinates this message.</p></div>
+        <span className={`rounded-full px-2 py-1 text-xs font-semibold ${selectedOrchestrator ? "bg-accent/15 text-accent" : "bg-surface-2 text-muted"}`}>{selectedOrchestrator ? selectedOrchestrator.label : "Not selected"}</span>
+      </div>
+      <ProviderPicker name="orchestrator-model" choices={connected.map((item) => ({
+        id: item.id, label: item.label, enabled: true,
+        reason: item.cost === "free" ? "Free model route · exact model selection is preserved."
+          : item.cost === "local" ? "Local model route · runs on the configured local runner."
+          : "Connected provider · usage may incur provider charges.",
+      }))} choice={consultModel} onChoose={(id) => onConsultModel?.(id)} />
+      {connected.length === 0 ? <p className="mt-2 text-xs text-muted">No model is connected right now. Connect a provider and refresh its catalogue before selecting it.</p> : null}
+    </section>
+    <fieldset className="min-w-0 rounded-xl border border-line p-3">
+      <legend className="px-1 text-xs font-semibold">Helper modules · optional</legend>
+      <p className="mb-2 text-xs text-muted">Helpers receive the question independently. Paid or unknown-priced helpers require separate approval before this message is sent.</p>
+      {Array.from(helperGroups, ([category, modules]) => (
+        <div key={category} className="mb-3 last:mb-0">
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">{category}</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {modules.map((item) => <label key={item.id} className="inline-flex min-h-11 max-w-full items-center gap-2 text-sm"><input type="checkbox" checked={consultHelpers.includes(item.id)} onChange={() => onConsultHelper?.(item.id)} /><span className="break-all">{item.label}</span></label>)}
+          </div>
+        </div>
+      ))}
+      {!consultHelpers.length && <p className="text-xs text-muted">No helpers selected. Only the orchestrator will be called.</p>}
+    </fieldset>
+  </>;
+}
+
 export function ComposerEffortControl({
-  mode,
-  onChoose,
-  consultModules = [],
-  consultModel = "",
-  onConsultModel,
-  consultHelpers = [],
-  onConsultHelper,
+  mode, onChoose, consultModules = [], consultModel = "", onConsultModel,
+  consultHelpers = [], onConsultHelper,
 }: {
   mode: ComposerModeId;
   onChoose: (mode: ComposerModeId) => void;
@@ -89,33 +131,10 @@ export function ComposerEffortControl({
           {COMPOSER_MODES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
       </label>
-      <p className="composer-effort-description">
-        {current?.detail}
-        {resolved.notice ? ` ${resolved.notice}` : ""}
-      </p>
-      {mode === "orchestrator" ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="orchestrator-models">
-          <span className="text-xs text-muted">Orchestrator model</span>
-          {connected.length === 0 ? <span className="text-xs text-muted">No model is connected right now. Connect one, then choose it.</span> : null}
-          {connected.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              data-testid="consult-model"
-              aria-pressed={consultModel === item.id}
-              className={`min-h-11 rounded-full px-3 text-sm ${consultModel === item.id ? "bg-accent text-accent-ink tile-active" : "border border-line/80 bg-white/5 text-muted"}`}
-              onClick={() => onConsultModel?.(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-          <fieldset className="w-full rounded-panel border border-line p-3"><legend className="px-1 text-xs">Helpers · explicitly selected</legend>
-            <p className="mb-2 text-xs text-muted">Each selected helper receives the question and may incur a separate provider charge. The final answer uses the orchestrator above.</p>
-            {connected.filter((item) => item.id !== consultModel).map((item) => <label key={item.id} className="mr-3 inline-flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={consultHelpers.includes(item.id)} onChange={() => onConsultHelper?.(item.id)} />{item.label}</label>)}
-            {!consultHelpers.length && <p className="text-xs text-muted">No helpers selected. Only the orchestrator will be called.</p>}
-          </fieldset>
-        </div>
-      ) : null}
+      <p className="composer-effort-description">{current?.detail}{resolved.notice ? ` ${resolved.notice}` : ""}</p>
+      {mode === "orchestrator" ? <div className="mt-3 grid min-w-0 gap-3" data-testid="orchestrator-models">
+        <OrchestratorModuleControls connected={connected} consultModel={consultModel} onConsultModel={onConsultModel} consultHelpers={consultHelpers} onConsultHelper={onConsultHelper} />
+      </div> : null}
     </div>
   );
 }
@@ -153,63 +172,85 @@ export function ModelTierPicker({
   );
 }
 
+type ProviderChoice = { id: string; label: string; enabled: boolean; reason: string };
+type ProviderChoiceGroup = { id: string; title: string; items: ProviderChoice[] };
+type ProviderChoiceCategory = { id: string; title: string; groups: ProviderChoiceGroup[] };
+
+function groupProviderChoices(items: ProviderChoice[]): ProviderChoiceCategory[] {
+  const categories = new Map<string, { title: string; groups: Map<string, ProviderChoiceGroup> }>();
+  for (const item of items) {
+    const [kind, source] = item.id.split(":");
+    let category = "AI model providers", groupId = item.id, title = item.label;
+    if (kind === "custom") {
+      category = "Saved provider models"; groupId = `custom:${source}`; title = item.label.split(": ")[0];
+    } else if (kind === "mcp") {
+      category = "MCP tools"; groupId = `mcp:${source}`; title = item.label.split(": ")[0];
+    } else if (kind === "service") {
+      category = "Connected services"; groupId = "services"; title = "Connected services";
+    } else if (item.id === "ollama") category = "Local models";
+    else if (item.id === "nemotron") category = "Free model routes";
+    else if (["astra", "sol", "luna"].includes(item.id)) category = "Adrian logic routes";
+    const section = categories.get(category) ?? { title: category, groups: new Map<string, ProviderChoiceGroup>() };
+    const group = section.groups.get(groupId) ?? { id: groupId, title, items: [] };
+    group.items.push(item); section.groups.set(groupId, group); categories.set(category, section);
+  }
+  return [...categories].map(([id, value]) => ({ id, title: value.title, groups: [...value.groups.values()] }));
+}
+
 export function ProviderPicker({
-  name,
-  choices,
-  choice,
-  onChoose,
-  logicRoutes = [],
-  grokVerified = false,
+  name, choices, choice, onChoose, logicRoutes = [], grokVerified = false,
 }: {
   name: string;
-  choices: { id: string; label: string; enabled: boolean; reason: string }[];
+  choices: ProviderChoice[];
   choice: string;
   onChoose: (id: string) => void;
   logicRoutes?: LogicRoutePublic[];
   grokVerified?: boolean;
 }) {
-  const visible = [
+  const [query, setQuery] = useState("");
+  const visible: ProviderChoice[] = [
     ...choices,
     ...logicRoutes.filter((route) => route.ready).map((route) => ({ id: route.id, label: route.label, enabled: true, reason: route.reason })),
   ];
-  const seen = new Set<string>();
-  const groups = new Map<string, { title: string; items: typeof choices }>();
-  for (const item of visible) {
-    if (!item.enabled || seen.has(item.id)) continue;
-    seen.add(item.id);
-    const [kind, source] = item.id.split(":");
-    const external = kind === "custom" || kind === "mcp";
-    const groupId = external ? `${kind}:${source}` : kind === "service" ? "services" : item.id;
-    const title = external ? item.label.split(": ")[0] : kind === "service" ? "Connected services" : item.label;
-    const group = groups.get(groupId) ?? { title, items: [] };
-    group.items.push(item);
-    groups.set(groupId, group);
-  }
+  const needle = query.trim().toLowerCase();
+  const matches = visible.filter((item) => item.enabled && (!needle || `${item.label} ${item.reason}`.toLowerCase().includes(needle)));
+  const categories = groupProviderChoices(matches);
   const selected = visible.find((item) => item.id === choice);
+  const orchestratorPicker = name === "orchestrator-model";
   return (
-    <div className="provider-pack">
-      <p className="text-sm font-semibold">Providers</p>
-      <p className="mt-1 text-xs text-muted">{selected ? selected.label : "Choose a provider"}</p>
-      {Array.from(groups, ([groupId, group]) => (
-        <details key={groupId} className="provider-group" data-testid={`provider-group-${groupId}`} open={group.items.some((item) => item.id === choice) || undefined}>
-          <summary className="flex items-center gap-2">
-            {PRODUCT_LOGO[group.title.toLowerCase()] ? <img src={PRODUCT_LOGO[group.title.toLowerCase()]} alt="" width={16} height={16} className="size-4 rounded" /> : null}
-            {group.title}
-            {groupId.startsWith("custom:") ? <span className="text-xs text-muted">{group.items.length} {group.items.length === 1 ? "model" : "models"}</span> : null}
-          </summary>
-          <div className="max-h-64 overflow-y-auto overflow-x-hidden">
-          {group.items.map((item) => (
-            <label key={item.id} className={`flex items-start gap-2 rounded-xl px-2 py-2 text-sm ${choice === item.id ? "model-option-active" : ""} ${!item.enabled ? "opacity-60" : ""}`}>
-              <input type="radio" name={name} className="mt-1" data-testid={`control-module-${item.id}`} checked={choice === item.id} disabled={!item.enabled} onChange={() => { if (item.enabled) onChoose(item.id); }} />
-              <span>
-                {item.label}
-                {item.id === "grok" && item.enabled ? <span className="text-muted"> · {grokVerified ? "A reply in this chat came from Grok" : "Configured"}</span> : null}
-                <span className="block text-xs text-muted">{item.reason}</span>
-              </span>
-            </label>
-          ))}
+    <div className="provider-pack min-w-0" data-testid={orchestratorPicker ? "orchestrator-module-picker" : "provider-module-picker"}>
+      <p className="text-sm font-semibold">{orchestratorPicker ? "Choose the model that coordinates this message" : "Choose a provider or module"}</p>
+      <p className="mt-1 text-xs text-muted">{selected ? `Selected: ${selected.label}` : "Choose a connected module"}</p>
+      {(orchestratorPicker || visible.length > 6) && <input aria-label={orchestratorPicker ? "Search orchestrator models" : "Search providers or modules"} placeholder="Search providers or models" value={query} onChange={(event) => setQuery(event.target.value)} className="mt-2 min-h-11 w-full min-w-0 rounded-xl border border-line bg-transparent px-3 text-sm" />}
+      {categories.length === 0 ? <p className="px-2 py-3 text-xs text-muted">{visible.some((item) => item.enabled) ? "No matching modules." : "No connected module is currently available."}</p> : null}
+      {categories.map((category) => (
+        <section key={category.id} className="mt-3 min-w-0" aria-label={category.title} data-testid={`module-category-${category.id.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
+          <p className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted">{category.title}</p>
+          <div className="grid min-w-0 gap-2">
+            {category.groups.map((group) => (
+              <details key={group.id} className="provider-group min-w-0" data-testid={`provider-group-${group.id}`} open={group.items.some((item) => item.id === choice) || undefined}>
+                <summary className="flex min-h-11 items-center gap-2">
+                  {PRODUCT_LOGO[group.title.toLowerCase()] ? <img src={PRODUCT_LOGO[group.title.toLowerCase()]} alt="" width={18} height={18} className="size-4 shrink-0 rounded object-contain" /> : null}
+                  <span className="min-w-0 break-words">{group.title}</span>
+                  {group.id.startsWith("custom:") || group.id.startsWith("mcp:") ? <span className="ml-auto text-xs text-muted">{group.items.length} {group.id.startsWith("mcp:") ? "tools" : "models"}</span> : null}
+                </summary>
+                <div className="max-h-64 min-w-0 overflow-y-auto overflow-x-hidden">
+                  {group.items.map((item) => (
+                    <label key={item.id} className={`flex min-h-11 min-w-0 items-start gap-2 rounded-xl px-2 py-2 text-sm ${choice === item.id ? "model-option-active" : ""}`}>
+                      <input type="radio" name={name} className="mt-1 shrink-0" data-testid={`control-module-${item.id}`} checked={choice === item.id} onChange={() => onChoose(item.id)} />
+                      <span className="min-w-0 flex-1 break-words">
+                        {item.label}
+                        {item.id === "grok" && item.enabled ? <span className="text-muted"> · {grokVerified ? "A reply in this chat came from Grok" : "Configured"}</span> : null}
+                        <span className="block break-words text-xs text-muted">{item.reason}</span>
+                      </span>
+                      {choice === item.id ? <span className="shrink-0 text-xs text-accent">Selected</span> : null}
+                    </label>
+                  ))}
+                </div>
+              </details>
+            ))}
           </div>
-        </details>
+        </section>
       ))}
     </div>
   );

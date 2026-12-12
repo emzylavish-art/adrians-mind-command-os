@@ -11,18 +11,23 @@ import type { Skill, Decision } from "@/lib/mind/decision-router";
 
 import { LEARN_WORKFLOWS_KEY, learnedWorkflows, learningEnabled, workflowMarkdown, type LearnedWorkflow } from "@/lib/mind/workflow-skills";
 import type { Chat } from "@/lib/mind/types";
+import { InstructionLibrary } from "@/components/mind/instruction-library";
+import { GitHubSkillSourceWatch, type GitHubSkillImport } from "./github-skill-source-watch";
 
 type Props = {
   chats: readonly Chat[];
   skills: readonly Skill[];
   enabledSkills: Record<string, boolean>;
+  ownerKey: string | null;
+  accessToken?: string | null;
+  agents: { id: string; name: string }[];
 };
 
 const blank: DraftContent = { title: "", summary: "", body: "" };
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Operation failed";
 
-export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props) {
+export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKey, accessToken, agents }: Props) {
   const storage = useAccountPreferences();
   const updates = useMemo(() => learnedWorkflows(chats), [chats]);
   const [learning, setLearning] = useState(false);
@@ -47,6 +52,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
   const [request, setRequest] = useState("");
   const [library, setLibrary] = useState<SkillLibrary>(emptyLibrary);
   const [loadedRaw, setLoadedRaw] = useState<string | null | undefined>();
+  const [savedUpstreamDraftIds, setSavedUpstreamDraftIds] = useState<string[]>([]);
   const [locked, setLocked] = useState(true);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState("");
@@ -68,6 +74,20 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
     useState<ReturnType<typeof suggestCuration> | null>(null);
 
   useEffect(() => {
+    setLibrary(emptyLibrary);
+    setLoadedRaw(undefined);
+    setSavedUpstreamDraftIds([]);
+    setLocked(true);
+    setConflict(false);
+    setLibraryDirty(false);
+    setSelected("");
+    setContent(blank);
+    setEditorBaseline(blank);
+    setError("");
+    setNotice("");
+    setActivations([]);
+    setActivationBaseline(null);
+    if (!ownerKey) return;
     try {
       const raw = storage.getItem(STORAGE_KEY);
       const activationRaw = storage.getItem(SKILL_ACTIVATIONS_KEY);
@@ -84,7 +104,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
     } catch (cause) {
       setError(`Storage unavailable: ${message(cause)}`);
     }
-  }, [storage]);
+  }, [storage, ownerKey]);
 
   function change(operation: () => SkillLibrary, successNotice = "Draft library changed in memory; select Save locally to persist it.") {
     if (locked) return;
@@ -119,6 +139,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
         const serialized = serializeLibrary(library);
         storage.setItem(STORAGE_KEY, serialized);
         setLoadedRaw(serialized);
+        setSavedUpstreamDraftIds(library.drafts.map(draft => draft.id));
         setConflict(false);
         setLibraryDirty(false);
         setNotice(editorDirty
@@ -155,6 +176,38 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
   const full = !!target && target.versions.length >= LIMITS.versions;
   const fieldClass = "w-full rounded-panel border border-line bg-bg p-2";
 
+  function importUpstreamSkill(source: GitHubSkillImport): string | null {
+    const summary = (source.summary + " Source: " + source.sourceUrl + " · License " + source.license + " · Commit " + source.commitSha).slice(0, LIMITS.summary);
+    const draftContent: DraftContent = {
+      title: source.title.slice(0, LIMITS.title),
+      summary,
+      body: source.markdown,
+    };
+    const existing = library.drafts.find(draft => draft.versions.some(version =>
+      version.content.body === draftContent.body &&
+      version.content.summary.includes(source.commitSha) &&
+      version.content.summary.includes(source.sourceUrl)));
+    if (existing) {
+      setNotice("This exact upstream commit is already present in the draft library.");
+      setSelected(existing.id);
+      return existing.id;
+    }
+    try {
+      const next = createDraft(library, draftContent);
+      change(() => next, "Upstream skill imported as an inactive draft. Save locally, then review and validate the exact version before activation.");
+      setSelected(next.drafts[next.drafts.length - 1].id);
+      setContent(draftContent);
+      setEditorBaseline(draftContent);
+      if (libraryPanel.current) libraryPanel.current.open = true;
+      return next.drafts[next.drafts.length - 1].id;
+    } catch (cause) {
+      setError("Upstream skill was not imported: " + message(cause));
+      return null;
+    }
+  }
+
+
+
   function openWorkflow(draft: LearnedWorkflow) {
     if (locked || saving || editorDirty) return;
     const existing = library.drafts.find(item => item.versions.some(version =>
@@ -186,6 +239,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
   }
 
   return (<>
+    <InstructionLibrary ownerKey={ownerKey} accessToken={accessToken} agents={agents} />
     <section className="dense-card space-y-3" aria-label="Skill updates">
       <h2 className="font-semibold">Skill updates</h2>
       <label className="flex min-h-11 items-center gap-2">
@@ -197,6 +251,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
         }} /> Learn workflows from completed chats
       </label>
       <p className="text-sm text-muted">Eligible chats contribute procedure names when memory and history are enabled. Your prompts and retrieved content stay out of the skill.</p>
+      <GitHubSkillSourceWatch ownerKey={ownerKey} onImport={importUpstreamSkill} savedDraftIds={savedUpstreamDraftIds} />
       {updates.length === 0 && <p className="text-sm text-muted">Completed workflows appear here as reusable drafts.</p>}
       {updates.map(item => <article key={item.id} className="space-y-2 rounded-panel border border-line p-3">
         <h3 className="font-semibold">{item.content.title}</h3>

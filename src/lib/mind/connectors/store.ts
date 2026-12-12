@@ -13,6 +13,7 @@ export const CONNECTOR_IDS = [
   "slack",
   "github",
   "vercel",
+  "hyperbrowser",
 ] as const;
 
 export type ConnectorId = (typeof CONNECTOR_IDS)[number];
@@ -30,12 +31,15 @@ export const CONNECTOR_DISPLAY_NAMES: Record<ConnectorId, string> = {
   slack: "Slack",
   github: "GitHub",
   vercel: "Vercel",
+  hyperbrowser: "Hyperbrowser",
 };
 
 export type StoredConnection = {
   connector: ConnectorId;
   ownerId: string;
   accessTokenEnc: string;
+  /** Public OAuth DCR client identifier; never a bearer credential. */
+  clientId?: string;
   /** Unique authorization instance, independent of timestamps and labels. */
   grantGeneration?: string;
   /** Verified provider subject; display email is never an identity key. */
@@ -52,8 +56,21 @@ export type StoredConnection = {
   scopeEvidence?: "provider" | "requested" | "unknown";
 };
 
+export type ConnectionAccountPublic = {
+  accountId: string;
+  accountLabel?: string;
+  connectedAt: string;
+  scopes?: string[];
+  scopeEvidence?: "provider" | "requested" | "unknown";
+  authorization?: "saved" | "expired";
+  expiresAt?: string;
+  recovery?: { status: string; detail: string; at: string };
+};
+
 export type ConnectionPublic = {
   connector: ConnectorId;
+  accountId?: string;
+  accounts?: ConnectionAccountPublic[];
   state: "connected" | "not_configured" | "not_connected";
   detail: string;
   workspaceName?: string;
@@ -75,6 +92,8 @@ export type PendingOAuth = {
   redirectUri: string;
   createdAt: string;
   scopes?: string;
+  /** Public OAuth DCR client identifier for token exchange after the browser callback. */
+  clientId?: string;
 };
 
 let directory = localDataPath("mind-connectors");
@@ -96,9 +115,45 @@ function ensureOwnerDir(ownerId: string) {
   mkdirSync(join(directory, createHash("sha256").update(ownerId).digest("hex")), { recursive: true });
 }
 
+function gmailAccountsDir(ownerId: string) {
+  return ownerFile(ownerId, "gmail-accounts");
+}
+function gmailAccountFile(ownerId: string, externalAccountId: string) {
+  const key = createHash("sha256").update(externalAccountId).digest("hex");
+  return join(gmailAccountsDir(ownerId), `${key}.json`);
+}
+function writeLocalGmailArchive(conn: StoredConnection) {
+  if (conn.connector !== "gmail" || !conn.externalAccountId) return;
+  const dir = gmailAccountsDir(conn.ownerId);
+  mkdirSync(dir, { recursive: true });
+  const file = gmailAccountFile(conn.ownerId, conn.externalAccountId);
+  const temp = file + "." + randomBytes(8).toString("hex");
+  writeFileSync(temp, JSON.stringify(conn), { mode: 0o600 });
+  renameSync(temp, file);
+}
+export function listLocalGmailConnections(ownerId: string): StoredConnection[] {
+  const rows = new Map<string, StoredConnection>();
+  const dir = gmailAccountsDir(ownerId);
+  if (existsSync(dir)) for (const name of readdirSync(dir).filter(item => item.endsWith(".json"))) {
+    try {
+      const row = JSON.parse(readFileSync(join(dir, name), "utf8")) as StoredConnection;
+      if (row.ownerId === ownerId && row.connector === "gmail" && row.externalAccountId) rows.set(row.externalAccountId, row);
+    } catch { /* Ignore an unreadable archive file; it is not exposed as connected. */ }
+  }
+  const active = readConnection(ownerId, "gmail");
+  if (active?.externalAccountId) rows.set(active.externalAccountId, active);
+  else if (active && !rows.size) rows.set(`legacy:${active.connectedAt}`, active);
+  return [...rows.values()].sort((a,b) => b.connectedAt.localeCompare(a.connectedAt));
+}
+export function readGmailConnection(ownerId: string, accountId: string): StoredConnection | null {
+  return listLocalGmailConnections(ownerId).find(row =>
+    row.externalAccountId === accountId || row.accountLabel?.toLowerCase() === accountId.toLowerCase() || row.connectedAt === accountId
+  ) ?? null;
+}
 export function saveConnection(conn: StoredConnection) {
   ensureOwnerDir(conn.ownerId);
-  writeFileSync(ownerFile(conn.ownerId, `${conn.connector}.json`), JSON.stringify(conn));
+  writeLocalGmailArchive(conn);
+  writeFileSync(ownerFile(conn.ownerId, `${conn.connector}.json`), JSON.stringify(conn), { mode: 0o600 });
 }
 
 export function readConnection(ownerId: string, connector: ConnectorId): StoredConnection | null {
@@ -111,14 +166,29 @@ export function readConnection(ownerId: string, connector: ConnectorId): StoredC
   }
 }
 
-export function clearConnection(ownerId: string, connector: ConnectorId, expectedConnectedAt?: string) {
+export function clearConnection(ownerId: string, connector: ConnectorId, expectedConnectedAt?: string, accountId?: string) {
   const active = readConnection(ownerId, connector);
-  if (expectedConnectedAt && active?.connectedAt !== expectedConnectedAt) throw new Error("The selected connection changed. Refresh before disconnecting.");
-  if (active) saveLocalOAuthRecovery(ownerId, connector, { connectionAt: active.connectedAt, status: "revocation_unknown", detail: "Local access removed. Provider-side revocation is not yet confirmed.", at: new Date().toISOString() });
-  const workspace = connector === "notion" ? active?.workspaceId : null;
+  const selected = connector === "gmail" && accountId ? readGmailConnection(ownerId, accountId) : active;
+  if (connector === "gmail" && accountId && !selected) throw new Error("That Gmail account is no longer connected. Refresh before disconnecting.");
+  if (expectedConnectedAt && selected?.connectedAt !== expectedConnectedAt) throw new Error("The selected connection changed. Refresh before disconnecting.");
+  if (selected) saveLocalOAuthRecovery(ownerId, connector, { connectionAt: selected.connectedAt, status: "revocation_unknown", detail: "Local access removed. Provider-side revocation is not yet confirmed.", at: new Date().toISOString() });
+  const workspace = connector === "notion" ? selected?.workspaceId : null;
   if (workspace) {
     const archived = workspaceFile(ownerId, workspace);
     if (existsSync(archived)) unlinkSync(archived);
+  }
+  if (connector === "gmail") {
+    if (selected?.externalAccountId) {
+      const archive = gmailAccountFile(ownerId, selected.externalAccountId);
+      if (existsSync(archive)) unlinkSync(archive);
+    }
+    if (active?.connectedAt === selected?.connectedAt) {
+      const file = ownerFile(ownerId, "gmail.json");
+      if (existsSync(file)) unlinkSync(file);
+      const remaining = listLocalGmailConnections(ownerId)[0];
+      if (remaining) writeFileSync(file, JSON.stringify(remaining), { mode: 0o600 });
+    }
+    return selected;
   }
   const path = ownerFile(ownerId, `${connector}.json`);
   if (existsSync(path)) unlinkSync(path);
@@ -134,7 +204,7 @@ export function clearConnection(ownerId: string, connector: ConnectorId, expecte
       }
     }
   }
-  return active;
+  return selected;
 }
 
 export type OAuthRecovery = { connectionAt: string; status: string; detail: string; at: string };
@@ -222,6 +292,7 @@ export function storeAccessToken(input: {
   ownerId: string;
   connector: ConnectorId;
   accessToken: string;
+  clientId?: string;
   refreshToken?: string;
   workspaceName?: string;
   workspaceId?: string;
@@ -235,9 +306,12 @@ export function storeAccessToken(input: {
 }): StoredConnection {
   const access = encryptSecret(input.accessToken);
   const active = readConnection(input.ownerId, input.connector);
+  if (input.connector === "gmail" && !input.externalAccountId) throw new Error("Google did not return a stable Gmail account identity. Reconnect after selecting the account.");
   const previous = input.connector === "notion" && input.workspaceId
     ? localNotionWorkspaces(input.ownerId).find((row) => row.workspaceId === input.workspaceId) ?? null
-    : active;
+    : input.connector === "gmail" && input.externalAccountId
+      ? readGmailConnection(input.ownerId, input.externalAccountId)
+      : active;
   const refresh = input.refreshToken
     ? encryptSecret(input.refreshToken)
     : sameExternalAccount(previous, input) && previous?.refreshTokenEnc
@@ -247,6 +321,7 @@ export function storeAccessToken(input: {
     connector: input.connector,
     ownerId: input.ownerId,
     accessTokenEnc: access.ciphertext,
+    ...(input.clientId ? { clientId: input.clientId } : {}),
     grantGeneration: randomUUID(),
     externalAccountId: input.externalAccountId,
     refreshTokenEnc: refresh?.ciphertext,
@@ -401,6 +476,7 @@ export function toPublic(
     state: "connected",
     detail: `Connected to ${label}${conn.connectedAt ? ` · since ${conn.connectedAt}` : ""}. Tokens stay on the server.${["gmail", "google_calendar", "google_drive", "youtube"].includes(connector) && !conn.externalAccountId ? " Account identity is unavailable; a reconnect may be needed before reusing this grant’s refresh credential." : ""}`,
     workspaceName: conn.workspaceName,
+    accountId: conn.externalAccountId || conn.connectedAt,
     accountLabel: conn.accountLabel,
     connectedAt: conn.connectedAt,
   };
@@ -411,9 +487,16 @@ export function replaceLocalGrant(expected: StoredConnection, next: StoredConnec
   const active = readConnection(expected.ownerId, expected.connector);
   const current = expected.connector === "notion" && expected.workspaceId
     ? localNotionWorkspaces(expected.ownerId).find((row) => row.workspaceId === expected.workspaceId)
-    : active;
+    : expected.connector === "gmail" && expected.externalAccountId
+      ? readGmailConnection(expected.ownerId, expected.externalAccountId)
+      : active;
   if (!current || current.connectedAt !== expected.connectedAt || current.accessTokenEnc !== expected.accessTokenEnc) return false;
   if (next.connector === "notion" && next.workspaceId) archiveWorkspace(next);
+  if (expected.connector === "gmail" && expected.externalAccountId) {
+    writeLocalGmailArchive(next);
+    if (active?.externalAccountId === expected.externalAccountId && active.accessTokenEnc === expected.accessTokenEnc) saveConnection(next);
+    return true;
+  }
   if (active?.connectedAt === expected.connectedAt && active.accessTokenEnc === expected.accessTokenEnc) saveConnection(next);
   return true;
 }
