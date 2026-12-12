@@ -241,43 +241,36 @@ export function ModulePickerGroups({ items, selected, onChoose, consultation = f
   const ready = items.filter(item => item.connected);
   const needle = query.trim().toLowerCase();
   const matches = ready.filter(item => !needle || item.label.toLowerCase().includes(needle));
-  const direct = matches.filter(item => !item.id.startsWith("custom:"));
-  const savedGroups = new Map<string, { label: string; items: ModuleChoice[] }>();
-  for (const item of matches.filter(item => item.id.startsWith("custom:"))) {
+  const groups = new Map<string, { label: string; items: ModuleChoice[] }>();
+  for (const item of matches) {
+    if (!item.id.startsWith("custom:")) continue;
     const key = item.id.split(":").slice(0, 2).join(":");
-    const group = savedGroups.get(key) ?? { label: item.label.split(": ")[0], items: [] };
-    group.items.push(item);
-    savedGroups.set(key, group);
+    const group = groups.get(key) ?? { label: item.label.split(": ")[0], items: [] };
+    group.items.push(item); groups.set(key, group);
   }
   const row = (item: ModuleChoice, compact = false) => {
     const mark = moduleLogos[item.id] || moduleLogos[item.label.split(": ")[0].toLowerCase()];
     return <button key={item.id} type="button" role={consultation ? "menuitem" : "menuitemradio"} aria-checked={consultation ? undefined : selected === item.id} aria-pressed={consultation ? selected === item.id : undefined} data-testid={consultation ? "consult-model" : `control-module-${item.id}`} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-xl px-2 text-left text-sm" onClick={() => onChoose(item.id)}>
       {!compact && mark ? <img src={`/brand/logos/${mark}.svg`} alt="" className="size-5 shrink-0 object-contain" /> : null}
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{compact ? item.label.slice(item.label.indexOf(": ") + 2).replace(/^models\\//, "") : item.label}</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{compact ? item.label.slice(item.label.indexOf(": ") + 2).replace(/^models\//, "") : item.label}</span>
       {selected === item.id ? <span className="shrink-0 text-xs text-accent">Selected</span> : null}
     </button>;
   };
-  return <div className="grid w-full min-w-0 gap-2" data-testid={consultation ? "orchestrator-module-picker" : "module-picker-groups"}>
+  return <div className="grid w-full min-w-0 gap-2">
     {ready.length > 6 ? <input aria-label={consultation ? "Search answer models" : "Search model providers"} placeholder="Search providers or models" value={query} onChange={event => setQuery(event.target.value)} className="min-h-11 w-full min-w-0 rounded-xl border border-line bg-transparent px-3 text-sm" /> : null}
     {!matches.length ? <p className="px-2 text-xs text-muted">{ready.length ? "No matching models." : "No model module is configured."}</p> : null}
-    {direct.length > 0 && <section className="grid min-w-0 gap-1" aria-label="AI model providers">
-      <p className="px-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted">AI model providers</p>
-      {direct.map(item => row(item))}
-    </section>}
-    {savedGroups.size > 0 && <section className="grid min-w-0 gap-1" aria-label="Saved provider models">
-      <p className="px-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted">Saved provider models</p>
-      {Array.from(savedGroups, ([key, group]) => {
-        const mark = moduleLogos[group.label.toLowerCase()];
-        const open = expanded[key] ?? (Boolean(needle) || group.items.some(item => item.id === selected));
-        return <section key={key} className="min-w-0 rounded-xl border border-line">
-          <button type="button" aria-expanded={open} className="flex min-h-11 w-full min-w-0 items-center gap-2 px-2 text-left text-sm" onClick={() => setExpanded(previous => ({ ...previous, [key]: !open }))}>
-            {mark ? <img src={`/brand/logos/${mark}.svg`} alt="" className="size-5 shrink-0 object-contain" /> : null}
-            <span className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">{group.label}</span><span className="shrink-0 text-xs text-muted">{group.items.length} models {open ? "−" : "+"}</span>
-          </button>
-          {open ? <div className="max-h-48 overflow-y-auto overflow-x-hidden border-t border-line p-1">{group.items.map(item => row(item, true))}</div> : null}
-        </section>;
-      })}
-    </section>}
+    {matches.filter(item => !item.id.startsWith("custom:")).map(item => row(item))}
+    {Array.from(groups, ([key, group]) => {
+      const mark = moduleLogos[group.label.toLowerCase()];
+      const open = expanded[key] ?? (Boolean(needle) || group.items.some(item => item.id === selected));
+      return <section key={key} className="min-w-0 rounded-xl border border-line">
+        <button type="button" aria-expanded={open} className="flex min-h-11 w-full min-w-0 items-center gap-2 px-2 text-left text-sm" onClick={() => setExpanded(previous => ({ ...previous, [key]: !open }))}>
+          {mark ? <img src={`/brand/logos/${mark}.svg`} alt="" className="size-5 shrink-0 object-contain" /> : null}
+          <span className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">{group.label}</span><span className="shrink-0 text-xs text-muted">{group.items.length} models {open ? "−" : "+"}</span>
+        </button>
+        {open ? <div className="max-h-48 overflow-y-auto overflow-x-hidden border-t border-line p-1">{group.items.map(item => row(item, true))}</div> : null}
+      </section>;
+    })}
   </div>;
 }
 
