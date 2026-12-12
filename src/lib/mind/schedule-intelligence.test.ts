@@ -119,3 +119,35 @@ test("ordinary re-indexing preserves the model review receipt and availability",
   assert.equal(refreshed.scheduleDiscovery?.modelName, "adrian-local");
   assert.equal(refreshed.scheduleDiscovery?.modelError, null);
 });
+
+
+test("global discovery recognises delivery, purchases, returns, subscriptions, milestones and applications", () => {
+  const messages = [
+    { id: "delivery", content: "I need to check the laptop delivery next Friday.", at: "2026-12-11T10:00:00.000Z" },
+    { id: "purchase", content: "I need to place the replacement laptop order tomorrow.", at: "2026-12-11T10:00:00.000Z" },
+    { id: "return", content: "Return the old router by December 20, 2026.", at: "2026-12-11T10:00:00.000Z" },
+    { id: "subscription", content: "Renew the software subscription by December 30, 2026.", at: "2026-12-11T10:00:00.000Z" },
+    { id: "milestone", content: "Finish the project milestone by January 10, 2027.", at: "2026-12-11T10:00:00.000Z" },
+    { id: "application", content: "Submit the visa application by January 12, 2027.", at: "2026-12-11T10:00:00.000Z" },
+  ];
+  const next = refreshScheduleDiscovery(withChats(messages), "2026-12-11T10:01:00.000Z");
+  const bySource = new Map(next.scheduleDiscovery?.suggestions.map(item => [item.sources[0]?.messageId, item.category]));
+  assert.equal(bySource.get("delivery"), "delivery");
+  assert.equal(bySource.get("purchase"), "purchase");
+  assert.equal(bySource.get("return"), "return");
+  assert.equal(bySource.get("subscription"), "subscription");
+  assert.equal(bySource.get("milestone"), "milestone");
+  assert.equal(bySource.get("application"), "application");
+  assert.ok(next.scheduleDiscovery?.suggestions.every(item => item.status === "pending"));
+  assert.equal(next.schedules.length, 0);
+});
+
+test("global discovery resolves a follow-up stated as after three days", () => {
+  const next = refreshScheduleDiscovery(withChats([
+    { id: "m1", content: "Follow up with the client after three days.", at: "2026-12-11T10:00:00.000Z" },
+  ]), "2026-12-11T10:01:00.000Z");
+  const suggestion = next.scheduleDiscovery?.suggestions[0];
+  assert.equal(suggestion?.category, "follow_up");
+  assert.equal(suggestion?.dueAt, "2026-12-14T09:00:00.000Z");
+  assert.equal(suggestion?.dateKind, "inferred");
+});

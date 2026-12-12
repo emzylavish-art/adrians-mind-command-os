@@ -254,7 +254,7 @@ export type LocalFile = {
 };
 
 export type ScheduleDiscoveryScope = "disabled" | "current_only" | "all_non_archived" | "all" | "selected" | "exclude_selected";
-export type ScheduleSuggestionCategory = "task" | "meeting" | "appointment" | "payment" | "bill" | "deadline" | "follow_up" | "recurring" | "travel" | "event" | "personal" | "work" | "health" | "finance";
+export type ScheduleSuggestionCategory = "task" | "meeting" | "appointment" | "payment" | "bill" | "deadline" | "follow_up" | "recurring" | "travel" | "event" | "personal" | "work" | "health" | "finance" | "purchase" | "delivery" | "return" | "subscription" | "milestone" | "application";
 export type ScheduleSuggestionCandidate = {
   title: string; description: string; category: ScheduleSuggestionCategory;
   confidence: "low" | "medium" | "high"; dateKind: "explicit" | "inferred" | "suggested" | "unknown";

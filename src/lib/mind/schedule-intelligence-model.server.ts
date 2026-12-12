@@ -40,7 +40,7 @@ function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState): s
   return createHash("sha256").update(body).digest("hex");
 }
 function category(value: string | undefined): ScheduleSuggestionCategory {
-  const allowed: ScheduleSuggestionCategory[] = ["task", "meeting", "appointment", "payment", "bill", "deadline", "follow_up", "recurring", "travel", "event", "personal", "work", "health", "finance"];
+  const allowed: ScheduleSuggestionCategory[] = ["task", "meeting", "appointment", "payment", "bill", "deadline", "follow_up", "recurring", "travel", "event", "personal", "work", "health", "finance", "purchase", "delivery", "return", "subscription", "milestone", "application"];
   return allowed.includes(value as ScheduleSuggestionCategory) ? value as ScheduleSuggestionCategory : "task";
 }
 function suggestionId(sourceIds: string[], title: string): string {
@@ -185,7 +185,7 @@ export async function modelAssistScheduleDiscovery(
     "Identify concrete tasks, appointments, meetings, deadlines, follow-ups, bills, recurring commitments, travel and events.",
     "Group messages only when they clearly refer to the same commitment. Do not treat questions, hypotheticals, brainstorming, assistant text, or vague wishes as commitments.",
     "Use only supplied message IDs. Never invent dates, times, people, source IDs, or commitments. Do not create schedules.",
-    "Return only JSON with shape {\"suggestions\":[{\"sourceMessageIds\":[\"id\"],\"title\":\"short editable title\",\"description\":\"brief context\",\"category\":\"task|meeting|appointment|payment|bill|deadline|follow_up|recurring|travel|event|personal|work|health|finance\"}]}",
+    "Return only JSON with shape {\"suggestions\":[{\"sourceMessageIds\":[\"id\"],\"title\":\"short editable title\",\"description\":\"brief context\",\"category\":\"task|meeting|appointment|payment|bill|deadline|follow_up|recurring|travel|event|personal|work|health|finance|purchase|delivery|return|subscription|milestone|application\"}]}",
     "A source message may contain more than one distinct task; use separate suggestions with distinct titles. Maximum 15 suggestions.",
   ].join(" ");
   const preferred = (env.OLLAMA_MODEL || "local").trim();

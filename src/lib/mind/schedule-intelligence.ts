@@ -42,7 +42,7 @@ function cleanText(value: unknown, max: number): string {
 function normalizeCandidate(value: unknown): ScheduleSuggestionCandidate | undefined {
   if (!record(value)) return undefined;
   const title = cleanText(value.title, 120);
-  if (!title || !["task", "meeting", "appointment", "payment", "bill", "deadline", "follow_up", "recurring", "travel", "event", "personal", "work", "health", "finance"].includes(String(value.category))) return undefined;
+  if (!title || !["task", "meeting", "appointment", "payment", "bill", "deadline", "follow_up", "recurring", "travel", "event", "personal", "work", "health", "finance", "purchase", "delivery", "return", "subscription", "milestone", "application"].includes(String(value.category))) return undefined;
   const dueAt = boundedDate(value.dueAt);
   const dateKind = ["explicit", "inferred", "suggested", "unknown"].includes(String(value.dateKind)) ? value.dateKind as ScheduleSuggestionCandidate["dateKind"] : "unknown";
   const timeKind = value.timeKind === "explicit" ? "explicit" : "suggested";
@@ -96,7 +96,7 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     return [{
       id: raw.id.slice(0, 200), dedupeKey: raw.dedupeKey.slice(0, 300), title,
       description: cleanText(raw.description, 300),
-      category: ["task", "meeting", "appointment", "payment", "bill", "deadline", "follow_up", "recurring", "travel", "event", "personal", "work", "health", "finance"].includes(String(raw.category)) ? raw.category as ScheduleSuggestion["category"] : "task",
+      category: ["task", "meeting", "appointment", "payment", "bill", "deadline", "follow_up", "recurring", "travel", "event", "personal", "work", "health", "finance", "purchase", "delivery", "return", "subscription", "milestone", "application"].includes(String(raw.category)) ? raw.category as ScheduleSuggestion["category"] : "task",
       confidence: raw.confidence === "high" || raw.confidence === "medium" ? raw.confidence : "low",
       dateKind: ["explicit", "inferred", "suggested", "unknown"].includes(String(raw.dateKind)) ? raw.dateKind as ScheduleSuggestion["dateKind"] : "unknown",
       timeKind: raw.timeKind === "explicit" ? "explicit" : "suggested",
@@ -191,10 +191,19 @@ function resolveDate(text: string, at: string, timeZone: string): { dueAt: strin
   } else if (/\btomorrow\b/.test(lower)) {
     day = addDays(today, 1); dateKind = "inferred";
   } else {
-    const inDays = lower.match(/\bin\s+(\d{1,2})\s+days?\b/);
-    const inWeeks = lower.match(/\bin\s+(\d{1,2})\s+weeks?\b/);
-    if (inDays || inWeeks) {
-      day = addDays(today, Number((inDays ?? inWeeks)![1]) * (inWeeks ? 7 : 1)); dateKind = "inferred";
+    const numberWords: Record<string, number> = {
+      one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+      eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13,
+      fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18,
+      nineteen: 19, twenty: 20, twentyone: 21, twentytwo: 22, twentythree: 23,
+      twentyfour: 24, twentyfive: 25, twentysix: 26, twentyseven: 27,
+      twentyeight: 28, twentynine: 29, thirty: 30,
+    };
+    const relative = lower.match(/\b(?:in|after)\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ]?(?:one|two|three|four|five|six|seven|eight|nine))?|thirty)\s+(days?|weeks?)\b/);
+    if (relative) {
+      const count = /^\d+$/.test(relative[1]!) ? Number(relative[1]) : numberWords[relative[1]!.replace(/[- ]/g, "")] ?? 0;
+      day = addDays(today, count * (relative[2]!.startsWith("week") ? 7 : 1));
+      dateKind = "inferred";
     } else {
       const weekday = lower.match(/\b(?:next|by|on|this)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
       if (weekday) {
@@ -224,9 +233,9 @@ function resolveDate(text: string, at: string, timeZone: string): { dueAt: strin
 }
 
 function classify(text: string): ScheduleSuggestionCandidate | null {
-  const action = /\b(remind me|remember to|need to|have to|must|should|deadline|due|appointment|meeting|call|follow up|submit|send|pay|renew|return|review|finish|complete|deliver|apply|book|visit|schedule)\b/i;
+  const action = /\b(remind me|remember to|need to|have to|must|should|deadline|due|appointment|meeting|call|follow up|follow-up|submit|send|pay|renew|return|review|finish|complete|deliver|delivery|arrive|shipment|order|purchase|buy|subscription|warranty|milestone|application|apply|book|visit|schedule|waiting for (?:a )?(?:reply|response|approval)|pending approval|promised to|every (?:day|week|month|year)|daily|weekly|monthly|yearly)\b/i;
   if (!action.test(text)) return null;
-  const datePattern = /\b(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:,?\s+20\d{2})?|today|tomorrow|next week|this week|next month|in\s+\d{1,2}\s+(?:days?|weeks?)|(?:next|by|on|this)\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|end of (?:the )?month)\b/i;
+  const datePattern = /\b(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:,?\s+20\d{2})?|today|tomorrow|next week|this week|next month|(?:in|after)\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ]?(?:one|two|three|four|five|six|seven|eight|nine))?|thirty)\s+(?:days?|weeks?)|(?:next|by|on|this)\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|end of (?:the )?month)\b/i;
   const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
   const sentence = sentences.find(part => action.test(part) && (datePattern.test(part) || /\b(remind me|remember to|deadline|appointment|meeting)\b/i.test(part))) ?? text;
   const date = resolveDate(sentence, "2000-01-01T00:00:00.000Z", "UTC");
@@ -234,10 +243,18 @@ function classify(text: string): ScheduleSuggestionCandidate | null {
   const dateMatch = sentence.match(datePattern);
   const dateKind = dateMatch ? "inferred" : "unknown";
   const category: ScheduleSuggestionCandidate["category"] =
+    /\b(delivery|deliver|shipment|arrive)\b/i.test(sentence) ? "delivery" :
+    /\b(return|refund)\b/i.test(sentence) ? "return" :
+    /\b(subscription|renewal|renew)\b/i.test(sentence) ? "subscription" :
+    /\b(purchase|buy|order)\b/i.test(sentence) ? "purchase" :
+    /\b(milestone|project milestone|launch checkpoint)\b/i.test(sentence) ? "milestone" :
+    /\b(application|apply)\b/i.test(sentence) ? "application" :
+    /\b(every (?:day|week|month|year)|daily|weekly|monthly|yearly|each week|each month)\b/i.test(sentence) ? "recurring" :
+    /\b(waiting for (?:a )?(?:reply|response|approval)|pending approval|promised to|follow up|follow-up|reply)\b/i.test(sentence) ? "follow_up" :
     /\b(meeting|appointment|call|visit|book)\b/i.test(sentence) ? "meeting" :
-    /\b(pay|payment|bill|renew)\b/i.test(sentence) ? "payment" :
-    /\b(deadline|due|submit|deliver|apply)\b/i.test(sentence) ? "deadline" :
-    /\b(follow up|call|send|reply)\b/i.test(sentence) ? "follow_up" : "task";
+    /\b(pay|payment|bill|invoice)\b/i.test(sentence) ? "payment" :
+    /\b(deadline|due|submit)\b/i.test(sentence) ? "deadline" :
+    /\b(travel|flight|hotel|trip)\b/i.test(sentence) ? "travel" : "task";
   let title = sentence.replace(datePattern, " ").replace(/\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)|by|on|before|after|around)\s*$/i, " ")
     .replace(/^(?:please\s+)?(?:remind me to|remember to|i need to|we need to|i have to|we have to|i will|we will|i'll|we'll)\s+/i, "")
     .replace(/\b(?:today|tomorrow)\b/gi, " ").replace(/\s+/g, " ").replace(/^[,;:.?!\s]+|[,;:.?!\s]+$/g, "").trim();
