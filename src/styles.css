@@ -8122,3 +8122,37 @@ html[data-theme="light"] .dash3d-chart-card svg line {
     min-width: 44px !important;
   }
 }
+
+/* Route identity stays visible in the transcript and mirrors the model that will receive the next send. */
+#chat-thread .chat-route-indicator {
+  background: color-mix(in srgb, var(--mind-elevated) 94%, var(--mind-accent) 6%);
+  border-color: color-mix(in srgb, var(--mind-border) 82%, var(--mind-accent) 18%);
+  line-height: 1.4;
+}
+#chat-thread .chat-route-indicator[data-mode="orchestrator"] {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--mind-accent) 13%, var(--mind-elevated)), var(--mind-elevated));
+  border-color: color-mix(in srgb, var(--mind-accent) 42%, var(--mind-border));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
+}
+#chat-thread .chat-route-indicator > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#chat-thread .chat-route-indicator strong {
+  white-space: nowrap;
+}
+.main-stage [data-testid="provider-module-picker"] > section,
+.main-stage [data-testid="orchestrator-module-picker"] > section {
+  min-width: 0;
+}
+.main-stage [data-testid="provider-module-picker"] > section > p,
+.main-stage [data-testid="orchestrator-module-picker"] > section > p {
+  letter-spacing: .1em;
+}
+@media (max-width: 560px) {
+  #chat-thread .chat-route-indicator {
+    margin-inline: .5rem !important;
+    padding-inline: .65rem !important;
+    gap: .35rem .5rem !important;
+  }
+}
