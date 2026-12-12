@@ -8,6 +8,7 @@ import {
   hyperbrowserAgentInputSchema,
   hyperbrowserMcpRecord,
   hyperbrowserConnectionPrerequisiteProblem,
+  hyperbrowserOAuthSchemaReady,
   isHyperbrowserSafeAgentTool,
   registerHyperbrowserOAuthClient,
   safeHyperbrowserAgentArguments,
@@ -15,6 +16,19 @@ import {
 
 const response = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+describe("Hyperbrowser migration readiness", () => {
+  it("requires both OAuth client ID columns before starting sign-in", () => {
+    assert.equal(hyperbrowserOAuthSchemaReady([
+      { table_name: "mind_oauth_connections", column_name: "oauth_client_id" },
+      { table_name: "mind_oauth_pending", column_name: "oauth_client_id" },
+    ]), true);
+    assert.equal(hyperbrowserOAuthSchemaReady([
+      { table_name: "mind_oauth_connections", column_name: "oauth_client_id" },
+    ]), false);
+    assert.equal(hyperbrowserOAuthSchemaReady([]), false);
+  });
+});
 
 describe("Hyperbrowser production prerequisites", () => {
   it("requires durable Postgres on serverless and a stable encrypted token store", () => {
