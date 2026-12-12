@@ -21,7 +21,7 @@ export type HyperbrowserKeySaveResult = { ok: true } | { ok: false; error: strin
 
 function validHyperbrowserApiKey(value: unknown): value is string {
   return typeof value === "string" && value.trim().length >= 16 && value.trim().length <= 1024 &&
-    !/[\u0000-\u0020\u007f]/.test(value);
+    !/[\p{Cc} ]/u.test(value);
 }
 
 async function credentialSql(deps: HyperbrowserKeyDependencies): Promise<Sql> {
