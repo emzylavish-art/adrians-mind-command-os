@@ -579,14 +579,6 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
     }
   }
-  if (body.freeOnly !== undefined && typeof body.freeOnly !== "boolean") return json({ ok: false, error: "Invalid free-only setting. Nothing was sent." }, 400);
-  if (body.freeOnly === true && body.composerMode !== "orchestrator") {
-    const selected = typeof body.provider === "string" ? body.provider : "grok";
-    if (body.logicRoute || (!selected.startsWith("custom:") && !["openrouter", "nemotron", "ollama"].includes(selected))) {
-      return json({ ok: false, error: "Free-only mode does not authorize this provider's pricing. Choose an explicit free or local route. Nothing was sent." }, 400);
-    }
-    if (selected === "ollama" && !isLocalConsultRunner(process.env.LOCAL_MODEL_URL)) return json({ ok: false, error: "Free-only mode cannot establish that this runner is local. Configure a loopback runner or explicitly allow the selected route. Nothing was sent." }, 400);
-  }
   // Never trust instruction text from the browser. Resolve the exact current revision
   // from this authenticated owner's reviewed assignments and the selected chat agent.
   body = { ...body, reviewedInstructionContext: "" };
@@ -595,6 +587,14 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     body = { ...body, reviewedInstructionContext: instructionContext(reviewedInstructions) };
   } catch {
     return json({ ok: false, error: "Owner-reviewed skill assignments could not be verified. Nothing was sent; refresh Skills and retry." }, 503);
+  }
+  if (body.freeOnly !== undefined && typeof body.freeOnly !== "boolean") return json({ ok: false, error: "Invalid free-only setting. Nothing was sent." }, 400);
+  if (body.freeOnly === true && body.composerMode !== "orchestrator") {
+    const selected = typeof body.provider === "string" ? body.provider : "grok";
+    if (body.logicRoute || (!selected.startsWith("custom:") && !["openrouter", "nemotron", "ollama"].includes(selected))) {
+      return json({ ok: false, error: "Free-only mode does not authorize this provider's pricing. Choose an explicit free or local route. Nothing was sent." }, 400);
+    }
+    if (selected === "ollama" && !isLocalConsultRunner(process.env.LOCAL_MODEL_URL)) return json({ ok: false, error: "Free-only mode cannot establish that this runner is local. Configure a loopback runner or explicitly allow the selected route. Nothing was sent." }, 400);
   }
   const ratePreflight = createChatTurnPreflight(userId, async () => false, consumeSharedMindRateLimit);
   const taskId = request.headers.get("x-mind-turn-id") || randomUUID();
