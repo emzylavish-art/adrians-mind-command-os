@@ -72,7 +72,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
         <input type="checkbox" checked={state.settings.modelAssisted} disabled={state.settings.scope === "disabled"} onChange={event => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { modelAssisted: event.target.checked }), new Date().toISOString(), true))} />
         <span><strong>Use local Ollama for semantic review</strong><span className="mt-1 block text-xs text-muted">When enabled, the hosted/local worker sends only the selected user-message excerpts to a loopback Ollama runner on that same machine. No cloud model or connected external provider receives these private excerpts. All results remain unapproved suggestions.</span></span>
       </label>
-      {state.settings.modelAssisted && <p className="mt-2 text-xs text-muted">Local model status: {state.modelStatus ?? "idle"}{state.modelName ? " · " + state.modelName : ""}{state.modelError ? " · " + state.modelError : ""}{state.modelReviewedAt ? " · Last reviewed " + new Date(state.modelReviewedAt).toLocaleString() : ""}</p>}
+      {state.settings.modelAssisted && <p className="mt-2 text-xs text-muted">Local model status: {state.modelStatus ?? "idle"}{state.modelName ? " · " + state.modelName : ""}{state.modelError ? " · " + state.modelError : ""}{state.modelReviewedAt ? " · Last model attempt " + new Date(state.modelReviewedAt).toLocaleString() : ""}</p>}
       {state.settings.scope === "selected" || state.settings.scope === "exclude_selected" ? (
         <div className="mt-3 max-h-44 space-y-2 overflow-y-auto rounded-panel border border-line p-2">
           {selectable.map(chat => <label key={chat.id} className="flex items-center gap-2 text-sm">
