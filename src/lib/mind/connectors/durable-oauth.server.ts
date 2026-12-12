@@ -53,6 +53,45 @@ export async function readDurableConnection(ownerId: string, connector: Connecto
   );
   return rows.length ? restore(rows[0]) : null;
 }
+
+/** All independent Gmail grants for one owner, newest first. */
+export async function listDurableGmailConnections(ownerId: string, tx?: Sql): Promise<StoredConnection[]> {
+  const sql = tx ?? await getSql();
+  const rows = await sql.query<{ record: StoredConnection }>(
+    "SELECT record FROM mind_oauth_gmail_accounts WHERE owner_id=$1 ORDER BY updated_at DESC",
+    [ownerId],
+  );
+  const bySubject = new Map<string, StoredConnection>();
+  for (const row of rows) {
+    const record = row.record;
+    if (record && record.ownerId === ownerId && record.connector === "gmail" && record.externalAccountId) {
+      bySubject.set(record.externalAccountId, record);
+    }
+  }
+  const active = await readDurableConnection(ownerId, "gmail", sql);
+  if (active?.externalAccountId) bySubject.set(active.externalAccountId, active);
+  else if (active && bySubject.size === 0) bySubject.set(`legacy:${active.connectedAt}`, active);
+  return [...bySubject.values()].sort((a, b) => b.connectedAt.localeCompare(a.connectedAt));
+}
+
+/** Resolve one mailbox by stable Google subject (preferred), email label, or legacy timestamp. */
+export async function readDurableGmailConnection(ownerId: string, accountId: string, tx?: Sql): Promise<StoredConnection | null> {
+  if (!accountId) return null;
+  return (await listDurableGmailConnections(ownerId, tx)).find(row =>
+    row.externalAccountId === accountId || row.accountLabel?.toLowerCase() === accountId.toLowerCase() || row.connectedAt === accountId
+  ) ?? null;
+}
+
+async function archiveDurableGmail(sql: Sql, conn: StoredConnection) {
+  if (conn.connector !== "gmail" || !conn.externalAccountId) {
+    if (conn.connector === "gmail") throw new Error("Google did not return a stable Gmail account identity. Nothing was stored.");
+    return;
+  }
+  await sql.query(
+    "INSERT INTO mind_oauth_gmail_accounts(owner_id,external_account_id,record,updated_at) VALUES($1,$2,$3::jsonb,now()) ON CONFLICT(owner_id,external_account_id) DO UPDATE SET record=excluded.record,updated_at=now()",
+    [conn.ownerId, conn.externalAccountId, JSON.stringify(conn)],
+  );
+}
 export async function saveDurableConnection(input: {
   ownerId: string; connector: ConnectorId; accessToken: string; refreshToken?: string;
   workspaceName?: string; workspaceId?: string; botId?: string;
@@ -69,9 +108,12 @@ export async function saveDurableConnection(input: {
     if (!claimed.length) throw new Error("This connection attempt has expired or was disconnected.");
     const active = await readDurableConnection(input.ownerId, input.connector, sql);
     if (input.connector === "notion" && active?.workspaceId && !input.workspaceId) throw new Error("Notion did not identify the workspace.");
+    if (input.connector === "gmail" && !input.externalAccountId) throw new Error("Google did not return a stable Gmail account identity. Nothing was stored.");
     const previous = input.connector === "notion" && input.workspaceId && active?.workspaceId !== input.workspaceId
       ? (await sql.query<{ record: StoredConnection }>("SELECT record FROM mind_notion_workspaces WHERE owner_id=$1 AND workspace_id=$2", [input.ownerId, input.workspaceId]))[0]?.record ?? null
-      : active;
+      : input.connector === "gmail" && input.externalAccountId
+        ? await readDurableGmailConnection(input.ownerId, input.externalAccountId, sql)
+        : active;
     const refreshTokenEnc = input.refreshToken ? encryptSecret(input.refreshToken).ciphertext : sameExternalAccount(previous, input) ? previous?.refreshTokenEnc ?? null : null;
     const conn: StoredConnection = {
       ownerId: input.ownerId, connector: input.connector, accessTokenEnc, grantGeneration: randomUUID(), externalAccountId: input.externalAccountId, connectedAt: new Date().toISOString(),
@@ -83,6 +125,7 @@ export async function saveDurableConnection(input: {
       await archiveWorkspace(sql, conn);
       if (active && active.workspaceId !== input.workspaceId) return conn;
     }
+    if (input.connector === "gmail") await archiveDurableGmail(sql, conn);
     await writeActive(sql, conn);
     if (input.connector === "vercel") {
       const record = vercelMcpRecord(conn);
@@ -131,12 +174,27 @@ async function writeActive(sql: Sql, conn: StoredConnection) {
 async function lockConnection(sql: Sql, owner: string, connector: ConnectorId) {
   await sql.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [owner, connector]);
 }
-export async function clearDurableConnection(ownerId: string, connector: ConnectorId, expectedConnectedAt?: string): Promise<StoredConnection | null> {
+export async function clearDurableConnection(ownerId: string, connector: ConnectorId, expectedConnectedAt?: string, accountId?: string): Promise<StoredConnection | null> {
   const sql = await getSql();
   if (!sql.transaction) throw new Error("OAuth transaction unavailable.");
   return sql.transaction(async (tx) => {
     await lockConnection(tx, ownerId, connector);
     const active = await readDurableConnection(ownerId, connector, tx);
+    if (connector === "gmail") {
+      const selected = accountId ? await readDurableGmailConnection(ownerId, accountId, tx) : active;
+      if (accountId && !selected) throw new Error("That Gmail account is no longer connected. Refresh before disconnecting.");
+      if (expectedConnectedAt && selected?.connectedAt !== expectedConnectedAt) throw new Error("The selected connection changed. Refresh before disconnecting.");
+      if (!selected) return null;
+      await tx.query("INSERT INTO mind_oauth_recovery(owner_id,connector,connection_at,status,detail) VALUES($1,$2,$3,'revocation_unknown',$4) ON CONFLICT(owner_id,connector,connection_at) DO UPDATE SET status=excluded.status,detail=excluded.detail,at=now()",
+        [ownerId, connector, selected.connectedAt, "Local access removed. Provider-side revocation is not yet confirmed."]);
+      if (selected.externalAccountId) await tx.query("DELETE FROM mind_oauth_gmail_accounts WHERE owner_id=$1 AND external_account_id=$2", [ownerId, selected.externalAccountId]);
+      if (active?.connectedAt === selected.connectedAt && active.accessTokenEnc === selected.accessTokenEnc) {
+        const remaining = (await listDurableGmailConnections(ownerId, tx)).filter(row => row.connectedAt !== selected.connectedAt);
+        if (remaining.length) await writeActive(tx, remaining[0]);
+        else await tx.query("DELETE FROM mind_oauth_connections WHERE owner_id=$1 AND connector='gmail'", [ownerId]);
+      }
+      return selected;
+    }
     if (expectedConnectedAt && active?.connectedAt !== expectedConnectedAt) throw new Error("The selected connection changed. Refresh before disconnecting.");
     if (active) await tx.query("INSERT INTO mind_oauth_recovery(owner_id,connector,connection_at,status,detail) VALUES($1,$2,$3,'revocation_unknown',$4) ON CONFLICT(owner_id,connector,connection_at) DO UPDATE SET status=excluded.status,detail=excluded.detail,at=now()",
       [ownerId, connector, active.connectedAt, "Local access removed. Provider-side revocation is not yet confirmed."]);
@@ -162,6 +220,12 @@ export async function updateDurableAccountIdentity(snapshot: StoredConnection, i
     " WHERE owner_id=$1 AND connector=$2 AND grant_generation IS NOT DISTINCT FROM $5 AND access_token_enc=$6 RETURNING owner_id",
     [snapshot.ownerId, snapshot.connector, identity.email, identity.subject, snapshot.grantGeneration ?? null, snapshot.accessTokenEnc],
   );
+  if (snapshot.connector === "gmail" && snapshot.externalAccountId) {
+    await sql.query(
+      "UPDATE mind_oauth_gmail_accounts SET record=record || jsonb_strip_nulls(jsonb_build_object('accountLabel',$3,'externalAccountId',$4)),updated_at=now() WHERE owner_id=$1 AND external_account_id=$2 AND record->>'accessTokenEnc'=$5",
+      [snapshot.ownerId, snapshot.externalAccountId, identity.email, identity.subject, snapshot.accessTokenEnc],
+    );
+  }
   return rows.length === 1;
 }
 export async function saveDurablePendingOAuth(pending: PendingOAuth): Promise<void> {
@@ -214,9 +278,12 @@ export async function replaceDurableGrant(expected: StoredConnection, next: Stor
     const active = await readDurableConnection(expected.ownerId, expected.connector, sql);
     const current = expected.connector === "notion" && expected.workspaceId
       ? (await listDurableNotionWorkspaces(expected.ownerId, sql)).find((row) => row.workspaceId === expected.workspaceId)
-      : active;
+      : expected.connector === "gmail" && expected.externalAccountId
+        ? await readDurableGmailConnection(expected.ownerId, expected.externalAccountId, sql)
+        : active;
     if (!current || current.connectedAt !== expected.connectedAt || current.accessTokenEnc !== expected.accessTokenEnc) return false;
     if (next.connector === "notion" && next.workspaceId) await archiveWorkspace(sql, next);
+    if (next.connector === "gmail") await archiveDurableGmail(sql, next);
     if (active?.connectedAt === expected.connectedAt && active.accessTokenEnc === expected.accessTokenEnc) await writeActive(sql, next);
     return true;
   });
