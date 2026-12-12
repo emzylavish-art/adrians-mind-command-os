@@ -165,6 +165,7 @@ export function ChatPane({
   onDoctor,
   providerChoices: choices,
   providerChoice,
+  activeModelLabel = "",
   onProvider,
   modelTier,
   tierCatalog = [],
@@ -296,6 +297,7 @@ export function ChatPane({
   onDoctor: () => void;
   providerChoices: { id: string; label: string; enabled: boolean; reason: string }[];
   providerChoice: string;
+  activeModelLabel?: string;
   onProvider: (id: string) => void;
   modelTier: ModelTier;
   tierCatalog?: readonly ModelTierCatalogRow[];
@@ -345,6 +347,15 @@ export function ChatPane({
   const routeLabel = choices.find((choice) => choice.id === routeId)?.label
     ?? logicRoutes.find((route) => route.id === routeId)?.label
     ?? "Selected module unavailable";
+  const directModelLabel = activeModelLabel.trim() || routeLabel;
+  const selectedOrchestrator = consultModules?.find((item) => item.id === consultModel && item.connected);
+  const isOrchestrating = composerEffort === "orchestrator" && !chatRoute.fromBot;
+  const executionModelLabel = isOrchestrating
+    ? selectedOrchestrator?.label || "Choose a connected model"
+    : directModelLabel;
+  const presentationRouteLabel = isOrchestrating
+    ? `Orchestrator · ${executionModelLabel}`
+    : directModelLabel;
   const needle = filter.trim().toLowerCase();
   const scoped = projectId ? chats.filter((chat) => chat.projectId === projectId) : chats;
   const visible = needle ? scoped.filter((chat) => chat.title.toLowerCase().includes(needle)) : scoped;
@@ -434,6 +445,13 @@ export function ChatPane({
       </aside>
       : null}
       <section className="flex min-w-0 flex-1 flex-col" data-browser-scope>
+        <div className="chat-route-indicator mx-3 mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-line px-3 py-2 text-xs" data-testid="active-routing-mode" aria-live="polite">
+          <span className="font-semibold uppercase tracking-wider text-muted">Execution</span>
+          <strong className="text-accent">{isOrchestrating ? "Orchestrator" : "Direct"}</strong>
+          <span className="text-muted">·</span>
+          <span className="min-w-0 break-words font-semibold">{executionModelLabel}</span>
+          {isOrchestrating ? <span className="text-muted">{consultHelpers?.length ?? 0} helper modules selected</span> : null}
+        </div>
         {active?.branchFrom ? <p className="px-4 py-2 text-xs text-muted">Edited branch. <button type="button" className="min-h-9 px-2 underline" onClick={() => onPick(active.branchFrom!.chatId)}>Open source conversation</button></p> : null}
         <div className="chat-head px-4 pt-4" hidden={Boolean(active?.messages.length)}>
           <h2 className="font-display text-3xl font-bold">{active?.title || "AI Chat"}</h2>
@@ -528,7 +546,7 @@ export function ChatPane({
           {(!active || active.messages.length === 0) && !busy && (
             <div className="grid min-h-64 place-items-center text-center">
               <ChatEmptyHero
-                title={chatRoute.fromBot ? `${routeLabel} · ${chatRoute.modelTier}` : routeLabel}
+                title={chatRoute.fromBot ? `${presentationRouteLabel} · ${chatRoute.modelTier}` : presentationRouteLabel}
                 subtitle={active?.agentId ? "This conversation belongs to the bot." : undefined}
               />
             </div>
