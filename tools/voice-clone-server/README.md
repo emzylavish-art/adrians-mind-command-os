@@ -69,3 +69,28 @@ Qwen (~18 GB) is the **last** step on Zack's PC. Reuse the existing Orchestrator
 ## Security
 
 Bind `127.0.0.1` only. App rejects non-loopback URLs unless `VOICE_CLONE_ALLOW_REMOTE=1`.
+
+
+## VoxCPM2 (optional recommended local Speak backend)
+
+VoxCPM2 is available as an **opt-in** backend. It is not made the default and has not been accepted through human listening tests in this repository. It supports reference-audio cloning and voice design. Its official package requires Python 3.10–3.12, PyTorch 2.5+, and CUDA 12+ for the supported GPU path; the 2B model is about 5 GB on disk and typically needs around 8 GB VRAM.
+
+Install on the dedicated voice host only:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-voxcpm2.txt
+export VOICE_CLONE_BACKEND=voxcpm2
+export VOICE_CLONE_DATA_DIR=/var/lib/adrian-voice-clone
+export VOICE_CLONE_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app:app --host 127.0.0.1 --port 7860
+```
+
+The backend persists authorized reference samples under `VOICE_CLONE_DATA_DIR`. For the main Speak button, `POST /speak` uses `VOICE_CLONE_DEFAULT_REFERENCE_WAV` when configured, otherwise VoxCPM2's voice-design/default mode; an optional `VOICE_CLONE_DEFAULT_VOICE_DESCRIPTION` can shape that default voice. The existing Studio routes `/voices`, `/tts`, and `/voices/{id}` support saved reference profiles. Output is WAV; MP3 export is not implemented in this adapter.
+
+### Service authentication and deployment
+
+Every route, including `/health`, requires `Authorization: Bearer <VOICE_CLONE_API_TOKEN>`. Set the **same 32+ character token** in the app host and voice host. Put the voice service behind a TLS reverse proxy and keep Uvicorn bound to loopback. The app refuses remote HTTP URLs; remote VPS endpoints must use HTTPS and `VOICE_CLONE_ALLOW_REMOTE=1`. Never put the token in browser code, client storage, screenshots, logs, or a repository.
+
+The local HTTP adapter reports unavailable until the token and health endpoint both pass. Mock mode is for contract tests only and is not evidence of real voice output.

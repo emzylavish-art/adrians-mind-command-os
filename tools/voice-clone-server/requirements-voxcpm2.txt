@@ -1,0 +1,5 @@
+# Optional dedicated-host install for VoxCPM2. Python 3.10–3.12, PyTorch 2.5+, CUDA 12+ for GPU inference.
+-r requirements.txt
+voxcpm
+soundfile>=0.12.1
+numpy>=1.26

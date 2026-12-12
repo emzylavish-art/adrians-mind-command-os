@@ -13,11 +13,12 @@ DO NOT download Hugging Face weights from the agent box.
 
 from __future__ import annotations
 
+import hmac
 import os
 import uuid
 from typing import Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -25,6 +26,7 @@ from backends.base import VoiceCloneBackend
 from backends.chatterbox import ChatterboxBackend
 from backends.cosyvoice3 import CosyVoice3Backend
 from backends.mock import MockToneBackend
+from backends.voxcpm2 import VoxCPM2Backend
 
 app = FastAPI(title="Adrian's Mind Voice Clone Local Engine", version="0.2.0")
 
@@ -37,8 +39,10 @@ def build_backend() -> VoiceCloneBackend:
         return ChatterboxBackend()
     if kind in ("cosyvoice3", "cosyvoice", "fun-cosyvoice3"):
         return CosyVoice3Backend()
+    if kind in ("voxcpm2", "vox-cpm2"):
+        return VoxCPM2Backend()
     raise RuntimeError(
-        f"Unknown VOICE_CLONE_BACKEND={kind!r}. Use chatterbox | cosyvoice3 | mock."
+        f"Unknown VOICE_CLONE_BACKEND={kind!r}. Use chatterbox | cosyvoice3 | voxcpm2 | mock."
     )
 
 
@@ -51,8 +55,22 @@ class TtsRequest(BaseModel):
     format: Literal["wav", "mp3"] = "wav"
 
 
+class SpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    format: Literal["wav"] = "wav"
+
+
+def require_api_token(authorization: str | None = Header(default=None)) -> None:
+    expected = (os.environ.get("VOICE_CLONE_API_TOKEN") or "").strip()
+    if len(expected) < 32:
+        raise HTTPException(status_code=503, detail="Voice API token is not configured on this host.")
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
 @app.get("/health")
-def health():
+def health(_: None = Depends(require_api_token)):
     # Always HTTP 200 with JSON so the Studio can read watermark + load_error even when weights are missing.
     body = BACKEND.health()
     return JSONResponse(body)
@@ -64,6 +82,7 @@ async def create_voice(
     name: str = Form("voice"),
     profile_id: str | None = Form(None),
     language: str = Form("en"),
+    _: None = Depends(require_api_token),
 ):
     raw = await file.read()
     if len(raw) > 4_000_000:
@@ -93,7 +112,7 @@ async def create_voice(
 
 
 @app.delete("/voices/{voice_id}")
-def delete_voice(voice_id: str):
+def delete_voice(voice_id: str, _: None = Depends(require_api_token)):
     ok = BACKEND.delete_voice(voice_id)
     if not ok:
         raise HTTPException(status_code=404, detail="voice not found")
@@ -101,13 +120,29 @@ def delete_voice(voice_id: str):
 
 
 @app.post("/tts")
-def tts(body: TtsRequest):
+def tts(body: TtsRequest, _: None = Depends(require_api_token)):
     try:
         audio, mime = BACKEND.tts(voice_id=body.voice_id, text=body.text, format=body.format)
     except KeyError:
         raise HTTPException(status_code=404, detail="voice not found") from None
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if len(audio) > 2_000_000:
+    if len(audio) > 4_000_000:
         raise HTTPException(status_code=500, detail="tts too large")
+    return Response(content=audio, media_type=mime)
+
+
+@app.post("/speak")
+def speak(body: SpeakRequest, _: None = Depends(require_api_token)):
+    speak_method = getattr(BACKEND, "speak", None)
+    if not callable(speak_method):
+        raise HTTPException(status_code=503, detail="The selected backend does not expose a default Speak voice.")
+    try:
+        audio, mime = speak_method(text=body.text)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if len(audio) > 4_000_000:
+        raise HTTPException(status_code=500, detail="speak audio too large")
     return Response(content=audio, media_type=mime)

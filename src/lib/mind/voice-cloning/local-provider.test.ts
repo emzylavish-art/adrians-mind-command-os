@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import { createLocalHttpVoiceProvider } from "./local-provider.ts";
 import { resolveVoiceCloneLocalUrl } from "./local-url.ts";
 
+const testToken = "test-voice-token-012345678901234567890123456789";
+
 describe("local voice-clone URL attacker pass", () => {
   it("rejects non-localhost by default", () => {
     const bad = resolveVoiceCloneLocalUrl("http://evil.example:7860");
@@ -25,8 +27,16 @@ describe("local voice-clone URL attacker pass", () => {
 });
 
 describe("local provider health / attacker responses", () => {
+  it("refuses to contact the endpoint without an API token", async () => {
+    let called = false;
+    const provider = createLocalHttpVoiceProvider({ baseUrl: "http://127.0.0.1:7860", fetchImpl: async () => { called = true; return new Response("{}"); } });
+    const st = await provider.status();
+    assert.equal(st.canClone, false);
+    assert.equal(called, false);
+    assert.match(st.reason, /API_TOKEN/i);
+  });
   it("reports not running when endpoint is down", async () => {
-    const provider = createLocalHttpVoiceProvider({
+    const provider = createLocalHttpVoiceProvider({ apiToken: testToken,
       baseUrl: "http://127.0.0.1:59999",
       fetchImpl: async () => {
         throw new Error("ECONNREFUSED");
@@ -38,7 +48,7 @@ describe("local provider health / attacker responses", () => {
   });
 
   it("rejects wrong content-type on /health", async () => {
-    const provider = createLocalHttpVoiceProvider({
+    const provider = createLocalHttpVoiceProvider({ apiToken: testToken,
       baseUrl: "http://127.0.0.1:7860",
       fetchImpl: async () =>
         new Response("ok", { status: 200, headers: { "content-type": "text/plain" } }),
@@ -49,7 +59,7 @@ describe("local provider health / attacker responses", () => {
   });
 
   it("surfaces PerTh watermark from health even when weights not loaded", async () => {
-    const provider = createLocalHttpVoiceProvider({
+    const provider = createLocalHttpVoiceProvider({ apiToken: testToken,
       baseUrl: "http://127.0.0.1:7860",
       fetchImpl: async () =>
         new Response(
@@ -70,7 +80,7 @@ describe("local provider health / attacker responses", () => {
   });
 
   it("rejects huge TTS bodies", async () => {
-    const provider = createLocalHttpVoiceProvider({
+    const provider = createLocalHttpVoiceProvider({ apiToken: testToken,
       baseUrl: "http://127.0.0.1:7860",
       fetchImpl: async (url, init) => {
         const u = String(url);
@@ -95,7 +105,7 @@ describe("local provider health / attacker responses", () => {
   });
 
   it("rejects non-audio TTS content type", async () => {
-    const provider = createLocalHttpVoiceProvider({
+    const provider = createLocalHttpVoiceProvider({ apiToken: testToken,
       baseUrl: "http://127.0.0.1:7860",
       fetchImpl: async (url) => {
         const u = String(url);
@@ -114,7 +124,7 @@ describe("local provider health / attacker responses", () => {
   });
 
   it("slow health is treated as not running", async () => {
-    const provider = createLocalHttpVoiceProvider({
+    const provider = createLocalHttpVoiceProvider({ apiToken: testToken,
       baseUrl: "http://127.0.0.1:7860",
       fetchImpl: async (_url, init) => {
         await new Promise((resolve, reject) => {
@@ -150,7 +160,7 @@ describe("local mock HTTP server (mock-verified flow helpers)", () => {
     const addr = server.address();
     assert.ok(addr && typeof addr === "object");
     const base = `http://127.0.0.1:${addr.port}`;
-    const provider = createLocalHttpVoiceProvider({ baseUrl: base });
+    const provider = createLocalHttpVoiceProvider({ apiToken: testToken, baseUrl: base });
     const st = await provider.status();
     assert.equal(st.canClone, true);
     assert.equal(st.backend, "mock-tone");
