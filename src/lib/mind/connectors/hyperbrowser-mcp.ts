@@ -75,6 +75,12 @@ export async function savedHyperbrowserOAuthClientId(ownerId: string): Promise<s
   return grant?.clientId ?? null;
 }
 
+export function hyperbrowserOAuthSchemaReady(columns: Array<{ table_name?: string; column_name?: string }>): boolean {
+  const present = new Set(columns.map((column) => `${column.table_name}.${column.column_name}`));
+  return present.has("mind_oauth_connections.oauth_client_id") &&
+    present.has("mind_oauth_pending.oauth_client_id");
+}
+
 export function hyperbrowserConnectionPrerequisiteProblem(input: {
   serverless: boolean;
   durableDatabase: boolean;
