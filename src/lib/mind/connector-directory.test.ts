@@ -192,9 +192,6 @@ test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable wi
     assert.equal(item.accountUrl,"https://app.hyperbrowser.ai/signup");
   }
   if(title==="Hyperbrowser MCP (local stdio)") assert.equal(item.repository,"https://github.com/hyperbrowserai/mcp");
-  if(title==="Hyperbrowser" || title==="Hyperbrowser MCP (local stdio)") {
-    assert.equal(item.accountUrl,"https://app.hyperbrowser.ai/signup");
-  }
   assert(directoryMatches(query,item.title,item.keywords,item.description),title+" is not searchable");
  }
  const ui=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
