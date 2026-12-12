@@ -8,6 +8,7 @@ from __future__ import annotations
 from .base import VoiceCloneBackend
 from .qwen3_tts import Qwen3TTSBackend
 from .kokoro import KokoroBackend
+import os
 
 
 class AutoVoiceBackend(VoiceCloneBackend):
@@ -52,4 +53,6 @@ class AutoVoiceBackend(VoiceCloneBackend):
                 return audio, mime, engine
             except Exception as exc:  # noqa: BLE001 - try only the declared fallback engine
                 errors.append(engine + ": " + str(exc)[:240])
+        if os.environ.get("VOICE_CLONE_DEFAULT_REFERENCE_WAV", "").strip():
+            raise RuntimeError("The configured default reference voice failed. Kokoro was not substituted because that would change the speaker. " + " | ".join(errors))
         raise RuntimeError("All local speech engines failed. " + " | ".join(errors))

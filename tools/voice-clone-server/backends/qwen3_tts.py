@@ -158,13 +158,13 @@ class Qwen3TTSBackend(VoiceCloneBackend):
         custom_ready = self._custom is not None
         base_ready = self._base is not None
         return {
-            "ok": custom_ready,
+            "ok": custom_ready or base_ready,
             "status": "ready" if custom_ready else "weights_not_loaded",
             "backend": "qwen3-tts",
             "repo": self._custom_model_id,
             "clone_repo": self._base_model_id,
             "license": "Apache-2.0",
-            "weights_loaded": custom_ready,
+            "weights_loaded": custom_ready or base_ready,
             "clone_model_loaded": base_ready,
             "saved_voice_count": len(self._voices),
             "load_error": self._load_error,

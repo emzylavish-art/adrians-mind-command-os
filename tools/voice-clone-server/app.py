@@ -1,7 +1,7 @@
 """
 Adrian's Mind — local voice-clone HTTP contract (FastAPI).
 
-Implements docs/voice-cloning/local-endpoint.md.
+Implements docs/VOICE_CLONE_VPS_SETUP.md.
 
 Backends (VOICE_CLONE_BACKEND):
   - auto (default) — Qwen3-TTS primary; Kokoro fallback for default Speak only

@@ -30,7 +30,7 @@ export async function callXaiTts(input: {
 }
 
 
-/** Authenticated, self-hosted VoxCPM2 speech endpoint. The VPS token stays server-side. */
+/** Authenticated, self-hosted Qwen3-TTS/Kokoro speech endpoint. The VPS token stays server-side. */
 export async function callLocalVpsTts(input: { text: string; baseUrl: string; token: string; fetchImpl?: typeof fetch }): Promise<{ ok: true; audio: string; mime: "audio/wav"; engine: string | null } | { ok: false; error: string; status?: number }> {
   if (!input.token || input.token.length < 32) return { ok: false, error: "Local speech service is not configured with an API token." };
   if (!input.text.trim() || input.text.length > 500) return { ok: false, error: "Local speech accepts 1–500 characters." };
