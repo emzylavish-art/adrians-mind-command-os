@@ -8156,3 +8156,123 @@ html[data-theme="light"] .dash3d-chart-card svg line {
     gap: .35rem .5rem !important;
   }
 }
+
+
+/* Independent scrolling for the Plugins workspace. Saved services, model providers
+   and the live directory each own their scroll region instead of sharing one long page. */
+.main-stage [data-testid="plugins-pane"] {
+  min-width: 0;
+  max-width: 100%;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-layout {
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-main,
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+  min-width: 0;
+  min-height: 0;
+  max-height: calc(100dvh - 8.5rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--mind-accent) 48%, var(--mind-border)) transparent;
+  scrollbar-gutter: stable;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-connections-scroll,
+.main-stage [data-testid="plugins-pane"] .plugin-models-scroll,
+.main-stage [data-testid="plugins-pane"] .connector-directory-viewport {
+  min-width: 0;
+  min-height: 0;
+  max-height: min(58dvh, 42rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--mind-accent) 48%, var(--mind-border)) transparent;
+  scrollbar-gutter: stable;
+}
+.main-stage [data-testid="plugins-pane"] .connector-directory-viewport {
+  max-height: min(68dvh, 52rem);
+  padding-right: .25rem;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-tabs,
+.main-stage [aria-label="Connector directory"] .integration-category-rail {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto !important;
+  overflow-y: hidden;
+  padding: .15rem .15rem .65rem;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--mind-accent) 60%, var(--mind-border)) transparent;
+  scrollbar-gutter: stable;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-tabs > *,
+.main-stage [aria-label="Connector directory"] .integration-category-rail > * {
+  flex: 0 0 auto !important;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .7rem;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card {
+  min-height: 0;
+  max-height: none;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-links {
+  min-width: 0;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-links > * {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (min-width: 901px) {
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-main {
+    padding-right: .35rem;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+    position: sticky;
+    top: .75rem;
+  }
+}
+@media (max-width: 900px) {
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-main {
+    max-height: 68dvh;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+    position: static;
+    max-height: 40dvh;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-connections-scroll,
+  .main-stage [data-testid="plugins-pane"] .plugin-models-scroll {
+    max-height: 42dvh;
+  }
+}
+@media (max-width: 560px) {
+  .main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-toolbar {
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-browse,
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-add {
+    width: 100%;
+  }
+  .main-stage [data-testid="plugins-pane"] .connector-directory-viewport {
+    max-height: 62dvh;
+  }
+}
