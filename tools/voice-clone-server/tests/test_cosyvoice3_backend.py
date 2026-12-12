@@ -103,3 +103,35 @@ def test_delete_keeps_saved_profile_when_metadata_write_fails(tmp_path, monkeypa
         backend.delete_voice("loc_testvoice")
     assert backend.health()["saved_voice_count"] == 1
     monkeypatch.setattr(backend, "_save_profiles", original)
+
+
+def test_explicit_auto_load_uses_only_the_existing_local_model_directory(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+
+    model_dir = tmp_path / "pre-downloaded-model"
+    model_dir.mkdir()
+    fake_model = FakeCosyVoice3()
+    loaded = []
+
+    package = ModuleType("cosyvoice")
+    package.__path__ = []
+    cli = ModuleType("cosyvoice.cli")
+    cli.__path__ = []
+    module = ModuleType("cosyvoice.cli.cosyvoice")
+
+    def load_model(*, model_dir):
+        loaded.append(model_dir)
+        return fake_model
+
+    module.CosyVoice3 = load_model
+    monkeypatch.setitem(sys.modules, "cosyvoice", package)
+    monkeypatch.setitem(sys.modules, "cosyvoice.cli", cli)
+    monkeypatch.setitem(sys.modules, "cosyvoice.cli.cosyvoice", module)
+    backend = CosyVoice3Backend(
+        data_dir=str(tmp_path / "data"),
+        model_dir=str(model_dir),
+        load_enabled=True,
+    )
+    assert backend.health()["ok"] is True
+    assert loaded == [str(model_dir)]
