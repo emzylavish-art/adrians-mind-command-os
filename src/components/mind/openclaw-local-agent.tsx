@@ -142,8 +142,8 @@ export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: strin
             </div>
             <div>
               <p className="font-semibold">Terminal 2 — run the Adrian bridge from the repository checkout</p>
-              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs"># macOS / Linux{"\n"}export OPENCLAW_GATEWAY_TOKEN='paste-your-local-token-here'{"\n"}npm run openclaw:bridge</pre>
-              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs"># Windows PowerShell{"\n"}$env:OPENCLAW_GATEWAY_TOKEN = "paste-your-local-token-here"{"\n"}npm run openclaw:bridge</pre>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs">npm run openclaw:bridge:secure</pre>
+              <p className="mt-1 text-xs text-muted">The local launcher prompts for the Gateway token with hidden input and passes it only to the bridge process. The token is not stored in browser storage or the repository.</p>
             </div>
             <p className="text-xs text-muted">Paste the token only into the local terminal. Never paste it into this website, ChatGPT, GitHub, screenshots or logs. The bridge listens on 127.0.0.1:18790 and the Gateway on 127.0.0.1:18789.</p>
             <div>
