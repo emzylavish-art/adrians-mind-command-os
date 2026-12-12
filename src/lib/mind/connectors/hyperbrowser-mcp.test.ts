@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { getProvider } from "./providers.ts";
 import {
   HYPERBROWSER_MCP_URL,
   HYPERBROWSER_OAUTH_ISSUER,
@@ -43,6 +44,20 @@ describe("Hyperbrowser hosted MCP OAuth", () => {
     assert.deepEqual(registration.redirect_uris, ["https://adrians-mind.vercel.app/api/mind/oauth/hyperbrowser/callback"]);
     assert.equal(registration.scope, "mcp:tools");
     assert.deepEqual(registration.grant_types, ["authorization_code", "refresh_token"]);
+  });
+
+  it("uses the canonical production callback host and a public PKCE OAuth client", () => {
+    const provider = getProvider("hyperbrowser");
+    const env = provider.readEnv({
+      VERCEL_ENV: "production",
+      VERCEL_URL: "deployment-specific-adrian.vercel.app",
+    });
+    assert.equal(provider.pkce, true);
+    assert.equal(provider.tokenAuth, "public");
+    assert.equal(provider.resource, HYPERBROWSER_MCP_URL);
+    assert.deepEqual(provider.scopes, ["mcp:tools"]);
+    assert.equal(env.redirectUri, "https://adrians-mind.vercel.app/api/mind/oauth/hyperbrowser/callback");
+    assert.equal(env.clientId, "hyperbrowser-dynamic-registration");
   });
 
   it("rejects untrusted OAuth metadata and non-HTTPS production callbacks", async () => {
@@ -141,5 +156,8 @@ describe("Hyperbrowser automatic agent tool policy", () => {
     assert.equal(safeHyperbrowserAgentArguments("search_web", {
       query: "free public documentation",
     }).ok, true);
+    assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "http://example.com" }).ok, false);
+    assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://localhost" }).ok, false);
+    assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://192.168.1.10" }).ok, false);
   });
 });
