@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 async function getSql() { return (await import("../../db.ts")).getSql(); }
 import { decryptSecret, encryptSecret } from "./crypto.ts";
 import { hasDurableOAuthStore, listDurableNotionWorkspaces, readDurableConnection, readDurableGmailConnection, replaceDurableGrant } from "./durable-oauth.server.ts";
-import { localNotionWorkspaces, listLocalGmailConnections, readGmailConnection, readConnection, replaceLocalGrant, type ConnectorId, type StoredConnection } from "./store.ts";
+import { localNotionWorkspaces, readGmailConnection, readConnection, replaceLocalGrant, type ConnectorId, type StoredConnection } from "./store.ts";
 import { getProvider } from "./providers.ts";
 import type { FetchLike, OAuthProviderEnv } from "./oauth-provider.ts";
 import { readOAuthRecovery, saveOAuthRecovery } from "./recovery.ts";
