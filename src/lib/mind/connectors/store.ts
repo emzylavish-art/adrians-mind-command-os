@@ -65,6 +65,7 @@ export type ConnectionAccountPublic = {
 
 export type ConnectionPublic = {
   connector: ConnectorId;
+  accountId?: string;
   accounts?: ConnectionAccountPublic[];
   state: "connected" | "not_configured" | "not_connected";
   detail: string;
