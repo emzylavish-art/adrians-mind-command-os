@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "name": "Mind Command OS Agent Team",
-  "description": "Interoperable specialist agents and callable tools for compatible AI runners. Includes an explicitly configured, HTTPS-only remote MCP bridge for AI-host integrations.",
+  "description": "Interoperable specialist agents and callable tools for compatible AI runners, including dedicated read-only production experience auditing and evidence-gated production improvement roles.",
   "entrypoint_contract": {
     "protocol": "json-stdin-json-stdout",
     "required_input": [
@@ -221,6 +221,45 @@
       "entrypoint": "team/manus_adapter.py",
       "requires": [
         "local_controlled_computer_or_explicit_manus_credential"
+      ]
+    },
+    {
+      "id": "production-auditor",
+      "role": "Production Experience Auditor",
+      "capabilities": [
+        "live_production_surface_inventory",
+        "read_only_browser_audit",
+        "visual_quality_analysis",
+        "accessibility_review",
+        "reliability_gap_detection",
+        "evidence_based_findings"
+      ],
+      "status": "adapter_required",
+      "entrypoint": "team/agents/production-auditor.md",
+      "requires": [
+        "verified_production_surface_inventory",
+        "authorized_read_only_browser_runtime",
+        "screenshot_and_trace_artifacts",
+        "persistent_checkpoint_and_report_store"
+      ]
+    },
+    {
+      "id": "production-implementer",
+      "role": "Production Improvement Implementer",
+      "capabilities": [
+        "evidence_gated_implementation",
+        "branch_only_code_changes",
+        "regression_tests",
+        "independent_sha_verification",
+        "draft_pull_request"
+      ],
+      "status": "adapter_required",
+      "entrypoint": "team/agents/production-implementer.md",
+      "requires": [
+        "completed_production_audit_report",
+        "repository_branch_write_access",
+        "test_and_browser_runtime",
+        "independent_verifier"
       ]
     }
   ],
@@ -597,7 +636,7 @@
     },
     {
       "id": "rea-reverse-engineer-anything",
-      "name": "REA \u2014 Reverse Engineer Anything",
+      "name": "REA — Reverse Engineer Anything",
       "category": "agent-workflow",
       "agent": "rea",
       "status": "implemented",
