@@ -62,7 +62,6 @@ import { VoiceProviderSettings } from "@/components/mind/voice-provider-settings
 import { ModelResponseSettings } from "@/components/mind/model-response-settings";
 import { canRetryAgentRequest, isNativeAgentRead, snapshotAgentRequest, summarizeAgentModelRounds, type AgentRequestSnapshot } from "@/lib/mind/agent-request";
 import { loadModelControls, supportsTierReasoning } from "@/lib/mind/model-tiers";
-import { resolveActiveModelDisplay } from "@/lib/mind/model-route-display";
 import { LibraryDocumentPreview } from "@/components/mind/library-document-preview";
 import { accountOriginalFileStore, prepareLibraryDocument, readAccountOriginal, saveLibraryDocument, updateLibraryDocument } from "@/lib/mind/library-documents";
 import { createResearchRunGuard, loadResearchReports, makeResearchReport, researchAttachment, researchReferencesInText, saveResearchReport, type ResearchReport } from "@/lib/mind/research-reports";
@@ -322,7 +321,7 @@ import { useComposerDraft } from "@/lib/mind/use-composer-draft";
 import { useMindWorkspace } from "@/lib/mind/use-mind-workspace";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { COMPOSER_MODES, effortForModelTier, effortModelTier, loadComposerEffort, resolveSendPath, saveComposerEffort, type ComposerModeId } from "@/lib/mind/composer-modes";
-import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
+import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, resolveActiveModelDisplay, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
 import { planRouting, readRatings, readRoutingMode, readRoutingPanel, ROUTING_MODE_LABEL, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
 import { canSend } from "@/lib/mind/send-gate";
 import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedFile, type CuedMessage } from "@/lib/mind/message-cue";
