@@ -166,6 +166,7 @@ export function safeHyperbrowserAgentArguments(name: string, args: Record<string
   const boundedArgs = { ...args };
   if (name === "crawl_website") {
     boundedArgs.maxPages ??= 10;
+    boundedArgs.maxDepth ??= 3;
   }
   if (name === "extract_json_from_webpage") boundedArgs.maxUrls ??= 1;
   return { ok: true, args: boundedArgs };
