@@ -106,9 +106,13 @@ function publicHttpsUrl(value: unknown): boolean {
   if (typeof value !== "string" || value.length > 1500 || /\s/.test(value) || value.includes("\\")) return false;
   try {
     const url = new URL(value);
+    const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    // Automatic web reads are for named public internet sites only. Do not allow
+    // loopback, link-local, private, single-label or literal-IP destinations.
     return url.protocol === "https:" && !url.username && !url.password &&
-      !["localhost", "127.0.0.1", "::1"].includes(url.hostname.toLowerCase()) &&
-      !url.hostname.endsWith(".local") && !url.hostname.endsWith(".internal");
+      hostname.includes(".") && !/^\d+(?:\.\d+){3}$/.test(hostname) &&
+      !hostname.includes(":") && !hostname.endsWith(".local") &&
+      !hostname.endsWith(".internal");
   } catch { return false; }
 }
 
