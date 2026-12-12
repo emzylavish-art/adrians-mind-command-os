@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDraft, emptyLibrary, latestVersion, loadLibrary, reviewDraft, reviseDraft, serializeLibrary, suggestCuration } from "./skill-library.ts";
+import { createDraft, emptyLibrary, latestVersion, loadLibrary, reviewDraft, reviseDraft, restoreDraftVersion, serializeLibrary, suggestCuration } from "./skill-library.ts";
 
 const content = { title: "Weekly review", summary: "Review", body: "Read and list work; this is inert text." };
 
