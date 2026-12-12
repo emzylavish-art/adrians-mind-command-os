@@ -57,7 +57,7 @@ function parseSkillMarkdown(raw: string): { title: string; summary: string } | n
   if (!match) return null;
   const frontmatter = match[1];
   const name = /^name:\s*([a-z0-9][a-z0-9-]{0,63})\s*$/mi.exec(frontmatter)?.[1];
-  const description = /^description:\s*["']?([^\r\n"'\u0000-\u001f]{1,240})["']?\s*$/mi.exec(frontmatter)?.[1]?.trim();
+  const description = /^description:\s*["']?([^\r\n"'\p{Cc}]{1,240})["']?\s*$/miu.exec(frontmatter)?.[1]?.trim();
   if (!name || !NAME.test(name) || !description || !match[2].trim()) return null;
   return { title: name, summary: description };
 }
