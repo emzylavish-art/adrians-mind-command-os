@@ -142,7 +142,8 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watc
         if (Array.isArray(parsed)) {
           const migrated = parsed.filter(validLegacyWatch).slice(0, 12).map(item => freshWatch(item.repository, item.path));
           const imported = parsed.filter(validLegacyWatch).slice(0, 12);
-          persist(migrated.map((watch, index) => ({ ...watch, importedCommit: imported[index]!.importedCommit, latestCommit: imported[index]!.importedCommit || null })));\n          try { storage.setItem(LEGACY_STORAGE_KEY, "[]"); } catch { /* account workspace already owns the migrated list */ }
+          persist(migrated.map((watch, index) => ({ ...watch, importedCommit: imported[index]!.importedCommit, latestCommit: imported[index]!.importedCommit || null })));
+          try { storage.setItem(LEGACY_STORAGE_KEY, "[]"); } catch { /* account workspace already owns the migrated list */ }
         }
       }
     } catch {
