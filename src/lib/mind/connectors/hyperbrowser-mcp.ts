@@ -121,6 +121,9 @@ const HYPERBROWSER_AGENT_FIELDS: Record<string, readonly string[]> = {
   crawl_website: ["url", "maxPages", "maxDepth"],
   extract_json_from_webpage: ["urls", "prompt", "maxUrls"],
 };
+const HYPERBROWSER_APPROVED_TASK_FIELDS = [
+  "task", "startUrl", "returnScreenshot", "maxSteps", "includeSteps", "maxFailures",
+] as const;
 
 function publicHttpsUrl(value: unknown): boolean {
   if (typeof value !== "string" || value.length > 1500 || /\s/.test(value) || value.includes("\\")) return false;
@@ -172,6 +175,42 @@ export function safeHyperbrowserAgentArguments(name: string, args: Record<string
   return { ok: true, args: boundedArgs };
 }
 
+export function safeHyperbrowserApprovedTaskArguments(
+  name: string,
+  args: Record<string, unknown>,
+  availableFields: readonly string[] = HYPERBROWSER_APPROVED_TASK_FIELDS,
+): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+  const fail = (message: string) => ({ ok: false as const, error: message });
+  if (name !== "run_browser_task") return safeHyperbrowserAgentArguments(name, args);
+  const allowed = HYPERBROWSER_APPROVED_TASK_FIELDS.filter((field) => availableFields.includes(field));
+  const unexpected = Object.keys(args).find((key) => !allowed.includes(key));
+  if (unexpected) return fail("Unexpected Hyperbrowser browser-task argument. Unsupported options are refused.");
+  if (typeof args.task !== "string" || !args.task.trim() || args.task.length > 1_000) {
+    return fail("An approved Hyperbrowser browser task needs a description of at most 1,000 characters.");
+  }
+  if (args.startUrl !== undefined && !publicHttpsUrl(args.startUrl)) {
+    return fail("Approved Hyperbrowser browser tasks may start only at public HTTPS URLs.");
+  }
+  if (args.returnScreenshot !== undefined && typeof args.returnScreenshot !== "boolean") {
+    return fail("The browser screenshot option must be true or false.");
+  }
+  if (args.includeSteps !== undefined && typeof args.includeSteps !== "boolean") {
+    return fail("The browser step-history option must be true or false.");
+  }
+  if (args.maxSteps !== undefined && (!Number.isInteger(args.maxSteps) || Number(args.maxSteps) < 1 || Number(args.maxSteps) > 15)) {
+    return fail("Approved Hyperbrowser browser tasks are limited to 15 steps.");
+  }
+  if (args.maxFailures !== undefined && (!Number.isInteger(args.maxFailures) || Number(args.maxFailures) < 1 || Number(args.maxFailures) > 5)) {
+    return fail("Approved Hyperbrowser browser tasks are limited to five consecutive failures.");
+  }
+  const boundedArgs = { ...args };
+  if (allowed.includes("maxSteps")) boundedArgs.maxSteps ??= 10;
+  if (allowed.includes("maxFailures")) boundedArgs.maxFailures ??= 3;
+  if (allowed.includes("returnScreenshot")) boundedArgs.returnScreenshot ??= true;
+  if (allowed.includes("includeSteps")) boundedArgs.includeSteps ??= true;
+  return { ok: true, args: boundedArgs };
+}
+
 /** Project only a small primitive schema surface into the automatic agent loop. */
 export type HyperbrowserAgentInputSchema = {
   type: "object";
@@ -185,7 +224,8 @@ export type HyperbrowserAgentInputSchema = {
 };
 
 export function hyperbrowserAgentInputSchema(name: string, input: unknown): HyperbrowserAgentInputSchema | undefined {
-  const allowed = HYPERBROWSER_AGENT_FIELDS[name];
+  const allowed = HYPERBROWSER_AGENT_FIELDS[name] ??
+    (name === "run_browser_task" ? HYPERBROWSER_APPROVED_TASK_FIELDS : undefined);
   if (!allowed || !input || typeof input !== "object" ||
       (input as { type?: unknown }).type !== "object") return undefined;
   const schema = input as { properties?: Record<string, unknown>; required?: unknown };
