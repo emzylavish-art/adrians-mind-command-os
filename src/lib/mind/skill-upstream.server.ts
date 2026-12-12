@@ -168,7 +168,7 @@ export async function refreshSkillSourceWatches(
     }
     return {
       ...watch, latestCommit: result.commitSha, latestLicense: result.license, latestSourceUrl: result.sourceUrl,
-      latestContentHash: result.contentHash, pendingMarkdown: result.markdown, latestTitle: result.title, latestSummary: result.summary,
+      latestContentHash: result.contentHash, pendingMarkdown: result.markdown ?? null, latestTitle: result.title, latestSummary: result.summary,
       lastCheckedAt: checkedAt, status: "update_available" as const, lastError: "",
     };
   }));
