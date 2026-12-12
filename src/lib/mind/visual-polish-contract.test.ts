@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 
 const shell = readFileSync(new URL("../../components/mind/command-app.tsx", import.meta.url), "utf8");
 const chatPane = readFileSync(new URL("../../components/mind/chat-pane.tsx", import.meta.url), "utf8");
+const chatControls = readFileSync(new URL("../../components/mind/chat-controls.tsx", import.meta.url), "utf8");
+const modulePicker = readFileSync(new URL("../../components/mind/menu-material.tsx", import.meta.url), "utf8");
 const app = [shell, chatPane].join("\n");
 const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8");
 const layout = readFileSync(new URL("../../components/mind/workspace-layout.css", import.meta.url), "utf8");
@@ -35,6 +37,20 @@ describe("visual polish contract", () => {
     assert.match(app, /data-testid="activity-empty"/);
     assert.match(css, /\.workspace-loading/);
     assert.match(css, /\.suggestion-chip[\s\S]*min-height:\s*2\.75rem/);
+  });
+
+  it("labels direct OpenRouter and Orchestrator routes accurately and exposes categorized module choices", () => {
+    assert.ok(shell.includes('const controlsModelLabel = composerEffort === "orchestrator"'));
+    assert.ok(shell.includes("Orchestrator ·"));
+    assert.ok(shell.includes("OpenRouter ·"));
+    assert.ok(chatPane.includes('data-testid="active-routing-mode"'));
+    assert.ok(chatPane.includes('isOrchestrating ? "Orchestrator" : "Direct"'));
+    assert.ok(chatControls.includes('data-testid="orchestrator-models"'));
+    assert.ok(chatControls.includes("Saved provider models"));
+    assert.ok(chatControls.includes("MCP tools"));
+    assert.ok(chatControls.includes("Connected services"));
+    assert.ok(modulePicker.includes("AI model providers"));
+    assert.ok(modulePicker.includes("Saved provider models"));
   });
 
   it("keeps search results keyboard-addressable without adding a send shortcut", () => {
