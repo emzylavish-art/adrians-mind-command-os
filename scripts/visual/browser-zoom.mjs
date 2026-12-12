@@ -126,7 +126,16 @@ try {
         return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } : null;
       };
       return {
-        viewport: { width: innerWidth, height: innerHeight, scrollY },
+        viewport: { width: innerWidth, height: innerHeight, scrollY, devicePixelRatio, outerWidth, outerHeight, visualScale: visualViewport?.scale },
+        media: { compactWidth: matchMedia("(max-width: 560px)").matches, shortHeight: matchMedia("(max-height: 480px)").matches },
+        computed: {
+          transcriptMinHeight: pane ? getComputedStyle(pane).minHeight : null,
+          transcriptFlex: pane ? getComputedStyle(pane).flex : null,
+          composerMaxHeight: form ? getComputedStyle(form).maxHeight : null,
+          composerZIndex: form ? getComputedStyle(form).zIndex : null,
+          transcriptInline: pane?.getAttribute("style") ?? null,
+          composerInline: form?.getAttribute("style") ?? null,
+        },
         document: { height: document.documentElement.scrollHeight, bodyHeight: document.body.scrollHeight },
         transcript: rect(pane),
         transcriptScroll: pane ? { top: pane.scrollTop, height: pane.scrollHeight, clientHeight: pane.clientHeight } : null,
