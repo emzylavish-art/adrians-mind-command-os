@@ -4,6 +4,8 @@ import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { buildConnectorAuthorizeUrlPersistent, isDynamicOauthConnector } from "@/lib/mind/connectors/connector-oauth";
 import { getProvider } from "@/lib/mind/connectors/providers";
 import { registerHyperbrowserOAuthClient, savedHyperbrowserOAuthClientId } from "@/lib/mind/connectors/hyperbrowser-mcp";
+import { resolveDatabaseUrl } from "@/lib/env.server";
+import { connectorTokenSecretStatus } from "@/lib/mind/connectors/crypto";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -28,6 +30,13 @@ export const Route = createFileRoute("/api/mind/oauth/$connector/start")({
             new URL(request.url).searchParams.get("format") === "json";
           let started;
           if (connector === "hyperbrowser") {
+            const { hyperbrowserConnectionPrerequisiteProblem } = await import("@/lib/mind/connectors/hyperbrowser-mcp");
+            const prerequisite = hyperbrowserConnectionPrerequisiteProblem({
+              serverless: Boolean(process.env.VERCEL),
+              durableDatabase: Boolean(resolveDatabaseUrl()),
+              encryptedTokenStore: connectorTokenSecretStatus().ok,
+            });
+            if (prerequisite) return json({ ok: false, error: prerequisite, state: "not_configured" }, 503);
             const env = getProvider("hyperbrowser").readEnv();
             const configuredClientId = env.clientId && env.clientId !== "hyperbrowser-dynamic-registration" ? env.clientId : null;
             const clientId = configuredClientId ?? await savedHyperbrowserOAuthClientId(userId) ??
