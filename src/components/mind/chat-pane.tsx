@@ -489,7 +489,7 @@ export function ChatPane({
              </div>
            </div>
            <p className="max-w-xl text-xs text-muted">{CONVERSATIONAL_PERSONALITIES.find((profile) => profile.id === personalityId)?.description ?? "Choose a conversation style."} {styleSearch.trim() ? `${CONVERSATIONAL_PERSONALITIES.filter((profile) => [profile.label, profile.description, profile.category, ...(profile.keywords ?? [])].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())).length} matching styles.` : "The selected style is saved with this conversation and applied to Direct and voice instruction composition."}</p>
-          {active && personalityId === "custom" && customPersonality.length > 430 && !customPersonality.startsWith("[[ADRIAN_CUSTOM_STYLE_V1]]\\n") && (
+          {active && personalityId === "custom" && customPersonality.length > 430 && !customPersonality.startsWith("[[ADRIAN_CUSTOM_STYLE_V1]]\n") && (
             <div className="mt-3 max-w-2xl space-y-2 rounded-panel border border-line p-3" data-testid="legacy-custom-style">
               <h4 className="text-sm font-semibold">Existing custom instructions</h4>
               <p className="text-xs text-muted">This conversation has a legacy custom prompt longer than 430 characters. It is preserved as-is. Shorten it below 430 characters to unlock the structured Custom Style Builder; nothing is truncated automatically.</p>
@@ -497,7 +497,7 @@ export function ChatPane({
               <p className="text-right text-[11px] tabular-nums text-muted">{customPersonality.length}/800</p>
             </div>
           )}
-          {active && personalityId === "custom" && (customPersonality.length <= 430 || customPersonality.startsWith("[[ADRIAN_CUSTOM_STYLE_V1]]\\n")) && (
+          {active && personalityId === "custom" && (customPersonality.length <= 430 || customPersonality.startsWith("[[ADRIAN_CUSTOM_STYLE_V1]]\n")) && (
             <div className="mt-3 max-w-2xl space-y-3 rounded-panel border border-line p-3" data-testid="custom-style-builder">
               <div>
                 <h4 className="text-sm font-semibold">Custom Style Builder</h4>
