@@ -66,3 +66,8 @@ The index stores message IDs, timestamps, a content fingerprint, extracted task 
 Discovery only creates a **pending suggestion**. It never creates or enables a schedule automatically. The owner must review the source, supply a date/time when unclear, and explicitly approve. Approval creates a one-time reminder on the existing schedule engine. A due reminder is recorded as a workspace activity event; browser push/email delivery still depends on separately configured notification transports and preferences.
 
 The hourly worker refreshes the opted-in index and its review timestamp. The schedule worker remains bounded by the existing owner lock, emergency stop, and schedule execution target. Disabling discovery clears the derived index and marks unapproved suggestions stale. Rejected and approved decisions are retained to prevent repeated prompting.
+
+
+## Automatic upstream skill checks
+
+The hosted worker checks up to six opted-in public GitHub skill sources per hourly pass (oldest check first), and each source is checked at most once every six hours. Per-source automatic checks can be disabled in the Skill updates panel. Checks verify public repository status, SPDX license, exact latest commit, SKILL.md frontmatter and content hash; they store metadata only. A changed source is shown as an update available and can be imported into the existing linked draft as a new inactive version. Nothing is automatically installed, activated, or executed. The panel fetches exact source content only when the owner opens/reviews the update. An optional server-only `GITHUB_SKILL_SOURCE_TOKEN` increases GitHub API rate limits; without it the worker uses the unauthenticated public API and records rate-limit failures for later retry.
