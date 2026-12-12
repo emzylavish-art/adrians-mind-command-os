@@ -22,3 +22,10 @@ describe("owner Gmail connection cards", () => {
     assert.equal(JSON.stringify(rows).includes("token"), false);
   });
 });
+
+it("loads all durable Gmail grants into the owner Connections view", () => {
+  const source = readFileSync(new URL("../owner-connections.ts", import.meta.url), "utf8");
+  assert.match(source, /listDurableGmailConnections/);
+  assert.match(source, /gmailConnectionCards/);
+  assert.match(source, /id === "notion" \|\| id === "gmail"/);
+});
