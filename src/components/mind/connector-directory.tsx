@@ -277,7 +277,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
   const needle = normalizeDirectoryQuery(query);
   const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
   const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
-  return <section className="intelligence-group min-w-0 space-y-4" aria-label="Connector directory">
+  return <section className="intelligence-group min-w-0 space-y-4 connector-directory-viewport" aria-label="Connector directory">
     <header className="space-y-2">
       <div><h3>Integration marketplace</h3><p className="mt-1 max-w-3xl text-sm text-muted">Discover integrations across providers and public registries. Listings are discovery records; saved connection state, authentication and callable tools are checked separately.</p></div>
       <div className="integration-source-chips" aria-label="Search sources">
