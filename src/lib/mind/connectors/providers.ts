@@ -335,8 +335,9 @@ const hyperbrowserProvider: OAuthProvider = {
   revokeStyle: "none",
   resource: "https://mcp.hyperbrowser.ai/mcp/web",
   readEnv(env = process.env) {
-    const callbackBase = env.VERCEL_URL ? `https://${env.VERCEL_URL}`
-      : env.VERCEL_ENV === "production" ? "https://adrians-mind.vercel.app"
+    // Always keep production OAuth on the same canonical host that owns the user's session cookie.
+    const callbackBase = env.VERCEL_ENV === "production" ? "https://adrians-mind.vercel.app"
+      : env.VERCEL_URL ? `https://${env.VERCEL_URL}`
       : "http://localhost:3000";
     return {
       clientId: trim(env, "HYPERBROWSER_MCP_CLIENT_ID") || "hyperbrowser-dynamic-registration",
