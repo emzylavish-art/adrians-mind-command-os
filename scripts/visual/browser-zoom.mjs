@@ -86,6 +86,9 @@ try {
   const message = composer.getByRole("textbox", { name: "Message", exact: true });
   const draft = "Synthetic draft at 200 percent browser zoom";
   await message.fill(draft);
+  // Zoom changes the visual viewport; restore the latest reading position
+  // before asserting that the composer and submit control remain reachable.
+  await page.locator(".transcript-pane").evaluate((node) => { node.scrollTop = node.scrollHeight; });
   await page.waitForFunction(() => {
     const transcript = document.querySelector(".transcript-pane");
     const form = document.querySelector("form.thread-composer");
