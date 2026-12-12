@@ -222,7 +222,7 @@ export async function updateDurableAccountIdentity(snapshot: StoredConnection, i
   );
   if (snapshot.connector === "gmail" && snapshot.externalAccountId) {
     await sql.query(
-      "UPDATE mind_oauth_gmail_accounts SET record=record || jsonb_strip_nulls(jsonb_build_object('accountLabel',$3,'externalAccountId',$4)),updated_at=now() WHERE owner_id=$1 AND external_account_id=$2 AND record->>'accessTokenEnc'=$5",
+      "UPDATE mind_oauth_gmail_accounts SET record=record || jsonb_strip_nulls(jsonb_build_object('accountLabel',$3::text,'externalAccountId',$4::text)),updated_at=now() WHERE owner_id=$1 AND external_account_id=$2 AND record->>'accessTokenEnc'=$5",
       [snapshot.ownerId, snapshot.externalAccountId, identity.email, identity.subject, snapshot.accessTokenEnc],
     );
   }
