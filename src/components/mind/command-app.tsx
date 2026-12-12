@@ -8167,7 +8167,7 @@ ${message.content}`;
               onCustomPersonalityChange={(value) => { if (active) setWs((prev) => updateChatCustomPersonality(prev, active.id, value)); }}
               styleLibrary={ws.styleLibrary ?? []}
               onSaveCustomStyle={(draft) => {
-                const now = stamp();
+                const now = new Date().toISOString();
                 const result = createSavedStyle(ws, draft, now);
                 if (!result.ok) { setNotice(result.error); return; }
                 setWs(active ? applySavedStyle(result.ws, active.id, result.style.id, now) : result.ws);

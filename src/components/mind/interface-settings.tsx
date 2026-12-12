@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { bindingConflict, chord, contrastRatio, defaultAppearance, defaultPrefs, fonts, fontValues, INTERFACE_KEY, KEY_ACTIONS, KEY_COMMANDS, isValidShortcutBinding, readInterface, type Action, type Appearance, type InterfacePrefs } from "@/lib/mind/interface-preferences";
+import { bindingConflict, chord, contrastRatio, defaultAppearance, defaultPrefs, fonts, fontValues, INTERFACE_KEY, KEY_ACTIONS, KEY_COMMANDS, isValidShortcutBinding, readInterface, type Action, type Appearance, type InterfacePrefs, type KeyboardCommand } from "@/lib/mind/interface-preferences";
 import { useAccountPreferences } from "./account-preferences-context";
 
 export function useInterfaceSettings() {
@@ -93,7 +93,7 @@ export function KeyboardSettings(settings: Settings) {
   const [query, setQuery] = useState(""), [group, setGroup] = useState("All"), [recording, setRecording] = useState<Action | null>(null), [status, setStatus] = useState(""), [transferText, setTransferText] = useState("");
   const categories = ["All", ...Array.from(new Set(KEY_COMMANDS.map(command => command.category)))];
   const matches = (command: typeof KEY_COMMANDS[number]) => [command.title, command.description, prefs.bindings[command.id] || "", command.windowsDefault, command.macDefault, command.context, command.permission].join(" ").toLowerCase().includes(query.toLowerCase());
-  const rows = KEY_COMMANDS.filter(command => command.customizable && (group === "All" || group === command.category) && matches(command));
+  const rows: KeyboardCommand[] = KEY_COMMANDS.filter(command => command.customizable && (group === "All" || group === command.category) && matches(command));
   const fixed = KEY_COMMANDS.filter(command => !command.customizable && (group === "All" || group === command.category) && matches(command));
   const exportBindings = () => setTransferText(JSON.stringify({ version: 1, sendKey: prefs.sendKey, bindings: prefs.bindings }, null, 2));
   const importBindings = () => {
@@ -103,7 +103,7 @@ export function KeyboardSettings(settings: Settings) {
       const nextBindings: Partial<Record<Action, string>> = {};
       for (const [id] of KEY_ACTIONS) nextBindings[id] = "";
       const nextSendKey = parsed.sendKey === "modified" ? "modified" : "enter";
-      const nextPrefs = { ...prefs, sendKey: nextSendKey, bindings: nextBindings };
+      const nextPrefs: InterfacePrefs = { ...prefs, sendKey: nextSendKey, bindings: nextBindings };
       for (const command of KEY_COMMANDS.filter(item => item.customizable)) {
         const raw = parsed.bindings[command.id];
         const value = typeof raw === "string" ? raw : (defaultPrefs.bindings[command.id] || "");
