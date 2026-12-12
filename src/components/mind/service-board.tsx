@@ -77,8 +77,9 @@ const SERVICES: Service[] = [
   { name: "OpenAI", state: "Not configured", detail: "No API key. A chat subscription is not used." },
   { name: "Claude", state: "Not configured", detail: "No API key. Nothing is sent to Anthropic." },
   { name: "Gemini", state: "Not configured", detail: "No API key. Nothing is sent to Google." },
-  { name: "OpenRouter", state: "Not connected", detail: "No OpenRouter key is on this server. It is not shown in the model selector." },
-  { name: "Nemotron", state: "Not connected", detail: "Nemotron needs an OpenRouter key. It is not shown in the model selector." },
+  // Model-provider connection state is sourced from the owner-scoped providers prop below.
+  // Do not duplicate it as a server-key-backed service row: that produced a stale
+  // "Not connected" card beside a valid owner BYOK OpenRouter connection.
   { name: "Local model", state: "Not connected", detail: "No local runner is configured. It is not shown in the model selector." },
   { name: "Web search", state: "Not configured", detail: "No search endpoint. No citations are created." },
   { name: "Image and video", state: "Ready when the server key is set", detail: "Ask in chat with /imagine. The server uses the Grok image model. Nothing is generated until you ask." },
