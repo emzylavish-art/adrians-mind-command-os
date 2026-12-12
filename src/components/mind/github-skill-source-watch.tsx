@@ -2,14 +2,21 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { getBearerToken } from "@/lib/auth/client";
 import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
+import type { SkillSourceWatch } from "@/lib/mind/types";
 
-const STORAGE_KEY = "amcos.skill-upstream-watches.v1";
-type Watch = { repository: string; path: string; importedCommit: string };
+const LEGACY_STORAGE_KEY = "amcos.skill-upstream-watches.v1";
+type Watch = SkillSourceWatch;
 type Result = {
   ok: true; unchanged: boolean; repository: string; path: string; commitSha: string;
   license: string; sourceUrl: string; title?: string; summary?: string; markdown?: string; contentHash?: string;
 };
-type Props = { ownerKey: string | null; onImport: (source: GitHubSkillImport) => string | null; savedDraftIds: string[] };
+type Props = {
+  ownerKey: string | null;
+  onImport: (source: GitHubSkillImport) => string | null;
+  savedDraftIds: string[];
+  watches: Watch[];
+  onWatchesChange: (next: Watch[]) => void;
+};
 export type GitHubSkillImport = {
   repository: string; path: string; commitSha: string; license: string; sourceUrl: string;
   contentHash: string; title: string; summary: string; markdown: string;
@@ -36,11 +43,11 @@ async function inspect(watch: Watch, signal: AbortSignal): Promise<Result> {
   return payload as Result;
 }
 
-function validWatch(value: unknown): value is Watch {
+function validLegacyWatch(value: unknown): value is { repository: string; path: string; importedCommit: string } {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
   const parts = typeof item.repository === "string" ? item.repository.split("/") : [];
-  return parts.length === 2 && parts.every(part => /^[A-Za-z0-9-]+$/.test(part)) &&
+  return parts.length === 2 && parts.every(part => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(part)) &&
     typeof item.path === "string" && item.path.length <= 180 &&
     item.path.split("/").every(part => part && part !== "." && part !== "..") &&
     item.path.split("/").at(-1)?.toLowerCase() === "skill.md" &&
@@ -48,101 +55,136 @@ function validWatch(value: unknown): value is Watch {
     (!item.importedCommit || /^[a-f0-9]{40}$/i.test(item.importedCommit));
 }
 
-export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds }: Props) {
+function sourceKey(watch: Pick<Watch, "repository" | "path">) {
+  return watch.repository + ":" + watch.path;
+}
+
+function freshWatch(repository: string, path: string): Watch {
+  return {
+    id: sourceKey({ repository, path }), repository, path, importedCommit: "",
+    latestCommit: null, latestLicense: null, latestSourceUrl: null, latestContentHash: null,
+    latestTitle: null, latestSummary: null, lastCheckedAt: null, status: "unchecked", lastError: "",
+  };
+}
+
+export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watches, onWatchesChange }: Props) {
   const storage = useAccountPreferences();
-  const [watches, setWatches] = useState<Watch[]>([]);
   const [repository, setRepository] = useState("");
   const [path, setPath] = useState("skills/SKILL.md");
   const [results, setResults] = useState<Record<string, Result | { error: string }>>({});
   const [checking, setChecking] = useState<string[]>([]);
   const [pending, setPending] = useState<Record<string, { commitSha: string; draftId: string }>>({});
   const [notice, setNotice] = useState("");
-  const running = useRef(new Set<string>());
+  const running = useRef(new Map<string, AbortController>());
+  const watchesRef = useRef(watches);
+  const changeRef = useRef(onWatchesChange);
+  watchesRef.current = watches;
+  changeRef.current = onWatchesChange;
 
-  function key(watch: Pick<Watch, "repository" | "path">) {
-    return watch.repository + ":" + watch.path;
-  }
-
-  function persist(next: Watch[]) {
-    try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(next));
-      setWatches(next);
-      return true;
-    } catch {
-      setNotice("The upstream watch list could not be saved. Existing skill drafts are unchanged.");
-      return false;
-    }
-  }
+  const persist = useCallback((next: Watch[]) => {
+    changeRef.current(next);
+    return true;
+  }, []);
 
   const check = useCallback(async (watch: Watch) => {
-    const id = key(watch);
+    const id = sourceKey(watch);
     if (running.current.has(id)) return;
-    running.current.add(id);
+    const controller = new AbortController();
+    running.current.set(id, controller);
     setChecking(current => current.includes(id) ? current : [...current, id]);
     try {
-      const result = await inspect(watch, new AbortController().signal);
+      const result = await inspect(watch, controller.signal);
       setResults(current => ({ ...current, [id]: result }));
+      const checkedAt = new Date().toISOString();
+      const next = watchesRef.current.map(item => sourceKey(item) !== id ? item : {
+        ...item,
+        latestCommit: result.commitSha,
+        latestLicense: result.license,
+        latestSourceUrl: result.sourceUrl,
+        latestContentHash: result.contentHash ?? item.latestContentHash,
+        latestTitle: result.title ?? item.latestTitle,
+        latestSummary: result.summary ?? item.latestSummary,
+        lastCheckedAt: checkedAt,
+        status: result.unchanged ? "up_to_date" as const : "update_available" as const,
+        lastError: "",
+      });
+      persist(next);
       setNotice(result.unchanged
         ? watch.repository + " is up to date."
         : "A new reviewed commit is available from " + watch.repository + ".");
     } catch (error) {
+      if (controller.signal.aborted) return;
       setResults(current => ({ ...current, [id]: { error: error instanceof Error ? error.message : "Source check failed." } }));
+      const checkedAt = new Date().toISOString();
+      persist(watchesRef.current.map(item => sourceKey(item) === id
+        ? { ...item, lastCheckedAt: checkedAt, status: "error" as const, lastError: error instanceof Error ? error.message.slice(0, 400) : "Source check failed." }
+        : item));
       setNotice("An upstream check failed. The last imported version remains unchanged.");
     } finally {
-      running.current.delete(id);
+      if (running.current.get(id) === controller) running.current.delete(id);
       setChecking(current => current.filter(item => item !== id));
     }
-  }, []);
+  }, [persist]);
 
   useEffect(() => {
-    setWatches([]);
     setResults({});
     setChecking([]);
     setPending({});
     setNotice("");
-    if (!ownerKey) return;
+    for (const controller of running.current.values()) controller.abort();
+    running.current.clear();
+    if (!ownerKey || watches.length) return;
+    // One-time migration from the old device-local watch list into the account workspace.
     try {
-      const raw = storage.getItem(STORAGE_KEY);
+      const raw = storage.getItem(LEGACY_STORAGE_KEY);
       if (raw && raw.length <= 32_000) {
         const parsed: unknown = JSON.parse(raw);
-        if (Array.isArray(parsed)) setWatches(parsed.filter(validWatch).slice(0, 12));
+        if (Array.isArray(parsed)) {
+          const migrated = parsed.filter(validLegacyWatch).slice(0, 12).map(item => freshWatch(item.repository, item.path));
+          const imported = parsed.filter(validLegacyWatch).slice(0, 12);
+          persist(migrated.map((watch, index) => ({ ...watch, importedCommit: imported[index]!.importedCommit, latestCommit: imported[index]!.importedCommit || null })));
+        }
       }
     } catch {
-      setNotice("The upstream watch list could not be read. Existing skill drafts were left untouched.");
+      setNotice("The old device-local source list could not be migrated. Add sources again; existing skill drafts are unchanged.");
     }
   }, [storage, ownerKey]);
 
   useEffect(() => {
     if (!savedDraftIds.length) return;
     const confirmed = watches
-      .map(watch => ({ id: key(watch), saved: pending[key(watch)] }))
+      .map(watch => ({ id: sourceKey(watch), saved: pending[sourceKey(watch)] }))
       .filter(item => item.saved && savedDraftIds.includes(item.saved.draftId));
     if (!confirmed.length) return;
     const byKey = new Map(confirmed.map(item => [item.id, item.saved!.commitSha]));
     const next = watches.map(watch => {
-      const commitSha = byKey.get(key(watch));
-      return commitSha ? { ...watch, importedCommit: commitSha } : watch;
+      const commitSha = byKey.get(sourceKey(watch));
+      return commitSha ? { ...watch, importedCommit: commitSha, latestCommit: commitSha, status: "up_to_date" as const, lastError: "" } : watch;
     });
-    if (persist(next)) {
-      setPending(current => {
-        const copy = { ...current };
-        for (const item of confirmed) delete copy[item.id];
-        return copy;
-      });
-      setNotice("Saved drafts confirmed. Their exact upstream commits are now recorded as imported.");
-    }
-  }, [savedDraftIds.join("|"), watches, pending]);
+    persist(next);
+    setPending(current => {
+      const copy = { ...current };
+      for (const item of confirmed) delete copy[item.id];
+      return copy;
+    });
+    setNotice("Saved drafts confirmed. Their exact upstream commits are now recorded as imported.");
+  }, [savedDraftIds.join("|"), watches, pending, persist]);
 
   const fingerprint = JSON.stringify(watches);
   useEffect(() => {
     if (!ownerKey || !watches.length) return;
     let disposed = false;
     const refresh = () => {
-      if (!disposed) for (const watch of watches) void check(watch);
+      if (!disposed) for (const watch of watchesRef.current) void check(watch);
     };
     refresh();
     const interval = window.setInterval(refresh, 6 * 60 * 60 * 1000);
-    return () => { disposed = true; window.clearInterval(interval); };
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      for (const controller of running.current.values()) controller.abort();
+      running.current.clear();
+    };
   }, [ownerKey, fingerprint, check]);
 
   function add(event: FormEvent<HTMLFormElement>) {
@@ -150,13 +192,13 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds }: Pr
     const repo = repository.trim();
     const file = path.trim();
     const parts = repo.split("/");
-    if (parts.length !== 2 || !parts.every(part => /^[A-Za-z0-9-]+$/.test(part)) ||
+    if (parts.length !== 2 || !parts.every(part => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(part)) ||
       file.split("/").at(-1)?.toLowerCase() !== "skill.md" || file.length > 180 ||
       file.split("/").some(part => !part || part === "." || part === "..")) {
       setNotice("Enter a public GitHub owner/repository and an exact repository-relative SKILL.md path.");
       return;
     }
-    if (watches.some(item => item.repository === repo && item.path === file)) {
+    if (watches.some(item => item.repository.toLowerCase() === repo.toLowerCase() && item.path === file)) {
       setNotice("That exact source is already being watched.");
       return;
     }
@@ -164,17 +206,15 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds }: Pr
       setNotice("You can watch up to 12 upstream sources in this account.");
       return;
     }
-    const next = [...watches, { repository: repo, path: file, importedCommit: "" }];
-    if (persist(next)) {
-      setRepository("");
-      setPath("skills/SKILL.md");
-      setNotice("Source saved. Verifying its public license and latest commit.");
-    }
+    persist([...watches, freshWatch(repo, file)]);
+    setRepository("");
+    setPath("skills/SKILL.md");
+    setNotice("Source saved to this account. The hosted worker will check it periodically; this panel will fetch exact content when you review it.");
   }
 
   function importDraft(watch: Watch, result: Result) {
     if (!result.markdown || !result.title || !result.summary || result.unchanged) return;
-    const id = key(watch);
+    const id = sourceKey(watch);
     const source: GitHubSkillImport = {
       repository: result.repository, path: result.path, commitSha: result.commitSha,
       license: result.license, sourceUrl: result.sourceUrl, contentHash: result.contentHash || "",
@@ -189,11 +229,14 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds }: Pr
     setNotice("Imported into the inactive draft editor. Save locally to persist this exact draft; the source commit will then be acknowledged automatically.");
   }
 
+  const statusLabel: Record<Watch["status"], string> = {
+    unchecked: "Not checked yet", up_to_date: "Up to date", update_available: "Update available", error: "Check failed",
+  };
 
   return <section className="space-y-3 rounded-panel border border-line p-3" aria-label="GitHub skill sources">
     <div>
       <h3 className="font-semibold">GitHub skill sources</h3>
-      <p className="text-sm text-muted">Track public SKILL.md files for upstream changes. Checks run when this panel opens and every six hours while it stays open. Updates are license-checked, pinned to an exact commit, and imported as inactive drafts only. No downloaded code is executed.</p>
+      <p className="text-sm text-muted">Track public SKILL.md files for upstream changes. The hosted worker checks saved sources periodically when configured; this panel also refreshes every six hours while open. Updates are license-checked, pinned to an exact commit, and imported as inactive drafts only. No downloaded code is executed or automatically activated.</p>
     </div>
     <form className="grid gap-2 sm:grid-cols-2" onSubmit={add}>
       <label className="grid gap-1 text-sm">GitHub repository
@@ -206,7 +249,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds }: Pr
     </form>
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {watches.map(watch => {
-      const id = key(watch);
+      const id = sourceKey(watch);
       const result = results[id];
       const available = result && "ok" in result && result.ok && !result.unchanged;
       return <article key={id} className="space-y-2 rounded-panel border border-line p-3">
@@ -214,14 +257,17 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds }: Pr
           <strong>{watch.repository}</strong>
           <span className="text-xs text-muted">{watch.path}</span>
         </div>
-        <p className="text-xs text-muted">{watch.importedCommit ? "Imported commit " + watch.importedCommit.slice(0, 12) : "No commit imported yet"}</p>
+        <p className="text-xs text-muted">{watch.importedCommit ? "Imported " + watch.importedCommit.slice(0, 12) : "No commit imported yet"} · {statusLabel[watch.status]}</p>
+        {watch.latestCommit && <p className="text-xs text-muted">Latest detected commit {watch.latestCommit.slice(0, 12)}{watch.latestLicense ? " · " + watch.latestLicense : ""}</p>}
+        {watch.lastCheckedAt && <p className="text-xs text-muted">Last background check <time dateTime={watch.lastCheckedAt}>{new Date(watch.lastCheckedAt).toLocaleString()}</time></p>}
+        {watch.lastError && <p role="alert" className="text-sm">{watch.lastError}</p>}
         {result && "error" in result && <p role="alert" className="text-sm">{result.error}</p>}
         {result && "ok" in result && result.ok && <p className="text-sm">{result.unchanged ? "Up to date" : "Update available"} · {result.license} · {result.commitSha.slice(0, 12)}</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={checking.includes(id)} onClick={() => void check(watch)}>{checking.includes(id) ? "Checking…" : "Check now"}</button>
           {available && result && "ok" in result && <button type="button" className={button} onClick={() => importDraft(watch, result)}>Import as draft</button>}
           {pending[id] && <span className="text-xs text-muted">Waiting for this exact draft to be saved locally…</span>}
-          <button type="button" className={button} onClick={() => persist(watches.filter(item => key(item) !== id))}>Stop watching</button>
+          <button type="button" className={button} onClick={() => persist(watches.filter(item => sourceKey(item) !== id))}>Stop watching</button>
         </div>
         {result && "ok" in result && result.ok && <a className="text-xs underline" href={result.sourceUrl} target="_blank" rel="noopener noreferrer">Review exact source commit and license</a>}
       </article>;
