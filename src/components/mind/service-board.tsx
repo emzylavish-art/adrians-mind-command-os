@@ -9,6 +9,7 @@ import { NotionWorkspaces } from "./notion-workspaces";
 import { KimiDeviceConnect } from "@/components/mind/kimi-device-connect";
 import { checkMcpStorage } from "@/lib/mind/mcp-storage-status";
 import { oauthBoardState } from "@/lib/mind/connection-board";
+import { modelProviderDirectory } from "@/lib/mind/service-board-provider";
 import {
   OAUTH_STATUS_FETCH_TIMEOUT_MS,
   fetchOauthStatusPayload,
@@ -348,9 +349,7 @@ export function ServiceBoard({
       const needsSetupCount = waiting.filter((service) => !["Off", "Setup unavailable"].includes(service.state)).length;
       const needle = catalogQuery.trim().toLowerCase();
       const matchesSearch = (service: Service) => !needle || `${service.name} ${service.detail}`.toLowerCase().includes(needle);
-      const foundProviders = providers.filter((row) => [row.label, row.host, row.defaultModel].join(" ").toLowerCase().includes(needle));
-      const hasOpenRouterProvider = providers.some((row) => /openrouter/i.test([row.label, row.host].join(" ")));
-      const showOpenRouterCard = !hasOpenRouterProvider && (!needle || "openrouter model provider free models".includes(needle));
+      const { providers: foundProviders, showOpenRouterCard } = modelProviderDirectory(providers, catalogQuery);
       const foundMcp = savedMcp.filter((row) => [row.label, ...row.tools.map((tool) => tool.name)].join(" ").toLowerCase().includes(needle));
       const checking = rows.filter((service) => !connected.includes(service) && unresolved(service.state) && matchesSearch(service));
       const catalog = waiting.filter((service) => !needle || `${service.name} ${service.detail}`.toLowerCase().includes(needle));
