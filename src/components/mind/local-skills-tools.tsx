@@ -12,6 +12,7 @@ import type { Skill, Decision } from "@/lib/mind/decision-router";
 import { LEARN_WORKFLOWS_KEY, learnedWorkflows, learningEnabled, workflowMarkdown, type LearnedWorkflow } from "@/lib/mind/workflow-skills";
 import type { Chat } from "@/lib/mind/types";
 import { InstructionLibrary } from "@/components/mind/instruction-library";
+import { GitHubSkillSourceWatch, type GitHubSkillImport } from "./github-skill-source-watch";
 
 type Props = {
   chats: readonly Chat[];
@@ -159,6 +160,36 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
   const full = !!target && target.versions.length >= LIMITS.versions;
   const fieldClass = "w-full rounded-panel border border-line bg-bg p-2";
 
+  function importUpstreamSkill(source: GitHubSkillImport) {
+    const summary = (source.summary + " Source: " + source.sourceUrl + " · License " + source.license + " · Commit " + source.commitSha).slice(0, LIMITS.summary);
+    const draftContent: DraftContent = {
+      title: source.title.slice(0, LIMITS.title),
+      summary,
+      body: source.markdown,
+    };
+    const existing = library.drafts.find(draft => draft.versions.some(version =>
+      version.content.body === draftContent.body &&
+      version.content.summary.includes(source.commitSha) &&
+      version.content.summary.includes(source.sourceUrl)));
+    if (existing) {
+      setNotice("This exact upstream commit is already present in the draft library.");
+      setSelected(existing.id);
+      return;
+    }
+    try {
+      const next = createDraft(library, draftContent);
+      change(() => next, "Upstream skill imported as an inactive draft. Save locally, then review and validate the exact version before activation.");
+      setSelected(next.drafts[next.drafts.length - 1].id);
+      setContent(draftContent);
+      setEditorBaseline(draftContent);
+      if (libraryPanel.current) libraryPanel.current.open = true;
+    } catch (cause) {
+      setError("Upstream skill was not imported: " + message(cause));
+    }
+  }
+
+
+
   function openWorkflow(draft: LearnedWorkflow) {
     if (locked || saving || editorDirty) return;
     const existing = library.drafts.find(item => item.versions.some(version =>
@@ -202,6 +233,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
         }} /> Learn workflows from completed chats
       </label>
       <p className="text-sm text-muted">Eligible chats contribute procedure names when memory and history are enabled. Your prompts and retrieved content stay out of the skill.</p>
+      <GitHubSkillSourceWatch onImport={importUpstreamSkill} />
       {updates.length === 0 && <p className="text-sm text-muted">Completed workflows appear here as reusable drafts.</p>}
       {updates.map(item => <article key={item.id} className="space-y-2 rounded-panel border border-line p-3">
         <h3 className="font-semibold">{item.content.title}</h3>
