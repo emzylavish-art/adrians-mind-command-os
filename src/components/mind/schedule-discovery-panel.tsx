@@ -68,6 +68,11 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
         <span>Schedule timezone: {state.settings.timeZone}</span>
         <button type="button" className="min-h-8 rounded border border-line px-2" onClick={() => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }), new Date().toISOString(), true))}>Use device timezone</button>
       </div>
+      <label className="mt-3 flex items-start gap-2 text-sm">
+        <input type="checkbox" checked={state.settings.modelAssisted} disabled={state.settings.scope === "disabled"} onChange={event => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { modelAssisted: event.target.checked }), new Date().toISOString(), true))} />
+        <span><strong>Use local Ollama for semantic review</strong><span className="mt-1 block text-xs text-muted">When enabled, the hosted/local worker sends only the selected user-message excerpts to a loopback Ollama runner on that same machine. No cloud model or connected external provider receives these private excerpts. All results remain unapproved suggestions.</span></span>
+      </label>
+      {state.settings.modelAssisted && <p className="mt-2 text-xs text-muted">Local model status: {state.modelStatus ?? "idle"}{state.modelName ? " · " + state.modelName : ""}{state.modelError ? " · " + state.modelError : ""}{state.modelReviewedAt ? " · Last reviewed " + new Date(state.modelReviewedAt).toLocaleString() : ""}</p>}
       {state.settings.scope === "selected" || state.settings.scope === "exclude_selected" ? (
         <div className="mt-3 max-h-44 space-y-2 overflow-y-auto rounded-panel border border-line p-2">
           {selectable.map(chat => <label key={chat.id} className="flex items-center gap-2 text-sm">
@@ -82,7 +87,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
         <span>Last index: {state.lastIndexedAt ? new Date(state.lastIndexedAt).toLocaleString() : "Not run"}</span>
         <span>Last review: {state.lastReviewedAt ? new Date(state.lastReviewedAt).toLocaleString() : "Not run"}</span>
       </div>
-      <p className="mt-2 text-xs text-muted">Privacy: indexing is off until enabled. Only your selected account scope is scanned. This implementation uses local rule-based extraction, not an external model call. A detected date or task is evidence for review, not proof of your intent.</p>
+      <p className="mt-2 text-xs text-muted">Privacy: indexing is off until enabled. Only your selected account scope is scanned. Rule-based extraction always runs. Optional semantic review uses only a loopback Ollama model on the worker host; if it is unavailable, rule-based suggestions remain. A detected date or task is evidence for review, not proof of your intent.</p>
       {pending.length ? <ul className="mt-3 space-y-3">
         {pending.map(suggestion => {
           const input = edits[suggestion.id] ?? scheduleDateTimeInput(suggestion.dueAt, suggestion.timeZone);

@@ -392,7 +392,8 @@ export function updateScheduleDiscoverySettings(ws: Workspace, patch: Partial<Sc
     selectedChatIds: patch.selectedChatIds ?? current.settings.selectedChatIds,
     excludedChatIds: patch.excludedChatIds ?? current.settings.excludedChatIds,
   };
-  return { ...ws, scheduleDiscovery: { ...current, settings } };
+  const modelChanged = patch.modelAssisted !== undefined && patch.modelAssisted !== current.settings.modelAssisted;
+  return { ...ws, scheduleDiscovery: { ...current, settings, ...(modelChanged ? { modelReviewedFingerprint: null, modelStatus: "idle" as const, modelName: null, modelError: null } : {}) } };
 }
 
 export function setScheduleSuggestionStatus(
