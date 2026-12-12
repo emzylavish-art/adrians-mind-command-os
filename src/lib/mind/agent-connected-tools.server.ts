@@ -11,11 +11,13 @@ import { runLocalPlan, type LocalTool } from "./local-tools.ts";
 import type { Workspace } from "./types.ts";
 import { createModuleCapabilityRegistry } from "./module-capabilities.ts";
 import { isHyperbrowserSafeAgentTool, safeHyperbrowserAgentArguments } from "./connectors/hyperbrowser-mcp.ts";
+import { refreshMcp } from "./custom-connection.ts";
 
 type ReadOnlyToolDeps = {
   list?: typeof listCustomConnections;
   call?: typeof callCustomConnection;
   isHalted?: (ownerId: string) => boolean | Promise<boolean>;
+  refresh?: typeof refreshMcp;
 };
 
 const READ_INTENT = /\b(research|search|find|lookup|look up|browse|open|read|list|check|fetch|retrieve|query|show|view|get|pull|tasks?|agents?|schedules?|projects?)\b/i;
@@ -81,7 +83,22 @@ export async function createAgentReadOnlyTools(
   if (!db) return [];
   const list = deps.list ?? listCustomConnections;
   const call = deps.call ?? callCustomConnection;
-  const connections = await list(db, ownerId);
+  let connections = await list(db, ownerId);
+  // A freshly authorized Hyperbrowser grant starts with an unchecked service
+  // record. Discover its current tool schemas on the first eligible agent
+  // request, rather than requiring the owner to visit Tools manually first.
+  // The discovery function enforces same-owner credentials, deadlines and halt.
+  const pendingHyperbrowser = connections.filter((connection) =>
+    connection.id.startsWith("oauth-hyperbrowser-") &&
+    connection.enabled === true &&
+    connection.state === "unchecked"
+  );
+  const refresh = deps.refresh ?? refreshMcp;
+  for (const connection of pendingHyperbrowser) {
+    if (deps.isHalted && await deps.isHalted(ownerId)) break;
+    await refresh(db, ownerId, connection.id, { isHalted: deps.isHalted });
+  }
+  if (pendingHyperbrowser.length) connections = await list(db, ownerId);
   const registry = createModuleCapabilityRegistry();
   const names = new Set<string>();
 
