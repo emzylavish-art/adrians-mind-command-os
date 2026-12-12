@@ -192,7 +192,7 @@ describe("registered connected read capabilities", () => {
     };
     const tools = await createAgentReadOnlyTools("owner-a", db, {
       list: async () => [discovered ? ready : unchecked],
-      refresh: refresh as never,
+      refresh,
       call: async () => ({
         ok: true, status: "ok", text: "Fresh Hyperbrowser search result.",
         connection: ready, transport: null, rpc: null,
