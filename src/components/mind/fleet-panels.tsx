@@ -11,7 +11,7 @@ import { oauthBoardState } from "@/lib/mind/connection-board";
 import { fetchOauthStatusPayload } from "@/lib/mind/service-board-status";
 import { LOGIC_ROUTES, logicMenuState, type LogicRoutePublic } from "@/lib/mind/logic-routes";
 import {
-  runDueSchedules, tickFleet, AGENT_TEMPLATES,
+  runDueSchedules, tickFleet, AGENT_TEMPLATES, filterScheduleRegistry,
   FLEET_TOOLS,
   addAgentFromTemplate,
   addConnection,
@@ -209,6 +209,8 @@ export function FleetPanel({
   const [jobName, setJobName] = useState("");
   const [jobInstruction, setJobInstruction] = useState("");
   const [scheduleBand, setScheduleBand] = useState<"jobs" | "new">(initialAgentId ? "new" : "jobs");
+  const [scheduleCategory, setScheduleCategory] = useState<"all" | "agent" | "reminder">("all");
+  const [scheduleStatus, setScheduleStatus] = useState<"all" | "active" | "paused" | "completed" | "failed">("all");
   const [jobZone, setJobZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [jobHour, setJobHour] = useState("");
   const [scheduleAgentId, setScheduleAgentId] = useState(initialAgentId);
@@ -827,6 +829,8 @@ export function FleetPanel({
     );
   }
 
+  const scheduleRows = filterScheduleRegistry(ws.schedules, scheduleCategory, scheduleStatus);
+
   if (mode === "scheduled") {
     return (
       <section className="page-shell">
@@ -920,7 +924,12 @@ export function FleetPanel({
         </div>
         </div>
         <div hidden={scheduleBand !== "jobs"}>
-        <button type="button" className="mt-3 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => runDueSchedules(prev, new Date().toISOString()))}>Run due schedules</button>
+        <div className="mt-3 flex flex-wrap gap-2" aria-label="Schedule filters">
+          <label className="grid gap-1 text-xs text-muted">Category<select className="min-h-11 rounded-panel border border-line bg-surface px-3 text-sm text-fg" value={scheduleCategory} onChange={event => setScheduleCategory(event.target.value as typeof scheduleCategory)}><option value="all">All categories</option><option value="agent">Agent jobs</option><option value="reminder">Reminders</option></select></label>
+          <label className="grid gap-1 text-xs text-muted">Status<select className="min-h-11 rounded-panel border border-line bg-surface px-3 text-sm text-fg" value={scheduleStatus} onChange={event => setScheduleStatus(event.target.value as typeof scheduleStatus)}><option value="all">All statuses</option><option value="active">Active</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="failed">Failed / needs attention</option></select></label>
+          <button type="button" className="mt-auto min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { setScheduleCategory("all"); setScheduleStatus("all"); }}>Clear filters</button>
+          <button type="button" className="mt-auto min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => runDueSchedules(prev, new Date().toISOString()))}>Run due schedules</button>
+        </div>
         <ul className="mt-4 space-y-2">
           {ws.schedules.length === 0 && (
             <li className="empty-state">
@@ -929,7 +938,8 @@ export function FleetPanel({
               <p className="text-sm text-muted">Add a daily job to queue local work.</p>
             </li>
           )}
-          {ws.schedules.map((job) => {
+          {ws.schedules.length > 0 && scheduleRows.length === 0 && <li className="rounded-panel border border-line p-3 text-sm text-muted">No schedules match these filters.</li>}
+          {scheduleRows.map((job) => {
             const isReminder = job.kind === "reminder";
             const bot = ws.agents.find((agent) => agent.id === job.agentId);
             const blocked = !isReminder && (!bot || bot.archived);

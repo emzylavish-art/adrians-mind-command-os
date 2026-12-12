@@ -50,3 +50,13 @@ test("an equivalent active reminder is rejected instead of duplicated", () => {
   const duplicate = addReminderSchedule(first.ws, "call the dentist", "2026-12-11T11:05:00.000Z", "UTC", "", "suggestion-2", now);
   assert.equal(duplicate.ok, false);
 });
+
+test("reminder creation rejects conflicting active schedule times", () => {
+  const now = "2026-12-11T10:00:00.000Z";
+  const first = addReminderSchedule(emptyWorkspace(), "Call the dentist", "2026-12-11T11:00:00.000Z", "UTC", "", "suggestion-1", now);
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  const conflict = addReminderSchedule(first.ws, "Send the invoice", "2026-12-11T11:03:00.000Z", "UTC", "", "suggestion-2", now);
+  assert.equal(conflict.ok, false);
+  if (!conflict.ok) assert.match(conflict.error, /schedule is due within five minutes/i);
+});

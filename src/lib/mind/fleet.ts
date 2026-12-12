@@ -950,6 +950,8 @@ export function addReminderSchedule(
   if (existing) return { ok: true, ws, job: existing };
   const equivalent = ws.schedules.find(item => item.kind === "reminder" && item.enabled && item.name.trim().toLowerCase() === title.toLowerCase() && Math.abs(Date.parse(item.nextRunAt) - due) < 10 * 60_000);
   if (equivalent) return { ok: false, error: "An equivalent reminder already exists. Review the existing schedule instead of creating a duplicate." };
+  const conflict = ws.schedules.find(item => item.enabled && Number.isFinite(Date.parse(item.nextRunAt)) && Math.abs(Date.parse(item.nextRunAt) - due) < 5 * 60_000);
+  if (conflict) return { ok: false, error: "Another active schedule is due within five minutes. Choose a different time to avoid a schedule conflict." };
   const job: ScheduleJob = {
     id: nid("reminder"), kind: "reminder", oneTime: true, name: title,
     reminderText: reminderText.trim().slice(0, 500), suggestionId, agentId: null,
@@ -960,6 +962,27 @@ export function addReminderSchedule(
     overlapPolicy: "skip", executionTarget: "hosted-worker", occurrences: [],
   };
   return { ok: true, ws: { ...ws, schedules: [job, ...ws.schedules] }, job };
+}
+
+export type ScheduleRegistryCategory = "all" | "agent" | "reminder";
+export type ScheduleRegistryStatus = "all" | "active" | "paused" | "completed" | "failed";
+export function filterScheduleRegistry(
+  schedules: readonly ScheduleJob[],
+  category: ScheduleRegistryCategory = "all",
+  status: ScheduleRegistryStatus = "all",
+): ScheduleJob[] {
+  return schedules.filter(job => {
+    const reminder = job.kind === "reminder";
+    if (category === "reminder" && !reminder) return false;
+    if (category === "agent" && reminder) return false;
+    const failed = job.lastStatus === "failed" || Boolean(job.lastAdmissionError || job.lastExecutionError || job.lastError);
+    const completed = reminder && job.lastStatus === "ran";
+    if (status === "active" && (!job.enabled || failed)) return false;
+    if (status === "paused" && (job.enabled || failed || completed)) return false;
+    if (status === "completed" && !completed) return false;
+    if (status === "failed" && !failed) return false;
+    return true;
+  });
 }
 
 export function setScheduleEnabled(ws: Workspace, id: string, enabled: boolean, now = stamp(), runMissed = false): Workspace {
