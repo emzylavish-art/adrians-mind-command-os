@@ -5675,7 +5675,7 @@ ${message.content}`;
             if (!audio) return { ok: false, error: "The provider returned no audio. Nothing was played." };
             if ("provider" in spoken && typeof spoken.provider === "string" && spoken.provider) spokeProvider = spoken.provider;
           }
-          return spoken;
+          return spoken as { ok: boolean; audio?: string; mime?: string; provider?: string; error?: string; model?: string; requestId?: string };
           });
         },
         play: async (audio) => {

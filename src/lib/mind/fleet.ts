@@ -946,6 +946,10 @@ export function addReminderSchedule(
   if (!title) return { ok: false, error: "Name the reminder." };
   if (!Number.isFinite(due) || !Number.isFinite(current) || due <= current) return { ok: false, error: "Choose a future date and time." };
   if (!zoneIsValid(timeZone)) return { ok: false, error: "Enter a valid time zone." };
+  const existing = ws.schedules.find(item => item.kind === "reminder" && suggestionId && item.suggestionId === suggestionId);
+  if (existing) return { ok: true, ws, job: existing };
+  const equivalent = ws.schedules.find(item => item.kind === "reminder" && item.enabled && item.name.trim().toLowerCase() === title.toLowerCase() && Math.abs(Date.parse(item.nextRunAt) - due) < 10 * 60_000);
+  if (equivalent) return { ok: false, error: "An equivalent reminder already exists. Review the existing schedule instead of creating a duplicate." };
   const job: ScheduleJob = {
     id: nid("reminder"), kind: "reminder", oneTime: true, name: title,
     reminderText: reminderText.trim().slice(0, 500), suggestionId, agentId: null,
