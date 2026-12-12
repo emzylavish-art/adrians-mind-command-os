@@ -30,7 +30,7 @@ test("Local VPS is output-only and does not masquerade as a transcription provid
   assert.equal(spoken.ok, true);
   if (spoken.ok) {
     assert.equal(spoken.provider, "Local speech · kokoro");
-    assert.equal(spoken.engine, "kokoro");
+    assert.equal("engine" in spoken ? spoken.engine : null, "kokoro");
     assert.equal(spoken.mime, "audio/wav");
   }
 });

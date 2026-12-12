@@ -40,19 +40,27 @@ class AutoVoiceBackend(VoiceCloneBackend):
         return self.qwen.tts(voice_id=voice_id, text=text, format=format)
 
     def speak(self, *, text: str) -> tuple[bytes, str, str]:
-        errors = []
-        for backend, engine in ((self.qwen, "qwen3-tts"), (self.kokoro, "kokoro")):
-            try:
-                result = backend.speak(text=text)
-                if len(result) == 3:
-                    audio, mime, _ = result
-                else:
-                    audio, mime = result
-                if not audio or len(audio) < 32:
-                    raise RuntimeError("backend returned empty audio")
-                return audio, mime, engine
-            except Exception as exc:  # noqa: BLE001 - try only the declared fallback engine
-                errors.append(engine + ": " + str(exc)[:240])
+        try:
+            result = self.qwen.speak(text=text)
+            if len(result) == 3:
+                audio, mime, _ = result
+            else:
+                audio, mime = result
+            if not audio or len(audio) < 32:
+                raise RuntimeError("backend returned empty audio")
+            return audio, mime, "qwen3-tts"
+        except Exception as exc:  # noqa: BLE001 - only default un-cloned Speak may use Kokoro
+            primary_error = "qwen3-tts: " + str(exc)[:240]
         if os.environ.get("VOICE_CLONE_DEFAULT_REFERENCE_WAV", "").strip():
-            raise RuntimeError("The configured default reference voice failed. Kokoro was not substituted because that would change the speaker. " + " | ".join(errors))
-        raise RuntimeError("All local speech engines failed. " + " | ".join(errors))
+            raise RuntimeError("The configured default reference voice failed. Kokoro was not called because that would change the speaker. " + primary_error)
+        try:
+            result = self.kokoro.speak(text=text)
+            if len(result) == 3:
+                audio, mime, _ = result
+            else:
+                audio, mime = result
+            if not audio or len(audio) < 32:
+                raise RuntimeError("backend returned empty audio")
+            return audio, mime, "kokoro"
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError("All local speech engines failed. " + primary_error + " | kokoro: " + str(exc)[:240]) from exc
