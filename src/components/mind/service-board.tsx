@@ -202,10 +202,10 @@ export function ServiceBoard({
   }, [refreshAll, refreshOne]);
 
   const grok: Service = grokConfigured === null
-    ? { name: "Grok", state: "Status unavailable", detail: "The account’s provider status has not been verified." }
+    ? { name: "Grok (xAI)", state: "Status unavailable", detail: "xAI/Grok key status is unverified. This is a separate credential from OpenRouter." }
     : grokConfigured
-    ? { name: "Grok", state: "Key present", detail: "Fast, Expert, and Heavy use the server key when you press Send. This page has not verified a reply." }
-    : { name: "Grok", state: "Not configured", detail: "No server key is visible to this page." };
+    ? { name: "Grok (xAI)", state: "Key present", detail: "This status refers only to the xAI/Grok server key. OpenRouter has its own separate provider row and credentials." }
+    : { name: "Grok (xAI)", state: "Not configured", detail: "No xAI/Grok server key is visible to this page. OpenRouter credentials are separate." };
 
   const services = SERVICES.map((service) => {
     if (service.name === "Voice" && grokConfigured) {
