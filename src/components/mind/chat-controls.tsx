@@ -7,7 +7,6 @@ import { MODEL_TIERS, type ModelTier, type ModelTierCatalogRow } from "@/lib/min
 import { type LogicRouteId, type LogicRoutePublic } from "@/lib/mind/logic-routes";
 
 import { PRODUCT_LOGO } from "./chat-presentation";
-import { ModulePickerGroups } from "./menu-material";
 
 /** Shared conversation controls. State and side effects remain with the session owner. */
 
@@ -114,7 +113,21 @@ export function ComposerEffortControl({
                 {selectedOrchestrator ? selectedOrchestrator.label : "Not selected"}
               </span>
             </div>
-            <ModulePickerGroups items={connected} selected={consultModel} onChoose={(id) => onConsultModel?.(id)} consultation />
+            <ProviderPicker
+              name="orchestrator-model"
+              choices={connected.map((item) => ({
+                id: item.id,
+                label: item.label,
+                enabled: true,
+                reason: item.cost === "free"
+                  ? "Free model route · exact model selection is preserved."
+                  : item.cost === "local"
+                    ? "Local model route · runs on the configured local runner."
+                    : "Connected provider · usage may incur provider charges.",
+              }))}
+              choice={consultModel}
+              onChoose={(id) => onConsultModel?.(id)}
+            />
             {connected.length === 0 ? <p className="mt-2 text-xs text-muted">No model is connected right now. Connect a provider and refresh its catalogue before selecting it.</p> : null}
           </section>
           <fieldset className="min-w-0 rounded-xl border border-line p-3">
