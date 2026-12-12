@@ -151,3 +151,27 @@ test("global discovery resolves a follow-up stated as after three days", () => {
   assert.equal(suggestion?.dueAt, "2026-12-14T09:00:00.000Z");
   assert.equal(suggestion?.dateKind, "inferred");
 });
+
+
+test("current conversation scope indexes only the explicit active conversation id", () => {
+  const base = withChats([{ id: "a1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
+  const first = base.chats[0]!;
+  const second = {
+    ...first, id: "chat-b", title: "More recently updated", updatedAt: "2026-12-11T11:00:00.000Z",
+    messages: [{ id: "b1", role: "user" as const, content: "Remind me to pay the invoice tomorrow.", at: "2026-12-11T10:30:00.000Z" }],
+  };
+  const activeA = updateScheduleDiscoverySettings({ ...base, chats: [first, second] }, { scope: "current_only", currentChatId: "chat-a" });
+  const indexedA = refreshScheduleDiscovery(activeA, "2026-12-11T11:01:00.000Z");
+  assert.deepEqual(indexedA.scheduleDiscovery?.index.map(entry => entry.chatId), ["chat-a"]);
+  const activeB = updateScheduleDiscoverySettings(activeA, { currentChatId: "chat-b" });
+  const indexedB = refreshScheduleDiscovery(activeB, "2026-12-11T11:02:00.000Z");
+  assert.deepEqual(indexedB.scheduleDiscovery?.index.map(entry => entry.chatId), ["chat-b"]);
+});
+
+test("current conversation scope fails closed when active conversation id is missing or unavailable", () => {
+  const base = withChats([{ id: "a1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
+  const withoutId = refreshScheduleDiscovery(updateScheduleDiscoverySettings(base, { scope: "current_only" }), "2026-12-11T10:01:00.000Z");
+  assert.equal(withoutId.scheduleDiscovery?.index.length, 0);
+  const unavailable = refreshScheduleDiscovery(updateScheduleDiscoverySettings(base, { scope: "current_only", currentChatId: "missing" }), "2026-12-11T10:02:00.000Z");
+  assert.equal(unavailable.scheduleDiscovery?.index.length, 0);
+});

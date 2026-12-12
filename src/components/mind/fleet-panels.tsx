@@ -164,6 +164,7 @@ export function FleetPanel({
   catalogModels = [],
   ownerKey = null,
   accessToken,
+  activeChatId = null,
 }: {
   browserActivity?: import("react").ReactNode;
   mode: "agents" | "runs" | "connected" | "scheduled" | "tools";
@@ -183,6 +184,7 @@ export function FleetPanel({
   catalogModels?: { id: string; label: string }[];
   ownerKey?: string | null;
   accessToken?: string | null;
+  activeChatId?: string | null;
 }) {
   const [note, setNote] = useState<string | null>(null);
   const [toolReadId, setToolReadId] = useState<string | null>(null);
@@ -852,7 +854,7 @@ export function FleetPanel({
             <button key={id} type="button" className={`min-h-11 rounded-panel border px-3 text-sm ${scheduleBand === id ? "border-accent bg-accent text-accent-ink" : "border-line"}`} aria-pressed={scheduleBand === id} onClick={() => setScheduleBand(id)}>{label}</button>
           ))}
         </nav>
-        <ScheduleDiscoveryPanel ws={ws} setWs={setWs} />
+        <ScheduleDiscoveryPanel ws={ws} setWs={setWs} activeChatId={activeChatId} />
         <details className="mt-2 rounded-panel border border-line px-3 py-2 text-sm">
           <summary className="min-h-11 cursor-pointer">Worker command</summary>
           <p className="pb-2 text-xs text-muted">One pass: node --experimental-strip-types scripts/schedule-tick.mjs. Stay up: node --experimental-strip-types scripts/schedule-worker.mjs. Interval: MIND_WORKER_INTERVAL_MS.</p>

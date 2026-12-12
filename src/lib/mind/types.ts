@@ -271,6 +271,8 @@ export type ScheduleSuggestion = {
 };
 export type ScheduleDiscoverySettings = {
   scope: ScheduleDiscoveryScope; selectedChatIds: string[]; excludedChatIds: string[];
+  /** Explicit active conversation for current_only; null fails closed. */
+  currentChatId: string | null;
   reviewIntervalMinutes: number; timeZone: string; modelAssisted: boolean;
 };
 export type ScheduleDiscoveryState = {

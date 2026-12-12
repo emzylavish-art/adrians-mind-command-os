@@ -35,6 +35,7 @@ function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState): s
     state.settings.scope,
     state.settings.selectedChatIds.join(","),
     state.settings.excludedChatIds.join(","),
+    state.settings.currentChatId ?? "",
     ...messages.map(message => [message.chatId, message.id, message.at, message.text].join(":")),
   ].join("\n");
   return createHash("sha256").update(body).digest("hex");

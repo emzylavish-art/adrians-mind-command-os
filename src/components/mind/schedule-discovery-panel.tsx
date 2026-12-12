@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Workspace, ScheduleDiscoveryScope } from "@/lib/mind/types";
 import { addReminderSchedule } from "@/lib/mind/fleet";
 import { conversationSharePath } from "@/lib/mind/conversation-actions";
@@ -7,10 +7,25 @@ import {
   setScheduleSuggestionStatus, updateScheduleDiscoverySettings,
 } from "@/lib/mind/schedule-intelligence";
 
-export function ScheduleDiscoveryPanel({ ws, setWs }: {
-  ws: Workspace; setWs: (updater: (prev: Workspace) => Workspace) => void;
+export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId }: {
+  ws: Workspace; setWs: (updater: (prev: Workspace) => Workspace) => void; activeChatId?: string | null;
 }) {
   const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
+  const activeChat = activeChatId ? ws.chats.find(chat => chat.id === activeChatId && !chat.temporary) : undefined;
+  useEffect(() => {
+    const nextChatId = activeChat?.id ?? null;
+    if (state.settings.scope !== "current_only" || state.settings.currentChatId === nextChatId) return;
+    setWs(previous => {
+      const latest = normalizeScheduleDiscovery(previous.scheduleDiscovery);
+      if (latest.settings.scope !== "current_only" || latest.settings.currentChatId === nextChatId) return previous;
+      return refreshScheduleDiscovery(
+        updateScheduleDiscoverySettings(previous, { currentChatId: nextChatId }),
+        new Date().toISOString(),
+        true,
+      );
+    });
+  }, [activeChat?.id, setWs, state.settings.currentChatId, state.settings.scope]);
+
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [titles, setTitles] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
@@ -49,7 +64,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1 text-xs font-semibold text-muted">Conversation scan scope
-          <select aria-label="Conversation scan scope" value={state.settings.scope} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { scope: event.target.value as ScheduleDiscoveryScope }), new Date().toISOString(), true))}>
+          <select aria-label="Conversation scan scope" value={state.settings.scope} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { scope: event.target.value as ScheduleDiscoveryScope, ...(event.target.value === "current_only" ? { currentChatId: activeChat?.id ?? null } : {}) }), new Date().toISOString(), true))}>
             <option value="disabled">Disabled (default)</option>
             <option value="current_only">Current conversation</option>
             <option value="all_non_archived">All non-archived conversations</option>
@@ -65,7 +80,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs }: {
         </label>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
-        <span>Schedule timezone: {state.settings.timeZone}</span>
+        <span>Schedule timezone: {state.settings.timeZone}</span>{state.settings.scope === "current_only" ? <span>Current conversation: {activeChat?.title ?? "No active conversation selected; scanning is paused."}</span> : null}
         <button type="button" className="min-h-8 rounded border border-line px-2" onClick={() => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }), new Date().toISOString(), true))}>Use device timezone</button>
       </div>
       <label className="mt-3 flex items-start gap-2 text-sm">

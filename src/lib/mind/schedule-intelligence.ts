@@ -13,6 +13,7 @@ const EMPTY_SETTINGS: ScheduleDiscoverySettings = {
   scope: "disabled",
   selectedChatIds: [],
   excludedChatIds: [],
+  currentChatId: null,
   reviewIntervalMinutes: 60,
   timeZone: "UTC",
   modelAssisted: false,
@@ -72,6 +73,7 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     scope,
     selectedChatIds: strings(rawSettings.selectedChatIds, 500),
     excludedChatIds: strings(rawSettings.excludedChatIds, 500),
+    currentChatId: typeof rawSettings.currentChatId === "string" && rawSettings.currentChatId.trim() ? rawSettings.currentChatId.slice(0, 200) : null,
     reviewIntervalMinutes: Number.isInteger(rawSettings.reviewIntervalMinutes) ? Math.max(15, Math.min(1440, Number(rawSettings.reviewIntervalMinutes))) : 60,
     timeZone: validTimeZone(rawSettings.timeZone) ? rawSettings.timeZone : "UTC",
     modelAssisted: rawSettings.modelAssisted === true,
@@ -294,8 +296,10 @@ function indexMessage(chat: Workspace["chats"][number], message: Workspace["chat
 
 function allowedChats(ws: Workspace, settings: ScheduleDiscoverySettings) {
   const chats = ws.chats.filter(chat => !chat.temporary);
-  const byRecent = [...chats].sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
-  if (settings.scope === "current_only") return byRecent.slice(0, 1);
+  if (settings.scope === "current_only") {
+    if (!settings.currentChatId) return [];
+    return chats.filter(chat => chat.id === settings.currentChatId);
+  }
   if (settings.scope === "selected") return chats.filter(chat => settings.selectedChatIds.includes(chat.id));
   if (settings.scope === "exclude_selected") return chats.filter(chat => !chat.archived && !settings.excludedChatIds.includes(chat.id));
   if (settings.scope === "all") return chats;
@@ -411,6 +415,7 @@ export function updateScheduleDiscoverySettings(ws: Workspace, patch: Partial<Sc
     ...current.settings, ...patch,
     selectedChatIds: patch.selectedChatIds ?? current.settings.selectedChatIds,
     excludedChatIds: patch.excludedChatIds ?? current.settings.excludedChatIds,
+    currentChatId: patch.currentChatId !== undefined ? patch.currentChatId : current.settings.currentChatId,
   };
   const modelChanged = patch.modelAssisted !== undefined && patch.modelAssisted !== current.settings.modelAssisted;
   return { ...ws, scheduleDiscovery: { ...current, settings, ...(modelChanged ? { modelReviewedFingerprint: null, modelStatus: "idle" as const, modelName: null, modelError: null } : {}) } };
