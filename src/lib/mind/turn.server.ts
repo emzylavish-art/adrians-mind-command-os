@@ -585,6 +585,15 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     }
     if (selected === "ollama" && !isLocalConsultRunner(process.env.LOCAL_MODEL_URL)) return json({ ok: false, error: "Free-only mode cannot establish that this runner is local. Configure a loopback runner or explicitly allow the selected route. Nothing was sent." }, 400);
   }
+  // Never trust instruction text from the browser. Resolve the exact current revision
+  // from this authenticated owner's reviewed assignments and the selected chat agent.
+  body = { ...body, reviewedInstructionContext: "" };
+  try {
+    reviewedInstructions = await resolveTurnInstructions(userId, body.chatId);
+    body = { ...body, reviewedInstructionContext: instructionContext(reviewedInstructions) };
+  } catch {
+    return json({ ok: false, error: "Owner-reviewed skill assignments could not be verified. Nothing was sent; refresh Skills and retry." }, 503);
+  }
   const ratePreflight = createChatTurnPreflight(userId, async () => false, consumeSharedMindRateLimit);
   const taskId = request.headers.get("x-mind-turn-id") || randomUUID();
   let primaryDispatchContext: MonetaryDispatchContext | undefined;
@@ -619,15 +628,6 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     // A primary refusal cannot authorize whole-turn replay after a helper or local action ran.
     return reservation.ok ? null : json({ ok: false, error: reservation.error, approvalId: reservation.approvalId, ...(!anyDispatched ? { dispatched: false } : {}) }, reservation.status, reservation.retryAfter === undefined ? undefined : String(reservation.retryAfter));
   };
-  // Never trust instruction text from the browser. Resolve the exact current revision
-  // from this authenticated owner's reviewed assignments and the selected chat agent.
-  body = { ...body, reviewedInstructionContext: "" };
-  try {
-    reviewedInstructions = await resolveTurnInstructions(userId, body.chatId);
-    body = { ...body, reviewedInstructionContext: instructionContext(reviewedInstructions) };
-  } catch {
-    return json({ ok: false, error: "Owner-reviewed skill assignments could not be verified. Nothing was sent; refresh Skills and retry." }, 503);
-  }
   if (body.composerMode === "orchestrator") body = { ...body, provider: typeof body.orchestrator === "string" && body.orchestrator ? body.orchestrator : body.provider };
   const earlyLogic = resolveRequestedRoute({ logicRoute: body.logicRoute, provider: body.provider });
   if (!earlyLogic.ok) return json({ ok: false, error: earlyLogic.error }, 400);
