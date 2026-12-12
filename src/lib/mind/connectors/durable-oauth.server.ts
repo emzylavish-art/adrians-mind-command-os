@@ -50,7 +50,7 @@ function restore(row: ConnRow): StoredConnection | null {
 export async function readDurableConnection(ownerId: string, connector: ConnectorId, tx?: Sql): Promise<StoredConnection | null> {
   const sql = tx ?? await getSql();
   const rows = await sql.query<ConnRow>(
-    "SELECT owner_id, connector, access_token_enc, refresh_token_enc, workspace_name, workspace_id, bot_id, account_label, connected_at, token_type, scopes, grant_generation, external_account_id, expires_at, scope_source, oauth_client_id FROM mind_oauth_connections WHERE owner_id = $1 AND connector = $2",
+    "SELECT * FROM mind_oauth_connections WHERE owner_id = $1 AND connector = $2",
     [ownerId, connector],
   );
   return rows.length ? restore(rows[0]) : null;
@@ -168,15 +168,26 @@ export async function selectDurableNotionWorkspace(owner: string, id: string) {
   });
 }
 async function writeActive(sql: Sql, conn: StoredConnection) {
+  const values = [
+    conn.ownerId, conn.connector, conn.accessTokenEnc, conn.refreshTokenEnc ?? null,
+    conn.workspaceName ?? null, conn.workspaceId ?? null, conn.botId ?? null, conn.accountLabel ?? null,
+    conn.connectedAt, conn.tokenType ?? null, conn.scopes ?? null, conn.grantGeneration ?? randomUUID(),
+    conn.externalAccountId ?? null, conn.expiresAt ?? null, conn.scopeEvidence ?? null,
+  ];
+  const columns = "owner_id, connector, access_token_enc, refresh_token_enc, workspace_name, workspace_id, bot_id, account_label, connected_at, token_type, scopes, grant_generation, external_account_id, expires_at, scope_source";
+  const updates = "access_token_enc=excluded.access_token_enc, refresh_token_enc=excluded.refresh_token_enc, workspace_name=excluded.workspace_name, workspace_id=excluded.workspace_id, bot_id=excluded.bot_id, account_label=excluded.account_label, connected_at=excluded.connected_at, token_type=excluded.token_type, scopes=excluded.scopes, grant_generation=excluded.grant_generation, external_account_id=excluded.external_account_id, expires_at=excluded.expires_at, scope_source=excluded.scope_source";
+  if (conn.clientId) {
     await sql.query(
-      "INSERT INTO mind_oauth_connections (owner_id, connector, access_token_enc, refresh_token_enc, workspace_name, workspace_id, bot_id, account_label, connected_at, token_type, scopes, grant_generation, external_account_id, expires_at, scope_source, oauth_client_id)" +
-      " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)" +
-      " ON CONFLICT (owner_id,connector) DO UPDATE SET access_token_enc=excluded.access_token_enc, refresh_token_enc=excluded.refresh_token_enc," +
-      " workspace_name=excluded.workspace_name, workspace_id=excluded.workspace_id, bot_id=excluded.bot_id," +
-      " account_label=excluded.account_label, connected_at=excluded.connected_at, token_type=excluded.token_type, scopes=excluded.scopes, grant_generation=excluded.grant_generation, external_account_id=excluded.external_account_id, expires_at=excluded.expires_at, scope_source=excluded.scope_source, oauth_client_id=excluded.oauth_client_id",
-      [conn.ownerId,conn.connector,conn.accessTokenEnc,conn.refreshTokenEnc ?? null,conn.workspaceName ?? null,conn.workspaceId ?? null,
-        conn.botId ?? null,conn.accountLabel ?? null,conn.connectedAt,conn.tokenType ?? null,conn.scopes ?? null,conn.grantGeneration ?? randomUUID(),conn.externalAccountId ?? null,conn.expiresAt ?? null,conn.scopeEvidence ?? null,conn.clientId ?? null],
+      `INSERT INTO mind_oauth_connections (${columns}, oauth_client_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (owner_id,connector) DO UPDATE SET ${updates}, oauth_client_id=excluded.oauth_client_id`,
+      [...values, conn.clientId],
     );
+    return;
+  }
+  // Keep all pre-Hyperbrowser OAuth providers compatible with databases before migration 0039.
+  await sql.query(
+    `INSERT INTO mind_oauth_connections (${columns}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (owner_id,connector) DO UPDATE SET ${updates}`,
+    values,
+  );
 }
 async function lockConnection(sql: Sql, owner: string, connector: ConnectorId) {
   await sql.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [owner, connector]);
@@ -248,12 +259,21 @@ export async function saveDurablePendingOAuth(pending: PendingOAuth): Promise<vo
     throw new Error("OAuth state creation time is invalid.");
   }
   const sql = await getSql();
-  await sql.query(
-    "INSERT INTO mind_oauth_pending (state_hash, owner_id, connector, code_verifier_enc, redirect_uri, scopes, created_at, expires_at, oauth_client_id)" +
-    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    [hashState(pending.state),pending.ownerId,pending.connector,encryptSecret(pending.codeVerifier).ciphertext,
-      pending.redirectUri,pending.scopes ?? null,pending.createdAt,new Date(created + PENDING_OAUTH_TTL_MS).toISOString(),pending.clientId ?? null],
-  );
+  const values = [
+    hashState(pending.state), pending.ownerId, pending.connector, encryptSecret(pending.codeVerifier).ciphertext,
+    pending.redirectUri, pending.scopes ?? null, pending.createdAt, new Date(created + PENDING_OAUTH_TTL_MS).toISOString(),
+  ];
+  if (pending.clientId) {
+    await sql.query(
+      "INSERT INTO mind_oauth_pending (state_hash, owner_id, connector, code_verifier_enc, redirect_uri, scopes, created_at, expires_at, oauth_client_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [...values, pending.clientId],
+    );
+  } else {
+    await sql.query(
+      "INSERT INTO mind_oauth_pending (state_hash, owner_id, connector, code_verifier_enc, redirect_uri, scopes, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+      values,
+    );
+  }
   await sql.query("DELETE FROM mind_oauth_pending WHERE expires_at < now()").catch(() => undefined);
 }
 type PendingRow = {
@@ -265,10 +285,20 @@ export async function takeDurablePendingOAuth(state: string, claim: string): Pro
   const sql = await getSql();
   const rows = await sql.query<PendingRow>(
     "UPDATE mind_oauth_pending SET state_hash=$2 WHERE state_hash=$1" +
-    " RETURNING owner_id, connector, code_verifier_enc, redirect_uri, scopes, created_at, expires_at, oauth_client_id",
-    [hashState(state),hashState(claim)],
+    " RETURNING owner_id, connector, code_verifier_enc, redirect_uri, scopes, created_at, expires_at",
+    [hashState(state), hashState(claim)],
   );
   const row = rows[0];
+  if (row?.connector === "hyperbrowser") {
+    // Hyperbrowser starts only after the production schema preflight, so its
+    // callback may safely read the migration-0039 client ID. Other providers
+    // never query this column and keep working before/after the migration.
+    const [client] = await sql.query<{ oauth_client_id: string | null }>(
+      "SELECT oauth_client_id FROM mind_oauth_pending WHERE owner_id=$1 AND state_hash=$2",
+      [row.owner_id, hashState(claim)],
+    );
+    row.oauth_client_id = client?.oauth_client_id ?? null;
+  }
   if (!row || !isConnectorId(row.connector)) return null;
   const created = new Date(row.created_at).getTime(), expires = new Date(row.expires_at).getTime();
   if (!Number.isFinite(created) || !Number.isFinite(expires) ||
