@@ -142,6 +142,12 @@ try {
         route: rect(document.querySelector(".chat-route-indicator")),
         composer: rect(form),
         send: rect(send),
+        toolbar: rect(form?.querySelector(".composer-toolbar")),
+        toolbarScroll: (() => {
+          const toolbar = form?.querySelector(".composer-toolbar");
+          return toolbar ? { scrollWidth: toolbar.scrollWidth, clientWidth: toolbar.clientWidth, scrollHeight: toolbar.scrollHeight, clientHeight: toolbar.clientHeight } : null;
+        })(),
+        draft: rect(form?.querySelector(".thread-draft")),
         sendHit: send ? (() => {
           const r = send.getBoundingClientRect();
           const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
