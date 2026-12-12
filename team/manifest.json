@@ -222,6 +222,61 @@
       "requires": [
         "local_controlled_computer_or_explicit_manus_credential"
       ]
+    },
+    {
+      "id": "production-auditor",
+      "role": "Production Experience Auditor",
+      "capabilities": [
+        "read_only_live_site_audit",
+        "visual_regression",
+        "accessibility_audit",
+        "route_coverage",
+        "runtime_evidence"
+      ],
+      "status": "adapter_required",
+      "entrypoint": "team/agents/production-auditor.md",
+      "requires": [
+        "authorized_production_browser_runtime",
+        "screenshot_artifacts",
+        "read_only_deployment_access",
+        "durable_report_store"
+      ]
+    },
+    {
+      "id": "production-implementer",
+      "role": "Production Improvement Implementer",
+      "capabilities": [
+        "implement_confirmed_audit_findings",
+        "feature_branch_changes",
+        "regression_tests",
+        "draft_pull_requests"
+      ],
+      "status": "adapter_required",
+      "entrypoint": "team/agents/production-implementer.md",
+      "requires": [
+        "completed_production_audit_report",
+        "repository_write_access",
+        "isolated_feature_branches",
+        "test_runner"
+      ]
+    },
+    {
+      "id": "independent-verifier",
+      "role": "Independent Implementation Verifier",
+      "capabilities": [
+        "independent_sha_review",
+        "test_reproduction",
+        "security_regression_review",
+        "acceptance_criteria_verification"
+      ],
+      "status": "adapter_required",
+      "entrypoint": "team/agents/independent-verifier.md",
+      "requires": [
+        "implementation_draft_pull_request",
+        "fresh_execution_context",
+        "read_only_repository_access",
+        "test_runner"
+      ]
     }
   ],
   "tools": [
@@ -597,7 +652,7 @@
     },
     {
       "id": "rea-reverse-engineer-anything",
-      "name": "REA \u2014 Reverse Engineer Anything",
+      "name": "REA — Reverse Engineer Anything",
       "category": "agent-workflow",
       "agent": "rea",
       "status": "implemented",
