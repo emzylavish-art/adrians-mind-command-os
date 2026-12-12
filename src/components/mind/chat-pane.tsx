@@ -445,7 +445,7 @@ export function ChatPane({
       </aside>
       : null}
       <section className="flex min-w-0 flex-1 flex-col" data-browser-scope>
-        <div className="chat-route-indicator mx-3 mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-line px-3 py-2 text-xs" data-testid="active-routing-mode" aria-live="polite">
+        <div className="chat-route-indicator mx-3 mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-line px-3 py-2 text-xs" data-testid="active-routing-mode" data-mode={isOrchestrating ? "orchestrator" : "direct"} aria-live="polite">
           <span className="font-semibold uppercase tracking-wider text-muted">Execution</span>
           <strong className="text-accent">{isOrchestrating ? "Orchestrator" : "Direct"}</strong>
           <span className="text-muted">·</span>
