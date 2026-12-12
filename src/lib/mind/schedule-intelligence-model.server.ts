@@ -1,0 +1,200 @@
+import { createHash } from "node:crypto";
+import { isLocalConsultRunner } from "./model-consult.ts";
+import { routeSelectedModel } from "./provider-call.ts";
+import { normalizeScheduleDiscovery } from "./schedule-intelligence.ts";
+import type { ScheduleDiscoveryState, ScheduleSuggestion, ScheduleSuggestionCategory, ScheduleSuggestionSource, Workspace } from "./types.ts";
+
+type LocalMessage = { id: string; chatId: string; chatTitle: string; at: string; text: string; candidate: boolean };
+type ModelGroup = { sourceMessageIds: string[]; title: string; description?: string; category?: string };
+type ModelOutput = { suggestions: ModelGroup[] };
+
+function clean(value: unknown, max: number): string {
+  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+function parseOutput(value: string): ModelOutput | null {
+  const fence = String.fromCharCode(96).repeat(3);
+  const trimmed = value.trim().replace(new RegExp("^" + fence + "(?:json)?\\s*", "i"), "").replace(new RegExp("\\s*" + fence + "$"), "");
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(trimmed.slice(start, end + 1)) as unknown;
+    if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as Record<string, unknown>).suggestions)) return null;
+    return { suggestions: (parsed as { suggestions: unknown[] }).suggestions.slice(0, 20).filter((item): item is ModelGroup =>
+      !!item && typeof item === "object" && !Array.isArray(item) &&
+      Array.isArray((item as Record<string, unknown>).sourceMessageIds) &&
+      typeof (item as Record<string, unknown>).title === "string"
+    ).map(item => ({
+      sourceMessageIds: item.sourceMessageIds.filter((id): id is string => typeof id === "string").slice(0, 12),
+      title: item.title, description: item.description, category: item.category,
+    })) };
+  } catch { return null; }
+}
+function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState): string {
+  const body = [
+    ...messages.map(message => [message.chatId, message.id, message.at, message.text].join(":")),
+    ...state.suggestions.filter(item => item.status === "pending").map(item => [item.id, item.updatedAt, item.sources.map(source => source.messageId).join(",")].join(":")),
+  ].join("\n");
+  return createHash("sha256").update(body).digest("hex");
+}
+function category(value: string | undefined): ScheduleSuggestionCategory {
+  const allowed: ScheduleSuggestionCategory[] = ["task", "meeting", "appointment", "payment", "bill", "deadline", "follow_up", "recurring", "travel", "event", "personal", "work", "health", "finance"];
+  return allowed.includes(value as ScheduleSuggestionCategory) ? value as ScheduleSuggestionCategory : "task";
+}
+function suggestionId(sourceIds: string[], title: string): string {
+  return "model-" + createHash("sha256").update([...sourceIds].sort().join("|") + "|" + title.toLowerCase()).digest("hex").slice(0, 24);
+}
+function compatibleDueAt(items: ScheduleSuggestion[]): string | null | undefined {
+  const dates = [...new Set(items.map(item => item.dueAt).filter((value): value is string => !!value))];
+  return dates.length > 1 ? undefined : dates[0] ?? null;
+}
+function buildSuggestions(
+  state: ScheduleDiscoveryState,
+  groups: ModelGroup[],
+  messages: LocalMessage[],
+  now: string,
+): ScheduleSuggestion[] {
+  const messageMap = new Map(messages.map(message => [message.id, message]));
+  const suggestions = [...state.suggestions];
+  const consumed = new Set<string>();
+  for (const group of groups) {
+    const ids = [...new Set(group.sourceMessageIds)].filter(id => messageMap.has(id));
+    if (!ids.length) continue;
+    const title = clean(group.title, 120);
+    if (title.length < 3) continue;
+    const sourceKey = [...ids].sort().join("|") + "|" + title.toLowerCase();
+    if (consumed.has(sourceKey)) continue;
+    consumed.add(sourceKey);
+    const related = suggestions.filter(item => item.status === "pending" && item.sources.some(source => ids.includes(source.messageId)));
+    const blocked = suggestions.some(item => item.status !== "pending" && item.sources.some(source => ids.includes(source.messageId)));
+    if (blocked) continue;
+    const dueAt = compatibleDueAt(related);
+    if (dueAt === undefined) continue;
+    const candidateEntries = state.index.filter(entry => ids.includes(entry.messageId) && entry.candidate);
+    const candidateDates = [...new Set(candidateEntries.map(entry => entry.candidate?.dueAt).filter((value): value is string => !!value))];
+    if (candidateDates.length > 1) continue;
+    const finalDueAt = dueAt ?? candidateDates[0] ?? null;
+    const existingSources = related.flatMap(item => item.sources);
+    const sources: ScheduleSuggestionSource[] = [...new Map([
+      ...existingSources,
+      ...ids.map(id => {
+        const message = messageMap.get(id)!;
+        return { chatId: message.chatId, messageId: message.id, chatTitle: message.chatTitle, messageAt: message.at, quote: message.text.slice(0, 240) };
+      }),
+    ].map(source => [source.chatId + ":" + source.messageId, source])).values()].slice(0, 30);
+    const existing = related[0];
+    const id = existing?.id ?? suggestionId(ids, title);
+    const candidate = candidateEntries[0]?.candidate;
+    const merged: ScheduleSuggestion = {
+      id,
+      dedupeKey: createHash("sha256").update(title.toLowerCase().replace(/\s+/g, " ").trim() + "|" + (finalDueAt ?? "")).digest("hex").slice(0, 40),
+      title,
+      description: clean(group.description, 300) || existing?.description || "",
+      category: category(group.category ?? existing?.category ?? candidate?.category),
+      confidence: candidate?.confidence ?? existing?.confidence ?? "low",
+      dateKind: candidate?.dateKind ?? existing?.dateKind ?? "unknown",
+      timeKind: candidate?.timeKind ?? existing?.timeKind ?? "suggested",
+      dueAt: finalDueAt,
+      timeZone: existing?.timeZone ?? candidate?.timeZone ?? state.settings.timeZone,
+      sources,
+      status: "pending",
+      createdAt: related.length ? related.map(item => item.createdAt).sort()[0]! : now,
+      updatedAt: now,
+    };
+    const relatedIds = new Set(related.map(item => item.id));
+    const duplicate = suggestions.find(item => !relatedIds.has(item.id) && item.status === "pending" && item.dedupeKey === merged.dedupeKey);
+    if (duplicate) continue;
+    for (let i = suggestions.length - 1; i >= 0; i--) if (relatedIds.has(suggestions[i]!.id)) suggestions.splice(i, 1);
+    suggestions.unshift(merged);
+  }
+  return suggestions.slice(0, 2000);
+}
+
+export type ScheduleModelAssistResult = {
+  state: ScheduleDiscoveryState;
+  inputFingerprint: string | null;
+  changed: boolean;
+};
+
+export async function modelAssistScheduleDiscovery(
+  workspace: Pick<Workspace, "chats" | "scheduleDiscovery">,
+  now: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<ScheduleModelAssistResult> {
+  const state = normalizeScheduleDiscovery(workspace.scheduleDiscovery);
+  if (!state.settings.modelAssisted || state.settings.scope === "disabled") return { state, inputFingerprint: null, changed: false };
+  if (!isLocalConsultRunner(env.LOCAL_MODEL_URL)) {
+    const unavailable = { ...state, modelStatus: "unavailable" as const, modelName: null, modelError: "No loopback Ollama runner is configured on this worker. Rules-only discovery remains active." };
+    return { state: unavailable, inputFingerprint: null, changed: true };
+  }
+  const chats = new Map(workspace.chats.map(chat => [chat.id, chat]));
+  const messages: LocalMessage[] = [];
+  for (const entry of state.index.slice(-100)) {
+    const chat = chats.get(entry.chatId);
+    const message = chat?.messages.find(item => item.id === entry.messageId);
+    if (!chat || !message || message.role !== "user") continue;
+    const text = clean(message.content, 700);
+    if (!text) continue;
+    messages.push({ id: message.id, chatId: chat.id, chatTitle: clean(chat.title, 100), at: message.at, text, candidate: !!entry.candidate });
+  }
+  if (!messages.length) {
+    const idle = { ...state, modelStatus: "idle" as const, modelName: null, modelError: null };
+    return { state: idle, inputFingerprint: null, changed: idle !== state };
+  }
+  const inputFingerprint = fingerprint(messages, state);
+  if (state.modelReviewedFingerprint === inputFingerprint && state.modelStatus === "ready") return { state, inputFingerprint, changed: false };
+  const payload = {
+    messages: messages.map(message => ({ id: message.id, chatId: message.chatId, chatTitle: message.chatTitle, at: message.at, text: message.text, deterministicCandidate: message.candidate })),
+    existingPendingSuggestions: state.suggestions.filter(item => item.status === "pending").slice(0, 30).map(item => ({
+      title: item.title, description: item.description, category: item.category, dueAt: item.dueAt,
+      sourceMessageIds: item.sources.map(source => source.messageId),
+    })),
+  };
+  const systemPrompt = [
+    "You are a private local assistant that reviews user-authored conversation excerpts for actionable commitments.",
+    "Identify concrete tasks, appointments, meetings, deadlines, follow-ups, bills, recurring commitments, travel and events.",
+    "Group messages only when they clearly refer to the same commitment. Do not treat questions, hypotheticals, brainstorming, assistant text, or vague wishes as commitments.",
+    "Use only supplied message IDs. Never invent dates, times, people, source IDs, or commitments. Do not create schedules.",
+    "Return only JSON with shape {\"suggestions\":[{\"sourceMessageIds\":[\"id\"],\"title\":\"short editable title\",\"description\":\"brief context\",\"category\":\"task|meeting|appointment|payment|bill|deadline|follow_up|recurring|travel|event|personal|work|health|finance\"}]}",
+    "A source message may contain more than one distinct task; use separate suggestions with distinct titles. Maximum 15 suggestions.",
+  ].join(" ");
+  const preferred = (env.OLLAMA_MODEL || "local").trim();
+  const fallbacks = (env.OLLAMA_FALLBACK_MODELS || "").split(",").map(value => value.trim()).filter(Boolean);
+  const models = [...new Set([preferred, ...fallbacks])].slice(0, 3);
+  const errors: string[] = [];
+  for (const modelName of models) {
+    try {
+      const response = await routeSelectedModel({
+        id: "ollama",
+        prompt: JSON.stringify(payload),
+        systemPrompt,
+        env: { ...env, OLLAMA_MODEL: modelName },
+        signal: AbortSignal.timeout(25_000),
+        fetch,
+      });
+      if (!response.ok) {
+        errors.push(modelName + ": " + response.error);
+        continue;
+      }
+      const parsed = parseOutput(response.text);
+      if (!parsed) {
+        errors.push(modelName + ": invalid structured response");
+        continue;
+      }
+      const next = {
+        ...state,
+        suggestions: buildSuggestions(state, parsed.suggestions, messages, now),
+        modelReviewedAt: now,
+        modelReviewedFingerprint: inputFingerprint,
+        modelStatus: "ready" as const,
+        modelName,
+        modelError: null,
+      };
+      return { state: next, inputFingerprint, changed: true };
+    } catch (error) {
+      errors.push(modelName + ": " + (error instanceof Error ? error.message : "local model request failed"));
+    }
+  }
+  const failed = { ...state, modelStatus: "error" as const, modelName: null, modelError: clean(errors.join(" | "), 300) || "No local Ollama model returned a valid response." };
+  return { state: failed, inputFingerprint: null, changed: true };
+}
