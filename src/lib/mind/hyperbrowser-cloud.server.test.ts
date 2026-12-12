@@ -37,7 +37,7 @@ test("Hyperbrowser API key is encrypted, owner-scoped and cannot be removed whil
     ["owner-a"],
   );
   assert.ok(rows[0].api_key_enc);
-  assert.notEqual(rows[0].access_token_enc, "hb_test_key_0123456789abcdef");
+  assert.notEqual(rows[0].api_key_enc, "hb_test_key_0123456789abcdef");
 
   const id = "d7a2e3f8-12b2-4c2d-9d2a-3c5f7a9b1c2d";
   await sql.query(
