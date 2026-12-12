@@ -167,10 +167,12 @@ export async function modelAssistScheduleDiscovery(
   }
   const inputFingerprint = fingerprint(messages, state);
   if (state.modelReviewedFingerprint === inputFingerprint && state.modelStatus === "ready") return { state, inputFingerprint, changed: false };
+  const lastAttempt = state.modelReviewedAt ? Date.parse(state.modelReviewedAt) : Number.NaN;
+  if ((state.modelStatus === "unavailable" || state.modelStatus === "error") && Number.isFinite(lastAttempt) && Date.parse(now) - lastAttempt < 6 * 60 * 60 * 1000) return { state, inputFingerprint, changed: false };
   const localRunner = (dependencies.isLocal ?? isLocalConsultRunner)(env.LOCAL_MODEL_URL);
   if (!localRunner) {
     const error = "No loopback Ollama runner is configured on this worker. Rules-only discovery remains active.";
-    const unavailable = { ...state, modelStatus: "unavailable" as const, modelName: null, modelError: error };
+    const unavailable = { ...state, modelReviewedAt: now, modelStatus: "unavailable" as const, modelName: null, modelError: error };
     return { state: unavailable, inputFingerprint, changed: state.modelStatus !== "unavailable" || state.modelError !== error || state.modelName !== null };
   }
   const payload = {
@@ -226,6 +228,6 @@ export async function modelAssistScheduleDiscovery(
     }
   }
   const error = clean(errors.join(" | "), 300) || "No local Ollama model returned a valid response.";
-  const failed = { ...state, modelStatus: "error" as const, modelName: null, modelError: error };
+  const failed = { ...state, modelReviewedAt: now, modelStatus: "error" as const, modelName: null, modelError: error };
   return { state: failed, inputFingerprint, changed: state.modelStatus !== "error" || state.modelError !== error || state.modelName !== null };
 }
