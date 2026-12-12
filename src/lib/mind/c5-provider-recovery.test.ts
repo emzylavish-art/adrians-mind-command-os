@@ -196,7 +196,8 @@ test("C5 AA003 rendered Plugins badges distinguish sign-in, unavailable and a co
       "@/lib/mind/service-board-status": { isStatusUnavailable },
       "@/lib/mind/oauth-board-action": { OauthBoardActionStatusRows: () => null },
     }).ServiceBoard;
-    const html = renderToStaticMarkup(React.createElement(component, { grokConfigured: null, onSetup: () => undefined }));
+    const html = renderToStaticMarkup(React.createElement(component, { grokConfigured: null, onSetup: () => undefined, owner: "owner-a", halted: false }));
+    assert.match(html, /data-testid="hyperbrowser-cloud-browser"/);
     const notion = html.slice(html.indexOf('id="connection-notion"')).split("</article>")[0];
     const stateBadge = [...notion.matchAll(/<span\b([^>]*)>([^<]*)<\/span>/g)]
       .find((match) => /class="[^"]*\bplugin-link__state\b[^"]*"/.test(match[1] ?? ""));
