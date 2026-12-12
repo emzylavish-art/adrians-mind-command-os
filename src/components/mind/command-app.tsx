@@ -83,7 +83,7 @@ import "./visual-system.css";
 import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
-import { WorkspaceControlCenter } from "./workspace-control-center";
+import { WorkspaceControlCenter, ToolPermissionSettings } from "./workspace-control-center";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import "./workspace-layout.css";
@@ -219,20 +219,10 @@ import {
 import { dictationTranscriptForTestAudio } from "@/lib/mind/voice/test-audio";
 import {
   createVoiceConnectState,
-  enterStage,
   failStage,
   normalizeVoiceConnectError,
-  stageTimeoutMessage,
-  VOICE_STAGE_TIMEOUT_MS,
-  type VoiceConnectStage,
 } from "@/lib/mind/voice/connection-stages";
-import {
-  createBargeInState,
-  reduceBargeIn,
-  shouldCutPlayback,
-  SPEAKING_MIN_VISIBLE_MS,
-  type BargeInAction,
-} from "@/lib/mind/voice/barge-in";
+
 import {
   allowCancel,
   beginFlight,
@@ -295,6 +285,14 @@ import { ModelTierChip } from "@/components/mind/model-tier-chip";
 import { AnchoredCard, MenuCluster, MenuGroup, MenuMotion, MenuShelf, ComposerMore, ModulePickerGroups, finishMenu, menuChip, pinShelf } from "@/components/mind/menu-material";
 import { MODEL_TIERS, type ConcreteModelTier, type ModelTier, type modelTierCatalog } from "@/lib/mind/model-tiers";
 import { catalogForProvider, environmentModelReadiness, type EnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog";
+import {
+  applySpeakModelSelection,
+  buildSpeakModelRouting,
+  createVoiceStageTransitions,
+  createBargeInTransition,
+  createBargeInState,
+} from "@/lib/mind/speak-model-routing";
+import type { BargeInAction } from "@/lib/mind/speak-model-routing";
 import { chosenProvider, failover, providerChoicesWithKeys } from "@/lib/mind/providers";
 import { discoveredCapabilities, mcpToolCallText, parseCustomProviderChoice } from "@/lib/mind/provider-catalog";
 import { emitFailure, mountFailure, surfaceForReport } from "@/lib/mind/failure-mount";
@@ -1381,7 +1379,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [databasePill, setDatabasePill] = useState("Checking");
   const [databaseDetail, setDatabaseDetail] = useState("The status check has not finished.");
   const [grokConfigured, setGrokConfigured] = useState<boolean | null>(null);
-  const [liveProviders, setLiveProviders] = useState<Partial<Record<"openai" | "anthropic" | "gemini" | "openrouter", boolean>>>({});
+  const [liveProviders, setLiveProviders] = useState<Partial<Record<"groq" | "openai" | "anthropic" | "gemini" | "openrouter", boolean>>>({});
   const [environmentCatalogs, setEnvironmentCatalogs] = useState<EnvironmentModelCatalog[]>([]);
   const [tierCatalog, setTierCatalog] = useState<ReturnType<typeof modelTierCatalog>>([]);
   const [selectionLoaded, setSelectionLoaded] = useState(false);
@@ -2056,6 +2054,14 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const controlsModelLabel = effectiveProvider === "grok" ? grokModel ?? effectiveRoute.modelTier
     : providerOptions.find((option) => option.id === effectiveProvider)?.label
       ?? logicRoutes.find((option) => option.id === effectiveProvider)?.label ?? "Selected module unavailable";
+  const currentVoiceStages = loadVoiceStages(preferenceStorage);
+  const speakRouting = buildSpeakModelRouting({
+    logicRoutes, providerOptions, catalogs: environmentCatalogs, effectiveProvider,
+    modelTier: effectiveRoute.modelTier, grokModel, providerModels, voiceStages: currentVoiceStages,
+    grokConfigured, liveProviders, customProviders: customAiProviders, freeOnly: researchFreeOnly,
+  });
+  const { modelChoices: speakModelChoices, selectedModel: speakSelectedModel,
+    inputLabel: voiceInputLabel, outputLabel: voiceOutputLabel } = speakRouting;
   const storedBytes = useMemo(() => view === "settings" && settingsPane === "data" ? new Blob([JSON.stringify(ws)]).size : 0, [view, settingsPane, ws]);
 
   useEffect(() => {
@@ -3382,7 +3388,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       reportFailure("OpenRouter is selected, but no OpenRouter key is connected. Nothing was sent and Grok was not substituted.", "model_unavailable", "provider", null, "setup");
       return null;
     }
-    const otherReady = !activeLogic && !isCustomProvider && selectedProvider !== "grok" && liveProviders[selectedProvider as "openai" | "anthropic" | "gemini" | "openrouter"] === true;
+    const otherReady = !activeLogic && !isCustomProvider && selectedProvider !== "grok" && liveProviders[selectedProvider as "groq" | "openai" | "anthropic" | "gemini" | "openrouter"] === true;
     let routed = chosenProvider(activeLogic || isCustomProvider ? "grok" : selectedProvider, isCustomProvider ? true : grokConfigured);
     if (!savedRoute && !routedRunner && !otherReady && !activeLogic && !isCustomProvider && !routed.ok) {
       const switched = failover(selectedProvider, grokConfigured === true, options?.selectedProviderOnly || selectedProvider === "gemini" || selectedProvider === "openrouter" ? "none" : failoverPolicy);
@@ -3395,7 +3401,10 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     const helperConsent = orchestrating && !currentFreeOnly.current && approvedHelperDraft === helperDraftKey
       && text.trim() === draft.trim() && (!savedRoute || savedRoute.provider === consultModel);
     const consultPlan = orchestrating
-      ? planModelConsult({ orchestrator: savedRoute?.provider ?? consultModel, modules: consultModules, question: text, helperIds: consultHelpers, allowPaidHelpers: helperConsent, freeOnly: currentFreeOnly.current })
+      ? planModelConsult({ orchestrator: savedRoute?.provider ?? consultModel, modules: consultModules, question: text,
+        // No manually selected helpers means task-aware automatic free/local help, never paid/unknown routes.
+        helperIds: consultHelpers.length ? consultHelpers : undefined,
+        allowPaidHelpers: helperConsent, freeOnly: currentFreeOnly.current })
       : null;
     if (consultPlan && !consultPlan.ok) {
       reportFailure(consultPlan.error, "model_unavailable", "provider", () => {
@@ -5874,70 +5883,33 @@ ${message.content}`;
     }
   }
 
-  function armStageTimeout(stage: Exclude<VoiceConnectStage, "error" | "idle" | "listening">) {
-    const gen = ++stageGenRef.current;
-    if (stageTimerRef.current) window.clearTimeout(stageTimerRef.current);
-    if (!overlayOpenRef.current) return;
-    stageTimerRef.current = window.setTimeout(() => {
-      if (gen !== stageGenRef.current) return;
-      if (!overlayOpenRef.current) return;
-      const message = stageTimeoutMessage(stage);
-      const failed = failStage(stage, message);
-      connectStateRef.current = failed;
-      setOverlayPhase("error");
-      setOverlayError(failed.error);
-      setError(message);
-      stopVoiceSession();
-    }, VOICE_STAGE_TIMEOUT_MS);
-  }
+  const { armStageTimeout, publishConnectStage, noteConnectFailure } = createVoiceStageTransitions({
+    stageGenRef,
+    stageTimerRef,
+    overlayOpenRef,
+    connectStateRef,
+    voiceActiveRef,
+    speakStageOpenRef,
+    clearStageTimeout,
+    setOverlayPhase,
+    setOverlayError,
+    setError,
+    setVoiceListening,
+    setSpeakCallError: (message) => setSpeakCall((current) => ({ ...current, error: message })),
+    stopVoiceSession,
+    schedule: (callback, delay) => window.setTimeout(callback, delay),
+    cancelTimer: (handle) => window.clearTimeout(handle),
+  });
 
-  function publishConnectStage(stage: Exclude<VoiceConnectStage, "error">) {
-    const entered = enterStage(stage);
-    connectStateRef.current = entered;
-    if (!overlayOpenRef.current) return;
-    if (stage === "listening" || stage === "idle") {
-      clearStageTimeout();
-      setOverlayError(null);
-      setOverlayPhase(stage === "listening" ? "listening" : "idle");
-      return;
-    }
-    setOverlayPhase(stage);
-    armStageTimeout(stage);
-  }
-
-  function noteConnectFailure(stage: VoiceConnectStage, message: string) {
-    clearStageTimeout();
-    voiceActiveRef.current = false;
-    const normalized = normalizeVoiceConnectError(new Error(message));
-    const shown = /sign in/i.test(normalized) ? normalized : message;
-    const failed = failStage(stage, shown);
-    connectStateRef.current = failed;
-    setError(shown);
-    setVoiceListening(false);
-    if (speakStageOpenRef.current) setSpeakCall((current) => ({ ...current, error: shown }));
-    if (overlayOpenRef.current) {
-      setOverlayPhase("error");
-      setOverlayError(failed.error);
-    }
-  }
-
-  function pushBarge(action: BargeInAction) {
-    const prev = bargeRef.current;
-    const next = reduceBargeIn(prev, action);
-    bargeRef.current = next;
-    if (!shouldCutPlayback(prev, next)) return next;
-    interruptSpeakPlayback();
-    voiceSession.current?.interruptPlayback();
-    holdInterruptedRef.current = true;
-    if (overlayOpenRef.current) setOverlayPhase("interrupted");
-    window.setTimeout(() => {
-      if (!holdInterruptedRef.current) return;
-      holdInterruptedRef.current = false;
-      bargeRef.current = reduceBargeIn(bargeRef.current, { type: "resume_listening" });
-      if (overlayOpenRef.current && voiceSession.current?.isOpen) setOverlayPhase("listening");
-    }, SPEAKING_MIN_VISIBLE_MS);
-    return next;
-  }
+  const pushBarge = createBargeInTransition({
+    bargeRef,
+    holdInterruptedRef,
+    overlayOpenRef,
+    voiceSessionRef: voiceSession,
+    interruptSpeakPlayback,
+    setOverlayPhase,
+    schedule: (callback, delay) => window.setTimeout(callback, delay),
+  });
 
   function commitDictation(action: DictationAction, announce = true) {
     const prev = { ...dictationRef.current, draft: draftRef.current };
@@ -6228,6 +6200,28 @@ ${message.content}`;
     setOverlayPhase("idle");
     setOverlayError(null);
     setOverlayNotice(null);
+  }
+
+  function selectSpeakAnswerModel(id: string) {
+    applySpeakModelSelection(id, {
+      choices: speakModelChoices,
+      isBotChat: Boolean(active?.agentId || active?.botProvider || active?.botTier),
+      clearProviderFailure: () => { if (failure?.target === "provider") clearFailure(); },
+      setNotice,
+      setLogicRoute,
+      setProviderChoice: (provider) => { setLogicRoute(null); setProviderChoice(provider); },
+      setBotProvider: (provider) => {
+        if (!active) return;
+        setWs((prev) => ({
+          ...prev,
+          chats: prev.chats.map((chat) => chat.id === active.id
+            ? { ...chat, botProvider: provider, botTier: chat.botTier ?? modelTier }
+            : chat),
+        }));
+      },
+      setGrokModel,
+      setProviderModel: (provider, model) => setProviderModels((previous) => ({ ...previous, [provider]: model })),
+    });
   }
 
   function openSpeakStage() {
@@ -8547,7 +8541,7 @@ ${message.content}`;
                 <p className="text-sm text-muted">Save instructions once and use the bot in Chat, Runs, or Scheduled.</p>
               </div>
             </div>
-            <FleetPanel mode="agents" catalogModels={catalogModels} ws={ws} setWs={setWs} onBotChat={openSavedBotChat}
+            <FleetPanel mode="agents" catalogModels={catalogModels} ws={ws} setWs={setWs} ownerKey={draftOwner} accessToken={getBearerToken()} onBotChat={openSavedBotChat}
               onBotRun={(id) => openBotDestination(id, "runs")} onBotSchedule={(id) => openBotDestination(id, "scheduled")}
               focusBotId={shareBotId}
               onBotSelect={(id) => { setShareBotId(id); setCardFocus({ id: `bot-${id}` }); }} />
@@ -9384,6 +9378,7 @@ ${message.content}`;
                 </select>
               </label>}
               {settingsPane === "personalization" && <><ModeInstructionsSettings key={draftOwner ?? "guest"} /><AccessibilitySettings onChange={applyAccessibility} /></>}
+              {settingsPane === "safety" && <ToolPermissionSettings workspace={ws} onChange={setWs} halted={ws.halted} />}
               {settingsPane === "browser" && <CloudBrowserSettings key={draftOwner ?? "signed-out"} owner={draftOwner} halted={ws.halted} />}
               {settingsPane === "notifications" && <div className="space-y-3">
                 <InboxNotificationSettings preferences={notificationPreferences} change={changeNotificationPreferences} browser={browserNotices} />
@@ -9447,6 +9442,7 @@ ${message.content}`;
                       {consultModules.filter(model => model.connected).map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
                     </select>
                   </label>
+                  <p className="text-sm text-muted">Automatic by default: simple requests use only this answer model. Complex coding or research tasks may use up to two relevant connected free/local helpers. Choosing helpers here replaces the automatic selection; paid or unknown-cost helpers need explicit approval.</p>
                   <fieldset>
                     <legend>{consultHelpers.length} helpers selected · choose up to eight</legend>
                     {consultModules.filter(model => model.connected && model.id !== consultModel).map(model =>
@@ -9879,7 +9875,12 @@ ${message.content}`;
         onMicMute={setVoiceMicMuted}
         onSelectedSpeak={async () => { await speak(""); }}
         selectedBusy={speaking}
-        selectedRoute={`Input: ${loadVoiceStages(preferenceStorage).inputProvider} · Answer: ${controlsModelLabel} · Output: ${loadVoiceStages(preferenceStorage).outputProvider}`}
+        selectedRoute={`Input: ${loadVoiceStages(preferenceStorage).inputProvider} · Answer: ${controlsModelLabel}${providerModels[effectiveProvider] ? " · " + providerModels[effectiveProvider] : ""} · Output: ${loadVoiceStages(preferenceStorage).outputProvider}`}
+        selectedModel={speakSelectedModel}
+        modelChoices={speakModelChoices}
+        onSelectModel={selectSpeakAnswerModel}
+        selectedInputProvider={voiceInputLabel}
+        selectedOutputProvider={voiceOutputLabel}
         onStopSelected={interruptSpeakPlayback}
         onOutputSettings={(muted, volume) => {
           voiceOutput.current = { muted, volume };

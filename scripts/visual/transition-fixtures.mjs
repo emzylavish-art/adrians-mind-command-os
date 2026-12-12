@@ -135,18 +135,42 @@ try {
     await draft.fill("Synthetic first request for the new queue");
     await composer.getByRole("button", { name: "Send", exact: true }).click();
     await page.waitForFunction(() => window.__syntheticTurn.started === 2);
-    await draft.fill("Synthetic queued follow-up");
+    const queuedLongText = "https://example.test/" + "unbroken-segment-".repeat(32);
+    await draft.fill(queuedLongText);
     await composer.getByRole("button", { name: "Queue", exact: true }).click();
     assert.equal(await draft.inputValue(), "");
     const list = composer.getByRole("button", { name: "Open chat queue, 1 waiting", exact: true });
+    await page.setViewportSize({ width: 390, height: 844 });
     await list.click();
-    await page.getByRole("dialog", { name: "Chat queue" }).getByText("Waiting", { exact: true }).waitFor();
+    const queueDialog = page.getByRole("dialog", { name: "Chat queue" });
+    await queueDialog.getByText("Waiting", { exact: true }).waitFor();
+    const mobileBounds = await queueDialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const row = element.querySelector(".queue-row");
+      const rowRect = row?.getBoundingClientRect();
+      return {
+        left: rect.left, right: rect.right, width: rect.width,
+        clientWidth: element.clientWidth, scrollWidth: element.scrollWidth,
+        rowLeft: rowRect?.left ?? null, rowRight: rowRect?.right ?? null,
+        pageWidth: document.documentElement.scrollWidth,
+      };
+    });
+    assert.ok(mobileBounds.left >= 0 && mobileBounds.right <= 390, `Queue panel escaped the 390px mobile viewport: ${JSON.stringify(mobileBounds)}`);
+    assert.ok(mobileBounds.scrollWidth <= mobileBounds.clientWidth + 1, `Queue panel has horizontal overflow: ${JSON.stringify(mobileBounds)}`);
+    assert.ok((mobileBounds.rowLeft ?? -1) >= mobileBounds.left && (mobileBounds.rowRight ?? 9999) <= mobileBounds.right, `Queue row escaped its parent: ${JSON.stringify(mobileBounds)}`);
+    assert.ok(mobileBounds.pageWidth <= 390, `Queue panel expanded the document width: ${JSON.stringify(mobileBounds)}`);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const desktopBounds = await queueDialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, width: rect.width, pageWidth: document.documentElement.scrollWidth };
+    });
+    assert.ok(desktopBounds.left >= 0 && desktopBounds.right <= 1440, `Queue panel escaped the desktop viewport: ${JSON.stringify(desktopBounds)}`);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Open chat queue, 1 waiting");
     assert.equal(await page.evaluate(() => window.__syntheticTurn.started), 2);
     await page.evaluate(() => window.__syntheticTurn.done());
     await page.waitForFunction(() => window.__syntheticTurn.started === 3);
-    await page.getByText("Synthetic queued follow-up", { exact: true }).waitFor();
+    await page.getByText(queuedLongText, { exact: true }).waitFor();
     await page.evaluate(() => window.__syntheticTurn.done());
     await composer.getByRole("button", { name: "Open chat queue, 0 waiting", exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.__syntheticTurn.started), 3);
@@ -205,17 +229,49 @@ try {
     await cataloguePage.goto(origin+"/?section=connected",{waitUntil:"domcontentloaded"});
     await cataloguePage.locator('#mind-workspace[data-workspace-ready="true"]').waitFor();
     await check(cataloguePage,`connector-marketplace-${viewport.width}`,async()=>{
+      let stage = "Marketplace fixture initialisation";
+      try {
       const pane=cataloguePage.getByTestId("plugins-pane");
-      await pane.getByRole("button",{name:"Browse",exact:true}).click();
+      // The connected route now opens directly into the discovery catalogue.
+      // Assert that state instead of clicking the optional quick-action entry:
+      // the quick-action rail is intentionally absent on narrow/mobile layouts.
+      const closeBrowse=pane.getByRole("button",{name:"Close browse",exact:true});
+      stage = "Browse integrations initial state";
+      if (!(await closeBrowse.isVisible().catch(()=>false))) {
+        await pane.getByRole("button",{name:"Browse integrations",exact:true}).click();
+      }
+      await closeBrowse.waitFor({state:"visible"});
+      const summary=pane.getByRole("group",{name:"Integration connection summary",exact:true});
+      stage = "Integration summary render";
+      await summary.waitFor();
+      assert.equal(await summary.locator(":scope > span").count(),5,"The saved connection summary should show all five account-state counts, including needs-setup.");
+      const toolbarSearch=pane.getByRole("textbox",{name:"Search plugins",exact:true});
+      stage = "Search field visibility";
+      assert.equal(await toolbarSearch.isVisible(),true);
       const directory=pane.getByRole("region",{name:"Connector directory",exact:true});
-      await directory.getByRole("button",{name:"Component library",exact:true}).click();
+      for(const source of ["Publisher directory","MCP Registry","OpenAPI catalog","Pipedream components","NPM packages"]) {
+        stage = `Discovery source chip: ${source}`;
+        await directory.getByText(source,{exact:true}).waitFor();
+      }
+      const sourceTabs=directory.getByRole("group",{name:"Browse connector sources",exact:true});
+      assert.equal(await sourceTabs.getByRole("button").count(),7);
+      stage = "Public packages tab click";
+      await sourceTabs.getByRole("button",{name:"Public packages",exact:true}).click();
+      stage = "Public packages empty state";
+      await directory.getByText("Enter at least two characters to search the live public NPM package registry.",{exact:true}).waitFor();
+      stage = "Component library tab click";
+      await sourceTabs.getByRole("button",{name:"Component library",exact:true}).click();
       const library=directory.getByRole("region",{name:"Discover source components",exact:true});
+      stage = "Component catalogue initial load";
       await library.getByText(/3,399 of 3,399 component packages/).waitFor();
       assert.equal(await library.locator("article").count(),12);
+      stage = "Component catalogue next-page click";
       await library.getByRole("button",{name:"Next",exact:true}).click();
       await library.getByText(/Page 2 of/).waitFor();
-      const search=pane.getByRole("textbox",{name:"Search plugins",exact:true});
+      const search=toolbarSearch;
+      stage = "GitHub catalogue search";
       await search.fill("github");
+      stage = "GitHub component card render";
       await library.getByRole("heading",{name:"GitHub",exact:true}).waitFor();
       const card=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"GitHub",exact:true})}).first();
       assert.equal(await card.locator("img").getAttribute("src"),"/brand/logos/github.svg");
@@ -223,25 +279,36 @@ try {
       const source=await card.getByRole("link",{name:/View component source/}).getAttribute("href");
       assert.match(source,/^https:\/\/github\.com\/PipedreamHQ\/pipedream\/tree\/[a-f0-9]{40}\/components\/github$/);
       await card.getByRole("button",{name:"Connect",exact:true}).waitFor();
+      stage = "Supported native setup filter";
       await library.getByRole("checkbox",{name:"Show only supported native setups",exact:true}).check();
       await library.getByText(/Native setup available/).first().waitFor();
       assert.equal(await library.locator("article").count(),await library.getByText(/Native setup available/).count(),"The filter must exclude discovery-only packages.");
       await cataloguePage.screenshot({path:resolve(output,`connector-catalogue-${viewport.width}.png`)});
+      stage = "Supabase alias search";
       await search.fill("superbase");
       const supabase=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"Supabase",exact:true})}).first();
+      stage = "Supabase setup action click";
       await supabase.getByRole("button",{name:"Set up connection",exact:true}).click();
       const endpoint=cataloguePage.getByRole("textbox",{name:"MCP server address",exact:true});
+      stage = "MCP endpoint field render";
       await endpoint.waitFor();
       assert.equal(await endpoint.inputValue(),"https://mcp.supabase.com/mcp?read_only=true");
+      stage = "API directory tab click";
       await directory.getByRole("button",{name:"API directory",exact:true}).click();
+      stage = "Apple API search";
       await search.fill("apple.com");
       const api=directory.getByRole("region",{name:"Discover API specifications",exact:true});
+      stage = "Apple API publisher expansion";
       await api.locator("summary").filter({hasText:"apple.com"}).first().click();
+      stage = "Review API button click";
       await api.getByRole("button",{name:"Review API",exact:true}).first().click();
+      stage = "Load API operations click";
       await api.getByRole("button",{name:"Load API operations",exact:true}).click();
+      stage = "Fixture API operation select";
       await api.getByRole("button",{name:/Fixture metadata read/}).click();
       const save=api.getByRole("button",{name:"Save connection",exact:true});
       assert.ok(await save.isDisabled(),"The connection must require explicit review before saving.");
+      stage = "Publisher review checkbox";
       await api.getByRole("checkbox",{name:/I reviewed the publisher endpoint/}).check();
       assert.ok(await save.isEnabled(),"The reviewed synthetic setup must become actionable.");
       await cataloguePage.screenshot({path:resolve(output,`connector-api-review-${viewport.width}.png`)});
@@ -249,6 +316,10 @@ try {
       assert.ok(layout.document<=layout.viewport+1,`Document overflows: ${JSON.stringify(layout)}`);
       assert.ok(layout.catalogue<=layout.viewport+1,"Connector directory exceeds viewport");
       return {viewport,sourcePackages:3399,pageSize:12,searchAndPagination:true,actualLocalLogo:true,nativeSetupRoute:true,supportedOnlyFilter:true,apiReviewGate:true,layout,providerCalls:0,fixture:"Public catalogue asset plus synthetic account and contract metadata; no external operation saved or invoked."};
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(`Marketplace stage [${stage}]: ${detail}`);
+      }
     });
     report[`connectorCatalogue${viewport.width}Transport`]=catalogueTransport.summary();
     await catalogueContext.close();

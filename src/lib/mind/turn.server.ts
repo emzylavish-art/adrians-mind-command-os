@@ -14,6 +14,10 @@ import { withFailureEnvelope } from "./failure-envelope.ts";
 import { toNativeProviderTurns } from "./ai-provider-native.ts";
 import type { ModelCapabilities } from "./model-capabilities.ts";
 import type { SkillApplicationReceipt } from "./skill-activation.ts";
+import { runBoundedAgent, type AgentMessage } from "./agent.ts";
+import { agentProviderForConnection, createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
+import { createAgentReadOnlyTools, selectRelevantConnectedTools, shouldUseConnectedReadTools } from "./agent-connected-tools.server.ts";
+import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
 import { isOpenRouterFreeModel } from "./provider-catalog.ts";
 import { validatePrimaryConfiguration } from "./turn-primary-selection.ts";
@@ -49,7 +53,7 @@ import { destructiveSpeechRefusal } from "./reversibility.ts";
 import { ensureLocalCapabilityFile, runLocalCommand } from "./local-capabilities.ts";
 import path from "node:path";
 import { relayModelStream } from "./relay";
-import { chatTurnTimeoutMs } from "./turn-timeouts";
+import { boundAbortSignal, chatTurnTimeoutMs } from "./turn-timeouts";
 import { decideFetchSite } from "./request-guard";
 import { parseModeInstruction } from "./mode-instructions.ts";
 import { parseModelTierField, readJsonObjectBody } from "./request-body";
@@ -57,7 +61,7 @@ import { readModelPayload, reportedModel } from "./stream";
 import { resolveDatabaseUrl } from "../env.server.ts";
 import { LOGIC_ROUTE_LABEL, resolveRequestedRoute, toAdapterMessages, type LogicRouteId } from "./logic-routes.ts";
 import { inspectLogicRoutes, runLogicRoute } from "./logic-route-adapter.server.ts";
-import { parseCustomProviderChoice, executeCustomChat, validateCustomProviderSelection } from "./ai-provider-config.server.ts";
+import { parseCustomProviderChoice, executeCustomChat, validateCustomProviderSelection, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
 import { finishTurnReceipt, claimTurn, pruneTurnReceipts, turnOperationExpiry, readTurnReceipt } from "./turn-receipt.ts";
 import { readTurnRecovery, recoverableTurnResponse } from "./turn-recovery.ts";
 import { governedModelCall, reserveResourceOperation, settleResourceOperation, settleResourceStream } from "./resource-governor.server.ts";
@@ -71,6 +75,13 @@ export const MIND_MODEL = "grok-4.5";
 const MAX_BODY = 2_500_000;
 
 type NoteItem = { id: string; text: string };
+
+function hasContextValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (value && typeof value === "object") return Object.keys(value).length > 0;
+  return Boolean(value);
+}
 
 export type TurnBody = {
   text?: unknown;
@@ -579,7 +590,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   let primaryDispatched = false;
   const markPrimaryDispatched = () => { primaryDispatched = true; markDispatched(); };
   const settlePrimary = (result: DispatchOutcome) => settleDispatchResult(userId, primaryReservationId, result);
-  const preflight = async (context = primaryDispatchContext, onReserved?: (id: string | undefined) => void) => {
+  const preflight = async (context = primaryDispatchContext, onReserved?: (id: string | undefined) => void, reserve = true) => {
     if (request.signal.aborted) return json({ ok: false, error: "This send was canceled.", code: "user_stopped" }, 499);
     const stopped = await checkStop(); if (stopped) return stopped;
     if (context) {
@@ -591,6 +602,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const privacy = await assertOwnerMemoryDispatch(userId, initialNotes.length > 0 || Boolean(body.botKnowledge) || (Array.isArray(body.knowledgePassages) && body.knowledgePassages.length > 0) || (body.memory === "on" && Boolean(body.projectInstructions)));
     if (!privacy.ok) return json({ ...privacy, code: "memory_policy_changed" }, 409);
     const rate = await ratePreflight(); if (rate) return rate;
+    if (!reserve) return null;
     const reservation = await reserveOwnerDispatch(userId, undefined, undefined, context);
     if (reservation.ok) { if (onReserved) onReserved(reservation.reservationId); else primaryReservationId = reservation.reservationId; }
     // A primary refusal cannot authorize whole-turn replay after a helper or local action ran.
@@ -625,9 +637,14 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   }, process.env);
   if (!primary.ok) return json({ ok: false, error: primary.error }, primary.status);
   const primaryOutputTokens = controls.controls.answerTokens ?? (primary.provider === "grok" ? resolveModelTier(body.modelTier, typeof body.text === "string" ? body.text : "image", process.env, { controls: controls.controls, previousTier: ["Fast", "Expert", "Heavy", "Build"].includes(String(body.previousTier)) ? body.previousTier as Exclude<import("./model-tiers").ModelTier, "Auto"> : undefined }).params.max_tokens : primary.provider === "anthropic" ? 400 : undefined);
-  const primaryReadiness = await validateEnvironmentModel(userId, primary.provider, primary.model, { images: sanitizeAttachments(body.images).length, outputTokens: primaryOutputTokens });
-  if (!primaryReadiness.ok) return json({ ...primaryReadiness, ...(!anyDispatched ? { dispatched: false } : {}) }, 409);
-  if (!customSelection && "capabilities" in primaryReadiness) selectedCapabilities = primaryReadiness.capabilities;
+  // Saved BYOK connections were already validated against their own owner-scoped
+  // model catalogue above. Do not pass a custom:<connection-id> through the
+  // separate environment-provider catalogue or treat unknown IDs as executable.
+  if (!customSelection) {
+    const primaryReadiness = await validateEnvironmentModel(userId, primary.provider, primary.model, { images: sanitizeAttachments(body.images).length, outputTokens: primaryOutputTokens });
+    if (!primaryReadiness.ok) return json({ ...primaryReadiness, ...(!anyDispatched ? { dispatched: false } : {}) }, 409);
+    if ("capabilities" in primaryReadiness) selectedCapabilities = primaryReadiness.capabilities;
+  }
   const initialText = typeof body.text === "string" && body.text.trim() ? body.text.trim() : "Describe the attached image.";
   const contextValidation = directTurnContext(body, initialText, initialHistory, "", { model: primary.model, capabilities: selectedCapabilities, supportsImages: primary.supportsImages });
   if (!contextValidation.ok) return json(contextValidation, 400);
@@ -729,9 +746,125 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       const formatted = toNativeProviderTurns(assembled.messages);
       if (!formatted.ok) return json({ ok: false, error: formatted.error }, 400);
       setPrimaryContext(assembled.messages, chosen.model);
+
+      // The normal Direct Chat route can invoke only verified, read-only connected tools.
+      // Do not export saved notes, retrieved passages, or images as connector arguments.
+      const hasImagesInHistory = formatted.messages.some(message => Boolean(message.images?.length));
+      const hasSavedContext = assembled.usedIds.length > 0 || memoryContext.length > 0
+        || [body.botKnowledge, body.projectInstructions, body.projectContext, body.skillApplications,
+          body.knowledgePassages, body.checkpoints].some(hasContextValue);
+      if (!images.length && !hasImagesInHistory && !hasSavedContext) {
+        const toolReady = await validateCustomAgentProviderSelection(userId, chosen, { freeOnly: body.freeOnly === true, options: { controls: { answerTokens: controls.controls.answerTokens ?? 500 } } });
+        if (toolReady.ok) {
+          let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
+          try {
+            const { databaseConfigured } = await import("./mcp/registry-store.ts");
+            const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
+            extraTools = selectRelevantConnectedTools(await createAgentReadOnlyTools(userId, db), text);
+          } catch {
+            // If the registry cannot be read, expose no remote tools and retain ordinary chat.
+          }
+          if (extraTools.length > 0) {
+            if (toolReady.openRouterFree) {
+              const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
+              const snapshot = await readFinancialSnapshot(userId).catch(() => null);
+              const fresh = snapshot?.verifiedFreeModels.some(row =>
+                row.provider === "openrouter" && row.model === chosen.model && Date.parse(row.expiresAt) > Date.now());
+              if (!fresh) {
+                const refreshed = await refreshVerifiedFreePricing(userId);
+                if (!refreshed.ok) return json({ ok: false, error: "OpenRouter's free price could not be verified. No model or tool call was sent.", dispatched: false }, 503);
+              }
+            }
+            const blocked = await preflight(primaryDispatchContext, undefined, false);
+            if (blocked) return blocked;
+            return providerResponse(async (onDelta, signal) => {
+              const timed = boundAbortSignal(signal, Math.max(1_000, Math.min(chatTurnTimeoutMs(), 28_000)));
+              try {
+                const budgeted = createBudgetedAgentModel({
+                  ownerId: userId,
+                  apiKey: "owner-saved-provider",
+                  signal: timed.signal,
+                  provider: agentProviderForConnection(toolReady.providerId),
+                  operationId: taskId,
+                  taskId,
+                  projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+                  options: {
+                    model: chosen.model,
+                    temperature: 0.2,
+                    max_tokens: controls.controls.answerTokens ?? 500,
+                  },
+                  extraTools,
+                  includeBuiltinTools: false,
+                  savedProviderSelection: chosen,
+                  savedProviderFinancialProviderId: toolReady.providerId,
+                  freeOnly: body.freeOnly === true,
+                }, { onDispatch: markPrimaryDispatched });
+                const initialMessages: AgentMessage[] = formatted.messages.map(message => ({
+                  role: message.role,
+                  content: message.content,
+                }));
+                const result = budgeted.finish(await runBoundedAgent({
+                  ws: emptyWorkspace(),
+                  goal: text,
+                  model: budgeted.model,
+                  signal: timed.signal,
+                  autonomy: "ask",
+                  halted: false,
+                  approved: true,
+                  extraTools,
+                  includeBuiltinTools: false,
+                  initialMessages,
+                  deadlineMs: Math.max(1_000, Math.min(chatTurnTimeoutMs() - 1_000, 25_000)),
+                  beforeStep: async () => {
+                    const permission = await assertCurrentMemoryContext(userId, body);
+                    if (!permission.ok) throw new Error(permission.error);
+                  },
+                }));
+                if (result.ok && "text" in result && result.text) onDelta(result.text);
+                const lastRound = result.modelRounds.at(-1);
+                return {
+                  ok: result.ok,
+                  ...(result.ok ? { text: result.text } : { error: result.error || "The connected tool run did not complete." }),
+                  ...(lastRound ? {
+                    model: lastRound.reportedModel || chosen.model,
+                    provider: lastRound.provider,
+                    requestId: lastRound.requestId,
+                    usage: lastRound.usage,
+                  } : {}),
+                  requestedModel: chosen.model,
+                  modelRounds: result.modelRounds,
+                  toolLog: result.log,
+                  usedIds: assembled.usedIds,
+                  contextReceipt: assembled.contextReceipt,
+                  skillReceipts: assembled.skillReceipts,
+                  consultation,
+                  delivery: "buffered" as const,
+                };
+              } finally {
+                timed.cleanup();
+              }
+            }, result => result.ok ? {
+              text: "text" in result ? result.text : "",
+              model: result.model,
+              provider: result.provider,
+              requestedModel: chosen.model,
+              requestId: result.requestId ?? null,
+              usage: result.usage ?? null,
+              modelRounds: result.modelRounds,
+              toolLog: result.toolLog,
+              usedIds: result.usedIds,
+              contextReceipt: result.contextReceipt,
+              skillReceipts: result.skillReceipts,
+              consultation,
+              delivery: result.delivery,
+            } : {}, request.signal);
+          }
+        }
+      }
+
       const blocked = await preflight();
       if (blocked) return blocked;
-      return providerResponse((onDelta, signal) => runSettledDispatch(userId, primaryReservationId, () => executeCustomChat(userId, chosen, formatted.messages, signal, { onDelta, onDispatch: markPrimaryDispatched, freeOnly: body.freeOnly === true, options: { controls: controls.controls } })), (result) => result.ok ? { text: result.text, model: result.model, provider: result.provider, requestedModel: chosen.model, usedIds: assembled.usedIds, contextReceipt: assembled.contextReceipt, skillReceipts: assembled.skillReceipts, consultation, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency, delivery: result.delivery } : {}, request.signal);
+      return providerResponse((onDelta, signal) => runSettledDispatch(userId, primaryReservationId, () => executeCustomChat(userId, chosen, formatted.messages, signal, { onDelta, onDispatch: markPrimaryDispatched, freeOnly: body.freeOnly === true, options: { controls: controls.controls } })), (result) => result.ok ? { text: "text" in result ? result.text : "", model: result.model, provider: result.provider, requestedModel: chosen.model, usedIds: assembled.usedIds, contextReceipt: assembled.contextReceipt, skillReceipts: assembled.skillReceipts, consultation, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency, delivery: result.delivery } : {}, request.signal);
     }
     const pendingImages = sanitizeAttachments(body.images);
     const requestedProvider = body.provider == null || body.provider === "" ? "grok" : body.provider;
@@ -753,6 +886,129 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       const history = Array.isArray(body.history) ? body.history.filter(isHistory) : [];
       const context = directTurnContext(body, text, history, consultHelp, { model: primary.model, capabilities: selectedCapabilities });
       if (!context.ok) return json(context, 400);
+      const openRouterKey = requestedProvider === "nemotron" || requestedProvider === "openrouter"
+        ? process.env.OPENROUTER_API_KEY?.trim()
+        : undefined;
+      if ((requestedProvider === "nemotron" || requestedProvider === "openrouter") && !openRouterKey) {
+        return json({ ok: false, error: "OpenRouter is selected, but no OpenRouter key is connected. Nothing was sent.", provider: requestedProvider }, 503);
+      }
+      if ((requestedProvider === "nemotron" || requestedProvider === "openrouter") && shouldUseConnectedReadTools(text)) {
+        const hasPrivateContext = context.usedIds.length > 0
+          || (Array.isArray(body.memoryContext) && body.memoryContext.length > 0)
+          || [body.skillApplications, body.projectContext, body.projectInstructions, body.botKnowledge,
+            body.knowledgePassages, body.checkpoints].some(hasContextValue);
+        if (!hasPrivateContext) {
+          let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
+          try {
+            const { databaseConfigured } = await import("./mcp/registry-store.ts");
+            const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
+            extraTools = selectRelevantConnectedTools(await createAgentReadOnlyTools(userId, db), text);
+          } catch {
+            // No registry proof means no remote tools are advertised; normal provider chat remains available.
+          }
+          if (extraTools.length > 0) {
+            if (selectedCapabilities?.supportsTools !== true) {
+              return json({ ok: false, dispatched: false, provider: "openrouter",
+                error: "The selected OpenRouter model has no verified tool-calling capability in the current model catalogue. Choose a model marked as tool-capable; no tool or model request was sent." }, 409);
+            }
+            if (body.freeOnly === true && !isOpenRouterFreeModel(primary.model)) {
+              return json({ ok: false, dispatched: false, provider: "openrouter",
+                error: "Free-only mode requires an explicitly free OpenRouter model. No model or tool request was sent." }, 403);
+            }
+            if (isOpenRouterFreeModel(primary.model)) {
+              try {
+                const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
+                let snapshot = await readFinancialSnapshot(userId).catch(() => null);
+                let verified = snapshot?.verifiedFreeModels.some(row =>
+                  row.provider === "openrouter" && row.model === primary.model && Date.parse(row.expiresAt) > Date.now()) === true;
+                if (!verified) {
+                  const refreshed = await refreshVerifiedFreePricing(userId);
+                  snapshot = await readFinancialSnapshot(userId).catch(() => null);
+                  verified = refreshed.ok && snapshot?.verifiedFreeModels.some(row =>
+                    row.provider === "openrouter" && row.model === primary.model && Date.parse(row.expiresAt) > Date.now()) === true;
+                }
+                if (!verified) return json({ ok: false, dispatched: false, provider: "openrouter",
+                  error: "The selected OpenRouter free model could not be verified at zero price. No model or tool request was sent." }, 503);
+              } catch {
+                return json({ ok: false, dispatched: false, provider: "openrouter",
+                  error: "OpenRouter free pricing could not be verified. No model or tool request was sent." }, 503);
+              }
+            }
+            setPrimaryContext(context.messages, primary.model);
+            const blocked = await preflight(primaryDispatchContext, undefined, false);
+            if (blocked) return blocked;
+            return providerResponse(async (onDelta, signal) => {
+              const timed = boundAbortSignal(signal, Math.max(1_000, Math.min(chatTurnTimeoutMs(), 28_000)));
+              try {
+                const budgeted = createBudgetedAgentModel({
+                  ownerId: userId,
+                  apiKey: openRouterKey!,
+                  signal: timed.signal,
+                  provider: "openrouter",
+                  operationId: taskId,
+                  taskId,
+                  projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+                  options: { model: primary.model, temperature: 0.2, max_tokens: controls.controls.answerTokens ?? 500 },
+                  extraTools,
+                  includeBuiltinTools: false,
+                  freeOnly: body.freeOnly === true,
+                }, { onDispatch: markPrimaryDispatched });
+                const initialMessages: AgentMessage[] = [
+                  { role: "system", content: context.systemPrompt },
+                  ...context.history.map(message => message.role === "assistant"
+                    ? { role: "assistant" as const, content: message.content }
+                    : { role: "user" as const, content: message.content }),
+                  { role: "user", content: text },
+                ];
+                const result = budgeted.finish(await runBoundedAgent({
+                  ws: emptyWorkspace(),
+                  goal: text,
+                  model: budgeted.model,
+                  signal: timed.signal,
+                  autonomy: "ask",
+                  halted: false,
+                  approved: true,
+                  extraTools,
+                  includeBuiltinTools: false,
+                  initialMessages,
+                  deadlineMs: Math.max(1_000, Math.min(chatTurnTimeoutMs() - 1_000, 25_000)),
+                  beforeStep: async () => {
+                    const permission = await assertCurrentMemoryContext(userId, body);
+                    if (!permission.ok) throw new Error(permission.error);
+                  },
+                }));
+                if (result.ok && result.text) onDelta(result.text);
+                const lastRound = result.modelRounds.at(-1);
+                return {
+                  ok: result.ok,
+                  ...(result.ok ? { text: result.text } : { error: result.error || "The connected tool run did not complete." }),
+                  model: lastRound?.reportedModel || primary.model,
+                  provider: "openrouter",
+                  requestedModel: primary.model,
+                  requestId: lastRound?.requestId ?? null,
+                  usage: lastRound?.usage ?? null,
+                  modelRounds: result.modelRounds,
+                  toolLog: result.log,
+                  usedIds: context.usedIds,
+                  contextReceipt: context.contextReceipt,
+                  skillReceipts: context.skillReceipts,
+                  consultation,
+                  delivery: "buffered" as const,
+                  memorySaved: false,
+                  savedMemoryId: null,
+                };
+              } finally {
+                timed.cleanup();
+              }
+            }, result => result.ok ? {
+              text: "text" in result ? result.text : "", model: result.model, provider: result.provider, requestedModel: primary.model,
+              requestId: result.requestId ?? null, usage: result.usage ?? null, modelRounds: result.modelRounds,
+              toolLog: result.toolLog, usedIds: context.usedIds, contextReceipt: context.contextReceipt,
+              skillReceipts: context.skillReceipts, consultation, delivery: "buffered",
+            } : { error: "error" in result && result.error ? result.error : "The connected tool run did not complete.", provider: "openrouter", requestedModel: primary.model }, request.signal);
+          }
+        }
+      }
       if ((requestedProvider === "nemotron" || requestedProvider === "openrouter") && !process.env.OPENROUTER_API_KEY?.trim()) {
         return json({ ok: false, error: "OpenRouter is selected, but no OpenRouter key is connected. Nothing was sent.", provider: requestedProvider }, 503);
       }
@@ -786,12 +1042,114 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
         return json({
           ok: false,
           error: `${selected.id} cannot see images in this app. Choose Grok, or remove the attached images. Another provider is not substituted.`,
-          provider: selected.id,
+          provider: agentProviderForConnection(selected.id),
         }, 400);
       }
       const { haltIsOn } = await import("./halt.server");
       if ((await haltIsOn(userId)) || body.halted === true) return json({ ok: false, error: "Emergency stop is on. No new action can run." }, 403);
       const key = process.env[selected.id === "openai" ? "OPENAI_API_KEY" : selected.id === "anthropic" ? "ANTHROPIC_API_KEY" : selected.id === "gemini" ? "GEMINI_API_KEY" : "OPENROUTER_API_KEY"] ?? "";
+      if (selected.id === "openai" && shouldUseConnectedReadTools(typeof body.text === "string" ? body.text : "")) {
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        const history = Array.isArray(body.history) ? body.history.filter(isHistory) : [];
+        if (!text) return json({ ok: false, error: "Write a message first." }, 400);
+        const context = directTurnContext(body, text, history, consultHelp, { model: primary.model, capabilities: selectedCapabilities });
+        if (!context.ok) return json(context, 400);
+        const hasPrivateContext = context.usedIds.length > 0
+          || (Array.isArray(body.memoryContext) && body.memoryContext.length > 0)
+          || [body.skillApplications, body.projectContext, body.projectInstructions, body.botKnowledge,
+            body.knowledgePassages, body.checkpoints].some(hasContextValue);
+        if (!hasPrivateContext) {
+          let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
+          try {
+            const { databaseConfigured } = await import("./mcp/registry-store.ts");
+            const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
+            extraTools = selectRelevantConnectedTools(await createAgentReadOnlyTools(userId, db), text);
+          } catch {
+            // No registry proof means no remote schemas are advertised; ordinary chat remains available.
+          }
+          if (extraTools.length > 0) {
+            if (selectedCapabilities?.supportsTools !== true) {
+              return json({ ok: false, dispatched: false, provider: selected.id,
+                error: `The selected ${selected.id} model has no confirmed tool-calling capability in the current catalogue. Refresh model details or choose a model marked tool-capable; no tool definitions or model request were sent.` }, 409);
+            }
+            if (body.freeOnly === true) {
+              return json({ ok: false, dispatched: false, provider: selected.id,
+                error: "Free-only mode does not permit this OpenAI route. No model or tool request was sent." }, 403);
+            }
+            setPrimaryContext(context.messages, primary.model);
+            const blocked = await preflight(primaryDispatchContext, undefined, false);
+            if (blocked) return blocked;
+            return providerResponse(async (onDelta, signal) => {
+              const timed = boundAbortSignal(signal, Math.max(1_000, Math.min(chatTurnTimeoutMs(), 28_000)));
+              try {
+                const budgeted = createBudgetedAgentModel({
+                  ownerId: userId,
+                  apiKey: key,
+                  signal: timed.signal,
+                  provider: agentProviderForConnection(selected.id),
+                  operationId: taskId,
+                  taskId,
+                  projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+                  options: { model: primary.model, temperature: 0.2, max_tokens: controls.controls.answerTokens ?? 500 },
+                  extraTools,
+                  includeBuiltinTools: false,
+                }, { onDispatch: markPrimaryDispatched });
+                const initialMessages: AgentMessage[] = [
+                  { role: "system", content: context.systemPrompt },
+                  ...context.history.map(message => message.role === "assistant"
+                    ? { role: "assistant" as const, content: message.content }
+                    : { role: "user" as const, content: message.content }),
+                  { role: "user", content: text },
+                ];
+                const result = budgeted.finish(await runBoundedAgent({
+                  ws: emptyWorkspace(),
+                  goal: text,
+                  model: budgeted.model,
+                  signal: timed.signal,
+                  autonomy: "ask",
+                  halted: false,
+                  approved: true,
+                  extraTools,
+                  includeBuiltinTools: false,
+                  initialMessages,
+                  deadlineMs: Math.max(1_000, Math.min(chatTurnTimeoutMs() - 1_000, 25_000)),
+                  beforeStep: async () => {
+                    const permission = await assertCurrentMemoryContext(userId, body);
+                    if (!permission.ok) throw new Error(permission.error);
+                  },
+                }));
+                if (result.ok && result.text) onDelta(result.text);
+                const lastRound = result.modelRounds.at(-1);
+                return {
+                  ok: result.ok,
+                  ...(result.ok ? { text: result.text } : { error: result.error || "The connected tool run did not complete." }),
+                  model: lastRound?.reportedModel || primary.model,
+                  provider: agentProviderForConnection(selected.id),
+                  requestedModel: primary.model,
+                  requestId: lastRound?.requestId ?? null,
+                  usage: lastRound?.usage ?? null,
+                  modelRounds: result.modelRounds,
+                  toolLog: result.log,
+                  usedIds: context.usedIds,
+                  contextReceipt: context.contextReceipt,
+                  skillReceipts: context.skillReceipts,
+                  consultation,
+                  delivery: "buffered" as const,
+                  memorySaved: false,
+                  savedMemoryId: null,
+                };
+              } finally {
+                timed.cleanup();
+              }
+            }, result => result.ok ? {
+              text: "text" in result ? result.text : "", model: result.model, provider: result.provider, requestedModel: primary.model,
+              requestId: result.requestId ?? null, usage: result.usage ?? null, modelRounds: result.modelRounds,
+              toolLog: result.toolLog, usedIds: context.usedIds, contextReceipt: context.contextReceipt,
+              skillReceipts: context.skillReceipts, consultation, delivery: "buffered",
+            } : { error: "error" in result && result.error ? result.error : "The connected tool run did not complete.", provider: selected.id, requestedModel: primary.model }, request.signal);
+          }
+        }
+      }
       const history = Array.isArray(body.history)
         ? body.history.filter(isHistory).map((item) => ({ role: item.role, content: item.content }))
         : [];
@@ -821,6 +1179,110 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const keyed = resolveXaiInferenceApiKey(process.env);
     if (!keyed.ok) {
       return json({ ok: false, error: keyed.error, provider: "grok" }, 503);
+    }
+
+    // Give built-in Grok the same bounded read-only tools as a saved custom model.
+    // Any saved notes, retrieved knowledge, project instructions, skills or images
+    // keep this turn on the normal private-context path instead.
+    const hasSavedContext = prepared.assembled.usedIds.length > 0 ||
+      (Array.isArray(body.memoryContext) && body.memoryContext.length > 0) ||
+      [body.skillApplications, body.projectContext, body.projectInstructions, body.botKnowledge,
+        body.knowledgePassages, body.checkpoints].some(hasContextValue) || Boolean(consultHelp);
+    if (!prepared.images.length && !prepared.saveMemoryText && !hasSavedContext) {
+      let extraTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
+      try {
+        const { databaseConfigured } = await import("./mcp/registry-store.ts");
+        const db = databaseConfigured() ? await (await import("../db")).getSql() : null;
+        extraTools = selectRelevantConnectedTools(await createAgentReadOnlyTools(userId, db), typeof body.text === "string" ? body.text : "");
+      } catch {
+        // No registry proof means no remote tools are exposed; ordinary Grok chat remains available.
+      }
+      if (extraTools.length > 0) {
+        setPrimaryContext(prepared.assembled.messages, prepared.model);
+        const blocked = await preflight(primaryDispatchContext, undefined, false);
+        if (blocked) return blocked;
+        return providerResponse(async (onDelta, signal) => {
+          const timed = boundAbortSignal(signal, Math.max(1_000, Math.min(chatTurnTimeoutMs(), 28_000)));
+          try {
+            const budgeted = createBudgetedAgentModel({
+              ownerId: userId,
+              apiKey: keyed.key,
+              signal: timed.signal,
+              provider: "xai",
+              operationId: taskId,
+              taskId,
+              projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+              options: {
+                model: prepared.model,
+                temperature: prepared.modelTier.params.temperature,
+                max_tokens: prepared.modelTier.params.max_tokens,
+                reasoning_effort: prepared.modelTier.params.reasoning_effort,
+              },
+              extraTools,
+              includeBuiltinTools: false,
+            }, { onDispatch: markPrimaryDispatched });
+            const initialMessages = prepared.assembled.messages.map(message => ({
+              role: message.role,
+              content: message.content,
+            })) as AgentMessage[];
+            const result = budgeted.finish(await runBoundedAgent({
+              ws: emptyWorkspace(),
+              goal: typeof body.text === "string" ? body.text : "",
+              model: budgeted.model,
+              signal: timed.signal,
+              autonomy: "ask",
+              halted: false,
+              approved: true,
+              extraTools,
+              includeBuiltinTools: false,
+              initialMessages,
+              deadlineMs: Math.max(1_000, Math.min(chatTurnTimeoutMs() - 1_000, 25_000)),
+              beforeStep: async () => {
+                const permission = await assertCurrentMemoryContext(userId, body);
+                if (!permission.ok) throw new Error(permission.error);
+              },
+            }));
+            if (result.ok && result.text) onDelta(result.text);
+            const lastRound = result.modelRounds.at(-1);
+            return {
+              ok: result.ok,
+              ...(result.ok ? { text: result.text } : { error: result.error || "The connected tool run did not complete." }),
+              model: lastRound?.reportedModel || prepared.model,
+              provider: "xai",
+              requestedModel: prepared.model,
+              requestId: lastRound?.requestId ?? null,
+              usage: lastRound?.usage ?? null,
+              modelRounds: result.modelRounds,
+              toolLog: result.log,
+              usedIds: prepared.assembled.usedIds,
+              contextReceipt: prepared.assembled.contextReceipt,
+              skillReceipts: prepared.assembled.skillReceipts,
+              consultation,
+              delivery: "buffered" as const,
+              memorySaved: false,
+              savedMemoryId: null,
+            };
+          } finally {
+            timed.cleanup();
+          }
+        }, result => result.ok && "text" in result ? {
+          text: result.text,
+          model: result.model,
+          provider: result.provider,
+          requestedModel: prepared.model,
+          requestId: result.requestId ?? null,
+          usage: result.usage ?? null,
+          modelRounds: result.modelRounds,
+          toolLog: result.toolLog,
+          usedIds: result.usedIds,
+          contextReceipt: result.contextReceipt,
+          skillReceipts: result.skillReceipts,
+          consultation,
+          delivery: result.delivery,
+          memorySaved: result.memorySaved,
+          savedMemoryId: result.savedMemoryId,
+        } : {}, request.signal);
+      }
     }
     setPrimaryContext(prepared.assembled.messages, prepared.model);
     const blocked = await preflight();
@@ -913,7 +1375,25 @@ async function validateHelperConfiguration(userId: string, id: string, text: str
   const selected = validatePrimaryConfiguration({ provider: id, requestedModel: id === "grok" ? requestedGrokModel : undefined, text, imageCount: 0, controls: {}, memory: "off", xai: id === "grok" ? resolveXaiInferenceApiKey(process.env) : { ok: false } }, process.env);
   if (!selected.ok) return selected;
   const readiness = await validateEnvironmentModel(userId, selected.provider, selected.model, { outputTokens: id === "grok" || id === "anthropic" ? 400 : undefined });
-  return readiness.ok ? selected : readiness;
+  if (!readiness.ok) return readiness;
+  if (id === "nemotron" || isOpenRouterFreeModel(selected.model)) {
+    try {
+      const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
+      let snapshot = await readFinancialSnapshot(userId).catch(() => null);
+      let verified = snapshot?.verifiedFreeModels.some(row =>
+        row.provider === "openrouter" && row.model === selected.model && Date.parse(row.expiresAt) > Date.now()) === true;
+      if (!verified) {
+        const refreshed = await refreshVerifiedFreePricing(userId);
+        snapshot = await readFinancialSnapshot(userId).catch(() => null);
+        verified = refreshed.ok && snapshot?.verifiedFreeModels.some(row =>
+          row.provider === "openrouter" && row.model === selected.model && Date.parse(row.expiresAt) > Date.now()) === true;
+      }
+      if (!verified) return { ok: false, error: "The OpenRouter helper model is not verified at zero price. No helper call was sent." };
+    } catch {
+      return { ok: false, error: "OpenRouter free pricing could not be verified. No helper call was sent." };
+    }
+  }
+  return selected;
 }
 
 export async function callFleetProvider(userId: string, id: string, requestText: string, onDispatch: () => void, signal: AbortSignal, options: { operationId: string; tier?: import("./model-tiers.ts").ModelTier; freeOnly: boolean }): Promise<ConsultReply> {

@@ -66,7 +66,7 @@ describe("model consult", () => {
     assert.deepEqual(called, ["openai", "openrouter", "nemotron"]);
     assert.deepEqual(help.filter((item) => item.ok).map((item) => item.id), ["openai", "nemotron"]);
     const instruction = orchestratorInstruction(planned.plan, help);
-    assert.match(instruction, /You are EVE/);
+    assert.match(instruction, /Your identity is Adrian’s Mind OS/);
     assert.match(instruction, /openrouter/);
     assert.equal(instruction.includes("You are Grok"), false);
     assert.equal(ADRIAN_MIND_IDENTITY.includes("You are Grok"), false);
@@ -82,6 +82,8 @@ it("C2 AA044/090: simple requests make no helper calls, and paid helpers require
   const modules = builtinModules({ grokConfigured: true, providers: { openai: true, openrouter: true }, openrouterModel: "vendor/free:free" });
   const direct = planModelConsult({ orchestrator: "grok", modules, question: "Hello" });
   assert.equal(direct.ok && direct.plan.helpers.length, 0);
+  const longRoutine = planModelConsult({ orchestrator: "grok", modules, question: "Please restate this routine information. ".repeat(30) });
+  assert.equal(longRoutine.ok && longRoutine.plan.helpers.length, 0);
   const complex = planModelConsult({ orchestrator: "grok", modules, question: "Review the implementation and test failure paths" });
   assert.equal(complex.ok && complex.plan.helpers.length, 2);
   if (complex.ok) {
@@ -194,6 +196,20 @@ it("reports every explicitly selected helper through synthesis beyond the initia
   const report = await collectConsultReport(planned.plan, async id => ({ ok: true, text: "Evidence from " + id }));
   assert.equal(report.attempts.length, 8);
   assert.equal(report.help.length, 8);
+});
+
+it("defaults to the connected free route while preserving explicit owner selection", async () => {
+  const { CONSULT_MODEL_KEY, loadConsultModel } = await import("./model-consult.ts");
+  const modules = [
+    { id: "grok", label: "Grok", connected: true, cost: "paid-or-unknown" as const },
+    { id: "openai", label: "OpenAI", connected: true, cost: "paid-or-unknown" as const },
+    { id: "nemotron", label: "Nemotron", connected: true, cost: "free" as const },
+    { id: "ollama", label: "Local", connected: true, cost: "local" as const },
+  ];
+  assert.equal(loadConsultModel(null, modules), "nemotron");
+  const storage = { getItem: (key: string) => key === CONSULT_MODEL_KEY ? "grok" : null };
+  assert.equal(loadConsultModel(storage, modules), "grok");
+  assert.equal(loadConsultModel(null, modules.filter((item) => item.id !== "nemotron" && item.id !== "ollama")), "grok");
 });
 
 it("keeps a stored phone model that is not in the connected list", async () => {

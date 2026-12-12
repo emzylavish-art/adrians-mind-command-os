@@ -3,12 +3,26 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
-import { createBudgetedAgentModel, type AgentDispatchDependencies } from "./agent-model-dispatch.server.ts";
+import { agentProviderForConnection, createBudgetedAgentModel, usesSavedWorkspaceContext, type AgentDispatchDependencies } from "./agent-model-dispatch.server.ts";
 import { runBoundedAgent } from "./agent.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { DEFAULT_FINANCIAL_POLICY, type FinancialPolicy } from "./financial-policy.ts";
 import { approveFinancialRequest, readFinancialSnapshot, saveFinancialPolicy } from "./financial-policy.server.ts";
 import { readDispatchPolicy, reserveOwnerDispatch, settleOwnerDispatch } from "./dispatch-controls.server.ts";
+
+test("Files search is treated as saved workspace context at every model-dispatch guard", () => {
+  assert.equal(usesSavedWorkspaceContext([{ role: "tool", toolCallId: "files-1", name: "search_files", content: "synthetic file result" }]), true);
+  assert.equal(usesSavedWorkspaceContext([{ role: "tool", toolCallId: "notes-1", name: "search_notes", content: "synthetic note result" }]), true);
+  assert.equal(usesSavedWorkspaceContext([{ role: "tool", toolCallId: "mcp-1", name: "mcp_docs_search", content: "synthetic remote result" }]), false);
+});
+
+test("saved BYOK host mappings preserve canonical provider identity in Agent receipts", () => {
+  assert.equal(agentProviderForConnection("groq"), "groq");
+  assert.equal(agentProviderForConnection("openrouter"), "openrouter");
+  assert.equal(agentProviderForConnection("openai"), "openai");
+  assert.equal(agentProviderForConnection("xai"), "xai");
+  assert.equal(agentProviderForConnection("custom:11111111-1111-4111-8111-111111111111"), "custom");
+});
 
 const pg = new PGlite();
 function sqlFor(db: Pick<PGlite, "query"> & Partial<Pick<PGlite, "transaction">>): Sql {
@@ -212,6 +226,44 @@ test("the HTTP agent mounts the guarded per-round adapter and returns receipts w
   assert.doesNotMatch(source, /fetch\("https:\/\/api\.x\.ai/);
 });
 
+test("server-managed Groq dispatch uses the selected Groq model, exact endpoint and tool schema", async () => {
+  const controller = createBudgetedAgentModel({
+    ownerId: "groq-agent-fixture-owner", apiKey: "fixture-groq-key", signal: signal(), provider: "groq",
+    options: { model: "llama-3.3-70b-versatile", temperature: 0.2, max_tokens: 500 }, operationId: "groq-agent-fixture",
+    extraTools: [{ name: "mcp_docs_search", description: "Read-only docs search", parameters: { type: "object", properties: { query: { type: "string" } } }, run: async () => ({ ok: true, text: "docs" }) }],
+    includeBuiltinTools: false,
+  }, {
+    halt: async () => "off", memory: async () => ({ ok: true }), catalogue: async (_owner, model, requirements) => {
+      assert.equal(model, "llama-3.3-70b-versatile"); assert.equal(requirements.tools, true); return { ok: true };
+    },
+    resolveKey: () => ({ ok: true, key: "fixture-groq-key" }), reserve: async () => ({ ok: true, reservationId: "groq-reservation" }), settle: async () => {},
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
+      assert.equal(init?.redirect, "error");
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fixture-groq-key");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, "llama-3.3-70b-versatile");
+      assert.deepEqual(body.tools.map((tool: { function: { name: string } }) => tool.function.name), ["mcp_docs_search"]);
+      return Response.json({ model: "llama-3.3-70b-versatile", choices: [{ message: { content: "Groq fixture answer" } }] }, { headers: { "x-request-id": "groq-request-fixture" } });
+    },
+  });
+  const answer = await controller.model({ messages: [{ role: "user", content: "Search docs" }], signal: signal() });
+  assert.equal(answer.text, "Groq fixture answer");
+  const receipt = controller.finish({ ok: true, text: answer.text, log: [] }).modelRounds[0]!;
+  assert.equal(receipt.provider, "groq");
+  assert.equal(receipt.requestId, "groq-request-fixture");
+});
+
+test("the interactive HTTP agent requires the owner-saved Groq BYOK connection and never uses a global key", () => {
+  const source = readFileSync(new URL("./agent-run.server.ts", import.meta.url), "utf8");
+  assert.match(source, /"grok", "groq", "openai", "nemotron", "openrouter"/);
+  assert.match(source, /agentProvider === "groq" && !savedProviderSelection/);
+  assert.match(source, /owner.s encrypted API connection/i);
+  assert.doesNotMatch(source, /process\.env\.GROQ_API_KEY/);
+  assert.doesNotMatch(source, /GROQ_AGENT_MODEL/);
+  assert.match(source, /agentProvider !== "openrouter"/);
+});
+
 test("the free Nemotron agent route uses OpenRouter tools with no provider fallback", async () => {
   let called = false;
   const controller = createBudgetedAgentModel({
@@ -234,6 +286,120 @@ test("the free Nemotron agent route uses OpenRouter tools with no provider fallb
   assert.equal(called, true);
   assert.equal(controller.finish({ ok: true, text: answer.text, log: [] }).modelRounds[0]?.provider, "openrouter");
 });
+
+test("OpenAI tool-capable model runs the same bounded connected read tool loop", async () => {
+  let calls = 0, reservations = 0;
+  const toolName = "mcp_gmail_list_messages";
+  const extraTools = [{
+    name: toolName,
+    description: "Read-only connected tool on Gmail: list inbox messages",
+    parameters: { type: "object", properties: { query: { type: "string" } }, additionalProperties: false },
+    run: async (args: Record<string, unknown>) => {
+      assert.equal(args.query, "unread");
+      return { ok: true, text: "Two unread messages." };
+    },
+  }];
+  const controller = createBudgetedAgentModel({
+    ownerId: "openai-agent-fixture-owner",
+    apiKey: "fixture-openai-key",
+    signal: signal(),
+    provider: "openai",
+    options: { model: "gpt-fixture-tools", temperature: 0.2, max_tokens: 500 },
+    operationId: "openai-connected-tool-loop",
+    extraTools,
+    includeBuiltinTools: false,
+  }, {
+    halt: async () => "off",
+    memory: async () => ({ ok: true }),
+    catalogue: async () => ({ ok: true }),
+    resolveKey: () => ({ ok: true, key: "fixture-openai-key" }),
+    reserve: async () => ({ ok: true, reservationId: `openai-reservation-${++reservations}` }),
+    settle: async () => {},
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://api.openai.com/v1/chat/completions");
+      assert.equal(init?.redirect, "error");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, "gpt-fixture-tools");
+      assert.equal(body.tools[0].function.name, toolName);
+      calls++;
+      if (calls === 1) return Response.json({
+        model: "gpt-fixture-tools-reported",
+        choices: [{ message: { content: "", tool_calls: [{
+          id: "call-openai-gmail-1",
+          type: "function",
+          function: { name: toolName, arguments: '{"query":"unread"}' },
+        }] } }],
+      }, { headers: { "x-request-id": "openai-tool-round-1" } });
+      const toolResult = body.messages.find((message: { role: string; tool_call_id?: string }) =>
+        message.role === "tool" && message.tool_call_id === "call-openai-gmail-1");
+      assert.ok(toolResult, "the OpenAI tool_call_id and the tool result must round-trip");
+      assert.equal(toolResult.content, "Two unread messages.");
+      return Response.json({
+        model: "gpt-fixture-tools-reported",
+        choices: [{ message: { content: "There are two unread messages.", tool_calls: [] } }],
+      }, { headers: { "x-request-id": "openai-tool-round-2" } });
+    },
+  });
+  const result = controller.finish(await runBoundedAgent({
+    ws: emptyWorkspace(),
+    goal: "Find my unread emails in Gmail",
+    model: controller.model,
+    signal: signal(),
+    autonomy: "ask",
+    halted: false,
+    approved: true,
+    extraTools,
+    includeBuiltinTools: false,
+    initialMessages: [{ role: "user", content: "Find my unread emails in Gmail" }],
+  }));
+  assert.equal(result.ok, true);
+  assert.equal(result.text, "There are two unread messages.");
+  assert.equal(calls, 2);
+  assert.deepEqual(result.modelRounds.map(row => row.provider), ["openai", "openai"]);
+  assert.deepEqual(result.modelRounds.map(row => row.requestId), ["openai-tool-round-1", "openai-tool-round-2"]);
+  assert.equal(result.log.length, 1);
+  assert.equal(result.log[0]!.tool, toolName);
+  assert.equal(result.log[0]!.ok, true);
+});
+
+test("Groq agent dispatch refuses global credentials and requires an owner-saved BYOK connection", async t => {
+  const priorGroqKey = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "synthetic-global-groq-key";
+  t.after(() => { if (priorGroqKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = priorGroqKey; });
+  let calls = 0, reservations = 0;
+  const controller = createBudgetedAgentModel({
+    ownerId: "groq-agent-fixture-owner",
+    apiKey: "fixture-global-key-that-must-not-be-used",
+    signal: signal(),
+    provider: "groq",
+    options: { model: "llama-fixture", temperature: 0.2, max_tokens: 500 },
+    operationId: "groq-global-key-refusal",
+    includeBuiltinTools: false,
+  }, {
+    halt: async () => "off",
+    memory: async () => ({ ok: true }),
+    catalogue: async () => ({ ok: true }),
+    reserve: async () => { reservations++; return { ok: true, reservationId: "must-not-reserve" }; },
+    settle: async () => {},
+    fetchImpl: async () => { calls++; throw new Error("The global key route must never dispatch."); },
+  });
+  const result = controller.finish(await runBoundedAgent({
+    ws: emptyWorkspace(),
+    goal: "Answer with the selected Groq connection",
+    model: controller.model,
+    signal: signal(),
+    autonomy: "ask",
+    halted: false,
+    approved: true,
+    includeBuiltinTools: false,
+    initialMessages: [{ role: "user", content: "Answer with the selected Groq connection" }],
+  }));
+  assert.equal(result.ok, false);
+  assert.match(result.error || result.text, /owner-saved encrypted provider connection/);
+  assert.equal(calls, 0);
+  assert.equal(reservations, 0);
+});
+
 
 for (const change of ["scope", "removed", "replacement", "moved", "archived", "edited", "permission", "unchanged", "unrelated"] as const) test(`V-006 retained note: ${change} during second reservation is checked before dispatch`, async () => {
   const id = await owner();

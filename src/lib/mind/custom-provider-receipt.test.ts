@@ -4,6 +4,7 @@ import * as fixtureAiProviderStream from "./ai-provider-stream.ts";
 import * as fixtureProviderCallStream from "./provider-call-stream.ts";
 import * as fixtureProviderUsage from "./provider-usage.ts";
 import * as fixtureProviderDependencies from "./provider-dependencies.ts";
+import * as fixtureAgent from "./agent.ts";
 import * as fixtureModelCapabilities from "./model-capabilities.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -30,7 +31,7 @@ function customFixture(input: { dns?: boolean; credential?: string; row?: boolea
     "./model-capabilities.ts": fixtureModelCapabilities,
 
     "node:crypto": { randomUUID }, "./ai-provider-native.ts": native, "./provider-catalog.ts": catalogue,
-    "./provider-receipt.ts": receipt, "./stream.ts": { reportedModel },
+    "./provider-receipt.ts": receipt, "./stream.ts": { reportedModel }, "./agent.ts": fixtureAgent,
     "../db.ts": { getSql: async () => ({ query: async (sql: string) => sql.startsWith("select") && input.row !== false ? [record] : [] }) },
     "./connectors/crypto.ts": { connectorTokenSecretStatus: () => ({ ok: true }), decryptSecret: () => "fixture-only", encryptSecret: () => "encrypted-fixture" },
     "./mcp/http-dns-pin.ts": {

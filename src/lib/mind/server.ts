@@ -814,7 +814,16 @@ export const mcpRegistryTools = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { listRegistryTools, databaseConfigured } = await import("./mcp/registry");
     const db = databaseConfigured() ? await (await import("../db")).getSql() : null;
-    return { tools: await listRegistryTools(context.userId, undefined, { registryDb: db }) };
+    const tools = await listRegistryTools(context.userId, undefined, { registryDb: db });
+    // This is deliberately separate from discovered MCP tools: it reports the
+    // exact owner-scoped read-only capabilities currently admitted to the model loop.
+    const { createAgentReadOnlyTools } = await import("./agent-connected-tools.server.ts");
+    const modelTools = await createAgentReadOnlyTools(context.userId, db);
+    const capabilities = modelTools.flatMap(tool => tool.capability ? [{
+      ...tool.capability,
+      sideEffects: [...tool.capability.sideEffects],
+    }] : []);
+    return { tools, capabilities };
   });
 
 export const mcpRegistryCall = createServerFn({ method: "POST" })
@@ -970,10 +979,50 @@ export const readOperatorService = createServerFn({ method: "POST" })
 /** Public catalog metadata, fetched from a fixed registry origin without account credentials. */
 export const readConnectorRegistryPage = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
-  .validator((input: { query: string; cursor: string }) => input)
+  .validator((input: { query: string; cursor: string; updatedSince?: string }) => ({
+    query: typeof input?.query === "string" ? input.query : "",
+    cursor: typeof input?.cursor === "string" ? input.cursor : "",
+    updatedSince: typeof input?.updatedSince === "string" ? input.updatedSince : undefined,
+  }))
   .handler(async ({ data, context }) => {
-    if (!data || typeof data.query !== "string" || typeof data.cursor !== "string" || data.query.length > 200 || data.cursor.length > 600) return { ok: false as const, error: "Invalid directory query." };
+    if (!data || data.query.length > 200 || data.cursor.length > 600) return { ok: false as const, error: "Invalid directory query." };
     if (!await allowMindRequest("mcp-public-directory", context.userId, 40)) return { ok: false as const, error: "Too many directory requests. Try again shortly." };
     const { fetchPublicRegistryPage } = await import("./connector-directory.server");
-    return fetchPublicRegistryPage(data.query, data.cursor);
+    return fetchPublicRegistryPage(data.query, data.cursor, fetch, data.updatedSince);
+  });
+
+/** Live source-backed component metadata. Upstream package code is never imported or executed. */
+export const readComponentDiscoveryCatalog = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input: { refresh?: boolean }) => ({ refresh: input?.refresh === true }))
+  .handler(async ({ data, context }) => {
+    if (!await allowMindRequest("component-discovery-catalog", context.userId, 20)) return { ok: false as const, error: "Component catalogue refresh is rate limited. Try again shortly." };
+    const { readLiveComponentCatalog } = await import("./connector-catalog.server");
+    return readLiveComponentCatalog({ refresh: data.refresh });
+  });
+
+/** Live API-spec metadata. Specifications remain discovery-only until an adapter is reviewed. */
+export const readApiDiscoveryCatalog = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input: { refresh?: boolean }) => ({ refresh: input?.refresh === true }))
+  .handler(async ({ data, context }) => {
+    if (!await allowMindRequest("api-discovery-catalog", context.userId, 20)) return { ok: false as const, error: "API catalogue refresh is rate limited. Try again shortly." };
+    const { readLiveApiDirectory } = await import("./connector-catalog.server");
+    return readLiveApiDirectory({ refresh: data.refresh });
+  });
+
+/** Broad public NPM metadata search; results are discoveries, never automatically installed. */
+export const searchPublicIntegrationPackages = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .validator((input: { query: string; offset?: number }) => ({
+    query: typeof input?.query === "string" ? input.query : "",
+    offset: typeof input?.offset === "number" ? input.offset : 0,
+  }))
+  .handler(async ({ data, context }) => {
+    if (data.query.trim().length < 2 || data.query.length > 120 || !Number.isSafeInteger(data.offset) || data.offset < 0 || data.offset > 500) {
+      return { ok: false as const, error: "Enter a valid package search query." };
+    }
+    if (!await allowMindRequest("public-npm-integration-search", context.userId, 20)) return { ok: false as const, error: "Package discovery is rate limited. Try again shortly." };
+    const { searchPublicNpmIntegrations } = await import("./connector-catalog.server");
+    return searchPublicNpmIntegrations(data.query, data.offset);
   });

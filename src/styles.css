@@ -7584,3 +7584,469 @@ html[data-theme="light"] .main-stage .connector-tool-manager li.rounded-panel {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+
+/* Connections / Plugins: focused toolbar, owner-state summary and scrollable source rail. */
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-toolbar {
+  display: grid;
+  grid-template-columns: auto minmax(12rem, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-search {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__icon {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 0.9rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  color: var(--mind-muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input {
+  min-width: 0;
+  padding-left: 2.65rem !important;
+  border-color: color-mix(in srgb, var(--mind-border) 82%, var(--mind-accent) 18%) !important;
+  background: color-mix(in srgb, var(--mind-elevated) 94%, var(--mind-accent) 6%) !important;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input:focus {
+  border-color: var(--mind-accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mind-accent) 16%, transparent);
+  outline: none;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-top: 0.7rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary > span {
+  display: inline-flex;
+  min-height: 2rem;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--mind-border) 84%, var(--mind-accent) 16%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mind-elevated) 95%, var(--mind-accent) 5%);
+  color: var(--mind-muted);
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary strong {
+  color: var(--mind-copy);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary small {
+  font-size: inherit;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-chips > span {
+  display: inline-flex;
+  min-height: 1.75rem;
+  align-items: center;
+  padding: 0.2rem 0.58rem;
+  border: 1px solid var(--mind-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mind-elevated) 94%, var(--mind-accent) 6%);
+  color: var(--mind-muted);
+  font-size: 0.68rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-tabs {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mind-border) transparent;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x proximity;
+}
+.main-stage [aria-label="Connector directory"] .integration-source-tabs > button {
+  scroll-snap-align: start;
+}
+@media (max-width: 680px) {
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "search search"
+      "browse add";
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search { grid-area: search; }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-browse { grid-area: browse; }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-add { grid-area: add; }
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-summary { gap: 0.4rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .main-stage [data-testid="plugins-pane"] .plugin-marketplace-search__input {
+    transition: none;
+  }
+  .main-stage [aria-label="Connector directory"] .integration-source-tabs > button {
+    scroll-behavior: auto;
+  }
+}
+
+
+/* Saved connector state is a first-class status, not a muted label. */
+.main-stage [data-testid="plugins-pane"] .plugin-link__state {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 1.65rem;
+  align-items: center;
+  padding: 0.2rem 0.58rem;
+  border: 1px solid var(--mind-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mind-elevated) 92%, var(--mind-accent) 8%);
+  color: var(--mind-muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="connected"] {
+  border-color: color-mix(in srgb, #22c55e 36%, var(--mind-border));
+  background: color-mix(in srgb, #16a34a 12%, var(--mind-elevated));
+  color: color-mix(in srgb, #22c55e 76%, var(--mind-copy));
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="attention"] {
+  border-color: color-mix(in srgb, #f59e0b 42%, var(--mind-border));
+  background: color-mix(in srgb, #f59e0b 12%, var(--mind-elevated));
+  color: color-mix(in srgb, #d97706 78%, var(--mind-copy));
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="error"] {
+  border-color: color-mix(in srgb, #ef4444 40%, var(--mind-border));
+  background: color-mix(in srgb, #ef4444 12%, var(--mind-elevated));
+  color: color-mix(in srgb, #ef4444 78%, var(--mind-copy));
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="off"] {
+  border-style: dashed;
+  color: var(--mind-muted);
+}
+.main-stage [data-testid="plugins-pane"] .plugin-link__state[data-state="setup"] {
+  border-color: color-mix(in srgb, var(--mind-accent) 34%, var(--mind-border));
+}
+
+
+/* Plugins & Integrations — responsive control-center layout. */
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15.5rem, 19rem);
+  align-items: start;
+  gap: 1rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-main,
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-discovery-hero {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: clamp(1rem, 2vw, 1.5rem);
+  border: 1px solid color-mix(in srgb, var(--mind-accent) 34%, var(--mind-border));
+  border-radius: 1.1rem;
+  background:
+    radial-gradient(ellipse at 88% 15%, color-mix(in srgb, var(--mind-accent) 25%, transparent), transparent 48%),
+    linear-gradient(120deg, color-mix(in srgb, var(--mind-elevated) 96%, var(--mind-accent) 4%), var(--mind-elevated));
+}
+.main-stage [data-testid="plugins-pane"] .plugins-discovery-hero h2 {
+  margin: 0.2rem 0;
+  font-size: clamp(1.15rem, 2vw, 1.55rem);
+  font-weight: 760;
+  letter-spacing: -0.035em;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-discovery-hero p:last-child {
+  max-width: 42rem;
+  margin: 0;
+  color: var(--mind-muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-eyebrow {
+  color: var(--mind-accent);
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.13em;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-hero-mark {
+  display: grid;
+  width: 3.5rem;
+  height: 3.5rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--mind-accent) 36%, var(--mind-border));
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--mind-accent) 18%, var(--mind-elevated));
+  color: var(--mind-accent);
+  font-size: 2rem;
+  box-shadow: 0 0 2rem color-mix(in srgb, var(--mind-accent) 18%, transparent);
+}
+.main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+  position: sticky;
+  top: 1rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-rail-card {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--mind-border);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--mind-elevated) 96%, var(--mind-accent) 4%);
+  box-shadow: 0 12px 36px color-mix(in srgb, #000 12%, transparent);
+}
+.main-stage [data-testid="plugins-pane"] .plugins-rail-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-rail-heading h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 760;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-rail-heading p,
+.main-stage [data-testid="plugins-pane"] .plugins-rail-footnote {
+  margin: 0.15rem 0 0;
+  color: var(--mind-muted);
+  font-size: 0.68rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-live-dot,
+.main-stage [data-testid="plugins-pane"] .plugins-status-pulse {
+  width: 0.58rem;
+  height: 0.58rem;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--mind-accent);
+  box-shadow: 0 0 0 0.28rem color-mix(in srgb, var(--mind-accent) 14%, transparent);
+}
+.main-stage [data-testid="plugins-pane"] .plugins-connection-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem 0.35rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-connection-item {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  justify-items: center;
+  gap: 0.35rem;
+  color: var(--mind-muted);
+  font-size: 0.64rem;
+  text-align: center;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-connection-item .service-mark {
+  width: 2.25rem;
+  height: 2.25rem;
+  object-fit: contain;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-connection-item i {
+  position: absolute;
+  top: -0.1rem;
+  right: 0.38rem;
+  width: 0.48rem;
+  height: 0.48rem;
+  border: 2px solid var(--mind-elevated);
+  border-radius: 50%;
+  background: #22c55e;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-rail-link {
+  display: flex;
+  width: 100%;
+  min-height: 2.5rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 0.45rem;
+  color: var(--mind-accent);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-quick-action {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.65rem 0;
+  border-top: 1px solid var(--mind-border);
+  text-align: left;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-quick-action > span:nth-child(2) {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 0.15rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-quick-action strong {
+  font-size: 0.76rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-quick-action small {
+  color: var(--mind-muted);
+  font-size: 0.65rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-quick-action > b {
+  color: var(--mind-accent);
+  font-size: 1.25rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-quick-icon {
+  display: grid;
+  width: 2.1rem;
+  height: 2.1rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--mind-border);
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, var(--mind-accent) 12%, var(--mind-elevated));
+  color: var(--mind-accent);
+  font-size: 1rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-status-total {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-status-total strong {
+  font-size: 1.7rem;
+  letter-spacing: -0.05em;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-status-total span,
+.main-stage [data-testid="plugins-pane"] .plugins-status-metrics small {
+  color: var(--mind-muted);
+  font-size: 0.68rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-status-track {
+  height: 0.4rem;
+  overflow: hidden;
+  margin: 0.55rem 0 0.8rem;
+  border-radius: 999px;
+  background: var(--mind-border);
+}
+.main-stage [data-testid="plugins-pane"] .plugins-status-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--mind-accent), #38bdf8);
+}
+.main-stage [data-testid="plugins-pane"] .plugins-status-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-status-metrics > span {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.55rem 0.35rem;
+  border: 1px solid var(--mind-border);
+  border-radius: 0.65rem;
+  text-align: center;
+}
+.main-stage [data-testid="plugins-pane"] .plugins-status-metrics strong {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card {
+  min-height: 12.5rem;
+  padding: 0.9rem;
+  border: 1px solid var(--mind-border);
+  border-radius: 0.9rem;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--mind-elevated) 96%, var(--mind-accent) 4%), var(--mind-elevated));
+  transition: border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card:hover {
+  border-color: color-mix(in srgb, var(--mind-accent) 55%, var(--mind-border));
+  box-shadow: 0 10px 28px color-mix(in srgb, #000 13%, transparent);
+  transform: translateY(-2px);
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card > .connector-brand-mark {
+  width: 2.65rem;
+  height: 2.65rem;
+  flex: 0 0 auto;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card > div {
+  width: 100%;
+}
+.main-stage [aria-label="Connector directory"] .integration-category-rail {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mind-border) transparent;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x proximity;
+}
+.main-stage [aria-label="Connector directory"] .integration-category-rail > button {
+  scroll-snap-align: start;
+}
+@media (max-width: 1180px) {
+  .main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+    position: static;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .main-stage [data-testid="plugins-pane"] .plugins-discovery-hero {
+    align-items: flex-start;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugins-hero-mark {
+    width: 2.6rem;
+    height: 2.6rem;
+    font-size: 1.5rem;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugins-dashboard-rail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Dashboard 3D charts: preserve readable labels and bars in the light theme.
+   Later shared chart rules otherwise restore low-contrast dark-theme colors. */
+html[data-theme="light"] .dash3d-chart-card svg rect,
+html[data-theme="light"] .dash3d-chart-card svg path {
+  fill: #3f3f46 !important;
+  stroke: #52525b !important;
+}
+html[data-theme="light"] .dash3d-chart-card svg text,
+html[data-theme="light"] .dash3d-charts-panel .dash3d-muted,
+html[data-theme="light"] .dash3d-chart-card .dash3d-muted {
+  fill: #52525b !important;
+  color: #52525b !important;
+}
+html[data-theme="light"] .dash3d-chart-card svg line {
+  stroke: rgb(63 63 70 / 0.32) !important;
+}

@@ -13,6 +13,8 @@ export type ApiListing = {
   category: string;
   logo: string;
   specification: string;
+  description?: string;
+  version?: string;
 };
 
 export const registryOrigin = "https://registry.modelcontextprotocol.io";
@@ -30,7 +32,7 @@ export function componentPublisherImage(raw: string | undefined): string {
   catch { return ""; }
 }
 export type DirectoryOauthName = "Notion" | "GitHub" | "Vercel" | "Gmail" | "Google Drive" | "Google Calendar" | "YouTube";
-export type DirectoryModelName = "OpenAI" | "Gemini" | "OpenRouter" | "Claude" | "Grok" | "Nemotron";
+export type DirectoryModelName = "OpenAI" | "Gemini" | "OpenRouter" | "Claude" | "Grok" | "Groq" | "Nemotron";
 
 /** Explicitly selectable discovery entry, not a credential or a silent replacement for older selections. */
 export const NEMOTRON_TEST_MODEL = "nvidia/nemotron-3.5-lightning:free";
@@ -44,6 +46,7 @@ export function knownBrandLogo(host: string | undefined): string {
     "api.openai.com": "openai", "openai.com": "openai", "chatgpt.com": "openai",
     "api.anthropic.com": "claude", "anthropic.com": "claude", "claude.ai": "claude",
     "api.x.ai": "grok", "x.ai": "grok", "grok.com": "grok",
+    "api.groq.com": "groq", "groq.com": "groq",
     "generativelanguage.googleapis.com": "gemini", "aistudio.google.com": "gemini", "gemini.google.com": "gemini",
     "openrouter.ai": "openrouter", "api.github.com": "github", "github.com": "github",
     "api.notion.com": "notion", "notion.so": "notion", "www.notion.so": "notion",
@@ -80,10 +83,15 @@ export const publisherConnectors = [
   {"title":"Tailscale","keywords":"Tailscale Developer Private network management with scoped authorization.","category":"Developer","logo":"/brand/logos/catalog/tailscale.svg","endpoint":"","website":"https://tailscale.com/kb/1134/api","description":"Private network management with scoped authorization."},
   {"title":"ElevenLabs","keywords":"ElevenLabs Creativity Speech synthesis, audio and voice services.","category":"Creativity","logo":"/brand/logos/catalog/elevenlabs.svg","endpoint":"","website":"https://elevenlabs.io/docs","description":"Speech synthesis, audio and voice services."},
   {"title":"Zoom","keywords":"Zoom Communication Meeting and scheduling integrations.","category":"Communication","logo":"/brand/logos/catalog/zoom.svg","endpoint":"","website":"https://developers.zoom.us/docs/","description":"Meeting and scheduling integrations."},
+  {"title":"Hyperbrowser","keywords":"hyperbrowser hyper browser hyperbroswer cloud browser browser sessions Playwright Puppeteer CDP screenshots","category":"Browser automation","logo":"https://www.hyperbrowser.ai/favicon.ico","endpoint":"","website":"https://www.hyperbrowser.ai/","description":"Cloud-hosted Chrome browser sessions, browser automation and web extraction through the official SDK/API. Requires a Hyperbrowser account/API key and a server-side adapter; this listing does not connect or execute the browser."},
+  {"title":"Hyperbrowser MCP (local stdio)","keywords":"hyperbrowser hyper browser mcp local stdio npx hyperbrowser-mcp scrape crawl webpage screenshot browser agent","category":"Browser automation","logo":"https://www.hyperbrowser.ai/favicon.ico","endpoint":"","website":"https://github.com/hyperbrowserai/mcp","description":"Hyperbrowser's MCP server exposes webpage scraping, crawling, structured extraction and browser-agent tools. It runs locally over stdio with a Hyperbrowser API key; this Mind OS remote-HTTP form cannot connect it directly until a reviewed local stdio bridge is installed."},
+  {"title":"Tiny Browser (Chrome extension bridge)","keywords":"tiny browser tiny-browser browser automation Chrome extension local HTTP REST WebSocket bridge screenshot","category":"Browser automation","logo":"https://github.com/TheAdamLabs.png?size=96","endpoint":"","website":"https://github.com/TheAdamLabs/tiny-browser","description":"Chrome extension plus a local Node HTTP/WebSocket bridge and CLI that can control a browser tab. Requires local installation, a running bridge on the same computer and shell access for its CLI; it is not a hosted service or remote MCP endpoint."},
+  {"title":"Browserbase MCP","keywords":"browserbase cloud browser automation Playwright Stagehand MCP screenshots","category":"Browser automation","logo":"https://www.browserbase.com/favicon.ico","endpoint":"","website":"https://www.browserbase.com/mcp","description":"Official hosted MCP for cloud browser automation, web interaction and screenshots. Requires a Browserbase API key; configure the credential using a supported secret flow before connecting."},
+  {"title":"Playwright","keywords":"playwright browser automation testing screenshots Chromium Firefox WebKit","category":"Browser automation","logo":"https://playwright.dev/img/playwright-logo.svg","endpoint":"","website":"https://playwright.dev/","description":"Open-source browser automation and end-to-end testing library. A local or managed browser runtime and an approved adapter are required; package discovery does not install or expose shell execution."},
 ] as const;
 
 export function normalizeDirectoryQuery(query: string) {
-  return query.trim().toLowerCase().replace(/\bsuperbase\b/g, "supabase").replace(/\s+/g, " ");
+  return query.trim().toLowerCase().replace(/\bsuperbase\b/g, "supabase").replace(/\bhyperbroswer\b/g, "hyperbrowser").replace(/\s+/g, " ");
 }
 export function directoryMatches(query: string, ...fields: string[]) {
   const text = fields.join(" ").toLowerCase();
@@ -105,6 +113,8 @@ export function groupApiListings(items: readonly ApiListing[]) {
   }));
 }
 export const curatedConnectors = [
+  { title: "Hyperbrowser", keywords: "hyperbrowser browser automation cloud browser playwright sessions extraction scraping", logo: "https://www.hyperbrowser.ai/favicon.ico", description: "Discover cloud browser sessions, automation and web extraction. A dedicated account and reviewed server-side adapter are required before execution.", endpoint: "", website: "https://www.hyperbrowser.ai/" },
+  { title: "Browserless", keywords: "browserless browser automation chromium playwright puppeteer remote browser", logo: "https://www.browserless.io/favicon.ico", description: "Discover hosted Chromium and browser automation APIs. Listing only; account authorization and a reviewed browser adapter are required before execution.", endpoint: "", website: "https://www.browserless.io/" },
   { title: "Supabase", keywords: "superbase database postgres", logo: "supabase", description: "Inspect database projects with a scoped access token.", endpoint: "https://mcp.supabase.com/mcp?read_only=true", website: "https://supabase.com/docs/guides/ai-tools/mcp" },
   { title: "Vercel", keywords: "hosting deployments web", logo: "vercel", description: "Browse deployments and projects. Vercel requires an OAuth client.", endpoint: "", website: "https://vercel.com/docs/agent-resources/vercel-mcp" },
   { title: "Cloudflare", keywords: "workers DNS R2 developer", logo: "cloudflare", description: "Access account tools using a scoped Cloudflare API token.", endpoint: "https://mcp.cloudflare.com/mcp", website: "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/" },
@@ -120,15 +130,17 @@ export const curatedConnectors = [
   { title: "Nemotron", keywords: "nvidia nemotron free model openrouter reasoning coding tools", logo: "nvidia", description: "NVIDIA Nemotron 3.5 Lightning via OpenRouter. Free quota and provider data terms apply; use non-sensitive test prompts.", endpoint: "", website: "https://openrouter.ai/nvidia/nemotron-3.5-lightning:free" },
   { title: "Claude", keywords: "anthropic language model provider api", logo: "claude", description: "Connect your own Anthropic API credential and select a supported model.", endpoint: "", website: "https://console.anthropic.com/settings/keys" },
   { title: "Grok", keywords: "xai x.ai model provider api", logo: "grok", description: "Connect a separate xAI API credential. Your chat subscription does not supply API credit.", endpoint: "", website: "https://console.x.ai/" },
+  { title: "Groq", keywords: "groq llama models inference api key model provider", logo: "groq", description: "Connect your own Groq API credential and choose a model from its discovered catalogue.", endpoint: "", website: "https://console.groq.com/keys" },
 ] as const;
 
-export function registryPageUrl(query: string, cursor = "") {
+export function registryPageUrl(query: string, cursor = "", updatedSince?: string) {
   query = normalizeDirectoryQuery(query);
   const url = new URL("/v0.1/servers", registryOrigin);
   url.searchParams.set("version", "latest");
   url.searchParams.set("limit", "20");
   if (query.trim()) url.searchParams.set("search", query.trim().slice(0, 200));
   if (cursor) url.searchParams.set("cursor", cursor);
+  if (updatedSince && Number.isFinite(Date.parse(updatedSince))) url.searchParams.set("updated_since", new Date(updatedSince).toISOString());
   return url;
 }
 
@@ -228,7 +240,7 @@ export function parseApiDirectory(value: unknown): { items: ApiListing[]; omitte
       omitted++;
       continue;
     }
-    items.set(id, { id, title, category, specification, logo: logo.startsWith("https://api.apis.guru/v2/cache/logo/") ? logo : "" });
+    items.set(id, { id, title, category, specification, logo: logo.startsWith("https://api.apis.guru/v2/cache/logo/") ? logo : "", description: text(row.description, 1000), version: text(row.version, 80) });
   }
   if (!items.size) throw new Error("API directory contains no readable specifications");
   return { items: [...items.values()], omitted };

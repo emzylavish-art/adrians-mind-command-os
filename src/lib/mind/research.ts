@@ -17,7 +17,7 @@ export type ResearchSource = ResearchCitation & {
   latestCheck?: { status: "discovered" | "snippet" | "inaccessible"; at: string | null; error?: string };
 };
 export type ResearchRoute = {
-  provider: "configured-search" | "xai-web-search";
+  provider: "configured-search" | "xai-web-search" | "github-public-api" | "openclaw-local";
   configurationRevision: string; endpointOrigin: string | null;
   reportedModel: string | null; requestId: string | null;
 };

@@ -42,7 +42,7 @@ test("authoritative dispatch rereads the authenticated owner, including revocati
   const sql = (async (_strings: TemplateStringsArray, owner: unknown) => {
     owners.push(owner);
     return owner === "a" ? [{ payload: current }] : [];
-  }) as Sql;
+  }) as unknown as Sql;
   sql.query = async () => [];
   assert.equal((await assertCurrentMemoryContext("a", body, sql)).ok, true);
   current = deleteMemory(current, current.memories[0].id);
@@ -73,7 +73,7 @@ test("explicit project-document permission is independent of personal memory and
 test("planner uses current owner records and rejects revoked legacy name/title/note payloads at each step", async () => {
   const { workspace, chat } = await setup();
   let current = { ...workspace, projects: [{ id: "p", name: "Private project", description: "", createdAt: "2026-01-01T00:00:00.000Z" }] };
-  const sql = (async (_strings: TemplateStringsArray, owner: unknown) => owner === "owner" ? [{ payload: current }] : []) as Sql;
+  const sql = (async (_strings: TemplateStringsArray, owner: unknown) => owner === "owner" ? [{ payload: current }] : []) as unknown as Sql;
   sql.query = async () => [];
   const body = { chatId: chat.id, projects: ["Private project"], chats: [chat.title], notes: current.memories.map((note) => note.text) };
   const allowed = await readAuthorizedAgentContext("owner", body, sql);
@@ -158,4 +158,40 @@ test("project conversation recall requires explicit permission on both source an
   assert.equal(notes.length, 1);
   assert.equal((await validateMemoryDispatch(allowed, {chatId: current.id, memory: "on", text, memoryContext: notes})).ok, true);
   assert.equal((await validateMemoryDispatch(ws, {chatId: current.id, memory: "on", text, memoryContext: notes})).ok, false);
+});
+
+
+test("agent Files context is limited to current project documents explicitly authorized for the chat", async () => {
+  const made = createChat(emptyWorkspace(), { memory: "off", autonomy: "ask", temporary: false, projectId: "project-a" });
+  const projectChat = { ...made.chat, contextPolicy: { projectDocuments: true } };
+  const current = {
+    ...made.ws,
+    projects: [
+      { id: "project-a", name: "Project A", description: "", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "project-b", name: "Project B", description: "", createdAt: "2026-01-01T00:00:00.000Z" },
+    ],
+    chats: [projectChat],
+    files: [
+      { id: "allowed", name: "Allowed.md", text: "authorized content", bytes: 18, projectId: "project-a", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "other-project", name: "Other.md", text: "other project secret", bytes: 19, projectId: "project-b", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "archived", name: "Archived.md", text: "archived", bytes: 8, projectId: "project-a", createdAt: "2026-01-01T00:00:00.000Z", archived: true },
+      { id: "disabled", name: "Disabled.md", text: "retrieval disabled", bytes: 18, projectId: "project-a", createdAt: "2026-01-01T00:00:00.000Z", retrievalDisabled: true },
+    ],
+  };
+  const sql = (async () => [{ payload: current }]) as unknown as Sql;
+  sql.query = async () => [];
+  const body = { chatId: projectChat.id, projects: [], chats: [], notes: [] };
+  const allowed = await readAuthorizedAgentContext("owner", body, sql);
+  assert.equal(allowed.ok, true);
+  if (allowed.ok) assert.deepEqual(allowed.workspace.files.map(file => file.id), ["allowed"]);
+
+  const deniedChat = { ...projectChat, contextPolicy: { projectDocuments: false } };
+  const denied = await readAuthorizedAgentContext("owner", body, (async () => [{ payload: { ...current, chats: [deniedChat] } }]) as unknown as Sql);
+  assert.equal(denied.ok, true);
+  if (denied.ok) assert.deepEqual(denied.workspace.files, []);
+
+  const temporary = { ...projectChat, temporary: true };
+  const tempResult = await readAuthorizedAgentContext("owner", body, (async () => [{ payload: { ...current, chats: [temporary] } }]) as unknown as Sql);
+  assert.equal(tempResult.ok, true);
+  if (tempResult.ok) assert.deepEqual(tempResult.workspace.files, []);
 });

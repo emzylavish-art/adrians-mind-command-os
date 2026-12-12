@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SavedResearch } from "@/lib/mind/research-library.server";
 import type { ResearchResult } from "@/lib/mind/research";
+import { GithubRepositoryWatch } from "./github-repository-watch";
 
 export function ResearchEvidence({ result }: { result: ResearchResult }) {
   function exportEvidence() {
@@ -80,6 +81,7 @@ export function ResearchLibrary({ ownerKey, accessToken, onOpen, refreshKey = 0 
   }
   return <section aria-label="Saved research library" className="space-y-3 rounded-xl border border-white/10 p-4">
     <h3 className="font-medium">Research library</h3>
+    <GithubRepositoryWatch ownerKey={ownerKey} accessToken={accessToken} onSaved={() => setVersion(value => value + 1)} />
     <p className="text-xs text-white/50">Saved to your account. Reports and their evidence remain until you delete them; archived reports remain searchable.</p>
     {!ownerKey ? <p className="text-sm">Sign in to load your reports.</p> : <>
       <form onSubmit={(event) => { event.preventDefault(); void load(); }} className="flex flex-wrap gap-2">

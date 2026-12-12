@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-88 routes · 128 HTTP method contracts · 71 RPC exports.
+89 routes · 130 HTTP method contracts · 74 RPC exports.
 
 ## Shared policies
 
@@ -17,7 +17,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | framework_auth | Authentication framework owns session establishment, trusted-origin and callback checks. |
 | credential_establishment | Origin-protected pre-login action; supplied credentials/provider flow establishes identity, no preexisting owner required. |
 | session_probe | Verify current session or return signed-out state; no mutation or provider dispatch. |
-| schedule_worker | A separately provisioned worker bearer authorizes a bounded scheduler pass with owner-scoped claims and emergency-stop checks. |
+| schedule_worker | Vercel Cron GET requires CRON_SECRET; hosted POST requires the dedicated worker bearer. Both authorize a bounded scheduler pass with owner-scoped claims and emergency-stop checks. |
 | notification_worker | A dedicated worker bearer authorizes bounded delivery for current account opt-ins. Each outbound attempt requires a durable claim. |
 | paired_device | Verify device token/code, revocation and job ownership. Cookie presence alone never authorizes device execution. |
 | mixed_owner_device | Dispatch-specific owner or device credentials; browser owner mutations require origin guard; device actions keep job binding. |
@@ -29,8 +29,8 @@ This checked-in inventory covers every direct route handler and exported TanStac
 
 | Route | Methods | Policy | Guard source / ownership boundary |
 |---|---|---|---|
-| `/api/mind/account-photo` | GET, POST | owner_origin | Reads bind to the verified account. Same-origin edits require the account and saved photo revision. Sources: `src/routes/api/mind/account-photo.ts` |
 | `/api/auth/$` | GET, POST | framework_auth | Better Auth and explicit trusted origins own login and callbacks. Passkey routes check the configured origin and protect account credential changes with a fresh verified session. Authenticator changes use the canonical account and login challenges are verified by Better Auth. Account email is origin-bound, and address verification is scoped to the signed-in credential account. Framework revocation routes enforce the account PIN boundary. Sources: `src/routes/api/auth/$.ts`, `src/lib/auth/server.ts` |
+| `/api/mind/account-photo` | GET, POST | owner_origin | Reads bind to the verified account. Same-origin edits require the account and saved photo revision. Sources: `src/routes/api/mind/account-photo.ts` |
 | `/api/mind/agent` | POST | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/agent-run.server.ts` |
 | `/api/mind/build/browser` | DELETE, GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/hosted/browser-route.server.ts` |
 | `/api/mind/build/cancel` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/routes/api/mind/build/cancel.ts` |
@@ -49,6 +49,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/dispatch-policy` | GET, POST | owner_origin | Authenticated owner reads settings and approves changes. Browser mutations require the current origin. Financial policy actions scope the request to that owner. Sources: `src/routes/api/mind/dispatch-policy.ts` |
 | `/api/mind/fleet/execute` | POST | owner_origin | Rechecks the current account, emergency control and saved run for external steps. Sources: `src/routes/api/mind/fleet/execute.ts` |
 | `/api/mind/fleet/history` | POST | owner_origin | Clears selected terminal records from the verified owner’s workspace. Sources: `src/routes/api/mind/fleet/history.ts` |
+| `/api/mind/health` | GET | public_status | Compatibility probe redirects to the canonical sanitized dashboard health status and performs no account mutation or provider dispatch. Sources: `src/routes/api/mind/health.ts` |
 | `/api/mind/kimi/browser` | DELETE, GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/hosted/browser-route.server.ts` |
 | `/api/mind/kimi/cancel` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/routes/api/mind/kimi/cancel.ts` |
 | `/api/mind/kimi/capabilities` | GET | owner_read | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/phase4.server.ts` |
@@ -99,13 +100,13 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/pc/register` | DELETE, POST | mixed_owner_device | POST verifies owner+origin; DELETE verifies owner or explicit self-device token+origin before revocation. Sources: `src/routes/api/mind/pc/register.ts` |
 | `/api/mind/pc/result` | POST | paired_device | Agent token and exact device/job association required; job transitions preserve halt/cancel/outcome authority. Sources: `src/routes/api/mind/pc/result.ts` |
 | `/api/mind/pc/status` | GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/routes/api/mind/pc/status.ts` |
-| `/api/mind/health` | GET | public_status | Compatibility probe redirects to the canonical sanitized dashboard health status and performs no account mutation or provider dispatch. Sources: `src/routes/api/mind/health.ts` |
 | `/api/mind/providers` | GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/routes/api/mind/providers.ts` |
 | `/api/mind/queue-transfer` | POST | owner_origin | Authenticated same-origin transfer of held drafts inside the original owner and workspace scope. It confers no execution or connector permission. Sources: `src/routes/api/mind/queue-transfer.ts`, `src/lib/mind/queue-transfer.server.ts` |
 | `/api/mind/receipts` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/routes/api/mind/receipts.ts` |
 | `/api/mind/research-reports` | DELETE, GET, PATCH | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/research-http.server.ts` |
+| `/api/mind/research-watch` | POST | owner_origin | Verified owner and expected-owner continuity, same-origin mutation guard, emergency-stop and shared rate-limit checks; only public read-only GitHub API data is saved into the owner's Research Library. Sources: `src/lib/mind/github-repository-watch.http.server.ts` |
 | `/api/mind/resources` | GET, PUT | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/resource-http.server.ts` |
-| `/api/mind/schedules/tick` | POST | schedule_worker | Rejects missing or mismatched worker authorization and checks stop state before a bounded pass. Sources: `src/lib/mind/schedule-tick.server.ts` |
+| `/api/mind/schedules/tick` | GET, POST | schedule_worker | Vercel Cron GET requires CRON_SECRET; hosted POST requires the dedicated worker bearer. Both reject missing or mismatched authorization and check stop state before a bounded owner-scoped pass. Sources: `src/lib/mind/schedule-tick.server.ts` |
 | `/api/mind/session` | GET | session_probe | Returns the canonical signed-in owner, a signed-out response, an identity conflict or an unavailable status. Sources: `src/routes/api/mind/session.ts` |
 | `/api/mind/sessions` | GET, POST | owner_origin | Lists the verified owner’s Better Auth devices. Requires the configured PIN to revoke another device or all other sessions. PIN changes use recent sign-in and verify the password for credential accounts. Sources: `src/routes/api/mind/sessions.ts` |
 | `/api/mind/shared-chats` | GET, POST | owner_origin | Owners list, issue and revoke their own grants. Signed-in readers must present a live link for the exact reviewed text. Sources: `src/routes/api/mind/shared-chats.ts` |
@@ -161,7 +162,9 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/mind/server.ts#notionDisconnect` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#notionStatus` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#paperclipStatus` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
-| `src/lib/mind/server.ts#readConnectorRegistryPage` | GET | owner_rpc | Authenticated, rate-limited public catalog discovery at a fixed registry origin; no provider credentials or execution authority. |
+| `src/lib/mind/server.ts#readApiDiscoveryCatalog` | GET | owner_rpc | Authenticated, rate-limited OpenAPI metadata discovery from the fixed APIs.guru catalog; specifications are not invoked and require a separate reviewed adapter. |
+| `src/lib/mind/server.ts#readComponentDiscoveryCatalog` | GET | owner_rpc | Authenticated, rate-limited source-metadata discovery; Pipedream component source trees are parsed as metadata only and are never downloaded or executed. |
+| `src/lib/mind/server.ts#readConnectorRegistryPage` | GET | owner_rpc | Authenticated, rate-limited public catalog discovery at a fixed registry origin; timestamp and cursor are validated; no provider credentials or execution authority. |
 | `src/lib/mind/server.ts#readExecutionControl` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#readOperatorGithub` | POST | owner_rpc | The signed-in owner and current stop state gate GitHub calls through the account OAuth grant. An update runs only when the owner command includes the current 40-character file SHA. |
 | `src/lib/mind/server.ts#readOperatorService` | POST | owner_rpc | Owner-bound native connector reads; validate connector/query, resolve scoped grant, recheck grant identity and halt before each request and return, rate-limit dispatch. |
@@ -172,6 +175,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/mind/server.ts#saveAccountAttachment` | POST | owner_rpc | Verifies the current owner before accessing the associated account operation. |
 | `src/lib/mind/server.ts#saveMindChanges` | POST | owner_rpc | Verifies the current owner before accessing the associated account operation. |
 | `src/lib/mind/server.ts#saveMindCopy` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
+| `src/lib/mind/server.ts#searchPublicIntegrationPackages` | GET | owner_rpc | Authenticated, rate-limited public NPM metadata search with explicit query-length and pagination bounds; package archives are never fetched or executed. |
 | `src/lib/mind/server.ts#searchWeb` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#sendTurn` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/server.ts#setExecutionHalt` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |

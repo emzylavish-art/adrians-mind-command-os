@@ -1,8 +1,10 @@
 import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
+import { isTimeoutAbort } from "./turn-timeouts.ts";
 import { normalizeCitations, researchSnippets, type ResearchCitation, type ResearchResult, type ResearchAnswer } from "./research.ts";
 
 const RESPONSES_URL = "https://api.x.ai/v1/responses";
 export const SEARCH_MODEL = "grok-4.7";
+export const MAX_XAI_SEARCH_RESPONSE_BYTES = 500_000;
 
 function publicError(value: string): string {
   return value.replace(/xai-[A-Za-z0-9_-]+/g, "[key]").replace(/\s+/g, " ").trim().slice(0, 240);
@@ -138,6 +140,41 @@ export function researchEvidenceFromResponse(body: unknown, citations: ResearchC
   return { summary, claims };
 }
 
+/** Read provider responses with a strict streaming byte cap before JSON parsing. */
+async function readBoundedResponseText(response: Response): Promise<string | null> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_XAI_SEARCH_RESPONSE_BYTES) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      if (!next.value) continue;
+      total += next.value.byteLength;
+      if (total > MAX_XAI_SEARCH_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(next.value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function searchWithGrok(
   query: string,
   options: { fetchImpl?: typeof fetch; apiKey?: string; signal?: AbortSignal; beforeDispatch?: () => Promise<string | null> } = {},
@@ -156,6 +193,9 @@ export async function searchWithGrok(
   const fetchImpl = options.fetchImpl ?? fetch;
   const blocked = await options.beforeDispatch?.();
   if (blocked) return { ok: false, configured: true, citations: [], error: blocked };
+  const requestSignal = options.signal
+    ? AbortSignal.any([options.signal, AbortSignal.timeout(25_000)])
+    : AbortSignal.timeout(25_000);
   let response: Response;
   try {
     response = await fetchImpl(RESPONSES_URL, {
@@ -169,16 +209,27 @@ export async function searchWithGrok(
         input: [{ role: "user", content: text }],
         tools: [{ type: "web_search" }],
       }),
-      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000),
+      signal: requestSignal,
     });
-  } catch {
-    return { ok: false, configured: true, citations: [], error: "The search provider did not answer. No citations were created." };
+  } catch (caught) {
+    const error = options.signal?.aborted
+      ? (isTimeoutAbort(options.signal, options.signal.reason) ? "Search timed out. No citations were created." : "Research stopped. No citations were created.")
+      : isTimeoutAbort(requestSignal, caught) ? "Search timed out. No citations were created." : "The search provider did not answer. No citations were created.";
+    return { ok: false, configured: true, citations: [], error };
   }
+  let raw: string | null;
   let body: unknown;
   try {
-    body = await response.json();
-  } catch {
-    return { ok: false, configured: true, citations: [], error: "The search provider returned an unreadable result. No citations were created." };
+    raw = await readBoundedResponseText(response);
+    if (raw === null) {
+      return { ok: false, configured: true, citations: [], error: "The search provider returned a result that is too large. No citations were created." };
+    }
+    body = JSON.parse(raw) as unknown;
+  } catch (caught) {
+    const error = options.signal?.aborted
+      ? (isTimeoutAbort(options.signal, options.signal.reason) ? "Search timed out. No citations were created." : "Research stopped. No citations were created.")
+      : isTimeoutAbort(requestSignal, caught) ? "Search timed out. No citations were created." : "The search provider returned an unreadable result. No citations were created.";
+    return { ok: false, configured: true, citations: [], error };
   }
   if (!response.ok) {
     const record = body && typeof body === "object" ? (body as { error?: { message?: unknown } | string }) : {};

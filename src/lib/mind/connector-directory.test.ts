@@ -8,11 +8,14 @@ const meta = { "io.modelcontextprotocol.registry/official": { status: "active", 
 test("registry search and cursor are scoped and encoded", () => {
   const url = registryPageUrl("  test & a  ", "x:y&limit=1");
   assert.equal(registryPageUrl("Superbase").searchParams.get("search"), "supabase");
+  assert.equal(registryPageUrl("Hyperbroswer").searchParams.get("search"), "hyperbrowser");
   assert.equal(url.hostname, "registry.modelcontextprotocol.io");
   assert.equal(url.searchParams.get("search"), "test & a");
   assert.equal(url.searchParams.get("cursor"), "x:y&limit=1");
   assert.equal(url.searchParams.get("limit"), "20");
   assert.equal(url.searchParams.get("version"), "latest");
+  const updated = registryPageUrl("", "", "2026-12-03T12:00:00.000Z");
+  assert.equal(updated.searchParams.get("updated_since"), "2026-12-03T12:00:00.000Z");
 });
 test("registry presents published identity and only compatible concrete remote endpoints", () => {
   const server = {
@@ -39,8 +42,11 @@ test("registry presents published identity and only compatible concrete remote e
 });
 test("featured service marks exist and the public API index contains distinct, source-backed specifications", () => {
   for (const item of curatedConnectors) {
-    const svg = readFileSync(new URL(`../../../public/brand/logos/${item.logo}.svg`, import.meta.url), "utf8");
-    assert.match(svg, /<path/);
+    if (item.logo.startsWith("https://")) assert.match(item.logo, /^https:\/\/[A-Za-z0-9.-]+\//);
+    else {
+      const svg = readFileSync(new URL(`../../../public/brand/logos/${item.logo}.svg`, import.meta.url), "utf8");
+      assert.match(svg, /<path/);
+    }
   }
   const catalog = JSON.parse(readFileSync(new URL("../../../public/catalog/apis.json", import.meta.url), "utf8"));
   const ids = new Set();
@@ -61,11 +67,14 @@ test("registry paging detects longer cursor cycles without claiming completeness
   assert.deepEqual(registryPageAdvance("page-a", "", []), { cursor: "", repeated: false });
 });
 test("API directory counts unique valid specifications and omits unsafe or malformed entries", () => {
-  const row = { id: "example:1", title: "Example", category: "developer", logo: "https://api.apis.guru/v2/cache/logo/x.png", specification: "https://api.apis.guru/v2/specs/example/1/openapi.json" };
+  const row = { id: "example:1", title: "Example", category: "developer", logo: "https://api.apis.guru/v2/cache/logo/x.png", specification: "https://api.apis.guru/v2/specs/example/1/openapi.json", description: "Browser automation and browser session API", version: "1.2.3" };
   const result = parseApiDirectory({ entries: [row, row, null, { ...row, id: "bad", specification: "javascript:alert(1)" }, { ...row, id: "second", logo: "https://example.invalid/secret" }] });
   assert.equal(result.items.length, 2);
   assert.equal(result.omitted, 3);
   assert.equal(result.items[1].logo, "");
+  assert.equal(result.items[0].description, "Browser automation and browser session API");
+  assert.equal(result.items[0].version, "1.2.3");
+  assert(directoryMatches("browser automation", result.items[0].title, result.items[0].description || ""));
   assert.throws(() => parseApiDirectory({ entries: [null] }));
   const catalog = JSON.parse(readFileSync(new URL("../../../public/catalog/apis.json", import.meta.url), "utf8"));
   const actual = parseApiDirectory(catalog);
@@ -123,16 +132,62 @@ test("reviewed catalog logos are local publisher assets with recorded upstream p
 
 
 test("catalogue source tabs and explicit component discovery remain mounted",()=>{const source=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");assert.match(source,/Component library/);assert.match(source,/catalogPage\(groups/);assert.match(source,/catalogPage\(matches/);assert.match(source,/useDeferredValue\(query\)/);});
+test("the New and Updated registry feed keeps one stable seven-day cursor window per mounted directory",()=>{
+ const source=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
+ assert.match(source,/const updatedSince = useMemo\(\(\) => new Date\(Date\.now\(\) - 7\*24\*60\*60_000\)\.toISOString\(\), \[\]\)/);
+ assert.match(source,/updatedSince=\{updatedSince\}/);
+ assert.doesNotMatch(source,/updatedSince=\{new Date\(/);
+});
 
 test("every curated and publisher plugin has a real, locally served brand mark",()=>{
- for(const item of curatedConnectors) assert.ok(existsSync(new URL("../../../public/brand/logos/"+item.logo+".svg",import.meta.url)),`${item.title} logo missing`);
- for(const item of publisherConnectors) {
-   assert.ok(item.logo.startsWith("/brand/logos/"),`${item.title} logo must be local`);
-   assert.ok(existsSync(new URL("../../../public"+item.logo,import.meta.url)),`${item.title} logo asset missing`);
+ for(const item of curatedConnectors) {
+   if(item.logo.startsWith("https://")) assert.match(item.logo,/^https:\/\/[A-Za-z0-9.-]+\//,`${item.title} icon must use HTTPS`);
+   else assert.ok(existsSync(new URL("../../../public/brand/logos/"+item.logo+".svg",import.meta.url)),`${item.title} logo missing`);
  }
+ for(const item of publisherConnectors) {
+   if(item.logo.startsWith("/brand/logos/")) assert.ok(existsSync(new URL("../../../public"+item.logo,import.meta.url)),`${item.title} logo asset missing`);
+   else if(["Hyperbrowser","Hyperbrowser MCP (local stdio)","Tiny Browser (Chrome extension bridge)","Browserbase MCP","Playwright"].includes(item.title)) {
+     assert.match(item.logo,/^https:\/\//,`${item.title} publisher icon must use HTTPS`);
+   } else assert.fail(`${item.title} logo must be a reviewed local asset`);
+ }
+ assert.equal(knownBrandLogo("api.groq.com"),"/brand/logos/groq.svg");
  assert.equal(knownBrandLogo("canva.com"),"/brand/logos/canva.ico");
  assert.equal(knownBrandLogo("higgsfield.ai"),"/brand/logos/higgsfield.png");
  assert.equal(officialFaviconUrl("javascript:alert(1)"),"");
  assert.equal(componentPublisherImage("https://github.com/publisher/project"),"https://github.com/publisher.png?size=96");
 }
 );
+
+test("featured Hyperbrowser and Browserless cards are discoverable but never represented as preconnected",()=>{
+ for(const title of ["Hyperbrowser","Browserless"]){
+  const item=curatedConnectors.find(row=>row.title===title);
+  assert.ok(item,title+" missing from featured marketplace");
+  assert.equal(item.endpoint,"",title+" must not advertise a preconfigured endpoint");
+  assert.match(readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8"),/\["Hyperbrowser", "Browserless"\]\.includes\(title\)/);
+  assert.match(item.description,/listing|discover|adapter/i);
+  assert(directoryMatches(title,item.title,item.keywords,item.description));
+ }
+});
+
+test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable without being represented as connected",()=>{
+ const expected=[
+  ["Hyperbrowser","hyper browser","https://www.hyperbrowser.ai/"],
+  ["Hyperbrowser MCP (local stdio)","hyperbrowser mcp local stdio","https://github.com/hyperbrowserai/mcp"],
+  ["Tiny Browser (Chrome extension bridge)","tiny browser","https://github.com/TheAdamLabs/tiny-browser"],
+  ["Browserbase MCP","browserbase","https://www.browserbase.com/mcp"],
+  ["Playwright","playwright browser automation","https://playwright.dev/"],
+ ] as const;
+ for(const [title,query,website] of expected){
+  const item=publisherConnectors.find(row=>row.title===title);
+  assert.ok(item, title+" is missing from plugin discovery");
+  assert.equal(item.endpoint,"",title+" must not look preconnected");
+  assert.equal(item.website,website);
+  assert.equal(item.category,"Browser automation");
+  assert(directoryMatches(query,item.title,item.keywords,item.description),title+" is not searchable");
+ }
+ const ui=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
+ assert.match(ui,/useState<BrowseMode>\("Featured"\)/);
+ assert.match(ui,/setMode\(query\.trim\(\) \? "All" : "Featured"\)/);
+ assert.match(ui,/"Browser automation"/);
+ assert.match(ui,/Discovery only · adapter, bridge, or account setup required/);
+});

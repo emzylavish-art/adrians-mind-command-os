@@ -8,6 +8,7 @@ test("all plugin and connection surfaces resolve publisher-brand imagery instead
   const kimi = read("../../components/mind/kimi-device-connect.tsx");
   const services = read("../../components/mind/service-board.tsx");
   const styles = read("../../components/mind/gpt-shell.css");
+  const marketplace = read("../../styles.css");
   assert.match(kimi, /componentPublisherImage/);
   assert.match(kimi, /PluginLogo image={plugin.image} source={plugin.href}/);
   assert.match(kimi, /PluginLogo source={item.source}/);
@@ -16,4 +17,10 @@ test("all plugin and connection surfaces resolve publisher-brand imagery instead
   assert.match(services, /ConnectionMark host={server.host}/);
   assert.match(services, /ConnectionMark host={provider.host}/);
   assert.match(styles, /\.plugin-catalog \.plugin-link/);
+  assert.match(services, /const stateLabel = slackOff \? "Off" : needsSignIn \? "Sign in required" : service\.state/);
+  assert.match(services, /<span className="plugin-link__state" data-state=\{stateTone\}>\{stateLabel\}<\/span>/);
+  assert.match(services, /data-state=\{\/connected\|ready\|active\/i\.test\(server\.state\)/);
+  assert.match(marketplace, /\.plugin-link__state\[data-state="connected"\]/);
+  assert.match(marketplace, /\.plugin-link__state\[data-state="attention"\]/);
+  assert.match(marketplace, /\.plugin-link__state\[data-state="error"\]/);
 });

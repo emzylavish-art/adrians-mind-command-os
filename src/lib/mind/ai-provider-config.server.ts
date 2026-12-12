@@ -18,6 +18,8 @@ import { isLocalHostname, isPrivateAddressLiteral, pinnedHttpFetch, resolveAndPi
 import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, rankCatalogModels, normalizeCatalogModels, modelCompatibility, textModelBlockReason, type CatalogModelProfile, type ModelExecution, validCatalogModelId } from "./provider-catalog.ts";
 import { normalizeProviderReceipt } from "./provider-receipt.ts";
 import { reportedModel } from "./stream.ts";
+import { readAgentMessage, toProviderMessages, type AgentMessage, type AgentToolCall } from "./agent.ts";
+import { OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
 
 export type PublicAiProvider = {
   id: string;
@@ -326,7 +328,8 @@ async function requestProvider(
 }
 
 function providerError(status: number): string {
-  if (status === 401 || status === 403) return "The provider rejected the API key or permissions.";
+  if (status === 401) return "The provider returned 401: this saved API key was not accepted. Check that it belongs to this provider, is still active, and has not been rotated or revoked. No other key or model was substituted.";
+  if (status === 403) return "The provider returned 403: the key was recognized but this account, model, or endpoint is not permitted. Check the provider's account access and model permissions. No other model was substituted.";
   if (status === 402) return "The provider requires billing or additional API credit.";
   if (status === 429) return "The provider returned 429 (quota or rate limit). Check your account's allowance.";
   if (status >= 300 && status < 400) return "Provider redirects are not followed.";
@@ -424,6 +427,149 @@ export async function validateCustomProviderSelection(userId: string, selection:
   if (deps.options?.images?.length) { const imageReason = imageCapabilityBlockReason(publicRow(row).host, selection.model, row.model_capabilities); if (imageReason) return { ok: false, error: imageReason }; }
   if (!(deps.decrypt || decryptSecret)(row.key_ciphertext)) return { ok: false, error: "The selected provider credential could not be read. No helpers were called." };
   return { ok: true, capabilities };
+}
+
+/**
+ * Agent validation for a saved owner BYOK connection. Tool calls are enabled
+ * only when the saved model catalogue explicitly confirms supportsTools=true.
+ * OpenRouter additionally requires a :free model and verified zero token prices.
+ * The exact owner credential and saved model are used; no environment key or fallback is consulted.
+ */
+export async function validateCustomAgentProviderSelection(
+  userId: string,
+  selection: { id: string; model: string },
+  deps: AiProviderDependencies = {},
+): Promise<{ ok: true; providerId: string; openRouterFree: boolean } | { ok: false; error: string }> {
+  const row = (await rows(await providerSql(deps), userId)).find(item => item.id === selection.id);
+  if (!row) return { ok: false, error: "The selected API connection is not saved for this account." };
+  const provider = publicRow(row);
+  const protocol = providerWireProtocol(row.base_url);
+  if (protocol !== "openai") {
+    return { ok: false, error: "This connected model uses a native API without the OpenAI-compatible tool-call adapter. Choose a model with a supported tool adapter; nothing was sent." };
+  }
+  const blocked = customProviderBlockReason({ ...provider, model: selection.model });
+  if (blocked) return { ok: false, error: blocked };
+  if (!provider.models.includes(selection.model) || !asModels(row.models).includes(selection.model)) {
+    return { ok: false, error: "The selected model is not in the saved connection's current catalogue." };
+  }
+  const profile = asProfiles(row.model_profiles).find(item => item.id === selection.model);
+  if (!profile || profile.supportsTools !== true) {
+    return { ok: false, error: "The selected model's catalogue does not confirm function/tool calling. Choose a model that explicitly advertises tool support; nothing was sent." };
+  }
+  const openRouterFree = provider.host === "openrouter.ai" && isOpenRouterFreeModel(selection.model);
+  if (provider.host === "openrouter.ai" && !openRouterFree) {
+    return { ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED };
+  }
+  if (deps.freeOnly && !openRouterFree) {
+    return { ok: false, error: "Free-only mode requires a verified zero-price OpenRouter model. Nothing was sent." };
+  }
+  const compatibility = modelCompatibility(profile, {
+    input: ["text"], output: ["text"], tools: true, freeOnly: deps.freeOnly === true,
+  });
+  if (!compatibility.compatible) return { ok: false, error: compatibility.reason };
+  const outputLimit = readModelCapabilityRegistry(row.model_capabilities)[selection.model]?.maxOutputTokens;
+  const requestedOutput = deps.options?.controls?.answerTokens;
+  if (requestedOutput !== undefined && outputLimit !== undefined && requestedOutput > outputLimit) {
+    return { ok: false, error: "The selected model allows at most " + outputLimit + " output tokens. Lower the answer budget explicitly; nothing was sent." };
+  }
+  if (!(deps.decrypt || decryptSecret)(row.key_ciphertext)) {
+    return { ok: false, error: "The saved API credential could not be read. Nothing was sent." };
+  }
+  const providerId = openRouterFree ? "openrouter"
+    : provider.host === "api.groq.com" ? "groq"
+    : provider.host === "api.openai.com" ? "openai"
+    : provider.host === "api.x.ai" ? "xai"
+    : `custom:${row.id}`;
+  return { ok: true, providerId, openRouterFree };
+}
+
+export type CustomAgentRoundResult =
+  | { ok: true; text: string; toolCalls: AgentToolCall[]; model: string; requestId: string | null; usage: ProviderReceipt["usage"]; dispatched: true }
+  | { ok: false; error: string; dispatched: boolean; httpStatus?: number };
+
+/**
+ * One metered agent round using the signed-in owner's saved BYOK record. It shares the same HTTPS/DNS-pinned transport and encrypted key store
+ * as normal custom chat; callers reserve and settle each round independently.
+ */
+export async function executeCustomAgentRound(
+  userId: string,
+  selection: { id: string; model: string },
+  messages: AgentMessage[],
+  tools: Array<{ type: "function"; function: { name: string; description: string; parameters: object } }>,
+  signal: AbortSignal,
+  deps: AiProviderDependencies = {},
+): Promise<CustomAgentRoundResult> {
+  let dispatched = false;
+  const sql = await providerSql(deps);
+  const row = (await rows(sql, userId)).find(item => item.id === selection.id);
+  if (!row) return { ok: false, error: "The selected API connection is no longer saved for this account.", dispatched };
+  const validation = await validateCustomAgentProviderSelection(userId, selection, { ...deps, sql });
+  if (!validation.ok) return { ...validation, dispatched };
+  if (!tools.length || tools.length > 80 || tools.some(tool => !tool?.function?.name || !tool.function.parameters)) {
+    return { ok: false, error: "The connected tool catalogue is invalid or exceeds the supported bound. Nothing was sent.", dispatched };
+  }
+  const key = (deps.decrypt || decryptSecret)(row.key_ciphertext);
+  if (!key) return { ok: false, error: "The saved API credential could not be decrypted.", dispatched };
+  const profile = asProfiles(row.model_profiles).find(item => item.id === selection.model);
+  if (!profile || profile.supportsTools !== true) {
+    return { ok: false, error: "The selected model no longer declares tool calling. Nothing was sent.", dispatched };
+  }
+  const openRouterFree = validation.openRouterFree;
+  const protocol = providerWireProtocol(row.base_url);
+  if (protocol !== "openai") return { ok: false, error: "This connection's native API does not support the current function-call adapter.", dispatched };
+  const payload = {
+    model: selection.model,
+    messages: toProviderMessages(messages),
+    tools,
+    tool_choice: "auto",
+    max_tokens: deps.options?.controls?.answerTokens ?? 500,
+    temperature: 0.2,
+    stream: false,
+    ...(openRouterFree ? { provider: OPENROUTER_FREE_ROUTING } : {}),
+  };
+  try {
+    const result = await (deps.request || requestProvider)(row, "chat/completions", {
+      method: "POST",
+      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    }, undefined, () => { dispatched = true; deps.onDispatch?.(); });
+    if (result.status < 200 || result.status >= 300) {
+      const error = providerError(result.status);
+      await recordModelExecution(sql, userId, row.id, selection.model, {
+        outcome: result.status === 429 ? "rate_limited" : result.status === 403 ? "permission_denied" : "failed",
+        at: new Date().toISOString(), requestedModel: selection.model, error,
+      }).catch(() => undefined);
+      return { ok: false, error, dispatched, httpStatus: result.status >= 400 && result.status < 500 ? result.status : undefined };
+    }
+    let data: unknown;
+    try { data = JSON.parse(result.text); } catch { data = null; }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return { ok: false, error: "The connected API returned an unreadable agent response.", dispatched };
+    }
+    const parsed = readAgentMessage(data);
+    if (!parsed.text.trim() && !parsed.toolCalls.length) {
+      await recordModelExecution(sql, userId, row.id, selection.model, {
+        outcome: "failed", at: new Date().toISOString(), requestedModel: selection.model,
+        error: "No usable assistant message or tool call was returned.",
+      }).catch(() => undefined);
+      return { ok: false, error: "The connected API returned no usable assistant message or tool call.", dispatched };
+    }
+    const providerHost = publicRow(row).host;
+    const receiptProvider = openRouterFree ? "openrouter" : providerHost === "api.groq.com" ? "groq" : providerHost === "api.x.ai" ? "xai" : "openai";
+    const receipt = readProviderReceipt(receiptProvider, data as Record<string, unknown>);
+    const reported = (data as { model?: unknown }).model;
+    await recordModelExecution(sql, userId, row.id, selection.model, {
+      outcome: "succeeded", at: new Date().toISOString(), requestedModel: selection.model,
+      ...(typeof reported === "string" ? { reportedModel: reported } : {}),
+    }).catch(() => undefined);
+    return {
+      ok: true, ...parsed, model: typeof reported === "string" ? reported : selection.model,
+      requestId: result.requestId ?? receipt.requestId ?? null, usage: receipt.usage ?? null, dispatched: true,
+    };
+  } catch {
+    return { ok: false, error: "The saved provider connection could not complete this request. No other provider was substituted.", dispatched };
+  }
 }
 
 export async function executeCustomChat(

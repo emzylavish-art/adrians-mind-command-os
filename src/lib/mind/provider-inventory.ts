@@ -1,15 +1,15 @@
 import { ENVIRONMENT_PROVIDERS, environmentProvider, normalizeEnvironmentCatalog, type EnvironmentModelCatalog } from "./environment-model-catalog.ts";
 import type { ModelCapabilityRegistry } from "./model-capabilities.ts";
-import { parseCustomProviderChoice } from "./provider-catalog.ts";
+import { parseCustomProviderChoice, type CatalogModelProfile } from "./provider-catalog.ts";
 import type { ProviderCapabilities } from "./provider-lifecycle.ts";
 import type { UsageEntry } from "./types.ts";
 
 export type InventoryModality = "Reasoning" | "Vision" | "Transcription" | "Synthesis" | "Image generation" | "Realtime audio" | "Tools";
 export const PROVIDER_MODALITIES: readonly InventoryModality[] = ["Reasoning", "Vision", "Transcription", "Synthesis", "Image generation", "Realtime audio", "Tools"];
 type Support = "Implemented" | "Model-dependent" | "Unconfirmed" | "Unsupported";
-type CustomConnection = { id: string; label: string; hasKey: boolean; status: string; models: string[]; defaultModel: string; capabilities?: ProviderCapabilities; modelCapabilities?: ModelCapabilityRegistry; inferenceModel?: string; inferenceVerifiedAt?: string | null };
+type CustomConnection = { id: string; label: string; hasKey: boolean; status: string; models: string[]; defaultModel: string; capabilities?: ProviderCapabilities; modelCapabilities?: ModelCapabilityRegistry; modelProfiles?: CatalogModelProfile[]; inferenceModel?: string; inferenceVerifiedAt?: string | null };
 type InventoryRow = { id: string; label: string; configuration: string; discovery: string; selection: string; model: string | null; capabilities: Record<InventoryModality, Support>; evidence: string };
-const labels = { grok: "xAI", openai: "OpenAI", anthropic: "Anthropic", gemini: "Gemini", openrouter: "OpenRouter · free only", ollama: "Ollama" };
+const labels = { grok: "xAI", groq: "Groq", openai: "OpenAI", anthropic: "Anthropic", gemini: "Gemini", openrouter: "OpenRouter · free only", ollama: "Ollama" };
 
 function audioSupport(value: ProviderCapabilities["speech"] | undefined): Support {
   return value === "implemented" ? "Implemented" : value === "not_wired" ? "Unsupported" : "Unconfirmed";
@@ -19,6 +19,16 @@ function visionFor(registry: ModelCapabilityRegistry | undefined, model: string 
   if (!model) return fallback;
   const vision = registry?.[model]?.imageInput;
   return vision === "supported" ? "Implemented" : vision === "unsupported" ? "Unsupported" : "Unconfirmed";
+}
+function toolsFor(profiles: readonly CatalogModelProfile[] | undefined, model: string | null): Support {
+  if (!model) return "Unconfirmed";
+  const support = profiles?.find(profile => profile.id === model)?.supportsTools;
+  return support === true ? "Implemented" : support === false ? "Unsupported" : "Unconfirmed";
+}
+function nativeToolsFor(registry: ModelCapabilityRegistry | undefined, model: string | null): Support {
+  if (!model) return "Unconfirmed";
+  const support = registry?.[model]?.supportsTools;
+  return support === true ? "Implemented" : support === false ? "Unsupported" : "Unconfirmed";
 }
 
 function newestAnswer(rows: readonly UsageEntry[], provider: string, model: string | null) {
@@ -56,7 +66,7 @@ export function providerInventory(input: {
         Synthesis: id === "grok" || id === "openai" ? "Implemented" : "Unsupported",
         "Image generation": id === "grok" ? "Implemented" : "Unsupported",
         "Realtime audio": id === "grok" ? "Implemented" : "Unsupported",
-        Tools: "Unsupported",
+        Tools: catalog?.state === "catalogued" ? nativeToolsFor(catalog.capabilities, model) : "Unconfirmed",
       },
     } satisfies InventoryRow;
   });
@@ -74,7 +84,7 @@ export function providerInventory(input: {
         Reasoning: "Implemented", Vision: visionFor(connection.modelCapabilities, model, "Model-dependent"),
         Transcription: audioSupport(connection.capabilities?.transcription),
         Synthesis: audioSupport(connection.capabilities?.speech),
-        "Image generation": "Unsupported", "Realtime audio": "Unsupported", Tools: "Unsupported",
+        "Image generation": "Unsupported", "Realtime audio": "Unsupported", Tools: toolsFor(connection.modelProfiles, model),
       },
     } satisfies InventoryRow;
   });

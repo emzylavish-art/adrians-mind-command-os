@@ -4,6 +4,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+
+# Browser fixtures are expensive; only the latest candidate for a PR/ref matters.
+concurrency:
+  group: mind-browser-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   browser:
     runs-on: ubuntu-latest
@@ -15,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.11.1'
+          node-version: '24.24.0'
           cache: npm
       - run: npm ci
       - name: Run isolated Chromium fixtures
@@ -54,7 +60,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.11.1'
+          node-version: '24.24.0'
           cache: npm
       - run: npm ci
       - name: Measure historical message parser work
@@ -104,7 +110,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.11.1'
+          node-version: '24.24.0'
           cache: npm
       - run: npm ci
       - run: npx --no-install playwright install --with-deps webkit
@@ -123,7 +129,7 @@ jobs:
             ${{ runner.temp }}/webkit-layout/server.log
           if-no-files-found: error
   browser-zoom:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -132,7 +138,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.11.1'
+          node-version: '24.24.0'
           cache: npm
       - run: npm ci
       - run: npx --no-install playwright install --with-deps --no-shell chromium

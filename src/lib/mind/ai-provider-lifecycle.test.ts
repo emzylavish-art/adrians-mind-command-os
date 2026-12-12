@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
-import { discoverAiModels, executeCustomChat, rotateAiProviderKey, validateCustomProviderSelection, aiProviderSpeechCredential } from "./ai-provider-config.server.ts";
+import { discoverAiModels, executeCustomChat, executeCustomAgentRound, rotateAiProviderKey, validateCustomProviderSelection, validateCustomAgentProviderSelection, aiProviderSpeechCredential } from "./ai-provider-config.server.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
 function fixture(overrides: Record<string, unknown> = {}) {
@@ -107,4 +107,187 @@ test("custom failure bookkeeping outages preserve provider receipts and do not i
     request: async () => ({ status: 503, requestId: "provider-request", text: JSON.stringify({ usage: { prompt_tokens: 9, cost: 0.1 } }) }) });
   assert.equal(result.ok, false); assert.equal(result.requestId, "provider-request"); assert.deepEqual(result.usage, { prompt_tokens: 9 });
   assert.equal(result.actualCostMicros, undefined); assert.equal(result.currency, undefined);
+});
+
+test("saved OpenRouter free models expose tools only when catalogued and enforce output limits", async () => {
+  const model = "fixture/tool-model:free";
+  const modelProfile = { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true };
+  const f = fixture({
+    base_url: "https://openrouter.ai/api/v1",
+    default_model: model,
+    models: [model],
+    model_profiles: { [model]: modelProfile },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } },
+  });
+  const selection = { id, model };
+  const valid = await validateCustomAgentProviderSelection("owner", selection, {
+    ...f, freeOnly: true, options: { controls: { answerTokens: 1024 } },
+  });
+  assert.equal(valid.ok, true);
+  if (valid.ok) assert.equal(valid.openRouterFree, true);
+
+  const excessive = await validateCustomAgentProviderSelection("owner", selection, {
+    ...f, options: { controls: { answerTokens: 4096 } },
+  });
+  assert.equal(excessive.ok, false);
+  if (!excessive.ok) assert.match(excessive.error, /at most 2048 output tokens/);
+
+  const unsupported = fixture({
+    ...f.row,
+    model_profiles: { [model]: { ...modelProfile, supportsTools: false } },
+  });
+  const denied = await validateCustomAgentProviderSelection("owner", selection, unsupported);
+  assert.equal(denied.ok, false);
+  if (!denied.ok) assert.match(denied.error, /does not confirm function\/tool calling/);
+});
+
+test("saved OpenRouter agent rounds use the encrypted account connection, free routing and tool-call payload", async () => {
+  const model = "fixture/tool-model:free";
+  const f = fixture({
+    base_url: "https://openrouter.ai/api/v1",
+    default_model: model,
+    models: [model],
+    model_profiles: {
+      [model]: { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true },
+    },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } },
+  });
+  const selection = { id, model };
+  let requestUrl = "";
+  let payload: Record<string, unknown> = {};
+  const tool = { type: "function" as const, function: { name: "mcp_docs_search", description: "Search read-only docs", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } } };
+  const result = await executeCustomAgentRound("owner", selection, [
+    { role: "system", content: "I am Adrian's Mind OS." },
+    { role: "user", content: "Find the release notes." },
+  ], [tool], new AbortController().signal, {
+    ...f,
+    options: { controls: { answerTokens: 1024 } },
+    request: async (_row, path, init, _stream, onDispatch) => {
+      requestUrl = path;
+      payload = JSON.parse(String(init?.body));
+      onDispatch?.();
+      return {
+        status: 200, requestId: "fixture-openrouter-request",
+        text: JSON.stringify({
+          model,
+          choices: [{ message: { content: "", tool_calls: [{
+            id: "call-1", type: "function",
+            function: { name: "mcp_docs_search", arguments: JSON.stringify({ query: "release notes" }) },
+          }] } }],
+          usage: { prompt_tokens: 45, completion_tokens: 12 },
+        }),
+      };
+    },
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(requestUrl, "chat/completions");
+  assert.equal(payload.model, model);
+  assert.equal(payload.max_tokens, 1024);
+  assert.equal(payload.tool_choice, "auto");
+  assert.deepEqual(payload.tools, [tool]);
+  assert.deepEqual(payload.provider, { max_price: { prompt: 0, completion: 0, request: 0, image: 0 } });
+  assert.equal(result.toolCalls[0]?.name, "mcp_docs_search");
+  assert.deepEqual(result.toolCalls[0]?.arguments, { query: "release notes" });
+  assert.equal(result.requestId, "fixture-openrouter-request");
+  assert.equal(result.dispatched, true);
+});
+
+
+test("saved Groq model discovery and tool rounds use only the matching owner's encrypted BYOK connection", async () => {
+  const model = "llama-fixture";
+  const profile = { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: null, completionPrice: null, supportsTools: true };
+  const f = fixture({
+    label: "My Groq",
+    base_url: "https://api.groq.com/openai/v1",
+    default_model: model,
+    models: [model],
+    model_profiles: { [model]: profile },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue", supportsTools: true } },
+  });
+  const selection = { id, model };
+  const discovery = await discoverAiModels("owner", id, {
+    ...f,
+    request: async (row, path, init) => {
+      assert.equal(row.base_url, "https://api.groq.com/openai/v1");
+      assert.equal(path, "models");
+      assert.equal(new Headers(init.headers).get("authorization"), "Bearer synthetic-key");
+      return {
+        status: 200,
+        requestId: "groq-models-request",
+        text: JSON.stringify({ data: [{
+          id: model,
+          context_length: 8192,
+          supported_parameters: ["tools"],
+          pricing: { prompt: "0", completion: "0" },
+          architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+        }] }),
+      };
+    },
+  });
+  assert.ok(discovery.ok);
+  assert.deepEqual(discovery.provider.models, [model]);
+  assert.equal(discovery.provider.modelProfiles?.[0]?.supportsTools, true);
+  assert.equal(discovery.provider.inferenceVerifiedAt, null);
+
+  const valid = await validateCustomAgentProviderSelection("owner", selection, { ...f, options: { controls: { answerTokens: 1024 } } });
+  assert.ok(valid.ok);
+  assert.equal(valid.providerId, "groq");
+  assert.equal(valid.openRouterFree, false);
+
+  const wrongOwner = await validateCustomAgentProviderSelection("other", selection, f);
+  assert.equal(wrongOwner.ok, false);
+  const freeOnly = await validateCustomAgentProviderSelection("owner", selection, { ...f, freeOnly: true });
+  assert.equal(freeOnly.ok, false);
+
+  const tool = { type: "function" as const, function: {
+    name: "mcp_docs_search", description: "Search approved docs",
+    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+  } };
+  let dispatched = 0, observedBody: Record<string, unknown> = {}, observedPath = "";
+  const result = await executeCustomAgentRound("owner", selection, [
+    { role: "system", content: "I am Adrian's Mind OS." },
+    { role: "user", content: "Find the release notes." },
+  ], [tool], new AbortController().signal, {
+    ...f,
+    options: { controls: { answerTokens: 1024 } },
+    request: async (row, path, init, _stream, onDispatch) => {
+      assert.equal(row.base_url, "https://api.groq.com/openai/v1");
+      observedPath = path;
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer synthetic-key");
+      const rawBody = String(init?.body);
+      assert.equal(rawBody.includes("synthetic-key"), false);
+      observedBody = JSON.parse(rawBody);
+      dispatched++;
+      onDispatch?.();
+      return {
+        status: 200,
+        requestId: "groq-owner-request-1",
+        text: JSON.stringify({
+          model: "llama-fixture-reported",
+          choices: [{ message: { content: "", tool_calls: [{
+            id: "groq-call-1", type: "function",
+            function: { name: "mcp_docs_search", arguments: JSON.stringify({ query: "release notes" }) },
+          }] } }],
+          usage: { prompt_tokens: 37, completion_tokens: 9 },
+        }),
+      };
+    },
+  });
+  assert.ok(result.ok);
+  assert.equal(observedPath, "chat/completions");
+  assert.equal(observedBody.model, model);
+  assert.equal(observedBody.tool_choice, "auto");
+  assert.deepEqual(observedBody.tools, [tool]);
+  assert.equal(result.toolCalls[0]?.id, "groq-call-1");
+  assert.equal(result.toolCalls[0]?.name, "mcp_docs_search");
+  assert.deepEqual(result.toolCalls[0]?.arguments, { query: "release notes" });
+  assert.equal(result.model, "llama-fixture-reported");
+  assert.equal(result.requestId, "groq-owner-request-1");
+  assert.deepEqual(result.usage, { prompt_tokens: 37, completion_tokens: 9 });
+  assert.equal(result.dispatched, true);
+  assert.equal(dispatched, 1);
+
+  const unsupported = fixture({ ...f.row, model_profiles: { [model]: { ...profile, supportsTools: false } } });
+  assert.equal((await executeCustomAgentRound("owner", selection, [], [tool], new AbortController().signal, unsupported)).ok, false);
 });

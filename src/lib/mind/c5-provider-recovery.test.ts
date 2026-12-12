@@ -7,6 +7,7 @@ import * as model_capabilities from "./model-capabilities.ts";
 import * as provider_catalog from "./provider-catalog.ts";
 import { knownBrandLogo } from "./connector-directory.ts";
 import * as provider_receipt from "./provider-receipt.ts";
+import { readAgentMessage, toProviderMessages } from "./agent.ts";
 import * as stream from "./stream.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -57,6 +58,7 @@ function providerFixture() {
     "./model-capabilities.ts": model_capabilities,
     "./provider-catalog.ts": provider_catalog,
     "./provider-receipt.ts": provider_receipt,
+    "./agent.ts": { readAgentMessage, toProviderMessages },
     "./stream.ts": stream,
     "./mcp/http-dns-pin.ts": {
       isLocalHostname: () => false, isPrivateAddressLiteral: () => false,
@@ -193,8 +195,10 @@ test("C5 AA003 rendered Plugins badges distinguish sign-in, unavailable and a co
     }).ServiceBoard;
     const html = renderToStaticMarkup(React.createElement(component, { grokConfigured: null, onSetup: () => undefined }));
     const notion = html.slice(html.indexOf('id="connection-notion"')).split("</article>")[0];
-    assert.match(notion, new RegExp(`plugin-link__state">${expected}<`));
-    if (expected !== "Not connected") assert.doesNotMatch(notion, /plugin-link__state">Not connected</);
+    const stateBadge = [...notion.matchAll(/<span\b([^>]*)>([^<]*)<\/span>/g)]
+      .find((match) => /class="[^"]*\bplugin-link__state\b[^"]*"/.test(match[1] ?? ""));
+    assert.equal(stateBadge?.[2], expected, `expected the state badge to say ${expected}`);
+    if (expected !== "Not connected") assert.notEqual(stateBadge?.[2], "Not connected");
   }
 });
 

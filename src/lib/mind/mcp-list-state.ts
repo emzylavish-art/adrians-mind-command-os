@@ -5,6 +5,7 @@
  * Classification reuses failure-states.ts kinds.
  */
 import { createElement, useState, type ReactNode } from "react";
+import { MIND_MODULES, type AgentCapabilityMetadata } from "./module-capabilities.ts";
 import {
   HONEST_FAILURE_MESSAGES,
   MCP_AUTH_REQUIRED_NOTICE,
@@ -26,6 +27,11 @@ export type McpToolRow = {
   enabled: boolean;
   status?: string;
 };
+
+export type McpToolsListState =
+  | { status: "loading" }
+  | { status: "ready"; items: McpToolRow[]; capabilities: AgentCapabilityMetadata[] }
+  | { status: "error"; kind: HonestFailureKind; message: string };
 
 export type PcApprovalRow = {
   id: string;
@@ -149,6 +155,20 @@ function isTool(value: unknown): value is McpToolRow {
   const row = value as Record<string, unknown>;
   return typeof row.serverId === "string" && typeof row.name === "string";
 }
+function isAgentCapability(value: unknown): value is AgentCapabilityMetadata {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.id === "string" &&
+    typeof row.module === "string" && MIND_MODULES.includes(row.module as (typeof MIND_MODULES)[number]) &&
+    typeof row.operation === "string" &&
+    typeof row.label === "string" &&
+    typeof row.description === "string" &&
+    ["read_only", "requires_confirmation", "external_effect", "destructive", "credential_change", "device_control"].includes(String(row.permission)) &&
+    ["ready", "requires_confirmation", "unavailable", "planned"].includes(String(row.readiness)) &&
+    Array.isArray(row.sideEffects) && row.sideEffects.every(effect => typeof effect === "string") &&
+    (row.connectionRevision === undefined || typeof row.connectionRevision === "string") &&
+    (row.operationRevision === undefined || typeof row.operationRevision === "string");
+}
 
 function isApproval(value: unknown): value is PcApprovalRow {
   if (!value || typeof value !== "object") return false;
@@ -220,14 +240,19 @@ export async function loadMcpList(
 export async function loadMcpToolsList(
   fetchTools: () => Promise<unknown>,
   options?: { timeoutMs?: number },
-): Promise<FleetListState<McpToolRow>> {
+): Promise<McpToolsListState> {
   const timeoutMs = options?.timeoutMs ?? MCP_LIST_LOAD_TIMEOUT_MS;
   try {
-    const result = (await withListTimeout(fetchTools(), timeoutMs, "The MCP tools list")) as { tools?: unknown } | null;
-    if (!result || typeof result !== "object" || !Array.isArray(result.tools) || !result.tools.every(isTool)) {
+    const result = (await withListTimeout(fetchTools(), timeoutMs, "The MCP tools list")) as { tools?: unknown; capabilities?: unknown } | null;
+    if (!result || typeof result !== "object" || !Array.isArray(result.tools) || !result.tools.every(isTool) ||
+        (result.capabilities !== undefined && (!Array.isArray(result.capabilities) || !result.capabilities.every(isAgentCapability)))) {
       return { status: "error", kind: "network_failure", message: `${HONEST_FAILURE_MESSAGES.mcp_tools_list_failed} (response was not JSON)` };
     }
-    return { status: "ready", items: result.tools as McpToolRow[] };
+    return {
+      status: "ready",
+      items: result.tools as McpToolRow[],
+      capabilities: (Array.isArray(result.capabilities) ? result.capabilities : []) as AgentCapabilityMetadata[],
+    };
   } catch (caught) {
     return { status: "error", ...classifyListFailure(caught, "mcp_tools") };
   }
@@ -408,7 +433,7 @@ export function McpToolsListStatusRows({
   onRetry,
   onViewLog,
 }: {
-  state: FleetListState<McpToolRow>;
+  state: McpToolsListState;
   onRetry: () => void;
   onViewLog?: (() => void) | null;
 }) {

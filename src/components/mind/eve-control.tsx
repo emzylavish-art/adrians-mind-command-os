@@ -194,7 +194,7 @@ export function useEveControl(options: {
       return "Workspace cards: " + names.join(" and ");
     }
     if (/^(?:eve[, ]+)?(?:where are you(?: from| running)?|where do you come from|who are you|what are you)$/i.test(text)) {
-      return /^.*where/i.test(text) ? "I am inside Adrian Mind OS, the platform you built." : "I am EVE, the Lead Operator of Adrian Mind OS.";
+      return /^.*where/i.test(text) ? "I am inside Adrian Mind OS, the platform you built." : "I am Adrian’s Mind OS.";
     }
     if (/^(?:show|list) (?:workspace|operator) commands$/i.test(text)) {
       return "Open a workspace or named settings pane. Find workspace item NAME, or open workspace item EXACT NAME. Show cards for one or two workspaces. Turn dictation, live dictation, dictation history, read aloud, reduced motion, higher contrast or comfortable reading spacing on or off. Add a provider, HTTP connector or MCP connector by name and HTTPS endpoint. Say list connected tools, then call tool NAME. Confirm a write before it runs.";

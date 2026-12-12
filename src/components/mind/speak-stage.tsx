@@ -118,6 +118,11 @@ export function SpeakStage(props: {
   onSelectedSpeak?: () => Promise<void>;
   selectedBusy?: boolean;
   selectedRoute?: string;
+  selectedModel?: string;
+  modelChoices?: { id: string; label: string; enabled: boolean; reason?: string }[];
+  onSelectModel?: (id: string) => void;
+  selectedInputProvider?: string;
+  selectedOutputProvider?: string;
   onStopSelected?: () => void;
   onOutputSettings?: (muted: boolean, volume: number) => void;
   onVoice: (voice: XaiBuiltinVoice) => void;
@@ -512,6 +517,20 @@ export function SpeakStage(props: {
         <div className="speak-call__symbol" aria-hidden="true"><AudioLines /></div>
         <h2>Speak with Adrian</h2>
         <p role="status" data-testid="speak-status">{status}</p>
+        {(props.modelChoices?.length || props.selectedInputProvider || props.selectedOutputProvider) ? (
+          <section className="mx-auto mt-3 grid w-full max-w-3xl grid-cols-1 gap-2 rounded-panel border border-line bg-surface/80 p-3 text-left sm:grid-cols-3" aria-label="Speak model and voice routes" data-testid="speak-route-selectors">
+            {props.modelChoices?.length ? <label className="grid min-w-0 gap-1 text-xs text-muted">Answer model
+              <select aria-label="Speak answer model" className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-2 text-sm text-fg" value={props.selectedModel || ""} disabled={props.selectedBusy || props.halted} onChange={event => props.onSelectModel?.(event.target.value)}>
+                {props.modelChoices.map(choice => <option key={choice.id} value={choice.id} disabled={!choice.enabled}>{choice.label}{choice.enabled ? "" : " · unavailable"}</option>)}
+              </select>
+            </label> : null}
+            <div className="grid min-w-0 gap-2 text-xs text-muted">
+              <p>Speech input: <strong className="text-fg">{props.selectedInputProvider || "Not selected"}</strong></p>
+              <p>Speech output: <strong className="text-fg">{props.selectedOutputProvider || "Not selected"}</strong></p>
+              <p>Change speech engines in Settings → Voice. The answer model can be changed here independently.</p>
+            </div>
+          </section>
+        ) : null}
         {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) props.onStopSelected?.(); else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
         {!props.live && props.selectedRoute && <p className="speak-call__transcript">{props.selectedRoute}. One recorded turn uses these selected stages. Playback and transcription are reported separately.</p>}
         {!props.live && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || props.selectedBusy || connecting || recordingPending || props.recording || asking} onClick={() => void startLive()}>{!props.signedIn ? "Sign in for xAI realtime" : connecting ? "Connecting to xAI…" : "Start xAI realtime"}</button>}

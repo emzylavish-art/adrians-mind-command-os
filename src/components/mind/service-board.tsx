@@ -144,7 +144,7 @@ export function ServiceBoard({
   const [mcpStorage, setMcpStorage] = useState<{ state: "checking" | "ready" | "error"; detail: string } | null>(null);
   const [showWaiting, setShowWaiting] = useState(false);
   const [catalogQuery, setCatalogQuery] = useState("");
-  const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(true);
   const inFlight = useRef(new Map<string, AbortController>());
   const mounted = useRef(false);
   const activeAction = useRef<AbortController | null>(null);
@@ -332,11 +332,13 @@ export function ServiceBoard({
   return (
     <div className="intelligence-main" data-testid="plugins-pane">
     {(() => {
-      const readyState = (state: string) => state === "Key present" || state === "Connected" || state === "API token present";
+      const readyState = (state: string) => state === "Connected";
       const rows = services.filter((service) => catalogBand(service.name) !== "Models");
       const unresolved = (state: string) => state === "Checking" || state === "Status unavailable" || state.includes("review access");
       const connected = rows.filter((service) => (readyState(service.state) || oauthByName[service.name]?.state === "connected") && catalogBand(service.name) !== "Models");
-      const waiting = rows.filter((service) => !connected.includes(service) && !unresolved(service.state));
+      const configured = rows.filter(service => !connected.includes(service) && ["Key present", "API token present"].includes(service.state));
+      const waiting = rows.filter((service) => !connected.includes(service) && !configured.includes(service) && !unresolved(service.state));
+      const needsSetupCount = waiting.filter((service) => !["Off", "Setup unavailable"].includes(service.state)).length;
       const needle = catalogQuery.trim().toLowerCase();
       const matchesSearch = (service: Service) => !needle || `${service.name} ${service.detail}`.toLowerCase().includes(needle);
       const foundProviders = providers.filter((row) => [row.label, row.host, row.defaultModel].join(" ").toLowerCase().includes(needle));
@@ -348,10 +350,26 @@ export function ServiceBoard({
         .filter((band) => band.items.length > 0);
       return (
         <>
-          <div className="flex min-w-0 flex-wrap gap-2">
-            <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" aria-expanded={browseOpen} aria-controls="adrian-connector-browse" onClick={() => setBrowseOpen(value => !value)}>{browseOpen ? "Close browse" : "Browse"}</button>
-            <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => { setCatalogQuery(event.target.value); if (event.target.value.trim()) setBrowseOpen(true); }} placeholder="Search apps, plugins, MCP servers and APIs" className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm" />
-            <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => onOpenConnect?.("MCP")}>Add custom MCP</button>
+          <div className="plugins-dashboard-layout">
+          <div className="plugins-dashboard-main">
+          <header className="plugins-discovery-hero">
+            <div><p className="plugins-eyebrow">ADRIAN’S MIND OS · CONNECTION CENTER</p><h2>Discover your next integration</h2><p>Search trusted MCP servers, APIs, model providers and productivity tools. Review each connection before granting access.</p></div>
+            <div className="plugins-hero-mark" aria-hidden="true">✦</div>
+          </header>
+          <div className="plugin-marketplace-toolbar">
+            <button type="button" className="plugin-marketplace-browse min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink" aria-expanded={browseOpen} aria-controls="adrian-connector-browse" onClick={() => setBrowseOpen(value => !value)}>{browseOpen ? "Close browse" : "Browse integrations"}</button>
+            <label className="plugin-marketplace-search">
+              <Search aria-hidden="true" className="plugin-marketplace-search__icon" size={17} />
+              <input aria-label="Search plugins" value={catalogQuery} onChange={(event) => { setCatalogQuery(event.target.value); if (event.target.value.trim()) setBrowseOpen(true); }} placeholder="Search any app, plugin, MCP server, API or capability" className="plugin-marketplace-search__input min-h-11 min-w-0 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
+            </label>
+            <button type="button" className="plugin-marketplace-add min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => onOpenConnect?.("MCP")}>Add custom MCP</button>
+          </div>
+          <div className="plugin-marketplace-summary" role="group" aria-label="Integration connection summary">
+            <span><strong>{connected.length}</strong><small>Connected</small></span>
+            <span><strong>{configured.length}</strong><small>Configured · unverified</small></span>
+            <span><strong>{savedMcp.length}</strong><small>MCP servers</small></span>
+            <span><strong>{providers.length}</strong><small>Model providers</small></span>
+            <span><strong>{needsSetupCount}</strong><small>Needs setup</small></span>
           </div>
           {note && temporaryDraft && <p role="status" className="text-sm text-muted">{note.text}</p>}
           <section className="intelligence-group" aria-label="Connected" data-testid="connected-services">
@@ -360,7 +378,7 @@ export function ServiceBoard({
             <div id="owner-service-board" className="service-board plugin-links">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
-                <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><p className="text-sm text-muted">{server.state} · {server.tools.length} supported tools</p></div></div>
+                <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><span className="plugin-link__state" data-state={/connected|ready|active/i.test(server.state)?"connected":/error|unavailable|revoked|expired/i.test(server.state)?"error":"setup"}>{server.state} · {server.tools.length} supported tools</span></div></div>
                 <button className="min-h-11 text-accent" onClick={() => openSavedRow("connection-" + server.id)}>Review tools</button>
               </article>)}
             </div>
@@ -373,6 +391,7 @@ export function ServiceBoard({
             if (action === "unavailable") return <span className="text-xs text-muted">{status?.detail || "Setup unavailable"}</span>;
             return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy !== null} onClick={() => connectOauth(name)}>{action === "reconnect" ? "Reconnect" : "Connect"}</button>;
           }} />}</div>
+          {configured.length > 0 && <section className="intelligence-group" aria-label="Configured but not verified"><h3>Configured · awaiting verification</h3><p className="text-sm text-muted">Credentials or tokens are present. This is not proof of a successful live connection.</p><div className="service-board plugin-links">{configured.filter(matchesSearch).map(renderService)}</div></section>}
           <section className="intelligence-group" aria-label="Model providers">
             <h3>Model providers</h3>
             {matchesSearch(grok) && <p className="text-sm">{grok.name} · {grok.state}</p>}
@@ -404,6 +423,28 @@ export function ServiceBoard({
               </div>
             ) : null}
           </section>
+          </div>
+          <aside className="plugins-dashboard-rail" aria-label="Integration overview">
+            <section className="plugins-rail-card" aria-label="Your connections">
+              <div className="plugins-rail-heading"><div><h3>Your connections</h3><p>Verified connection snapshot</p></div><span className="plugins-live-dot" aria-label="Connection data loaded" /></div>
+              <div className="plugins-connection-grid">{connected.length ? connected.slice(0,8).map(service => <div className="plugins-connection-item" key={service.name}><ServiceMark name={service.name}/><span>{service.name}</span><i aria-hidden="true"/></div>) : <p className="col-span-4 text-center text-xs text-muted">No verified connections yet. Configure a service and run its connection check.</p>}</div>
+              <p className="plugins-rail-footnote">{connected.length} verified · {configured.length} configured, unverified · {waiting.length} awaiting setup</p>
+              <button type="button" className="plugins-rail-link" onClick={() => setShowWaiting(true)}>Manage connection status <span aria-hidden="true">→</span></button>
+            </section>
+            <section className="plugins-rail-card" aria-label="Quick actions">
+              <div className="plugins-rail-heading"><div><h3>Quick actions</h3><p>Configure your workspace</p></div><span aria-hidden="true">⚡</span></div>
+              <button type="button" className="plugins-quick-action" onClick={() => onOpenConnect?.("MCP")}><span className="plugins-quick-icon">⌘</span><span><strong>Add custom MCP</strong><small>Connect a supported MCP server</small></span><b aria-hidden="true">›</b></button>
+              <button type="button" className="plugins-quick-action" onClick={() => openSavedRow("owner-api-connect")}><span className="plugins-quick-icon">◇</span><span><strong>Add API key</strong><small>Connect a model provider</small></span><b aria-hidden="true">›</b></button>
+              <button type="button" className="plugins-quick-action" onClick={() => { setBrowseOpen(true); document.getElementById("adrian-connector-browse")?.scrollIntoView({behavior:"smooth",block:"start"}); }}><span className="plugins-quick-icon">✧</span><span><strong>Browse integrations</strong><small>Explore supported tools</small></span><b aria-hidden="true">›</b></button>
+            </section>
+            <section className="plugins-rail-card" aria-label="Integration status">
+              <div className="plugins-rail-heading"><div><h3>Integration status</h3><p>Based on current connection checks</p></div><span className="plugins-status-pulse" aria-hidden="true"/></div>
+              <div className="plugins-status-total"><strong>{connected.length}</strong><span>of {rows.length} services connected</span></div>
+              <div className="plugins-status-track"><span style={{width:`${rows.length?Math.min(100,connected.length/rows.length*100):0}%`}}/></div>
+              <div className="plugins-status-metrics"><span><strong>{savedMcp.length}</strong><small>MCP servers</small></span><span><strong>{providers.length}</strong><small>Model providers</small></span><span><strong>{needsSetupCount}</strong><small>Need setup</small></span></div>
+            </section>
+          </aside>
+          </div>
         </>
       );
     })()}
@@ -430,6 +471,8 @@ export function ServiceBoard({
         const showOauthConnect = Boolean(meta && oauth?.state === "not_connected" && !unavailable);
         const showNotConfigured = Boolean(meta && oauth?.state === "not_configured");
         const isBusy = busy !== null;
+        const stateLabel = slackOff ? "Off" : needsSignIn ? "Sign in required" : service.state;
+        const stateTone = slackOff ? "off" : needsSignIn ? "attention" : unavailable || /unavailable|error|expired|revoked/i.test(service.state) ? "error" : oauthConnected || ["Connected", "Key present", "API token present"].includes(service.state) ? "connected" : "setup";
         return (
           <article ref={focusConnection} tabIndex={-1} id={meta ? `connection-${meta.connector}` : undefined} key={service.name} className="plugin-link">
             <div className="plugin-link__main">
@@ -439,7 +482,7 @@ export function ServiceBoard({
                 <p className="text-sm text-muted">{slackOff ? "Slack stays off. No Slack login is started." : needsSignIn ? "Sign in before this app can check this connection." : service.detail}</p>
               </div>
             </div>
-            <span className="plugin-link__state">{slackOff ? "Off" : needsSignIn ? "Sign in required" : service.state}</span>
+            <span className="plugin-link__state" data-state={stateTone}>{stateLabel}</span>
             <div className="plugin-link__action">
             {service.name === "Google Docs" ? <span className="text-xs text-muted">Setup unavailable</span> : slackOff ? null : needsSignIn ? (
               <button type="button" className="min-h-11 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" onClick={() => window.location.assign("/login")}>

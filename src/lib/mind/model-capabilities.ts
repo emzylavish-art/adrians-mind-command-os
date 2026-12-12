@@ -7,6 +7,8 @@ export type ModelCapabilities = {
   maxInputTokens?: number;
   maxOutputTokens?: number;
   limitsSource?: "catalogue";
+  /** Function calling is present only when the provider catalogue explicitly declares it. */
+  supportsTools?: boolean;
 };
 export type ModelCapabilityRegistry = Record<string, ModelCapabilities>;
 const tokenLimit = (value: unknown): number | undefined => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
@@ -25,14 +27,21 @@ export function modelCapabilities(host: string, id: string, metadata?: unknown):
   const declared = architecture.input_modalities ?? item.input_modalities;
   const modalities = Array.isArray(declared) ? declared.filter((value): value is string => typeof value === "string") : [];
   const limits = declaredLimits(item);
-  if (modalities.length) return { imageInput: modalities.includes("image") ? "supported" : "unsupported", source: "catalogue", reasoningLevels: [], ...limits };
+  const supportedParameters = item.supported_parameters ?? item.supportedParameters;
+  const supportsTools = typeof item.supports_tools === "boolean" ? item.supports_tools
+    : typeof item.supportsTools === "boolean" ? item.supportsTools
+      : Array.isArray(supportedParameters) && supportedParameters.every(value => typeof value === "string")
+        ? supportedParameters.includes("tools") || supportedParameters.includes("tool_choice")
+        : undefined;
+  const toolCapability = supportsTools === undefined ? {} : { supportsTools };
+  if (modalities.length) return { imageInput: modalities.includes("image") ? "supported" : "unsupported", source: "catalogue", reasoningLevels: [], ...limits, ...toolCapability };
   // Conservative adapter profiles for documented vision families. Unknown model
   // names do not inherit vision merely because they share a provider hostname.
   const knownVision = (host === "api.openai.com" && /^(?:gpt-4o(?:-|$)|gpt-4\.1(?:-|$)|gpt-5(?:-(?:mini|nano))?$)/.test(id)) ||
     (host === "api.anthropic.com" && /^(?:claude-3(?:-|\.)|claude-(?:sonnet|opus|haiku)-4(?:-|\.)|claude-(?:sonnet|opus|haiku)-4$)/.test(id)) ||
     (host === "generativelanguage.googleapis.com" && /^(?:models\/)?gemini-(?:2\.0-flash|2\.5-(?:flash|pro)|3-(?:flash|pro))(?:-|$)/.test(id)) ||
     (host === "api.x.ai" && /^grok-(?:4\.[3-7]|4\.20-0309-non-reasoning)$/.test(id));
-  return { imageInput: knownVision ? "supported" : "unknown", source: knownVision ? "adapter_profile" : "unknown", reasoningLevels: [], ...limits };
+  return { imageInput: knownVision ? "supported" : "unknown", source: knownVision ? "adapter_profile" : "unknown", reasoningLevels: [], ...limits, ...toolCapability };
 }
 
 export function catalogCapabilities(host: string, entries: unknown[], ids: string[]): ModelCapabilityRegistry {
@@ -51,7 +60,7 @@ export function readModelCapabilityRegistry(value: unknown): ModelCapabilityRegi
   return Object.fromEntries(Object.entries(value).flatMap(([id, entry]) => {
     if (!entry || typeof entry !== "object" || !["supported", "unsupported", "unknown"].includes(entry.imageInput) || !["catalogue", "adapter_profile", "unknown"].includes(entry.source)) return [];
     const limits = entry.limitsSource === "catalogue" ? declaredLimits({ context_length: entry.contextWindowTokens, input_token_limit: entry.maxInputTokens, output_token_limit: entry.maxOutputTokens }) : {};
-    return [[id, { imageInput: entry.imageInput, source: entry.source, reasoningLevels: Array.isArray(entry.reasoningLevels) ? entry.reasoningLevels.filter((level: unknown) => typeof level === "string" && level.length < 30).slice(0, 12) : [], ...limits } as ModelCapabilities]];
+    return [[id, { imageInput: entry.imageInput, source: entry.source, reasoningLevels: Array.isArray(entry.reasoningLevels) ? entry.reasoningLevels.filter((level: unknown) => typeof level === "string" && level.length < 30).slice(0, 12) : [], ...limits, ...(typeof entry.supportsTools === "boolean" ? { supportsTools: entry.supportsTools } : {}) } as ModelCapabilities]];
   }));
 }
 

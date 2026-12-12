@@ -218,13 +218,19 @@ test("C5 actual orchestration records two helpers and one primary without losing
       assertCurrentMemoryContext: async () => ({ ok: true }), assertOwnerMemoryDispatch: async () => ({ ok: true }),
       turnErrorCode, parseModelControls: () => ({ ok: true, controls: {} }), listEnvironmentModelCatalogs: async () => [],
       validateCustomProviderSelection: async () => ({ ok: true, capabilities: { imageInput: "unsupported" } }),
+      hasContextValue: (value: unknown) => Array.isArray(value) ? value.length > 0 : typeof value === "string" ? value.trim().length > 0 : value && typeof value === "object" ? Object.keys(value).length > 0 : Boolean(value),
+      // This fixture isolates helper/primary accounting; provider tool dispatch is covered by agent-specific tests.
+      validateCustomAgentProviderSelection: async () => ({ ok: false, error: "Agent tool capability is not part of this accounting fixture." }),
       createChatTurnPreflight: () => async () => null,
       modulesConnectedNow: async () => ["custom:fixture:primary", "openai", "gemini"].map(id => ({ id, label: id, connected: true })),
       planModelConsult, collectConsultHelp, orchestratorInstruction,
       sanitizeAttachments: () => [], parseModeInstruction, parseModelTierField: () => ({ ok: true }), resolveRequestedRoute: () => ({ ok: true, route: null }),
       parseCustomProviderChoice: () => ({ ok: true, model: "primary" }), isHistory: () => true, isNote: () => true,
       checkTurnSize: () => ({ ok: true }), envCheck: () => ({ ok: true }),
-      assembleTurn: (body: { consultHelp: string }) => ({ ok: true, messages: [{ role: "system", content: body.consultHelp }], usedIds: [] }),
+      assembleTurn: (body: { consultHelp: string; text: string }) => ({ ok: true, messages: [
+        { role: "system", content: body.consultHelp },
+        { role: "user", content: body.text },
+      ], usedIds: [] }),
       toAdapterMessages: (messages: unknown[]) => ({ ok: true, messages }),
       askConnectedModule: async (_owner: string, id: string, _text: string, mark: () => void) => {
         calls.push(id); mark();
@@ -239,8 +245,8 @@ test("C5 actual orchestration records two helpers and one primary without losing
     const body = { text: "Fixture question", memory: "off", provider: initial.provider, orchestrator: initial.provider, composerMode: "orchestrator", modelTier: "Fast", consult: { helperIds: ["openai", "gemini"], allowPaidHelpers: true } };
     const response = await exported.dispatch!(new Request("https://fixture.example/api/mind/turn", { method: "POST" }), "fixture-owner", body, () => {}, initial, record);
     assert.equal(response.status, 200);
-    await trackUsageResponse(response, { ...initial, dispatched: true }, record).text();
-    assert.deepEqual(calls, ["openai", "gemini", "primary"]);
+    const streamText = await trackUsageResponse(response, { ...initial, dispatched: true }, record).text();
+    assert.deepEqual(calls, ["openai", "gemini", "primary"], streamText);
     assert.equal(rows.size, 3);
     const entries = [...rows.values()].map(row => ({ ...row, kind: row.promptTokens == null || row.completionTokens == null ? "unknown" as const : "actual" as const }));
     assert.deepEqual(usageTotals(entries), { operations: 3, incomplete: unknownHelper ? 1 : 0, knownPromptTokens: unknownHelper ? 14 : 21, knownCompletionTokens: unknownHelper ? 18 : 27 });

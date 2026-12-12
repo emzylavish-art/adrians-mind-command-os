@@ -34,6 +34,7 @@ import { Route as ApiMindProvidersRouteImport } from './routes/api/mind/provider
 import { Route as ApiMindQueueTransferRouteImport } from './routes/api/mind/queue-transfer'
 import { Route as ApiMindReceiptsRouteImport } from './routes/api/mind/receipts'
 import { Route as ApiMindResearchReportsRouteImport } from './routes/api/mind/research-reports'
+import { Route as ApiMindResearchWatchRouteImport } from './routes/api/mind/research-watch'
 import { Route as ApiMindResourcesRouteImport } from './routes/api/mind/resources'
 import { Route as ApiMindSessionRouteImport } from './routes/api/mind/session'
 import { Route as ApiMindSessionsRouteImport } from './routes/api/mind/sessions'
@@ -232,6 +233,11 @@ const ApiMindReceiptsRoute = ApiMindReceiptsRouteImport.update({
 const ApiMindResearchReportsRoute = ApiMindResearchReportsRouteImport.update({
   id: '/api/mind/research-reports',
   path: '/api/mind/research-reports',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindResearchWatchRoute = ApiMindResearchWatchRouteImport.update({
+  id: '/api/mind/research-watch',
+  path: '/api/mind/research-watch',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindResourcesRoute = ApiMindResourcesRouteImport.update({
@@ -642,6 +648,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
   '/api/mind/receipts': typeof ApiMindReceiptsRoute
   '/api/mind/research-reports': typeof ApiMindResearchReportsRoute
+  '/api/mind/research-watch': typeof ApiMindResearchWatchRoute
   '/api/mind/resources': typeof ApiMindResourcesRoute
   '/api/mind/session': typeof ApiMindSessionRoute
   '/api/mind/sessions': typeof ApiMindSessionsRoute
@@ -818,6 +825,108 @@ export interface FileRoutesByTo {
   '/api/mind/oauth/notion/start': typeof ApiMindOauthNotionStartRoute
   '/api/mind/oauth/notion/status': typeof ApiMindOauthNotionStatusRoute
 }
+export interface FileRoutesByTo {
+  '/': typeof IndexRoute
+  '/dashboard': typeof DashboardRoute
+  '/explore': typeof ExploreRoute
+  '/gpt-wrapper': typeof GptWrapperRoute
+  '/login': typeof LoginRoute
+  '/memory': typeof MemoryRoute
+  '/personas': typeof PersonasRoute
+  '/research': typeof ResearchRoute
+  '/shared-chat': typeof SharedChatRoute
+  '/social': typeof SocialRoute
+  '/unauthorized': typeof UnauthorizedRoute
+  '/auth/callback': typeof AuthCallbackRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
+  '/api/mind/agent': typeof ApiMindAgentRoute
+  '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
+  '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
+  '/api/mind/health': typeof ApiMindHealthRoute
+  '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
+  '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
+  '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
+  '/api/mind/providers': typeof ApiMindProvidersRoute
+  '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
+  '/api/mind/receipts': typeof ApiMindReceiptsRoute
+  '/api/mind/research-reports': typeof ApiMindResearchReportsRoute
+  '/api/mind/research-watch': typeof ApiMindResearchWatchRoute
+  '/api/mind/resources': typeof ApiMindResourcesRoute
+  '/api/mind/session': typeof ApiMindSessionRoute
+  '/api/mind/sessions': typeof ApiMindSessionsRoute
+  '/api/mind/shared-chats': typeof ApiMindSharedChatsRoute
+  '/api/mind/skills': typeof ApiMindSkillsRoute
+  '/api/mind/turn': typeof ApiMindTurnRoute
+  '/api/mind/usage': typeof ApiMindUsageRoute
+  '/api/mind/build/browser': typeof ApiMindBuildBrowserRoute
+  '/api/mind/build/cancel': typeof ApiMindBuildCancelRoute
+  '/api/mind/build/capabilities': typeof ApiMindBuildCapabilitiesRoute
+  '/api/mind/build/files': typeof ApiMindBuildFilesRoute
+  '/api/mind/build/ide': typeof ApiMindBuildIdeRoute
+  '/api/mind/build/projects': typeof ApiMindBuildProjectsRoute
+  '/api/mind/build/providers': typeof ApiMindBuildProvidersRoute
+  '/api/mind/build/runtime': typeof ApiMindBuildRuntimeRoute
+  '/api/mind/build/session': typeof ApiMindBuildSessionRoute
+  '/api/mind/build/terminal': typeof ApiMindBuildTerminalRoute
+  '/api/mind/build/voice': typeof ApiMindBuildVoiceRoute
+  '/api/mind/dashboard/health': typeof ApiMindDashboardHealthRoute
+  '/api/mind/dashboard/status': typeof ApiMindDashboardStatusRoute
+  '/api/mind/fleet/execute': typeof ApiMindFleetExecuteRoute
+  '/api/mind/fleet/history': typeof ApiMindFleetHistoryRoute
+  '/api/mind/kimi/browser': typeof ApiMindKimiBrowserRoute
+  '/api/mind/kimi/cancel': typeof ApiMindKimiCancelRoute
+  '/api/mind/kimi/capabilities': typeof ApiMindKimiCapabilitiesRoute
+  '/api/mind/kimi/files': typeof ApiMindKimiFilesRoute
+  '/api/mind/kimi/ide': typeof ApiMindKimiIdeRoute
+  '/api/mind/kimi/projects': typeof ApiMindKimiProjectsRoute
+  '/api/mind/kimi/providers': typeof ApiMindKimiProvidersRoute
+  '/api/mind/kimi/runtime': typeof ApiMindKimiRuntimeRoute
+  '/api/mind/kimi/session': typeof ApiMindKimiSessionRoute
+  '/api/mind/kimi/terminal': typeof ApiMindKimiTerminalRoute
+  '/api/mind/kimi/voice': typeof ApiMindKimiVoiceRoute
+  '/api/mind/mcp/builtin': typeof ApiMindMcpBuiltinRoute
+  '/api/mind/mcp/call': typeof ApiMindMcpCallRoute
+  '/api/mind/mcp/servers': typeof ApiMindMcpServersRoute
+  '/api/mind/mcp/tools': typeof ApiMindMcpToolsRoute
+  '/api/mind/media/generate': typeof ApiMindMediaGenerateRoute
+  '/api/mind/notifications/tick': typeof ApiMindNotificationsTickRoute
+  '/api/mind/nuance/key': typeof ApiMindNuanceKeyRoute
+  '/api/mind/nuance/session': typeof ApiMindNuanceSessionRoute
+  '/api/mind/pairing/action': typeof ApiMindPairingActionRoute
+  '/api/mind/pairing/code': typeof ApiMindPairingCodeRoute
+  '/api/mind/pairing/handshake': typeof ApiMindPairingHandshakeRoute
+  '/api/mind/pairing/heartbeat': typeof ApiMindPairingHeartbeatRoute
+  '/api/mind/pairing/manifest': typeof ApiMindPairingManifestRoute
+  '/api/mind/pairing/status': typeof ApiMindPairingStatusRoute
+  '/api/mind/pairing/stop': typeof ApiMindPairingStopRoute
+  '/api/mind/pc/approvals': typeof ApiMindPcApprovalsRoute
+  '/api/mind/pc/approve': typeof ApiMindPcApproveRoute
+  '/api/mind/pc/deny': typeof ApiMindPcDenyRoute
+  '/api/mind/pc/events': typeof ApiMindPcEventsRoute
+  '/api/mind/pc/jobs': typeof ApiMindPcJobsRoute
+  '/api/mind/pc/register': typeof ApiMindPcRegisterRoute
+  '/api/mind/pc/result': typeof ApiMindPcResultRoute
+  '/api/mind/pc/status': typeof ApiMindPcStatusRoute
+  '/api/mind/schedules/tick': typeof ApiMindSchedulesTickRoute
+  '/api/mind/voice/call': typeof ApiMindVoiceCallRoute
+  '/api/mind/voice/session': typeof ApiMindVoiceSessionRoute
+  '/api/mind/voice/stt': typeof ApiMindVoiceSttRoute
+  '/api/mind/voice/tts': typeof ApiMindVoiceTtsRoute
+  '/api/mind/media/cloud/fetch': typeof ApiMindMediaCloudFetchRoute
+  '/api/mind/media/cloud/list': typeof ApiMindMediaCloudListRoute
+  '/api/mind/media/cloud/status': typeof ApiMindMediaCloudStatusRoute
+  '/api/mind/media/storage/status': typeof ApiMindMediaStorageStatusRoute
+  '/api/mind/media/storage/upload': typeof ApiMindMediaStorageUploadRoute
+  '/api/mind/oauth/$connector/callback': typeof ApiMindOauthConnectorCallbackRoute
+  '/api/mind/oauth/$connector/disconnect': typeof ApiMindOauthConnectorDisconnectRoute
+  '/api/mind/oauth/$connector/start': typeof ApiMindOauthConnectorStartRoute
+  '/api/mind/oauth/$connector/status': typeof ApiMindOauthConnectorStatusRoute
+  '/api/mind/oauth/notion/callback': typeof ApiMindOauthNotionCallbackRoute
+  '/api/mind/oauth/notion/disconnect': typeof ApiMindOauthNotionDisconnectRoute
+  '/api/mind/oauth/notion/start': typeof ApiMindOauthNotionStartRoute
+  '/api/mind/oauth/notion/status': typeof ApiMindOauthNotionStatusRoute
+}
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
@@ -845,6 +954,7 @@ export interface FileRoutesById {
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
   '/api/mind/receipts': typeof ApiMindReceiptsRoute
   '/api/mind/research-reports': typeof ApiMindResearchReportsRoute
+  '/api/mind/research-watch': typeof ApiMindResearchWatchRoute
   '/api/mind/resources': typeof ApiMindResourcesRoute
   '/api/mind/session': typeof ApiMindSessionRoute
   '/api/mind/sessions': typeof ApiMindSessionsRoute
@@ -948,6 +1058,7 @@ export interface FileRouteTypes {
     | '/api/mind/queue-transfer'
     | '/api/mind/receipts'
     | '/api/mind/research-reports'
+    | '/api/mind/research-watch'
     | '/api/mind/resources'
     | '/api/mind/session'
     | '/api/mind/sessions'
@@ -1049,6 +1160,7 @@ export interface FileRouteTypes {
     | '/api/mind/queue-transfer'
     | '/api/mind/receipts'
     | '/api/mind/research-reports'
+    | '/api/mind/research-watch'
     | '/api/mind/resources'
     | '/api/mind/session'
     | '/api/mind/sessions'
@@ -1150,6 +1262,7 @@ export interface FileRouteTypes {
     | '/api/mind/queue-transfer'
     | '/api/mind/receipts'
     | '/api/mind/research-reports'
+    | '/api/mind/research-watch'
     | '/api/mind/resources'
     | '/api/mind/session'
     | '/api/mind/sessions'
@@ -1252,6 +1365,7 @@ export interface RootRouteChildren {
   ApiMindQueueTransferRoute: typeof ApiMindQueueTransferRoute
   ApiMindReceiptsRoute: typeof ApiMindReceiptsRoute
   ApiMindResearchReportsRoute: typeof ApiMindResearchReportsRoute
+  ApiMindResearchWatchRoute: typeof ApiMindResearchWatchRoute
   ApiMindResourcesRoute: typeof ApiMindResourcesRoute
   ApiMindSessionRoute: typeof ApiMindSessionRoute
   ApiMindSessionsRoute: typeof ApiMindSessionsRoute
@@ -1502,6 +1616,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mind/research-reports'
       fullPath: '/api/mind/research-reports'
       preLoaderRoute: typeof ApiMindResearchReportsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mind/research-watch': {
+      id: '/api/mind/research-watch'
+      path: '/api/mind/research-watch'
+      fullPath: '/api/mind/research-watch'
+      preLoaderRoute: typeof ApiMindResearchWatchRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mind/resources': {
@@ -2062,6 +2183,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindQueueTransferRoute: ApiMindQueueTransferRoute,
   ApiMindReceiptsRoute: ApiMindReceiptsRoute,
   ApiMindResearchReportsRoute: ApiMindResearchReportsRoute,
+  ApiMindResearchWatchRoute: ApiMindResearchWatchRoute,
   ApiMindResourcesRoute: ApiMindResourcesRoute,
   ApiMindSessionRoute: ApiMindSessionRoute,
   ApiMindSessionsRoute: ApiMindSessionsRoute,
