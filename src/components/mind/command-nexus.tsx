@@ -241,7 +241,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const relationships=useMemo<NexusRelationship[]>(()=>[
     ...(ownerId&&notion.scope&&notion.graph?notion.graph.edges.map(e=>({source:"notion:"+e.from,target:"notion:"+e.to})):[]),
     ...records.flatMap(r=>[...(r.parent?[{source:r.parent,target:r.id}]:[]),...(r.relatedIds??[]).map(id=>({source:id,target:r.id}))])
-  ],[publicData,ownerId,notion.scope,notion.graph,records]);
+  ],[ownerId,notion.scope,notion.graph,records]);
   const loadedSelection=records.some(r=>r.id===destination);
   const exactRequestKey=useRef("");
   useEffect(()=>{
