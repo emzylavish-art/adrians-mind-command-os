@@ -11,18 +11,22 @@ import type { Skill, Decision } from "@/lib/mind/decision-router";
 
 import { LEARN_WORKFLOWS_KEY, learnedWorkflows, learningEnabled, workflowMarkdown, type LearnedWorkflow } from "@/lib/mind/workflow-skills";
 import type { Chat } from "@/lib/mind/types";
+import { InstructionLibrary } from "@/components/mind/instruction-library";
 
 type Props = {
   chats: readonly Chat[];
   skills: readonly Skill[];
   enabledSkills: Record<string, boolean>;
+  ownerKey: string | null;
+  accessToken?: string | null;
+  agents: { id: string; name: string }[];
 };
 
 const blank: DraftContent = { title: "", summary: "", body: "" };
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Operation failed";
 
-export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props) {
+export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKey, accessToken, agents }: Props) {
   const storage = useAccountPreferences();
   const updates = useMemo(() => learnedWorkflows(chats), [chats]);
   const [learning, setLearning] = useState(false);
@@ -186,6 +190,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
   }
 
   return (<>
+    <InstructionLibrary ownerKey={ownerKey} accessToken={accessToken} agents={agents} />
     <section className="dense-card space-y-3" aria-label="Skill updates">
       <h2 className="font-semibold">Skill updates</h2>
       <label className="flex min-h-11 items-center gap-2">
