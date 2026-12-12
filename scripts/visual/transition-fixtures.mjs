@@ -1325,6 +1325,7 @@ try {
   });
   report.mobileTransport = mobileTransport.summary(); await mobile.close();
 
+  const fleetPath = origin + "/?section=dashboard";
   // Capture the actual WebGL canvas as well as its keyboard-accessible list.
   // This isolated software-WebGL browser exercises the production UI with
   // deliberately synthetic, read-only development records, never a live account.
