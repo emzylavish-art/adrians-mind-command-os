@@ -296,10 +296,14 @@ export function ServiceBoard({
     runOauthAction(snapshotOauthBoardActionParams({ action: "connect", name, path: meta.path }), returnTo);
   }
 
-  function disconnectOauth(name: string) {
+  function disconnectOauth(name: string, accountId?: string, expectedConnectedAt?: string) {
     const meta = OAUTH_BOARD[name];
     if (!meta) return;
-    runOauthAction(snapshotOauthBoardActionParams({ action: "disconnect", name, path: meta.path, expectedConnectedAt: oauthByName[name]?.connectedAt }));
+    runOauthAction(snapshotOauthBoardActionParams({
+      action: "disconnect", name, path: meta.path,
+      expectedConnectedAt: expectedConnectedAt ?? oauthByName[name]?.connectedAt,
+      accountId,
+    }));
   }
 
   function focusSavedRow(id: string) {
@@ -507,9 +511,12 @@ export function ServiceBoard({
             ) : meta && oauthConnected ? (
               <>
               {(oauth?.authorization === "expired" || oauth?.recovery?.status === "reconnect_required") && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={isBusy} onClick={() => void connectOauth(service.name)}>Reconnect</button>}
-              <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={isBusy} onClick={() => void disconnectOauth(service.name)}>
+              {service.name !== "Gmail" && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={isBusy} onClick={() => void disconnectOauth(service.name)}>
                 Disconnect
-              </button>
+              </button>}
+              {service.name === "Gmail" && <button type="button" className="min-h-11 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" disabled={isBusy} onClick={() => void connectOauth("Gmail")}>
+                Connect another account
+              </button>}
               </>
             ) : meta && showOauthConnect ? (
               <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={isBusy} onClick={() => void connectOauth(service.name)}>
@@ -526,6 +533,32 @@ export function ServiceBoard({
               </button>
             )}
             </div>
+            {service.name === "Gmail" && oauth?.accounts?.length ? (
+              <div className="plugin-link__extra mt-2 grid min-w-0 gap-2" data-testid="gmail-connected-accounts">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong>{oauth.accounts.length} Google account{oauth.accounts.length === 1 ? "" : "s"} connected</strong>
+                  <span className="text-xs text-muted">Each account keeps its own authorization.</span>
+                </div>
+                {oauth.accounts.map((account) => (
+                  <article key={account.accountId} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3" data-testid="gmail-account-row">
+                    <div className="min-w-0">
+                      <p className="break-all font-semibold">{account.accountLabel || "Google account"}</p>
+                      <p className="text-xs text-muted">{account.authorization === "expired" ? "Authorization expired · reconnect this account" : "Authorization saved"} · connected {new Date(account.connectedAt).toLocaleDateString()}</p>
+                      {account.recovery && <p className="mt-1 break-words text-xs text-muted">{account.recovery.detail}</p>}
+                      <details className="mt-1 text-xs text-muted">
+                        <summary className="min-h-9 cursor-pointer py-2">Account permissions</summary>
+                        {account.scopes?.length ? <ul className="space-y-1">{account.scopes.map(scope => <li key={scope} className="break-all">{scope}</li>)}</ul> : <p>Provider did not return a scope list. Access is checked again for each operation.</p>}
+                        {account.expiresAt && <p className="mt-1">Token expiry: {new Date(account.expiresAt).toLocaleString()}</p>}
+                      </details>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      {(account.authorization === "expired" || account.recovery?.status === "reconnect_required") && <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" disabled={isBusy} onClick={() => void connectOauth("Gmail")}>Reconnect account</button>}
+                      <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" disabled={isBusy} onClick={() => disconnectOauth("Gmail", account.accountId, account.connectedAt)}>Disconnect this account</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : null}
             {oauthConnected && oauth && !slackOff && <details className="plugin-link__extra text-xs text-muted">
               <summary className="min-h-8 cursor-pointer py-2">Authorization details</summary>
               <p>{oauth.scopeEvidence === "provider" ? "Permissions reported by the provider" : oauth.scopeEvidence === "requested" ? "Permissions requested during connection; the provider did not report the granted list" : "Recorded permissions; grant evidence was not recorded for this older connection"}. Each action still checks resource access and owner approval.</p>
