@@ -123,6 +123,33 @@ export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: strin
       <div className="min-w-0">
         <h3 className="font-semibold">OpenClaw · Local research agent</h3>
         <p className="mt-1 text-sm text-muted">Runs through your own OpenClaw Gateway on this computer. The Gateway token stays in the local bridge process and is never entered into this page.</p>
+        <details className="mt-3 rounded-lg border border-line p-3" data-testid="openclaw-install-guide">
+          <summary className="min-h-11 cursor-pointer font-medium">Install and configure OpenClaw on your computer or VPS</summary>
+          <div className="mt-3 space-y-3 text-sm">
+            <p>OpenClaw runs on a machine you control. Install Node.js 24.24.0 or newer and Git first. These commands install the pinned OpenClaw release and start its local Gateway; they do not expose the Gateway to the public internet.</p>
+            <div>
+              <p className="font-semibold">macOS / Linux — terminal 1</p>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs">npm install --global openclaw@2026.12.7{"\n"}openclaw onboard{"\n"}openclaw doctor{"\n"}openclaw security audit{"\n"}openclaw gateway</pre>
+            </div>
+            <div>
+              <p className="font-semibold">Windows PowerShell — terminal 1 (from your Adrian's Mind OS checkout)</p>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs">Set-ExecutionPolicy -Scope Process Bypass{"\n"}.\scripts\openclaw\install-openclaw.ps1{"\n"}openclaw doctor{"\n"}openclaw security audit{"\n"}openclaw gateway</pre>
+            </div>
+            <p>Complete the official onboarding and merge the dedicated <code>adrian-research</code> read-only agent settings from <code>docs/integrations/openclaw-local.md</code>. Keep Gateway authentication enabled and its bind address on loopback.</p>
+            <div>
+              <p className="font-semibold">Terminal 2 — run the Adrian bridge from your repository checkout</p>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs">npm ci{"\n"}# macOS / Linux{"\n"}export OPENCLAW_GATEWAY_TOKEN='paste-your-local-token-here'{"\n"}npm run openclaw:bridge</pre>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs"># Windows PowerShell{"\n"}$env:OPENCLAW_GATEWAY_TOKEN = "paste-your-local-token-here"{"\n"}npm run openclaw:bridge</pre>
+            </div>
+            <p className="text-xs text-muted">Paste the token only into the local terminal. Never paste it into this website, ChatGPT, GitHub, screenshots or logs. The bridge listens on 127.0.0.1:18790 and the Gateway on 127.0.0.1:18789.</p>
+            <div>
+              <p className="font-semibold">Optional VPS access through an SSH tunnel</p>
+              <p className="text-xs text-muted">Run the Gateway and bridge on the VPS with loopback-only binds. From your own computer, forward only the bridge port; do not open either port publicly:</p>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs">ssh -N -L 18790:127.0.0.1:18790 your-user@your-vps-host</pre>
+              <p className="mt-1 text-xs text-muted">Keep the SSH tunnel open while using the feature. This page connects to the forwarded local port. A VPS does not become connected until you configure and verify the Gateway, bridge, token and tunnel yourself.</p>
+            </div>
+          </div>
+        </details>
       </div>
       <span className="rounded-full border border-line px-2 py-1 text-xs">{health?.ok ? "Local gateway connected" : "Local gateway not checked"}</span>
     </div>
