@@ -137,8 +137,12 @@ export function OpenClawLocalAgent({ ownerKey, accessToken }: { ownerKey?: strin
             </div>
             <p>Complete the official onboarding and merge the dedicated <code>adrian-research</code> read-only agent settings from <code>docs/integrations/openclaw-local.md</code>. Keep Gateway authentication enabled and its bind address on loopback.</p>
             <div>
-              <p className="font-semibold">Terminal 2 — run the Adrian bridge from your repository checkout</p>
-              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs">npm ci{"\n"}# macOS / Linux{"\n"}export OPENCLAW_GATEWAY_TOKEN='paste-your-local-token-here'{"\n"}npm run openclaw:bridge</pre>
+              <p className="font-semibold">If you do not already have the repository on this machine</p>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs">git clone https://github.com/emzylavish-art/adrians-mind-command-os.git{"\n"}cd adrians-mind-command-os{"\n"}npm ci</pre>
+            </div>
+            <div>
+              <p className="font-semibold">Terminal 2 — run the Adrian bridge from the repository checkout</p>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs"># macOS / Linux{"\n"}export OPENCLAW_GATEWAY_TOKEN='paste-your-local-token-here'{"\n"}npm run openclaw:bridge</pre>
               <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-3 text-xs"># Windows PowerShell{"\n"}$env:OPENCLAW_GATEWAY_TOKEN = "paste-your-local-token-here"{"\n"}npm run openclaw:bridge</pre>
             </div>
             <p className="text-xs text-muted">Paste the token only into the local terminal. Never paste it into this website, ChatGPT, GitHub, screenshots or logs. The bridge listens on 127.0.0.1:18790 and the Gateway on 127.0.0.1:18789.</p>
