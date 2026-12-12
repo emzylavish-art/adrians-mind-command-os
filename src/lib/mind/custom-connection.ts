@@ -416,9 +416,11 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
   const publish = async (next: RegistryRecord, discoveryStatus?: CallStatus) => await stillCurrent() && await publishDiscovery(db, userId, row, next) ? { ...toPublic(next)!, ...(discoveryStatus ? { discoveryStatus } : {}) }
     : { ...toPublic(row)!, state: "failed" as const, operations: [], error: "The connection or access changed during discovery. Refresh its current state." };
   const fail = (state: ConnectionState, error: string, status?: CallStatus) => publish({ ...row, state, error }, status);
-  const credential = row.id.startsWith("oauth-vercel-")
-    ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(userId, row)
-    : { ok: true as const, token: row.token ?? "" };
+  const credential = row.id.startsWith("oauth-hyperbrowser-")
+    ? await (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserMcpCredential(userId, row)
+    : row.id.startsWith("oauth-vercel-")
+      ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(userId, row)
+      : { ok: true as const, token: row.token ?? "" };
   if (!credential.ok) return fail("unauthorized", credential.error, "unauthorized");
   const token = credential.token;
   const opened = await send(row.url, {
@@ -512,7 +514,7 @@ export async function callCustomConnection(input: {
   if (!operation?.compatible || !operation.inputSchema) {
     return { ok: false, status: "incompatible", text: "This operation has no compatible argument schema. Nothing was called.", connection, transport: null, rpc: null };
   }
-  if (connection.auth === "bearer" && !row.token) {
+  if (connection.auth === "bearer" && !row.token && !row.id.startsWith("oauth-hyperbrowser-")) {
     return { ok: false, status: "missing_config", text: "Bearer auth is selected and no usable token is stored. Nothing was called.", connection, transport: null, rpc: null };
   }
   const mutating = connection.kind === "mcp" || connection.method === "POST";
@@ -521,9 +523,11 @@ export async function callCustomConnection(input: {
   }
   const checked = validateArgs(operation.inputSchema, input.args ?? {});
   if (!checked.ok) return { ok: false, status: "incompatible", text: checked.error, connection, transport: null, rpc: null };
-  const credential = row.id.startsWith("oauth-vercel-")
-    ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, row)
-    : { ok: true as const, token: row.token ?? "" };
+  const credential = row.id.startsWith("oauth-hyperbrowser-")
+    ? await (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserMcpCredential(input.userId, row)
+    : row.id.startsWith("oauth-vercel-")
+      ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, row)
+      : { ok: true as const, token: row.token ?? "" };
   if (!credential.ok) return { ok: false, status: "unauthorized", text: credential.error, connection, transport: null, rpc: null };
   const token = credential.token;
   const headers: Record<string, string> = { accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
