@@ -8050,3 +8050,75 @@ html[data-theme="light"] .dash3d-chart-card .dash3d-muted {
 html[data-theme="light"] .dash3d-chart-card svg line {
   stroke: rgb(63 63 70 / 0.32) !important;
 }
+
+
+/* Connections: model providers are selectable controls, including not-yet-configured OpenRouter. */
+.main-stage [data-testid="plugins-pane"] .plugin-provider-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: .9rem;
+  padding: .9rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--mind-accent) 28%, var(--mind-border));
+  border-radius: 1rem;
+  background: linear-gradient(125deg, color-mix(in srgb, var(--mind-accent) 9%, var(--mind-elevated)), var(--mind-elevated) 72%);
+  box-shadow: 0 8px 22px color-mix(in srgb, #000 9%, transparent);
+}
+.main-stage [data-testid="plugins-pane"] .plugin-provider-row--featured {
+  border-color: color-mix(in srgb, var(--mind-accent) 48%, var(--mind-border));
+  background:
+    radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--mind-accent) 18%, transparent), transparent 52%),
+    linear-gradient(125deg, color-mix(in srgb, var(--mind-accent) 11%, var(--mind-elevated)), var(--mind-elevated) 76%);
+}
+.main-stage [data-testid="plugins-pane"] .plugin-provider-row > button {
+  flex: 0 0 auto;
+  padding-inline: .7rem;
+  border: 1px solid color-mix(in srgb, var(--mind-accent) 32%, var(--mind-border));
+  border-radius: .75rem;
+  background: color-mix(in srgb, var(--mind-accent) 10%, var(--mind-elevated));
+}
+@media(max-width:560px) {
+  .main-stage [data-testid="plugins-pane"] .plugin-provider-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .main-stage [data-testid="plugins-pane"] .plugin-provider-row > button {
+    width: 100%;
+  }
+}
+
+/* The queue was forced into a single horizontally scrolling toolbar by legacy
+   composer rules. Wrap controls inside the chat viewport instead of letting
+   the queue or send actions slide beyond the phone's visible width. */
+@media(max-width:767.98px) {
+  #mind-workspace #chat-thread .composer-toolbar,
+  #mind-workspace #command-home .composer-toolbar {
+    flex-wrap: wrap !important;
+    overflow-x: hidden !important;
+    overflow-y: visible !important;
+    align-items: center !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    padding-bottom: .2rem !important;
+  }
+  #mind-workspace #chat-thread .composer-toolbar > *,
+  #mind-workspace #command-home .composer-toolbar > * {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  #mind-workspace #chat-thread .composer-toolbar > .composer-queue {
+    flex: 0 1 auto !important;
+    width: auto !important;
+  }
+  #mind-workspace #chat-thread .composer-toolbar > .composer-send,
+  #mind-workspace #chat-thread .composer-toolbar > .composer-mic-dictate,
+  #mind-workspace #chat-thread .composer-toolbar > .gpt-voice,
+  #mind-workspace #command-home .composer-toolbar > .composer-send {
+    flex: 0 0 auto !important;
+  }
+  #mind-workspace #chat-thread .composer-toolbar .composer-queue :is(.queue-add, .queue-view) {
+    flex: 0 0 auto !important;
+    min-width: 44px !important;
+  }
+}
