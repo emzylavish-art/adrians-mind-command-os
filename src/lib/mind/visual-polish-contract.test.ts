@@ -5,7 +5,6 @@ import { describe, it } from "node:test";
 const shell = readFileSync(new URL("../../components/mind/command-app.tsx", import.meta.url), "utf8");
 const chatPane = readFileSync(new URL("../../components/mind/chat-pane.tsx", import.meta.url), "utf8");
 const chatControls = readFileSync(new URL("../../components/mind/chat-controls.tsx", import.meta.url), "utf8");
-const modulePicker = readFileSync(new URL("../../components/mind/menu-material.tsx", import.meta.url), "utf8");
 const app = [shell, chatPane].join("\n");
 const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8");
 const layout = readFileSync(new URL("../../components/mind/workspace-layout.css", import.meta.url), "utf8");
@@ -49,8 +48,8 @@ describe("visual polish contract", () => {
     assert.ok(chatControls.includes("Saved provider models"));
     assert.ok(chatControls.includes("MCP tools"));
     assert.ok(chatControls.includes("Connected services"));
-    assert.ok(modulePicker.includes("AI model providers"));
-    assert.ok(modulePicker.includes("Saved provider models"));
+    assert.ok(chatControls.includes("AI model providers"));
+    assert.ok(chatControls.includes("Saved provider models"));
   });
 
   it("keeps search results keyboard-addressable without adding a send shortcut", () => {
