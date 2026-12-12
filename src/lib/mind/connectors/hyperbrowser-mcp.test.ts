@@ -12,6 +12,7 @@ import {
   isHyperbrowserSafeAgentTool,
   registerHyperbrowserOAuthClient,
   safeHyperbrowserAgentArguments,
+  safeHyperbrowserApprovedTaskArguments,
 } from "./hyperbrowser-mcp.ts";
 
 const response = (body: unknown, status = 200) =>
@@ -145,6 +146,36 @@ describe("Hyperbrowser automatic agent tool policy", () => {
     assert.equal(isHyperbrowserSafeAgentTool("extract_json_from_webpage"), true);
     assert.equal(isHyperbrowserSafeAgentTool("run_browser_task"), false);
     assert.equal(isHyperbrowserSafeAgentTool("create_browser_session"), false);
+  });
+
+  it("allows bounded browser tasks only through the separately confirmed path", () => {
+    assert.equal(safeHyperbrowserAgentArguments("run_browser_task", { task: "Visit a public page" }).ok, false);
+    assert.deepEqual(safeHyperbrowserApprovedTaskArguments("run_browser_task", {
+      task: "Visit a public page",
+      startUrl: "https://example.com",
+    }), {
+      ok: true,
+      args: {
+        task: "Visit a public page",
+        startUrl: "https://example.com",
+        maxSteps: 10,
+        maxFailures: 3,
+        returnScreenshot: true,
+        includeSteps: true,
+      },
+    });
+    assert.equal(safeHyperbrowserApprovedTaskArguments("run_browser_task", {
+      task: "Visit a public page",
+      startUrl: "http://127.0.0.1/private",
+    }).ok, false);
+    assert.equal(safeHyperbrowserApprovedTaskArguments("run_browser_task", {
+      task: "Visit a public page",
+      maxSteps: 16,
+    }).ok, false);
+    assert.equal(safeHyperbrowserApprovedTaskArguments("run_browser_task", {
+      task: "Visit a public page",
+      shell: "whoami",
+    }).ok, false);
   });
 
   it("removes interactive actions and complex JSON Schema from tool input contracts", () => {
