@@ -8996,7 +8996,7 @@ ${message.content}`;
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="skill-refresh" data-asked-permission="false" onClick={() => setSkillRefreshNonce((n) => n + 1)}>Refresh</button>
               </div>
               <p role="status" className="text-sm text-muted" data-testid="skill-refresh-status">{skillInventoryStatus}</p>
-              <LocalSkillsTools chats={account && view === "skills" ? ws.chats : []} skills={visibleSkillCatalog} enabledSkills={Object.fromEntries(visibleSkillCatalog.map((skill) => [skill.id, skill.kind !== "not-installed" && enabledSkills[skill.id] !== false]))} ownerKey={account?.id ?? null} accessToken={getBearerToken()} agents={ws.agents.map((agent) => ({ id: agent.id, name: agent.name }))} />
+              <LocalSkillsTools chats={account && view === "skills" ? ws.chats : []} skills={visibleSkillCatalog} enabledSkills={Object.fromEntries(visibleSkillCatalog.map((skill) => [skill.id, skill.kind !== "not-installed" && enabledSkills[skill.id] !== false]))} ownerKey={account?.id ?? null} accessToken={getBearerToken()} agents={ws.agents.map((agent) => ({ id: agent.id, name: agent.name }))} skillSources={ws.skillSources ?? []} onSkillSourcesChange={(next) => setWs((prev) => ({ ...prev, skillSources: next }))} />
               <input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Search skills" aria-label="Search skills" className="min-h-11 w-full rounded-panel border border-line bg-surface px-3 text-sm" />
               <nav className="flex flex-wrap gap-2" aria-label="Skill groups">
                 {([

@@ -284,6 +284,13 @@ export type SavedConversationStyle = {
   version: number; favorite: boolean; lastUsedAt: string | null;
 };
 
+export type SkillSourceWatch = {
+  id: string; repository: string; path: string; importedCommit: string;
+  latestCommit: string | null; latestLicense: string | null; latestSourceUrl: string | null;
+  latestContentHash: string | null; latestTitle: string | null; latestSummary: string | null;
+  lastCheckedAt: string | null; status: "unchecked" | "up_to_date" | "update_available" | "error"; lastError: string;
+};
+
 export type Workspace = {
   recovery?: RecoveryRecord[];
   version: 1;
@@ -313,6 +320,8 @@ export type Workspace = {
   scheduleDiscovery?: ScheduleDiscoveryState;
   /** Account-scoped reusable styles; each conversation stores its own customPersonality snapshot. */
   styleLibrary?: SavedConversationStyle[];
+  /** Owner-scoped upstream skill watches; background checks never auto-activate updates. */
+  skillSources?: SkillSourceWatch[];
 };
 
 export type RecoveryRecord = {

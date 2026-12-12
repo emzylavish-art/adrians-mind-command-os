@@ -10,7 +10,7 @@ import { SKILL_ACTIVATIONS_KEY, loadSkillActivations, validateSkillFixture, acti
 import type { Skill, Decision } from "@/lib/mind/decision-router";
 
 import { LEARN_WORKFLOWS_KEY, learnedWorkflows, learningEnabled, workflowMarkdown, type LearnedWorkflow } from "@/lib/mind/workflow-skills";
-import type { Chat } from "@/lib/mind/types";
+import type { Chat, SkillSourceWatch } from "@/lib/mind/types";
 import { InstructionLibrary } from "@/components/mind/instruction-library";
 import { GitHubSkillSourceWatch, type GitHubSkillImport } from "./github-skill-source-watch";
 
@@ -21,13 +21,15 @@ type Props = {
   ownerKey: string | null;
   accessToken?: string | null;
   agents: { id: string; name: string }[];
+  skillSources: SkillSourceWatch[];
+  onSkillSourcesChange: (next: SkillSourceWatch[]) => void;
 };
 
 const blank: DraftContent = { title: "", summary: "", body: "" };
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Operation failed";
 
-export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKey, accessToken, agents }: Props) {
+export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKey, accessToken, agents, skillSources, onSkillSourcesChange }: Props) {
   const storage = useAccountPreferences();
   const updates = useMemo(() => learnedWorkflows(chats), [chats]);
   const [learning, setLearning] = useState(false);
@@ -251,7 +253,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
         }} /> Learn workflows from completed chats
       </label>
       <p className="text-sm text-muted">Eligible chats contribute procedure names when memory and history are enabled. Your prompts and retrieved content stay out of the skill.</p>
-      <GitHubSkillSourceWatch ownerKey={ownerKey} onImport={importUpstreamSkill} savedDraftIds={savedUpstreamDraftIds} />
+      <GitHubSkillSourceWatch ownerKey={ownerKey} onImport={importUpstreamSkill} savedDraftIds={savedUpstreamDraftIds} watches={skillSources} onWatchesChange={onSkillSourcesChange} />
       {updates.length === 0 && <p className="text-sm text-muted">Completed workflows appear here as reusable drafts.</p>}
       {updates.map(item => <article key={item.id} className="space-y-2 rounded-panel border border-line p-3">
         <h3 className="font-semibold">{item.content.title}</h3>
