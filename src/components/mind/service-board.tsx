@@ -377,7 +377,7 @@ export function ServiceBoard({
           <section className="intelligence-group" aria-label="Connected" data-testid="connected-services">
             <h3>Saved connections</h3>
             <p className="mb-2 text-sm text-muted">{connected.length || savedMcp.length ? "Check each service’s status before using it." : rows.some((r) => unresolved(r.state)) ? "Some connection statuses are pending or unavailable." : "No saved connections yet."}</p>
-            <div id="owner-service-board" className="service-board plugin-links">
+            <div id="owner-service-board" className="service-board plugin-links plugin-connections-scroll">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
                 <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><span className="plugin-link__state" data-state={/connected|ready|active/i.test(server.state)?"connected":/error|unavailable|revoked|expired/i.test(server.state)?"error":"setup"}>{server.state} · {server.tools.length} supported tools</span></div></div>
