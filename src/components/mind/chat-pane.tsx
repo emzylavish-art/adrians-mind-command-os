@@ -477,7 +477,7 @@ export function ChatPane({
                <input id="thread-style-search" type="search" value={styleSearch} onChange={(event) => setStyleSearch(event.target.value)} placeholder="Search styles, categories and keywords…" className="mt-1 min-h-10 w-full rounded-panel border border-line bg-surface px-3 text-sm" disabled={!active || busy} />
              </div>
              <div className="min-w-0">
-               <label htmlFor="thread-personality" className="text-xs font-semibold text-muted">Active conversation style</label>
+               <label htmlFor="thread-personality" className="text-xs font-semibold text-muted">Conversation style</label>
                <select id="thread-personality" value={personalityId} onChange={(event) => onPersonalityChange(event.target.value as PersonalityId)} className="mt-1 min-h-10 w-full rounded-panel border border-line bg-surface px-3 text-sm" disabled={!active || busy}>
                  {(["personality", "intelligence", "cybersecurity", "development", "business", "creative", "learning", "custom"] as const).map((category) => {
                    const matches = CONVERSATIONAL_PERSONALITIES.filter((profile) => profile.category === category && (profile.id === personalityId || [profile.label, profile.description, profile.category, ...(profile.keywords ?? [])].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())));
