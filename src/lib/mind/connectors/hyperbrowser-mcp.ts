@@ -95,55 +95,79 @@ export function isHyperbrowserSafeAgentTool(name: string): boolean {
   return name === "search_web" || name === "crawl_website" || name === "extract_json_from_webpage" || name === "web_fetch";
 }
 
+const HYPERBROWSER_AGENT_FIELDS: Record<string, readonly string[]> = {
+  search_web: ["query"],
+  web_fetch: ["url"],
+  crawl_website: ["url", "maxPages", "maxDepth"],
+  extract_json_from_webpage: ["urls", "prompt", "maxUrls"],
+};
+
+function publicHttpsUrl(value: unknown): boolean {
+  if (typeof value !== "string" || value.length > 1500 || /[\\s\\\\]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password &&
+      !["localhost", "127.0.0.1", "::1"].includes(url.hostname.toLowerCase()) &&
+      !url.hostname.endsWith(".local") && !url.hostname.endsWith(".internal");
+  } catch { return false; }
+}
+
 export function safeHyperbrowserAgentArguments(name: string, args: Record<string, unknown>): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
-  if (!isHyperbrowserSafeAgentTool(name)) {
-    return { ok: false, error: "This Hyperbrowser operation requires owner approval and cannot run in the automatic read-only tool loop." };
+  const fail = (message: string) => ({ ok: false as const, error: message });
+  const allowed = HYPERBROWSER_AGENT_FIELDS[name];
+  if (!allowed) return fail("This Hyperbrowser operation requires owner approval and cannot run in the automatic read-only tool loop.");
+  const unexpected = Object.keys(args).find((key) => !allowed.includes(key));
+  if (unexpected) return fail("Unexpected Hyperbrowser argument. Interactive actions and unsupported options are refused.");
+  if (name === "search_web") {
+    if (typeof args.query !== "string" || !args.query.trim() || args.query.length > 500) return fail("Hyperbrowser web searches need a query of at most 500 characters.");
   }
-  if (name === "web_fetch" && args.actions !== undefined) {
-    return { ok: false, error: "Interactive browser actions require explicit owner approval. Read-only page fetching is still available." };
-  }
+  if (name === "web_fetch" && !publicHttpsUrl(args.url)) return fail("Automatic Hyperbrowser fetches are limited to public HTTPS URLs.");
   if (name === "crawl_website") {
-    const maxPages = args.maxPages;
-    const maxDepth = args.maxDepth;
-    if (typeof maxPages === "number" && (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 10)) {
-      return { ok: false, error: "Automatic Hyperbrowser crawls are limited to 10 pages." };
+    if (!publicHttpsUrl(args.url)) return fail("Automatic Hyperbrowser crawls are limited to public HTTPS URLs.");
+    if (args.maxPages !== undefined && (!Number.isInteger(args.maxPages) || Number(args.maxPages) < 1 || Number(args.maxPages) > 10)) {
+      return fail("Automatic Hyperbrowser crawls are limited to 10 pages.");
     }
-    if (typeof maxDepth === "number" && (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 3)) {
-      return { ok: false, error: "Automatic Hyperbrowser crawls are limited to depth 3." };
+    if (args.maxDepth !== undefined && (!Number.isInteger(args.maxDepth) || Number(args.maxDepth) < 1 || Number(args.maxDepth) > 3)) {
+      return fail("Automatic Hyperbrowser crawls are limited to depth 3.");
     }
   }
-  if (name === "extract_json_from_webpage" && typeof args.maxUrls === "number" &&
-      (!Number.isInteger(args.maxUrls) || args.maxUrls < 1 || args.maxUrls > 10)) {
-    return { ok: false, error: "Automatic Hyperbrowser extraction is limited to 10 URLs." };
+  if (name === "extract_json_from_webpage") {
+    if (typeof args.urls !== "string" || !publicHttpsUrl(args.urls)) return fail("Automatic Hyperbrowser extraction accepts one public HTTPS URL at a time.");
+    if (typeof args.prompt !== "string" || !args.prompt.trim() || args.prompt.length > 1500) return fail("Hyperbrowser extraction prompts must be at most 1,500 characters.");
+    if (args.maxUrls !== undefined && (!Number.isInteger(args.maxUrls) || Number(args.maxUrls) < 1 || Number(args.maxUrls) > 10)) {
+      return fail("Automatic Hyperbrowser extraction is limited to 10 URLs.");
+    }
   }
   return { ok: true, args };
 }
 
+/** Project only a small primitive schema surface into the automatic agent loop. */
 export function hyperbrowserAgentInputSchema(name: string, input: unknown): unknown {
-  if (!isHyperbrowserSafeAgentTool(name) || !input || typeof input !== "object" ||
+  const allowed = HYPERBROWSER_AGENT_FIELDS[name];
+  if (!allowed || !input || typeof input !== "object" ||
       (input as { type?: unknown }).type !== "object") return undefined;
-  const schema = input as { properties?: Record<string, unknown>; required?: unknown; [key: string]: unknown };
-  if (!schema.properties || typeof schema.properties !== "object") return schema;
-  const properties = { ...schema.properties };
-  const removed = new Set<string>();
-  if (name === "web_fetch") {
-    delete properties.actions;
-    removed.add("actions");
-  }
-  if (name === "extract_json_from_webpage") {
-    // The upstream endpoint accepts either one URL string or a string array.
-    // The agent adapter deliberately exposes only the single-URL form.
-    if (Object.hasOwn(properties, "urls")) {
-      properties.urls = { type: "string", description: "One HTTPS URL to extract structured data from." };
+  const schema = input as { properties?: Record<string, unknown>; required?: unknown };
+  if (!schema.properties || typeof schema.properties !== "object") return undefined;
+  const properties: Record<string, unknown> = {};
+  for (const key of allowed) {
+    const raw = schema.properties[key];
+    if (key === "urls" && name === "extract_json_from_webpage") {
+      properties[key] = { type: "string", description: "One public HTTPS URL to extract structured data from." };
+      continue;
     }
-    // JSON Schema payloads can be deeply nested; do not expose those in the bounded text tool loop.
-    delete properties.schema;
-    removed.add("schema");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const property = raw as Record<string, unknown>;
+    if (property.type !== "string" && property.type !== "integer") continue;
+    const projected: Record<string, unknown> = { type: property.type };
+    if (typeof property.description === "string") projected.description = property.description.slice(0, 160);
+    if (Array.isArray(property.enum) && property.enum.length <= 20 &&
+        property.enum.every((value) => typeof value === property.type)) projected.enum = property.enum;
+    properties[key] = projected;
   }
   const required = Array.isArray(schema.required)
-    ? schema.required.filter((value) => !removed.has(String(value)))
-    : schema.required;
-  return { ...schema, properties, ...(required ? { required } : {}) };
+    ? schema.required.filter((value): value is string => typeof value === "string" && Object.hasOwn(properties, value))
+    : [];
+  return { type: "object", properties, required, additionalProperties: false };
 }
 
 export async function hyperbrowserMcpCredential(ownerId: string, row: RegistryRecord) {
