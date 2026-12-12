@@ -8626,7 +8626,7 @@ ${message.content}`;
             <section className="page-shell">
               <div className="page-hero mb-4 flex items-center gap-3"><img src="/brand/marks/plugins.png" alt="" className="size-8 rounded-lg" /><div><h2 className="font-display text-3xl font-bold">Plugins &amp; connections</h2><p className="text-sm text-muted">Browse apps, authorize accounts and manage your AI providers.</p></div></div>
               {statusSignedIn === false ? <div className="sign-in-summary" role="status">Sign in to check your connections. <Link to="/login" search={{ next: loginReturnPath() }}>Sign in</Link></div> : null}
-              <ServiceBoard onChooseRemote={chooseDirectoryRemote} key={account?.id ?? "guest"}
+              <ServiceBoard owner={account?.id ?? null} halted={ws.halted} onChooseRemote={chooseDirectoryRemote} key={account?.id ?? "guest"}
                 temporaryDraft={(pluginOrigin === "chat" && active?.temporary) || (pluginOrigin === "command" && temporary)}
                 oauthReturnTo={pluginOrigin === "build" ? "/?section=build" : pluginOrigin === "chat" && active && !active.temporary ? `/?section=chat&chat=${encodeURIComponent(active.id)}` : pluginOrigin === "command" ? "/?section=command" : undefined}
                 providers={customAiProviders}
