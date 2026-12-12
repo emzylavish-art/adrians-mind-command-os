@@ -7,6 +7,7 @@ import { MODEL_TIERS, type ModelTier, type ModelTierCatalogRow } from "@/lib/min
 import { type LogicRouteId, type LogicRoutePublic } from "@/lib/mind/logic-routes";
 
 import { PRODUCT_LOGO } from "./chat-presentation";
+import { ModulePickerGroups } from "./menu-material";
 
 /** Shared conversation controls. State and side effects remain with the session owner. */
 
@@ -81,6 +82,14 @@ export function ComposerEffortControl({
   const resolved = resolveSendPath(mode);
   const current = COMPOSER_MODES.find((item) => item.id === mode) ?? COMPOSER_MODES[0];
   const connected = consultModules.filter((item) => item.connected);
+  const selectedOrchestrator = connected.find((item) => item.id === consultModel);
+  const helperGroups = new Map<string, ConsultModule[]>();
+  for (const item of connected.filter((module) => module.id !== consultModel)) {
+    const category = item.id.startsWith("custom:") ? "Saved provider models" : item.id === "ollama" ? "Local models" : "AI model providers";
+    const group = helperGroups.get(category) ?? [];
+    group.push(item);
+    helperGroups.set(category, group);
+  }
   return (
     <div className="composer-effort" data-testid="composer-effort">
       <label className="composer-effort-field">
@@ -94,24 +103,36 @@ export function ComposerEffortControl({
         {resolved.notice ? ` ${resolved.notice}` : ""}
       </p>
       {mode === "orchestrator" ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="orchestrator-models">
-          <span className="text-xs text-muted">Orchestrator model</span>
-          {connected.length === 0 ? <span className="text-xs text-muted">No model is connected right now. Connect one, then choose it.</span> : null}
-          {connected.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              data-testid="consult-model"
-              aria-pressed={consultModel === item.id}
-              className={`min-h-11 rounded-full px-3 text-sm ${consultModel === item.id ? "bg-accent text-accent-ink tile-active" : "border border-line/80 bg-white/5 text-muted"}`}
-              onClick={() => onConsultModel?.(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-          <fieldset className="w-full rounded-panel border border-line p-3"><legend className="px-1 text-xs">Helpers · explicitly selected</legend>
-            <p className="mb-2 text-xs text-muted">Each selected helper receives the question and may incur a separate provider charge. The final answer uses the orchestrator above.</p>
-            {connected.filter((item) => item.id !== consultModel).map((item) => <label key={item.id} className="mr-3 inline-flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={consultHelpers.includes(item.id)} onChange={() => onConsultHelper?.(item.id)} />{item.label}</label>)}
+        <div className="mt-3 grid min-w-0 gap-3" data-testid="orchestrator-models">
+          <section className="min-w-0 rounded-xl border border-line p-3" aria-label="Choose orchestrator model">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold">Orchestrator model</p>
+                <p className="text-xs text-muted">Choose the model that coordinates this message.</p>
+              </div>
+              <span className={`rounded-full px-2 py-1 text-xs font-semibold ${selectedOrchestrator ? "bg-accent/15 text-accent" : "bg-surface-2 text-muted"}`}>
+                {selectedOrchestrator ? selectedOrchestrator.label : "Not selected"}
+              </span>
+            </div>
+            <ModulePickerGroups items={connected} selected={consultModel} onChoose={(id) => onConsultModel?.(id)} consultation />
+            {connected.length === 0 ? <p className="mt-2 text-xs text-muted">No model is connected right now. Connect a provider and refresh its catalogue before selecting it.</p> : null}
+          </section>
+          <fieldset className="min-w-0 rounded-xl border border-line p-3">
+            <legend className="px-1 text-xs font-semibold">Helper modules · optional</legend>
+            <p className="mb-2 text-xs text-muted">Helpers receive the question independently. Paid or unknown-priced helpers require separate approval before this message is sent.</p>
+            {Array.from(helperGroups, ([category, modules]) => (
+              <div key={category} className="mb-3 last:mb-0">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">{category}</p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                  {modules.map((item) => (
+                    <label key={item.id} className="inline-flex min-h-11 max-w-full items-center gap-2 text-sm">
+                      <input type="checkbox" checked={consultHelpers.includes(item.id)} onChange={() => onConsultHelper?.(item.id)} />
+                      <span className="break-all">{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
             {!consultHelpers.length && <p className="text-xs text-muted">No helpers selected. Only the orchestrator will be called.</p>}
           </fieldset>
         </div>
