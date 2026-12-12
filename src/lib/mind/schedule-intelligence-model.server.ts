@@ -121,18 +121,7 @@ export type ScheduleModelAssistDependencies = {
   route?: (input: Parameters<typeof routeSelectedModel>[0]) => ReturnType<typeof routeSelectedModel>;
 };
 
-export async function modelAssistScheduleDiscovery(
-  workspace: Pick<Workspace, "chats" | "scheduleDiscovery">,
-  now: string,
-  env: NodeJS.ProcessEnv = process.env,
-  dependencies: ScheduleModelAssistDependencies = {},
-): Promise<ScheduleModelAssistResult> {
-  const state = normalizeScheduleDiscovery(workspace.scheduleDiscovery);
-  if (!state.settings.modelAssisted || state.settings.scope === "disabled") return { state, inputFingerprint: null, changed: false };
-  if (!(dependencies.isLocal ?? isLocalConsultRunner)(env.LOCAL_MODEL_URL)) {
-    const unavailable = { ...state, modelStatus: "unavailable" as const, modelName: null, modelError: "No loopback Ollama runner is configured on this worker. Rules-only discovery remains active." };
-    return { state: unavailable, inputFingerprint: null, changed: true };
-  }
+function indexedMessages(workspace: Pick<Workspace, "chats" | "scheduleDiscovery">, state: ScheduleDiscoveryState): LocalMessage[] {
   const chats = new Map(workspace.chats.map(chat => [chat.id, chat]));
   const messages: LocalMessage[] = [];
   for (const entry of state.index.slice(-100)) {
@@ -143,12 +132,47 @@ export async function modelAssistScheduleDiscovery(
     if (!text) continue;
     messages.push({ id: message.id, chatId: chat.id, chatTitle: clean(chat.title, 100), at: message.at, text, candidate: !!entry.candidate });
   }
+  return messages;
+}
+
+export function scheduleModelInputFingerprint(workspace: Pick<Workspace, "chats" | "scheduleDiscovery">): string | null {
+  const state = normalizeScheduleDiscovery(workspace.scheduleDiscovery);
+  const messages = indexedMessages(workspace, state);
+  return messages.length ? fingerprint(messages, state) : null;
+}
+
+export type ScheduleModelAssistResult = {
+  state: ScheduleDiscoveryState;
+  inputFingerprint: string | null;
+  changed: boolean;
+};
+
+export type ScheduleModelAssistDependencies = {
+  isLocal?: (url: string | undefined) => boolean;
+  route?: (input: Parameters<typeof routeSelectedModel>[0]) => ReturnType<typeof routeSelectedModel>;
+};
+
+export async function modelAssistScheduleDiscovery(
+  workspace: Pick<Workspace, "chats" | "scheduleDiscovery">,
+  now: string,
+  env: NodeJS.ProcessEnv = process.env,
+  dependencies: ScheduleModelAssistDependencies = {},
+): Promise<ScheduleModelAssistResult> {
+  const state = normalizeScheduleDiscovery(workspace.scheduleDiscovery);
+  if (!state.settings.modelAssisted || state.settings.scope === "disabled") return { state, inputFingerprint: null, changed: false };
+  const messages = indexedMessages(workspace, state);
   if (!messages.length) {
     const idle = { ...state, modelStatus: "idle" as const, modelName: null, modelError: null };
-    return { state: idle, inputFingerprint: null, changed: idle !== state };
+    return { state: idle, inputFingerprint: null, changed: idle.modelStatus !== state.modelStatus || state.modelName !== null || state.modelError !== null };
   }
   const inputFingerprint = fingerprint(messages, state);
   if (state.modelReviewedFingerprint === inputFingerprint && state.modelStatus === "ready") return { state, inputFingerprint, changed: false };
+  const localRunner = (dependencies.isLocal ?? isLocalConsultRunner)(env.LOCAL_MODEL_URL);
+  if (!localRunner) {
+    const error = "No loopback Ollama runner is configured on this worker. Rules-only discovery remains active.";
+    const unavailable = { ...state, modelStatus: "unavailable" as const, modelName: null, modelError: error };
+    return { state: unavailable, inputFingerprint, changed: state.modelStatus !== "unavailable" || state.modelError !== error || state.modelName !== null };
+  }
   const payload = {
     messages: messages.map(message => ({ id: message.id, chatId: message.chatId, chatTitle: message.chatTitle, at: message.at, text: message.text, deterministicCandidate: message.candidate })),
     existingPendingSuggestions: state.suggestions.filter(item => item.status === "pending").slice(0, 30).map(item => ({
@@ -201,6 +225,7 @@ export async function modelAssistScheduleDiscovery(
       errors.push(modelName + ": " + (error instanceof Error ? error.message : "local model request failed"));
     }
   }
-  const failed = { ...state, modelStatus: "error" as const, modelName: null, modelError: clean(errors.join(" | "), 300) || "No local Ollama model returned a valid response." };
-  return { state: failed, inputFingerprint: null, changed: true };
+  const error = clean(errors.join(" | "), 300) || "No local Ollama model returned a valid response.";
+  const failed = { ...state, modelStatus: "error" as const, modelName: null, modelError: error };
+  return { state: failed, inputFingerprint, changed: state.modelStatus !== "error" || state.modelError !== error || state.modelName !== null };
 }
