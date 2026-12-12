@@ -4,10 +4,11 @@ import { callConfiguredProvider, routeSelectedModel, selectProvider, NEMOTRON_MO
 import { callXaiChat } from "./xai-adapter.ts";
 import { resolveModelTier } from "./model-tiers.ts";
 import { parseCustomProviderChoice, executeCustomChat } from "./ai-provider-config.server.ts";
-import { readConnection } from "./connectors/store.ts";
-import { hasDurableOAuthStore, readDurableConnection } from "./connectors/durable-oauth.server.ts";
+import { readConnection, readGmailConnection } from "./connectors/store.ts";
+import { hasDurableOAuthStore, readDurableConnection, readDurableGmailConnection } from "./connectors/durable-oauth.server.ts";
 import { executeFleetGmail } from "./fleet-gmail.ts";
 import { decryptSecret } from "./connectors/crypto.ts";
+import { resolveOAuthAccessToken } from "./connectors/token-refresh.ts";
 import type { ExternalFleetOutcome, ExternalFleetRequest } from "./fleet-external.ts";
 import { assertOwnerMemoryDispatch } from "./memory/policy.server.ts";
 
@@ -16,7 +17,16 @@ export async function executeConnectedFleetStep(owner: string, request: External
     const memory = await assertOwnerMemoryDispatch(owner, request.results.some((result) => ["search_notes", "list_projects", "list_chats"].includes(result.tool)));
     if (!memory.ok) return { ok: false, error: memory.error, outcome: "not_sent" };
   }
-  if (request.action === "gmail_read" || request.action === "gmail_send") return executeFleetGmail(owner, request, { fetch, env: process.env, decrypt: decryptSecret, connection: async user => hasDurableOAuthStore() ? readDurableConnection(user, "gmail") : readConnection(user, "gmail") });
+  if (request.action === "gmail_read" || request.action === "gmail_send") return executeFleetGmail(owner, request, {
+    fetch, env: process.env, decrypt: decryptSecret,
+    connection: async (user, accountId) => accountId
+      ? hasDurableOAuthStore() ? readDurableGmailConnection(user, accountId) : readGmailConnection(user, accountId)
+      : hasDurableOAuthStore() ? readDurableConnection(user, "gmail") : readConnection(user, "gmail"),
+    accessToken: async (user, accountId) => {
+      const token = await resolveOAuthAccessToken({ ownerId: user, connector: "gmail", accountId });
+      return token.ok ? { ok: true as const, token: token.token } : { ok: false as const, error: token.error };
+    },
+  });
   const provider = request.provider;
   if (!provider) return { ok: false, error: "Select a provider for this agent. Nothing was sent.", outcome: "not_sent" };
   const evidence = request.results.map(result => ({ tool: result.tool, status: result.status, text: result.text, truncated: result.truncated, sources: result.sources }));
