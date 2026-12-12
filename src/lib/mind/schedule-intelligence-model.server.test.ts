@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyScheduleDiscovery } from "./schedule-intelligence.ts";
 import { modelAssistScheduleDiscovery } from "./schedule-intelligence-model.server.ts";
-import type { Chat, ScheduleDiscoveryState, Workspace } from "./types.ts";
+import type { Chat, Workspace } from "./types.ts";
 
 const now = "2026-12-12T12:00:00.000Z";
 function workspaceWithMessages(): Pick<Workspace, "chats" | "scheduleDiscovery"> {
