@@ -239,7 +239,7 @@ jobs:
           test -s "$report/eslint.json"
       - name: Record production baseline diagnostics
         run: |
-          baseline=18d5b9364e6bdcfec028eeccf56fe596946ed8ce
+          baseline="${{ github.event.pull_request.base.sha || github.event.before }}"
           report="$RUNNER_TEMP/mind-lint"
           worktree="$RUNNER_TEMP/mind-lint-base"
           git fetch --no-tags --depth=1 origin "$baseline"
