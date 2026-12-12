@@ -62,7 +62,7 @@ function sourceKey(watch: Pick<Watch, "repository" | "path">) {
 function freshWatch(repository: string, path: string): Watch {
   return {
     id: sourceKey({ repository, path }), repository, path, importedCommit: "", autoCheck: true, draftId: null,
-    latestCommit: null, latestLicense: null, latestSourceUrl: null, latestContentHash: null,
+    latestCommit: null, latestLicense: null, latestSourceUrl: null, latestContentHash: null, pendingMarkdown: null,
     latestTitle: null, latestSummary: null, lastCheckedAt: null, status: "unchecked", lastError: "",
   };
 }
@@ -160,7 +160,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
     const byKey = new Map(confirmed.map(item => [item.id, item.saved!.commitSha]));
     const next = watches.map(watch => {
       const commitSha = byKey.get(sourceKey(watch));
-      return commitSha ? { ...watch, importedCommit: commitSha, latestCommit: commitSha, draftId: pending[sourceKey(watch)]?.draftId ?? watch.draftId, status: "up_to_date" as const, lastError: "" } : watch;
+      return commitSha ? { ...watch, importedCommit: commitSha, latestCommit: commitSha, draftId: pending[sourceKey(watch)]?.draftId ?? watch.draftId, pendingMarkdown: null, status: "up_to_date" as const, lastError: "" } : watch;
     });
     persist(next);
     setPending(current => {
@@ -256,7 +256,12 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {watches.map(watch => {
       const id = sourceKey(watch);
-      const result = results[id];
+      const result = results[id] ?? (watch.pendingMarkdown && watch.latestCommit && watch.latestLicense && watch.latestSourceUrl && watch.latestTitle && watch.latestSummary ? {
+        ok: true as const, unchanged: false, repository: watch.repository, path: watch.path,
+        commitSha: watch.latestCommit, license: watch.latestLicense, sourceUrl: watch.latestSourceUrl,
+        title: watch.latestTitle, summary: watch.latestSummary, markdown: watch.pendingMarkdown,
+        contentHash: watch.latestContentHash ?? undefined,
+      } : undefined);
       const available = result && "ok" in result && result.ok && !result.unchanged;
       return <article key={id} className="space-y-2 rounded-panel border border-line p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -276,6 +281,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
           {pending[id] && <span className="text-xs text-muted">Waiting for this exact draft version to be saved locally…</span>}
           <button type="button" className={button} onClick={() => persist(watches.filter(item => sourceKey(item) !== id))}>Stop watching</button>
         </div>
+        {watch.pendingMarkdown && <details className="rounded-panel border border-line p-2"><summary className="cursor-pointer text-xs">Preview pending SKILL.md · exact commit {watch.latestCommit?.slice(0, 12)}</summary><pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs">{watch.pendingMarkdown}</pre></details>}
         {result && "ok" in result && result.ok && <a className="text-xs underline" href={result.sourceUrl} target="_blank" rel="noopener noreferrer">Review exact source commit and license</a>}
       </article>;
     })}

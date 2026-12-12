@@ -289,7 +289,7 @@ export type SavedConversationStyle = {
 export type SkillSourceWatch = {
   id: string; repository: string; path: string; importedCommit: string; autoCheck: boolean; draftId: string | null;
   latestCommit: string | null; latestLicense: string | null; latestSourceUrl: string | null;
-  latestContentHash: string | null; latestTitle: string | null; latestSummary: string | null;
+  latestContentHash: string | null; pendingMarkdown: string | null; latestTitle: string | null; latestSummary: string | null;
   lastCheckedAt: string | null; status: "unchecked" | "up_to_date" | "update_available" | "error"; lastError: string;
 };
 

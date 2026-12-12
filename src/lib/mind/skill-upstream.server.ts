@@ -163,12 +163,12 @@ export async function refreshSkillSourceWatches(
       const pending = !!watch.latestCommit && watch.latestCommit !== watch.importedCommit;
       return {
         ...watch, latestCommit: result.commitSha, latestLicense: result.license, latestSourceUrl: result.sourceUrl,
-        lastCheckedAt: checkedAt, status: pending ? "update_available" as const : "up_to_date" as const, lastError: "",
+        lastCheckedAt: checkedAt, status: pending ? "update_available" as const : "up_to_date" as const, pendingMarkdown: pending ? watch.pendingMarkdown : null, lastError: "",
       };
     }
     return {
       ...watch, latestCommit: result.commitSha, latestLicense: result.license, latestSourceUrl: result.sourceUrl,
-      latestContentHash: result.contentHash, latestTitle: result.title, latestSummary: result.summary,
+      latestContentHash: result.contentHash, pendingMarkdown: result.markdown, latestTitle: result.title, latestSummary: result.summary,
       lastCheckedAt: checkedAt, status: "update_available" as const, lastError: "",
     };
   }));

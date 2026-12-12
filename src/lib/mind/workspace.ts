@@ -119,6 +119,7 @@ function normalizeSkillSources(value: unknown): SkillSourceWatch[] {
       latestLicense: /^[A-Za-z0-9.+-]{1,80}$/.test(str(raw.latestLicense)) ? str(raw.latestLicense) : null,
       latestSourceUrl: /^https:\/\/github\.com\//.test(str(raw.latestSourceUrl)) ? str(raw.latestSourceUrl).slice(0, 500) : null,
       latestContentHash: /^[a-f0-9]{64}$/i.test(str(raw.latestContentHash)) ? str(raw.latestContentHash).toLowerCase() : null,
+      pendingMarkdown: typeof raw.pendingMarkdown === "string" && raw.pendingMarkdown.length <= 20_000 ? raw.pendingMarkdown : null,
       latestTitle: str(raw.latestTitle).slice(0, 64) || null,
       latestSummary: str(raw.latestSummary).slice(0, 240) || null,
       lastCheckedAt: Number.isFinite(Date.parse(checked)) ? new Date(checked).toISOString() : null,
