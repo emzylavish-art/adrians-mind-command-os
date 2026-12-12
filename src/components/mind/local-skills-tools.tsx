@@ -74,6 +74,20 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
     useState<ReturnType<typeof suggestCuration> | null>(null);
 
   useEffect(() => {
+    setLibrary(emptyLibrary);
+    setLoadedRaw(undefined);
+    setSavedUpstreamDraftIds([]);
+    setLocked(true);
+    setConflict(false);
+    setLibraryDirty(false);
+    setSelected("");
+    setContent(blank);
+    setEditorBaseline(blank);
+    setError("");
+    setNotice("");
+    setActivations([]);
+    setActivationBaseline(null);
+    if (!ownerKey) return;
     try {
       const raw = storage.getItem(STORAGE_KEY);
       const activationRaw = storage.getItem(SKILL_ACTIVATIONS_KEY);
@@ -90,7 +104,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
     } catch (cause) {
       setError(`Storage unavailable: ${message(cause)}`);
     }
-  }, [storage]);
+  }, [storage, ownerKey]);
 
   function change(operation: () => SkillLibrary, successNotice = "Draft library changed in memory; select Save locally to persist it.") {
     if (locked) return;
@@ -237,7 +251,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
         }} /> Learn workflows from completed chats
       </label>
       <p className="text-sm text-muted">Eligible chats contribute procedure names when memory and history are enabled. Your prompts and retrieved content stay out of the skill.</p>
-      <GitHubSkillSourceWatch onImport={importUpstreamSkill} savedDraftIds={savedUpstreamDraftIds} />
+      <GitHubSkillSourceWatch ownerKey={ownerKey} onImport={importUpstreamSkill} savedDraftIds={savedUpstreamDraftIds} />
       {updates.length === 0 && <p className="text-sm text-muted">Completed workflows appear here as reusable drafts.</p>}
       {updates.map(item => <article key={item.id} className="space-y-2 rounded-panel border border-line p-3">
         <h3 className="font-semibold">{item.content.title}</h3>

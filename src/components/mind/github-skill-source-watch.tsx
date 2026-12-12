@@ -9,7 +9,7 @@ type Result = {
   ok: true; unchanged: boolean; repository: string; path: string; commitSha: string;
   license: string; sourceUrl: string; title?: string; summary?: string; markdown?: string; contentHash?: string;
 };
-type Props = { onImport: (source: GitHubSkillImport) => string | null; savedDraftIds: string[] };
+type Props = { ownerKey: string | null; onImport: (source: GitHubSkillImport) => string | null; savedDraftIds: string[] };
 export type GitHubSkillImport = {
   repository: string; path: string; commitSha: string; license: string; sourceUrl: string;
   contentHash: string; title: string; summary: string; markdown: string;
@@ -48,7 +48,7 @@ function validWatch(value: unknown): value is Watch {
     (!item.importedCommit || /^[a-f0-9]{40}$/i.test(item.importedCommit));
 }
 
-export function GitHubSkillSourceWatch({ onImport, savedDraftIds }: Props) {
+export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds }: Props) {
   const storage = useAccountPreferences();
   const [watches, setWatches] = useState<Watch[]>([]);
   const [repository, setRepository] = useState("");
@@ -95,6 +95,12 @@ export function GitHubSkillSourceWatch({ onImport, savedDraftIds }: Props) {
   }, []);
 
   useEffect(() => {
+    setWatches([]);
+    setResults({});
+    setChecking([]);
+    setPending({});
+    setNotice("");
+    if (!ownerKey) return;
     try {
       const raw = storage.getItem(STORAGE_KEY);
       if (raw && raw.length <= 32_000) {
@@ -102,9 +108,9 @@ export function GitHubSkillSourceWatch({ onImport, savedDraftIds }: Props) {
         if (Array.isArray(parsed)) setWatches(parsed.filter(validWatch).slice(0, 12));
       }
     } catch {
-      setNotice("The upstream watch list could not be read. Existing drafts were left untouched.");
+      setNotice("The upstream watch list could not be read. Existing skill drafts were left untouched.");
     }
-  }, [storage]);
+  }, [storage, ownerKey]);
 
   useEffect(() => {
     if (!savedDraftIds.length) return;
@@ -129,7 +135,7 @@ export function GitHubSkillSourceWatch({ onImport, savedDraftIds }: Props) {
 
   const fingerprint = JSON.stringify(watches);
   useEffect(() => {
-    if (!watches.length) return;
+    if (!ownerKey || !watches.length) return;
     let disposed = false;
     const refresh = () => {
       if (!disposed) for (const watch of watches) void check(watch);
@@ -137,7 +143,7 @@ export function GitHubSkillSourceWatch({ onImport, savedDraftIds }: Props) {
     refresh();
     const interval = window.setInterval(refresh, 6 * 60 * 60 * 1000);
     return () => { disposed = true; window.clearInterval(interval); };
-  }, [fingerprint, check]);
+  }, [ownerKey, fingerprint, check]);
 
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
