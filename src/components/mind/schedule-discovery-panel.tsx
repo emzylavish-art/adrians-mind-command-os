@@ -7,8 +7,8 @@ import {
   setScheduleSuggestionStatus, updateScheduleDiscoverySettings,
 } from "@/lib/mind/schedule-intelligence";
 
-export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId }: {
-  ws: Workspace; setWs: (updater: (prev: Workspace) => Workspace) => void; activeChatId?: string | null;
+export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }: {
+  ws: Workspace; setWs: (updater: (prev: Workspace) => Workspace) => void; activeChatId?: string | null; onAskAdrian?: (prompt: string) => void;
 }) {
   const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
   const activeChat = activeChatId ? ws.chats.find(chat => chat.id === activeChatId && !chat.temporary) : undefined;
@@ -128,6 +128,15 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId }: {
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <button type="button" disabled={ws.halted || !input} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" onClick={() => approve(suggestion.id)}>Approve one-time reminder</button>
+              <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-sm" disabled={!onAskAdrian} onClick={() => onAskAdrian?.([
+                "Review this schedule suggestion using the quoted source evidence.",
+                "Do not create or change any schedule. Explain whether the sources refer to one real obligation, distinguish explicit dates from inferred ones, identify missing details and possible conflicts, and recommend an appropriate reminder only if the evidence supports it.",
+                "Suggestion: " + suggestion.title,
+                "Description: " + suggestion.description,
+                "Proposed date: " + (suggestion.dueAt ?? "not known") + " (" + suggestion.dateKind + "; " + suggestion.timeZone + ")",
+                "Sources:",
+                ...suggestion.sources.map(source => "- " + source.chatTitle + " [" + source.chatId + "/" + source.messageId + "] · " + source.messageAt + " · “" + source.quote + "”"),
+              ].join("\n"))}>Ask Adrian</button>
               <button type="button" disabled={ws.halted} className="min-h-10 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => setScheduleSuggestionStatus(prev, suggestion.id, "snoozed", new Date().toISOString(), undefined, new Date(Date.now() + 86_400_000).toISOString()))}>Snooze 24 hours</button>
               <button type="button" disabled={ws.halted} className="min-h-10 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => setScheduleSuggestionStatus(prev, suggestion.id, "rejected"))}>Not a reminder</button>
             </div>
