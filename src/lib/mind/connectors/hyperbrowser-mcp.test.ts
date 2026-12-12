@@ -7,6 +7,7 @@ import {
   HYPERBROWSER_REGISTRY_PREFIX,
   hyperbrowserAgentInputSchema,
   hyperbrowserMcpRecord,
+  hyperbrowserConnectionPrerequisiteProblem,
   isHyperbrowserSafeAgentTool,
   registerHyperbrowserOAuthClient,
   safeHyperbrowserAgentArguments,
@@ -14,6 +15,23 @@ import {
 
 const response = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+describe("Hyperbrowser production prerequisites", () => {
+  it("requires durable Postgres on serverless and a stable encrypted token store", () => {
+    assert.match(hyperbrowserConnectionPrerequisiteProblem({
+      serverless: true, durableDatabase: false, encryptedTokenStore: true,
+    }) ?? "", /durable Postgres/i);
+    assert.match(hyperbrowserConnectionPrerequisiteProblem({
+      serverless: true, durableDatabase: true, encryptedTokenStore: false,
+    }) ?? "", /CONNECTOR_TOKEN_SECRET/i);
+    assert.equal(hyperbrowserConnectionPrerequisiteProblem({
+      serverless: true, durableDatabase: true, encryptedTokenStore: true,
+    }), null);
+    assert.equal(hyperbrowserConnectionPrerequisiteProblem({
+      serverless: false, durableDatabase: false, encryptedTokenStore: true,
+    }), null);
+  });
+});
 
 describe("Hyperbrowser hosted MCP OAuth", () => {
   it("registers a public PKCE client only against the pinned OAuth issuer metadata", async () => {
