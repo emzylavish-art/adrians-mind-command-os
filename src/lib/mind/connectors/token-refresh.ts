@@ -74,7 +74,7 @@ export async function resolveOAuthAccessToken(input: {
     if (provider.resource) body.set("resource", provider.resource);
     if (provider.tokenAuth === "public") body.set("client_id", clientId);
     if (provider.tokenAuth === "basic" || provider.tokenAuth === "basic_and_body") headers.Authorization = `Basic ${Buffer.from(`${clientId}:${env.clientSecret}`).toString("base64")}`;
-    if ((provider.tokenAuth === "body" || provider.tokenAuth === "basic_and_body") && env.clientSecret) { body.set("client_id", env.clientId); body.set("client_secret", env.clientSecret); }
+    if ((provider.tokenAuth === "body" || provider.tokenAuth === "basic_and_body") && env.clientSecret) { body.set("client_id", clientId); body.set("client_secret", env.clientSecret); }
     const requestBody = input.connector === "notion" ? JSON.stringify(Object.fromEntries(body)) : body;
     if (input.connector === "notion") { headers["Content-Type"] = "application/json"; headers["Notion-Version"] = "2022-06-28"; }
     const reject = async (): Promise<TokenResult> => {
