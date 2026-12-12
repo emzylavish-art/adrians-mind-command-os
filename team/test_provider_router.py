@@ -21,6 +21,7 @@ class ProviderRouterTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             status = provider_router.provider_status()
         self.assertFalse(status["grok"]["configured"])
+        self.assertFalse(status["groq"]["configured"])
         self.assertFalse(status["openrouter"]["configured"])
         self.assertTrue(status["ollama"]["configured"])
         self.assertTrue(status["ollama"]["requires_local_service"])
