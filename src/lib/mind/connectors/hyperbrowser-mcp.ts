@@ -160,13 +160,24 @@ export function safeHyperbrowserAgentArguments(name: string, args: Record<string
 }
 
 /** Project only a small primitive schema surface into the automatic agent loop. */
-export function hyperbrowserAgentInputSchema(name: string, input: unknown): unknown {
+export type HyperbrowserAgentInputSchema = {
+  type: "object";
+  properties: Record<string, {
+    type: "string" | "integer";
+    description?: string;
+    enum?: Array<string | number>;
+  }>;
+  required: string[];
+  additionalProperties: false;
+};
+
+export function hyperbrowserAgentInputSchema(name: string, input: unknown): HyperbrowserAgentInputSchema | undefined {
   const allowed = HYPERBROWSER_AGENT_FIELDS[name];
   if (!allowed || !input || typeof input !== "object" ||
       (input as { type?: unknown }).type !== "object") return undefined;
   const schema = input as { properties?: Record<string, unknown>; required?: unknown };
   if (!schema.properties || typeof schema.properties !== "object") return undefined;
-  const properties: Record<string, unknown> = {};
+  const properties: HyperbrowserAgentInputSchema["properties"] = {};
   for (const key of allowed) {
     const raw = schema.properties[key];
     if (key === "urls" && name === "extract_json_from_webpage") {
@@ -176,10 +187,14 @@ export function hyperbrowserAgentInputSchema(name: string, input: unknown): unkn
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const property = raw as Record<string, unknown>;
     if (property.type !== "string" && property.type !== "integer") continue;
-    const projected: Record<string, unknown> = { type: property.type };
+    const projected: HyperbrowserAgentInputSchema["properties"][string] = {
+      type: property.type,
+    };
     if (typeof property.description === "string") projected.description = property.description.slice(0, 160);
     if (Array.isArray(property.enum) && property.enum.length <= 20 &&
-        property.enum.every((value) => typeof value === property.type)) projected.enum = property.enum;
+        property.enum.every((value) => typeof value === property.type)) {
+      projected.enum = property.enum as Array<string | number>;
+    }
     properties[key] = projected;
   }
   const required = Array.isArray(schema.required)
