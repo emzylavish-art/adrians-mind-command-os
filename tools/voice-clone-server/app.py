@@ -4,8 +4,10 @@ Adrian's Mind — local voice-clone HTTP contract (FastAPI).
 Implements docs/voice-cloning/local-endpoint.md.
 
 Backends (VOICE_CLONE_BACKEND):
-  - chatterbox (default) — Resemble AI, MIT, PerTh watermark — weights on Zack's PC
-  - cosyvoice3 — Fun-CosyVoice3-0.5B, Apache-2.0 — weights on Zack's PC
+  - auto (default) — Qwen3-TTS primary; Kokoro fallback for default Speak only
+  - qwen3-tts — Qwen3-TTS custom voice and consented reference-voice cloning
+  - kokoro — Kokoro-82M general speech only; no voice cloning
+  - legacy optional: chatterbox, cosyvoice3, voxcpm2
   - mock — deterministic tone for Studio e2e (mock-verified only)
 
 DO NOT download Hugging Face weights from the agent box.

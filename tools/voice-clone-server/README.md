@@ -2,17 +2,19 @@
 
 Implements `docs/voice-cloning/local-endpoint.md`.
 
-**Do not download Qwen (~18 GB) or cloning weights on the agent box.** Zack installs them on his own machine.
+**Do not download TTS or cloning weights on the agent box.** Install optional models only on the dedicated voice host.
 
 Research pick (2026-11-03): `/workspace/research/voice-cloning-models-2026-11.md`
 
 | Rank | Backend env | Model | License | VRAM | Download (approx) | Watermark |
 |------|-------------|-------|---------|------|-------------------|-----------|
-| 1 (default) | `chatterbox` | Chatterbox (Resemble AI) | MIT / MIT | ~4 GB | ~3.2 GB (`ResembleAI/chatterbox`) | **PerTh** (on) |
+| 1 (default) | `auto` | Qwen3-TTS (0.6B CustomVoice + Base) | Apache-2.0 | GPU dependent | downloaded on voice host | none built-in |
+| fallback | `kokoro` | Kokoro-82M | Apache-2.0 | low | downloaded on voice host | none built-in |
+| legacy optional | `chatterbox` | Chatterbox (Resemble AI) | MIT / MIT | ~4 GB | ~3.2 GB | PerTh (on) |
 | 2 | `cosyvoice3` | Fun-CosyVoice3-0.5B | Apache-2.0 | ~8 GB | ~9.7 GB (`FunAudioLLM/Fun-CosyVoice3-0.5B-2512`) | none built-in |
 | test | `mock` | Deterministic tone | n/a | n/a | 0 | off |
 
-## Setup on Zack's PC
+## Setup on the dedicated voice host
 
 ```bash
 cd tools/voice-clone-server
@@ -21,7 +23,7 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### Chatterbox (default / primary)
+### Legacy Chatterbox (optional)
 
 ```bash
 # Install the Chatterbox / Resemble package for your CUDA/CPU stack (see ResembleAI/chatterbox).
@@ -33,7 +35,7 @@ export VOICE_CLONE_BACKEND=chatterbox
 uvicorn app:app --host 127.0.0.1 --port 7860
 ```
 
-Zero-shot from ~5–10 s of reference audio. Synthesized audio carries the **PerTh** perceptual watermark — the Studio surfaces this in the provider banner.
+Legacy optional engine only. It is not the default; the implementation remains a scaffold and is not accepted for production.
 
 ### Fun-CosyVoice3-0.5B (secondary)
 
