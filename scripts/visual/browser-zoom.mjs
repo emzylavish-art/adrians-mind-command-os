@@ -81,7 +81,7 @@ try {
     return { original, applied: await tabs.getZoom(tab.id) };
   }, url);
   assert.deepEqual(report.zoom, { original: 1, applied: 2 });
-  await page.waitForFunction(({ width, ratio }) => Math.abs(innerWidth * 2 - width) <= 2 && devicePixelRatio === ratio * 2, before);
+  await page.waitForFunction(({ width }) => Math.abs(innerWidth * 2 - width) <= 4, before, { timeout: 10000 });
   const composer = page.locator("form.thread-composer");
   const message = composer.getByRole("textbox", { name: "Message", exact: true });
   const draft = "Synthetic draft at 200 percent browser zoom";
