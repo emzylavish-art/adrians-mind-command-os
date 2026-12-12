@@ -20,6 +20,7 @@ import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-set
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
 import { ChatPane, ComposerQueue } from "./chat-pane";
+import { applySavedStyle, createSavedStyle, deleteSavedStyle, duplicateSavedStyle, toggleSavedStyleFavorite, updateSavedStyle } from "@/lib/mind/personalities/style-library";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO } from "./chat-presentation";
@@ -8101,6 +8102,27 @@ ${message.content}`;
               onPersonalityChange={(personalityId) => { if (active) setWs((prev) => updateChatPersonality(prev, active.id, personalityId)); }}
               customPersonality={active?.customPersonality ?? ""}
               onCustomPersonalityChange={(value) => { if (active) setWs((prev) => updateChatCustomPersonality(prev, active.id, value)); }}
+              styleLibrary={ws.styleLibrary ?? []}
+              onSaveCustomStyle={(draft) => {
+                const now = stamp();
+                const result = createSavedStyle(ws, draft, now);
+                if (!result.ok) { setNotice(result.error); return; }
+                setWs(active ? applySavedStyle(result.ws, active.id, result.style.id, now) : result.ws);
+                setNotice("Saved reusable style " + result.style.name + ". It is now available in this account’s style library.");
+              }}
+              onApplySavedStyle={(id) => { if (active) setWs((prev) => applySavedStyle(prev, active.id, id)); }}
+              onDuplicateSavedStyle={(id) => {
+                const result = duplicateSavedStyle(ws, id);
+                if (!result.ok) { setNotice(result.error); return; }
+                setWs(result.ws); setNotice("Duplicated " + result.style.name + " in your reusable style library.");
+              }}
+              onDeleteSavedStyle={(id) => { setWs((prev) => deleteSavedStyle(prev, id)); setNotice("Removed the library entry. Existing conversation style snapshots are preserved."); }}
+              onToggleSavedStyleFavorite={(id) => setWs((prev) => toggleSavedStyleFavorite(prev, id))}
+              onUpdateSavedStyle={(id, draft) => {
+                const result = updateSavedStyle(ws, id, draft);
+                if (!result.ok) { setNotice(result.error); return; }
+                setWs(result.ws); setNotice("Updated the library version. Existing conversations keep their snapshots until you apply the updated style.");
+              }}
               projectId={chatProjectId}
               projectName={ws.projects.find((project) => project.id === chatProjectId)?.name ?? null}
               onClearProject={() => setChatProjectId(null)}

@@ -1,4 +1,5 @@
-import type { Chat } from "@/lib/mind/types";
+import type { Chat, SavedConversationStyle } from "@/lib/mind/types";
+import type { CustomStyleDraft } from "@/lib/mind/personalities/custom-style";
 import { CONVERSATIONAL_PERSONALITIES, parseCustomStyle, updateCustomStyle, type PersonalityId } from "@/lib/mind/personalities";
 import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
@@ -58,6 +59,13 @@ export function ChatPane({
   onPersonalityChange,
   customPersonality,
   onCustomPersonalityChange,
+  styleLibrary,
+  onSaveCustomStyle,
+  onApplySavedStyle,
+  onDuplicateSavedStyle,
+  onDeleteSavedStyle,
+  onToggleSavedStyleFavorite,
+  onUpdateSavedStyle,
   projectId,
   projectName,
   onClearProject,
@@ -190,6 +198,13 @@ export function ChatPane({
   onPersonalityChange: (personalityId: PersonalityId) => void;
   customPersonality: string;
   onCustomPersonalityChange: (value: string) => void;
+  styleLibrary: SavedConversationStyle[];
+  onSaveCustomStyle: (draft: CustomStyleDraft) => void;
+  onApplySavedStyle: (id: string) => void;
+  onDuplicateSavedStyle: (id: string) => void;
+  onDeleteSavedStyle: (id: string) => void;
+  onToggleSavedStyleFavorite: (id: string) => void;
+  onUpdateSavedStyle: (id: string, draft: CustomStyleDraft) => void;
   projectId: string | null;
   projectName: string | null;
   onClearProject: () => void;
@@ -315,7 +330,10 @@ export function ChatPane({
 }) {
   const [filter, setFilter] = useState("");
   const [styleSearch, setStyleSearch] = useState("");
+  const [stylePreviewId, setStylePreviewId] = useState<string | null>(null);
   const customStyleDraft = parseCustomStyle(customPersonality);
+  const matchingSavedStyles = styleLibrary.filter(style => [style.name, style.description, style.category, style.keywords, style.tone].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())).sort((a,b) => Number(b.favorite) - Number(a.favorite) || (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? "") || a.name.localeCompare(b.name));
+  const selectedBuiltinStyle = CONVERSATIONAL_PERSONALITIES.find(profile => profile.id === personalityId);
   const [tools, setTools] = useState(false);
   const [context, setContext] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -487,7 +505,8 @@ export function ChatPane({
                </select>
              </div>
            </div>
-           <p className="max-w-xl text-xs text-muted">{CONVERSATIONAL_PERSONALITIES.find((profile) => profile.id === personalityId)?.description ?? "Choose a conversation style."} {styleSearch.trim() ? `${CONVERSATIONAL_PERSONALITIES.filter((profile) => [profile.label, profile.description, profile.category, ...(profile.keywords ?? [])].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())).length} matching styles.` : "The selected style is saved with this conversation and applied to Direct and voice instruction composition."}</p>
+           <p className="max-w-xl text-xs text-muted">{selectedBuiltinStyle?.description ?? "Choose a conversation style."} {styleSearch.trim() ? `${CONVERSATIONAL_PERSONALITIES.filter((profile) => [profile.label, profile.description, profile.category, ...(profile.keywords ?? [])].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())).length} matching built-in styles.` : "The selected style is saved with this conversation and applied to Direct and voice instruction composition."}</p>
+          {personalityId !== "custom" && <div className="mt-2"><button type="button" className="min-h-9 rounded-panel border border-line px-3 text-xs" onClick={() => setStylePreviewId(stylePreviewId === personalityId ? null : personalityId)}>{stylePreviewId === personalityId ? "Hide style preview" : "Preview selected style"}</button>{stylePreviewId === personalityId && <p className="mt-2 max-w-xl rounded-panel border border-line p-3 text-sm">{selectedBuiltinStyle?.description ?? "No additional preview is available."}</p>}</div>}
           {active && personalityId === "custom" && customPersonality.length > 430 && !customPersonality.startsWith("[[ADRIAN_CUSTOM_STYLE_V1]]\n") && (
             <div className="mt-3 max-w-2xl space-y-2 rounded-panel border border-line p-3" data-testid="legacy-custom-style">
               <h4 className="text-sm font-semibold">Existing custom instructions</h4>
@@ -538,9 +557,27 @@ export function ChatPane({
                 <summary className="cursor-pointer text-xs font-semibold">Preview custom style instructions</summary>
                 <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs">{customPersonality || "Your custom style instructions will appear here."}</pre>
               </details>
+              <div className="flex flex-wrap items-center gap-2"><button type="button" disabled={busy || !customStyleDraft.name.trim()} className="min-h-10 rounded-panel border border-line px-3 text-sm" onClick={() => onSaveCustomStyle(customStyleDraft)}>Save to reusable style library</button>{active?.activeStyleId && <button type="button" disabled={busy} className="min-h-10 rounded-panel border border-line px-3 text-sm" onClick={() => onUpdateSavedStyle(active.activeStyleId!, customStyleDraft)}>Update saved library entry</button>}</div>
               <p className="text-xs text-muted">This style changes communication and task approach only. It cannot grant tools, permissions, approvals or access. Maximum saved profile size: 800 characters.</p>
             </div>
           )}
+          <section className="mt-3 max-w-2xl space-y-2 rounded-panel border border-line p-3" data-testid="reusable-style-library">
+            <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="text-sm font-semibold">My reusable styles</h4><p className="text-xs text-muted">Saved to this account. Each conversation keeps its own style snapshot when a library entry changes or is deleted.</p></div><span className="text-xs text-muted">{styleLibrary.length} saved</span></div>
+            {matchingSavedStyles.length ? <ul className="space-y-2">
+              {matchingSavedStyles.map(style => <li key={style.id} className="rounded-panel border border-line p-3">
+                <div className="flex flex-wrap items-center gap-2"><strong>{style.name}</strong><span className="text-xs text-muted">{style.category} · v{style.version}</span>{style.favorite ? <span className="text-xs text-muted">★ Favorite</span> : null}</div>
+                <p className="mt-1 text-xs text-muted">{style.description || style.keywords || "No description."}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => setStylePreviewId(stylePreviewId === style.id ? null : style.id)}>{stylePreviewId === style.id ? "Hide preview" : "Preview"}</button>
+                  <button type="button" disabled={!active || busy} className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => onApplySavedStyle(style.id)}>Use in this conversation</button>
+                  <button type="button" className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => onToggleSavedStyleFavorite(style.id)}>{style.favorite ? "Unfavorite" : "Favorite"}</button>
+                  <button type="button" className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => onDuplicateSavedStyle(style.id)}>Duplicate</button>
+                  <button type="button" className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => onDeleteSavedStyle(style.id)}>Delete</button>
+                </div>
+                {stylePreviewId === style.id ? <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-panel bg-bg p-2 text-xs">{["Tone: " + style.tone, "Response depth: " + style.responseDepth, "Technical level: " + style.technicalLevel, "Keywords: " + style.keywords, "", style.instructions].join("\n")}</pre> : null}
+              </li>)}
+            </ul> : <p className="text-sm text-muted">{styleLibrary.length ? "No saved styles match this search." : "No reusable styles saved yet. Choose Custom and save a style to build your library."}</p>}
+          </section>
           {active && (
             <div className="mt-3 max-w-md" data-testid="memory-chat-toggle-header">
               <MemoryChatToggle memory={memoryChoice} onChange={onMemoryChange} disabled={busy || halted} />

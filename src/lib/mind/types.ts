@@ -130,6 +130,9 @@ export type Chat = {
   personalityFallback?: string;
   customPersonalityTruncated?: boolean;
   customPersonality?: string;
+  /** Reusable library source; customPersonality remains the immutable conversation snapshot. */
+  activeStyleId?: string;
+  activeStyleVersion?: number;
   projectId: string | null;
   messages: Msg[];
   retrievalLog: Retrieval[];
@@ -275,6 +278,12 @@ export type ScheduleDiscoveryState = {
   lastIndexedAt: string | null; lastReviewedAt: string | null;
 };
 
+export type SavedConversationStyle = {
+  id: string; name: string; description: string; category: string; tone: string; responseDepth: string;
+  technicalLevel: string; keywords: string; instructions: string; createdAt: string; updatedAt: string;
+  version: number; favorite: boolean; lastUsedAt: string | null;
+};
+
 export type Workspace = {
   recovery?: RecoveryRecord[];
   version: 1;
@@ -302,6 +311,8 @@ export type Workspace = {
   deletedFileIds?: string[];
   /** Opt-in, account-scoped conversation index and approval-only schedule suggestions. */
   scheduleDiscovery?: ScheduleDiscoveryState;
+  /** Account-scoped reusable styles; each conversation stores its own customPersonality snapshot. */
+  styleLibrary?: SavedConversationStyle[];
 };
 
 export type RecoveryRecord = {

@@ -1,5 +1,6 @@
 import { workflowKind } from "./workflow-skills.ts";
 import { emptyScheduleDiscovery, normalizeScheduleDiscovery } from "./schedule-intelligence.ts";
+import { normalizeSavedStyles } from "./personalities/style-library.ts";
 import { mergeUsageEntries } from "./usage-ledger.ts";
 import { readPdfEvidenceIndex } from "./pdf-evidence.ts";
 import { readExecutionEvidence } from "./execution-evidence.ts";
@@ -73,7 +74,7 @@ export function readWorkspaceRawForAccount(storage: Pick<Storage, "getItem">, us
 }
 
 export function emptyWorkspace(): Workspace {
-  return { version: 1, halted: false, chats: [], memories: [], projects: [], files: [], usage: [], audit: [], scheduleDiscovery: emptyScheduleDiscovery(), ...emptyFleet() };
+  return { version: 1, halted: false, chats: [], memories: [], projects: [], files: [], usage: [], audit: [], scheduleDiscovery: emptyScheduleDiscovery(), styleLibrary: [], ...emptyFleet() };
 }
 
 /** Clears chats, notes, projects, files, and bots. The emergency stop stays as it was. */
@@ -119,6 +120,7 @@ export function workspaceForChat(ws: Workspace, chat: Chat): Workspace {
     ...ws,
     memories: memoriesForChat(ws, chat),
     chats: context ? ws.chats.filter((row) => row.id === chat.id) : [],
+    scheduleDiscovery: emptyScheduleDiscovery(), styleLibrary: [],
     projects: projectContext ? ws.projects.filter((row) => row.id === chat.projectId) : [],
     files: projectContext && chat.projectId ? ws.files.filter((row) => row.projectId === chat.projectId && !row.archived && !row.retrievalDisabled) : [],
     agents: [], connections: [], schedules: [],
@@ -159,6 +161,7 @@ export function normalizeWorkspace(input: unknown): Workspace {
   if (Array.isArray(input.recovery)) base.recovery = normalizeRecovery(input.recovery);
   base.halted = input.halted === true;
   base.scheduleDiscovery = normalizeScheduleDiscovery(input.scheduleDiscovery);
+  base.styleLibrary = normalizeSavedStyles(input.styleLibrary);
   if (isRecord(input.toolPermissions)) {
     const permissions = input.toolPermissions;
     base.toolPermissions = Object.fromEntries(["list_projects", "list_chats", "search_notes", "search_files", "list_project_tasks", "list_agents", "list_schedules", "research_web"].filter((key) => typeof permissions[key] === "boolean").map((key) => [key, permissions[key] as boolean]));
@@ -366,6 +369,8 @@ function normalizeChat(row: unknown): Chat | null {
     temporary: row.temporary === true,
     autonomy,
     personalityId: resolvePersonalityId(row.personalityId),
+    ...(typeof row.activeStyleId === "string" && row.activeStyleId.length <= 200 ? { activeStyleId: row.activeStyleId } : {}),
+    ...(Number.isSafeInteger(row.activeStyleVersion) && Number(row.activeStyleVersion) > 0 ? { activeStyleVersion: Number(row.activeStyleVersion) } : {}),
     ...(typeof row.personalityId === "string" && !isPersonalityId(row.personalityId)
       ? { personalityFallback: row.personalityId.slice(0, 80) }
       : typeof row.personalityFallback === "string" ? { personalityFallback: row.personalityFallback.slice(0, 80) } : {}),
@@ -600,7 +605,7 @@ export function updateChatPersonality(ws: Workspace, chatId: string, personality
   if (!chatId || !ws.chats.some((chat) => chat.id === chatId)) return ws;
   return {
     ...ws,
-    chats: ws.chats.map((chat) => chat.id === chatId ? { ...chat, personalityId: next, personalityFallback: undefined } : chat),
+    chats: ws.chats.map((chat) => chat.id === chatId ? { ...chat, personalityId: next, personalityFallback: undefined, activeStyleId: undefined, activeStyleVersion: undefined } : chat),
   };
 }
 
