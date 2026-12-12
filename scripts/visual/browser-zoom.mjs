@@ -130,8 +130,14 @@ try {
         document: { height: document.documentElement.scrollHeight, bodyHeight: document.body.scrollHeight },
         transcript: rect(pane),
         transcriptScroll: pane ? { top: pane.scrollTop, height: pane.scrollHeight, clientHeight: pane.clientHeight } : null,
+        route: rect(document.querySelector(".chat-route-indicator")),
         composer: rect(form),
         send: rect(send),
+        sendHit: send ? (() => {
+          const r = send.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return hit ? { tag: hit.tagName, className: typeof hit.className === "string" ? hit.className : "", text: hit.textContent?.trim().slice(0, 80) } : null;
+        })() : null,
       };
     }).catch(() => null);
     await page.screenshot({ path: join(output, "chat-browser-zoom-failed.png"), timeout: 5000 }).catch(() => {});
