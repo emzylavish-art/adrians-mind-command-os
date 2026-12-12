@@ -25,11 +25,12 @@ test("Local VPS is output-only and does not masquerade as a transcription provid
   if (!transcribed.ok) assert.match(transcribed.error, /output-only/i);
   const spoken = await speakSelected({ selected, text: "Speak this.", fetchImpl: async (_url, init) => {
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + token);
-    return new Response(new Uint8Array(64), { status: 200, headers: { "content-type": "audio/wav" } });
+    return new Response(new Uint8Array(64), { status: 200, headers: { "content-type": "audio/wav", "x-voice-engine": "kokoro" } });
   } });
   assert.equal(spoken.ok, true);
   if (spoken.ok) {
-    assert.equal(spoken.provider, "Local VPS");
+    assert.equal(spoken.provider, "Local speech · kokoro");
+    assert.equal(spoken.engine, "kokoro");
     assert.equal(spoken.mime, "audio/wav");
   }
 });

@@ -11,3 +11,17 @@ For real inference, configure the voice host with `VOICE_CLONE_BACKEND=voxcpm2` 
 The local adapter returns WAV only. MP3 conversion, streaming, live realtime voice, and a human listening benchmark are not included in this adapter. A configured endpoint/token and successful health probe are required before the UI reports the service as available. The backend code is not evidence that a GPU host has downloaded the weights or passed a listening test.
 
 The default provider remains unchanged. Do not promote VoxCPM2 to the default until the actual VPS has loaded the weights and human listening tests compare reference cloning, naturalness, latency, language coverage, and failure behavior against the existing providers.
+
+
+## Current engine order (2026-12)
+
+The default authenticated local speech service uses Qwen3-TTS as primary and Kokoro-82M as fallback for default Speak synthesis only. Saved voice profiles are cloned with Qwen3-TTS Base and never fall back to a different speaker. The service reports the selected engine in the `X-Voice-Engine` response header. Models are optional and loaded only on the dedicated voice host; no model weights are fetched during CI or ordinary application startup.
+
+- `VOICE_CLONE_BACKEND=auto`
+- `VOICE_CLONE_AUTO_LOAD=1`
+- `VOICE_CLONE_QWEN_CUSTOM_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`
+- `VOICE_CLONE_QWEN_BASE_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-Base`
+- `VOICE_CLONE_KOKORO_LANGUAGE=a`
+- `VOICE_CLONE_KOKORO_VOICE=af_heart`
+
+Install `requirements-qwen3.txt` and `requirements-kokoro.txt` on the dedicated voice host only. Human listening and hardware acceptance remain required before declaring output production-approved.
