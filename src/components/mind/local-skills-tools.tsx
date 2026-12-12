@@ -102,6 +102,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
         return;
       }
       setLibrary(result.library);
+      setSavedUpstreamDraftVersions(result.library.drafts.flatMap(draft => draft.versions.map(version => draft.id + ":" + version.version)));
       setLocked(false);
     } catch (cause) {
       setError(`Storage unavailable: ${message(cause)}`);
@@ -141,7 +142,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
         const serialized = serializeLibrary(library);
         storage.setItem(STORAGE_KEY, serialized);
         setLoadedRaw(serialized);
-        setSavedUpstreamDraftVersions(library.drafts.map(draft => draft.id + ":" + (draft.versions.at(-1)?.version ?? 0)));
+        setSavedUpstreamDraftVersions(library.drafts.flatMap(draft => draft.versions.map(version => draft.id + ":" + version.version)));
         setConflict(false);
         setLibraryDirty(false);
         setNotice(editorDirty
