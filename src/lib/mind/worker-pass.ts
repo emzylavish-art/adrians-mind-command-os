@@ -5,6 +5,8 @@ import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 import { updateOwnerWorkspace } from "./store.ts";
 import { refreshScheduleDiscovery } from "./schedule-intelligence.ts";
+import { modelAssistScheduleDiscovery, scheduleModelInputFingerprint, type ScheduleModelAssistResult } from "./schedule-intelligence-model.server.ts";
+import { emptyWorkspace } from "./workspace.ts";
 import { refreshSkillSourceWatches, skillSourceDue } from "./skill-upstream.server.ts";
 import type { SkillSourceWatch } from "./types.ts";
 import type { AuditEntry } from "./types.ts";
@@ -17,6 +19,7 @@ export type WorkerPass = {
    */
   admission?: Record<ScheduleAdmissionOutcome, number>;
   skillSourcesChecked?: number;
+  modelReviewsAttempted?: number;
 };
 
 export type Claim = { jobs: ScheduleJob[]; claimed: string[]; skipped: string[]; recovered: string[] };
@@ -132,16 +135,20 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
   const stopStates = new Map<string, "on" | "off" | "unknown">(
     await Promise.all(owners.map(async owner => [owner.user_id, await readStop(owner.user_id)] as const))
   );
-  const sourceSnapshots = environment === "hosted-worker"
-    ? await Promise.all(owners.map(async owner => {
-        if (stopStates.get(owner.user_id) !== "off") return { userId: owner.user_id, halted: true, watches: [] as SkillSourceWatch[] };
-        const snapshot = await updateOwnerWorkspace(sql, owner.user_id, current => ({
-          result: { halted: current.halted, watches: current.skillSources ?? [] },
-        }));
-        return { userId: owner.user_id, halted: snapshot.halted, watches: snapshot.watches };
-      }))
-    : [];
-  const sourceCandidates = sourceSnapshots
+  const sourceSnapshots = await Promise.all(owners.map(async owner => {
+    if (stopStates.get(owner.user_id) !== "off") return { userId: owner.user_id, halted: true, watches: [] as SkillSourceWatch[], discovery: null };
+    const snapshot = await updateOwnerWorkspace(sql, owner.user_id, current => ({
+      result: {
+        halted: current.halted,
+        watches: environment === "hosted-worker" ? current.skillSources ?? [] : [],
+        discovery: current.scheduleDiscovery?.settings.modelAssisted
+          ? { chats: current.chats, schedules: current.schedules, scheduleDiscovery: current.scheduleDiscovery }
+          : null,
+      },
+    }));
+    return { userId: owner.user_id, halted: snapshot.halted, watches: snapshot.watches, discovery: snapshot.discovery };
+  }));
+  const sourceCandidates = (environment === "hosted-worker" ? sourceSnapshots : [])
     .filter(snapshot => !snapshot.halted)
     .flatMap(snapshot => snapshot.watches.filter(watch => skillSourceDue(watch, now))
       .map(watch => ({ userId: snapshot.userId, watch })))
@@ -156,7 +163,29 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
     map.set(watch.id, updated);
     sourceUpdates.set(userId, map);
   }));
-  const summary: WorkerPass = { owners: owners.length, ran: 0, failed: 0, skipped: 0, recovered: 0, admission, skillSourcesChecked: sourceCandidates.length };
+  const modelCandidates = sourceSnapshots.flatMap(snapshot => {
+    if (snapshot.halted || !snapshot.discovery) return [];
+    const indexed = refreshScheduleDiscovery({
+      ...emptyWorkspace(),
+      chats: snapshot.discovery.chats,
+      schedules: snapshot.discovery.schedules,
+      scheduleDiscovery: snapshot.discovery.scheduleDiscovery,
+    }, now);
+    const state = indexed.scheduleDiscovery!;
+    const fingerprint = scheduleModelInputFingerprint(indexed);
+    if (!fingerprint || (state.modelStatus === "ready" && state.modelReviewedFingerprint === fingerprint)) return [];
+    const lastAttempt = state.modelReviewedAt ? Date.parse(state.modelReviewedAt) : Number.NaN;
+    if ((state.modelStatus === "unavailable" || state.modelStatus === "error") && Number.isFinite(lastAttempt) && Date.parse(now) - lastAttempt < 6 * 60 * 60 * 1000) return [];
+    return [{ userId: snapshot.userId, workspace: indexed, lastAttempt: Number.isFinite(lastAttempt) ? lastAttempt : 0 }];
+  }).sort((a, b) => a.lastAttempt - b.lastAttempt).slice(0, 3);
+  const modelUpdates = new Map<string, ScheduleModelAssistResult>();
+  await Promise.all(modelCandidates.map(async candidate => {
+    if (await readStop(candidate.userId) !== "off") return;
+    const result = await modelAssistScheduleDiscovery(candidate.workspace, now);
+    if (!result.changed || !result.inputFingerprint || await readStop(candidate.userId) !== "off") return;
+    modelUpdates.set(candidate.userId, result);
+  }));
+  const summary: WorkerPass = { owners: owners.length, ran: 0, failed: 0, skipped: 0, recovered: 0, admission, skillSourcesChecked: sourceCandidates.length, modelReviewsAttempted: modelCandidates.length };
   for (const owner of owners) {
     const stop = stopStates.get(owner.user_id) ?? "unknown";
     if (stop === "unknown") {
@@ -190,7 +219,11 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
         : current.skillSources ?? [];
       const sourceChanged = skillSources.some((watch, index) => watch !== (current.skillSources ?? [])[index]);
       const sourceBase = sourceChanged ? { ...current, skillSources } : current;
-      const discovered = refreshScheduleDiscovery(sourceBase, now);
+      let discovered = refreshScheduleDiscovery(sourceBase, now);
+      const modelUpdate = modelUpdates.get(owner.user_id);
+      if (modelUpdate?.inputFingerprint && scheduleModelInputFingerprint(discovered) === modelUpdate.inputFingerprint) {
+        discovered = { ...discovered, scheduleDiscovery: modelUpdate.state };
+      }
       const discoveryChanged = discovered !== sourceBase;
       const workspaceChanged = sourceChanged || discoveryChanged;
       const heartbeat = { ...discovered, schedules: discovered.schedules.map(job => job.enabled && job.executionTarget === environment ? { ...job, workerId, workerHeartbeatAt: now } : job) };
