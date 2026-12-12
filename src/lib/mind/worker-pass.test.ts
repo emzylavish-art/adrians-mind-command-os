@@ -33,7 +33,7 @@ function db(initial: { userId: string; ws: Workspace }[]) {
     if (text.includes("on conflict (user_id) do nothing") && !snaps.has(String(values[0]))) snaps.set(String(values[0]), "{}");
     return [];
   }) as Sql;
-  sql.query = async () => [];
+  sql.query = async (query: string) => query.includes("select halted from mind_control") ? [{ halted: false }] : [];
   sql.transaction = async (fn) => fn(sql);
   return { sql, snaps };
 }

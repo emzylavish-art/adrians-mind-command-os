@@ -20,6 +20,7 @@ import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-set
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
 import { ChatPane, ComposerQueue } from "./chat-pane";
+import { EmergencyStopPanel, NotionPreviewPanel } from "./operational-safety-panels";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO } from "./chat-presentation";
@@ -981,6 +982,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setWorkspaceReturn((entry) => entry?.surface === next ? entry : null);
     setViewState(next);
   }
+  const [notice, setNotice] = useState<string | null>(null);
   const viewHistory = useWorkspaceViewHistory(view, setView, setNotice, () => { setNavOpen(false); closeMenus(); });
   const [imagineEdit, setImagineEdit] = useState<{ image: string; source: EditableImage; chatId: string | null; draftScope: string; text: string; operationId: string; result?: ImageAttachment; returnFocus: HTMLElement | null } | null>(null);
   const [imagineEditError, setImagineEditError] = useState<string | null>(null);
@@ -1335,7 +1337,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [videoStatus, setVideoStatus] = useState<{ chatId: string; text: string; failed?: boolean }>();
   const mcpInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     const warn = () => setNotice("This draft is available in this tab only. Browser storage could not save the latest change for reload.");
     const warnQueue = () => setNotice("Browser storage could not save the queue change. The saved queue has been kept.");
@@ -8083,38 +8084,11 @@ ${message.content}`;
                 </Panel>
               </div>
 
-              <section className="flex flex-col gap-3 rounded-panel border border-accent/40 bg-surface p-4 md:flex-row md:items-center">
-                <Shield className="size-8 shrink-0 text-accent" />
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold">Protected actions require your approval.</p>
-                  <p className="text-sm text-muted">Deletes, replacements, and governance changes ask even in Automatic mode. Stop blocks them.</p>
-                </div>
-                <button
-                  type="button"
-                  className="inline-flex min-h-11 w-full items-center justify-center rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink md:w-auto"
-                  onClick={() => void toggleStop()}
-                >
-                  {ws.halted ? "Clear stop" : "Emergency stop"}
-                </button>
-                <div className="grid grid-cols-3 gap-2 text-center text-xs text-muted">
-                  <span className="rounded-panel border border-line px-2 py-2"><Lock className="mx-auto mb-1 size-4 text-accent" />Owner control</span>
-                  <span className="rounded-panel border border-line px-2 py-2"><Database className="mx-auto mb-1 size-4 text-info" />Data isolation</span>
-                  <span className="rounded-panel border border-line px-2 py-2"><Shield className="mx-auto mb-1 size-4 text-ok" />Safe by default</span>
-                </div>
-              </section>
+              <EmergencyStopPanel halted={ws.halted} onToggle={() => void toggleStop()} />
             </div>
           )}
 
-          {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && (
-            <section aria-label="Notion result" className="mx-auto w-full max-w-3xl rounded-panel border border-line bg-surface p-3">
-              <div className="flex items-center justify-between">
-                <strong>Notion preview</strong>
-                <button type="button" className="min-h-11 px-2" onClick={() => setNotionPreview(null)}>Dismiss</button>
-              </div>
-              <p className="text-sm text-muted">Visible here only. Copy any passage you want to include in your next message.</p>
-              <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words">{notionPreview.text}</pre>
-            </section>
-          )}
+          {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && <NotionPreviewPanel text={notionPreview.text} onDismiss={() => setNotionPreview(null)} />}
           {view === "chat" && (
             <ChatPane
               workspaceCards={operator.cardsForReceipt}

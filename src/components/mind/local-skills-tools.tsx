@@ -196,7 +196,8 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
       version.content.summary.includes(source.sourceUrl))) {
       setNotice("This exact upstream commit is already present in the linked draft history.");
       setSelected(existing.id);
-      return existing.id;
+      const exact = existing.versions.find(version => version.content.body === draftContent.body && version.content.summary.includes(source.commitSha) && version.content.summary.includes(source.sourceUrl));
+      return { draftId: existing.id, version: exact?.version ?? existing.versions.at(-1)!.version };
     }
     try {
       const next = existing

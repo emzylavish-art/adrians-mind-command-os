@@ -128,6 +128,7 @@ export function createLocalHttpVoiceProvider(deps: {
         clone_ready?: boolean;
         speak_ready?: boolean;
         clone_error?: string;
+        weights_loaded?: boolean;
       } = {};
       try {
         body = (await res.json()) as typeof body;
