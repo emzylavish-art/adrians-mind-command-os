@@ -119,3 +119,22 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
 
 /* An inactive popover must not inherit the legacy inline-menu display rule. */
 #mind-workspace .composer-more__menu[popover]:not(:popover-open) { display: none !important; }
+
+
+/* Short landscape / 200% zoom: keep the transcript readable and Send reachable. */
+@media (max-height: 480px) {
+  #mind-workspace #chat-thread .transcript-pane {
+    min-height: 3.5rem !important;
+    flex: 1 1 3.5rem !important;
+  }
+  #mind-workspace #chat-thread .chat-route-indicator {
+    position: relative !important;
+    z-index: 0 !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer {
+    min-height: min(100%, 7rem) !important;
+    max-height: min(36vh, 7.5rem) !important;
+    overflow: auto !important;
+    z-index: 80 !important;
+  }
+}
