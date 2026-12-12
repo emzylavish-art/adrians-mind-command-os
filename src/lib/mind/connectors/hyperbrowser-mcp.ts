@@ -66,6 +66,15 @@ export async function registerHyperbrowserOAuthClient(
   return response.client_id.trim();
 }
 
+export async function savedHyperbrowserOAuthClientId(ownerId: string): Promise<string | null> {
+  const { hasDurableOAuthStore, readDurableConnection } = await import("./durable-oauth.server.ts");
+  const { readConnection } = await import("./store.ts");
+  const grant = hasDurableOAuthStore()
+    ? await readDurableConnection(ownerId, "hyperbrowser")
+    : readConnection(ownerId, "hyperbrowser");
+  return grant?.clientId ?? null;
+}
+
 export function hyperbrowserMcpRecord(grant: StoredConnection): RegistryRecord {
   if (grant.connector !== "hyperbrowser" || !grant.grantGeneration) {
     throw new Error("A current Hyperbrowser authorization generation is required.");
