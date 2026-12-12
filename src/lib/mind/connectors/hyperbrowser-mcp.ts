@@ -139,7 +139,7 @@ function publicHttpsUrl(value: unknown): boolean {
   } catch { return false; }
 }
 
-export function safeHyperbrowserAgentArguments(name: string, args: Record<string, unknown>): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+export function safeHyperbrowserAgentArguments(name: string, args: Record<string, unknown>): { ok: true; args: Record<string, string | number | boolean> } | { ok: false; error: string } {
   const fail = (message: string) => ({ ok: false as const, error: message });
   const allowed = HYPERBROWSER_AGENT_FIELDS[name];
   if (!allowed) return fail("This Hyperbrowser operation requires owner approval and cannot run in the automatic read-only tool loop.");
@@ -172,17 +172,17 @@ export function safeHyperbrowserAgentArguments(name: string, args: Record<string
     boundedArgs.maxDepth ??= 3;
   }
   if (name === "extract_json_from_webpage") boundedArgs.maxUrls ??= 1;
-  return { ok: true, args: boundedArgs };
+  return { ok: true, args: boundedArgs as Record<string, string | number | boolean> };
 }
 
 export function safeHyperbrowserApprovedTaskArguments(
   name: string,
   args: Record<string, unknown>,
   availableFields: readonly string[] = HYPERBROWSER_APPROVED_TASK_FIELDS,
-): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+): { ok: true; args: Record<string, string | number | boolean> } | { ok: false; error: string } {
   const fail = (message: string) => ({ ok: false as const, error: message });
   if (name !== "run_browser_task") return safeHyperbrowserAgentArguments(name, args);
-  const allowed = HYPERBROWSER_APPROVED_TASK_FIELDS.filter((field) => availableFields.includes(field));
+  const allowed: readonly string[] = HYPERBROWSER_APPROVED_TASK_FIELDS.filter((field) => availableFields.includes(field));
   const unexpected = Object.keys(args).find((key) => !allowed.includes(key));
   if (unexpected) return fail("Unexpected Hyperbrowser browser-task argument. Unsupported options are refused.");
   if (typeof args.task !== "string" || !args.task.trim() || args.task.length > 1_000) {
@@ -208,7 +208,7 @@ export function safeHyperbrowserApprovedTaskArguments(
   if (allowed.includes("maxFailures")) boundedArgs.maxFailures ??= 3;
   if (allowed.includes("returnScreenshot")) boundedArgs.returnScreenshot ??= true;
   if (allowed.includes("includeSteps")) boundedArgs.includeSteps ??= true;
-  return { ok: true, args: boundedArgs };
+  return { ok: true, args: boundedArgs as Record<string, string | number | boolean> };
 }
 
 /** Project only a small primitive schema surface into the automatic agent loop. */
