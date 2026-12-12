@@ -53,7 +53,7 @@ export const Route = createFileRoute("/api/mind/skills")({
         const result = await readJsonObjectBody(request, 32_000);
         if (!result.ok) return json({ ok: false, error: result.error }, result.status);
         if (result.body.action === "check_upstream") {
-          if (!await allowSharedMindRequest("skill_upstream", owner, 10, 10 * 60_000)) {
+          if (!await allowSharedMindRequest("skill_upstream", owner, 20, 10 * 60_000)) {
             return json({ ok: false, error: "Too many upstream skill checks. Try again later." }, 429);
           }
           const repository = typeof result.body.repository === "string" ? result.body.repository : "";

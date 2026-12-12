@@ -75,6 +75,7 @@ test("hosted cloud session starts without a worker URL, blocks external top-leve
   let routeHandler: ((route: unknown) => Promise<void>) | undefined;
   let pageUrl = "about:blank";
   let externalAbort = false;
+  let unrouteCalls = 0;
   const frameBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
   const page = {
     setDefaultTimeout: () => undefined,
@@ -104,6 +105,7 @@ test("hosted cloud session starts without a worker URL, blocks external top-leve
     pages: () => [page],
     newPage: async () => page,
     route: async (_pattern: string, handler: (route: unknown) => Promise<void>) => { routeHandler = handler; },
+    unroute: async () => { unrouteCalls += 1; },
   } as unknown as BrowserContext;
   const browser = {
     contexts: () => [context],
@@ -141,6 +143,7 @@ test("hosted cloud session starts without a worker URL, blocks external top-leve
   );
   assert.equal(stored.length, 0);
   assert.ok(apiCalls.some(call => call.method === "PUT" && call.url.endsWith("/api/session/provider-session-01/stop")));
+  assert.ok(unrouteCalls >= 1, "temporary navigation guard is removed after each browser action");
 });
 
 test("cloud session secrets are not stored in the browser control receipts", async t => {

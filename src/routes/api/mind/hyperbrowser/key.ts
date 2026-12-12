@@ -25,7 +25,7 @@ export const Route = createFileRoute("/api/mind/hyperbrowser/key")({
         if (!origin.ok) return reply({ ok: false, error: origin.error }, 403);
         let owner: string;
         try {
-          owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\\s+/i, "") || undefined);
+          owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || undefined);
         } catch {
           return reply({ ok: false, error: "Sign in is required." }, 401);
         }

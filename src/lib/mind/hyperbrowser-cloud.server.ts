@@ -122,7 +122,7 @@ function safeWsEndpoint(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 2048) return null;
   try {
     const url = new URL(value);
-    if (url.protocol !== "wss:" || !(url.hostname === "hyperbrowser.ai" || url.hostname.endsWith(".hyperbrowser.ai")) ||
+    if (url.protocol !== "wss:" || url.hostname !== "connect.hyperbrowser.ai" ||
       url.username || url.password || url.hash || url.port) return null;
     return url.toString();
   } catch { return null; }
@@ -170,13 +170,15 @@ async function readCloudSession(sql: Sql, owner: string, id: string): Promise<{
 }
 
 async function storeCloudSession(sql: Sql, owner: string, id: string, providerId: string, wsEndpoint: string, liveUrl: string): Promise<void> {
-  await sql.query(
+  const rows = await sql.query<{ worker_session_id: string }>(
     `insert into mind_hyperbrowser_cloud_sessions
       (user_id,worker_session_id,provider_session_id,ws_endpoint_enc,live_url_enc,status,created_at)
      values($1,$2,$3,$4,$5,'active',now())
-     on conflict(user_id,worker_session_id) do nothing`,
+     on conflict do nothing
+     returning worker_session_id`,
     [owner, id, providerId, encryptSecret(wsEndpoint).ciphertext, encryptSecret(liveUrl).ciphertext],
   );
+  if (!rows.length) throw new Error("The cloud session already has a saved identity and cannot be replaced.");
 }
 
 async function deleteCloudSession(sql: Sql, owner: string, id: string): Promise<void> {
@@ -204,8 +206,9 @@ async function withPage<T>(
   work: (page: Page, blocked: { value: boolean }) => Promise<T>,
 ): Promise<T> {
   const browser = await connect(endpoint);
+  let context: BrowserContext | undefined;
   try {
-    const context: BrowserContext = browser.contexts()[0] ?? await browser.newContext();
+    context = browser.contexts()[0] ?? await browser.newContext();
     const page = context.pages()[0] ?? await context.newPage();
     page.setDefaultTimeout(8_000);
     const blocked = { value: false };
@@ -232,6 +235,7 @@ async function withPage<T>(
     });
     return await work(page, blocked);
   } finally {
+    if (context && typeof context.unroute === "function") await context.unroute("**/*").catch(() => undefined);
     await browser.close().catch(() => undefined);
   }
 }
@@ -275,7 +279,14 @@ export function createHyperbrowserCloudWorker(input: {
       const wsEndpoint = safeWsEndpoint(created.wsEndpoint);
       const liveUrl = safeLiveUrl(created.liveUrl);
       if (!providerId || !wsEndpoint || !liveUrl || created.status !== "active") {
-        throw new Error("Hyperbrowser did not return a usable cloud session.");
+        if (providerId && created.status === "active") {
+          await requestHyperbrowser(request, "PUT", `/api/session/${encodeURIComponent(providerId)}/stop`, apiKey).catch(() => undefined);
+        }
+        throw new Error("Hyperbrowser did not return a usable cloud session; an invalid or incomplete provider session was stopped where possible.");
+      }
+      if (new URL(target).origin !== approvedOrigin) {
+        await requestHyperbrowser(request, "PUT", `/api/session/${encodeURIComponent(providerId)}/stop`, apiKey).catch(() => undefined);
+        throw new Error("The browser destination no longer matches the approved origin.");
       }
       try {
         await storeCloudSession(sql, owner, id, providerId, wsEndpoint, liveUrl);
