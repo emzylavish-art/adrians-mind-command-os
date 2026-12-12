@@ -10,7 +10,7 @@ import {
   exchangeConnectorCode,
 } from "./connector-oauth.ts";
 import { getProvider } from "./providers.ts";
-import { getAccessToken, setConnectorDirectory } from "./store.ts";
+import { getAccessToken, readConnection, setConnectorDirectory } from "./store.ts";
 import { providerConfigured } from "./oauth-provider.ts";
 import { resolveGoogleDriveAccessToken } from "./drive-token.ts";
 
@@ -119,6 +119,9 @@ describe("oauth providers beyond notion", () => {
         assert.equal(JSON.stringify(exchanged).includes(`secret-${connector}-token`), false);
         const token = getAccessToken("owner", connector);
         assert.equal(token, `secret-${connector}-token`);
+        // Dynamic OAuth client metadata belongs only to Hyperbrowser; existing connectors
+        // must not require migration 0039 to save or read their grants.
+        assert.equal(readConnection("owner", connector)?.clientId, undefined);
 
         if (connector === "google_drive") {
           const resolved = resolveGoogleDriveAccessToken("owner");
