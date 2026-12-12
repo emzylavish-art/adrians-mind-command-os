@@ -1326,14 +1326,11 @@ try {
   report.mobileTransport = mobileTransport.summary(); await mobile.close();
 
   const fleetContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-  const fleetTransport = await installVisualFixture(fleetContext, origin, "chat-interrupted");
-  let fleetHealth = "healthy";
-  await fleetContext.route((url) => url.origin === origin && url.pathname === "/api/mind/dashboard/status", (route) => route.fulfill({
-    json: { ok: true, generatedAt: new Date().toISOString(),
-      bots: [{ id: "dashboard", name: "Synthetic fleet lane", health: fleetHealth, lock: null, branch: null, lastActivityAt: null, commits: [], notes: "", reason: "Synthetic development status" }],
-      commits: [], projects: null, constellations: [], constellationEdges: [], notionGraph: { available: false, pages: [], edges: [], botPageMap: {} },
-      sources: { gitOk: false, locksOk: false, commitsSource: "none" }, spend: { available: false } },
-  }));
+  const fleetWorkspace = {
+    ...VISUAL_FIXTURES["chat-interrupted"].workspace(),
+    agents: [{ id: "dashboard", name: "Synthetic fleet lane", role: "research", archived: false, tools: ["list_projects"], updatedAt: new Date().toISOString() }],
+  };
+  const fleetTransport = await installVisualFixture(fleetContext, origin, "chat-interrupted", { workspace: fleetWorkspace });
   const fleetPath = origin + "/?section=dashboard";
   const fleetPage = await fleetContext.newPage();
   startupPage = fleetPage;
@@ -1343,23 +1340,21 @@ try {
     const nexus = fleetPage.getByTestId("command-nexus");
     await nexus.waitFor();
     await nexus.getByRole("button", { name:"List mode", exact:true }).click();
-    await nexus.getByTestId("nexus-enter-infrastructure").click();
-    const record = nexus.getByTestId("nexus-enter-lane:dashboard");
+    await nexus.getByTestId("nexus-enter-agents").click();
+    const record = nexus.getByTestId("nexus-enter-agent:dashboard");
     await record.waitFor();
     await record.press("Enter");
     const title = nexus.getByRole("heading", { name:"Synthetic fleet lane World",exact:true });
     await title.waitFor();
     await fleetPage.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Synthetic fleet lane World");
-    fleetHealth="blocked";
-    await fleetPage.clock.fastForward(21000);
-    await nexus.getByText("Needs attention · Last record time Not recorded",{exact:true}).waitFor();
+    await nexus.getByText("Saved agent definition; execution shown separately",{exact:true}).waitFor();
     await fleetPage.screenshot({path:resolve(output,"transition-fleet-filter-explanation.png")});
     await nexus.getByTestId("nexus-back").press("Enter");
-    await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
+    await nexus.getByRole("heading",{name:"Agents World",exact:true}).waitFor();
     await nexus.getByTestId("nexus-back").press("Enter");
     await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
     assert.equal(await nexus.locator("canvas").count(),0);
-    return {statusChange:"healthy to blocked",selectedRecordRetained:true,listIsExplicit:true,detailFocusAndReturn:true,transport:"synthetic snapshot"};
+    return {ownerAgentRecord:true,selectedRecordRetained:true,listIsExplicit:true,detailFocusAndReturn:true,transport:"synthetic owner workspace"};
   });
   report.fleetTransport = fleetTransport.summary(); await fleetContext.close();
 
