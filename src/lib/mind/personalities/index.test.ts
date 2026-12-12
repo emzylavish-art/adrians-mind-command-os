@@ -5,11 +5,15 @@ import { assembleTurn } from "../prompt.ts";
 
 describe("conversation personalities", () => {
   it("provides distinct built-in modes including Unhinged", () => {
-    assert.deepEqual(CONVERSATIONAL_PERSONALITIES.map((item) => item.id), [
-      "assistant", "professional", "storyteller", "playful", "romantic", "supportive", "custom", "unhinged",
-    ]);
-    assert.match(personalityInstruction("unhinged"), /theatrical, rebellious/);
-    assert.match(personalityInstruction("unhinged"), /clearly consensual and fictional/);
+    assert.equal(CONVERSATIONAL_PERSONALITIES.filter((item) => item.id !== "custom").length, 140);
+    assert.equal(new Set(CONVERSATIONAL_PERSONALITIES.map((item) => item.id)).size, CONVERSATIONAL_PERSONALITIES.length);
+    assert.ok(CONVERSATIONAL_PERSONALITIES.some((item) => item.id === "uncensored"));
+    assert.ok(CONVERSATIONAL_PERSONALITIES.some((item) => item.id === "evil-ai"));
+    assert.match(personalityInstruction("unhinged"), /UNHINGED STYLE/);
+    assert.match(personalityInstruction("uncensored"), /UNCENSORED STYLE/);
+    assert.match(personalityInstruction("evil-ai"), /EVIL AI STYLE/);
+    assert.notEqual(personalityInstruction("uncensored"), personalityInstruction("evil-ai"));
+    assert.notEqual(personalityInstruction("unhinged"), personalityInstruction("evil-ai"));
   });
 
   it("puts the selected style in the Direct system message", () => {
