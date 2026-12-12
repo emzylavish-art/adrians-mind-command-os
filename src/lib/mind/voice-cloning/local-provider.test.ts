@@ -21,7 +21,7 @@ describe("local voice-clone URL attacker pass", () => {
   it("allows remote only when opted in", () => {
     const stillBad = resolveVoiceCloneLocalUrl("http://10.0.0.2:7860", { allowRemote: false });
     assert.equal(stillBad.ok, false);
-    const ok = resolveVoiceCloneLocalUrl("http://10.0.0.2:7860", { allowRemote: true });
+    const ok = resolveVoiceCloneLocalUrl("https://voice.example.test:7860", { allowRemote: true });
     assert.equal(ok.ok, true);
   });
 });

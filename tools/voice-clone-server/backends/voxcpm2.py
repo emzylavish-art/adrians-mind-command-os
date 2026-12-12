@@ -24,7 +24,11 @@ class VoxCPM2Backend(VoiceCloneBackend):
         self._data_dir = Path(data_dir or os.environ.get("VOICE_CLONE_DATA_DIR", "~/.local/share/adrian-voice-clone")).expanduser()
         self._voice_dir = self._data_dir / "voices"
         self._profile_file = self._data_dir / "voices.json"
-        self._voice_dir.mkdir(parents=True, exist_ok=True)
+        self._voice_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(self._voice_dir, 0o700)
+        except OSError:
+            pass
         self._voices: dict[str, dict] = {}
         self._inference_lock = threading.Lock()
         if self._model is None:

@@ -1,0 +1,31 @@
+name: voice-clone-server-contract
+on:
+  pull_request:
+    paths:
+      - "tools/voice-clone-server/**"
+      - "src/lib/mind/voice/**"
+      - "src/lib/mind/voice-cloning/**"
+      - "src/components/mind/voice-provider-settings.tsx"
+      - ".github/workflows/voice-clone-server.yml"
+  push:
+    paths:
+      - "tools/voice-clone-server/**"
+      - "src/lib/mind/voice/**"
+      - "src/lib/mind/voice-cloning/**"
+      - "src/components/mind/voice-provider-settings.tsx"
+      - ".github/workflows/voice-clone-server.yml"
+jobs:
+  python-contract:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/voice-clone-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/voice-clone-server/requirements-test.txt
+      - run: python -m pip install -r requirements-test.txt
+      - run: python -m pytest -q tests
