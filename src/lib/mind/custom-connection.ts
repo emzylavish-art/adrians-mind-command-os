@@ -529,6 +529,17 @@ export async function callCustomConnection(input: {
   }
   const checked = validateArgs(operation.inputSchema, input.args ?? {});
   if (!checked.ok) return { ok: false, status: "incompatible", text: checked.error, connection, transport: null, rpc: null };
+  let dispatchArgs: Record<string, unknown> = checked.args;
+  if (row.id.startsWith("oauth-hyperbrowser-")) {
+    const { safeHyperbrowserApprovedTaskArguments } = await import("./connectors/hyperbrowser-mcp.ts");
+    const bounded = safeHyperbrowserApprovedTaskArguments(
+      input.operation,
+      checked.args,
+      Object.keys(operation.inputSchema.properties),
+    );
+    if (!bounded.ok) return { ok: false, status: "incompatible", text: bounded.error, connection, transport: null, rpc: null };
+    dispatchArgs = bounded.args;
+  }
   const credential = row.id.startsWith("oauth-hyperbrowser-")
     ? await (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserMcpCredential(input.userId, row)
     : row.id.startsWith("oauth-vercel-")
@@ -631,7 +642,7 @@ export async function callCustomConnection(input: {
   const called = await send(row.url ?? "", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: operation.name, arguments: checked.args } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: operation.name, arguments: dispatchArgs } }),
   }, dispatchDeps, token);
   if (!called.ok) return reportTransportFailure(called);
   if (!await stillReviewed()) return withheld(called.status);
