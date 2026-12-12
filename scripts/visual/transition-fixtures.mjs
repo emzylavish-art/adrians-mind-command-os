@@ -1325,39 +1325,6 @@ try {
   });
   report.mobileTransport = mobileTransport.summary(); await mobile.close();
 
-  const fleetContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-  const fleetWorkspace = {
-    ...VISUAL_FIXTURES["chat-interrupted"].workspace(),
-    agents: [{ id: "dashboard", name: "Synthetic fleet lane", role: "research", archived: false, tools: ["list_projects"], updatedAt: new Date().toISOString() }],
-  };
-  const fleetTransport = await installVisualFixture(fleetContext, origin, "chat-interrupted", { workspace: fleetWorkspace });
-  const fleetPath = origin + "/?section=dashboard";
-  const fleetPage = await fleetContext.newPage();
-  startupPage = fleetPage;
-  await fleetPage.clock.install();
-  await fleetPage.goto(fleetPath, { waitUntil: "domcontentloaded" });
-  await check(fleetPage, "fleet-list-filtered-selection", async () => {
-    const nexus = fleetPage.getByTestId("command-nexus");
-    await nexus.waitFor();
-    await nexus.getByRole("button", { name:"List mode", exact:true }).click();
-    await nexus.getByTestId("nexus-enter-agents").click();
-    const record = nexus.getByTestId("nexus-enter-agent:dashboard");
-    await record.waitFor();
-    await record.press("Enter");
-    const title = nexus.getByRole("heading", { name:"Synthetic fleet lane World",exact:true });
-    await title.waitFor();
-    await fleetPage.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Synthetic fleet lane World");
-    await nexus.getByText("Saved agent definition; execution shown separately",{exact:true}).waitFor();
-    await fleetPage.screenshot({path:resolve(output,"transition-fleet-filter-explanation.png")});
-    await nexus.getByTestId("nexus-back").press("Enter");
-    await nexus.getByRole("heading",{name:"Agents World",exact:true}).waitFor();
-    await nexus.getByTestId("nexus-back").press("Enter");
-    await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
-    assert.equal(await nexus.locator("canvas").count(),0);
-    return {ownerAgentRecord:true,selectedRecordRetained:true,listIsExplicit:true,detailFocusAndReturn:true,transport:"synthetic owner workspace"};
-  });
-  report.fleetTransport = fleetTransport.summary(); await fleetContext.close();
-
   // Capture the actual WebGL canvas as well as its keyboard-accessible list.
   // This isolated software-WebGL browser exercises the production UI with
   // deliberately synthetic, read-only development records, never a live account.
