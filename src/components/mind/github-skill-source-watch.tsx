@@ -171,12 +171,17 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
     setNotice("Saved drafts confirmed. Their exact upstream commits are now recorded as imported.");
   }, [savedDraftVersions.join("|"), watches, pending, persist]);
 
-  const fingerprint = JSON.stringify(watches);
+  const fingerprint = JSON.stringify(watches.map(watch => [sourceKey(watch), watch.importedCommit, watch.latestCommit, watch.autoCheck]));
   useEffect(() => {
     if (!ownerKey || !watches.length) return;
     let disposed = false;
     const refresh = () => {
-      if (!disposed) for (const watch of watchesRef.current) void check(watch);
+      if (disposed) return;
+      const now = Date.now();
+      for (const watch of watchesRef.current) {
+        const last = watch.lastCheckedAt ? Date.parse(watch.lastCheckedAt) : Number.NaN;
+        if (watch.autoCheck && (!Number.isFinite(last) || now - last >= 6 * 60 * 60 * 1000)) void check(watch);
+      }
     };
     refresh();
     const interval = window.setInterval(refresh, 6 * 60 * 60 * 1000);
