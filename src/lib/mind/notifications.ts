@@ -16,7 +16,31 @@ export function workspaceNotices(ws: Workspace, preferences = DEFAULT_NOTIFICATI
   }
   for (const job of ws.schedules) if (job.lastError) rows.push({ id: `schedule:${job.id}:${job.lastRunAt ?? ""}:${job.lastError}`, title: "Schedule needs attention", detail: `${job.name}: ${job.lastError}`, at: job.lastRunAt ?? job.lastAttemptAt ?? job.nextRunAt, urgent: true, view: "scheduled", target: job.id });
   for (const suggestion of ws.scheduleDiscovery?.suggestions ?? []) if (suggestion.status === "pending") rows.push({ id: `schedule-suggestion:${suggestion.id}`, title: "Schedule suggestion ready for review", detail: suggestion.title + (suggestion.dueAt ? " · " + new Date(suggestion.dueAt).toLocaleString() : " · date needs clarification"), at: suggestion.updatedAt, urgent: false, view: "scheduled", target: suggestion.id });
-  if (preferences.activity) for (const event of ws.audit) rows.push({ id: `activity:${event.id}`, title: event.action.replaceAll("_", " "), detail: event.result, at: event.at, urgent: false, view: "activity", target: event.id });
+  if (preferences.activity) {
+    // A completed one-time reminder is a scheduled event, not a second generic
+    // activity row. The occurrence id remains stable across worker retries and
+    // workspace snapshots, so the inbox and delivery ledger see one event.
+    for (const job of ws.schedules) {
+      if (job.kind !== "reminder") continue;
+      for (const occurrence of job.occurrences ?? []) {
+        if (occurrence.state !== "completed") continue;
+        rows.push({
+          id: `schedule-reminder:${occurrence.id}`,
+          title: "Reminder due",
+          detail: `${job.name} · ${occurrence.detail || job.reminderText || job.name}`,
+          at: occurrence.updatedAt,
+          urgent: false,
+          view: "scheduled",
+          target: job.id,
+          group: `schedule-reminder:${job.id}`,
+        });
+      }
+    }
+    for (const event of ws.audit) {
+      if (event.action === "schedule_reminder_due") continue;
+      rows.push({ id: `activity:${event.id}`, title: event.action.replaceAll("_", " "), detail: event.result, at: event.at, urgent: false, view: "activity", target: event.id });
+    }
+  }
   if (preferences.research !== false) for (const report of research) rows.push({ id: `research:${report.id}:${report.version}`, title: "Research report saved", detail: `${report.question} · version ${report.version}`, at: report.at, urgent: false, view: "research", target: report.id, group: `research:${report.id}` });
   if (preferences.media !== false) for (const chat of ws.chats) {
     if (chat.temporary) continue;

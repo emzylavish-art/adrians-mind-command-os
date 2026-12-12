@@ -51,3 +51,54 @@ test("one damaged notification setting does not load another account's state", a
   assert.deepEqual(notificationIds(storage, "dismissed"), []);
   assert.deepEqual(readNotificationPreferences(storage), DEFAULT_NOTIFICATION_PREFERENCES);
 });
+
+
+test("completed one-time reminders become stable scheduled inbox and delivery events", () => {
+  const ws = emptyWorkspace();
+  ws.schedules = [{
+    id: "reminder-1",
+    kind: "reminder",
+    name: "Call the dentist",
+    reminderText: "Confirm Friday's appointment",
+    lastStatus: "ran",
+    occurrences: [{
+      id: "reminder:reminder-1:2026-12-12T14:00:00.000Z",
+      dueAt: "2026-12-12T14:00:00.000Z",
+      updatedAt: "2026-12-12T14:00:03.000Z",
+      state: "completed",
+      detail: "Confirm Friday's appointment",
+    }],
+  }] as unknown as typeof ws.schedules;
+  ws.audit = [{
+    id: "audit-1",
+    at: "2026-12-12T14:00:03.000Z",
+    action: "schedule_reminder_due",
+    target: "reminder-1",
+    result: "Confirm Friday's appointment",
+  }];
+  const first = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  const second = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  assert.equal(first.length, 1);
+  assert.equal(first[0]?.id, "schedule-reminder:reminder:reminder-1:2026-12-12T14:00:00.000Z");
+  assert.equal(first[0]?.title, "Reminder due");
+  assert.equal(first[0]?.target, "reminder-1");
+  assert.equal(first[0]?.at, "2026-12-12T14:00:03.000Z");
+  assert.match(first[0]?.detail ?? "", /Confirm Friday's appointment/);
+  assert.deepEqual(second.map(notice => notice.id), first.map(notice => notice.id));
+  assert.equal(workspaceNotices(ws).some(notice => notice.id === "activity:audit-1"), false);
+  assert.equal(workspaceNotices(ws, { ...DEFAULT_NOTIFICATION_PREFERENCES, activity: false }).length, 0);
+});
+
+test("pending and skipped reminder occurrences do not appear as completed reminder events", () => {
+  const ws = emptyWorkspace();
+  ws.schedules = [{
+    id: "reminder-2",
+    kind: "reminder",
+    name: "Pay invoice",
+    occurrences: [
+      { id: "pending", dueAt: "2026-12-12T15:00:00.000Z", updatedAt: "2026-12-12T14:00:00.000Z", state: "queued", detail: "" },
+      { id: "skipped", dueAt: "2026-12-12T14:00:00.000Z", updatedAt: "2026-12-12T14:01:00.000Z", state: "skipped", detail: "Missed" },
+    ],
+  }] as unknown as typeof ws.schedules;
+  assert.equal(workspaceNotices(ws).some(notice => notice.view === "scheduled"), false);
+});
