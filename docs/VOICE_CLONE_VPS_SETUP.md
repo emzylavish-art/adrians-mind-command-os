@@ -25,3 +25,8 @@ The default authenticated local speech service uses Qwen3-TTS as primary and Kok
 - `VOICE_CLONE_KOKORO_VOICE=af_heart`
 
 Install `requirements-qwen3.txt` and `requirements-kokoro.txt` on the dedicated voice host only. Human listening and hardware acceptance remain required before declaring output production-approved.
+
+
+## Optional Fun-CosyVoice3 adapter
+
+The voice server includes an optional Fun-CosyVoice3-0.5B adapter. Install the upstream CosyVoice dependencies and model on the dedicated voice host only, then set `VOICE_CLONE_BACKEND=cosyvoice3`, `VOICE_CLONE_COSYVOICE_AUTO_LOAD=1`, and `VOICE_CLONE_COSYVOICE_MODEL_DIR` to the pre-downloaded model directory. The adapter never downloads model weights at application startup. Set `VOICE_CLONE_DEFAULT_REFERENCE_WAV` to an authorised reference WAV before enabling its default `/speak` endpoint. Saved profiles persist their own reference WAV files and synthesize from those references. Real GPU health and human listening checks are still required; mocked contract tests do not establish audio quality.

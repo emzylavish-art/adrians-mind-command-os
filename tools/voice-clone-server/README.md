@@ -37,17 +37,35 @@ uvicorn app:app --host 127.0.0.1 --port 7860
 
 Legacy optional engine only. It is not the default; the implementation remains a scaffold and is not accepted for production.
 
-### Fun-CosyVoice3-0.5B (secondary)
+### Fun-CosyVoice3-0.5B (optional local engine)
+
+CosyVoice3 has a working adapter in `backends/cosyvoice3.py`. It uses the upstream `CosyVoice3` model class, saves approved reference samples in a private per-engine directory, and calls the upstream `inference_cross_lingual` API. A default `/speak` voice is disabled until an authorised default reference WAV is configured.
+
+Install on the dedicated voice host only. Keep the upstream package and model weights local:
 
 ```bash
-# Follow FunAudioLLM CosyVoice install docs (torch, matching CUDA wheels).
-# Weights (~9.7 GB): FunAudioLLM/Fun-CosyVoice3-0.5B-2512
-# Official FastAPI server may be used instead of this wrapper; keep the same /health /voices /tts /voices/{id} contract if you proxy it.
+git clone --recursive https://github.com/FunAudioLLM/CosyVoice.git /opt/CosyVoice
+python3.10 -m venv .venv-cosyvoice3
+source .venv-cosyvoice3/bin/activate
+pip install -r /opt/CosyVoice/requirements.txt
+export PYTHONPATH="/opt/CosyVoice:${PYTHONPATH:-}"
+python - <<'PY'
+from huggingface_hub import snapshot_download
+snapshot_download(
+    repo_id="FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
+    local_dir="/var/lib/adrian-voice-models/Fun-CosyVoice3-0.5B-2512",
+)
+PY
 export VOICE_CLONE_BACKEND=cosyvoice3
+export VOICE_CLONE_COSYVOICE_AUTO_LOAD=1
+export VOICE_CLONE_COSYVOICE_MODEL_DIR=/var/lib/adrian-voice-models/Fun-CosyVoice3-0.5B-2512
+export VOICE_CLONE_DATA_DIR=/var/lib/adrian-voice-clone
+export VOICE_CLONE_DEFAULT_REFERENCE_WAV=/var/lib/adrian-voice-clone/authorised-default.wav
+export VOICE_CLONE_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 uvicorn app:app --host 127.0.0.1 --port 7860
 ```
 
-Supports save/delete speaker profiles (`add_zero_shot_spk` / `save_spkinfo` in upstream).
+Use only a reference recording you own or have explicit permission to use. The default Speak path requires the configured reference file to exist; saved Studio profiles use their own reference samples. WAV is the supported synthesis format for this adapter. The adapter refuses to download weights automatically when the configured model directory is missing. Its contract tests use a fake model; real GPU loading and human listening acceptance remain host-side tasks.
 
 ### Mock (Studio e2e only — mock-verified, not a real clone)
 
