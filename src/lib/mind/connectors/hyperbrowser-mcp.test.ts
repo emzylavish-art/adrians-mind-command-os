@@ -188,6 +188,12 @@ describe("Hyperbrowser automatic agent tool policy", () => {
     assert.equal(safeHyperbrowserAgentArguments("search_web", {
       query: "free public documentation",
     }).ok, true);
+    assert.deepEqual(safeHyperbrowserAgentArguments("crawl_website", {
+      url: "https://example.com",
+    }), { ok: true, args: { url: "https://example.com", maxPages: 10, maxDepth: 3 } });
+    assert.deepEqual(safeHyperbrowserAgentArguments("extract_json_from_webpage", {
+      urls: "https://example.com", prompt: "Extract the title",
+    }), { ok: true, args: { urls: "https://example.com", prompt: "Extract the title", maxUrls: 1 } });
     assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "http://example.com" }).ok, false);
     assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://localhost" }).ok, false);
     assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://192.168.1.10" }).ok, false);

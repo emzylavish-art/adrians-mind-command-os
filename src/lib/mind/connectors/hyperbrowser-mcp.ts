@@ -162,7 +162,14 @@ export function safeHyperbrowserAgentArguments(name: string, args: Record<string
       return fail("Automatic Hyperbrowser extraction is limited to 10 URLs.");
     }
   }
-  return { ok: true, args };
+  // Enforce bounded defaults even when the model omits optional limits.
+  const boundedArgs = { ...args };
+  if (name === "crawl_website") {
+    boundedArgs.maxPages ??= 10;
+    boundedArgs.maxDepth ??= 3;
+  }
+  if (name === "extract_json_from_webpage") boundedArgs.maxUrls ??= 1;
+  return { ok: true, args: boundedArgs };
 }
 
 /** Project only a small primitive schema surface into the automatic agent loop. */
