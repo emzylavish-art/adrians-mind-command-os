@@ -247,6 +247,45 @@ describe("registered connected read capabilities", () => {
     assert.deepEqual(called, ["search_web"]);
   });
 
+  it("dispatches Hyperbrowser crawl with bounded page and depth defaults", async () => {
+    const saved = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      operations: [{
+        name: "crawl_website", description: "Crawl a public website", compatible: true,
+        inputSchema: {
+          type: "object",
+          properties: {
+            url: { type: "string" },
+            maxPages: { type: "integer" },
+            maxDepth: { type: "integer" },
+          },
+          required: ["url"],
+        },
+        revision: "hb-crawl-r1",
+      }],
+    });
+    const dispatched: Record<string, unknown>[] = [];
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [saved],
+      call: async input => {
+        dispatched.push(input.args ?? {});
+        return { ok: true, status: "ok", text: "Bounded crawl completed.", connection: saved, transport: null, rpc: null };
+      },
+      isHalted: async () => false,
+    });
+    assert.deepEqual(await tools[0]!.run({ url: "https://example.com" }, signal()), {
+      ok: true, text: "Bounded crawl completed.",
+    });
+    assert.deepEqual(dispatched, [{
+      url: "https://example.com",
+      maxPages: 10,
+      maxDepth: 3,
+    }]);
+  });
+
   it("rejects interactive Hyperbrowser options even when a model submits additional arguments", async () => {
     const saved = connection({
       id: "oauth-hyperbrowser-grant-123",
