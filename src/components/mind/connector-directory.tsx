@@ -301,7 +301,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
               {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
               {modelSetupName(item.title) && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => { const name = modelSetupName(item.title); if (name) openProvider(name); }}>Set up API key</button>}
               {isNativeOauth(item.title) && oauthAction(item.title)}
-              <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Account and provider links</summary>{"accountUrl" in item && item.accountUrl && <a href={item.accountUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent">Create account / Sign in ↗</a>}<a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
+              <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Account and provider links</summary>{"accountUrl" in item && typeof item.accountUrl === "string" && item.accountUrl.length > 0 && <a href={item.accountUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent">Create account / Sign in ↗</a>}<a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
             </div>
           </div>
         </article>)}
