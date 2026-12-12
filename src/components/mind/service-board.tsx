@@ -67,6 +67,7 @@ const SERVICES: Service[] = [
   { name: "Notion", state: "Not connected", detail: "No Notion OAuth. Nothing can be searched or updated." },
   { name: "GitHub", state: "Not connected", detail: "No repository connection. Nothing can be pushed." },
   { name: "Vercel", state: "Not connected", detail: "Connect to review the projects and tools available to your Vercel account." },
+  { name: "Hyperbrowser", state: "Not connected", detail: "Connect a Hyperbrowser account to enable hosted web search, page extraction and approved cloud-browser tasks." },
   { name: "Gmail", state: "Not connected", detail: "No mailbox is connected. Nothing is read or sent." },
   { name: "Google Drive", state: "Not connected", detail: "No Drive connection. No files are listed." },
   { name: "Google Docs", state: "Not connected", detail: "No Docs connection." },
@@ -98,6 +99,7 @@ const OAUTH_BOARD: Record<string, { connector: string; path: string; messageType
   Slack: { connector: "slack", path: "slack", messageType: "slack-oauth" },
   GitHub: { connector: "github", path: "github", messageType: "github-oauth" },
   Vercel: { connector: "vercel", path: "vercel", messageType: "vercel-oauth" },
+  Hyperbrowser: { connector: "hyperbrowser", path: "hyperbrowser", messageType: "hyperbrowser-oauth" },
 };
 
 function boardForOauth(name: string, oauth: OauthStatus | null | undefined, legacy?: { state: string; detail: string } | null) {
