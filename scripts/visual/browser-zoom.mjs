@@ -86,9 +86,12 @@ try {
   const message = composer.getByRole("textbox", { name: "Message", exact: true });
   const draft = "Synthetic draft at 200 percent browser zoom";
   await message.fill(draft);
-  // Zoom changes the visual viewport; restore the latest reading position
-  // before asserting that the composer and submit control remain reachable.
+  // At high zoom the document may itself become scrollable. Bring the composer
+  // into view first, then restore the transcript's latest reading position.
+  await composer.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await page.locator(".transcript-pane").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await composer.evaluate((node) => node.scrollIntoView({ block: "end", inline: "nearest" }));
   await page.waitForFunction(() => {
     const transcript = document.querySelector(".transcript-pane");
     const form = document.querySelector("form.thread-composer");
@@ -113,7 +116,26 @@ try {
   report.status = "passed";
 } catch (error) {
   report.error = error instanceof Error ? error.message : String(error);
-  if (page) await page.screenshot({ path: join(output, "chat-browser-zoom-failed.png"), timeout: 5000 }).catch(() => {});
+  if (page) {
+    report.geometry = await page.evaluate(() => {
+      const pane = document.querySelector(".transcript-pane");
+      const form = document.querySelector("form.thread-composer");
+      const send = form?.querySelector('button[type="submit"]');
+      const rect = (node) => {
+        const r = node?.getBoundingClientRect();
+        return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } : null;
+      };
+      return {
+        viewport: { width: innerWidth, height: innerHeight, scrollY },
+        document: { height: document.documentElement.scrollHeight, bodyHeight: document.body.scrollHeight },
+        transcript: rect(pane),
+        transcriptScroll: pane ? { top: pane.scrollTop, height: pane.scrollHeight, clientHeight: pane.clientHeight } : null,
+        composer: rect(form),
+        send: rect(send),
+      };
+    }).catch(() => null);
+    await page.screenshot({ path: join(output, "chat-browser-zoom-failed.png"), timeout: 5000 }).catch(() => {});
+  }
   throw error;
 } finally {
   writeFileSync(join(output, "browser-zoom.json"), JSON.stringify(report, null, 2) + "\n");
