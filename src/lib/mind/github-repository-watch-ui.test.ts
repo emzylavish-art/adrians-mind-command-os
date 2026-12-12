@@ -27,7 +27,7 @@ test("OpenClaw BotBuilder integration never asks the browser for the Gateway's o
   assert.doesNotMatch(ui, /OPENCLAW_GATEWAY_TOKEN|localStorage|sessionStorage/);
   assert.match(launcher, /stdin\.setRawMode\(true\)/);
   assert.match(launcher, /OPENCLAW_GATEWAY_TOKEN: supplied/);
-  assert.match(launcher, /The token is never written to the website or repository/);
+  assert.doesNotMatch(launcher, /process\.stdout\.write\([^)]*supplied/);
   assert.match(ui, /openclaw:bridge:secure/);
   assert.match(ui, /x-mind-expected-owner/);
   assert.match(ui, /Save analysis to Research Library/);
