@@ -107,7 +107,7 @@ test("background skill source check stores one bounded pending markdown for owne
   assert.equal(result.watches[0]?.latestLicense, "MIT");
   assert.equal(result.watches[0]?.latestTitle, "safe-research-skill");
   assert.equal("markdown" in (result.watches[0] ?? {}), false);
-  assert.equal(result.watches[0]?.pendingMarkdown, "# Safe skill\\n\nUse only public information.");
+  assert.equal(result.watches[0]?.pendingMarkdown, "# Safe skill\n\nUse only public information.");
   assert.equal(f.calls.length, 3);
 });
 
