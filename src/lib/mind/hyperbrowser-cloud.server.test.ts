@@ -5,7 +5,6 @@ import { PGlite, type Transaction } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
 import { createHyperbrowserCloudWorker, readOwnerHyperbrowserApiKey, removeOwnerHyperbrowserApiKey, saveOwnerHyperbrowserApiKey } from "./hyperbrowser-cloud.server.ts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import type { BrowserInput } from "./managed-browser.ts";
 
 function sqlAdapter(db: PGlite | Transaction): Sql {
   const sql = (() => { throw new Error("Use the query interface"); }) as unknown as Sql;
