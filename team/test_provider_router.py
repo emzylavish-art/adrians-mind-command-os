@@ -40,6 +40,49 @@ class ProviderRouterTests(unittest.TestCase):
             with self.assertRaisesRegex(provider_router.ProviderError, "budget is exhausted"):
                 provider_router.generate("grok", [{"role": "user", "content": "hi"}])
 
+    def test_groq_requires_environment_key(self):
+        env = {"MIND_COMMAND_BUDGET_LIMIT_USD": "10", "MIND_COMMAND_BUDGET_SPENT_USD": "0"}
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(provider_router.ProviderError, "GROQ_API_KEY"):
+                provider_router.generate("groq", [{"role": "user", "content": "hi"}], model="selected-groq-model")
+
+    def test_groq_requires_an_explicit_or_configured_model(self):
+        env = {
+            "GROQ_API_KEY": "test-token",
+            "MIND_COMMAND_BUDGET_LIMIT_USD": "10",
+            "MIND_COMMAND_BUDGET_SPENT_USD": "0",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(provider_router.ProviderError, "non-empty model name is required"):
+                provider_router.generate("groq", [{"role": "user", "content": "hi"}])
+
+    def test_groq_uses_selected_model_and_openai_compatible_endpoint(self):
+        response = MagicMock()
+        response.read.return_value = json.dumps({
+            "model": "llama-3.3-70b-versatile",
+            "choices": [{"message": {"content": "groq reply"}}],
+        }).encode()
+        response.__enter__.return_value = response
+        env = {
+            "GROQ_API_KEY": "groq-test-token",
+            "MIND_COMMAND_BUDGET_LIMIT_USD": "10",
+            "MIND_COMMAND_BUDGET_SPENT_USD": "0",
+        }
+        def respond(request, timeout):
+            self.assertEqual(request.full_url, "https://api.groq.com/openai/v1/chat/completions")
+            self.assertEqual(json.loads(request.data.decode())["model"], "llama-3.3-70b-versatile")
+            self.assertEqual(request.get_header("Authorization"), "Bearer groq-test-token")
+            return response
+        with patch.dict(os.environ, env, clear=True), patch.object(
+            provider_router.urllib.request, "urlopen", side_effect=respond
+        ):
+            result = provider_router.generate(
+                "groq", [{"role": "user", "content": "hi"}], model="llama-3.3-70b-versatile"
+            )
+        self.assertEqual(result["provider"], "groq")
+        self.assertEqual(result["requested_model"], "llama-3.3-70b-versatile")
+        self.assertEqual(result["content"], "groq reply")
+
     def test_openrouter_response_is_parsed(self):
         response = MagicMock()
         response.read.return_value = json.dumps({
