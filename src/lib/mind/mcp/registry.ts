@@ -513,6 +513,18 @@ export async function listRegistryTools(
       const fresh = await refreshMcp(deps.registryDb ?? null, userId, server.id, { fetch: fetchImpl === globalThis.fetch ? undefined : fetchImpl, ...deps.http, isHalted: deps.isHalted ?? haltIsOn });
       if (fresh.state !== "ready") {
         tools.push({ serverId: server.id, serverLabel: server.label, name: fresh.discoveryStatus === "timeout" ? "(timeout)" : "(unavailable)", description: fresh.error, enabled: true, status: fresh.discoveryStatus === "timeout" ? "timeout" : "error" });
+      } else if (server.id.startsWith("oauth-hyperbrowser-")) {
+        const { isHyperbrowserSafeAgentTool, hyperbrowserAgentInputSchema } = await import("../connectors/hyperbrowser-mcp.ts");
+        const approved = fresh.operations.filter((operation) => isHyperbrowserSafeAgentTool(operation.name));
+        tools.push(...approved.map((operation) => ({
+          serverId: server.id,
+          serverLabel: server.label,
+          name: operation.name,
+          description: operation.description,
+          inputSchema: hyperbrowserAgentInputSchema(operation.name, operation.inputSchema),
+          enabled: true,
+          status: operation.compatible ? "ok" as const : "error" as const,
+        })));
       } else {
         tools.push(...fresh.operations.map((operation) => ({ serverId: server.id, serverLabel: server.label, name: operation.name, description: operation.description, inputSchema: operation.inputSchema, enabled: true, status: operation.compatible ? "ok" as const : "error" as const })));
       }
@@ -637,7 +649,14 @@ export async function callRegistryTool(input: {
   if (await (input.isHalted ?? haltIsOn)(input.userId)) {
     return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "Emergency stop is on or unavailable. No MCP tool was called." };
   }
-  const args = input.args && typeof input.args === "object" ? input.args : {};
+  let args = input.args && typeof input.args === "object" ? input.args : {};
+  const hyperbrowser = server.id.startsWith("oauth-hyperbrowser-");
+  if (hyperbrowser) {
+    const { safeHyperbrowserAgentArguments } = await import("../connectors/hyperbrowser-mcp.ts");
+    const checked = safeHyperbrowserAgentArguments(input.tool, args);
+    if (!checked.ok) return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: checked.error, transport: null, rpc: null };
+    args = checked.args;
+  }
   if (server.kind === "builtin") {
     const result = await callBuiltin(input.tool, args, { getSql: input.getSql, ownerId: input.userId });
     return {
@@ -668,9 +687,11 @@ export async function callRegistryTool(input: {
   if (server.protocol === "http") {
     return { status: "error", ok: false, code: "incompatible", serverId: server.id, tool: input.tool, text: "This connection is a custom HTTP call, not JSON-RPC. Nothing was called.", transport: null, rpc: null };
   }
-  const credential = server.id.startsWith("oauth-vercel-")
-    ? await (await import("../connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, server)
-    : { ok: true as const, token: server.token ?? "" };
+  const credential = hyperbrowser
+    ? await (await import("../connectors/hyperbrowser-mcp.ts")).hyperbrowserMcpCredential(input.userId, server)
+    : server.id.startsWith("oauth-vercel-")
+      ? await (await import("../connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, server)
+      : { ok: true as const, token: server.token ?? "" };
   if (!credential.ok) return { status: "error", ok: false, code: "missing_config", serverId: server.id, tool: input.tool, text: credential.error, transport: null, rpc: null };
   const opened = await registryRpc(fetchImpl, server.url, credential.token, null, {
     jsonrpc: "2.0",
