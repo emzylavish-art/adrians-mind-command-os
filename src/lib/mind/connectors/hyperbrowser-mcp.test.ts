@@ -159,5 +159,7 @@ describe("Hyperbrowser automatic agent tool policy", () => {
     assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "http://example.com" }).ok, false);
     assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://localhost" }).ok, false);
     assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://192.168.1.10" }).ok, false);
+    assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://router.localhost" }).ok, false);
+    assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://fake.test" }).ok, false);
   });
 });
