@@ -12,8 +12,8 @@ type Result = {
 };
 type Props = {
   ownerKey: string | null;
-  onImport: (source: GitHubSkillImport) => string | null;
-  savedDraftIds: string[];
+  onImport: (source: GitHubSkillImport) => { draftId: string; version: number } | null;
+  savedDraftVersions: string[];
   watches: Watch[];
   onWatchesChange: (next: Watch[]) => void;
 };
@@ -67,7 +67,7 @@ function freshWatch(repository: string, path: string): Watch {
   };
 }
 
-export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watches, onWatchesChange }: Props) {
+export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions, watches, onWatchesChange }: Props) {
   const storage = useAccountPreferences();
   const [repository, setRepository] = useState("");
   const [path, setPath] = useState("skills/SKILL.md");
@@ -155,7 +155,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watc
     if (!savedDraftIds.length) return;
     const confirmed = watches
       .map(watch => ({ id: sourceKey(watch), saved: pending[sourceKey(watch)] }))
-      .filter(item => item.saved && savedDraftIds.includes(item.saved.draftId));
+      .filter(item => item.saved && savedDraftVersions.includes(item.saved.draftId + ":" + item.saved.version));
     if (!confirmed.length) return;
     const byKey = new Map(confirmed.map(item => [item.id, item.saved!.commitSha]));
     const next = watches.map(watch => {
@@ -169,7 +169,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watc
       return copy;
     });
     setNotice("Saved drafts confirmed. Their exact upstream commits are now recorded as imported.");
-  }, [savedDraftIds.join("|"), watches, pending, persist]);
+  }, [savedDraftVersions.join("|"), watches, pending, persist]);
 
   const fingerprint = JSON.stringify(watches);
   useEffect(() => {
@@ -221,12 +221,12 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watc
       license: result.license, sourceUrl: result.sourceUrl, contentHash: result.contentHash || "", draftId: watch.draftId,
       title: result.title, summary: result.summary, markdown: result.markdown,
     };
-    const draftId = onImport(source);
-    if (!draftId) {
+    const saved = onImport(source);
+    if (!saved) {
       setNotice("The upstream skill could not be added to the draft library.");
       return;
     }
-    setPending(current => ({ ...current, [id]: { commitSha: result.commitSha, draftId } }));
+    setPending(current => ({ ...current, [id]: { commitSha: result.commitSha, draftId: saved.draftId, version: saved.version } }));
     setNotice("Imported into the inactive draft editor. Save locally to persist this exact draft; the source commit will then be acknowledged automatically.");
   }
 
@@ -268,7 +268,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftIds, watc
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={checking.includes(id)} onClick={() => void check(watch)}>{checking.includes(id) ? "Checking…" : "Check now"}</button>
           {available && result && "ok" in result && <button type="button" className={button} onClick={() => importDraft(watch, result)}>Import as draft</button>}
-          {pending[id] && <span className="text-xs text-muted">Waiting for this exact draft to be saved locally…</span>}
+          {pending[id] && <span className="text-xs text-muted">Waiting for this exact draft version to be saved locally…</span>}
           <button type="button" className={button} onClick={() => persist(watches.filter(item => sourceKey(item) !== id))}>Stop watching</button>
         </div>
         {result && "ok" in result && result.ok && <a className="text-xs underline" href={result.sourceUrl} target="_blank" rel="noopener noreferrer">Review exact source commit and license</a>}

@@ -54,7 +54,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
   const [request, setRequest] = useState("");
   const [library, setLibrary] = useState<SkillLibrary>(emptyLibrary);
   const [loadedRaw, setLoadedRaw] = useState<string | null | undefined>();
-  const [savedUpstreamDraftIds, setSavedUpstreamDraftIds] = useState<string[]>([]);
+  const [savedUpstreamDraftVersions, setSavedUpstreamDraftVersions] = useState<string[]>([]);
   const [locked, setLocked] = useState(true);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState("");
@@ -78,7 +78,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
   useEffect(() => {
     setLibrary(emptyLibrary);
     setLoadedRaw(undefined);
-    setSavedUpstreamDraftIds([]);
+    setSavedUpstreamDraftVersions([]);
     setLocked(true);
     setConflict(false);
     setLibraryDirty(false);
@@ -141,7 +141,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
         const serialized = serializeLibrary(library);
         storage.setItem(STORAGE_KEY, serialized);
         setLoadedRaw(serialized);
-        setSavedUpstreamDraftIds(library.drafts.map(draft => draft.id));
+        setSavedUpstreamDraftVersions(library.drafts.map(draft => draft.id + ":" + (draft.versions.at(-1)?.version ?? 0)));
         setConflict(false);
         setLibraryDirty(false);
         setNotice(editorDirty
@@ -178,7 +178,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
   const full = !!target && target.versions.length >= LIMITS.versions;
   const fieldClass = "w-full rounded-panel border border-line bg-bg p-2";
 
-  function importUpstreamSkill(source: GitHubSkillImport): string | null {
+  function importUpstreamSkill(source: GitHubSkillImport): { draftId: string; version: number } | null {
     const summary = (source.summary + " Source: " + source.sourceUrl + " · License " + source.license + " · Commit " + source.commitSha).slice(0, LIMITS.summary);
     const draftContent: DraftContent = {
       title: source.title.slice(0, LIMITS.title),
@@ -210,7 +210,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
       setContent(draftContent);
       setEditorBaseline(draftContent);
       if (libraryPanel.current) libraryPanel.current.open = true;
-      return draftId;
+      return { draftId, version: next.drafts.find(draft => draft.id === draftId)!.versions.at(-1)!.version };
     } catch (cause) {
       setError("Upstream skill was not imported: " + message(cause));
       return null;
@@ -262,7 +262,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKe
         }} /> Learn workflows from completed chats
       </label>
       <p className="text-sm text-muted">Eligible chats contribute procedure names when memory and history are enabled. Your prompts and retrieved content stay out of the skill.</p>
-      <GitHubSkillSourceWatch ownerKey={ownerKey} onImport={importUpstreamSkill} savedDraftIds={savedUpstreamDraftIds} watches={skillSources} onWatchesChange={onSkillSourcesChange} />
+      <GitHubSkillSourceWatch ownerKey={ownerKey} onImport={importUpstreamSkill} savedDraftVersions={savedUpstreamDraftVersions} watches={skillSources} onWatchesChange={onSkillSourcesChange} />
       {updates.length === 0 && <p className="text-sm text-muted">Completed workflows appear here as reusable drafts.</p>}
       {updates.map(item => <article key={item.id} className="space-y-2 rounded-panel border border-line p-3">
         <h3 className="font-semibold">{item.content.title}</h3>
