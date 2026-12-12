@@ -76,7 +76,7 @@ export function readWorkspaceRawForAccount(storage: Pick<Storage, "getItem">, us
 }
 
 export function emptyWorkspace(): Workspace {
-  return { version: 1, halted: false, chats: [], memories: [], projects: [], files: [], usage: [], audit: [], scheduleDiscovery: emptyScheduleDiscovery(), styleLibrary: [], skillSources: [], skillSources: [], ...emptyFleet() };
+  return { version: 1, halted: false, chats: [], memories: [], projects: [], files: [], usage: [], audit: [], scheduleDiscovery: emptyScheduleDiscovery(), styleLibrary: [], skillSources: [], ...emptyFleet() };
 }
 
 /** Clears chats, notes, projects, files, and bots. The emergency stop stays as it was. */

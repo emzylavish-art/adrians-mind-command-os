@@ -73,7 +73,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
   const [path, setPath] = useState("skills/SKILL.md");
   const [results, setResults] = useState<Record<string, Result | { error: string }>>({});
   const [checking, setChecking] = useState<string[]>([]);
-  const [pending, setPending] = useState<Record<string, { commitSha: string; draftId: string }>>({});
+  const [pending, setPending] = useState<Record<string, { commitSha: string; draftId: string; version: number }>>({});
   const [notice, setNotice] = useState("");
   const running = useRef(new Map<string, AbortController>());
   const watchesRef = useRef(watches);
@@ -152,7 +152,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
   }, [storage, ownerKey]);
 
   useEffect(() => {
-    if (!savedDraftIds.length) return;
+    if (!savedDraftVersions.length) return;
     const confirmed = watches
       .map(watch => ({ id: sourceKey(watch), saved: pending[sourceKey(watch)] }))
       .filter(item => item.saved && savedDraftVersions.includes(item.saved.draftId + ":" + item.saved.version));

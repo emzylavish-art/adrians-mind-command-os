@@ -92,7 +92,7 @@ test("GitHub rate limits and malformed skill frontmatter fail closed", async () 
 function watch(overrides: Partial<SkillSourceWatch> = {}): SkillSourceWatch {
   return {
     id: "example/skills:agent/SKILL.md", repository: "example/skills", path: "agent/SKILL.md",
-    importedCommit: "", autoCheck: true, latestCommit: null, latestLicense: null,
+    importedCommit: "", autoCheck: true, draftId: null, latestCommit: null, latestLicense: null,
     latestSourceUrl: null, latestContentHash: null, latestTitle: null, latestSummary: null,
     lastCheckedAt: null, status: "unchecked", lastError: "", ...overrides,
   };
