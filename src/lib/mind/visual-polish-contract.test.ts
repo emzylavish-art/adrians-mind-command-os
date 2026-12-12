@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 const shell = readFileSync(new URL("../../components/mind/command-app.tsx", import.meta.url), "utf8");
 const chatPane = readFileSync(new URL("../../components/mind/chat-pane.tsx", import.meta.url), "utf8");
 const chatControls = readFileSync(new URL("../../components/mind/chat-controls.tsx", import.meta.url), "utf8");
+const routeDisplay = readFileSync(new URL("../../lib/mind/model-route-display.ts", import.meta.url), "utf8");
 const app = [shell, chatPane].join("\n");
 const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8");
 const layout = readFileSync(new URL("../../components/mind/workspace-layout.css", import.meta.url), "utf8");
@@ -39,9 +40,11 @@ describe("visual polish contract", () => {
   });
 
   it("labels direct OpenRouter and Orchestrator routes accurately and exposes categorized module choices", () => {
-    assert.ok(shell.includes('const controlsModelLabel = composerEffort === "orchestrator"'));
-    assert.ok(shell.includes("Orchestrator ·"));
-    assert.ok(shell.includes("OpenRouter ·"));
+    assert.ok(shell.includes("resolveActiveModelDisplay"));
+    assert.ok(routeDisplay.includes('input.mode === "orchestrator"'));
+    assert.ok(routeDisplay.includes("Orchestrator ·"));
+    assert.ok(routeDisplay.includes("OpenRouter ·"));
+    assert.ok(routeDisplay.includes("directControlsModelLabel"));
     assert.ok(chatPane.includes('data-testid="active-routing-mode"'));
     assert.ok(chatPane.includes('isOrchestrating ? "Orchestrator" : "Direct"'));
     assert.ok(chatControls.includes('data-testid="orchestrator-models"'));
