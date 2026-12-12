@@ -185,6 +185,7 @@ test("C5 AA003 rendered Plugins badges distinguish sign-in, unavailable and a co
       "@/lib/mind/connectors/oauth-return": { rememberOAuthReturn: () => undefined },
       "lucide-react": { AudioLines: () => null, Image: () => null, Monitor: () => null, Search: () => null, Cpu: () => null },
       "./connector-directory": { ConnectorDirectory: () => null },
+      "./cloud-browser-settings": { CloudBrowserSettings: () => null },
       "@/lib/mind/connector-directory": { knownBrandLogo },
       "./focus-connection": { focusConnection: () => undefined },
       "./notion-workspaces": { NotionWorkspaces: () => null },
