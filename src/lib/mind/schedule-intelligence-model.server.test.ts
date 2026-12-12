@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { emptyScheduleDiscovery } from "./schedule-intelligence.ts";
+import { modelAssistScheduleDiscovery } from "./schedule-intelligence-model.server.ts";
+import type { Chat, ScheduleDiscoveryState, Workspace } from "./types.ts";
+
+const now = "2026-12-12T12:00:00.000Z";
+function workspaceWithMessages(): Pick<Workspace, "chats" | "scheduleDiscovery"> {
+  const chats: Chat[] = [
+    {
+      id: "chat-a", title: "Dentist", memory: "off", temporary: false, autonomy: "ask", projectId: null,
+      messages: [{ id: "message-a", role: "user", content: "I need to call the dentist tomorrow to confirm the appointment.", at: now }],
+      retrievalLog: [],
+    },
+    {
+      id: "chat-b", title: "Follow-up", memory: "off", temporary: false, autonomy: "ask", projectId: null,
+      messages: [{ id: "message-b", role: "user", content: "I should phone the dentist tomorrow about confirming the appointment.", at: now }],
+      retrievalLog: [],
+    },
+  ];
+  const state = emptyScheduleDiscovery();
+  state.settings = { ...state.settings, scope: "all", modelAssisted: true };
+  state.index = [
+    { chatId: "chat-a", messageId: "message-a", projectId: null, messageAt: now, contentHash: "a".repeat(64), indexedAt: now },
+    { chatId: "chat-b", messageId: "message-b", projectId: null, messageAt: now, contentHash: "b".repeat(64), indexedAt: now },
+  ];
+  return { chats, scheduleDiscovery: state };
+}
+function modelReply(suggestions: unknown[]) {
+  return JSON.stringify({ suggestions });
+}
+function routeSuccess(text: string) {
+  return async () => ({ ok: true, text }) as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+}
+
+test("local model groups related commitments across chats without inventing dates", async () => {
+  const workspace = workspaceWithMessages();
+  const result = await modelAssistScheduleDiscovery(workspace, now, { LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local" }, {
+    isLocal: () => true,
+    route: routeSuccess(modelReply([{
+      sourceMessageIds: ["message-a", "message-b", "invented-id"],
+      title: "Confirm dentist appointment",
+      description: "Call the dentist to confirm the appointment.",
+      category: "appointment",
+      dueAt: "2030-01-01T10:00:00.000Z",
+    }])),
+  });
+  assert.equal(result.state.modelStatus, "ready");
+  assert.equal(result.state.modelName, "adrian-local");
+  assert.equal(result.state.suggestions.length, 1);
+  assert.equal(result.state.suggestions[0]?.sources.length, 2);
+  assert.equal(result.state.suggestions[0]?.dueAt, null);
+  assert.equal(result.state.suggestions[0]?.category, "appointment");
+  assert.equal(result.state.modelReviewedFingerprint?.length, 64);
+});
+
+test("local model automatically falls back to the next configured local Ollama model", async () => {
+  const workspace = workspaceWithMessages();
+  const tried: string[] = [];
+  const result = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://localhost:11434/api/generate",
+    OLLAMA_MODEL: "preferred",
+    OLLAMA_FALLBACK_MODELS: "fallback",
+  }, {
+    isLocal: () => true,
+    route: async input => {
+      const model = input.env?.OLLAMA_MODEL ?? "";
+      tried.push(model);
+      if (model === "preferred") return { ok: false, error: "model unavailable" } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+      return { ok: true, text: modelReply([{ sourceMessageIds: ["message-a"], title: "Call dentist", category: "appointment" }]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+    },
+  });
+  assert.deepEqual(tried, ["preferred", "fallback"]);
+  assert.equal(result.state.modelName, "fallback");
+  assert.equal(result.state.suggestions.length, 1);
+});
+
+test("model-assisted review never sends private conversation text to a non-loopback endpoint", async () => {
+  const workspace = workspaceWithMessages();
+  let calls = 0;
+  const result = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "https://remote-provider.example/v1",
+    OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => false,
+    route: async () => { calls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(result.state.modelStatus, "unavailable");
+  assert.equal(result.state.suggestions.length, 0);
+});
+
+test("invalid model structure is rejected without creating or approving suggestions", async () => {
+  const workspace = workspaceWithMessages();
+  const result = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, { isLocal: () => true, route: routeSuccess("not JSON") });
+  assert.equal(result.state.modelStatus, "error");
+  assert.equal(result.state.suggestions.length, 0);
+  assert.equal(result.state.modelReviewedFingerprint, null);
+});
+
+test("review fingerprint prevents repeating the same successful local model scan", async () => {
+  const workspace = workspaceWithMessages();
+  const first = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, { isLocal: () => true, route: routeSuccess(modelReply([])) });
+  let calls = 0;
+  const second = await modelAssistScheduleDiscovery({ ...workspace, scheduleDiscovery: first.state }, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, { isLocal: () => true, route: async () => { calls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; } });
+  assert.equal(second.changed, false);
+  assert.equal(calls, 0);
+});
