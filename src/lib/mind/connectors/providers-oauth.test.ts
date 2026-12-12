@@ -72,7 +72,15 @@ describe("oauth providers beyond notion", () => {
         assert.equal(started.ok, true);
         if (!started.ok) return;
 
-        const fetchMock = async (_url: string, init?: RequestInit) => {
+        const fetchMock = async (url: string, init?: RequestInit) => {
+          if (url === "https://openidconnect.googleapis.com/v1/userinfo") {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ sub: "google-subject-fixture", email: "owner@example.test" }),
+              text: async () => "",
+            };
+          }
           const body = String(init?.body || "");
           assert.match(body, /grant_type=authorization_code/);
           assert.match(body, /code=auth-code/);
