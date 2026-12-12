@@ -23,6 +23,7 @@ type ConnRow = {
   workspace_id: string | null; bot_id: string | null; account_label: string | null;
   grant_generation: string | null; external_account_id: string | null;
   connected_at: string | Date; token_type: string | null; scopes: string | null;
+  oauth_client_id?: string | null;
   expires_at?: string | Date | null;
   scope_source?: "provider" | "requested" | "unknown" | null;
 };
@@ -31,6 +32,7 @@ function restore(row: ConnRow): StoredConnection | null {
   return {
     ownerId: row.owner_id, connector: row.connector,
     accessTokenEnc: row.access_token_enc,
+    ...(row.oauth_client_id ? { clientId: row.oauth_client_id } : {}),
     ...(row.grant_generation ? { grantGeneration: row.grant_generation } : {}),
     ...(row.external_account_id ? { externalAccountId: row.external_account_id } : {}),
     ...(row.refresh_token_enc ? { refreshTokenEnc: row.refresh_token_enc } : {}),
@@ -48,7 +50,7 @@ function restore(row: ConnRow): StoredConnection | null {
 export async function readDurableConnection(ownerId: string, connector: ConnectorId, tx?: Sql): Promise<StoredConnection | null> {
   const sql = tx ?? await getSql();
   const rows = await sql.query<ConnRow>(
-    "SELECT owner_id, connector, access_token_enc, refresh_token_enc, workspace_name, workspace_id, bot_id, account_label, connected_at, token_type, scopes, grant_generation, external_account_id, expires_at, scope_source FROM mind_oauth_connections WHERE owner_id = $1 AND connector = $2",
+    "SELECT owner_id, connector, access_token_enc, refresh_token_enc, workspace_name, workspace_id, bot_id, account_label, connected_at, token_type, scopes, grant_generation, external_account_id, expires_at, scope_source, oauth_client_id FROM mind_oauth_connections WHERE owner_id = $1 AND connector = $2",
     [ownerId, connector],
   );
   return rows.length ? restore(rows[0]) : null;
@@ -95,7 +97,7 @@ async function archiveDurableGmail(sql: Sql, conn: StoredConnection) {
 export async function saveDurableConnection(input: {
   ownerId: string; connector: ConnectorId; accessToken: string; refreshToken?: string;
   workspaceName?: string; workspaceId?: string; botId?: string;
-  accountLabel?: string; externalAccountId?: string; tokenType?: string; scopes?: string;
+  accountLabel?: string; externalAccountId?: string; tokenType?: string; scopes?: string; clientId?: string;
   expiresAt?: string; scopeEvidence?: StoredConnection["scopeEvidence"];
 }, claim: string): Promise<StoredConnection> {
   if (!input.ownerId || !isConnectorId(input.connector) || !input.accessToken) throw new Error("Invalid OAuth connection.");
@@ -116,7 +118,7 @@ export async function saveDurableConnection(input: {
         : active;
     const refreshTokenEnc = input.refreshToken ? encryptSecret(input.refreshToken).ciphertext : sameExternalAccount(previous, input) ? previous?.refreshTokenEnc ?? null : null;
     const conn: StoredConnection = {
-      ownerId: input.ownerId, connector: input.connector, accessTokenEnc, grantGeneration: randomUUID(), externalAccountId: input.externalAccountId, connectedAt: new Date().toISOString(),
+      ownerId: input.ownerId, connector: input.connector, accessTokenEnc, ...(input.clientId ? { clientId: input.clientId } : {}), grantGeneration: randomUUID(), externalAccountId: input.externalAccountId, connectedAt: new Date().toISOString(),
       ...(refreshTokenEnc ? { refreshTokenEnc } : {}), workspaceName: input.workspaceName, workspaceId: input.workspaceId,
       botId: input.botId, accountLabel: input.accountLabel, tokenType: input.tokenType, scopes: input.scopes,
       expiresAt: input.expiresAt, scopeEvidence: input.scopeEvidence,
@@ -130,6 +132,11 @@ export async function saveDurableConnection(input: {
     if (input.connector === "vercel") {
       const record = vercelMcpRecord(conn);
       await sql.query("DELETE FROM mind_mcp_registry WHERE user_id=$1 AND id LIKE $2", [conn.ownerId, vercelRegistryPrefix + "%"]);
+      await sql.query("INSERT INTO mind_mcp_registry(user_id,id,record) VALUES ($1,$2,$3::jsonb)", [conn.ownerId, record.id, JSON.stringify(record)]);
+    } else if (input.connector === "hyperbrowser") {
+      const { hyperbrowserMcpRecord, HYPERBROWSER_REGISTRY_PREFIX } = await import("./hyperbrowser-mcp.ts");
+      const record = hyperbrowserMcpRecord(conn);
+      await sql.query("DELETE FROM mind_mcp_registry WHERE user_id=$1 AND id LIKE $2", [conn.ownerId, HYPERBROWSER_REGISTRY_PREFIX + "%"]);
       await sql.query("INSERT INTO mind_mcp_registry(user_id,id,record) VALUES ($1,$2,$3::jsonb)", [conn.ownerId, record.id, JSON.stringify(record)]);
     }
     return conn;
@@ -162,13 +169,13 @@ export async function selectDurableNotionWorkspace(owner: string, id: string) {
 }
 async function writeActive(sql: Sql, conn: StoredConnection) {
     await sql.query(
-      "INSERT INTO mind_oauth_connections (owner_id, connector, access_token_enc, refresh_token_enc, workspace_name, workspace_id, bot_id, account_label, connected_at, token_type, scopes, grant_generation, external_account_id, expires_at, scope_source)" +
-      " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)" +
+      "INSERT INTO mind_oauth_connections (owner_id, connector, access_token_enc, refresh_token_enc, workspace_name, workspace_id, bot_id, account_label, connected_at, token_type, scopes, grant_generation, external_account_id, expires_at, scope_source, oauth_client_id)" +
+      " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)" +
       " ON CONFLICT (owner_id,connector) DO UPDATE SET access_token_enc=excluded.access_token_enc, refresh_token_enc=excluded.refresh_token_enc," +
       " workspace_name=excluded.workspace_name, workspace_id=excluded.workspace_id, bot_id=excluded.bot_id," +
-      " account_label=excluded.account_label, connected_at=excluded.connected_at, token_type=excluded.token_type, scopes=excluded.scopes, grant_generation=excluded.grant_generation, external_account_id=excluded.external_account_id, expires_at=excluded.expires_at, scope_source=excluded.scope_source",
+      " account_label=excluded.account_label, connected_at=excluded.connected_at, token_type=excluded.token_type, scopes=excluded.scopes, grant_generation=excluded.grant_generation, external_account_id=excluded.external_account_id, expires_at=excluded.expires_at, scope_source=excluded.scope_source, oauth_client_id=excluded.oauth_client_id",
       [conn.ownerId,conn.connector,conn.accessTokenEnc,conn.refreshTokenEnc ?? null,conn.workspaceName ?? null,conn.workspaceId ?? null,
-        conn.botId ?? null,conn.accountLabel ?? null,conn.connectedAt,conn.tokenType ?? null,conn.scopes ?? null,conn.grantGeneration ?? randomUUID(),conn.externalAccountId ?? null,conn.expiresAt ?? null,conn.scopeEvidence ?? null],
+        conn.botId ?? null,conn.accountLabel ?? null,conn.connectedAt,conn.tokenType ?? null,conn.scopes ?? null,conn.grantGeneration ?? randomUUID(),conn.externalAccountId ?? null,conn.expiresAt ?? null,conn.scopeEvidence ?? null,conn.clientId ?? null],
     );
 }
 async function lockConnection(sql: Sql, owner: string, connector: ConnectorId) {
@@ -203,6 +210,10 @@ export async function clearDurableConnection(ownerId: string, connector: Connect
     }
     await tx.query("DELETE FROM mind_oauth_pending WHERE owner_id=$1 AND connector=$2", [ownerId, connector]);
     if (connector === "vercel") await tx.query("DELETE FROM mind_mcp_registry WHERE user_id=$1 AND id LIKE $2", [ownerId, vercelRegistryPrefix + "%"]);
+    if (connector === "hyperbrowser") {
+      const { HYPERBROWSER_REGISTRY_PREFIX } = await import("./hyperbrowser-mcp.ts");
+      await tx.query("DELETE FROM mind_mcp_registry WHERE user_id=$1 AND id LIKE $2", [ownerId, HYPERBROWSER_REGISTRY_PREFIX + "%"]);
+    }
     await tx.query("DELETE FROM mind_oauth_connections WHERE owner_id=$1 AND connector=$2", [ownerId, connector]);
     return active;
   });
@@ -238,23 +249,23 @@ export async function saveDurablePendingOAuth(pending: PendingOAuth): Promise<vo
   }
   const sql = await getSql();
   await sql.query(
-    "INSERT INTO mind_oauth_pending (state_hash, owner_id, connector, code_verifier_enc, redirect_uri, scopes, created_at, expires_at)" +
-    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+    "INSERT INTO mind_oauth_pending (state_hash, owner_id, connector, code_verifier_enc, redirect_uri, scopes, created_at, expires_at, oauth_client_id)" +
+    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
     [hashState(pending.state),pending.ownerId,pending.connector,encryptSecret(pending.codeVerifier).ciphertext,
-      pending.redirectUri,pending.scopes ?? null,pending.createdAt,new Date(created + PENDING_OAUTH_TTL_MS).toISOString()],
+      pending.redirectUri,pending.scopes ?? null,pending.createdAt,new Date(created + PENDING_OAUTH_TTL_MS).toISOString(),pending.clientId ?? null],
   );
   await sql.query("DELETE FROM mind_oauth_pending WHERE expires_at < now()").catch(() => undefined);
 }
 type PendingRow = {
   owner_id: string; connector: string; code_verifier_enc: string;
-  redirect_uri: string; scopes: string | null; created_at: string | Date; expires_at: string | Date;
+  redirect_uri: string; scopes: string | null; oauth_client_id?: string | null; created_at: string | Date; expires_at: string | Date;
 };
 export async function takeDurablePendingOAuth(state: string, claim: string): Promise<PendingOAuth | null> {
   if (!isValidOAuthState(state)) return null;
   const sql = await getSql();
   const rows = await sql.query<PendingRow>(
     "UPDATE mind_oauth_pending SET state_hash=$2 WHERE state_hash=$1" +
-    " RETURNING owner_id, connector, code_verifier_enc, redirect_uri, scopes, created_at, expires_at",
+    " RETURNING owner_id, connector, code_verifier_enc, redirect_uri, scopes, created_at, expires_at, oauth_client_id",
     [hashState(state),hashState(claim)],
   );
   const row = rows[0];
@@ -266,7 +277,8 @@ export async function takeDurablePendingOAuth(state: string, claim: string): Pro
   if (!codeVerifier) return null;
   return { state, ownerId: row.owner_id, connector: row.connector, codeVerifier,
     redirectUri: row.redirect_uri, createdAt: new Date(created).toISOString(),
-    ...(row.scopes ? { scopes: row.scopes } : {}) };
+    ...(row.scopes ? { scopes: row.scopes } : {}),
+    ...(row.oauth_client_id ? { clientId: row.oauth_client_id } : {}) };
 }
 
 /** Rotate only the exact grant that was refreshed; a disconnect/reconnect wins any race. */
