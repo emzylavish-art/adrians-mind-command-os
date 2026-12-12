@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
 import { DEFAULT_CUSTOM_STYLE, formatCustomStyle, parseCustomStyle, updateCustomStyle } from "./custom-style.ts";
 
 describe("conversation custom style builder", () => {
@@ -37,4 +38,11 @@ describe("conversation custom style builder", () => {
     assert.ok(parseCustomStyle(next).name.length <= 48);
     assert.ok(!next.includes("\u0000"));
   });
+});
+
+it("mounts the structured custom style editor in the existing chat settings", () => {
+  const chat = readFileSync(new URL("../../../components/mind/chat-pane.tsx", import.meta.url), "utf8");
+  assert.match(chat, /data-testid="custom-style-builder"/);
+  assert.match(chat, /Preview custom style instructions/);
+  assert.match(chat, /updateCustomStyle\(customPersonality/);
 });
