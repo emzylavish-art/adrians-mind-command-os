@@ -87,6 +87,62 @@ describe("worker pass", () => {
     assert.equal(saved.schedules[0]?.lastStatus, "ran");
   });
 
+  it("hosted worker checks a bounded opted-in source and persists only metadata", async () => {
+    const ws = emptyWorkspace();
+    ws.skillSources = [{
+      id: "example/skills:agent/SKILL.md", repository: "example/skills", path: "agent/SKILL.md",
+      importedCommit: "", autoCheck: true, draftId: null, latestCommit: null, latestLicense: null,
+      latestSourceUrl: null, latestContentHash: null, latestTitle: null, latestSummary: null,
+      lastCheckedAt: null, status: "unchecked", lastError: "",
+    }];
+    const { sql, snaps } = db([{ userId: "skill-owner", ws }]);
+    let calls = 0;
+    const refresh = async (watches: readonly import("./types.ts").SkillSourceWatch[], now: string) => {
+      calls++;
+      return {
+        checked: 1,
+        watches: watches.map(watch => ({
+          ...watch, latestCommit: "a".repeat(40), latestLicense: "MIT",
+          latestSourceUrl: "https://github.com/example/skills/blob/" + "a".repeat(40) + "/agent/SKILL.md",
+          latestContentHash: "b".repeat(64), latestTitle: "safe-skill",
+          latestSummary: "Reviewed update available.", lastCheckedAt: now,
+          status: "update_available" as const, lastError: "",
+        })),
+      };
+    };
+    const result = await runLocalSchedulePass(sql, "2026-12-12T12:00:00.000Z", "hosted", async () => "off", "hosted-worker", refresh);
+    const saved = JSON.parse(snaps.get("skill-owner") ?? "{}") as Workspace;
+    assert.equal(calls, 1);
+    assert.equal(result.skillSourcesChecked, 1);
+    assert.equal(saved.skillSources?.[0]?.status, "update_available");
+    assert.equal(saved.skillSources?.[0]?.importedCommit, "");
+    assert.equal(saved.skillSources?.[0]?.latestCommit, "a".repeat(40));
+    assert.equal("markdown" in (saved.skillSources?.[0] ?? {}), false);
+  });
+
+  it("hosted worker respects automatic source opt-out and the emergency stop", async () => {
+    const optedOut = emptyWorkspace();
+    optedOut.skillSources = [{
+      id: "example/skills:agent/SKILL.md", repository: "example/skills", path: "agent/SKILL.md",
+      importedCommit: "", autoCheck: false, draftId: null, latestCommit: null, latestLicense: null,
+      latestSourceUrl: null, latestContentHash: null, latestTitle: null, latestSummary: null,
+      lastCheckedAt: null, status: "unchecked", lastError: "",
+    }];
+    const first = db([{ userId: "opted-out", ws: optedOut }]);
+    let calls = 0;
+    const refresh = async (watches: readonly import("./types.ts").SkillSourceWatch[]) => { calls++; return { watches: [...watches], checked: watches.length }; };
+    const noCheck = await runLocalSchedulePass(first.sql, "2026-12-12T12:00:00.000Z", "hosted", async () => "off", "hosted-worker", refresh);
+    assert.equal(noCheck.skillSourcesChecked, 0);
+    assert.equal(calls, 0);
+
+    const optedIn = emptyWorkspace();
+    optedIn.skillSources = [{ ...optedOut.skillSources[0]!, autoCheck: true }];
+    const second = db([{ userId: "stopped", ws: optedIn }]);
+    const stopped = await runLocalSchedulePass(second.sql, "2026-12-12T12:00:00.000Z", "hosted", async () => "on", "hosted-worker", refresh);
+    assert.equal(stopped.skillSourcesChecked, 0);
+    assert.equal(calls, 0);
+  });
+
   it("claims before running so a second worker skips, and an expired lease can be recovered", () => {
     const due = job({ id: "job-1", name: "Morning", nextRunAt: "2026-04-01T12:00:00.000Z" });
     const first = claimSchedules([due], "2026-04-01T12:00:00.000Z", "worker-a");

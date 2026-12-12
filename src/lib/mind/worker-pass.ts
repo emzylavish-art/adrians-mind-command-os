@@ -5,7 +5,7 @@ import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 import { updateOwnerWorkspace } from "./store.ts";
 import { refreshScheduleDiscovery } from "./schedule-intelligence.ts";
-import { refreshSkillSourceWatches } from "./skill-upstream.server.ts";
+import { refreshSkillSourceWatches, skillSourceDue } from "./skill-upstream.server.ts";
 import type { SkillSourceWatch } from "./types.ts";
 import type { AuditEntry } from "./types.ts";
 
@@ -122,7 +122,9 @@ export async function runWorkerPass(
 }
 
 /** Advance only scheduled local runs. External tools remain waiting for the owner/runtime. */
-export async function runLocalSchedulePass(sql: Sql, now: string, workerId: string, readStop = readHaltState, environment: "local-worker" | "hosted-worker" = "local-worker"): Promise<WorkerPass> {
+export type SkillSourceRefresher = (watches: readonly SkillSourceWatch[], now: string, limit?: number) => Promise<{ watches: SkillSourceWatch[]; checked: number }>;
+
+export async function runLocalSchedulePass(sql: Sql, now: string, workerId: string, readStop = readHaltState, environment: "local-worker" | "hosted-worker" = "local-worker", refreshSources: SkillSourceRefresher = refreshSkillSourceWatches): Promise<WorkerPass> {
   if (!sql.transaction) throw new Error("A schedule pass requires transactional storage.");
   const owners = await sql<{ user_id: string }>`select user_id from mind_snapshot`;
   const emptyAdmission = (): Record<ScheduleAdmissionOutcome, number> => ({ queued: 0, reconciled: 0, rejected: 0, deferred: 0, review: 0, skipped: 0 });
@@ -141,13 +143,13 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
     : [];
   const sourceCandidates = sourceSnapshots
     .filter(snapshot => !snapshot.halted)
-    .flatMap(snapshot => snapshot.watches.filter(watch => watch.autoCheck && (!watch.lastCheckedAt || Date.parse(now) - Date.parse(watch.lastCheckedAt) >= 6 * 60 * 60 * 1000))
+    .flatMap(snapshot => snapshot.watches.filter(watch => skillSourceDue(watch, now))
       .map(watch => ({ userId: snapshot.userId, watch })))
     .sort((a, b) => (a.watch.lastCheckedAt ?? "").localeCompare(b.watch.lastCheckedAt ?? ""))
     .slice(0, 6);
   const sourceUpdates = new Map<string, Map<string, SkillSourceWatch>>();
   await Promise.all(sourceCandidates.map(async ({ userId, watch }) => {
-    const refreshed = await refreshSkillSourceWatches([watch], now, 1);
+    const refreshed = await refreshSources([watch], now, 1);
     const updated = refreshed.watches[0];
     if (!updated) return;
     const map = sourceUpdates.get(userId) ?? new Map<string, SkillSourceWatch>();
