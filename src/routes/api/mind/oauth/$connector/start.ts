@@ -6,6 +6,7 @@ import { getProvider } from "@/lib/mind/connectors/providers";
 import { registerHyperbrowserOAuthClient, savedHyperbrowserOAuthClientId } from "@/lib/mind/connectors/hyperbrowser-mcp";
 import { resolveDatabaseUrl } from "@/lib/env.server";
 import { connectorTokenSecretStatus } from "@/lib/mind/connectors/crypto";
+import { getSql } from "@/lib/db";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -30,13 +31,30 @@ export const Route = createFileRoute("/api/mind/oauth/$connector/start")({
             new URL(request.url).searchParams.get("format") === "json";
           let started;
           if (connector === "hyperbrowser") {
-            const { hyperbrowserConnectionPrerequisiteProblem } = await import("@/lib/mind/connectors/hyperbrowser-mcp");
+            const {
+              hyperbrowserConnectionPrerequisiteProblem,
+              hyperbrowserOAuthSchemaReady,
+            } = await import("@/lib/mind/connectors/hyperbrowser-mcp");
+            const serverless = Boolean(process.env.VERCEL);
             const prerequisite = hyperbrowserConnectionPrerequisiteProblem({
-              serverless: Boolean(process.env.VERCEL),
+              serverless,
               durableDatabase: Boolean(resolveDatabaseUrl()),
               encryptedTokenStore: connectorTokenSecretStatus().ok,
             });
             if (prerequisite) return json({ ok: false, error: prerequisite, state: "not_configured" }, 503);
+            if (serverless) {
+              const sql = await getSql();
+              const columns = await sql.query<{ table_name: string; column_name: string }>(
+                "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() AND ((table_name = 'mind_oauth_connections' AND column_name = 'oauth_client_id') OR (table_name = 'mind_oauth_pending' AND column_name = 'oauth_client_id'))"
+              );
+              if (!hyperbrowserOAuthSchemaReady(columns)) {
+                return json({
+                  ok: false,
+                  state: "not_configured",
+                  error: "Production database migration 0039 is not applied. Hyperbrowser sign-in is blocked until the verified release migration is completed.",
+                }, 503);
+              }
+            }
             const env = getProvider("hyperbrowser").readEnv();
             const configuredClientId = env.clientId && env.clientId !== "hyperbrowser-dynamic-registration" ? env.clientId : null;
             const clientId = configuredClientId ?? await savedHyperbrowserOAuthClientId(userId) ??
