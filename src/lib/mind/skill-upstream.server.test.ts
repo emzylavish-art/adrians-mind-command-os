@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inspectPublicGitHubSkillSource } from "./skill-upstream.server.ts";
+import { inspectPublicGitHubSkillSource, refreshSkillSourceWatches, skillSourceDue } from "./skill-upstream.server.ts";
+import type { SkillSourceWatch } from "./types.ts";
 
 const commit = "a".repeat(40);
 const markdown = [
@@ -86,4 +87,58 @@ test("GitHub rate limits and malformed skill frontmatter fail closed", async () 
   if (!limited.ok) assert.match(limited.error, /rate limit/i);
   const invalid = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request: fixture({ source: "# no frontmatter" }).request });
   assert.equal(invalid.ok, false);
+});
+
+function watch(overrides: Partial<SkillSourceWatch> = {}): SkillSourceWatch {
+  return {
+    id: "example/skills:agent/SKILL.md", repository: "example/skills", path: "agent/SKILL.md",
+    importedCommit: "", autoCheck: true, latestCommit: null, latestLicense: null,
+    latestSourceUrl: null, latestContentHash: null, latestTitle: null, latestSummary: null,
+    lastCheckedAt: null, status: "unchecked", lastError: "", ...overrides,
+  };
+}
+
+test("background skill source check records an update without storing source code", async () => {
+  const f = fixture();
+  const result = await refreshSkillSourceWatches([watch()], "2026-12-12T10:00:00.000Z", 1, { request: f.request });
+  assert.equal(result.checked, 1);
+  assert.equal(result.watches[0]?.status, "update_available");
+  assert.equal(result.watches[0]?.latestCommit, commit);
+  assert.equal(result.watches[0]?.latestLicense, "MIT");
+  assert.equal(result.watches[0]?.latestTitle, "safe-research-skill");
+  assert.equal("markdown" in (result.watches[0] ?? {}), false);
+  assert.equal(f.calls.length, 3);
+});
+
+test("background check preserves an unimported update when the upstream commit is unchanged", async () => {
+  const f = fixture();
+  const pending = watch({
+    importedCommit: "b".repeat(40), latestCommit: commit, status: "update_available",
+    lastCheckedAt: "2026-12-12T00:00:00.000Z",
+  });
+  const result = await refreshSkillSourceWatches([pending], "2026-12-12T10:00:00.000Z", 1, { request: f.request });
+  assert.equal(result.watches[0]?.status, "update_available");
+  assert.equal(result.watches[0]?.latestCommit, commit);
+  assert.equal(result.watches[0]?.importedCommit, "b".repeat(40));
+  assert.equal(f.calls.length, 2);
+});
+
+test("automatic checks respect per-source opt-out and six-hour interval", async () => {
+  const f = fixture();
+  const optedOut = watch({ autoCheck: false });
+  const recent = watch({ lastCheckedAt: "2026-12-12T09:00:00.000Z" });
+  assert.equal(skillSourceDue(optedOut, "2026-12-12T10:00:00.000Z"), false);
+  assert.equal(skillSourceDue(recent, "2026-12-12T10:00:00.000Z"), false);
+  const result = await refreshSkillSourceWatches([optedOut, recent], "2026-12-12T10:00:00.000Z", 10, { request: f.request });
+  assert.equal(result.checked, 0);
+  assert.equal(f.calls.length, 0);
+});
+
+test("source check errors are recorded without changing the imported version", async () => {
+  const f = fixture({ status: 429 });
+  const original = watch({ importedCommit: "b".repeat(40) });
+  const result = await refreshSkillSourceWatches([original], "2026-12-12T10:00:00.000Z", 1, { request: f.request });
+  assert.equal(result.watches[0]?.status, "error");
+  assert.equal(result.watches[0]?.importedCommit, "b".repeat(40));
+  assert.match(result.watches[0]?.lastError ?? "", /rate limit/i);
 });
