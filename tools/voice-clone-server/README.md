@@ -94,3 +94,30 @@ The backend persists authorized reference samples under `VOICE_CLONE_DATA_DIR`. 
 Every route, including `/health`, requires `Authorization: Bearer <VOICE_CLONE_API_TOKEN>`. Set the **same 32+ character token** in the app host and voice host. Put the voice service behind a TLS reverse proxy and keep Uvicorn bound to loopback. The app refuses remote HTTP URLs; remote VPS endpoints must use HTTPS and `VOICE_CLONE_ALLOW_REMOTE=1`. Never put the token in browser code, client storage, screenshots, logs, or a repository.
 
 The local HTTP adapter reports unavailable until the token and health endpoint both pass. Mock mode is for contract tests only and is not evidence of real voice output.
+
+
+## Qwen3-TTS primary + Kokoro fallback (current implementation)
+
+The default backend is now `auto`: Qwen3-TTS handles default Speak and consented reference-voice profiles; Kokoro-82M is a lightweight fallback for default Speak only. A saved cloned profile never falls back to a different speaker. The service does not auto-download weights during import, CI or an unconfigured launch.
+
+Dedicated voice host setup (Python 3.12 recommended):
+
+```bash
+cd tools/voice-clone-server
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-qwen3.txt
+pip install -r requirements-kokoro.txt
+export VOICE_CLONE_BACKEND=auto
+export VOICE_CLONE_AUTO_LOAD=1
+export VOICE_CLONE_QWEN_CUSTOM_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+export VOICE_CLONE_QWEN_BASE_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-Base
+export VOICE_CLONE_KOKORO_LANGUAGE=a
+export VOICE_CLONE_KOKORO_VOICE=af_heart
+export VOICE_CLONE_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app:app --host 127.0.0.1 --port 7860
+```
+
+For Qwen3-TTS, the 0.6B CustomVoice model is used for default speech and the 0.6B Base model is loaded lazily for reference-voice cloning. Set local model paths in the model environment variables when pre-downloaded. Kokoro uses its 82M English pipeline and the `af_heart` voice by default. Install `espeak-ng` on Linux for phonemization support. Both engines are optional; no model is silently substituted for a saved cloned profile.
+
+`POST /speak` includes `X-Voice-Engine: qwen3-tts|kokoro` so the app can record whether fallback occurred. The fallback only occurs before an audio response is returned. The service remains authenticated on every route, including health. For remote VPS deployment use HTTPS and explicit `VOICE_CLONE_ALLOW_REMOTE=1` on the app host.

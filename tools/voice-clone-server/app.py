@@ -27,14 +27,24 @@ from backends.chatterbox import ChatterboxBackend
 from backends.cosyvoice3 import CosyVoice3Backend
 from backends.mock import MockToneBackend
 from backends.voxcpm2 import VoxCPM2Backend
+from backends.qwen3_tts import Qwen3TTSBackend
+from backends.kokoro import KokoroBackend
+from backends.auto import AutoVoiceBackend
 
 app = FastAPI(title="Adrian's Mind Voice Clone Local Engine", version="0.2.0")
 
 
 def build_backend() -> VoiceCloneBackend:
-    kind = (os.environ.get("VOICE_CLONE_BACKEND") or "chatterbox").strip().lower()
+    kind = (os.environ.get("VOICE_CLONE_BACKEND") or "auto").strip().lower()
     if kind in ("mock", "mock-tone"):
         return MockToneBackend()
+    if kind in ("auto", "qwen-kokoro", "qwen3-tts-kokoro"):
+        load_enabled = os.environ.get("VOICE_CLONE_AUTO_LOAD", "0").strip() == "1"
+        return AutoVoiceBackend(load_enabled=load_enabled)
+    if kind in ("qwen3-tts", "qwen"):
+        return Qwen3TTSBackend(load_enabled=True)
+    if kind in ("kokoro", "kokoro-82m"):
+        return KokoroBackend(load_enabled=True)
     if kind in ("chatterbox", "resemble", "perth"):
         return ChatterboxBackend()
     if kind in ("cosyvoice3", "cosyvoice", "fun-cosyvoice3"):
@@ -42,7 +52,7 @@ def build_backend() -> VoiceCloneBackend:
     if kind in ("voxcpm2", "vox-cpm2"):
         return VoxCPM2Backend()
     raise RuntimeError(
-        f"Unknown VOICE_CLONE_BACKEND={kind!r}. Use chatterbox | cosyvoice3 | voxcpm2 | mock."
+        f"Unknown VOICE_CLONE_BACKEND={kind!r}. Use auto | qwen3-tts | kokoro | chatterbox | cosyvoice3 | voxcpm2 | mock."
     )
 
 
@@ -138,11 +148,16 @@ def speak(body: SpeakRequest, _: None = Depends(require_api_token)):
     if not callable(speak_method):
         raise HTTPException(status_code=503, detail="The selected backend does not expose a default Speak voice.")
     try:
-        audio, mime = speak_method(text=body.text)
+        result = speak_method(text=body.text)
+        engine = None
+        if isinstance(result, tuple) and len(result) == 3:
+            audio, mime, engine = result
+        else:
+            audio, mime = result
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if len(audio) > 4_000_000:
         raise HTTPException(status_code=500, detail="speak audio too large")
-    return Response(content=audio, media_type=mime)
+    return Response(content=audio, media_type=mime, headers={"X-Voice-Engine": engine} if engine else None)
