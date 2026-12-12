@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
 import { gmailConnectionCards } from "./owner-connections-core.ts";
 
 describe("owner Gmail connection cards", () => {
