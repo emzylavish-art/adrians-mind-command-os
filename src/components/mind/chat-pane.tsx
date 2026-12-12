@@ -529,7 +529,7 @@ export function ChatPane({
             savePosition(position.top);
           }}
         >
-        {detached && <div className="sticky top-0 z-10 h-0 pointer-events-none"><button type="button" className="jump-to-latest pointer-events-auto" onClick={() => {
+        {detached && <div className="sticky top-0 z-50 h-0 pointer-events-none"><button type="button" className="jump-to-latest pointer-events-auto" onClick={() => {
           following.current = true;
           lastScrollInput.current = -Infinity;
           setDetached(false);
