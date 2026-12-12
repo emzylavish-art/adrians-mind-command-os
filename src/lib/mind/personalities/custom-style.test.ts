@@ -45,4 +45,6 @@ it("mounts the structured custom style editor in the existing chat settings", ()
   assert.match(chat, /data-testid="custom-style-builder"/);
   assert.match(chat, /Preview custom style instructions/);
   assert.match(chat, /updateCustomStyle\(customPersonality/);
+  assert.match(chat, /customPersonality\.length > 430/);
+  assert.match(chat, /data-testid="legacy-custom-style"/);
 });
