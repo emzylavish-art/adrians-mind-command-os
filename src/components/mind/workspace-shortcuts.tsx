@@ -7,7 +7,7 @@ import { readWorkspaceShortcuts, WORKSPACE_SHORTCUTS_KEY } from "@/lib/mind/work
 type Shortcut = { id: string; label: string; icon: LucideIcon; current: boolean; open: () => void };
 const defaults = ["command", "build", "speak", "dashboard", "connected", "controls"];
 
-export function WorkspaceShortcuts({ items, collapsed, onToggle }: { items: Shortcut[]; collapsed: boolean; onToggle: () => void }) {
+export function WorkspaceShortcuts({ items, collapsed, onToggle, inline = false }: { items: Shortcut[]; collapsed: boolean; onToggle: () => void; inline?: boolean }) {
   const preferences = useAccountPreferences();
   const [pinned, setPinned] = useState(defaults);
   const [draft, setDraft] = useState<string[] | null>(null);
@@ -30,15 +30,15 @@ export function WorkspaceShortcuts({ items, collapsed, onToggle }: { items: Shor
     } catch { setNotice("This browser could not save your shortcuts. The previous selection is intact."); }
   };
 
-  return <nav className="workspace-shortcuts" aria-label="Workspace shortcuts">
-    <button id="workspace-sidebar-visibility" type="button" title={collapsed ? "Open sidebar" : "Hide sidebar"} aria-label={collapsed ? "Open sidebar" : "Hide sidebar"} aria-controls="workspace-sidebar" aria-expanded={!collapsed} onClick={onToggle}><PanelLeft size={20} aria-hidden="true" /></button>
+  return <nav className={`workspace-shortcuts ${inline ? "workspace-shortcuts-inline" : ""}`} aria-label="Workspace shortcuts">
+    {!inline && <button id="workspace-sidebar-visibility" type="button" title={collapsed ? "Open sidebar" : "Hide sidebar"} aria-label={collapsed ? "Open sidebar" : "Hide sidebar"} aria-controls="workspace-sidebar" aria-expanded={!collapsed} onClick={onToggle}><PanelLeft size={20} aria-hidden="true" /></button>}
     <div className="workspace-shortcut-items">
       {pinned.map(id => {
         const item = items.find(choice => choice.id === id);
-        return item && <button key={id} type="button" title={item.label} aria-label={`Go to ${item.label}`} aria-current={item.current ? "page" : undefined} onClick={item.open}><item.icon size={20} aria-hidden="true" /></button>;
+        return item && <button key={id} type="button" title={item.label} aria-label={`Go to ${item.label}`} aria-current={item.current ? "page" : undefined} onClick={item.open}><item.icon size={20} aria-hidden="true" />{inline && <span>{item.label}</span>}</button>;
       })}
     </div>
-    <button type="button" title="Customize shortcuts" aria-label="Customize shortcuts" aria-haspopup="dialog" onClick={event => { rememberMenuAnchor(event.currentTarget); setNotice(""); setDraft([...pinned]); }}><Pin size={19} aria-hidden="true" /></button>
+    <button type="button" title="Customize shortcuts" aria-label="Customize shortcuts" aria-haspopup="dialog" onClick={event => { rememberMenuAnchor(event.currentTarget); setNotice(""); setDraft([...pinned]); }}><Pin size={19} aria-hidden="true" />{inline && <span>Customize shortcuts</span>}</button>
     {draft && <ActionOverlay label="Customize shortcuts" title="Customize shortcuts" onClose={() => setDraft(null)}>
       <fieldset className="max-h-[min(50svh,22rem)] space-y-1 overflow-y-auto px-2">
         <legend className="sr-only">Pinned workspace destinations</legend>
