@@ -497,6 +497,16 @@ it("requires explicit opt-in for external reminder delivery", () => {
   assert.equal(email.ok, true);
   if (!email.ok) return;
   assert.equal(email.job.notificationMethod, "email");
+  const push = addReminderSchedule(emptyWorkspace(), "Push", dueAt, "UTC", "", undefined, NOW, 0, [], "once", "push");
+  assert.equal(push.ok, true);
+  if (!push.ok) return;
+  assert.equal(push.job.notificationMethod, "push");
+  const both = addReminderSchedule(emptyWorkspace(), "Both", dueAt, "UTC", "", undefined, NOW, 0, [], "once", "both");
+  assert.equal(both.ok, true);
+  if (!both.ok) return;
+  assert.equal(both.job.notificationMethod, "both");
+  const invalid = addReminderSchedule(emptyWorkspace(), "Invalid channel", dueAt, "UTC", "", undefined, NOW, 0, [], "once", "sms" as never);
+  assert.equal(invalid.ok, false);
 });
 
 it("advances monthly and yearly reminders using their local calendar date", () => {
