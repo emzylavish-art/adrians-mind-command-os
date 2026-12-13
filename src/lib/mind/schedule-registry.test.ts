@@ -12,6 +12,22 @@ function job(overrides: Partial<ScheduleJob>): ScheduleJob {
   };
 }
 
+
+test("schedule registry exposes upcoming, running, and approval-required records from real schedule state", () => {
+  const now = "2026-12-13T00:00:00.000Z";
+  const rows = [
+    job({ id: "upcoming", nextRunAt: "2026-12-13T02:00:00.000Z" }),
+    job({ id: "later", nextRunAt: "2026-12-15T02:00:00.000Z" }),
+    job({ id: "running", leaseWorker: "worker-1", leaseUntil: "2026-12-13T00:05:00.000Z" }),
+    job({ id: "approval", recoveryPending: true }),
+    job({ id: "expired-lease", leaseWorker: "worker-2", leaseUntil: "2026-12-12T23:59:00.000Z" }),
+  ];
+  assert.deepEqual(filterScheduleRegistry(rows, "all", "upcoming", now).map(item => item.id), ["upcoming"]);
+  assert.deepEqual(filterScheduleRegistry(rows, "all", "running", now).map(item => item.id), ["running"]);
+  assert.deepEqual(filterScheduleRegistry(rows, "all", "requires_approval", now).map(item => item.id), ["approval"]);
+  assert.equal(rows.length, 5, "filtering must not mutate saved schedules");
+});
+
 test("schedule registry filters categories and lifecycle states without mutating the source", () => {
   const rows = [
     job({ id: "active" }),
