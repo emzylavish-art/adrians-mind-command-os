@@ -1249,7 +1249,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setTaskSeconds(0);
     setNotice(blob ? "Recording stopped in this tab. It cannot continue after the browser is closed." : "Recording was already stopped.");
   }
-  const [surfaceMenu, setSurfaceMenu] = chromeMenus.bind("surface");
   const [controlsOpen, setControlsOpen] = chromeMenus.bind("controls");
   const [chatSettingsOpen, setChatSettingsOpen] = useState(false);
   const chatSettingsTrigger = useRef<HTMLButtonElement>(null);
@@ -1266,7 +1265,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     document.addEventListener("keydown", dismiss);
     return () => document.removeEventListener("keydown", dismiss);
   }, [view, chatSettingsOpen]);
-  const [surfaceAnchor, setSurfaceAnchor] = useState<DOMRect | null>(null);
   const controlsTrigger = useRef<HTMLButtonElement>(null);
   const [navMoreOpen, setNavMoreOpen] = chromeMenus.bind("nav-more");
   const [navMoreHold, setNavMoreHold] = useState(false);
@@ -2523,11 +2521,10 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     return paletteFilter && paletteFilter !== "all" ? result.filter(hit => hit.view === paletteFilter) : result;
   }, [paletteOpen, paletteSearchIndex, deferredQuery, paletteFilter]);
 
-  type ChromeMenu = "palette" | "surface" | "bell" | "account" | "controls" | "nav";
+  type ChromeMenu = "palette" | "bell" | "account" | "controls" | "nav";
 
   function closeMenus(keep?: ChromeMenu) {
     if (keep !== "palette") setPaletteOpen(false);
-    if (keep !== "surface") setSurfaceMenu(false);
     if (keep !== "bell") setBellOpen(false);
     if (keep !== "account") setAccountOpen(false);
     if (keep !== "controls") setControlsOpen(false);
@@ -7085,66 +7082,10 @@ ${message.content}`;
          <button type="button" className="grid size-11 shrink-0 place-items-center rounded-panel border border-line md:hidden" aria-label="Open menu" onClick={openNav}>
            <Menu className="size-4" />
          </button>
-          <div className="surface-switch relative shrink-0">
-            <button
-              type="button"
-              className="surface-switch__button shrink-0 whitespace-nowrap"
-              aria-expanded={surfaceMenu}
-              aria-haspopup="menu"
-              aria-label={`Current surface: ${TITLES[view] ?? "Chat"}. Switch between Chat, Build, and Intelligence Layer`}
-              onClick={(event) => {
-                const next = !surfaceMenu;
-                closeMenus("surface");
-                setSurfaceAnchor(event.currentTarget.getBoundingClientRect());
-                setSurfaceMenu(next);
-              }}
-            >
-              <img className="adrian-mark" src="/brand/logo-mark.jpg" alt="" width={28} height={28} />
-              <span>{TITLES[view] ?? "Chat"}</span>
-              <span aria-hidden="true">▾</span>
-            </button>
-            {surfaceMenu ? (
-              <AnchoredCard anchor={surfaceAnchor} label="Places" onClose={() => setSurfaceMenu(false)} testId="surface-menu" width={440} align="start">
-                <MenuShelf width="100%" testId="places-shelf">
-                  <MenuCluster label="Talk">
-                    {([
-                      ["command", "Chat", "Conversation"],
-                      ["code", "Intelligence", "Coding conversation"],
-                    ] as const).map(([id, label, detail]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitem"
-                        className={`flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left ${view === id || (id === "command" && view === "chat") ? "bg-white/10" : ""}`}
-                        style={menuChip}
-                        onClick={() => { setView(id); setSurfaceMenu(false); setNavOpen(false); }}
-                      >
-                        <span className="text-sm">{label}</span>
-                        <span className="text-xs text-muted">{detail}</span>
-                      </button>
-                    ))}
-                  </MenuCluster>
-                  <MenuCluster label="Make">
-                    {([
-                      ["build", "Build", "Coding workspace"],
-                      ["intelligence", "Intelligence Layer", "Emma appears only here"],
-                    ] as const).map(([id, label, detail]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitem"
-                        className={`flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left ${view === id ? "bg-white/10" : ""}`}
-                        style={menuChip}
-                        onClick={() => { setView(id); setSurfaceMenu(false); setNavOpen(false); }}
-                      >
-                        <span className="text-sm">{label}</span>
-                        <span className="text-xs text-muted">{detail}</span>
-                      </button>
-                    ))}
-                  </MenuCluster>
-                </MenuShelf>
-              </AnchoredCard>
-            ) : null}
+          <div className="surface-breadcrumb hidden min-w-0 shrink-0 items-center gap-2 text-sm text-muted sm:flex" aria-label="Current location">
+            <span className="truncate">Adrian's Mind OS</span>
+            <span aria-hidden="true" className="text-muted/60">/</span>
+            <span className="max-w-40 truncate font-medium text-fg">{TITLES[view] ?? "Chat"}</span>
           </div>
           <div className="command-search relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
