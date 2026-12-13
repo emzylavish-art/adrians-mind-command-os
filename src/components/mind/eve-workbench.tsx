@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getBearerToken } from "@/lib/auth/client";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { Activity, ArrowUpRight, Bot, CircleAlert, Clock3, FileText, Globe2, ShieldCheck } from "lucide-react";
 import { readStoredFraming, writeStoredFraming } from "@/components/mind/avatar/digital-human";
@@ -28,6 +29,24 @@ function threadLabel(thread: { title?: string; messages?: { role: string; conten
   return (first || "Intelligence").slice(0, 42);
 }
 
+type ReceiptRow = { id: string; state: string; action: string; detail: string };
+type ReceiptReply = { ok?: boolean; receipts?: ReceiptRow[]; receipt?: ReceiptRow; error?: string };
+async function postOwnerReceipt(ownerId: string | null, input: { operation: "list" } | { operation: "record"; state: "PROPOSED" | "EXECUTED"; action: string; detail: string }): Promise<ReceiptReply | null> {
+  if (!ownerId) return null;
+  const bearer = getBearerToken();
+  try {
+    const response = await fetch("/api/mind/receipts", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", ...(bearer ? { authorization: "Bearer " + bearer } : {}) },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) return null;
+    const body = await response.json() as ReceiptReply;
+    return body.ok ? body : null;
+  } catch { return null; }
+}
+
 function stateTone(value: string): string {
   if (value === "running" || value === "completed") return "border-emerald-400/30 bg-emerald-400/10 text-emerald-200";
   if (value === "failed" || value === "canceled" || value === "paused") return "border-rose-400/30 bg-rose-400/10 text-rose-200";
@@ -46,6 +65,7 @@ type PaperclipView = {
 
 export function EveWorkbench({
   workspace,
+  ownerId,
   onOpenChat,
   onOpenCode,
   onOpenDashboard,
@@ -66,6 +86,7 @@ export function EveWorkbench({
   onStopRecording,
 }: {
   workspace: Workspace;
+  ownerId: string | null;
   onOpenChat: () => void;
   onOpenCode?: (text: string) => void;
   onOpenDashboard: () => void;
@@ -131,16 +152,12 @@ export function EveWorkbench({
 
   useEffect(() => {
     let canceled = false;
-    void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "list" }) })
-      .then((response) => response.json())
-      .then((body: { receipts?: Array<{ id: string; state: string; action: string; detail: string }> }) => {
-        if (!canceled && body.receipts) setReceipts(body.receipts);
-      })
-      .catch(() => undefined);
-    return () => {
-      canceled = true;
-    };
-  }, []);
+    setReceipts([]);
+    if (ownerId) void postOwnerReceipt(ownerId, { operation: "list" }).then((body) => {
+      if (!canceled && body?.receipts) setReceipts(body.receipts);
+    });
+    return () => { canceled = true; };
+  }, [ownerId]);
 
   useEffect(() => {
     let canceled = false;
@@ -199,13 +216,13 @@ export function EveWorkbench({
     const decision = decideComputerAction({ text, halted: workspace.halted, paired: pairedComputer, actor: "eve" });
     if (decision.kind !== "none") {
       setAskReply(decision.message);
-      const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => response.json()).catch(() => null);
+      const recorded = await postOwnerReceipt(ownerId, { operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message });
       if (recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
       return;
     }
     setAskBusy(true);
     setAskReply("EVE is answering.");
-    void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "ask-eve", detail: "Asked EVE a question." }) }).catch(() => undefined);
+    void postOwnerReceipt(ownerId, { operation: "record", state: "PROPOSED", action: "ask-eve", detail: "Asked EVE a question." });
     try {
       const result = await onAsk(text, setAskReply);
       if (!result.ok) {
@@ -214,7 +231,7 @@ export function EveWorkbench({
       }
       setAskReply(result.playbackError ? `${result.text}\n\nAudio: ${result.playbackError}` : result.text);
       setAsk("");
-      const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "EXECUTED", action: "ask-eve", detail: "EVE returned a written answer." }) }).then((response) => response.json()).catch(() => null);
+      const recorded = await postOwnerReceipt(ownerId, { operation: "record", state: "EXECUTED", action: "ask-eve", detail: "EVE returned a written answer." });
       if (recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
     } catch {
       setAskReply("EVE did not finish that reply. Nothing was marked complete.");
