@@ -14,7 +14,7 @@ function buildItems(schedules: readonly ScheduleJob[], suggestions: readonly Sch
   const scheduleItems = schedules.map(job => ({
     id: job.id, kind: "schedule" as const, title: job.name, at: job.nextRunAt,
     status: (job.archivedAt ? "Archived" : job.cancelledAt ? "Cancelled" : job.enabled ? "Active" : "Paused")
-      + (job.kind === "reminder" ? (scheduleRecurrenceLabel(job) ? " · " + scheduleRecurrenceLabel(job) : "") : ""),
+      + (scheduleRecurrenceLabel(job) ? " · " + scheduleRecurrenceLabel(job) : ""),
     detail: job.kind === "reminder" ? (job.reminderText || job.name) + " · " + (job.timeZone || "UTC") : (job.agentId ?? undefined),
   }));
   const draftItems = suggestions.filter(item => item.status === "pending" && item.dueAt).map(item => ({
