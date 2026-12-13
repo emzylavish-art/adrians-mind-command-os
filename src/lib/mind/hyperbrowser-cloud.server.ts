@@ -1,7 +1,7 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import type { Sql } from "../db.ts";
 import { connectorTokenSecretStatus, decryptSecret, encryptSecret } from "./connectors/crypto.ts";
-import { resolveAndPinMcpHostname, pinnedHttpFetch } from "./mcp/http-dns-pin.ts";
+import { isLocalHostname, isPrivateAddressLiteral, resolveAndPinMcpHostname, pinnedHttpFetch } from "./mcp/http-dns-pin.ts";
 import { managedBrowserHeight, managedBrowserWidth, type BrowserInput, type BrowserPhase, type ManagedFrame } from "./managed-browser.ts";
 
 const HYPERBROWSER_API = "https://api.hyperbrowser.ai";
@@ -245,16 +245,27 @@ async function withPage<T>(
     const blocked = { value: false };
     await context.route("**/*", async route => {
       const request = route.request();
+      let target: URL;
+      try {
+        target = new URL(request.url());
+      } catch {
+        blocked.value = true;
+        await route.abort();
+        return;
+      }
+      if ((target.protocol === "http:" || target.protocol === "https:")
+        && (isLocalHostname(target.hostname) || isPrivateAddressLiteral(target.hostname))) {
+        blocked.value = true;
+        await route.abort();
+        return;
+      }
       if (request.isNavigationRequest()) {
         try {
           const frame = request.frame();
-          if (frame.parentFrame() === null) {
-            const target = new URL(request.url());
-            if (target.protocol !== "https:" || target.origin !== origin) {
-              blocked.value = true;
-              await route.abort();
-              return;
-            }
+          if (frame.parentFrame() === null && (target.protocol !== "https:" || target.origin !== origin)) {
+            blocked.value = true;
+            await route.abort();
+            return;
           }
         } catch {
           blocked.value = true;
