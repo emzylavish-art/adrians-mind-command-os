@@ -37,12 +37,13 @@ const healthWorld:Record<string,string>={storage:"infrastructure",connected_exec
  * dashboard health endpoint's 12/minute owner rate limit.
  */
 class NexusAccountChanged extends Error{}
-function useNexusSnapshot(ownerId:string|null){
+function useNexusSnapshot(ownerId:string|null,live:boolean){
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[busy,setBusy]=useState(Boolean(ownerId)),[identityRejected,setIdentityRejected]=useState(false);
   const requestRef=useRef<()=>void>(()=>{});
   const refresh=useCallback(()=>requestRef.current(),[]);
   useEffect(()=>{
     if(!ownerId){setBusy(false);setSnapshot(null);requestRef.current=()=>{};return;}
+    if(!live){setBusy(false);requestRef.current=()=>{};return;}
     let active=true,inFlight=false,queued=false,nextAllowedAt=0;
     let controller:AbortController|null=null,deadlineTimer:ReturnType<typeof setTimeout>|null=null,readTimer:ReturnType<typeof setTimeout>|null=null;
     const schedule=()=>{
@@ -95,7 +96,7 @@ function useNexusSnapshot(ownerId:string|null){
     window.addEventListener(NEXUS_INVALIDATE,schedule);window.addEventListener("focus",schedule);document.addEventListener("visibilitychange",schedule);
     void load();const interval=window.setInterval(schedule,NEXUS_REFRESH_MS);
     return()=>{active=false;requestRef.current=()=>{};controller?.abort();if(deadlineTimer)clearTimeout(deadlineTimer);if(readTimer)clearTimeout(readTimer);window.clearInterval(interval);channel?.close();window.removeEventListener(NEXUS_INVALIDATE,schedule);window.removeEventListener("focus",schedule);document.removeEventListener("visibilitychange",schedule);};
-  },[ownerId]);
+  },[ownerId,live]);
   return {snapshot:identityRejected?null:snapshot,busy,refresh,identityRejected};
 }
 
@@ -160,8 +161,10 @@ function RecordCommands({record,ownerId,revision,control,local,onReceipt,command
 }
 
 function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{ownerId:string|null;localBridge?:NexusLocalBridge;sessionEpoch?:string|null}){
-  const {snapshot,busy,refresh,identityRejected}=useNexusSnapshot(verifiedOwnerId);
+  const [dataMode,setDataMode]=useState<"live"|"standby">("live");
+  const {snapshot,busy,refresh,identityRejected}=useNexusSnapshot(verifiedOwnerId,Boolean(verifiedOwnerId&&dataMode==="live"));
   const ownerId=identityRejected?null:verifiedOwnerId;
+  const activeLive=Boolean(ownerId&&dataMode==="live");
   const local=ownerId&&localBridge?.ownerId===ownerId?localBridge:undefined;
   const [receipts,setReceipts]=useState<SessionReceipt[]>([]),[commandPending,setCommandPending]=useState(false);
   useEffect(()=>{if(identityRejected)setReceipts([]);},[identityRejected]);
@@ -170,7 +173,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const rememberReceipt=(receipt:SessionReceipt)=>{if(sessionActive.current)setReceipts(old=>[receipt,...old].slice(0,10));};
   const beginCommand=()=>{if(flight.current||!sessionActive.current)return false;flight.current=true;setCommandPending(true);return true;};
   const finishCommand=()=>{flight.current=false;if(sessionActive.current){setCommandPending(false);refresh();}};
-  const watchMode=useNexusWatch(ownerId);
+  const watchMode=useNexusWatch(ownerId,activeLive);
   const fleet=useDashboardStatus();const notion=useWorkspaceGraph();
   const publicData=fleet.state.status==="ready"?fleet.state.data:null;
   const [navigation,setNavigation]=useState<string[]>(["nexus"]),[query,setQuery]=useState(""),[graphics,setGraphics]=useState(true);
@@ -207,6 +210,8 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
       if(requestedWorld&&(requestedWorld==="nexus"||isNexusWorld(requestedWorld)))setNavigation(requestedWorld==="nexus"?["nexus"]:["nexus",requestedWorld]);
       const requestedState=params.get("nexusState");
       if(["all","attention","active","observed","saved","unknown"].includes(requestedState??""))setFilter(requestedState as NexusFilter);
+      const requestedTelemetry=params.get("nexusTelemetry");
+      if(requestedTelemetry==="standby")setDataMode("standby");else if(requestedTelemetry==="live")setDataMode("live");
       const requestedMode=params.get("nexusMode");
       if(requestedMode==="list"){setGraphics(false);setAnalysis(false);}
       if(requestedMode==="panels"){setGraphics(true);setAnalysis(false);setMapMode("3d");}
@@ -224,8 +229,9 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     if(destination==="nexus")url.searchParams.delete("nexusWorld");else url.searchParams.set("nexusWorld",destination);
     if(filter==="all")url.searchParams.delete("nexusState");else url.searchParams.set("nexusState",filter);
     url.searchParams.set("nexusMode",analysis?"analytics":!graphics?"list":mapMode==="2d"?"2d":"panels");
+    if(dataMode==="standby")url.searchParams.set("nexusTelemetry","standby");else url.searchParams.delete("nexusTelemetry");
     window.history.replaceState(window.history.state,"",url.pathname+url.search+url.hash);
-  },[destination,filter,graphics,analysis,mapMode]);
+  },[destination,filter,graphics,analysis,mapMode,dataMode]);
   const searchText=query.trim().slice(0,120);
   const metadataCurrent=ownerId&&metadata?.query===searchText?metadata:null;
   useEffect(()=>{
@@ -351,7 +357,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const attention=records.filter(r=>r.state==="attention"||r.state==="unavailable");
   const rootIcon=worldIcon(root.world);
   const RootIcon=rootIcon;
-  const updateLabel=watchMode==="connected"?"Change stream connected":watchMode==="connecting"?"Connecting": "20s refresh";
+  const updateLabel=!activeLive?"Standby · updates paused":watchMode==="connected"?"Change stream connected":watchMode==="connecting"?"Connecting":"20s refresh";
   const notionCount=ownerId&&notion.scope&&notion.graph?.available?notion.graph.pages.length:null;
   const finance=records.find(r=>r.id==="finance:budget");
   const renderRecords=()=> <section className="nexus-panel nexus-record-panel" aria-label="World directory"><div className="nexus-panel-head"><h2><Network size={16}/>{query?"Search results":isRoot?"Explore worlds":"World directory"}</h2><span className="nexus-small">{filtered.length} shown</span></div>{query&&ownerId&&<p className="nexus-muted" role="status">{metadataBusy?"Searching retained metadata…":metadataError|| (metadataCurrent?metadataCurrent.matches+" retained saved-metadata matches · private bodies excluded"+(metadataCurrent.records.length>=200&&metadataCurrent.matches>200?" · Narrow search for further matches.":""):"Search at least two characters for retained metadata.")}</p>}
@@ -371,7 +377,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
         {filterOpen&&<div id="nexus-evidence-filter-options" className="nexus-filter-options" role="listbox" aria-label="Evidence states">
           {([["all","All states"],["attention","Attention"],["active","Recorded active"],["observed","Observed"],["saved","Saved"],["unknown","Unverified"]] as const).map(([value,label])=><button key={value} type="button" role="option" aria-selected={filter===value} onClick={()=>{setFilter(value);setFilterOpen(false);}}>{label}{filter===value?<span aria-hidden="true">✓</span>:null}</button>)}
         </div>}
-      </div><button type="button" disabled={busy||fleet.refreshing} onClick={()=>{refresh();void fleet.refresh();if(ownerId)notion.refresh();}}><RefreshCw size={16}/>{busy||fleet.refreshing?"Checking…":"Refresh"}</button>{ownerId&&<div className="nxa-mode" role="group" aria-label="Dashboard mode"><button type="button" aria-pressed={!analysis} onClick={()=>setAnalysis(false)}><Network size={15}/> Spatial</button><button type="button" aria-pressed={analysis} onClick={()=>{setAnalysis(true);setExpanded(false);}}><ChartNoAxesCombined size={15}/> Analytics</button></div>{graphics&&!analysis&&<div className="nxa-mode" role="group" aria-label="Spatial map rendering"><button type="button" aria-label="3D map" aria-pressed={mapMode==="3d"} onClick={()=>{setMapMode("3d");setExpanded(false);}}>3D</button><button type="button" aria-label="2D map" aria-pressed={mapMode==="2d"} onClick={()=>{setMapMode("2d");setExpanded(false);}}>2D</button></div>}}<button type="button" aria-label={graphics?"List mode":"Panels mode"} title={graphics?"Switch to telemetry table":"Switch to world panels"} aria-pressed={!graphics} onClick={()=>{setAnalysis(false);setGraphics(v=>!v);}}>{graphics?<List size={16}/>:<Network size={16}/>} {graphics?"List":"Panels"}</button><button type="button" aria-pressed={supportOpen} onClick={()=>{setExpanded(false);setSupportOpen(v=>!v);}}><Layers3 size={16}/> Panels</button>{graphics&&!analysis&&<button type="button" aria-pressed={expanded} onClick={()=>setExpanded(v=>!v)} title={expanded?"Restore panels":"Expand 3D scene"} aria-label={expanded?"Restore panels":"Expand 3D scene"}>{expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>}{ownerId&&<button type="button" className="nexus-stop" onClick={()=>{setExpanded(false);setSupportOpen(true);requestAnimationFrame(()=>{safetyRef.current?.scrollIntoView({block:"center"});safetyRef.current?.querySelector("button")?.focus({preventScroll:true});});}}><ShieldAlert size={16}/> Safety</button>}</div>
+      </div><button type="button" disabled={!activeLive||busy||fleet.refreshing} title={!activeLive?"Switch to Live to refresh account sources":undefined} onClick={()=>{refresh();void fleet.refresh();if(ownerId)notion.refresh();}}><RefreshCw size={16}/>{!activeLive?"Standby":busy||fleet.refreshing?"Checking…":"Refresh"}</button>{ownerId&&<div className="nxa-mode" role="group" aria-label="Dashboard mode"><button type="button" aria-pressed={!analysis} onClick={()=>setAnalysis(false)}><Network size={15}/> Spatial</button><button type="button" aria-pressed={analysis} onClick={()=>{setAnalysis(true);setExpanded(false);}}><ChartNoAxesCombined size={15}/> Analytics</button></div>{graphics&&!analysis&&<div className="nxa-mode" role="group" aria-label="Spatial map rendering"><button type="button" aria-label="3D map" aria-pressed={mapMode==="3d"} onClick={()=>{setMapMode("3d");setExpanded(false);}}>3D</button><button type="button" aria-label="2D map" aria-pressed={mapMode==="2d"} onClick={()=>{setMapMode("2d");setExpanded(false);}}>2D</button></div>}}<button type="button" aria-label={graphics?"List mode":"Panels mode"} title={graphics?"Switch to telemetry table":"Switch to world panels"} aria-pressed={!graphics} onClick={()=>{setAnalysis(false);setGraphics(v=>!v);}}>{graphics?<List size={16}/>:<Network size={16}/>} {graphics?"List":"Panels"}</button><button type="button" aria-pressed={supportOpen} onClick={()=>{setExpanded(false);setSupportOpen(v=>!v);}}><Layers3 size={16}/> Panels</button>{graphics&&!analysis&&<button type="button" aria-pressed={expanded} onClick={()=>setExpanded(v=>!v)} title={expanded?"Restore panels":"Expand 3D scene"} aria-label={expanded?"Restore panels":"Expand 3D scene"}>{expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>}{ownerId&&<button type="button" className="nexus-stop" onClick={()=>{setExpanded(false);setSupportOpen(true);requestAnimationFrame(()=>{safetyRef.current?.scrollIntoView({block:"center"});safetyRef.current?.querySelector("button")?.focus({preventScroll:true});});}}><ShieldAlert size={16}/> Safety</button>}</div>
     </div>
     {favorites.length>0&&<div className="nexus-favorites" aria-label="Pinned worlds">{favorites.map(id=>{const w=NEXUS_WORLDS.find(world=>world.id===id)!;return <button key={id} type="button" onClick={()=>navigate(id)}><span style={{background:w.color}}/>{w.name}</button>})}</div>}
     {identityRejected&&<div className="nexus-panel" role="alert">Private sources were cleared after an account verification mismatch. <button type="button" onClick={refresh}>Recheck account</button></div>}
@@ -381,11 +387,12 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
       <div className="nexus-main">
         {analysis&&ownerId?<NexusAnalyticsPanel input={analyticInput} preferredDimension={analysisDimension} onDimension={setAnalysisDimension} onFilter={f=>{setAnalysisFilter(f);setFilter(f.state as NexusFilter);}} onNavigate={navigate} onSpatial={()=>setAnalysis(false)}/>:graphics?(mapMode==="2d"?<NexusConstellation2D scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId}/>:<NexusCanvas scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions}/>):null}
         {query&&renderRecords()}
+        <div className="nexus-kpi-toolbar"><span className="nexus-small">Operational metrics</span><div className="nexus-live-mode" role="group" aria-label="Dashboard telemetry mode"><button type="button" disabled={!ownerId} aria-pressed={activeLive} onClick={()=>setDataMode("live")}>Live</button><button type="button" aria-pressed={!activeLive} onClick={()=>setDataMode("standby")}>Standby</button></div></div>
         <div className="nexus-stats" aria-label="Operational metrics">{counts.map(({name,value,detail,trend,Icon,tone})=><div className="nexus-stat" data-tone={tone} key={name}><span className="nexus-stat-icon"><Icon size={19}/></span><div><span className="nexus-small">{name}</span><strong>{value}</strong><span className="nexus-micro">{detail}</span><KpiSparkline values={trend} label={name+" trend across twelve two-hour bins; last 24 hours; retained evidence only"}/></div></div>)}</div>
 <NexusOperationsPanels history={snapshot?.health?.history??[]} generatedAt={snapshot?.health?.generatedAt} coverage={coverage} onNavigate={navigate}/>
         <NexusBottomTelemetry attention={attention.length} totalRecords={records.length} knowledge={notionCount===null?"—":String(notionCount)} usage={finance?.detail??"Spend not measured"} checkedAt={fmt(snapshot?.checkedAt)} onNavigate={navigate} onRefreshKnowledge={()=>notion.refresh()}/>
         {!query&&renderRecords()}
-        <details className="nexus-panel nexus-source-details"><summary><Database size={15}/> Data freshness & source coverage <ChevronDown size={15}/></summary><div className="nexus-detail-body"><p role="status" className="nexus-muted">{ownerId?(busy?"Checking account sources…":snapshot?"Last attempted check "+fmt(snapshot.checkedAt):"No account snapshot received"):"Public development view · sign in for private operations"} · 20-second backup polling while visible · {watchMode==="connected"?"Database change stream connected":watchMode==="connecting"?"Connecting change stream":"Polling fallback"} · browser write notifications.</p>{publicData&&<p className="nexus-muted">Development snapshot {fmt(publicData.generatedAt)} · {fleet.state.status==="ready"&&fleet.state.stale?"Last good response, stale":"Received response; individual sources may be historical"}</p>}{snapshot?.health?.revision&&<p className="nexus-muted">Production revision {snapshot.health.revision.slice(0,12)}</p>}{snapshot?.unavailable.length?<p className="nexus-muted">Unavailable sources: {snapshot.unavailable.join(", ")}. Missing is not healthy or zero.</p>:null}{snapshot?.partial.length?<p className="nexus-muted">Bounded recent records: {snapshot.partial.join(", ")}. Open native workspaces for full history.</p>:null}<p className="nexus-muted">Records reflect supported sources, not all device state, live trading positions or every provider request. No external provider requests are started by refresh.</p></div></details>
+        <details className="nexus-panel nexus-source-details"><summary><Database size={15}/> Data freshness & source coverage <ChevronDown size={15}/></summary><div className="nexus-detail-body"><p role="status" className="nexus-muted">{ownerId?(busy?"Checking account sources…":snapshot?"Last attempted check "+fmt(snapshot.checkedAt):"No account snapshot received"):"Public development view · sign in for private operations"} · {activeLive?"20-second backup polling while visible":"Automatic updates paused in Standby"} · {watchMode==="connected"?"Database change stream connected":watchMode==="connecting"?"Connecting change stream":"Polling fallback"} · browser write notifications.</p>{publicData&&<p className="nexus-muted">Development snapshot {fmt(publicData.generatedAt)} · {fleet.state.status==="ready"&&fleet.state.stale?"Last good response, stale":"Received response; individual sources may be historical"}</p>}{snapshot?.health?.revision&&<p className="nexus-muted">Production revision {snapshot.health.revision.slice(0,12)}</p>}{snapshot?.unavailable.length?<p className="nexus-muted">Unavailable sources: {snapshot.unavailable.join(", ")}. Missing is not healthy or zero.</p>:null}{snapshot?.partial.length?<p className="nexus-muted">Bounded recent records: {snapshot.partial.join(", ")}. Open native workspaces for full history.</p>:null}<p className="nexus-muted">Records reflect supported sources, not all device state, live trading positions or every provider request. No external provider requests are started by refresh.</p></div></details>
       </div>
       <aside className="nexus-side" aria-label="Operational panels">
         <button type="button" className="nexus-support-toggle" aria-expanded={supportOpen} onClick={()=>setSupportOpen(v=>!v)}><Layers3 size={16}/> Support panels <ChevronDown size={16}/></button>
