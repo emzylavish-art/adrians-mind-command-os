@@ -3,6 +3,7 @@ import { RunCountsView, RunEvidence } from "./run-evidence";
 import { conversationSharePath } from "@/lib/mind/conversation-actions";
 import { BotBuilder } from "@/components/mind/bot-builder";
 import { ScheduleDiscoveryPanel } from "@/components/mind/schedule-discovery-panel";
+import { ScheduleCalendar } from "@/components/mind/schedule-calendar";
 import { zoneIsValid } from "@/lib/mind/schedule-clock";
 import { getBearerToken } from "@/lib/auth/client";
 import { loadMcpWithHttpFallback } from "@/lib/mind/mcp-list-http";
@@ -955,6 +956,7 @@ export function FleetPanel({
           <button type="button" className="mt-auto min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { setScheduleCategory("all"); setScheduleStatus("all"); }}>Clear filters</button>
           <button type="button" className="mt-auto min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => runDueSchedules(prev, new Date().toISOString()))}>Run due schedules</button>
         </div>
+        <ScheduleCalendar schedules={scheduleRows} suggestions={ws.scheduleDiscovery?.suggestions ?? []} timeZone={ws.scheduleDiscovery?.settings.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC"} />
         <ul className="mt-4 space-y-2">
           {ws.schedules.length === 0 && (
             <li className="empty-state">
