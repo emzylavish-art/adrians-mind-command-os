@@ -949,7 +949,7 @@ export function addSchedule(ws: Workspace, name: string, agentId: string | null,
   return { ok: true, ws: { ...ws, schedules: [job, ...ws.schedules] } };
 }
 
-/** An approval-created one-time reminder; it does not require an agent or model call. */
+/** An approval-created reminder; it does not require an agent or model call. */
 export function addReminderSchedule(
   ws: Workspace, name: string, dueAt: string, timeZone = "UTC", reminderText = "", suggestionId?: string, now = stamp(), recurrenceMinutes = 0, recurrenceDays: number[] = [],
   recurrenceKind?: "once" | "interval" | "daily" | "weekly" | "selected_weekdays" | "monthly" | "yearly",
