@@ -162,7 +162,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
         ]
         with patch.object(remote_mcp, "_server", return_value=(
             "https://mcp.example/tools", "secret", config_entry()["servers"]["demo"]
-        )), patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \\
+        )), patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \
                 patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
             result = remote_mcp.list_tools("demo")
         self.assertEqual(result["count"], 1)
@@ -177,7 +177,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
             body=json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}).encode(),
             headers={"Mcp-Session-Id": "session-123\r\nInjected: yes", "MCP-Protocol-Version": "2025-03-26"},
         )
-        with patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \\
+        with patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \
                 patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "session identifier"):
                 remote_mcp._post("https://mcp.example/rpc", "secret", {"jsonrpc": "2.0", "id": 1, "method": "initialize"}, return_metadata=True)
@@ -186,7 +186,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
         payload = {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
         body = ("event: message\ndata: " + json.dumps(payload) + "\n\n").encode()
         FakeConnection.response = FakeResponse(body=body, headers={"Content-Type": "text/event-stream"})
-        with patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \\
+        with patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \
                 patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
             result = remote_mcp._post("https://mcp.example/rpc", "secret", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         self.assertEqual(result, {"ok": True})
@@ -201,7 +201,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
         self.assertTrue(FakeConnection.instances[0].closed)
 
     def test_oversized_request_is_rejected_before_dns_or_network(self):
-        with patch.object(remote_mcp.socket, "getaddrinfo") as lookup, \\
+        with patch.object(remote_mcp.socket, "getaddrinfo") as lookup, \
                 patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "1 MB limit"):
                 remote_mcp._post("https://mcp.example/rpc", "secret", {"data": "x" * remote_mcp.MAX_REQUEST})
