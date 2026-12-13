@@ -210,7 +210,7 @@ type SessionOutcome<T> =
   | { ok: true; value: T; stderr: string }
   | { ok: false; status: "error" | "timeout"; error: string; stderr: string };
 
-const BLOCKED_COMPROMISED_MCP_PACKAGE = /\\bzotero[-_]mcp[-_]server\\b/i;
+const BLOCKED_COMPROMISED_MCP_PACKAGE = /\bzotero[-_]mcp[-_]server\b/i;
 
 function blockedPackageReference(server: StdioServerConfig): boolean {
   return BLOCKED_COMPROMISED_MCP_PACKAGE.test([server.command, ...(server.args ?? [])].join(" "));

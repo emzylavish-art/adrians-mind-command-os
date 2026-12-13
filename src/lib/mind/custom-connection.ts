@@ -103,9 +103,13 @@ function toPublic(server: RegistryRecord): PublicConnection | null {
     auth: server.token || server.tokenEnc || server.id.startsWith("oauth-hyperbrowser-") ? "bearer" : "none",
     // Hyperbrowser credentials are stored in the OAuth grant, not duplicated into the generic MCP registry.
     hasToken: Boolean(server.token || server.tokenEnc || server.id.startsWith("oauth-hyperbrowser-")),
-    state: needsDiscovery ? "unchecked" : (server.state as ConnectionState) || "unchecked",
+    state: ["failed", "unauthorized", "missing_config"].includes(String(server.state))
+      ? server.state as ConnectionState
+      : needsDiscovery ? "unchecked" : (server.state as ConnectionState) || "unchecked",
     operations,
-    error: server.secretUnreadable ? "The saved credential cannot be decrypted. Nothing was called." : needsDiscovery ? "Refresh tools to review the current full definitions before calling this connection." : server.error ?? "",
+    error: server.secretUnreadable ? "The saved credential cannot be decrypted. Nothing was called." :
+      ["failed", "unauthorized", "missing_config"].includes(String(server.state)) ? server.error ?? "" :
+      needsDiscovery ? "Refresh tools to review the current full definitions before calling this connection." : server.error ?? "",
   };
 }
 
@@ -401,6 +405,8 @@ async function publishDiscovery(db: ConnectionDb | null, owner: string, previous
 type McpRefreshDeps = {
   fetch?: FetchLike;
   lookup?: DnsLookupFn;
+  timeoutMs?: number;
+  maxBytes?: number;
   signal?: AbortSignal;
   isHalted?: (owner: string) => boolean | Promise<boolean>;
   now?: () => number;
@@ -449,6 +455,8 @@ export async function refreshMcp(
   const pending = refreshMcpOnce(db, userId, id, {
     fetch: deps.fetch,
     lookup: deps.lookup,
+    timeoutMs: deps.timeoutMs,
+    maxBytes: deps.maxBytes,
     signal: deps.signal,
     isHalted: deps.isHalted,
   });
@@ -496,6 +504,8 @@ export async function refreshMcp(
 async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: string, deps: {
   fetch?: FetchLike;
   lookup?: DnsLookupFn;
+  timeoutMs?: number;
+  maxBytes?: number;
   signal?: AbortSignal;
   isHalted?: (owner: string) => boolean | Promise<boolean>;
 }): Promise<PublicConnection> {
