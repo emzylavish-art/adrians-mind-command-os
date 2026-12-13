@@ -6849,7 +6849,7 @@ ${message.content}`;
           <button ref={navCloseRef} type="button" className="grid size-11 place-items-center rounded-full bg-white/8 md:hidden" aria-label="Close menu" onClick={() => setNavOpen(false)}>
             <span className="icon-x" aria-hidden="true" />
           </button>
-          <button type="button" className="hidden size-11 place-items-center rounded-full bg-white/8 md:grid" aria-label={compactRail ? "Expand sidebar" : "Collapse sidebar"} title={compactRail ? "Expand sidebar" : "Collapse sidebar"} aria-controls="workspace-sidebar" aria-expanded={!compactRail} onClick={() => setRailCollapsed(value => !value)}>
+          <button type="button" className="hidden size-11 place-items-center rounded-full bg-white/8 md:grid" aria-label={compactRail ? "Open sidebar" : "Collapse sidebar"} title={compactRail ? "Open sidebar" : "Collapse sidebar"} aria-controls="workspace-sidebar" aria-expanded={!compactRail} onClick={() => setRailCollapsed(value => !value)}>
             <PanelLeft className="size-4" />
           </button>
         </div>
