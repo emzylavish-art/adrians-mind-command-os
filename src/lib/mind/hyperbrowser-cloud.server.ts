@@ -8,6 +8,28 @@ const HYPERBROWSER_API = "https://api.hyperbrowser.ai";
 const SCREEN = { width: managedBrowserWidth, height: managedBrowserHeight };
 const SESSION_TIMEOUT_MINUTES = 15;
 const MAX_JSON_BYTES = 1_000_000;
+// Hyperbrowser's session-level denyOut policy applies to every browser egress
+// request, including subframes and fetch/XHR/image requests that Playwright's
+// main-frame navigation guard cannot see. Keep public internet access, but
+// deny non-public/reserved IPv4 ranges at the provider network boundary.
+const HYPERBROWSER_DENY_OUT = [
+  "0.0.0.0/8",
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.0.0.0/24",
+  "192.0.2.0/24",
+  "192.88.99.0/24",
+  "192.168.0.0/16",
+  "198.18.0.0/15",
+  "198.51.100.0/24",
+  "203.0.113.0/24",
+  "224.0.0.0/4",
+  "240.0.0.0/4",
+  "255.255.255.255/32",
+] as const;
 
 type SecretRow = { api_key_enc: string };
 type CloudSessionRow = { provider_session_id: string; ws_endpoint_enc: string; live_url_enc: string };
@@ -275,6 +297,8 @@ export function createHyperbrowserCloudWorker(input: {
       const createdReply = await requestHyperbrowser(request, "POST", "/api/session", apiKey, {
         timeoutMinutes: SESSION_TIMEOUT_MINUTES,
         screen: SCREEN,
+        allowInternetAccess: true,
+        denyOut: [...HYPERBROWSER_DENY_OUT],
         useStealth: false,
         useProxy: false,
         solveCaptchas: false,
