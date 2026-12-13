@@ -48,6 +48,7 @@ function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState, en
     env.OPENROUTER_MODEL ?? "",
     env.OPENROUTER_FALLBACK_MODELS ?? "",
     String(Boolean(env.OPENROUTER_API_KEY)),
+    ...state.summaries.map(summary => [summary.chatId, summary.contentHash, summary.updatedAt].join(":")),
     ...messages.map(message => [message.chatId, message.id, message.at, message.text].join(":")),
   ].join("\n");
   return createHash("sha256").update(body).digest("hex");
@@ -138,11 +139,19 @@ function indexedMessages(workspace: Pick<Workspace, "chats" | "scheduleDiscovery
     if (!text) continue;
     messages.push({ id: message.id, chatId: chat.id, chatTitle: clean(chat.title, 100), at: message.at, text, candidate: !!entry.candidate });
   }
-  // The per-account index follows workspace/chat order, not global time. Select the
-  // newest bounded review window across every authorised conversation.
-  return messages
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.chatId.localeCompare(a.chatId) || b.id.localeCompare(a.id))
-    .slice(0, 100)
+  // Reserve review capacity for older messages referenced by conversation summaries
+  // and deterministic candidates, then fill the remaining window with newest messages.
+  const recentSummaryIds = new Set(state.summaries.slice(0, 60).flatMap(summary => summary.recentMessageIds));
+  const newest = [...messages].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.chatId.localeCompare(a.chatId) || b.id.localeCompare(a.id));
+  const priority = messages.filter(message => message.candidate || recentSummaryIds.has(message.id))
+    .sort((a, b) => Number(b.candidate) - Number(a.candidate) || Date.parse(b.at) - Date.parse(a.at));
+  const selected = new Map<string, LocalMessage>();
+  for (const message of priority.slice(0, 50)) selected.set(message.chatId + ":" + message.id, message);
+  for (const message of newest) {
+    if (selected.size >= 100) break;
+    selected.set(message.chatId + ":" + message.id, message);
+  }
+  return [...selected.values()]
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.chatId.localeCompare(b.chatId) || a.id.localeCompare(b.id));
 }
 
@@ -192,6 +201,12 @@ export async function modelAssistScheduleDiscovery(
     return { state: unavailable, inputFingerprint, changed: state.modelStatus !== "unavailable" || state.modelError !== error || state.modelName !== null };
   }
   const payload = {
+    conversations: state.summaries.slice(0, 60).map(summary => ({
+      chatId: summary.chatId, projectId: summary.projectId, title: summary.chatTitle,
+      summary: summary.summary, keywords: summary.keywords, entities: summary.entities,
+      messageCount: summary.messageCount, lastMessageAt: summary.lastMessageAt,
+      recentMessageIds: summary.recentMessageIds,
+    })),
     messages: messages.map(message => ({ id: message.id, chatId: message.chatId, chatTitle: message.chatTitle, at: message.at, text: message.text, deterministicCandidate: message.candidate })),
     existingPendingSuggestions: state.suggestions.filter(item => item.status === "pending").slice(0, 30).map(item => ({
       title: item.title, description: item.description, category: item.category, dueAt: item.dueAt,
@@ -202,6 +217,7 @@ export async function modelAssistScheduleDiscovery(
     "You are a private local assistant that reviews user-authored conversation excerpts for actionable commitments.",
     "Identify concrete tasks, appointments, meetings, deadlines, follow-ups, bills, recurring commitments, travel and events.",
     "Group messages only when they clearly refer to the same commitment. Do not treat questions, hypotheticals, brainstorming, assistant text, or vague wishes as commitments.",
+    "Conversation summaries are background context only and may help connect older discussions. Every suggestion must cite only message IDs present in the messages array; never cite a summary as a source.",
     "Use only supplied message IDs. Never invent dates, times, people, source IDs, or commitments. Do not create schedules.",
     "Return only JSON with shape {\"suggestions\":[{\"sourceMessageIds\":[\"id\"],\"title\":\"short editable title\",\"description\":\"brief context\",\"category\":\"task|meeting|appointment|payment|bill|deadline|follow_up|recurring|travel|event|personal|work|health|finance|purchase|delivery|return|subscription|milestone|application\"}]}",
     "A source message may contain more than one distinct task; use separate suggestions with distinct titles. Maximum 15 suggestions.",
