@@ -279,3 +279,9 @@
 .nexus-2d-overlay .nexus-2d-canvas{height:clamp(220px,34vh,330px)}
 .nexus-2d-overlay .nexus-fallback-worlds{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:560px){.nexus-2d-overlay .nexus-fallback-worlds{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.nexus-2d-canvas-wrap{position:relative;min-width:0}
+.nexus-2d-hover-pill{position:absolute;z-index:2;transform:translate(-50%,-135%);max-width:180px;padding:6px 9px;border:1px solid rgba(167,139,250,.55);border-radius:9999px;background:rgba(15,18,36,.96);color:#f3e8ff;font:600 10px/1.25 "JetBrains Mono",ui-monospace,monospace;white-space:nowrap;pointer-events:none;box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.nexus-2d-expanded{position:fixed!important;inset:10px;z-index:1000;max-height:calc(100dvh - 20px);overflow:auto;box-shadow:0 24px 80px rgba(0,0,0,.75)}
+.nexus-2d-expanded .nexus-2d-canvas{height:clamp(320px,48vh,560px)}
+@media(max-width:560px){.nexus-2d-expanded{inset:6px;max-height:calc(100dvh - 12px)}}
