@@ -13,8 +13,9 @@ function timeLabel(value: string, timeZone: string): string {
 function buildItems(schedules: readonly ScheduleJob[], suggestions: readonly ScheduleSuggestion[]): ScheduleCalendarItem[] {
   const scheduleItems = schedules.map(job => ({
     id: job.id, kind: "schedule" as const, title: job.name, at: job.nextRunAt,
-    status: job.archivedAt ? "Archived" : job.cancelledAt ? "Cancelled" : job.enabled ? "Active" : "Paused",
-    detail: job.kind === "reminder" ? (job.reminderText || job.name) : (job.agentId ?? undefined),
+    status: (job.archivedAt ? "Archived" : job.cancelledAt ? "Cancelled" : job.enabled ? "Active" : "Paused")
+      + (job.kind === "reminder" && job.oneTime === false ? (job.clockWeekday == null ? " · Repeats daily" : " · Repeats weekly") : ""),
+    detail: job.kind === "reminder" ? (job.reminderText || job.name) + " · " + (job.timeZone || "UTC") : (job.agentId ?? undefined),
   }));
   const draftItems = suggestions.filter(item => item.status === "pending" && item.dueAt).map(item => ({
     id: item.id, kind: "suggestion" as const, title: item.title, at: item.dueAt!,
@@ -36,6 +37,7 @@ export function ScheduleCalendar({ schedules, suggestions, timeZone }: { schedul
     : "30-day agenda from " + dayLabel(anchorKey);
   const renderItem = (item: ScheduleCalendarItem) => <div key={item.kind + ":" + item.id} className={`rounded-lg border px-2 py-1 ${item.kind === "suggestion" ? "border-dashed border-accent/60" : "border-line"}`}>
     <p className="truncate text-xs font-semibold">{item.title}</p><p className="text-[11px] text-muted">{timeLabel(item.at, timeZone)} · {item.status}</p>
+    {item.detail ? <p className="line-clamp-2 text-[11px] text-muted">{item.detail}</p> : null}
   </div>;
   return <section className="mt-4 rounded-panel border border-line p-3" aria-labelledby="schedule-calendar-title">
     <div className="flex flex-wrap items-center justify-between gap-2">
