@@ -466,3 +466,19 @@ test("AA069: 2D topology exposes hover labels and full-screen expand/collapse", 
   assert.match(styles, /\.nexus-2d-hover-pill/);
   assert.match(styles, /\.nexus-2d-expanded\{position:fixed/);
 });
+
+
+test("AA070: Controls Bento exposes functional dashboard quick actions", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /aria-haspopup="dialog" aria-expanded=\{controlsOpen\}/);
+  assert.match(commandNexus, /role="dialog" aria-label="Quick controls"/);
+  assert.match(commandNexus, /2D constellation/);
+  assert.match(commandNexus, /setAnalysis\(true\)/);
+  assert.match(commandNexus, /setGraphics\(false\)/);
+  assert.match(commandNexus, /nexus:open-2d-map/);
+  assert.match(canvas, /addEventListener\("nexus:open-2d-map",open2d\)/);
+  assert.match(styles, /\.nexus-controls-popover/);
+  assert.match(styles, /\.nexus-controls-grid/);
+});
