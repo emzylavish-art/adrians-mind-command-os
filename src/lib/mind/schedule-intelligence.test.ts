@@ -72,12 +72,17 @@ test("incremental indexing updates one changed conversation and preserves other 
       id: "m3", role: "user" as const, content: "Remind me to send the revised report tomorrow.", at: "2026-12-11T10:15:00.000Z",
     }],
   };
+  const reviewDue = {
+    ...indexed,
+    scheduleDiscovery: { ...indexed.scheduleDiscovery!, lastReviewedAt: "2026-12-10T00:00:00.000Z" },
+  };
   const incremental = refreshScheduleDiscoveryForChats(
-    { ...indexed, chats: [changedFirst, secondChat] }, ["chat-a"], "2026-12-11T10:20:00.000Z",
+    { ...reviewDue, chats: [changedFirst, secondChat] }, ["chat-a"], "2026-12-11T10:20:00.000Z",
   );
   assert.ok(incremental.scheduleDiscovery?.index.some(entry => entry.chatId === "chat-a" && entry.messageId === "m3"));
   assert.equal(incremental.scheduleDiscovery?.index.find(entry => entry.chatId === "chat-b"), secondEntry);
   assert.equal(incremental.scheduleDiscovery?.summaries.find(summary => summary.chatId === "chat-b"), secondSummary);
+  assert.equal(incremental.scheduleDiscovery?.lastReviewedAt, "2026-12-10T00:00:00.000Z", "a partial refresh must not claim the global review is complete");
   const dentist = incremental.scheduleDiscovery?.suggestions.find(item => item.title.toLowerCase().includes("dentist"));
   assert.equal(dentist?.sources.length, 2, "cross-conversation evidence remains linked after a partial refresh");
 });
