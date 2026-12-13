@@ -236,7 +236,7 @@ try{
   const dimensions=await menu.evaluate(el=>({height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight}));
   assert.ok(dimensions.height<=440,"Controls Bento must stay within 440px");
   assert.ok(dimensions.scrollHeight<=dimensions.clientHeight+1,"Desktop Controls Bento must not scroll");
-  await menu.getByRole("button",{name:"Fleet graph",exact:true}).click();
+  await menu.getByRole("button",{name:/Dashboard.*Fleet graph/}).click();
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor({timeout:10000});
   await nexus.getByRole("button",{name:"Panels",exact:true}).click();
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
