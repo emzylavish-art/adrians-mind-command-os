@@ -123,6 +123,14 @@ test("hosted cloud session starts without a worker URL, blocks external top-leve
   assert.equal(apiCalls[0].method, "POST");
   assert.equal((apiCalls[0].body as { timeoutMinutes: number }).timeoutMinutes, 15);
   assert.equal((apiCalls[0].body as { useProxy: boolean }).useProxy, false);
+  const networkPolicy = apiCalls[0].body as { allowInternetAccess: boolean; denyOut: string[] };
+  assert.equal(networkPolicy.allowInternetAccess, true);
+  for (const range of [
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+    "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
+    "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
+    "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
+  ]) assert.ok(networkPolicy.denyOut.includes(range), `missing private/reserved egress block: ${range}`);
   assert.equal((apiCalls[0].body as { useStealth: boolean }).useStealth, false);
   assert.equal(apiCalls[0].headers["x-api-key"], "hb_test_key_0123456789abcdef");
 
