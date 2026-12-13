@@ -1,5 +1,5 @@
 import { useCallback,useEffect,useMemo,useRef,useState } from "react";
-import { Activity,ArrowLeft,ArrowUpRight,Bot,Box,BrainCircuit,CalendarClock,ChartNoAxesCombined,ChevronDown,CircleAlert,Cloud,Code2,Database,Eye,FolderOpen,Globe,Layers3,Link2,List,Maximize2,MessageSquare,Mic,Minimize2,Network,RefreshCw,Search,ShieldAlert,Target,Wallet,Workflow,Image as ImageIcon,Server,Send, type LucideIcon } from "lucide-react";
+import { Activity,ArrowLeft,ArrowUpRight,Bot,Box,BrainCircuit,CalendarClock,ChartNoAxesCombined,ChevronDown,CircleAlert,Code2,Database,Eye,FolderOpen,Globe,Layers3,Link2,List,Maximize2,MessageSquare,Mic,Minimize2,Network,RefreshCw,Search,ShieldAlert,Target,Wallet,Workflow,Image as ImageIcon,Server,Send, type LucideIcon } from "lucide-react";
 import { nexusEvidence, nexusFilter, nexusCoverage, nexusFreshness, nexusQueueSummary, type NexusFilter } from "@/lib/mind/dashboard/nexus-insights";
 import { advanceNexusTrail,isNexusWorld,nexusViewStorageKey,normalizeNexusView,unavailableSelection } from "@/lib/mind/dashboard/nexus-navigation";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
