@@ -39,7 +39,7 @@ import { resolveAuthDeployment } from "./auth-config.ts";
 import { emailAndPasswordEnabled } from "./email-password";
 import { allowUserCreate, requestHostname } from "./owner-signup";
 import { passkeyConfiguration } from "./passkey-policy";
-import { readAuthSchemaSupport, type AuthSchemaSupport } from "./auth-schema-gate";
+import { readAuthSchemaSupport, type AuthSchemaRow, type AuthSchemaSupport } from "./auth-schema-gate";
 import { accountMailConfiguration } from "./account-mail";
 import { sendAccountMail } from "./account-mail.server";
 import { postgresPool } from "./pg-pool";
