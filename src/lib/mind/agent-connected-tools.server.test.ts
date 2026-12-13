@@ -295,3 +295,58 @@ describe("connected capability revision and classification revocation", () => {
     assert.match(result.text, /permission changed/);
   });
 });
+
+describe("connected capability live revocation gates", () => {
+  it("refuses dispatch after a connection is disabled, becomes unready, or loses its bearer credential", async () => {
+    const saved = connection();
+    const revoked = [
+      connection({ enabled: false }),
+      connection({ state: "failed" }),
+      connection({ hasToken: false }),
+    ];
+    for (const current of revoked) {
+      let listings = 0;
+      let calls = 0;
+      const tools = await createAgentReadOnlyTools("owner-a", db, {
+        list: async (_db, owner) => {
+          assert.equal(owner, "owner-a");
+          return [++listings === 1 ? saved : current];
+        },
+        call: async () => {
+          calls++;
+          throw new Error("A revoked connection must never dispatch.");
+        },
+        isHalted: async () => false,
+      });
+      const result = await tools[0]!.run({ query: "unread" }, signal());
+      assert.equal(listings, 2);
+      assert.equal(calls, 0);
+      assert.equal(result.ok, false);
+      assert.match(result.text, /permission changed/);
+    }
+  });
+
+  it("stops an already-aborted request before re-reading or dispatching a connected tool", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => {
+        listings++;
+        return [saved];
+      },
+      call: async () => {
+        calls++;
+        throw new Error("An aborted request must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const result = await tools[0]!.run({ query: "unread" }, controller.signal);
+    assert.equal(listings, 1);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /stopped before the connected tool ran/);
+  });
+});
