@@ -104,7 +104,9 @@ The currently declared repository-native callable tools are:
 - Model routing should respect owner overrides, capability/cost constraints, configured budgets and stop behavior. If the required route is unavailable, return blocked/partial truthfully rather than silently switching behavior.
 - External sends, publishing, production mutations, credential/permission changes, destructive operations, and merges require explicit authorization. Production/main requires the agreed checks.
 - The intended product spans web, desktop, and later mobile; browser and local-device abilities are separate adapters and must not be marked ready without real access paths.
-- Continuous observation of the deployed website is a distinct observer worker: it may inspect and report findings, but cannot directly mutate production. Findings should be converted into scoped tasks with evidence and an owner.
+- Continuous observation of the deployed website remains a read-only observer. The Production Experience Auditor is different: it audits and fixes evidence-backed issues on a feature branch by default, then runs tests and pushes; neither role mutates production.
+- The Production Improvement Implementer is an optional specialist for larger or parallel evidence-backed tasks, not a mandatory handoff after every audit. The Independent Production Verifier is fresh-context and read-only.
+- The Deep External Research Specialist targets 40–50 minutes when runtime permits, prioritises CVEs/postmortems/incident reports for agents, SaaS/cloud, MCP, databases, queues, schedulers, OAuth and deployments, and produces concise Notion briefs only when the write connector is actually available.
 - Voice, screen/camera, local PC control, semantic RAG, Notion live writes, and other provider/host capabilities must be reported as connected only after an implementation and verification. Existing browser speech, prompt docs, or local-only DB do not prove realtime or cloud capability.
 
 ## CI and verification
