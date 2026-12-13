@@ -405,5 +405,5 @@ test("AA063: Command Nexus applies the requested typography, radius and evidence
   assert.match(styles, /--nx-border-hover:rgba\(255,255,255,\.16\)/);
   assert.match(styles, /--nx-border-active:#8b5cf6/);
   assert.match(styles, /font-family:"Plus Jakarta Sans"/);
-  assert.match(styles, /font-variant-numeric:tabular-nums/);
+  assert.match(styles, /font-variant-numeric:tabular-nums/);\n  assert.match(styles, /grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,215px\),1fr\)\)/);
 });
