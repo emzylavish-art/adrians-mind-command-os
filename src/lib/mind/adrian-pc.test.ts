@@ -51,7 +51,14 @@ describe("Adrian PC", () => {
     assert.ok(ran.output.includes(root));
   });
 
-  it("blocks shell metacharacters and arbitrary evaluation commands", async () => {\n    const root = await mkdtemp(path.join(tmpdir(), "adrian-pc-shell-"));\n    const result = await runAdrianPc({ text: "run command pwd; touch injected.txt", halted: false, root, platform: "linux" });\n    assert.match(result.output, /Blocked: arbitrary shell commands are disabled/);\n    assert.doesNotMatch(result.output, /ran the read-only diagnostic/);\n  });\n\n  it("does not click on Linux", async () => {
+  it("blocks shell metacharacters and arbitrary evaluation commands", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "adrian-pc-shell-"));
+    const result = await runAdrianPc({ text: "run command pwd; touch injected.txt", halted: false, root, platform: "linux" });
+    assert.match(result.output, /Blocked: arbitrary shell commands are disabled/);
+    assert.doesNotMatch(result.output, /ran the read-only diagnostic/);
+  });
+
+  it("does not click on Linux", async () => {
     const result = await runAdrianPc({ text: "click 10 20", halted: false, platform: "linux" });
     assert.match(result.output, /not Windows/);
   });
