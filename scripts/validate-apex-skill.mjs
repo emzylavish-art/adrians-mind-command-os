@@ -10,6 +10,7 @@ const required = [
   ".cursor/rules/apex-engineering.mdc",
   ".windsurf/rules/apex-engineering.md",
   ".clinerules/01-apex-engineering.md",
+  ".windsurfrules",
   "AGENTS.md",
   "APEX_ENGINEERING.md"
 ];
@@ -31,7 +32,7 @@ if (absent.length) {
   console.error("[APEX SKILL] Portable skill is missing required sections:", absent.join(", "));
   process.exit(1);
 }
-for (const file of required.slice(0, 7)) {
+for (const file of required.slice(0, 8)) {
   const body = fs.readFileSync(path.join(root, file), "utf8");
   if (!/apex-engineering/i.test(body) || !/APEX_ENGINEERING\.md|portable skill/i.test(body)) {
     console.error(`[APEX SKILL] ${file} does not point to the canonical contract.`);
