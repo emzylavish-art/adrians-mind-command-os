@@ -48,5 +48,7 @@ jobs:
           bash -n tools/bootstrap/install-github-workspace.sh
           sh -n .githooks/pre-commit
           node -e 'const p = JSON.parse(require("node:fs").readFileSync("package.json", "utf8")); if (p.scripts["apex:guard"] !== "node scripts/apex-guard.mjs --staged" || !p.scripts["apex:install-hook"]) process.exit(1)'
+      - name: Verify host-native APEX skill discovery entry points
+        run: npm run apex:skill:check
       - name: Test the APEX gate itself
         run: node --test scripts/apex-guard.test.mjs
