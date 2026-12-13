@@ -416,3 +416,5 @@
 @container nexus (max-width: 680px) {
   .nexus-list-content-toggle button { padding-inline: 7px; }
 }
+
+.nexus-root .nexus-toolbar-actions > button svg,.nexus-root .nexus-toolbar-actions .nexus-filter-control svg { width: 18px; height: 18px; flex: none; }
