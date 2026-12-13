@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 APEX_SKILL = ROOT / ".agents" / "skills" / "apex-engineering" / "SKILL.md"
 APEX_CONTRACT = ROOT / "APEX_ENGINEERING.md"
+APEX_V3 = ROOT / "APEX_AUTONOMOUS_EXECUTION_V3.md"
 APEX_AGENT_IDS = {"engineering", "production-auditor", "production-implementer", "independent-verifier"}
 APEX_CAPABILITIES = {
     "coding", "refactoring", "implementation", "tests", "ci",
@@ -211,18 +212,21 @@ def invoke(tool_id, payload, manifest):
             or (isinstance(task_text, str) and bool(APEX_TASK_PATTERN.search(task_text)))
         )
         if engineering_context:
-            if not APEX_SKILL.is_file() or not APEX_CONTRACT.is_file():
+            if not APEX_SKILL.is_file() or not APEX_CONTRACT.is_file() or not APEX_V3.is_file():
                 return envelope(
                     "blocked", evidence=evidence,
-                    limitations=["Mandatory APEX skill or canonical APEX_ENGINEERING.md is missing; engineering prompt resolution is blocked."],
+                    limitations=["Mandatory APEX skill, APEX_ENGINEERING.md, or APEX_AUTONOMOUS_EXECUTION_V3.md is missing; engineering prompt resolution is blocked."],
                 )
             prompt_text += "\n\n---\n\n# MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)\n\n"
             prompt_text += APEX_SKILL.read_text(encoding="utf-8")
             prompt_text += "\n\n---\n\n# Canonical APEX Engineering Identity and Execution Contract\n\n"
             prompt_text += APEX_CONTRACT.read_text(encoding="utf-8")
+            prompt_text += "\\n\\n---\\n\\n# Mandatory APEX V3 Autonomous Execution and Anti-Loop Protocol (AUTO-INJECTED)\\n\\n"
+            prompt_text += APEX_V3.read_text(encoding="utf-8")
             evidence.extend([
                 str(APEX_SKILL.relative_to(ROOT)),
                 str(APEX_CONTRACT.relative_to(ROOT)),
+                str(APEX_V3.relative_to(ROOT)),
             ])
         return envelope(
             "ready",
