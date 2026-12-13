@@ -242,6 +242,12 @@ try{
   const compactMenu=page.getByTestId("controls-menu");await compactMenu.waitFor({timeout:10000});
   const panel=compactMenu.getByTestId("nexus-persistence-controls");
   await panel.getByText("ENABLED",{exact:true}).waitFor({timeout:10000});
+  const compactPreferences=compactMenu.getByTestId("nexus-persistence-controls");
+  const fullPreferences=nexus.getByTestId("nexus-persistence-controls");
+  await compactPreferences.getByLabel("Persistence check-in cadence").selectOption("15m");
+  assert.equal(await fullPreferences.getByLabel("Persistence check-in cadence").inputValue(),"15m","Cadence preference must synchronize between the two controls surfaces");
+  await compactPreferences.getByLabel("Persistence duration limit").selectOption("2");
+  assert.equal(await fullPreferences.getByLabel("Persistence duration limit").inputValue(),"2","Duration preference must synchronize between the two controls surfaces");
   const slider=compactMenu.getByTestId("financial-daily-budget-slider");await slider.waitFor({timeout:10000});
   assert.match((await slider.locator("output").innerText()).trim(),/^\$25(?:\.0+)?$/);
   assert.equal(await compactMenu.getByRole("checkbox",{name:"Enforce this daily budget before provider dispatch"}).isChecked(),true);
@@ -265,13 +271,15 @@ try{
   await resumeResponse;
   assert.equal(dispatchPolicy.paused,false,"Resume must clear the durable account dispatch pause");
   await nexus.getByTestId("nexus-persistence-controls").getByText("REQUESTS ENABLED",{exact:true}).waitFor({timeout:10000});
+  const afterPolicy=await compactMenu.evaluate(el=>({height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight}));
+  assert.ok(afterPolicy.height<=440&&afterPolicy.scrollHeight<=afterPolicy.clientHeight+1,"Controls Bento must remain non-scrolling after policy updates");
   await compactMenu.getByRole("button",{name:"Open Emergency Stop confirmation",exact:true}).click();
   const emergency=nexus.getByTestId("nexus-emergency-control");await emergency.waitFor({timeout:10000});
   await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Emergency stop");
   await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Research run");
   await nexus.getByTestId("nexus-enter-run:research-run").click();
   await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:10000});
-  return {globalControlsBento:true,nonScrolling440pxBento:true,fleetGraphNavigation:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,budgetCapSavedToAccountPolicy:true,instancesStayInSync:true,durablePauseResume:true,persistenceSurfacesStayInSync:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
+  return {globalControlsBento:true,nonScrolling440pxBento:true,fleetGraphNavigation:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,budgetCapSavedToAccountPolicy:true,instancesStayInSync:true,durablePauseResume:true,persistenceSurfacesStayInSync:true,cadenceAndDurationPreferencesSync:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
  });
  await runCheck(page,"nexus-owner-minimized-speak-avoids-telemetry",async()=>{
   const nexus=page.getByTestId("command-nexus");
