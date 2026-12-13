@@ -56,9 +56,11 @@ test("sharing remains opt-in for private profile fields", () => {
   const fallback = defaultWorkspaceProfile("Ada");
   assert.equal(fallback.shareBio, false);
   assert.equal(fallback.shareLocation, false);
+  assert.equal(fallback.shareHandle, false);
   const parsed = readWorkspaceProfile(JSON.stringify({ name: "Ada", bio: "Private", location: "Private", shareBio: true }), fallback);
   assert.equal(parsed.shareBio, true);
   assert.equal(parsed.shareLocation, false);
+  assert.equal(parsed.shareHandle, false);
 });
 
 test("profile reader falls back from corrupt saved locale and timezone values", () => {
@@ -67,4 +69,11 @@ test("profile reader falls back from corrupt saved locale and timezone values", 
   assert.equal(parsed.language, fallback.language);
   assert.equal(parsed.timeZone, fallback.timeZone);
   assert.doesNotThrow(() => formatProfileTime(new Date("2026-01-02T13:05:00.000Z"), parsed));
+});
+
+test("profile handle is private unless explicitly included in sharing", () => {
+  const fallback = defaultWorkspaceProfile("Ada");
+  const parsed = readWorkspaceProfile(JSON.stringify({ name: "Ada", handle: "ada" }), fallback);
+  assert.equal(parsed.shareHandle, false);
+  assert.equal(readWorkspaceProfile(JSON.stringify({ name: "Ada", handle: "ada", shareHandle: true }), fallback).shareHandle, true);
 });
