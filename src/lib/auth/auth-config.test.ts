@@ -6,13 +6,6 @@ import { resolveAuthDeployment } from "./auth-config.ts";
 const hostedDefaults = { GROK_PROJECT_ID: "project-123", VERCEL: "1", VERCEL_ENV: "production" };
 
 test("workspace preview uses only an injected client secret", () => {
-  const invalidBaseURL = resolveAuthDeployment({
-    ...hostedDefaults, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
-    DATABASE_URL: "postgres://db.example.test/mind", BETTER_AUTH_URL: "http://adrians-mind.vercel.app",
-    BETTER_AUTH_SECRET: "a-production-secret-that-is-at-least-32-characters",
-  });
-  assert.equal(invalidBaseURL.storageReady, false);
-  assert.equal(invalidBaseURL.federatedConfigured, false);
   const missingSecret = resolveAuthDeployment({});
   assert.equal(missingSecret.workspacePreview, true);
   assert.equal(missingSecret.clientId, PREVIEW_CLIENT_ID);
@@ -46,6 +39,13 @@ test("hosted deployments require per-app credentials and durable Postgres", () =
   });
   assert.equal(missingBaseURL.storageReady, false);
   assert.equal(missingBaseURL.federatedConfigured, false);
+  const invalidBaseURL = resolveAuthDeployment({
+    ...hostedDefaults, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
+    DATABASE_URL: "postgres://db.example.test/mind", BETTER_AUTH_URL: "http://adrians-mind.vercel.app",
+    BETTER_AUTH_SECRET: "a-production-secret-that-is-at-least-32-characters",
+  });
+  assert.equal(invalidBaseURL.storageReady, false);
+  assert.equal(invalidBaseURL.federatedConfigured, false);
   const missingSecret = resolveAuthDeployment({
     ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
     DATABASE_URL: "postgres://db.example.test/mind", BETTER_AUTH_URL: "https://adrians-mind.vercel.app",
