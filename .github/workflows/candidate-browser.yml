@@ -142,10 +142,10 @@ jobs:
           node-version: '24.24.0'
           cache: npm
       - run: npm ci
+      - name: Install Playwright Chromium for extension-backed zoom
+        run: npx playwright install chromium
       - name: Verify 200 percent Chromium page zoom
         run: |
-          export BROWSER_EXECUTABLE_PATH="$(command -v google-chrome)"
-          test -x "$BROWSER_EXECUTABLE_PATH"
           test -x "$(command -v xvfb-run)"
           xvfb-run -a node scripts/visual/run-c3-fixture.mjs
         env:
