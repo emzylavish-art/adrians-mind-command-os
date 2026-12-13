@@ -163,7 +163,10 @@ try{
  });
  await runCheck(page,"nexus-owner-live-standby-pauses-automatic-refresh",async()=>{
   const nexus=page.getByTestId("command-nexus");
-  await nexus.getByText(/Last attempted check/).waitFor({timeout:10000});
+  await page.waitForFunction(()=>{
+   const button=[...document.querySelectorAll('[data-testid="command-nexus"] button')].find(item=>item.textContent?.trim()==="Refresh");
+   return Boolean(button&&!button.disabled);
+  },{timeout:10000});
   const mode=nexus.getByRole("group",{name:"Dashboard telemetry mode"});
   const before=healthReads;
   await mode.getByRole("button",{name:"Standby",exact:true}).click();
@@ -183,7 +186,6 @@ try{
   const nexus=page.getByTestId("command-nexus");
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
   const menu=page.getByTestId("controls-menu");await menu.waitFor({timeout:10000});
-  const panel=menu.getByTestId("nexus-persistence-controls");
   const dimensions=await menu.evaluate(el=>({height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight}));
   assert.ok(dimensions.height<=440,"Controls Bento must stay within 440px");
   assert.ok(dimensions.scrollHeight<=dimensions.clientHeight+1,"Desktop Controls Bento must not scroll");
