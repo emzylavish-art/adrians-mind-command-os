@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Clock3, Gauge, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { getBearerToken } from "@/lib/auth/client";
+import { FinancialControls } from "@/components/mind/financial-controls";
 
-type Preferences = { budgetCap: number; cadence: "15m" | "30m" | "1h" | "milestone"; durationHours: 1 | 2 | 4 | 8 };
+type Preferences = { cadence: "15m" | "30m" | "1h" | "milestone"; durationHours: 1 | 2 | 4 | 8 };
 type DispatchPolicy = { paused: boolean; dailyLimit: number; revision: number; usedToday: number };
-const defaults: Preferences = { budgetCap: 25, cadence: "30m", durationHours: 4 };
+const defaults: Preferences = { cadence: "30m", durationHours: 4 };
 const keyFor = (ownerId: string) => "adrian:nexus:persistence-preferences:v1:" + ownerId;
 function readPreferences(ownerId: string): Preferences {
   try {
@@ -12,7 +13,6 @@ function readPreferences(ownerId: string): Preferences {
     if (!raw) return defaults;
     const value = JSON.parse(raw) as Partial<Preferences>;
     return {
-      budgetCap: typeof value.budgetCap === "number" && value.budgetCap >= 5 && value.budgetCap <= 100 ? value.budgetCap : defaults.budgetCap,
       cadence: value.cadence === "15m" || value.cadence === "30m" || value.cadence === "1h" || value.cadence === "milestone" ? value.cadence : defaults.cadence,
       durationHours: value.durationHours === 1 || value.durationHours === 2 || value.durationHours === 4 || value.durationHours === 8 ? value.durationHours : defaults.durationHours,
     };
@@ -69,15 +69,14 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety }: { ownerId: s
       setPolicyNotice(error instanceof Error ? error.message : "The account dispatch policy could not be changed.");
     } finally { setPolicyBusy(false); }
   };
-  return <section className="nexus-panel nexus-persistence" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
+  return <><section className="nexus-panel nexus-persistence" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
     <div className="nexus-panel-head"><h2><ShieldCheck size={17}/> Persistence Mode</h2><span className="nexus-tag" data-state={policy?.paused ? "attention" : policy ? "observed" : "unknown"}>{policy ? policy.paused ? "REQUESTS PAUSED" : "REQUESTS ENABLED" : "POLICY UNAVAILABLE"}</span></div>
-    <p className="nexus-muted">Budget, cadence and duration below are saved dashboard preferences, not billing enforcement or a scheduler. Pause/resume uses the existing durable account-wide provider-dispatch policy.</p>
-    <div className="nexus-persistence-budget"><div><span><Gauge size={14}/> Max Budget Cap preference</span><strong>${preferences.budgetCap.toFixed(0)}</strong></div><input aria-label="Max Budget Cap preference" type="range" min="5" max="100" step="5" value={preferences.budgetCap} onChange={event => update({ budgetCap: Number(event.target.value) })}/><div className="nexus-persistence-scale"><span>$5</span><span>$100</span></div></div>
+    <p className="nexus-muted">Cadence and duration are saved dashboard preferences, not a scheduler. Pause/resume uses the durable account-wide provider-dispatch policy. Daily request limits count dispatch attempts; monetary limits below use the separate owner-approved USD reservation policy.</p>
     <div className="nexus-persistence-options">
       <label><span><Clock3 size={13}/> Check-in cadence</span><select aria-label="Persistence check-in cadence" value={preferences.cadence} onChange={event => update({ cadence: event.target.value as Preferences["cadence"] })}><option value="15m">Every 15m</option><option value="30m">Every 30m</option><option value="1h">Hourly</option><option value="milestone">On milestone</option></select></label>
       <label><span><SlidersHorizontal size={13}/> Duration limit</span><select aria-label="Persistence duration limit" value={String(preferences.durationHours)} onChange={event => update({ durationHours: Number(event.target.value) as Preferences["durationHours"] })}><option value="1">1 hour</option><option value="2">2 hours</option><option value="4">4 hours</option><option value="8">8 hours</option></select></label>
     </div>
     <div className="nexus-persistence-actions"><button type="button" disabled={!policy || policyBusy} onClick={() => void updateDispatchPolicy()}>{policyBusy ? "Updating…" : policy?.paused ? "Resume provider requests" : "Pause provider requests"}</button><button type="button" className="nexus-stop" onClick={onOpenSafety}>Emergency controls</button></div>
     <p className="nexus-micro" role="status">{policy ? policy.usedToday + " / " + policy.dailyLimit + " provider requests reserved today · durable account policy" : "Account dispatch policy has not been verified."} {policyNotice}</p>
-  </section>;
+  </section><FinancialControls /></>;
 }
