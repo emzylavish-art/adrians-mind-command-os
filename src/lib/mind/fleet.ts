@@ -1032,7 +1032,8 @@ export function updateReminderSchedule(
   if (!zoneIsValid(input.timeZone)) return { ok: false, error: "Enter a valid time zone." };
   if (![ "in_app", "push", "email", "both" ].includes(input.notificationMethod)) return { ok: false, error: "Choose a valid reminder notification method." };
   const recurrence = input.recurrenceKind;
-  const days = [...new Set(input.recurrenceDays ?? [])].sort((a,b) => a-b);
+  const rawDays = input.recurrenceDays ?? [];
+  const days = [...new Set(rawDays)].sort((a,b) => a-b);
   const minutes = input.recurrenceMinutes;
   if (![ "once", "interval", "daily", "weekly", "selected_weekdays", "monthly", "yearly" ].includes(recurrence)
     || (recurrence === "once" ? minutes !== 0
@@ -1040,6 +1041,7 @@ export function updateReminderSchedule(
       : recurrence === "daily" ? minutes !== 1440
       : recurrence === "weekly" || recurrence === "selected_weekdays" ? minutes !== 10_080
       : recurrence === "monthly" || recurrence === "yearly" ? minutes !== 1440 : true)
+    || rawDays.length !== days.length
     || (recurrence === "selected_weekdays" ? !days.length || days.length > 7 || days.some(day => !Number.isInteger(day) || day < 0 || day > 6)
       : days.length > 0)) {
     return { ok: false, error: "Choose a supported reminder recurrence and valid weekdays." };
