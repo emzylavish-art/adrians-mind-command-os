@@ -27,8 +27,8 @@ test("profile reader rejects malformed values and bounds untrusted saved fields"
   assert.equal(parsed.handle.length, 40);
   assert.equal(parsed.bio.length, 280);
   assert.equal(parsed.location.length, 100);
-  assert.equal(parsed.language.length, 35);
-  assert.equal(parsed.timeZone.length, 80);
+  assert.equal(parsed.language, fallback.language);
+  assert.equal(parsed.timeZone, fallback.timeZone);
   assert.deepEqual(parsed.projects, ["ok"]);
   assert.equal(parsed.avatar, undefined);
 });
