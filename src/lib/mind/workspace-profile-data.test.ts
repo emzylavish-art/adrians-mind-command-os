@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultWorkspaceProfile, readWorkspaceProfile, validateWorkspaceProfile } from "./workspace-profile-data.ts";
+import { defaultWorkspaceProfile, formatProfileDate, formatProfileTime, readWorkspaceProfile, validateWorkspaceProfile } from "./workspace-profile-data.ts";
 
 test("profile migration preserves existing name and handle while adding safe defaults", () => {
   const fallback = defaultWorkspaceProfile("Ada");
@@ -39,4 +39,24 @@ test("profile validation rejects invalid language and timezone values", () => {
   assert.equal(validateWorkspaceProfile({ ...profile, timeZone: "Mars/Olympus" }), "Enter a valid IANA time zone, such as America/New_York.");
   assert.equal(validateWorkspaceProfile({ ...profile, name: " " }), "Enter a display name.");
   assert.equal(validateWorkspaceProfile(profile), undefined);
+});
+
+test("profile date and time formats are applied to profile activity labels", () => {
+  const profile = defaultWorkspaceProfile("Ada");
+  assert.equal(formatProfileDate("2026-12-13", profile), "12/13/2026");
+  assert.equal(formatProfileDate("2026-12-13", { ...profile, dateFormat: "DD/MM/YYYY" }), "13/12/2026");
+  assert.equal(formatProfileDate("2026-12-13", { ...profile, dateFormat: "YYYY-MM-DD" }), "2026-12-13");
+  assert.equal(formatProfileDate("not-a-date", profile), "not-a-date");
+  const at = new Date("2026-01-02T13:05:00.000Z");
+  assert.equal(formatProfileTime(at, { ...profile, timeZone: "UTC", timeFormat: "24h" }), "13:05");
+  assert.equal(formatProfileTime(at, { ...profile, timeZone: "UTC", timeFormat: "12h" }), "1:05 PM");
+});
+
+test("sharing remains opt-in for private profile fields", () => {
+  const fallback = defaultWorkspaceProfile("Ada");
+  assert.equal(fallback.shareBio, false);
+  assert.equal(fallback.shareLocation, false);
+  const parsed = readWorkspaceProfile(JSON.stringify({ name: "Ada", bio: "Private", location: "Private", shareBio: true }), fallback);
+  assert.equal(parsed.shareBio, true);
+  assert.equal(parsed.shareLocation, false);
 });
