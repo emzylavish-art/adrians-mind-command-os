@@ -31,7 +31,7 @@ function parseOutput(value: string): ModelOutput | null {
     })) };
   } catch { return null; }
 }
-function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState): string {
+function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState, env: NodeJS.ProcessEnv): string {
   const body = [
     state.settings.scope,
     state.settings.selectedChatIds.join(","),
@@ -42,6 +42,12 @@ function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState): s
     state.settings.modelId,
     state.settings.fallbackModels.join(","),
     String(state.settings.localOnly),
+    env.LOCAL_MODEL_URL ?? "",
+    env.OLLAMA_MODEL ?? "",
+    env.OLLAMA_FALLBACK_MODELS ?? "",
+    env.OPENROUTER_MODEL ?? "",
+    env.OPENROUTER_FALLBACK_MODELS ?? "",
+    String(Boolean(env.OPENROUTER_API_KEY)),
     ...messages.map(message => [message.chatId, message.id, message.at, message.text].join(":")),
   ].join("\n");
   return createHash("sha256").update(body).digest("hex");
@@ -140,10 +146,10 @@ function indexedMessages(workspace: Pick<Workspace, "chats" | "scheduleDiscovery
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.chatId.localeCompare(b.chatId) || a.id.localeCompare(b.id));
 }
 
-export function scheduleModelInputFingerprint(workspace: Pick<Workspace, "chats" | "scheduleDiscovery">): string | null {
+export function scheduleModelInputFingerprint(workspace: Pick<Workspace, "chats" | "scheduleDiscovery">, env: NodeJS.ProcessEnv = process.env): string | null {
   const state = normalizeScheduleDiscovery(workspace.scheduleDiscovery);
   const messages = indexedMessages(workspace, state);
-  return messages.length ? fingerprint(messages, state) : null;
+  return messages.length ? fingerprint(messages, state, env) : null;
 }
 
 export type ScheduleModelAssistResult = {
@@ -170,19 +176,19 @@ export async function modelAssistScheduleDiscovery(
     const idle = { ...state, modelStatus: "idle" as const, modelName: null, modelError: null };
     return { state: idle, inputFingerprint: null, changed: idle.modelStatus !== state.modelStatus || state.modelName !== null || state.modelError !== null };
   }
-  const inputFingerprint = fingerprint(messages, state);
+  const inputFingerprint = fingerprint(messages, state, env);
   if (state.modelReviewedFingerprint === inputFingerprint && state.modelStatus === "ready") return { state, inputFingerprint, changed: false };
   const lastAttempt = state.modelReviewedAt ? Date.parse(state.modelReviewedAt) : Number.NaN;
-  if ((state.modelStatus === "unavailable" || state.modelStatus === "error") && Number.isFinite(lastAttempt) && Date.parse(now) - lastAttempt < 6 * 60 * 60 * 1000) return { state, inputFingerprint, changed: false };
+  if ((state.modelStatus === "unavailable" || state.modelStatus === "error") && state.modelReviewedFingerprint === inputFingerprint && Number.isFinite(lastAttempt) && Date.parse(now) - lastAttempt < 15 * 60 * 1000) return { state, inputFingerprint, changed: false };
   const provider = state.settings.localOnly ? "ollama" : state.settings.modelProvider;
   if (provider === "ollama" && !(dependencies.isLocal ?? isLocalConsultRunner)(env.LOCAL_MODEL_URL)) {
     const error = "No loopback Ollama runner is configured on this worker. Rules-only discovery remains active.";
-    const unavailable = { ...state, modelReviewedAt: now, modelStatus: "unavailable" as const, modelName: null, modelError: error };
+    const unavailable = { ...state, modelReviewedAt: now, modelReviewedFingerprint: inputFingerprint, modelStatus: "unavailable" as const, modelName: null, modelError: error };
     return { state: unavailable, inputFingerprint, changed: state.modelStatus !== "unavailable" || state.modelError !== error || state.modelName !== null };
   }
   if (provider === "openrouter" && !env.OPENROUTER_API_KEY?.trim()) {
     const error = "OpenRouter is selected for schedule review, but OPENROUTER_API_KEY is not configured. Rules-only discovery remains active.";
-    const unavailable = { ...state, modelReviewedAt: now, modelStatus: "unavailable" as const, modelName: null, modelError: error };
+    const unavailable = { ...state, modelReviewedAt: now, modelReviewedFingerprint: inputFingerprint, modelStatus: "unavailable" as const, modelName: null, modelError: error };
     return { state: unavailable, inputFingerprint, changed: state.modelStatus !== "unavailable" || state.modelError !== error || state.modelName !== null };
   }
   const payload = {
@@ -239,10 +245,10 @@ export async function modelAssistScheduleDiscovery(
       };
       return { state: next, inputFingerprint, changed: true };
     } catch (error) {
-      errors.push(modelName + ": " + (error instanceof Error ? error.message : "local model request failed"));
+      errors.push(modelName + ": " + (error instanceof Error ? error.message : provider + " model request failed"));
     }
   }
   const error = clean(errors.join(" | "), 300) || "No configured " + provider + " model returned a valid response.";
-  const failed = { ...state, modelReviewedAt: now, modelStatus: "error" as const, modelName: null, modelError: error };
+  const failed = { ...state, modelReviewedAt: now, modelReviewedFingerprint: inputFingerprint, modelStatus: "error" as const, modelName: null, modelError: error };
   return { state: failed, inputFingerprint, changed: state.modelStatus !== "error" || state.modelError !== error || state.modelName !== null };
 }
