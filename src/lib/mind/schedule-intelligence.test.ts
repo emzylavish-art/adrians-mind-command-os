@@ -21,6 +21,40 @@ test("conversation discovery is disabled by default and stores no conversation i
   assert.equal(next.scheduleDiscovery?.suggestions.length, 0);
 });
 
+
+test("conversation summaries are scoped, incremental, and removed when their source conversation is excluded", () => {
+  const base = withChats([
+    { id: "m1", content: "Discuss the Oak Bridge proposal with Alex on Monday.", at: "2026-12-11T10:00:00.000Z" },
+    { id: "m2", content: "Send the revised proposal to Alex before Friday.", at: "2026-12-11T11:00:00.000Z" },
+  ]);
+  const first = refreshScheduleDiscovery(base, "2026-12-11T12:00:00.000Z");
+  const summary = first.scheduleDiscovery?.summaries[0];
+  assert.equal(first.scheduleDiscovery?.summaries.length, 1);
+  assert.equal(summary?.chatId, "chat-a");
+  assert.equal(summary?.messageCount, 2);
+  assert.match(summary?.summary ?? "", /revised proposal/);
+  assert.ok(summary?.keywords.includes("proposal"));
+  assert.ok(summary?.entities.includes("Oak Bridge"));
+  const unchanged = refreshScheduleDiscovery(first, "2026-12-11T12:01:00.000Z");
+  assert.equal(unchanged.scheduleDiscovery?.summaries[0]?.updatedAt, summary?.updatedAt);
+  const edited = { ...first, chats: first.chats.map(chat => ({ ...chat, messages: chat.messages.map(message => message.id === "m2" ? { ...message, content: "Send the final contract to Alex before Friday." } : message) })) };
+  const refreshed = refreshScheduleDiscovery(edited, "2026-12-11T12:02:00.000Z");
+  assert.notEqual(refreshed.scheduleDiscovery?.summaries[0]?.contentHash, summary?.contentHash);
+  const excluded = refreshScheduleDiscovery({ ...refreshed, chats: [] }, "2026-12-11T12:03:00.000Z");
+  assert.equal(excluded.scheduleDiscovery?.summaries.length, 0);
+});
+
+test("conversation summaries follow selected-project privacy scope and clear when discovery is disabled", () => {
+  const base = withChats([{ id: "m1", content: "Discuss the project delivery next week.", at: "2026-12-11T10:00:00.000Z" }], { scope: "selected" });
+  const projectChat = { ...base.chats[0]!, id: "project-chat", projectId: "project-a" };
+  const standalone = { ...base.chats[0]!, id: "standalone-chat" };
+  const selected = updateScheduleDiscoverySettings({ ...base, chats: [projectChat, standalone] }, { scope: "selected", selectedProjectIds: ["project-a"] });
+  const indexed = refreshScheduleDiscovery(selected, "2026-12-11T11:00:00.000Z");
+  assert.deepEqual(indexed.scheduleDiscovery?.summaries.map(summary => summary.chatId), ["project-chat"]);
+  const disabled = refreshScheduleDiscovery(updateScheduleDiscoverySettings(indexed, { scope: "disabled" }), "2026-12-11T12:00:00.000Z");
+  assert.equal(disabled.scheduleDiscovery?.summaries.length, 0);
+});
+
 test("an explicit relative commitment becomes an approval-only suggestion", () => {
   const ws = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
   const next = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
