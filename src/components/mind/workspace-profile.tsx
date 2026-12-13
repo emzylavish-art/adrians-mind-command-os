@@ -75,7 +75,7 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto, de
   }, [account.id, account.isDevFallback, account.displayName, profileRetry]);
   const [preview, setPreview] = useState(false);
   const [interval, setInterval] = useState<ChartInterval>("Daily");
-  const stats = useMemo(() => profileActivity(workspace, interval), [workspace.usage, workspace.runs, interval]);
+  const stats = useMemo(() => profileActivity(workspace, interval, Date.now(), profile.timeZone), [workspace.usage, workspace.runs, interval, profile.timeZone]);
   const insights = useMemo(() => profileInsights(workspace), [workspace.chats, workspace.runs]);
   const max = Math.max(...stats.buckets.map(bucket => bucket.known), 1);
   const projects = workspace.projects.filter(project => !project.archived && project.lifecycle !== "archived");
@@ -160,10 +160,10 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto, de
     {!account.isDevFallback && <AccountPhotoSettings state={accountPhoto} />}
     <h3 className="font-semibold">Workspace activity</h3>
     <dl className="grid grid-cols-2 gap-2 md:grid-cols-5">{summary.map(([label, value]) => <div className="rounded-panel border border-line p-3" key={label}><dt className="text-xs text-muted">{label}</dt><dd className="font-semibold">{value}</dd></div>)}</dl>
-    <section className="rounded-panel border border-line p-4"><h3 className="font-semibold">Token activity</h3><p className="mb-2 text-xs text-muted">Last 84 UTC days from retained workspace receipts. {stats.missing} receipts have incomplete token counts.</p><p className="text-xs text-muted">Display preview: {formatProfileDate(new Date().toISOString().slice(0, 10), profile)} · {formatProfileTime(new Date(), profile)} ({profile.timeZone})</p>
+    <section className="rounded-panel border border-line p-4"><h3 className="font-semibold">Token activity</h3><p className="mb-2 text-xs text-muted">Last 84 days in {profile.timeZone} from retained workspace receipts. {stats.missing} receipts have incomplete token counts.</p><p className="text-xs text-muted">Display preview: {formatProfileDate(new Date().toISOString().slice(0, 10), profile)} · {formatProfileTime(new Date(), profile)} ({profile.timeZone})</p>
       <div role="group" aria-label="Chart interval" className="flex flex-wrap gap-1">{(["Daily", "Weekly", "Cumulative"] as const).map(value => <button className={control + " aria-pressed:bg-fg aria-pressed:text-bg"} type="button" key={value} aria-pressed={interval === value} onClick={() => setInterval(value)}>{value}</button>)}</div>
       <div className="mt-3 flex h-20 items-end gap-px" aria-hidden="true">{stats.buckets.map(bucket => <span key={bucket.date} className="min-w-0 flex-1 rounded-t-sm" style={{ height: Math.max(2, 100 * bucket.known / max) + "%", backgroundColor: bucket.known ? "var(--accent, currentColor)" : "currentColor", opacity: bucket.known ? 1 : .16 }} />)}</div>
-      <details className="mt-2 text-xs"><summary className="cursor-pointer py-2">Read chart values</summary><div className="max-h-52 overflow-auto"><table><thead><tr><th>Period (UTC)</th><th>Known tokens</th><th>Receipts</th><th>Incomplete receipts</th></tr></thead><tbody>{stats.buckets.map(bucket => <tr key={bucket.date}><td>{formatProfileDate(bucket.date, profile)}{interval === "Weekly" && " – " + formatProfileDate(bucket.end, profile)}</td><td>{bucket.known}</td><td>{bucket.receipts}</td><td>{bucket.partial}</td></tr>)}</tbody></table></div></details>
+      <details className="mt-2 text-xs"><summary className="cursor-pointer py-2">Read chart values</summary><div className="max-h-52 overflow-auto"><table><thead><tr><th>Period ({profile.timeZone})</th><th>Known tokens</th><th>Receipts</th><th>Incomplete receipts</th></tr></thead><tbody>{stats.buckets.map(bucket => <tr key={bucket.date}><td>{formatProfileDate(bucket.date, profile)}{interval === "Weekly" && " – " + formatProfileDate(bucket.end, profile)}</td><td>{bucket.known}</td><td>{bucket.receipts}</td><td>{bucket.partial}</td></tr>)}</tbody></table></div></details>
     </section>
     <section className="rounded-panel border border-line p-4">
       <h3 className="font-semibold">Top plugins</h3>
