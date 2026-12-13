@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,11 @@ class PocketTTSBackend:
         self._voices = self._load_profiles()
         if self._model is not None:
             self._initialize_states()
+        elif self._load_enabled:
+            try:
+                self._ensure_model()
+            except RuntimeError:
+                pass
 
     def _path(self, voice_id: str, suffix: str) -> Path:
         if not VOICE_ID_RE.fullmatch(voice_id):
@@ -240,7 +246,7 @@ class PocketTTSBackend:
             "voice_id": voice_id,
             "name": (name or "Voice")[:64],
             "profile_id": (profile_id or "")[:128] or None,
-            "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
         self._voices[voice_id] = profile
         self._voice_states[voice_id] = voice_state
