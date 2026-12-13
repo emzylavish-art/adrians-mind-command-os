@@ -25,7 +25,7 @@ test("task record must be part of current change set, preventing stale-record re
   assert.equal(isRecordCurrent(record, [record, "src/feature.ts"]), true);
   assert.equal(isRecordCurrent(record, ["src/feature.ts"]), false);
 });
-test("record cannot claim unrelated or stale changed files", () => {
+test("record paths normalize Windows separators", () => {\n  assert.deepEqual(validateRecord(validRecord(["scripts\\\\apex-guard.mjs"]), ["scripts/apex-guard.mjs"]), []);\n});\ntest("record cannot claim unrelated or stale changed files", () => {
   assert.ok(validateRecord(validRecord(["scripts/apex-guard.mjs", "old/file.ts"]), ["scripts/apex-guard.mjs"]).some((item) => item.includes("outside this change set")));
 });
 test("deleted engineering paths remain classified and must be recorded", () => assert.equal(isEngineeringFile("src/removed-feature.ts"), true));
