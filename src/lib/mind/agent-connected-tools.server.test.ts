@@ -529,6 +529,37 @@ describe("registered connected read capabilities", () => {
     assert.equal((await noteTool.run({ query: "missing" }, signal())).text, "search_notes: No matching notes.");
   });
 
+  it("rechecks owner tool permissions at dispatch after a tool was registered", async () => {
+    const initial = emptyWorkspace();
+    initial.projects.push({ id: "project-1", name: "Lake", description: "", createdAt: "2026-01-01T00:00:00.000Z" });
+    initial.toolPermissions = { list_project_tasks: true };
+    let refreshes = 0;
+    const tools = createAgentWorkspaceReadTools(initial, {
+      refresh: async () => {
+        refreshes++;
+        const current = { ...initial, toolPermissions: { list_project_tasks: false } };
+        return current;
+      },
+      isHalted: async () => false,
+    });
+    const taskTool = tools.find(tool => tool.name === "list_project_tasks")!;
+    const result = await taskTool.run({}, signal());
+    assert.equal(refreshes, 1);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /turned off/);
+  });
+
+  it("fails closed when the current owner workspace cannot be refreshed", async () => {
+    const initial = emptyWorkspace();
+    const tools = createAgentWorkspaceReadTools(initial, {
+      refresh: async () => { throw new Error("storage unavailable"); },
+      isHalted: async () => false,
+    });
+    const result = await tools.find(tool => tool.name === "search_notes")!.run({ query: "private" }, signal());
+    assert.equal(result.ok, false);
+    assert.match(result.text, /could not be verified/);
+  });
+
   it("uses workspace tool permissions and rejects unexpected local capability arguments", async () => {
     const ws = emptyWorkspace();
     ws.projects.push({ id: "project-1", name: "Lake", description: "", createdAt: "2026-01-01T00:00:00.000Z" });
