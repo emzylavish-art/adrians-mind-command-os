@@ -535,7 +535,7 @@ it("supports selected weekdays, hourly and custom interval reminders", () => {
 
 
 it("creates monthly and yearly reminders with calendar-safe recurrence", () => {
-  const monthly = addReminderSchedule(emptyWorkspace(), "Month end", "2026-01-31T15:30:00.000Z", "America/New_York", "", "monthly", NOW, 1440, [], "monthly");
+  const monthly = addReminderSchedule(emptyWorkspace(), "Month end", "2026-01-31T15:30:00.000Z", "America/New_York", "", "monthly", "2026-01-01T00:00:00.000Z", 1440, [], "monthly");
   assert.equal(monthly.ok, true);
   if (monthly.ok) {
     assert.equal(monthly.job.clockDayOfMonth, 31);
