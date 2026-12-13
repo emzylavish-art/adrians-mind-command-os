@@ -279,4 +279,31 @@ try{
   return {touchSpatialNavigation:true,back:true,analyticsTouch:true,layoutWidth:true};
  });
  await mobile.close();
+ const fallbackContext=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:"block"});await attach(fallbackContext);
+ await fallbackContext.addInitScript(()=>{
+  const native=HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext=function(type,...args){
+   if(type==="webgl"||type==="webgl2"||type==="experimental-webgl")return null;
+   return native.call(this,type,...args);
+  };
+ });
+ const fallbackPage=await fallbackContext.newPage();await fallbackPage.goto(origin+"/dashboard",{waitUntil:"domcontentloaded"});
+ await runCheck(fallbackPage,"nexus-owner-automatic-webgl-fallback",async()=>{
+  const nexus=fallbackPage.getByTestId("command-nexus"),fallback=nexus.locator(".nexus-2d-fallback");
+  await fallback.waitFor({timeout:30000});
+  await nexus.getByText("WebGL is unavailable. The 2D map keeps all 18 worlds navigable.",{exact:true}).waitFor({timeout:30000});
+  assert.equal(await fallback.locator(".nexus-fallback-worlds button").count(),18,"automatic fallback must expose all 18 worlds");
+  await fallback.locator('canvas[data-map-ready="true"]').waitFor();
+  const rings=fallback.getByRole("group",{name:"Ring focus"});
+  await rings.getByRole("button",{name:"Inner",exact:true}).click();
+  assert.equal(await rings.getByRole("button",{name:"Inner",exact:true}).getAttribute("aria-pressed"),"true");
+  await rings.getByRole("button",{name:"All",exact:true}).click();
+  await fallback.getByRole("button",{name:"Zoom in"}).click();
+  await fallback.getByRole("button",{name:"Reset",exact:true}).click();
+  await fallback.getByRole("button",{name:/Trading/}).click();
+  await nexus.getByRole("heading",{name:"Trading World",exact:true}).waitFor();
+  await snapTop(fallbackPage,"nexus-owner-automatic-webgl-fallback");
+  return {webglUnavailableDetected:true,allEighteenWorldsAccessible:true,ringFocus:true,zoomAndReset:true,worldNavigation:true};
+ });
+ await fallbackContext.close();
 }finally{await browser.close();writeFileSync(resolve(output,"nexus-owner-report.json"),JSON.stringify(report,null,2));if(report.failures.length)process.exitCode=1;}
