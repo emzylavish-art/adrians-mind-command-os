@@ -109,10 +109,12 @@ try{
    assert.equal(Math.round(after.y),Math.round(before.y),"Search results must not push the topology map down the page");
    await search.fill("");
    await nexus.getByRole("button",{name:"2D map",exact:true}).click();
+   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusMode")==="2d");
    const twoD=nexus.getByRole("region",{name:"2D Neural Constellation"});
    await twoD.waitFor({timeout:10000});
    assert.equal(await twoD.locator(".nexus-2d-directory").getByRole("button").count(),18,"The selectable 2D map must expose all 18 worlds");
    await nexus.getByRole("button",{name:"3D map",exact:true}).click();
+   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusMode")==="panels");
    await scene.locator("canvas").waitFor({timeout:10000});
    return {customDarkFilter:true,allStatesReachable:true,escapeCloses:true,searchKeepsTopologyPosition:true,independent2DMap:true,all18WorldsAccessible:true,returnTo3D:true};
   });
