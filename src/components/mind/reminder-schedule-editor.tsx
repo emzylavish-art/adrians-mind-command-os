@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import type { ScheduleJob } from "@/lib/mind/fleet";
 import type { ReminderScheduleEdit } from "@/lib/mind/fleet";
 import { scheduleDateTimeInput, scheduleDateTimeToIso } from "@/lib/mind/schedule-intelligence";
@@ -33,7 +33,7 @@ export function ReminderScheduleEditor({ job, onSave }: {
 
   if (!editing) return <button type="button" className="mt-2 min-h-10 rounded-panel border border-line px-3 text-sm" disabled={!!job.cancelledAt || !!job.archivedAt} onClick={() => { setError(""); setEditing(true); }}>Edit reminder</button>;
 
-  function submit(event: React.FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const dueAt = scheduleDateTimeToIso(dueInput, timeZone);
     if (!dueAt) { setError("Enter a valid date, time and IANA time zone."); return; }
