@@ -157,7 +157,7 @@ async function finishNotificationClaim(sql: Sql, target: Target, event: Workspac
       [target.id, target.user_id, target.channel, target.preference_revision],
     );
     let outcome: DeliveryOutcome = "rejected";
-    if (account && control?.halted === false && current && deliveryAllowed(event, prefs, at)) {
+    if (account && control?.halted === false && current && deliveryAllowed(event, prefs, at, target.channel)) {
       try {
         if (target.channel === "email" && transports.email && account.emailVerified && current.destination === account.email) {
           outcome = await transports.email.send(account.email, `adrian-${target.id}-${hash}`);
@@ -195,7 +195,7 @@ export async function runNotificationPass(sql: Sql, transports: NotificationTran
     const floor = Math.max(Date.parse(target.enabled_at), now.getTime() - DAY_MS);
     const candidates = recent.filter(notice => {
       const at = Date.parse(notice.at);
-      return at > floor && at <= now.getTime() && deliveryAllowed(notice, prefs, now);
+      return at > floor && at <= now.getTime() && deliveryAllowed(notice, prefs, now, target.channel);
     }).slice(0, 48).map(notice => ({ notice, hash: digest(notice.id) }));
     if (!candidates.length) continue;
     const covered = new Set((await sql.query<{ event_hash: string }>(
