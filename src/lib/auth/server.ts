@@ -36,7 +36,7 @@ import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { getCookie } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
 import { ensureDbReady, getPglite } from "../db";
-import { resolveDatabaseUrl } from "../env.server.ts";
+import { resolveAuthDeployment } from "./auth-config.ts";
 import { emailAndPasswordEnabled } from "./email-password";
 import { allowUserCreate, requestHostname } from "./owner-signup";
 import { passkeyConfiguration } from "./passkey-policy";
@@ -52,7 +52,6 @@ import {
   GROK_ISSUER_DEFAULT,
   PREVIEW_ALLOWED_HOSTS,
   PREVIEW_CLIENT_ID,
-  PREVIEW_CLIENT_SECRET,
 } from "./preview";
 
 /**
@@ -80,20 +79,16 @@ const env = (key: string): string | undefined => {
   return value ? value : undefined;
 };
 
-// Explicit off-switch. The deployer sets `VITE_AUTH_ENABLED=true` when it
-// provisions auth; set it to "false" to force auth off everywhere (dev user).
-const authDisabled = env("VITE_AUTH_ENABLED") === "false";
-
-// Broker federation creds: the deployer injects a per-app client when deployed;
-// otherwise fall back to the shared live-preview client, which the broker accepts
-// for any `*.grok-sandbox.com` callback (see `./preview`).
+// Preview credentials are deliberately scoped to the sandbox. Hosted deployments
+// require their own client pair and durable Postgres before Better Auth is ready.
+const authDeployment = resolveAuthDeployment(process.env);
+const authDisabled = !authDeployment.enabled;
 const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
-const grokClientId = env("GROK_AUTH_CLIENT_ID") ?? PREVIEW_CLIENT_ID;
-const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ?? PREVIEW_CLIENT_SECRET;
+const grokClientId = authDeployment.clientId;
+const grokClientSecret = authDeployment.clientSecret;
 
-/** True when federated sign-in is active (real auth is enforced). */
-export const authConfigured =
-  !authDisabled && Boolean(grokClientId && grokClientSecret);
+/** True only when the correct client credentials and storage exist for this mode. */
+export const authConfigured = authDeployment.configured;
 
 // This app's own Better Auth origin. When deployed the deployer injects the
 // public URL. In the sandbox live preview there's no fixed URL (each preview gets
@@ -106,7 +101,7 @@ const passkeys = passkeyConfiguration(process.env);
 const accountMail = accountMailConfiguration(process.env);
 // Explicit `string[]` (not a readonly tuple) — Better Auth's DynamicBaseURLConfig
 // requires a mutable `allowedHosts: string[]`.
-const previewAllowedHosts: string[] = [...PREVIEW_ALLOWED_HOSTS];
+const previewAllowedHosts: string[] = authDeployment.workspacePreview ? [...PREVIEW_ALLOWED_HOSTS] : [];
 // Local `npm run dev` (port 8080 contract). Browsers may send Origin as any of
 // these for the same server — trusting only `localhost` rejects `127.0.0.1` and
 // breaks email/password with "Invalid origin".
@@ -139,7 +134,7 @@ const trustedOrigins: string[] = [...new Set([
   ...runtimeVercelHosts.map((host) => `https://${host}`),
 ])];
 
-const databaseUrl = resolveDatabaseUrl(process.env);
+const databaseUrl = authDeployment.databaseUrl;
 
 // Static broker OAuth endpoints (skip OIDC discovery on every sign-in / callback).
 // Discovery would cost an extra network hop to the broker before the popup can
