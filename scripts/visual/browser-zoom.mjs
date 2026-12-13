@@ -66,8 +66,9 @@ try {
     await warmup.reload({ waitUntil: "domcontentloaded" });
     await ready(warmup).waitFor({ timeout: 15_000 });
   }
-  await warmup.close();
-  page = await context.newPage();
+  // Keep the persistent context's only tab open; closing its last page can
+  // terminate Chromium before the zoom verification page is created.
+  page = warmup;
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const url = `${origin}/?section=chat&chat=${chatId}`;
