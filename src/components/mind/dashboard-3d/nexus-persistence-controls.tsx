@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Clock3, Gauge, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { getBearerToken } from "@/lib/auth/client";
 
-type Preferences = { budgetCap: number; cadence: "15m" | "30m" | "1h" | "milestone"; durationHours: 1 | 2 | 4 | 8; paused: boolean };
-const defaults: Preferences = { budgetCap: 25, cadence: "30m", durationHours: 4, paused: false };
+type Preferences = { budgetCap: number; cadence: "15m" | "30m" | "1h" | "milestone"; durationHours: 1 | 2 | 4 | 8 };
+type DispatchPolicy = { paused: boolean; dailyLimit: number; revision: number; usedToday: number };
+const defaults: Preferences = { budgetCap: 25, cadence: "30m", durationHours: 4 };
 const keyFor = (ownerId: string) => "adrian:nexus:persistence-preferences:v1:" + ownerId;
 function readPreferences(ownerId: string): Preferences {
   try {
@@ -13,30 +15,69 @@ function readPreferences(ownerId: string): Preferences {
       budgetCap: typeof value.budgetCap === "number" && value.budgetCap >= 5 && value.budgetCap <= 100 ? value.budgetCap : defaults.budgetCap,
       cadence: value.cadence === "15m" || value.cadence === "30m" || value.cadence === "1h" || value.cadence === "milestone" ? value.cadence : defaults.cadence,
       durationHours: value.durationHours === 1 || value.durationHours === 2 || value.durationHours === 4 || value.durationHours === 8 ? value.durationHours : defaults.durationHours,
-      paused: value.paused === true,
     };
   } catch { return defaults; }
 }
+async function requestDispatchPolicy(method: "GET" | "POST", body?: { paused: boolean; dailyLimit: number; expectedRevision: number }) {
+  const token = getBearerToken();
+  const response = await fetch("/api/mind/dispatch-policy", {
+    credentials: "same-origin",
+    method,
+    headers: { ...(token ? { authorization: "Bearer " + token } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw new Error(result.error || "Account dispatch policy is unavailable.");
+  return result.policy as DispatchPolicy | undefined;
+}
 
-/** Owner-scoped dashboard preferences. They are deliberately not represented as an execution budget or scheduler. */
+/** Owner-scoped preferences plus the existing durable provider-dispatch pause control. */
 export function NexusPersistenceControls({ ownerId, onOpenSafety }: { ownerId: string; onOpenSafety: () => void }) {
   const [preferences, setPreferences] = useState<Preferences>(defaults);
   const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
-  useEffect(() => { setLoadedOwner(null); setPreferences(readPreferences(ownerId)); setLoadedOwner(ownerId); }, [ownerId]);
+  const [policy, setPolicy] = useState<DispatchPolicy | null>(null);
+  const [policyBusy, setPolicyBusy] = useState(false);
+  const [policyNotice, setPolicyNotice] = useState("");
+  useEffect(() => {
+    setLoadedOwner(null);
+    setPreferences(readPreferences(ownerId));
+    setLoadedOwner(ownerId);
+  }, [ownerId]);
   useEffect(() => {
     if (loadedOwner !== ownerId) return;
     try { localStorage.setItem(keyFor(ownerId), JSON.stringify(preferences)); } catch { /* browser storage may be unavailable */ }
   }, [ownerId, preferences, loadedOwner]);
+  useEffect(() => {
+    let alive = true;
+    setPolicy(null);
+    setPolicyNotice("");
+    void requestDispatchPolicy("GET").then(value => { if (alive && value) setPolicy(value); }).catch(error => { if (alive) setPolicyNotice(error instanceof Error ? error.message : "Account dispatch policy is unavailable."); });
+    return () => { alive = false; };
+  }, [ownerId]);
   const update = (patch: Partial<Preferences>) => setPreferences(current => ({ ...current, ...patch }));
+  const updateDispatchPolicy = async () => {
+    if (!policy || policyBusy) return;
+    setPolicyBusy(true);
+    setPolicyNotice("");
+    try {
+      await requestDispatchPolicy("POST", { paused: !policy.paused, dailyLimit: policy.dailyLimit, expectedRevision: policy.revision });
+      const refreshed = await requestDispatchPolicy("GET");
+      if (!refreshed) throw new Error("The saved policy could not be re-read.");
+      setPolicy(refreshed);
+      setPolicyNotice(refreshed.paused ? "New provider requests are paused for this account." : "Provider request dispatch is resumed for this account.");
+    } catch (error) {
+      setPolicyNotice(error instanceof Error ? error.message : "The account dispatch policy could not be changed.");
+    } finally { setPolicyBusy(false); }
+  };
   return <section className="nexus-panel nexus-persistence" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
-    <div className="nexus-panel-head"><h2><ShieldCheck size={17}/> Persistence Mode</h2><span className="nexus-tag" data-state={preferences.paused ? "attention" : "observed"}>{preferences.paused ? "PREFERENCES PAUSED" : "PREFERENCES ONLY"}</span></div>
-    <p className="nexus-muted">Dashboard policy preferences for this account. These values are saved in this browser; they do not enforce billing limits, start jobs, or change scheduler execution.</p>
+    <div className="nexus-panel-head"><h2><ShieldCheck size={17}/> Persistence Mode</h2><span className="nexus-tag" data-state={policy?.paused ? "attention" : policy ? "observed" : "unknown"}>{policy ? policy.paused ? "REQUESTS PAUSED" : "REQUESTS ENABLED" : "POLICY UNAVAILABLE"}</span></div>
+    <p className="nexus-muted">Budget, cadence and duration below are saved dashboard preferences, not billing enforcement or a scheduler. Pause/resume uses the existing durable account-wide provider-dispatch policy.</p>
     <div className="nexus-persistence-budget"><div><span><Gauge size={14}/> Max Budget Cap preference</span><strong>${preferences.budgetCap.toFixed(0)}</strong></div><input aria-label="Max Budget Cap preference" type="range" min="5" max="100" step="5" value={preferences.budgetCap} onChange={event => update({ budgetCap: Number(event.target.value) })}/><div className="nexus-persistence-scale"><span>$5</span><span>$100</span></div></div>
     <div className="nexus-persistence-options">
       <label><span><Clock3 size={13}/> Check-in cadence</span><select aria-label="Persistence check-in cadence" value={preferences.cadence} onChange={event => update({ cadence: event.target.value as Preferences["cadence"] })}><option value="15m">Every 15m</option><option value="30m">Every 30m</option><option value="1h">Hourly</option><option value="milestone">On milestone</option></select></label>
       <label><span><SlidersHorizontal size={13}/> Duration limit</span><select aria-label="Persistence duration limit" value={String(preferences.durationHours)} onChange={event => update({ durationHours: Number(event.target.value) as Preferences["durationHours"] })}><option value="1">1 hour</option><option value="2">2 hours</option><option value="4">4 hours</option><option value="8">8 hours</option></select></label>
     </div>
-    <div className="nexus-persistence-actions"><button type="button" onClick={() => update({ paused: !preferences.paused })}>{preferences.paused ? "Resume preferences" : "Pause preferences"}</button><button type="button" className="nexus-stop" onClick={onOpenSafety}>Emergency controls</button></div>
-    <p className="nexus-micro" role="status">Saved locally · {preferences.cadence === "milestone" ? "Milestone check-ins" : preferences.cadence + " check-ins"} · {preferences.durationHours}h preference window · not a live execution receipt.</p>
+    <div className="nexus-persistence-actions"><button type="button" disabled={!policy || policyBusy} onClick={() => void updateDispatchPolicy()}>{policyBusy ? "Updating…" : policy?.paused ? "Resume provider requests" : "Pause provider requests"}</button><button type="button" className="nexus-stop" onClick={onOpenSafety}>Emergency controls</button></div>
+    <p className="nexus-micro" role="status">{policy ? policy.usedToday + " / " + policy.dailyLimit + " provider requests reserved today · durable account policy" : "Account dispatch policy has not been verified."} {policyNotice}</p>
   </section>;
 }
