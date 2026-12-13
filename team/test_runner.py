@@ -169,6 +169,31 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("## 12. Definition of done", result["result"]["prompt"])
         self.assertIn("APEX_ENGINEERING.md", result["evidence"])
 
+
+    def test_apex_skill_auto_injected_for_production_coding_agents(self):
+        for agent_id in ("production-auditor", "production-implementer"):
+            code, result = call({
+                "operation": "invoke", "tool_id": "team.agent.resolve",
+                "input": {"agent_id": agent_id},
+            })
+            self.assertEqual(code, 0)
+            self.assertEqual(result["status"], "ready", result)
+            prompt = result["result"]["prompt"]
+            self.assertIn("MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)", prompt)
+            self.assertIn("GitHub and website-tool behavior", prompt)
+            self.assertIn("## 12. Definition of done", prompt)
+            self.assertIn(".agents/skills/apex-engineering/SKILL.md", result["evidence"])
+
+    def test_apex_skill_auto_injected_for_github_tool_tasks(self):
+        code, result = call({
+            "operation": "invoke", "tool_id": "team.agent.resolve",
+            "input": {"task": "Use GitHub to inspect and implement a repository fix", "capabilities": ["source_inventory"]},
+        })
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "ready", result)
+        self.assertIn("MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)", result["result"]["prompt"])
+        self.assertIn(".agents/skills/apex-engineering/SKILL.md", result["evidence"])
+
     def test_production_and_research_roles_are_registered_with_safe_contracts(self):
         manifest = json.loads((ROOT / "team" / "manifest.json").read_text())
         agents = {agent["id"]: agent for agent in manifest["agents"]}
