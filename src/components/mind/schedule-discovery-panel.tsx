@@ -28,6 +28,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
 
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [titles, setTitles] = useState<Record<string, string>>({});
+  const [recurrences, setRecurrences] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
   const pending = state.suggestions.filter(item => item.status === "pending");
   const selectable = ws.chats.filter(chat => !chat.temporary).sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
@@ -53,7 +54,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
     const title = (titles[suggestionId] ?? suggestion.title).trim();
     if (!title) { setError("Give this reminder a title before approving it."); return; }
     setWs(previous => {
-      const created = addReminderSchedule(previous, title, dueAt, suggestion.timeZone, suggestion.description, suggestion.id, now);
+      const created = addReminderSchedule(previous, title, dueAt, suggestion.timeZone, suggestion.description, suggestion.id, now, recurrences[suggestionId] ?? 0);
       if (!created.ok) { setError(created.error); return previous; }
       setError("");
       return setScheduleSuggestionStatus(created.ws, suggestionId, "approved", now, created.job.id);
@@ -177,7 +178,12 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
               </p>)}
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" disabled={ws.halted || !input} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" onClick={() => approve(suggestion.id)}>Approve one-time reminder</button>
+              <label className="mt-3 block text-xs font-semibold text-muted">Repeat
+                <select aria-label={"Reminder recurrence for " + suggestion.title} value={recurrences[suggestion.id] ?? 0} onChange={event => setRecurrences(prev => ({ ...prev, [suggestion.id]: Number(event.target.value) }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg">
+                  <option value={0}>Does not repeat</option><option value={1440}>Every day</option><option value={10080}>Every week</option>
+                </select>
+              </label>
+              <button type="button" disabled={ws.halted || !input} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" onClick={() => approve(suggestion.id)}>Approve reminder</button>
               <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-sm" disabled={!onAskAdrian} onClick={() => onAskAdrian?.([
                 "Review this schedule suggestion using the quoted source evidence.",
                 "Do not create or change any schedule. Explain whether the sources refer to one real obligation, distinguish explicit dates from inferred ones, identify missing details and possible conflicts, and recommend an appropriate reminder only if the evidence supports it.",
