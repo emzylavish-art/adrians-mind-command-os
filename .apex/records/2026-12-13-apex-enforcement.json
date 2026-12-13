@@ -15,7 +15,7 @@
     "Pull-request validation requires the task record to be modified in the latest commit, preventing reuse after later code changes."
   ],
   "implementation": {
-    "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring; hardened deletion detection, instruction-file coverage, record schema/exactness, and workflow dispatch validation. The PR validator also requires the record to be refreshed in the final commit.",
+    "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring; hardened deletion detection, instruction-file coverage, record schema/exactness, and workflow dispatch validation. The PR validator also requires the record to be refreshed in the final commit. Latest-commit record freshness uses NUL-safe Git path parsing.",
     "files": [
       "scripts/apex-guard.mjs",
       "scripts/apex-guard.test.mjs",
@@ -40,7 +40,8 @@
     "sh -n .githooks/pre-commit — GitHub Actions syntax check",
     "Node package.json script assertion — GitHub Actions syntax check",
     "Remote GitHub file readback and final-head check-run inspection",
-    "Latest-commit task-record freshness validation — APEX PR gate"
+    "Latest-commit task-record freshness validation — APEX PR gate",
+    "NUL-safe changed-path parsing for latest-commit freshness — APEX PR gate"
   ],
   "risks": "A local Git hook can be deliberately bypassed. The GitHub Actions status check only becomes a hard merge blocker after a repository administrator configures the exact apex-engineering-gate check as required in branch protection/rulesets. Connected GitHub permissions have not allowed branch-protection administration. Repository instructions cannot compel arbitrary hosted models that ignore them or are not using this repository."
 }
