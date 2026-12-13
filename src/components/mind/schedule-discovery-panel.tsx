@@ -140,6 +140,18 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
         <span>Last index: {state.lastIndexedAt ? new Date(state.lastIndexedAt).toLocaleString() : "Not run"}</span>
         <span>Last review: {state.lastReviewedAt ? new Date(state.lastReviewedAt).toLocaleString() : "Not run"}</span>
       </div>
+      {state.summaries.length > 0 ? <details className="mt-3 rounded-panel border border-line p-3">
+        <summary className="min-h-11 cursor-pointer text-sm font-semibold">Conversation context index ({state.summaries.length})</summary>
+        <p className="mb-2 text-xs text-muted">Recent user-authored context digests. These help connect older conversations; source messages are still required for every suggestion.</p>
+        <ul className="max-h-72 space-y-2 overflow-y-auto">
+          {state.summaries.slice(0, 20).map(summary => <li key={summary.chatId} className="border-t border-line pt-2">
+            <p className="text-sm font-medium">{summary.chatTitle || "Untitled conversation"}</p>
+            <p className="text-xs text-muted">{summary.messageCount.toLocaleString()} user messages · {summary.lastMessageAt ? new Date(summary.lastMessageAt).toLocaleString() : "No timestamp"}</p>
+            <p className="mt-1 text-sm">{summary.summary}</p>
+            {summary.keywords.length ? <p className="mt-1 text-xs text-muted">Topics: {summary.keywords.slice(0, 8).join(" · ")}</p> : null}
+          </li>)}
+        </ul>
+      </details> : null}
       <p className="mt-2 text-xs text-muted">Privacy: indexing is off until enabled. Only your selected account scope is scanned. Rule-based extraction always runs. Model-assisted review is opt-in and defaults to local-only Ollama; if the selected provider is unavailable, rule-based suggestions remain. A detected date or task is evidence for review, not proof of your intent.</p>
       {pending.length ? <ul className="mt-3 space-y-3">
         {pending.map(suggestion => {
