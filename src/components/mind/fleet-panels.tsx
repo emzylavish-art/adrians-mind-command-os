@@ -4,6 +4,7 @@ import { conversationSharePath } from "@/lib/mind/conversation-actions";
 import { BotBuilder } from "@/components/mind/bot-builder";
 import { ScheduleDiscoveryPanel } from "@/components/mind/schedule-discovery-panel";
 import { ScheduleCalendar } from "@/components/mind/schedule-calendar";
+import { scheduleRecurrenceLabel } from "@/lib/mind/schedule-calendar";
 import { zoneIsValid } from "@/lib/mind/schedule-clock";
 import { getBearerToken } from "@/lib/auth/client";
 import { loadMcpWithHttpFallback } from "@/lib/mind/mcp-list-http";
@@ -974,9 +975,9 @@ export function FleetPanel({
             <li key={job.id} id={`schedule-${job.id}`} tabIndex={-1} className="dense-card p-3 text-sm">
               <p className="font-semibold">{job.name}</p>
               <p className="text-sm">{isReminder ? "Reminder: " + (job.reminderText || job.name) : "Task: " + (job.instruction || job.name)}</p>
-              <p className="text-sm text-muted">{isReminder ? "One-time reminder. Due events are recorded in the in-app activity inbox; push/email delivery follows your notification settings." : "Runs in an open browser or a running local schedule worker."}</p>
-              <p className="mt-1 text-sm text-muted">{job.archivedAt ? "Archived" : job.cancelledAt ? "Cancelled" : job.enabled ? (blocked ? "Blocked" : "On") : "Off"} · {isReminder ? "One-time reminder" : bot?.name ?? "No bot assigned"}</p>
-              {isReminder ? <p className="text-sm text-muted">{job.lastStatus === "ran" ? "Completed once" : "Due once at"} · <time dateTime={job.lastRunAt ?? job.nextRunAt}>{new Date(job.lastRunAt ?? job.nextRunAt).toLocaleString()}</time></p> : <p className="text-sm text-muted">{job.clockHour == null ? `Every ${job.intervalMinutes} minutes` : `Daily at ${String(job.clockHour).padStart(2, "0")}:${String(job.clockMinute ?? 0).padStart(2, "0")} ${job.timeZone || "UTC"}`}</p>}
+              <p className="text-sm text-muted">{isReminder ? (scheduleRecurrenceLabel(job) ?? "One-time reminder") + ". Due events appear in the in-app activity inbox; delivery: " + (job.notificationMethod === "push" ? "push" : job.notificationMethod === "email" ? "email" : job.notificationMethod === "both" ? "push and email" : job.notificationMethod === "in_app" ? "in-app only" : "your notification settings") + "." : "Runs in an open browser or a running local schedule worker."}</p>
+              <p className="mt-1 text-sm text-muted">{job.archivedAt ? "Archived" : job.cancelledAt ? "Cancelled" : job.enabled ? (blocked ? "Blocked" : "On") : "Off"} · {isReminder ? (scheduleRecurrenceLabel(job) ?? "One-time reminder") : bot?.name ?? "No bot assigned"}</p>
+              {isReminder ? <p className="text-sm text-muted">{job.lastStatus === "ran" ? (job.oneTime === false ? "Last delivered" : "Completed once") : (job.oneTime === false ? "Next occurrence" : "Due once at")} · <time dateTime={job.lastRunAt ?? job.nextRunAt}>{new Date(job.lastRunAt ?? job.nextRunAt).toLocaleString()}</time></p> : <p className="text-sm text-muted">{job.clockHour == null ? `Every ${job.intervalMinutes} minutes` : `Daily at ${String(job.clockHour).padStart(2, "0")}:${String(job.clockMinute ?? 0).padStart(2, "0")} ${job.timeZone || "UTC"}`}</p>}
               {blocked ? <p className="text-sm text-danger">{bot?.archived ? "Agent archived" : "Agent unavailable"}</p> : <p className="text-sm text-muted">Next due in your local time <time dateTime={job.nextRunAt}>{new Date(job.nextRunAt).toLocaleString()}</time></p>}
               {job.chatId && ws.chats.some((chat) => chat.id === job.chatId) && <a className="underline" href={conversationSharePath(job.chatId, ["chat"])}>Open conversation</a>}
               {job.lastQueuedRunId && <p>Last occurrence: {ws.runs.find((run) => run.id === job.lastQueuedRunId)?.state ?? "Run record unavailable"}</p>}
@@ -1018,7 +1019,7 @@ export function FleetPanel({
                 </select>
               </label>}
               <div className="mt-2 flex flex-wrap gap-2">
-                <button type="button" disabled={!!job.cancelledAt || !!job.archivedAt || (!job.enabled && (blocked || ws.halted || (isReminder && job.lastStatus === "ran")))} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, !job.enabled))}>{job.enabled ? "Turn off" : "Turn on for next occurrence"}</button>
+                <button type="button" disabled={!!job.cancelledAt || !!job.archivedAt || (!job.enabled && (blocked || ws.halted || (isReminder && job.oneTime !== false && job.lastStatus === "ran")))} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, !job.enabled))}>{job.enabled ? "Turn off" : "Turn on for next occurrence"}</button>
                 <button type="button" disabled={!!job.cancelledAt || !!job.archivedAt} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => duplicateSchedule(prev, job.id))}>Duplicate</button>
                 {!job.cancelledAt && !job.archivedAt ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => cancelSchedule(prev, job.id))}>Cancel</button> : null}
                 {job.cancelledAt || job.archivedAt
