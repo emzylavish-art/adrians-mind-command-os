@@ -109,7 +109,7 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto, de
           const headers = new Headers({ "content-type": "application/json" });
           const token = getBearerToken();
           if (token) headers.set("authorization", "Bearer " + token);
-          const { avatar: _avatar, ...serverProfile } = saved;
+          const serverProfile = { ...saved };\n          delete serverProfile.avatar;
           const response = await fetch(prefix + "/api/mind/account-profile", {
             method: "POST", headers, credentials: "same-origin", cache: "no-store",
             body: JSON.stringify({ owner: account.id, revision: profileRevision, profile: serverProfile }),
