@@ -20,6 +20,7 @@ workspace.chats.find(c=>c.id==="recent-0").agentId="research";workspace.chats.fi
 let healthOwner=owner;
 let revision="a".repeat(64),halted=false,haltRevision="1".repeat(64),policyPaused=false,policyRevision=4,healthReads=0;
 const reviewed=[];
+let dispatchPolicy={paused:false,dailyLimit:1000,revision:1,usedToday:7};
 const rpc=(route,result)=>route.fulfill({json:{result,context:{}}});
 const record=(id,world,name,state,detail,extra={})=>({id,world,name,state,detail,at,...extra});
 function response(){
@@ -42,6 +43,13 @@ async function attach(context){
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/session",route=>route.fulfill({json:{status:"authenticated",user,error:null}}));
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/health",route=>{if(new URL(route.request().url()).searchParams.has("watch"))return route.fulfill({status:503,json:{ok:false}});healthReads++;return route.fulfill({json:response()});});
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/status",route=>route.fulfill({json:{ok:true,generatedAt:at,bots:[],commits:[],constellationEdges:[],constellations:[],notionGraph:{available:false,pages:[],edges:[],botPageMap:{}},sources:{gitOk:false,locksOk:false,commitsSource:"none"},spend:{available:false}}}));
+ await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dispatch-policy",async route=>{
+  if(route.request().method()==="GET")return route.fulfill({json:{ok:true,policy:dispatchPolicy}});
+  let input={};try{input=JSON.parse(route.request().postData()||"{}");}catch{}
+  if(typeof input.paused!=="boolean"||input.expectedRevision!==dispatchPolicy.revision||input.dailyLimit!==dispatchPolicy.dailyLimit)return route.fulfill({status:409,json:{ok:false,error:"Fixture policy revision changed."}});
+  dispatchPolicy={...dispatchPolicy,paused:input.paused,revision:dispatchPolicy.revision+1};
+  return route.fulfill({json:{ok:true}});
+ });
  await context.route(url=>url.origin===origin&&url.pathname.startsWith("/_serverFn/"),async route=>{
   let name="";try{name=JSON.parse(Buffer.from(new URL(route.request().url()).pathname.split("/").at(-1),"base64url").toString("utf8")).export||"";}catch{}
   const body=route.request().postData()||"";
@@ -127,6 +135,18 @@ try{
   await control.getByRole("button",{name:"Confirm command",exact:true}).click();
   await nexus.getByText("Pause provider requests · acknowledged",{exact:true}).waitFor({timeout:15000});
   return {ownerReviewed:true,nativePolicyFixtureAcknowledged:true};
+ });
+ await runCheck(page,"nexus-owner-persistence-policy",async()=>{
+  const nexus=page.getByTestId("command-nexus"),panel=nexus.getByTestId("nexus-persistence-controls");
+  await panel.getByText("REQUESTS ENABLED",{exact:true}).waitFor({timeout:15000});
+  await panel.getByText("7 / 1000 provider requests reserved today · durable account policy",{exact:true}).waitFor();
+  await panel.getByRole("button",{name:"Pause provider requests",exact:true}).click();
+  await panel.getByText("REQUESTS PAUSED",{exact:true}).waitFor({timeout:15000});
+  assert.equal(dispatchPolicy.paused,true);
+  await panel.getByRole("button",{name:"Resume provider requests",exact:true}).click();
+  await panel.getByText("REQUESTS ENABLED",{exact:true}).waitFor({timeout:15000});
+  assert.equal(dispatchPolicy.paused,false);
+  return {ownerPolicyReadback:true,revisionChecked:true,pauseAndResumeConfirmed:true,noExternalProviderCall:true};
  });
  await runCheck(page,"nexus-owner-automation-draft",async()=>{
   const nexus=page.getByTestId("command-nexus");
