@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createECDH, randomBytes, randomUUID } from "node:crypto";
+import { createECDH, createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -300,7 +300,7 @@ test("notification reconciliation advances past already-covered recent events", 
   assert.equal((await updateNotificationDelivery(sql, "owner", {
     action: "enable", channel: "email", preferences: settings,
   }, transports)).status, 200);
-  const now = new Date("2026-12-13T12:00:00.000Z");
+  const now = new Date(Date.now() + 5_000);
   const ws = emptyWorkspace();
   for (let index = 0; index < 50; index += 1) {
     ws.audit.push({ id: "backlog-" + String(index).padStart(2, "0"), action: "completed", at: new Date(now.getTime() - 1000).toISOString(), target: "", result: "event " + index });
