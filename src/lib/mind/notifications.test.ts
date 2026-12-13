@@ -102,3 +102,26 @@ test("pending and skipped reminder occurrences do not appear as completed remind
   }] as unknown as typeof ws.schedules;
   assert.equal(workspaceNotices(ws).some(notice => notice.view === "scheduled"), false);
 });
+
+
+test("recurring reminders create one stable scheduled notice per completed occurrence", () => {
+  const ws = emptyWorkspace();
+  ws.schedules = [{
+    id: "weekly-reminder",
+    kind: "reminder",
+    oneTime: false,
+    name: "Weekly review",
+    reminderText: "Review the week",
+    enabled: true,
+    occurrences: [
+      { id: "reminder:weekly-reminder:2026-12-06T15:30:00.000Z", dueAt: "2026-12-06T15:30:00.000Z", updatedAt: "2026-12-06T15:30:02.000Z", state: "completed", detail: "Review the week" },
+      { id: "reminder:weekly-reminder:2026-12-13T15:30:00.000Z", dueAt: "2026-12-13T15:30:00.000Z", updatedAt: "2026-12-13T15:30:02.000Z", state: "completed", detail: "Review the week" },
+    ],
+  }] as unknown as typeof ws.schedules;
+  const first = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  const second = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  assert.equal(first.length, 2);
+  assert.notEqual(first[0]?.id, first[1]?.id);
+  assert.deepEqual(second.map(notice => notice.id), first.map(notice => notice.id));
+  assert.equal(workspaceNotices(ws, { ...DEFAULT_NOTIFICATION_PREFERENCES, activity: false }).length, 0);
+});
