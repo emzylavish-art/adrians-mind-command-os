@@ -487,6 +487,18 @@ it("creates and persists a weekly reminder using its local weekday and time", ()
 });
 
 
+it("requires explicit opt-in for external reminder delivery", () => {
+  const dueAt = "2027-01-31T14:00:00.000Z";
+  const inApp = addReminderSchedule(emptyWorkspace(), "In-app", dueAt, "UTC", "", undefined, NOW);
+  assert.equal(inApp.ok, true);
+  if (!inApp.ok) return;
+  assert.equal(inApp.job.notificationMethod, "in_app");
+  const email = addReminderSchedule(emptyWorkspace(), "Email", dueAt, "UTC", "", undefined, NOW, 0, [], "once", "email");
+  assert.equal(email.ok, true);
+  if (!email.ok) return;
+  assert.equal(email.job.notificationMethod, "email");
+});
+
 it("advances monthly and yearly reminders using their local calendar date", () => {
   const monthlyDue = "2027-01-31T14:00:00.000Z"; // 09:00 in New York
   const monthly = addReminderSchedule(emptyWorkspace(), "Month end", monthlyDue, "America/New_York", "", "monthly", NOW, 1440, [], "monthly");
