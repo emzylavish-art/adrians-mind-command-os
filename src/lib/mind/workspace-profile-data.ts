@@ -38,9 +38,9 @@ export function readWorkspaceProfile(raw: string | null, fallback: WorkspaceProf
     if (!item || typeof item !== "object" || Array.isArray(item)) return fallback;
     const value = item as Record<string, unknown>;
     if (typeof value.name !== "string" || !value.name.trim()) return fallback;
-    let language = typeof value.language === "string" ? value.language.slice(0, 35) : fallback.language;
+    let language = typeof value.language === "string" && value.language.length <= 35 ? value.language : fallback.language;
     try { Intl.getCanonicalLocales(language); } catch { language = fallback.language; }
-    let timeZone = typeof value.timeZone === "string" ? value.timeZone.slice(0, 80) : fallback.timeZone;
+    let timeZone = typeof value.timeZone === "string" && value.timeZone.length <= 80 ? value.timeZone : fallback.timeZone;
     try { new Intl.DateTimeFormat("en-US", { timeZone }); } catch { timeZone = fallback.timeZone; }
     return {
       avatar: typeof value.avatar === "string" && /^data:image\/(png|jpeg);base64,/.test(value.avatar) ? value.avatar : undefined,
