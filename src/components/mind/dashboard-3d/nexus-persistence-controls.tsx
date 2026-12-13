@@ -58,7 +58,7 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
     };
     window.addEventListener("adrian:dispatch-policy-updated", handle);
     return () => window.removeEventListener("adrian:dispatch-policy-updated", handle);
-  }, []);
+  }, [ownerId]);
   useEffect(() => {
     if (loadedOwner !== ownerId) return;
     try { localStorage.setItem(keyFor(ownerId), JSON.stringify(preferences)); } catch { /* browser storage may be unavailable */ }
