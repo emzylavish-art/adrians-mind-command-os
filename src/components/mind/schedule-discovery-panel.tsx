@@ -31,6 +31,12 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
   const [error, setError] = useState("");
   const pending = state.suggestions.filter(item => item.status === "pending");
   const selectable = ws.chats.filter(chat => !chat.temporary).sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+  const projectSelectable = [...ws.projects].sort((a,b) => a.name.localeCompare(b.name));
+  const chooseProject = (id: string, checked: boolean) => {
+    const current = state.settings.selectedProjectIds;
+    const next = checked ? [...new Set([...current, id])] : current.filter(value => value !== id);
+    setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { selectedProjectIds: next }), new Date().toISOString(), true));
+  };
   const chooseChat = (id: string, checked: boolean) => {
     const field = state.settings.scope === "exclude_selected" ? "excludedChatIds" : "selectedChatIds";
     const current = field === "selectedChatIds" ? state.settings.selectedChatIds : state.settings.excludedChatIds;
@@ -69,7 +75,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
             <option value="current_only">Current conversation</option>
             <option value="all_non_archived">All non-archived conversations</option>
             <option value="all">All conversations, including archived</option>
-            <option value="selected">Selected conversations only</option>
+            <option value="selected">Selected conversations and projects</option>
             <option value="exclude_selected">All non-archived except selected</option>
           </select>
         </label>
@@ -89,11 +95,23 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
       </label>
       {state.settings.modelAssisted && <p className="mt-2 text-xs text-muted">Local model status: {state.modelStatus ?? "idle"}{state.modelName ? " · " + state.modelName : ""}{state.modelError ? " · " + state.modelError : ""}{state.modelReviewedAt ? " · Last model attempt " + new Date(state.modelReviewedAt).toLocaleString() : ""}</p>}
       {state.settings.scope === "selected" || state.settings.scope === "exclude_selected" ? (
-        <div className="mt-3 max-h-44 space-y-2 overflow-y-auto rounded-panel border border-line p-2">
-          {selectable.map(chat => <label key={chat.id} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={(state.settings.scope === "selected" ? state.settings.selectedChatIds : state.settings.excludedChatIds).includes(chat.id)} onChange={event => chooseChat(chat.id, event.target.checked)} />
-            <span className="min-w-0 flex-1 truncate">{chat.title}</span>{chat.archived ? <span className="text-xs text-muted">Archived</span> : null}
-          </label>)}
+        <div className="mt-3 max-h-64 space-y-3 overflow-y-auto rounded-panel border border-line p-2">
+          {state.settings.scope === "selected" ? (
+            <div className="space-y-2">
+              <p className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">Projects</p>
+              {projectSelectable.map(project => <label key={project.id} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={state.settings.selectedProjectIds.includes(project.id)} onChange={event => chooseProject(project.id, event.target.checked)} />
+                <span className="min-w-0 flex-1 truncate">{project.name}</span>{project.archived || project.lifecycle === "archived" ? <span className="text-xs text-muted">Archived</span> : null}
+              </label>)}
+            </div>
+          ) : null}
+          <div className="space-y-2">
+            <p className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">Conversations</p>
+            {selectable.map(chat => <label key={chat.id} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={(state.settings.scope === "selected" ? state.settings.selectedChatIds : state.settings.excludedChatIds).includes(chat.id)} onChange={event => chooseChat(chat.id, event.target.checked)} />
+              <span className="min-w-0 flex-1 truncate">{chat.title}</span>{chat.archived ? <span className="text-xs text-muted">Archived</span> : null}
+            </label>)}
+          </div>
         </div>
       ) : null}
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
