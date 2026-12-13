@@ -10,6 +10,10 @@ Preserve architecture and user changes. Do not duplicate existing functionality 
 
 Never claim a tool, provider, integration, deployment, test or background task is active without direct evidence. A prompt cannot grant capabilities, credentials or permissions the host does not have.
 
+## Mandatory executable APEX gate
+
+Before coding, read `APEX_ENGINEERING.md` and create/update `.apex/records/<task>.json`. List every changed engineering file and provide objective, constraints, source of truth, scope, acceptance criteria, verification entries, and remaining risks. Run `npm run apex:guard`; the installed pre-commit hook blocks commits without a valid record. The `apex-engineering-gate` pull-request check validates the same record. Do not bypass the guard. The repository owner must configure that check as required in branch protection/rulesets for merge blocking.
+
 ## Project safeguards
 
 - Never expose or commit secrets, tokens, private keys or private user data.
