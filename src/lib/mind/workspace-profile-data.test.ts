@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { defaultWorkspaceProfile, readWorkspaceProfile, validateWorkspaceProfile } from "./workspace-profile-data.ts";
+
+test("profile migration preserves existing name and handle while adding safe defaults", () => {
+  const fallback = defaultWorkspaceProfile("Ada");
+  const migrated = readWorkspaceProfile(JSON.stringify({ name: "Ada Lovelace", handle: "ada", projects: ["p1"] }), fallback);
+  assert.equal(migrated.name, "Ada Lovelace");
+  assert.equal(migrated.handle, "ada");
+  assert.equal(migrated.bio, "");
+  assert.equal(migrated.location, "");
+  assert.equal(migrated.language, "en-US");
+  assert.equal(migrated.timeZone, fallback.timeZone);
+  assert.deepEqual(migrated.projects, ["p1"]);
+});
+
+test("profile reader rejects malformed values and bounds untrusted saved fields", () => {
+  const fallback = defaultWorkspaceProfile("Fallback");
+  assert.equal(readWorkspaceProfile("{broken", fallback), fallback);
+  assert.equal(readWorkspaceProfile(JSON.stringify({ name: "  " }), fallback), fallback);
+  const parsed = readWorkspaceProfile(JSON.stringify({
+    name: "N".repeat(100), handle: "h".repeat(100), bio: "b".repeat(400),
+    location: "l".repeat(200), language: "x".repeat(50), timeZone: "t".repeat(100),
+    projects: ["ok", 2, null], avatar: "javascript:alert(1)",
+  }), fallback);
+  assert.equal(parsed.name.length, 70);
+  assert.equal(parsed.handle.length, 40);
+  assert.equal(parsed.bio.length, 280);
+  assert.equal(parsed.location.length, 100);
+  assert.equal(parsed.language.length, 35);
+  assert.equal(parsed.timeZone.length, 80);
+  assert.deepEqual(parsed.projects, ["ok"]);
+  assert.equal(parsed.avatar, undefined);
+});
+
+test("profile validation rejects invalid language and timezone values", () => {
+  const profile = defaultWorkspaceProfile("Ada");
+  assert.equal(validateWorkspaceProfile({ ...profile, language: "not_a_language_tag" }), "Enter a valid language tag, such as en-US.");
+  assert.equal(validateWorkspaceProfile({ ...profile, timeZone: "Mars/Olympus" }), "Enter a valid IANA time zone, such as America/New_York.");
+  assert.equal(validateWorkspaceProfile({ ...profile, name: " " }), "Enter a display name.");
+  assert.equal(validateWorkspaceProfile(profile), undefined);
+});
