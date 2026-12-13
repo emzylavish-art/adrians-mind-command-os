@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bindingConflict, chord, defaultPrefs, isValidShortcutBinding, KEY_COMMANDS, readInterface } from "./interface-preferences.ts";
+import { bindingConflict, chord, defaultPrefs, isValidShortcutBinding, KEY_COMMANDS, readInterface, resetKeyboardPreferences } from "./interface-preferences.ts";
 
 test("keyboard command registry exposes platform defaults and context", () => {
   const command = KEY_COMMANDS.find(item => item.id === "scheduleCentre");
@@ -30,6 +30,20 @@ test("interface settings load defaults and account-specific overrides", () => {
   assert.equal(stored.sendKey, "modified");
   assert.equal(stored.bindings.commandPalette, "Alt+Shift+K");
   assert.equal(stored.bindings.scheduleCentre, "");
+});
+
+test("resetting keyboard settings preserves appearance and startup preferences", () => {
+  const current = readInterface({ getItem: () => JSON.stringify({
+    appearance: { accent: "#123456", foreground: "#ffffff", background: "#000000", font: "Serif" },
+    defaultLandingPage: "research", sendKey: "modified",
+    bindings: { commandPalette: "Alt+Shift+K", scheduleCentre: "" },
+  }) });
+  const reset = resetKeyboardPreferences(current);
+  assert.equal(reset.defaultLandingPage, "research");
+  assert.deepEqual(reset.appearance, current.appearance);
+  assert.equal(reset.sendKey, "enter");
+  assert.equal(reset.bindings.commandPalette, defaultPrefs.bindings.commandPalette);
+  assert.equal(reset.bindings.scheduleCentre, defaultPrefs.bindings.scheduleCentre);
 });
 
 test("default landing page is validated and persisted with interface preferences", () => {
