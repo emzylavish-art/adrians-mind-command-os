@@ -187,11 +187,23 @@ def invoke(tool_id, payload, manifest):
                 "blocked", evidence=[f"team/manifest.json#agents/{agent_id}"],
                 limitations=[f"No verified prompt file exists for {agent_id}; source/identity may be unresolved."],
             )
+        prompt_text = prompt_path.read_text(encoding="utf-8")
+        evidence = [str(prompt_path.relative_to(ROOT))]
+        if agent_id == "engineering":
+            contract_path = ROOT / "APEX_ENGINEERING.md"
+            if not contract_path.is_file():
+                return envelope(
+                    "blocked", evidence=evidence,
+                    limitations=["Canonical APEX_ENGINEERING.md is missing; engineering prompt resolution is blocked."],
+                )
+            prompt_text += "\n\n---\n\n# Canonical APEX Engineering Identity and Execution Contract\n\n"
+            prompt_text += contract_path.read_text(encoding="utf-8")
+            evidence.append(str(contract_path.relative_to(ROOT)))
         return envelope(
             "ready",
             {"agent_id": agent_id, "role": agent.get("role"), "declared_status": agent.get("status"),
-             "prompt": prompt_path.read_text(encoding="utf-8"), "requires": agent.get("requires", [])},
-            [str(prompt_path.relative_to(ROOT))],
+             "prompt": prompt_text, "requires": agent.get("requires", [])},
+            evidence,
             ["Prompt resolution does not execute an LLM agent or connect required external runtimes."]
         )
 
