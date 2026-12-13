@@ -368,6 +368,39 @@ export function refreshScheduleDiscoveryForChats(
   return changedChats.size ? refreshScheduleDiscoveryInternal(ws, now, forceReview, changedChats) : ws;
 }
 
+/** Detect workspace changes without scanning unrelated message histories. */
+export function refreshScheduleDiscoveryForWorkspaceChanges(
+  previous: Workspace, next: Workspace, now = new Date().toISOString(),
+): Workspace {
+  const previousSettings = normalizeScheduleDiscovery(previous.scheduleDiscovery).settings;
+  const nextSettings = normalizeScheduleDiscovery(next.scheduleDiscovery).settings;
+  if (JSON.stringify(previousSettings) !== JSON.stringify(nextSettings)) return refreshScheduleDiscovery(next, now);
+  if (previous.chats === next.chats || nextSettings.scope === "disabled") return next;
+
+  const previousChats = new Map(previous.chats.map(chat => [chat.id, chat]));
+  const nextIds = new Set(next.chats.map(chat => chat.id));
+  if ([...previousChats.keys()].some(id => !nextIds.has(id))) return refreshScheduleDiscovery(next, now);
+
+  const changedChatIds: string[] = [];
+  for (const chat of next.chats) {
+    const prior = previousChats.get(chat.id);
+    if (!prior) {
+      changedChatIds.push(chat.id);
+      continue;
+    }
+    const metadataChanged = prior.title !== chat.title || prior.projectId !== chat.projectId ||
+      Boolean(prior.archived) !== Boolean(chat.archived) || Boolean(prior.temporary) !== Boolean(chat.temporary);
+    let userMessagesChanged = false;
+    if (prior.messages !== chat.messages) {
+      const before = prior.messages.filter(message => message.role === "user");
+      const after = chat.messages.filter(message => message.role === "user");
+      userMessagesChanged = before.length !== after.length || before.some((message, index) => message !== after[index]);
+    }
+    if (metadataChanged || userMessagesChanged) changedChatIds.push(chat.id);
+  }
+  return changedChatIds.length ? refreshScheduleDiscoveryForChats(next, changedChatIds, now) : next;
+}
+
 function refreshScheduleDiscoveryInternal(
   ws: Workspace, now: string, forceReview: boolean, onlyChatIds?: ReadonlySet<string>,
 ): Workspace {
