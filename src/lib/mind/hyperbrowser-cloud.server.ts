@@ -392,6 +392,7 @@ export function createHyperbrowserCloudWorker(input: {
       }
       if (status.status !== "active") throw new Error("Hyperbrowser session state is not confirmed.");
       const liveUrl = safeLiveUrl(status.liveUrl) ?? saved.liveUrl;
+      if (!liveUrl) throw new Error("The provider did not return a valid live-view URL.");
       await updateLiveUrl(sql, owner, id, liveUrl);
       const state = await withPage(saved.wsEndpoint, approvedOrigin, connect, async page => ({
         frame: await screenshot(page),
