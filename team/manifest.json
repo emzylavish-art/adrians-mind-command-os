@@ -411,14 +411,14 @@
       "status": "ready",
       "entrypoint": "python3 team/runner.py",
       "input_schema": {
-        "provider": "astra|sol|luna|openai|auto|grok|groq|openrouter|ollama",
+        "provider": "astra|sol|luna|openai|auto|grok|openrouter|ollama",
         "prompt": "string",
         "messages": "object[] (optional)",
         "model": "string (optional)",
         "stream": "boolean (optional)",
         "timeout_seconds": "integer (optional)"
       },
-      "safety": "Makes a provider request only when explicitly invoked. Astra/Sol/Luna endpoints, model identifiers, and keys are environment-only; auto routes Astra then Sol then Luna and records the selected provider. OpenAI-compatible streaming is requested only when stream=true. xAI, Groq and OpenRouter keys are read from environment variables; Groq uses GROQ_API_KEY and the caller-selected model or GROQ_MODEL; Ollama uses localhost. No credentials are logged or persisted. Provider usage may incur charges; select route explicitly."
+      "safety": "Makes a provider request only when explicitly invoked. Astra/Sol/Luna endpoints, model identifiers, and keys are environment-only; auto routes Astra then Sol then Luna and records the selected provider. OpenAI-compatible streaming is requested only when stream=true. xAI and OpenRouter keys are read from environment variables; Groq is intentionally excluded from the standalone runner until it can consume the application's encrypted owner-scoped connection; Ollama uses localhost. No credentials are logged or persisted. Provider usage may incur charges; select route explicitly."
     },
     {
       "id": "notion.controller",
@@ -597,7 +597,7 @@
     },
     {
       "id": "rea-reverse-engineer-anything",
-      "name": "REA \u2014 Reverse Engineer Anything",
+      "name": "REA — Reverse Engineer Anything",
       "category": "agent-workflow",
       "agent": "rea",
       "status": "implemented",
