@@ -99,3 +99,14 @@ it("advances yearly reminders across DST and leap-year boundaries", () => {
   assert.equal(leapDay.at, "2025-02-28T09:00:00.000Z");
   assert.throws(() => nextYearlyClock("2026-01-01T00:00:00.000Z", "UTC", 13, 1, 9, 0), /valid yearly schedule/);
 });
+
+
+it("preserves monthly day and yearly month/day in local time across DST and leap years", () => {
+  const january = "2026-01-31T15:30:00.000Z";
+  assert.deepEqual(clockDateParts(january, "America/New_York"), { year: 2026, month: 1, day: 31 });
+  const february = nextMonthlyClock(january, "America/New_York", 31, 10, 30);
+  assert.equal(february.at, "2026-02-28T15:30:00.000Z");
+  assert.equal(nextMonthlyClock(february.at, "America/New_York", 31, 10, 30).at, "2026-03-31T14:30:00.000Z");
+  const leapDay = "2028-02-29T15:30:00.000Z";
+  assert.equal(nextYearlyClock(leapDay, "America/New_York", 2, 29, 10, 30).at, "2029-02-28T15:30:00.000Z");
+});
