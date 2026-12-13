@@ -341,7 +341,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
       <button type="button" onClick={()=>{setAnalysis(true);setExpanded(false);setControlsOpen(false);}}><ChartNoAxesCombined size={17}/><span>Analytics</span><small>Inspect retained metrics</small></button>
       <button type="button" onClick={()=>{setAnalysis(false);setGraphics(false);setControlsOpen(false);}}><List size={17}/><span>List view</span><small>Open evidence table</small></button>
       <button type="button" onClick={()=>{setExpanded(false);setSupportOpen(true);setControlsOpen(false);}}><Layers3 size={17}/><span>Evidence panels</span><small>Show supporting panels</small></button>
-      <button type="button" onClick={()=>{setControlsOpen(false);requestAnimationFrame(()=>{safetyRef.current?.scrollIntoView({block:"center"});safetyRef.current?.querySelector("button")?.focus({preventScroll:true});});}}><ShieldAlert size={17}/><span>Safety controls</span><small>Review execution halt</small></button>
+      <button type="button" onClick={()=>{setSupportOpen(true);setExpanded(false);setControlsOpen(false);requestAnimationFrame(()=>requestAnimationFrame(()=>{safetyRef.current?.scrollIntoView({block:"center"});safetyRef.current?.querySelector("button")?.focus({preventScroll:true});}));}}><ShieldAlert size={17}/><span>Safety controls</span><small>Review execution halt</small></button>
       <button type="button" onClick={()=>{setAnalysis(false);setGraphics(true);setControlsOpen(false);requestAnimationFrame(()=>requestAnimationFrame(()=>window.dispatchEvent(new CustomEvent("nexus:open-2d-map"))));}}><Globe size={17}/><span>2D constellation</span><small>Open all 18 worlds</small></button>
     </div></div>}
     </div>
