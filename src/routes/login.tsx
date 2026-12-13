@@ -44,7 +44,7 @@ export const Route = createFileRoute("/login")({
     try {
       return await getSupabaseAuthUser();
     } catch {
-      return { checkFailed: true as const, configured: false, user: null, brokerConfigured: false, supabaseOAuthProviders: [] };
+      return { checkFailed: true as const, configured: false, user: null, brokerConfigured: false, betterAuthConfigured: false, supabaseOAuthProviders: [] };
     }
   },
   component: LoginEntry,
@@ -206,7 +206,8 @@ function LoginEntry() {
   useEffect(() => {
     if (recoveryToken) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
   }, [recoveryToken]);
-  const authenticated = authEnabled ? Boolean(session.user && !session.user.isDevFallback) : Boolean(data.user);
+  const betterAuthConfigured = "betterAuthConfigured" in data && data.betterAuthConfigured === true;
+  const authenticated = betterAuthConfigured ? Boolean(session.user && !session.user.isDevFallback) : Boolean(data.user);
   useEffect(() => {
     if (authenticated && !search.error && !passwordRecovery && !new URLSearchParams(window.location.hash.slice(1)).has("reset")) {
       window.location.replace(next);
@@ -288,6 +289,7 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
   const next = safeRedirectPath(search.next);
   const supabaseConfigured = Boolean(data.configured);
   const brokerConfigured = Boolean(data.brokerConfigured);
+  const betterAuthConfigured = Boolean(data.betterAuthConfigured);
   const supabaseOAuthProviders = data.supabaseOAuthProviders ?? [];
   const [mode, setMode] = useState<Mode>(search.mode ?? "sign-in");
   const [email, setEmail] = useState("");
@@ -357,14 +359,14 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
     setBanner(null);
     setBannerKind(null);
     setInfo(null);
-    const gate = emailPasswordGate(supabaseConfigured || emailAndPasswordEnabled);
+    const gate = emailPasswordGate(supabaseConfigured || (emailAndPasswordEnabled && betterAuthConfigured));
     if (!gate.ok) {
       setInfo(gate.message);
       setBusy(false);
       return;
     }
     try {
-      if (emailAndPasswordEnabled) {
+      if (emailAndPasswordEnabled && betterAuthConfigured) {
         const name = email.split("@")[0] || "Owner";
         const result =
           mode === "sign-up"
@@ -509,7 +511,7 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
           >
             <p className="font-medium text-fg">Supabase sign-in is not configured</p>
             <p className="mt-1.5">
-              {emailAndPasswordEnabled ? "Email and password use Better Auth, a separate sign-in service." : "Email and password require a configured sign-in service."} GitHub and Apple require their own configuration. Google and X require the owner broker when available.
+              {betterAuthConfigured ? "Email and password use Better Auth, a separate sign-in service." : "Better Auth is not ready; configure its persistent database and signing secret, or use a configured Supabase sign-in."} GitHub and Apple require their own configuration. Google and X require the owner broker when available.
             </p>
           </div>
         ) : null}
