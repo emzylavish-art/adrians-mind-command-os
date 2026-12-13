@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Environment-only model routing for xAI/Grok, Groq, OpenRouter, and Ollama.
+"""Environment-only model routing for xAI/Grok, OpenRouter, and Ollama.
 
 No provider is contacted until generate() is explicitly called. API keys are
 read from environment variables and never written to configuration or logs.
@@ -26,14 +26,6 @@ PROVIDERS = {
         "key_env": "XAI_API_KEY",
         "model_env": "XAI_MODEL",
         "default_model": "grok-3",
-        "auth": True,
-    },
-    "groq": {
-        "base_url": "https://api.groq.com/openai/v1/chat/completions",
-        "key_env": "GROQ_API_KEY",
-        "model_env": "GROQ_MODEL",
-        # Use the caller-selected model or GROQ_MODEL; never silently substitute one.
-        "default_model": None,
         "auth": True,
     },
     "openrouter": {
@@ -132,7 +124,7 @@ def _extract_streamed_content(body):
 
 def generate(provider, messages, *, model=None, timeout=60, stream=False):
     if provider not in PROVIDERS:
-        raise ProviderError("Provider must be one of: astra, sol, luna, openai, grok, groq, openrouter, ollama.")
+        raise ProviderError("Provider must be one of: astra, sol, luna, openai, grok, openrouter, ollama.")
     if not isinstance(messages, list) or not messages:
         raise ProviderError("messages must be a non-empty list.")
     config = PROVIDERS[provider]
