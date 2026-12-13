@@ -1,4 +1,4 @@
-import { clockZone, nextClock, nextWeeklyClock } from "./schedule-clock.ts";
+import { clockZone, nextClock, nextMonthlyClock, nextWeeklyClock, nextYearlyClock } from "./schedule-clock.ts";
 
 export type ScheduleTiming = "fixed_rate" | "fixed_delay";
 export type MissedSchedulePolicy = "latest" | "skip" | "ask" | "all" | "once" | "review" | "catch-up" | "run-once";
@@ -10,6 +10,8 @@ export type SchedulePolicyInput = {
   clockMinute: number | null;
   clockWeekday?: number | null;
   clockWeekdays?: number[] | null;
+  clockDayOfMonth?: number | null;
+  clockMonth?: number | null;
   timing?: ScheduleTiming;
   missedPolicy?: MissedSchedulePolicy;
 };
@@ -57,16 +59,24 @@ export function scheduleOccurrences(job: SchedulePolicyInput, now: string): {
       if (due.length < limit) due.push(cursor);
       count++;
       const weekdays = job.clockWeekdays?.length ? job.clockWeekdays : job.clockWeekday == null ? null : [job.clockWeekday];
-      cursor = weekdays
-        ? nextWeeklyClock(cursor, zone.zone, weekdays, job.clockHour, job.clockMinute ?? 0).at
-        : nextClock(cursor, zone.zone, job.clockHour, job.clockMinute ?? 0, cursor).at;
+      cursor = job.clockMonth != null
+        ? nextYearlyClock(cursor, zone.zone, job.clockMonth, job.clockDayOfMonth ?? 1, job.clockHour, job.clockMinute ?? 0).at
+        : job.clockDayOfMonth != null
+          ? nextMonthlyClock(cursor, zone.zone, job.clockDayOfMonth, job.clockHour, job.clockMinute ?? 0).at
+          : weekdays
+            ? nextWeeklyClock(cursor, zone.zone, weekdays, job.clockHour, job.clockMinute ?? 0).at
+            : nextClock(cursor, zone.zone, job.clockHour, job.clockMinute ?? 0, cursor).at;
     }
     missed = Math.max(0, count - 1);
     if (policy !== "all") due = [latest];
     const weekdays = job.clockWeekdays?.length ? job.clockWeekdays : job.clockWeekday == null ? null : [job.clockWeekday];
-    const advance = (from: string, previous?: string) => weekdays
-      ? nextWeeklyClock(from, zone.zone, weekdays, job.clockHour!, job.clockMinute ?? 0).at
-      : nextClock(from, zone.zone, job.clockHour!, job.clockMinute ?? 0, previous).at;
+    const advance = (from: string, previous?: string) => job.clockMonth != null
+      ? nextYearlyClock(from, zone.zone, job.clockMonth, job.clockDayOfMonth ?? 1, job.clockHour!, job.clockMinute ?? 0).at
+      : job.clockDayOfMonth != null
+        ? nextMonthlyClock(from, zone.zone, job.clockDayOfMonth, job.clockHour!, job.clockMinute ?? 0).at
+        : weekdays
+          ? nextWeeklyClock(from, zone.zone, weekdays, job.clockHour!, job.clockMinute ?? 0).at
+          : nextClock(from, zone.zone, job.clockHour!, job.clockMinute ?? 0, previous).at;
     nextRunAt = policy === "all"
       ? advance(due[due.length - 1]!, due[due.length - 1])
       : Date.parse(cursor) <= nowMs ? advance(now) : cursor;
