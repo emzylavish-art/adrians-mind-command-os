@@ -1,8 +1,9 @@
 /**
  * Self-hosted Better Auth for THIS app (server-only).
  *
- * Pre-wired for live preview + deploy — do not rewrite this file. To enable
- * local email/password, flip the flag in `./email-password` only (see auth skill).
+ * Runtime capabilities are derived from the actual deployment mode and verified
+ * schema. Email/password is controlled by `./email-password`; storage and signing
+ * readiness are enforced here.
  *
  * The app runs its own Better Auth at `/api/auth/*`, so the session cookie stays
  * on this app's own origin. Sign-in federates to the shared **Grok auth broker**
@@ -12,15 +13,17 @@
  * each provider's `idp` hint.
  *
  * Tri-mode:
- *   - Deployed: the deployer injects a per-app `GROK_AUTH_*`, `BETTER_AUTH_URL`,
- *     and durable `DATABASE_URL`; without all three, Better Auth stays disabled.
+ *   - Deployed: the deployer injects a per-app `GROK_AUTH_*`, canonical
+ *     `BETTER_AUTH_URL`, durable `DATABASE_URL`, and a 32+ character
+ *     `BETTER_AUTH_SECRET`; without the required storage/signing configuration,
+ *     Better Auth stays disabled. Federation also requires the per-app client pair.
  *   - Sandbox live preview: the public preview client id may be used, but its
  *     secret must be injected at runtime. No client secret is committed to source.
  *     Sessions persist in embedded PGLite and are cleared on process restart.
  *   - Off (`VITE_AUTH_ENABLED=false`): no federated provider; only the explicit
  *     local loopback preview identity is available, and hosted requests fail closed.
  *
- * NEVER import this from client code — it pulls in `pg` + the preview secret +
+ * NEVER import this from client code — it pulls in `pg` + runtime signing secrets +
  * server-only Better Auth internals. The client uses `@/lib/auth/client`;
  * components read the user via `@/lib/auth/use-current-user`; server functions get
  * a verified id via `@/lib/auth/middleware`.
