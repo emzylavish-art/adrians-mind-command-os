@@ -245,6 +245,7 @@ try{
   await panel.getByText("ENABLED",{exact:true}).waitFor({timeout:10000});
   const compactPreferences=compactMenu.getByTestId("nexus-persistence-controls");
   const fullPreferences=nexus.getByTestId("nexus-persistence-controls");
+  await fullPreferences.getByText("REQUESTS ENABLED",{exact:true}).waitFor({timeout:10000});
   const fullSlider=nexus.getByTestId("financial-daily-budget-slider");
   await fullSlider.locator("output").waitFor({timeout:10000});
   assert.equal((await fullSlider.locator("output").innerText()).trim(),"$25","The dashboard budget policy must load before the compact save");
