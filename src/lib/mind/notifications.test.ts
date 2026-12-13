@@ -129,3 +129,18 @@ test("recurring reminders create one stable scheduled notice per completed occur
   assert.deepEqual(second.map(notice => notice.id), first.map(notice => notice.id));
   assert.equal(workspaceNotices(ws, { ...DEFAULT_NOTIFICATION_PREFERENCES, activity: false }).length, 0);
 });
+
+
+test("reminder notification methods constrain external channels without hiding the in-app notice", () => {
+  const ws = emptyWorkspace();
+  ws.schedules = (["in_app", "push", "email", "both"] as const).map((notificationMethod, index) => ({
+    id: "method-" + notificationMethod, kind: "reminder" as const, name: notificationMethod,
+    notificationMethod, occurrences: [{ id: "event-" + index, dueAt: "2026-12-13T10:00:00Z", updatedAt: "2026-12-13T10:00:01Z", state: "completed" as const, detail: notificationMethod }],
+  })) as unknown as typeof ws.schedules;
+  const rows = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.find(notice => notice.target === "method-in_app")?.channels, []);
+  assert.deepEqual(rows.find(notice => notice.target === "method-push")?.channels, ["push"]);
+  assert.deepEqual(rows.find(notice => notice.target === "method-email")?.channels, ["email"]);
+  assert.deepEqual(rows.find(notice => notice.target === "method-both")?.channels, ["push", "email"]);
+});
