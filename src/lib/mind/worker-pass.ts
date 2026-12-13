@@ -33,6 +33,8 @@ export const WORKER_OWNER_IO_CONCURRENCY = 4;
 export function scheduleModelReviewDue(state: ScheduleDiscoveryState, now: string): boolean {
   const nowMs = Date.parse(now);
   if (!Number.isFinite(nowMs)) return false;
+  const expiresAt = state.settings.expiresAt ? Date.parse(state.settings.expiresAt) : Number.NaN;
+  if (Number.isFinite(expiresAt) && nowMs >= expiresAt) return false;
   const lastAttempt = state.modelReviewedAt ? Date.parse(state.modelReviewedAt) : Number.NaN;
   if (!Number.isFinite(lastAttempt)) return true;
   const elapsed = nowMs - lastAttempt;
