@@ -179,8 +179,11 @@ test("stop confirms provider shutdown when saved browser endpoints cannot be dec
   assert.equal(started.phase, "managed");
   assert.ok(apiCalls.includes("POST /api/session"));
 
-  // Simulate an encryption-key rotation/corruption after the remote session was persisted.
-  process.env.CONNECTOR_TOKEN_SECRET = "a-different-test-secret-with-enough-length";
+  // Corrupt only the persisted browser endpoint ciphertext while preserving the owner's API key.
+  await sql.query(
+    "update mind_hyperbrowser_cloud_sessions set ws_endpoint_enc=$3 where user_id=$1 and worker_session_id=$2",
+    ["owner-corrupt", id, "corrupted-endpoint-ciphertext"],
+  );
   const stopped = await worker(id, { action: "stop" }, undefined, undefined, "uncertain");
   assert.equal(stopped.phase, "closed");
   assert.ok(apiCalls.includes("PUT /api/session/provider-session-corrupt/stop"));
