@@ -175,7 +175,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
     def test_post_rejects_malformed_session_header_values(self):
         FakeConnection.response = FakeResponse(
             body=json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}).encode(),
-            headers={"Mcp-Session-Id": "session-123\\r\\nInjected: yes", "MCP-Protocol-Version": "2025-03-26"},
+            headers={"Mcp-Session-Id": "session-123\r\nInjected: yes", "MCP-Protocol-Version": "2025-03-26"},
         )
         with patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \\
                 patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
