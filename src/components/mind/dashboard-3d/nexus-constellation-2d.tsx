@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { NEXUS_WORLDS, type NexusNode, type NexusRecord, type NexusScene } from "@/lib/mind/dashboard/nexus-data";
+import type { PointerEvent as ReactPointerEvent } from "react";
+import type { NexusNode, NexusRecord, NexusScene } from "@/lib/mind/dashboard/nexus-data";
 import { NEXUS_STATE_COLORS } from "@/lib/mind/dashboard/nexus-visual-model";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 
@@ -21,7 +22,7 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview }
   const [focus, setFocus] = useState<"all" | "1" | "2" | "3">("all");
   const [zoom, setZoom] = useState(1);
   const [hover, setHover] = useState<string | null>(null);
-  const worlds = useMemo(() => scene.nodes.filter(node => node.kind === "world"), [scene.nodes]);
+  const worlds = useMemo(() => scene.nodes.filter(node => node.kind !== "core"), [scene.nodes]);
   const core = scene.nodes.find(node => node.kind === "core");
   const visibleCount = worlds.length;
 
@@ -153,7 +154,7 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview }
     viewRef.current.zoom = value;
     setZoom(value);
   };
-  const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     dragRef.current = { x: event.clientX, y: event.clientY, originX: viewRef.current.x, originY: viewRef.current.y };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
