@@ -27,7 +27,6 @@
     "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring; hardened deletion detection, instruction-file coverage, record schema/exactness, and workflow dispatch validation. The PR validator also requires the record to be refreshed in the final commit. Latest-commit record freshness uses NUL-safe Git path parsing. Final syntax correction applied to NUL-safe path parsing. The team.agent.resolve runtime now injects the complete canonical APEX contract into engineering specialist prompts. Updated the agent manifest, tool registry and operator guide to document the runtime contract injection. Consolidated production audit-and-fix, optional implementation, independent verification and deep external research contracts into the APEX agent team; added manifest regression coverage and refreshed the stale model-catalogue test fixture. Aligned the standalone Notion controller with the app's NOTION_TOKEN variable while preserving NOTION_API_KEY compatibility; added a mocked authorization-header regression test and clarified environment/tool documentation.",
     "files": [
       ".cursor/rules/apex-engineering.mdc",
-      ".env.example",
       ".githooks/pre-commit",
       ".github/copilot-instructions.md",
       ".github/workflows/apex-engineering-gate.yml",
