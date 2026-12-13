@@ -487,6 +487,28 @@ it("creates and persists a weekly reminder using its local weekday and time", ()
 });
 
 
+it("advances monthly and yearly reminders using their local calendar date", () => {
+  const monthlyDue = "2027-01-31T14:00:00.000Z"; // 09:00 in New York
+  const monthly = addReminderSchedule(emptyWorkspace(), "Month end", monthlyDue, "America/New_York", "", "monthly", NOW, 1440, [], "monthly");
+  assert.equal(monthly.ok, true);
+  if (!monthly.ok) return;
+  assert.equal(monthly.job.clockDayOfMonth, 31);
+  assert.equal(monthly.job.clockMonth, null);
+  const monthlyRun = runDueSchedules(monthly.ws, monthlyDue, "hosted-worker");
+  assert.equal(monthlyRun.schedules[0]?.nextRunAt, "2027-02-28T14:00:00.000Z");
+
+  const yearlyDue = "2026-11-01T05:30:00.000Z"; // first 01:30 in New York on fall-back Sunday
+  const yearly = addReminderSchedule(emptyWorkspace(), "Annual review", yearlyDue, "America/New_York", "", "yearly", NOW, 1440, [], "yearly");
+  assert.equal(yearly.ok, true);
+  if (!yearly.ok) return;
+  assert.equal(yearly.job.clockDayOfMonth, 1);
+  assert.equal(yearly.job.clockMonth, 11);
+  assert.equal(yearly.job.clockHour, 1);
+  assert.equal(yearly.job.clockMinute, 30);
+  const yearlyRun = runDueSchedules(yearly.ws, yearlyDue, "hosted-worker");
+  assert.equal(yearlyRun.schedules[0]?.nextRunAt, "2027-11-01T05:30:00.000Z");
+});
+
 it("supports selected weekdays, hourly and custom interval reminders", () => {
   const selected = addReminderSchedule(emptyWorkspace(), "Weekday check", "2026-10-26T14:30:00.000Z", "America/New_York", "", "selected-days", NOW, 10_080, [1, 3, 5]);
   assert.equal(selected.ok, true);
