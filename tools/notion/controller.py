@@ -22,9 +22,9 @@ class NotionControllerError(RuntimeError):
 
 
 def _request(method, path, payload=None, *, token=None, timeout=30):
-    secret = token or os.environ.get("NOTION_API_KEY")
+    secret = token or os.environ.get("NOTION_API_KEY") or os.environ.get("NOTION_TOKEN")
     if not secret:
-        raise NotionControllerError("NOTION_API_KEY is not configured.")
+        raise NotionControllerError("NOTION_API_KEY or NOTION_TOKEN is not configured.")
     if not path.startswith("/") or ".." in path:
         raise NotionControllerError("Invalid Notion API path.")
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
