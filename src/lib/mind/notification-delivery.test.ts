@@ -203,6 +203,12 @@ test("durable delivery binds consent and current recipient, deduplicates competi
     ws.audit.push({ id: "old", action: "previous activity", at: new Date(enrolled - 86_400_000).toISOString(), target: "", result: "" });
     ws.audit.push({ id: "new", action: "new activity", at: new Date(enrolled).toISOString(), target: "", result: "private" });
     ws.audit.push({ id: "future", action: "future activity", at: new Date(enrolled + 60_000).toISOString(), target: "", result: "" });
+    // Existing reminders have no explicit push/email consent and must stay in-app.
+    ws.schedules.push({
+      id: "legacy-reminder", kind: "reminder", name: "Legacy reminder", reminderText: "Private reminder text",
+      occurrences: [{ id: "legacy-reminder-occurrence", dueAt: new Date(enrolled).toISOString(),
+        updatedAt: new Date(enrolled).toISOString(), state: "completed", detail: "Private reminder text" }],
+    } as unknown as typeof ws.schedules[number]);
     await sql.query("insert into mind_snapshot(user_id,payload) values($1,$2::jsonb)", ["a", JSON.stringify(ws)]);
     const now = new Date(enrolled + 1000);
     await Promise.all([runNotificationPass(sql, transports, now), runNotificationPass(sql, transports, now)]);
