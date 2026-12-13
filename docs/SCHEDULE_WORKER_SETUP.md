@@ -10,7 +10,7 @@ The shared-storage schedule pass is exposed at:
 The checked-in `vercel.json` defines exactly one static Vercel Schedules trigger:
 
 - Name: `mind-os-hourly-worker` (existing schedule identifier)
-- Cadence: `*/15 * * * *` (every 15 minutes)
+- Cadence: `0 * * * *` (once every hour)
 - Timezone: `UTC`
 - Target: `/api/mind/schedules/tick`
 - Method: `GET`
@@ -21,13 +21,13 @@ Vercel Schedules path requests send `Authorization: Bearer <CRON_SECRET>`. The G
 
 ## Plan and usage
 
-Vercel Schedules is in public beta on all plans. The current connected Vercel team is on Hobby; Hobby includes 500 schedule creations and 5,000 runs per month. A 15-minute trigger is approximately 2,880 runs in a 30-day month (57.6% of the 5,000-run Hobby allowance), before any other schedules on the team. Vercel applies a 1–15 minute jitter window, so this improves reminder latency but still does not promise exact-minute delivery. Pro and Enterprise usage is billed at $5 per million runs and $10 per million schedule creations. Verify the actual project and plan before activation.
+Vercel Schedules is in public beta on all plans. The current connected Vercel team is on Hobby; Hobby includes 500 schedule creations and 5,000 runs per month. An hourly trigger is approximately 720 runs in a 30-day month (14.4% of the 5,000-run Hobby allowance), before any other schedules on the team. Vercel applies a 1–15 minute jitter window, so this improves reminder latency but still does not promise exact-minute delivery. Pro and Enterprise usage is billed at $5 per million runs and $10 per million schedule creations. Verify the actual project and plan before activation.
 
-The existing Vercel project `adrians-mind` has now been located in the connected account and is associated with this GitHub repository. Its latest observed Production deployment is from `main` at commit `59a440e`; the current PR branch and its 15-minute cadence change have not been deployed. A Production/Preview `CRON_SECRET` environment-variable entry exists, but its value was deliberately not decrypted or inspected, so its length and validity are unverified. The project was not created, no deployment was performed, and schedule activation has not been claimed. Before relying on the worker, the owner must authorize release of the reviewed commit, confirm that `CRON_SECRET` contains at least 32 characters, and verify the `mind-os-hourly-worker` entry with the 15-minute cadence and successful executions in the Vercel Schedules dashboard.
+The existing Vercel project `adrians-mind` has now been located in the connected account and is associated with this GitHub repository. Its latest observed Production deployment is from `main` at commit `59a440e`; the current PR branch and its hourly cadence change have not been deployed. A Production/Preview `CRON_SECRET` environment-variable entry exists, but its value was deliberately not decrypted or inspected, so its length and validity are unverified. The project was not created, no deployment was performed, and schedule activation has not been claimed. Before relying on the worker, the owner must authorize release of the reviewed commit, confirm that `CRON_SECRET` contains at least 32 characters, and verify the `mind-os-hourly-worker` entry with the hourly cadence and successful executions in the Vercel Schedules dashboard.
 
 ## Execution boundary
 
-This 15-minute trigger only calls `runLocalSchedulePass` with the hosted-worker policy. That pass uses the shared transactional database, owner-scoped schedule claims, lease checks, shared emergency-stop state, and the existing bounded local schedule execution path.
+This hourly trigger only calls `runLocalSchedulePass` with the hosted-worker policy. That pass uses the shared transactional database, owner-scoped schedule claims, lease checks, shared emergency-stop state, and the existing bounded local schedule execution path.
 
 It does **not**:
 
@@ -50,7 +50,7 @@ The opt-in conversation index, deterministic opportunity detector, approval-firs
 6. Inspect durable schedule/run records. A 200 response alone does not prove that a schedule was due or completed.
 7. Check failed, skipped, recovered-lease, emergency-stop, and duplicate-invocation behavior.
 
-Schedule delivery is a trigger, not a durable execution guarantee. The schedule worker's durable records and leases remain the source of truth. Because the hosted trigger runs every 15 minutes and Vercel applies 1–15 minutes of jitter, a reminder can remain due until the next worker pass; the selected due time is not an exact-minute delivery guarantee.
+Schedule delivery is a trigger, not a durable execution guarantee. The schedule worker's durable records and leases remain the source of truth. Because the hosted trigger runs once an hour and Vercel applies 1–15 minutes of jitter, a reminder can remain due until the next worker pass; the selected due time is not an exact-minute delivery guarantee.
 
 ## Conversation-based schedule discovery
 
