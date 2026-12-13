@@ -12,10 +12,11 @@
     "GitHub Actions runs a stable apex-engineering-gate check on pull requests, main pushes, and manual dispatches using commit comparisons rather than an empty runner index.",
     "Regression tests cover instruction files, schema validation, exact file coverage, stale records, and deleted paths.",
     "The task record itself is metadata and is not incorrectly listed as a changed engineering source file.",
-    "Pull-request validation requires the task record to be modified in the latest commit, preventing reuse after later code changes."
+    "Pull-request validation requires the task record to be modified in the latest commit, preventing reuse after later code changes.",
+    "The repository's engineering agent resolver appends the complete canonical APEX contract to the resolved engineering prompt and records the contract as evidence."
   ],
   "implementation": {
-    "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring; hardened deletion detection, instruction-file coverage, record schema/exactness, and workflow dispatch validation. The PR validator also requires the record to be refreshed in the final commit. Latest-commit record freshness uses NUL-safe Git path parsing. Final syntax correction applied to NUL-safe path parsing.",
+    "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring; hardened deletion detection, instruction-file coverage, record schema/exactness, and workflow dispatch validation. The PR validator also requires the record to be refreshed in the final commit. Latest-commit record freshness uses NUL-safe Git path parsing. Final syntax correction applied to NUL-safe path parsing. The team.agent.resolve runtime now injects the complete canonical APEX contract into engineering specialist prompts.",
     "files": [
       "scripts/apex-guard.mjs",
       "scripts/apex-guard.test.mjs",
@@ -30,7 +31,9 @@
       ".cursor/rules/apex-engineering.mdc",
       "CLAUDE.md",
       "GEMINI.md",
-      "docs/AI_TEAM_OPERATOR_GUIDE.md"
+      "docs/AI_TEAM_OPERATOR_GUIDE.md",
+      "team/runner.py",
+      "team/test_runner.py"
     ]
   },
   "verification": [
@@ -42,7 +45,8 @@
     "Remote GitHub file readback and final-head check-run inspection",
     "Latest-commit task-record freshness validation — APEX PR gate",
     "NUL-safe changed-path parsing for latest-commit freshness — APEX PR gate",
-    "Node syntax and APEX unit tests — final PR head"
+    "Node syntax and APEX unit tests — final PR head",
+    "Engineering agent prompt resolution includes the full APEX contract — team runner regression test"
   ],
   "risks": "A local Git hook can be deliberately bypassed. The GitHub Actions status check only becomes a hard merge blocker after a repository administrator configures the exact apex-engineering-gate check as required in branch protection/rulesets. Connected GitHub permissions have not allowed branch-protection administration. Repository instructions cannot compel arbitrary hosted models that ignore them or are not using this repository."
 }
