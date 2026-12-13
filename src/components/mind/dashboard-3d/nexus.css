@@ -219,3 +219,12 @@
 .nexus-table-state{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
 .nexus-table-state i{width:7px;height:7px;border-radius:50%;flex:none}
 .nexus-root .nexus-telemetry-table td button{min-height:30px;padding:5px 8px;font-size:10px;white-space:nowrap}
+
+
+/* Keyboard-operable dark evidence filter menu. */
+.nexus-select-custom{position:relative;z-index:12}
+.nexus-root .nexus-select-custom>button{min-height:34px;white-space:nowrap}
+.nexus-select-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:30;display:grid;gap:3px;min-width:180px;padding:6px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#0b1020;box-shadow:0 18px 42px rgba(0,0,0,.55)}
+.nexus-root .nexus-select-menu button{min-height:32px;justify-content:flex-start;padding:6px 9px;border-color:transparent;background:transparent;text-align:left}
+.nexus-root .nexus-select-menu button[aria-selected=true]{border-color:rgba(139,92,246,.55);background:rgba(139,92,246,.18);color:#e9ddff}
+.nexus-root .nexus-select-menu button:hover{background:rgba(255,255,255,.08)}
