@@ -24,12 +24,14 @@ export function isPrivateAddressLiteral(hostname: string): boolean {
   if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    const [a, b, c] = [Number(v4[1]), Number(v4[2]), Number(v4[3])];
     return (
       a === 0 || a === 10 || a === 127 || a >= 224 ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
+      (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) ||
+      (a === 198 && ((b >= 18 && b <= 19) || (b === 51 && c === 100))) ||
+      (a === 203 && b === 0 && c === 113) ||
       (a === 100 && b >= 64 && b <= 127)
     );
   }
@@ -46,7 +48,11 @@ export function isPrivateAddressLiteral(hostname: string): boolean {
     }
     return true;
   }
-  return /^(fc|fd|fe[89ab]|ff)/.test(host);
+  return /^(fc|fd|fe[89ab]|ff)/.test(host)
+    || /^2001:(?:0|2|10|20|db8):/.test(host)
+    || /^2002:/.test(host)
+    || /^64:ff9b:1:/.test(host)
+    || /^100:/.test(host);
 }
 
 
