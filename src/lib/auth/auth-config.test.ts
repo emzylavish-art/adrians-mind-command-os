@@ -3,9 +3,11 @@ import test from "node:test";
 import { PREVIEW_CLIENT_ID } from "./preview.ts";
 import { resolveAuthDeployment } from "./auth-config.ts";
 
+const hostedDefaults = { GROK_PROJECT_ID: "project-123", VERCEL: "1", VERCEL_ENV: "production" };
+
 test("workspace preview uses only an injected client secret", () => {
   const invalidBaseURL = resolveAuthDeployment({
-    ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
+    ...hostedDefaults, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
     DATABASE_URL: "postgres://db.example.test/mind", BETTER_AUTH_URL: "http://adrians-mind.vercel.app",
     BETTER_AUTH_SECRET: "a-production-secret-that-is-at-least-32-characters",
   });
