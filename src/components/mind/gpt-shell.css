@@ -3676,6 +3676,17 @@ button[aria-pressed="true"] {
 .speak-float__handle { display: flex; justify-content: space-between; align-items: center; width: 100%; cursor: grab; touch-action: none; font-weight: 650; }
 .speak-float__buttons { display: flex; flex-wrap: wrap; }
 .speak-float__reply { max-height: 5rem; margin-block: .4rem; overflow: auto; overflow-wrap: anywhere; }
+/* Keep minimized Speak clear of Command Nexus' five-tile telemetry footer. */
+body:has([data-testid="command-nexus"]) .speak-float {
+  bottom: calc(10rem + env(safe-area-inset-bottom));
+}
+@media (max-width: 700px) {
+  body:has([data-testid="command-nexus"]) .speak-float {
+    bottom: calc(8.5rem + env(safe-area-inset-bottom));
+    max-height: min(38dvh, 19rem);
+    overflow: auto;
+  }
+}
 
 /* Branded plugin surfaces: restrained depth, readable states and consistent publisher marks. */
 .plugin-catalog {
