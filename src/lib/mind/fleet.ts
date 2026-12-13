@@ -238,6 +238,8 @@ export type ScheduleJob = {
   workerId?: string;
   missedCount?: number;
   skippedCount?: number;
+  cancelledAt?: string;
+  archivedAt?: string;
 };
 
 export type PlanNeed = "none" | "search" | "browser" | "gmail" | "model";
@@ -965,7 +967,7 @@ export function addReminderSchedule(
 }
 
 export type ScheduleRegistryCategory = "all" | "agent" | "reminder";
-export type ScheduleRegistryStatus = "all" | "active" | "upcoming" | "running" | "paused" | "completed" | "failed" | "requires_approval";
+export type ScheduleRegistryStatus = "all" | "active" | "upcoming" | "running" | "paused" | "completed" | "failed" | "requires_approval" | "cancelled" | "archived";
 export function filterScheduleRegistry(
   schedules: readonly ScheduleJob[],
   category: ScheduleRegistryCategory = "all",
@@ -977,27 +979,79 @@ export function filterScheduleRegistry(
     const reminder = job.kind === "reminder";
     if (category === "reminder" && !reminder) return false;
     if (category === "agent" && reminder) return false;
-    const failed = job.lastStatus === "failed" || Boolean(job.lastAdmissionError || job.lastExecutionError || job.lastError);
-    const completed = reminder && job.oneTime === true && job.lastStatus === "ran";
+    const archived = Boolean(job.archivedAt);
+    const cancelled = Boolean(job.cancelledAt);
+    const failed = !archived && !cancelled && (job.lastStatus === "failed" || Boolean(job.lastAdmissionError || job.lastExecutionError || job.lastError));
+    const completed = !archived && !cancelled && reminder && job.oneTime === true && job.lastStatus === "ran";
     const nextRun = Date.parse(job.nextRunAt);
     const runningUntil = Date.parse(job.leaseUntil ?? "");
     const running = Number.isFinite(nowMs) && Number.isFinite(runningUntil) && runningUntil > nowMs;
     const upcoming = Number.isFinite(nowMs) && Number.isFinite(nextRun) && nextRun > nowMs && nextRun <= nowMs + 24 * 60 * 60_000;
     const requiresApproval = job.recoveryPending === true || Boolean(job.recoveryApprovalFor);
-    if (status === "active" && (!job.enabled || failed || completed)) return false;
-    if (status === "upcoming" && (!job.enabled || failed || !upcoming)) return false;
+    if (status === "active" && (!job.enabled || failed || completed || archived || cancelled)) return false;
+    if (status === "upcoming" && (!job.enabled || failed || archived || cancelled || !upcoming)) return false;
     if (status === "running" && !running) return false;
-    if (status === "paused" && (job.enabled || failed || completed)) return false;
+    if (status === "paused" && (job.enabled || failed || completed || archived || cancelled)) return false;
     if (status === "completed" && !completed) return false;
     if (status === "failed" && !failed) return false;
-    if (status === "requires_approval" && !requiresApproval) return false;
+    if (status === "requires_approval" && (!requiresApproval || archived || cancelled)) return false;
+    if (status === "cancelled" && (!cancelled || archived)) return false;
+    if (status === "archived" && !archived) return false;
     return true;
   });
 }
 
+
+export function cancelSchedule(ws: Workspace, id: string, now = stamp()): Workspace {
+  const at = Number.isFinite(Date.parse(now)) ? new Date(Date.parse(now)).toISOString() : stamp();
+  return { ...ws, schedules: ws.schedules.map(job => job.id === id && !job.cancelledAt && !job.archivedAt
+    ? { ...job, enabled: false, cancelledAt: at, recoveryPending: false, recoveryApprovalFor: undefined }
+    : job) };
+}
+
+export function archiveSchedule(ws: Workspace, id: string, now = stamp()): Workspace {
+  const atMs = Date.parse(now);
+  const at = Number.isFinite(atMs) ? new Date(atMs).toISOString() : stamp();
+  return { ...ws, schedules: ws.schedules.map(job => {
+    if (job.id !== id || job.archivedAt) return job;
+    const leaseUntil = Date.parse(job.leaseUntil ?? "");
+    if (Number.isFinite(atMs) && Number.isFinite(leaseUntil) && leaseUntil > atMs) return job;
+    return { ...job, enabled: false, archivedAt: at, recoveryPending: false, recoveryApprovalFor: undefined };
+  }) };
+}
+
+export function restoreSchedule(ws: Workspace, id: string): Workspace {
+  return { ...ws, schedules: ws.schedules.map(job => job.id === id
+    ? { ...job, enabled: false, cancelledAt: undefined, archivedAt: undefined, recoveryPending: false, recoveryApprovalFor: undefined }
+    : job) };
+}
+
+/** Duplicate configuration only. A copy is always disabled and starts with a clean execution history. */
+export function duplicateSchedule(ws: Workspace, id: string, now = stamp()): Workspace {
+  const source = ws.schedules.find(job => job.id === id);
+  if (!source) return ws;
+  const atMs = Number.isFinite(Date.parse(now)) ? Date.parse(now) : Date.now();
+  const at = new Date(atMs).toISOString();
+  let nextRunAt = Number.isFinite(Date.parse(source.nextRunAt)) && Date.parse(source.nextRunAt) > atMs
+    ? source.nextRunAt : new Date(atMs + Math.max(5, source.intervalMinutes) * 60_000).toISOString();
+  if (source.clockHour != null) {
+    const zone = clockZone(source.timeZone);
+    if (zone.ok) nextRunAt = nextClock(at, zone.zone, source.clockHour, source.clockMinute ?? 0).at;
+  }
+  const copy: ScheduleJob = {
+    ...source, id: nid("job"), name: (source.name + " (copy)").slice(0, 80), enabled: false, nextRunAt,
+    suggestionId: undefined, lastRunAt: null, lastAttemptAt: undefined, lastQueuedRunId: undefined,
+    lastStatus: "", lastError: "", lastAdmissionError: "", lastExecutionError: "",
+    leaseWorker: null, leaseUntil: null, occurrences: [], missedOccurrences: 0, missedCount: 0, skippedCount: 0,
+    recoveryPending: false, recoveryApprovalFor: undefined, lastVerification: undefined,
+    workerHeartbeatAt: undefined, workerId: undefined, cancelledAt: undefined, archivedAt: undefined,
+  };
+  return { ...ws, schedules: [copy, ...ws.schedules] };
+}
+
 export function setScheduleEnabled(ws: Workspace, id: string, enabled: boolean, now = stamp(), runMissed = false): Workspace {
   return { ...ws, schedules: ws.schedules.map((job) => {
-    if (job.id !== id || job.enabled === enabled) return job;
+    if (job.id !== id || job.enabled === enabled || (enabled && (job.cancelledAt || job.archivedAt))) return job;
     let nextRunAt = job.nextRunAt;
     if (enabled && (!Number.isFinite(Date.parse(nextRunAt)) || !Number.isFinite(Date.parse(now)))) {
       return { ...job, enabled: false, lastAdmissionError: "The schedule has an invalid due time. Nothing was queued.", lastError: "The schedule has an invalid due time. Nothing was queued." };
@@ -1600,7 +1654,7 @@ export function reviewMissedSchedule(ws: Workspace, id: string, runLatest: boole
 export type ScheduleAdmissionOutcome = "queued" | "reconciled" | "rejected" | "deferred" | "review" | "skipped";
 export function runDueSchedules(ws: Workspace, now: string, environment: NonNullable<ScheduleJob["executionTarget"]> = "browser", report?: (outcome: ScheduleAdmissionOutcome) => void): Workspace {
   const nowMs = Date.parse(now);
-  const dueForTarget = (job: ScheduleJob) => job.enabled && (job.executionTarget ?? "browser") === environment &&
+  const dueForTarget = (job: ScheduleJob) => job.enabled && !job.cancelledAt && !job.archivedAt && (job.executionTarget ?? "browser") === environment &&
     (!Number.isFinite(Date.parse(job.nextRunAt)) || Date.parse(job.nextRunAt) <= nowMs);
   if (ws.halted || !Number.isFinite(nowMs) || !ws.schedules.some(dueForTarget)) return ws;
   let next = ws;
