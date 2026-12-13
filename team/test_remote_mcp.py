@@ -174,7 +174,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
 
     def test_post_accepts_json_rpc_response_in_event_stream(self):
         payload = {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
-        body = ("event: message\\ndata: " + json.dumps(payload) + "\\n\\n").encode()
+        body = ("event: message\ndata: " + json.dumps(payload) + "\n\n").encode()
         FakeConnection.response = FakeResponse(body=body, headers={"Content-Type": "text/event-stream"})
         with patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \\
                 patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
