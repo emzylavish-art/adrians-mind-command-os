@@ -357,6 +357,20 @@ function sameCandidate(a: ScheduleSuggestion, dueAt: string | null, words: strin
 }
 
 export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOString(), forceReview = false): Workspace {
+  return refreshScheduleDiscoveryInternal(ws, now, forceReview);
+}
+
+/** Re-index only the changed/deleted conversations while preserving other indexed entries. */
+export function refreshScheduleDiscoveryForChats(
+  ws: Workspace, chatIds: readonly string[], now = new Date().toISOString(), forceReview = false,
+): Workspace {
+  const changedChats = new Set(chatIds.filter(id => typeof id === "string" && id.length > 0));
+  return changedChats.size ? refreshScheduleDiscoveryInternal(ws, now, forceReview, changedChats) : ws;
+}
+
+function refreshScheduleDiscoveryInternal(
+  ws: Workspace, now: string, forceReview: boolean, onlyChatIds?: ReadonlySet<string>,
+): Workspace {
   const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
   if (state.settings.scope === "disabled") {
     const next: ScheduleDiscoveryState = {
@@ -367,13 +381,20 @@ export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOSt
   }
   const selectedChats = allowedChats(ws, state.settings);
   const selected = new Set(selectedChats.map(chat => chat.id));
-  const old = new Map(state.index.map(entry => [entry.chatId + ":" + entry.messageId, entry]));
-  const oldSummaries = new Map(state.summaries.map(summary => [summary.chatId, summary]));
-  const nextSummaries: ScheduleConversationSummary[] = [];
-  let summariesChanged = false;
-  const nextIndex: ScheduleIndexEntry[] = [];
+  const chatsToScan = onlyChatIds ? selectedChats.filter(chat => onlyChatIds.has(chat.id)) : selectedChats;
+  const oldEntries = onlyChatIds ? state.index.filter(entry => onlyChatIds.has(entry.chatId)) : state.index;
+  const oldSummaryRows = onlyChatIds ? state.summaries.filter(summary => onlyChatIds.has(summary.chatId)) : state.summaries;
+  const old = new Map(oldEntries.map(entry => [entry.chatId + ":" + entry.messageId, entry]));
+  const oldSummaries = new Map(oldSummaryRows.map(summary => [summary.chatId, summary]));
+  const nextSummaries: ScheduleConversationSummary[] = onlyChatIds
+    ? state.summaries.filter(summary => !onlyChatIds.has(summary.chatId) && selected.has(summary.chatId))
+    : [];
+  let summariesChanged = nextSummaries.length !== state.summaries.length - oldSummaryRows.length;
+  const nextIndex: ScheduleIndexEntry[] = onlyChatIds
+    ? state.index.filter(entry => !onlyChatIds.has(entry.chatId) && selected.has(entry.chatId))
+    : [];
   let changed = false;
-  for (const chat of ws.chats) {
+  for (const chat of chatsToScan) {
     if (!selected.has(chat.id)) continue;
     for (const message of chat.messages) {
       if (message.role !== "user") continue;
@@ -389,7 +410,7 @@ export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOSt
   }
   if (old.size || nextIndex.length !== state.index.length) changed = true;
   nextIndex.splice(20_000, Math.max(0, nextIndex.length - 20_000));
-  for (const chat of selectedChats) {
+  for (const chat of chatsToScan) {
     const userMessages = chat.messages.filter(message => message.role === "user").slice().sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     if (!userMessages.length) continue;
     const contentHash = fnv1a(userMessages.map(message => [message.id, message.at, message.content].join(":")).join("\n"));
