@@ -964,6 +964,7 @@ export function addReminderSchedule(
   if (conflict) return { ok: false, error: "Another active schedule is due within five minutes. Choose a different time to avoid a schedule conflict." };
   const calendarRecurrence = recurrenceMinutes === 1440 || recurrenceMinutes === 10_080;
   const localClock = calendarRecurrence ? clockParts(new Date(due).toISOString(), timeZone) : null;
+  if (recurrenceDays.length && !recurrenceDays.includes(localClock!.weekday)) return { ok: false, error: "Choose a first date that falls on one of the selected weekdays." };
   const selectedWeekdays = recurrenceMinutes === 10_080 ? (recurrenceDays.length ? [...recurrenceDays].sort((a, b) => a - b) : [localClock!.weekday]) : null;
   const job: ScheduleJob = {
     id: nid("reminder"), kind: "reminder", oneTime: recurrenceMinutes === 0, name: title,
