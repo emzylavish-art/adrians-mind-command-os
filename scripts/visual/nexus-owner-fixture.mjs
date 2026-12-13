@@ -141,6 +141,12 @@ try{
     await chartSvg.hover({position:{x:chartSize.width/2,y:chartSize.height/2}});
     await page.waitForFunction(()=>document.querySelectorAll(".nexus-operations-svg text").length>=3);
   }
+  const visibilityButton=operations.locator(".nexus-operations-visibility button").first();
+  const visibilityWorld=(await visibilityButton.locator("span").first().innerText()).trim();
+  await visibilityButton.click();
+  await nexus.getByRole("heading",{name:visibilityWorld+" World",exact:true}).waitFor({timeout:10000});
+  await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
+  await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
   assert.equal(await nexus.locator(".nexus-bottom-telemetry > *").count(),5,"Telemetry footer must contain five balanced tiles");
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
   await nexus.getByText("Granted pages loaded",{exact:true}).waitFor();
