@@ -87,7 +87,6 @@ import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
 import { WorkspaceControlCenter, ToolPermissionSettings, EmergencyStopPanel } from "./workspace-control-center";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
-import { updateScheduleDiscoverySettings } from "@/lib/mind/schedule-intelligence";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import "./workspace-layout.css";
 import { getBearerToken, signOut } from "@/lib/auth/client";
@@ -840,13 +839,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [settingsQuery, setSettingsQuery] = useState("");
   const [bitsPanel, setBitsPanel] = useState<HTMLDivElement | null>(null);
   const loopback = typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost");
-  const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null);
-  useEffect(() => {
-    if (!ready || ws.scheduleDiscovery?.settings.scope !== "current_only") return;
-    const currentChatId = activeId ?? "";
-    if ((ws.scheduleDiscovery.settings.currentChatId ?? "") === currentChatId) return;
-    setWs(current => updateScheduleDiscoverySettings(current, { currentChatId }));
-  }, [ready, activeId, ws.scheduleDiscovery?.settings.scope, ws.scheduleDiscovery?.settings.currentChatId, setWs]);
+  const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null, false, activeId);
   const applyAccessibility = (value: AccessibilityPreferences) => { document.documentElement.style.setProperty("--mind-text-scale", String(value.textScale / 100)); document.documentElement.dataset.contrast = value.contrast; document.documentElement.dataset.readingSpacing = value.spacing; };
   useEffect(() => { applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY))); return () => { document.documentElement.style.removeProperty("--mind-text-scale"); delete document.documentElement.dataset.contrast; delete document.documentElement.dataset.readingSpacing; }; }, [preferenceStorage]);
   const router = useRouter();
