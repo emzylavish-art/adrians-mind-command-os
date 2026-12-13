@@ -86,6 +86,9 @@ try{
   await nexus.getByRole("button",{name:"2D map",exact:true}).click();
   const fallback=nexus.getByTestId("nexus-2d-map");await fallback.waitFor();
   assert.equal(await fallback.locator(".nexus-fallback-worlds button").count(),18,"2D map must expose all 18 worlds");
+  await fallback.getByRole("button",{name:"Expand",exact:true}).click();
+  assert.equal(await fallback.locator(".nexus-2d-expanded").count(),1,"2D map must support full-screen expansion");
+  await fallback.getByRole("button",{name:"Collapse",exact:true}).click();
   await fallback.getByRole("button",{name:"Return to 3D",exact:true}).click();
   await fallback.waitFor({state:"detached"});
   await page.waitForFunction(()=>document.querySelector(".nexus-scene")?.getAttribute("data-nexus-state")==="ready");
