@@ -62,7 +62,7 @@ test("explicit auth disable wins even when all credentials exist", () => {
   const config = resolveAuthDeployment({
     VITE_AUTH_ENABLED: "false", GROK_PROJECT_ID: "project-123",
     GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
-    DATABASE_URL: "postgres://db.example.test/mind",
+    DATABASE_URL: "postgres://db.example.test/mind", BETTER_AUTH_URL: "https://adrians-mind.vercel.app",
   });
   assert.equal(config.enabled, false);
   assert.equal(config.storageReady, true);
