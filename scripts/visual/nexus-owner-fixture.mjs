@@ -182,6 +182,27 @@ try{
   assert.ok(healthReads>before,"Live must resume owner-health refreshes");
   return {standbyPausesPolling:true,standbyPausesStream:true,liveResumesPolling:true,liveResumesStream:true,urlState:true};
  });
+ await runCheck(page,"nexus-owner-spotlight-indexes-all-worlds",async()=>{
+  const search=page.getByRole("combobox",{name:"Search",exact:true});
+  await search.click();
+  await search.fill("");
+  const palette=page.getByRole("listbox",{name:"Spotlight search results"});
+  await palette.waitFor({timeout:10000});
+  await palette.getByLabel("Filter").selectOption("dashboard");
+  const worldOptions=palette.getByRole("option");
+  await page.waitForFunction(()=>document.querySelectorAll('#command-palette [role="option"]').length===18);
+  assert.equal(await worldOptions.count(),18,"Spotlight must index all 18 Dashboard worlds");
+  const rect=await palette.boundingBox(),viewport=page.viewportSize();assert.ok(rect&&viewport);
+  assert.ok(rect.width<=560&&rect.width>=540,"Spotlight should be 560px wide on desktop");
+  assert.ok(Math.abs((rect.x+rect.width/2)-viewport.width/2)<2,"Spotlight should be horizontally centered");
+  await search.fill("Knowledge");
+  const world=palette.getByRole("option",{name:/Knowledge.*Dashboard world/});
+  await world.waitFor({timeout:10000});
+  await world.click();
+  const nexus=page.getByTestId("command-nexus");
+  await nexus.getByRole("heading",{name:"Knowledge World",exact:true}).waitFor({timeout:10000});
+  return {spotlightCentered560px:true,all18DashboardWorldsIndexed:true,worldJumpWorks:true};
+ });
  await runCheck(page,"nexus-owner-controls-bento-budget-and-emergency-route",async()=>{
   const nexus=page.getByTestId("command-nexus");
   await page.getByRole("button",{name:"Go to Home",exact:true}).click();
@@ -212,6 +233,9 @@ try{
   await compactMenu.getByRole("button",{name:"Open Emergency Stop confirmation",exact:true}).click();
   const emergency=nexus.getByTestId("nexus-emergency-control");await emergency.waitFor({timeout:10000});
   await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Emergency stop");
+  await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Research run");
+  await nexus.getByTestId("nexus-enter-run:research-run").click();
+  await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:10000});
   return {globalControlsBento:true,nonScrolling440pxBento:true,fleetGraphNavigation:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,budgetCapSavedToAccountPolicy:true,instancesStayInSync:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
  });
  await runCheck(page,"nexus-owner-minimized-speak-avoids-telemetry",async()=>{
