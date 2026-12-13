@@ -8,6 +8,7 @@ export type AuthDeploymentConfig = {
   clientSecret?: string;
   databaseUrl?: string;
   baseURL?: string;
+  betterAuthSecret?: string;
   storageReady: boolean;
   federatedConfigured: boolean;
 };
@@ -29,7 +30,8 @@ export function resolveAuthDeployment(processEnv: NodeJS.ProcessEnv = process.en
   const clientSecret = read("GROK_AUTH_CLIENT_SECRET");
   const databaseUrl = resolveDatabaseUrl(processEnv);
   const baseURL = read("BETTER_AUTH_URL");
-  const storageReady = workspacePreview || Boolean(databaseUrl && baseURL);
+  const betterAuthSecret = read("BETTER_AUTH_SECRET");
+  const storageReady = workspacePreview || Boolean(databaseUrl && baseURL && betterAuthSecret && betterAuthSecret.length >= 32);
   return {
     workspacePreview,
     enabled,
@@ -37,6 +39,7 @@ export function resolveAuthDeployment(processEnv: NodeJS.ProcessEnv = process.en
     ...(clientSecret ? { clientSecret } : {}),
     ...(databaseUrl ? { databaseUrl } : {}),
     ...(baseURL ? { baseURL } : {}),
+    ...(betterAuthSecret ? { betterAuthSecret } : {}),
     storageReady,
     federatedConfigured: enabled && Boolean(clientId && clientSecret) && storageReady,
   };
