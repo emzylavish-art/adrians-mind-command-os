@@ -52,7 +52,8 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
     const timeZone = (timeZones[suggestionId] ?? suggestion.timeZone).trim();
     const value = edits[suggestionId] ?? scheduleDateTimeInput(suggestion.dueAt, timeZone);
     const dueAt = scheduleDateTimeToIso(value, timeZone);
-    if (!dueAt || Date.parse(dueAt) <= Date.now()) { setError("Choose a future date and time before approving this reminder."); return; }
+    if (!dueAt) { setError("Enter a valid IANA time zone and date/time before approving this reminder."); return; }
+    if (Date.parse(dueAt) <= Date.now()) { setError("Choose a future date and time before approving this reminder."); return; }
     const now = new Date().toISOString();
     const title = (titles[suggestionId] ?? suggestion.title).trim();
     if (!title) { setError("Give this reminder a title before approving it."); return; }
@@ -171,7 +172,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
               <textarea value={descriptions[suggestion.id] ?? suggestion.description} onChange={event => setDescriptions(prev => ({ ...prev, [suggestion.id]: event.target.value }))} rows={3} maxLength={500} className="mt-1 min-h-20 w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm font-normal text-fg" />
             </label>
             <label className="mt-3 block text-xs font-semibold text-muted">Reminder title
-              <input value={titles[suggestion.id] ?? suggestion.title} onChange={event => setTitles(prev => ({ ...prev, [suggestion.id]: event.target.value }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" />
+              <input maxLength={80} value={titles[suggestion.id] ?? suggestion.title} onChange={event => setTitles(prev => ({ ...prev, [suggestion.id]: event.target.value }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" />
             </label>
             <label className="mt-3 block text-xs font-semibold text-muted">Time zone (IANA)
               <input aria-label={"Time zone for " + suggestion.title} value={timeZone} onChange={event => setTimeZones(prev => ({ ...prev, [suggestion.id]: event.target.value }))} placeholder="America/New_York" className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" />
