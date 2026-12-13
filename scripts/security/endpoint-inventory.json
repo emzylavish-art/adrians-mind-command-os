@@ -58,6 +58,28 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/account-profile.ts",
+      "path": "/api/mind/account-profile",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Reads bind to the verified account. Same-origin edits require the owner, valid profile fields and current profile revision.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/account-profile.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "searchParams.get(\"owner\") !== owner",
+            "body.owner !== owner",
+            "saveAccountProfile(sql, owner"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/agent.ts",
       "path": "/api/mind/agent",
       "methods": [
