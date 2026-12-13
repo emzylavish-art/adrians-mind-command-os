@@ -5,6 +5,23 @@ function clockFormat(timeZone: string) {
   });
 }
 
+const WEEKDAYS: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+export function clockParts(at: string, timeZone: string): { hour: number; minute: number; weekday: number } {
+  const resolved = clockZone(timeZone);
+  if (!resolved.ok) throw new Error(resolved.error);
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) throw new Error("The schedule has an invalid due time. Nothing was queued.");
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: resolved.zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const weekday = WEEKDAYS[values.weekday ?? ""];
+  const hour = Number(values.hour), minute = Number(values.minute);
+  if (weekday === undefined || !Number.isInteger(hour) || !Number.isInteger(minute)) throw new Error("The schedule time could not be read in its time zone.");
+  return { hour, minute, weekday };
+}
+
 export function zoneIsValid(timeZone: string): boolean {
   try { clockFormat(timeZone); return true; } catch { return false; }
 }
@@ -40,4 +57,26 @@ export function nextClock(nowIso: string, timeZone: string, hour: number, minute
     if (day !== previousDay && time === desired) return { at: candidate.toISOString(), zone };
   }
   throw new Error("No valid occurrence for the selected time.");
+}
+
+
+/** Select the next matching local weekday and wall-clock time, preserving the zone across DST. */
+export function nextWeeklyClock(nowIso: string, timeZone: string, weekday: number, hour: number, minute: number): { at: string; zone: string } {
+  const resolved = clockZone(timeZone);
+  if (!resolved.ok) throw new Error(resolved.error);
+  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || !Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+    throw new Error("Enter a valid weekly schedule day and time.");
+  }
+  const start = Date.parse(nowIso);
+  if (!Number.isFinite(start)) throw new Error("The schedule has an invalid due time. Nothing was queued.");
+  const format = new Intl.DateTimeFormat("en-US", { timeZone: resolved.zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const desired = String(hour).padStart(2, "0") + ":" + String(minute).padStart(2, "0");
+  const origin = Math.floor(start / 60_000) * 60_000;
+  for (let step = 1; step <= 8 * 24 * 60; step += 1) {
+    const parts = Object.fromEntries(format.formatToParts(new Date(origin + step * 60_000)).map(part => [part.type, part.value]));
+    if (WEEKDAYS[parts.weekday ?? ""] === weekday && parts.hour + ":" + parts.minute === desired) {
+      return { at: new Date(origin + step * 60_000).toISOString(), zone: resolved.zone };
+    }
+  }
+  throw new Error("No valid weekly occurrence for the selected time.");
 }
