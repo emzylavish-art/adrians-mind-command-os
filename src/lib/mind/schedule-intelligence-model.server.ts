@@ -34,6 +34,7 @@ function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState): s
   const body = [
     state.settings.scope,
     state.settings.selectedChatIds.join(","),
+    state.settings.selectedProjectIds.join(","),
     state.settings.excludedChatIds.join(","),
     state.settings.currentChatId ?? "",
     ...messages.map(message => [message.chatId, message.id, message.at, message.text].join(":")),
