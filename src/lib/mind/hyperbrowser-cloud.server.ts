@@ -154,7 +154,7 @@ async function requestHyperbrowser(request: JsonRequest, method: string, path: s
 }
 
 async function readCloudSession(sql: Sql, owner: string, id: string): Promise<{
-  providerId: string; wsEndpoint: string; liveUrl: string;
+  providerId: string | null; wsEndpoint: string | null; liveUrl: string | null;
 } | null> {
   const rows = await sql.query<CloudSessionRow>(
     "select provider_session_id,ws_endpoint_enc,live_url_enc from mind_hyperbrowser_cloud_sessions where user_id=$1 and worker_session_id=$2",
@@ -164,8 +164,11 @@ async function readCloudSession(sql: Sql, owner: string, id: string): Promise<{
   if (!row) return null;
   const wsEndpoint = decryptSecret(row.ws_endpoint_enc);
   const liveUrl = decryptSecret(row.live_url_enc);
-  if (!wsEndpoint || !liveUrl || !safeWsEndpoint(wsEndpoint) || !safeLiveUrl(liveUrl)) return null;
-  return { providerId: row.provider_session_id, wsEndpoint, liveUrl };
+  return {
+    providerId: sessionId(row.provider_session_id),
+    wsEndpoint: wsEndpoint ? safeWsEndpoint(wsEndpoint) : null,
+    liveUrl: liveUrl ? safeLiveUrl(liveUrl) : null,
+  };
 }
 
 async function storeCloudSession(sql: Sql, owner: string, id: string, providerId: string, wsEndpoint: string, liveUrl: string): Promise<void> {
@@ -305,9 +308,15 @@ export function createHyperbrowserCloudWorker(input: {
       if (action.action === "stop") return { phase: "closed" };
       throw new Error("The cloud browser session credentials are unavailable. Check or close the session.");
     }
-    if (!approvedOrigin) throw new Error("The approved website is no longer available for this session.");
 
     if (action.action === "stop") {
+      if (!saved.providerId) {
+        await sql.query(
+          "update mind_hyperbrowser_cloud_sessions set status='uncertain' where user_id=$1 and worker_session_id=$2",
+          [owner, id],
+        );
+        throw new Error("The provider session identity is unavailable. Its stop state cannot be confirmed.");
+      }
       await sql.query(
         "update mind_hyperbrowser_cloud_sessions set status='stopping' where user_id=$1 and worker_session_id=$2",
         [owner, id],
@@ -326,6 +335,11 @@ export function createHyperbrowserCloudWorker(input: {
       await deleteCloudSession(sql, owner, id);
       return { phase: "closed" };
     }
+
+    if (!saved.providerId || !saved.wsEndpoint || !saved.liveUrl) {
+      throw new Error("The cloud browser session credentials are unavailable. Check or close the session.");
+    }
+    if (!approvedOrigin) throw new Error("The approved website is no longer available for this session.");
 
     if (action.action === "recover") {
       let statusReply: JsonReply;
