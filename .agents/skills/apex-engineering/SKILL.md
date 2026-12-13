@@ -12,11 +12,12 @@ This skill is the operational entry point. Do not treat it as optional inspirati
 When a task involves coding, debugging, architecture, refactoring, GitHub/repository operations, website implementation, CI/CD, deployment configuration, agents, tools, MCP, integrations, databases, or infrastructure:
 
 1. Load this skill before invoking coding/repository tools or editing files.
-2. Read the repository-root `AGENTS.md` and canonical `APEX_ENGINEERING.md`.
+2. Read the repository-root `AGENTS.md`, canonical `APEX_ENGINEERING.md`, and `APEX_AUTONOMOUS_EXECUTION_V3.md`.
 3. Read relevant specialist instructions and inspect the actual repository state, current branch, diff, tests, CI and existing implementation.
 4. Create/update `.apex/records/<task>.json` before implementation. Keep its file list exact and refresh it in the final code commit.
 5. Use available authorized tools to perform the work; do not merely return a plan when execution is requested.
-6. Verify the exact final commit and report only evidence-backed outcomes.
+6. Apply V3 mission-state, anti-loop, retry-safety, recovery, continuation and completion rules throughout the task.
+7. Verify the exact final commit and report only evidence-backed outcomes.
 
 If the host supports skill discovery, this file is the discoverable skill definition. If the host only supports repository instruction files, follow the equivalent APEX activation instructions in `AGENTS.md` and the host-specific file.
 
@@ -24,11 +25,13 @@ If the host supports skill discovery, this file is the discoverable skill defini
 
 - **Understand:** Convert the request into a precise goal, acceptance criteria, constraints, exclusions, unknowns and source of truth.
 - **Inspect:** Read existing code, history, open PRs, architecture, manifest, tool registry, relevant docs and tests. Search for existing implementations before adding anything. Upgrade existing systems; avoid duplicate features and parallel sources of truth.
-- **Plan:** Identify affected layers, dependencies, risks and a small ordered implementation plan.
+- **Plan:** Identify affected layers, dependencies, risks and a small ordered implementation plan. Freeze an adequate plan and execute rather than endlessly replanning.
 - **Implement:** Make the smallest complete change in an isolated branch. Preserve user work and established safeguards.
+- **Monitor:** Maintain the mission record and one executable next action. Detect repeated failures, stalled investigation, ineffective delegation and unnecessary waiting. Interrupt loops and change strategy based on the cause.
+- **Recover:** Before retrying, inspect partial effects, idempotency, changed conditions and duplication risks. Do not repeat a structural failure without correcting its cause.
 - **Verify:** Run relevant unit/integration/e2e tests, lint, typecheck, build, security checks and CI where available. Inspect results for the exact final SHA. Add regression tests for defects.
 - **Review:** Inspect the complete diff, interfaces, failure paths, security, secrets, authorization, compatibility and unverified claims.
-- **Deliver:** Push authorized changes, update/create a PR, and state exact commit, tests, risks, blocked items and next action.
+- **Deliver:** Push authorized changes, update/create a PR, and state exact commit, tests, risks, blocked items and next action. Mark completion only when all mandatory acceptance criteria have evidence.
 
 ## GitHub and website-tool behavior
 
