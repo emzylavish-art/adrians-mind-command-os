@@ -842,11 +842,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const loopback = typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost");
   const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null);
   useEffect(() => {
-    if (ws.scheduleDiscovery?.settings.scope !== "current_only") return;
+    if (!ready || ws.scheduleDiscovery?.settings.scope !== "current_only") return;
     const currentChatId = activeId ?? "";
     if ((ws.scheduleDiscovery.settings.currentChatId ?? "") === currentChatId) return;
     setWs(current => updateScheduleDiscoverySettings(current, { currentChatId }));
-  }, [activeId, ws.scheduleDiscovery?.settings.scope, ws.scheduleDiscovery?.settings.currentChatId, setWs]);
+  }, [ready, activeId, ws.scheduleDiscovery?.settings.scope, ws.scheduleDiscovery?.settings.currentChatId, setWs]);
   const applyAccessibility = (value: AccessibilityPreferences) => { document.documentElement.style.setProperty("--mind-text-scale", String(value.textScale / 100)); document.documentElement.dataset.contrast = value.contrast; document.documentElement.dataset.readingSpacing = value.spacing; };
   useEffect(() => { applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY))); return () => { document.documentElement.style.removeProperty("--mind-text-scale"); delete document.documentElement.dataset.contrast; delete document.documentElement.dataset.readingSpacing; }; }, [preferenceStorage]);
   const router = useRouter();
