@@ -1,0 +1,38 @@
+name: APEX engineering gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apex-engineering-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apex-engineering-gate:
+    name: apex-engineering-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify APEX contract and task record against changed engineering files
+        if: github.event_name == 'pull_request'
+        run: node scripts/apex-guard.mjs --base "origin/${{ github.base_ref }}"
+      - name: Verify APEX contract on protected branch
+        if: github.event_name != 'pull_request'
+        run: node scripts/apex-guard.mjs --staged
+      - name: Test the APEX gate itself
+        run: node --test scripts/apex-guard.test.mjs
