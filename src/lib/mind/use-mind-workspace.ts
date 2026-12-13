@@ -12,6 +12,7 @@ import { chooseServerSync } from "./sync";
 import { ACCOUNT_ATTACHMENT_ID, prepareAccountAttachments } from "./media/attachment-integrity";
 import type { Chat, Workspace } from "./types";
 import { accountWorkspaceKey, emptyWorkspace, mergeChatDeletionState, mergeMemoryState, loadWorkspaceForAccount, readWorkspaceRawForAccount, stampWorkspaceEdits } from "./workspace";
+import { refreshScheduleDiscovery } from "./schedule-intelligence";
 import { parseWorkspaceDeferred } from "./workspace-loader";
 import { applyWorkspaceImagePatches, createWorkspaceMediaLoader, type WorkspaceMediaProgress } from "./workspace-media-loader";
 import { mergeWorkspaceEdits } from "./workspace-edits";
@@ -36,9 +37,15 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
   const ready = loaded?.scope === scope;
   const ws = ready ? loaded.workspace : scope.empty;
   const setWs = useCallback((action: SetStateAction<Workspace>) => {
-    setLoaded((current) => current?.scope === scope
-      ? { scope, workspace: stampWorkspaceEdits(current.workspace, typeof action === "function" ? action(current.workspace) : action) }
-      : current);
+    setLoaded((current) => {
+      if (current?.scope !== scope) return current;
+      const next = typeof action === "function" ? action(current.workspace) : action;
+      // Index only when the conversation collection changes. refreshScheduleDiscovery
+      // reuses unchanged message hashes, so a saved user turn is indexed immediately
+      // without rebuilding the index or rescanning unrelated workspace updates.
+      const indexed = next.chats !== current.workspace.chats ? refreshScheduleDiscovery(next) : next;
+      return { scope, workspace: stampWorkspaceEdits(current.workspace, indexed) };
+    });
   }, [scope]);
   const [syncNote, setSyncNote] = useState("Browser copy. Server copy has not been checked.");
   const [serverHeld, setServerHeld] = useState(false);
