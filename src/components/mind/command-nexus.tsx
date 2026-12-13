@@ -41,9 +41,10 @@ function useNexusSnapshot(ownerId:string|null,live:boolean){
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[busy,setBusy]=useState(Boolean(ownerId)),[identityRejected,setIdentityRejected]=useState(false);
   const requestRef=useRef<()=>void>(()=>{});
   const refresh=useCallback(()=>requestRef.current(),[]);
+  useEffect(()=>{setIdentityRejected(false);},[ownerId]);
   useEffect(()=>{
     if(!ownerId){setBusy(false);setSnapshot(null);requestRef.current=()=>{};return;}
-    if(!live){setBusy(false);requestRef.current=()=>{};return;}
+    if(!live||identityRejected){setBusy(false);requestRef.current=()=>{};return;}
     let active=true,inFlight=false,queued=false,nextAllowedAt=0;
     let controller:AbortController|null=null,deadlineTimer:ReturnType<typeof setTimeout>|null=null,readTimer:ReturnType<typeof setTimeout>|null=null;
     const schedule=()=>{
