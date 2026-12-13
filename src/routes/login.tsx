@@ -218,7 +218,7 @@ function LoginEntry() {
     setRecoveryToken("");
     setPasswordRecovery(false);
   }} />;
-  if (session.isPending || authenticated || session.error) {
+  if ((betterAuthConfigured && (session.isPending || session.error)) || authenticated) {
     return <main className="grid min-h-screen place-items-center bg-bg p-4"><AuthCard>
       {session.error ? <><p role="alert">{session.error}</p>
         <button className="min-h-11 underline" type="button" onClick={session.retry}>Retry account check</button>
