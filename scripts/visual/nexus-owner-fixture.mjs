@@ -21,6 +21,8 @@ let healthOwner=owner;
 let revision="a".repeat(64),halted=false,haltRevision="1".repeat(64),policyPaused=false,policyRevision=4,healthReads=0;
 const reviewed=[];
 let dispatchPolicy={paused:false,dailyLimit:1000,revision:1,usedToday:7};
+let financialPolicy={enabled:true,currency:"USD",revision:1,dailyLimitMicros:25_000_000,weeklyLimitMicros:100_000_000,monthlyLimitMicros:300_000_000,taskLimitMicros:5_000_000,approvalAboveMicros:10_000_000,freeOnly:false,providerMonthlyCaps:{},projectMonthlyCaps:{},ceilings:[]};
+const financialSnapshot=()=>({policy:financialPolicy,totals:{dayMicros:7_000_000,weekMicros:7_000_000,monthMicros:7_000_000,unknownCount:0},ledger:[],reconciliations:[],approvals:[],verifiedFreeModels:[],incompleteHistory:false});
 const rpc=(route,result)=>route.fulfill({json:{result,context:{}}});
 const record=(id,world,name,state,detail,extra={})=>({id,world,name,state,detail,at,...extra});
 function response(){
@@ -44,6 +46,17 @@ async function attach(context){
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/health",route=>{if(new URL(route.request().url()).searchParams.has("watch"))return route.fulfill({status:503,json:{ok:false}});healthReads++;return route.fulfill({json:response()});});
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/status",route=>route.fulfill({json:{ok:true,generatedAt:at,bots:[],commits:[],constellationEdges:[],constellations:[],notionGraph:{available:false,pages:[],edges:[],botPageMap:{}},sources:{gitOk:false,locksOk:false,commitsSource:"none"},spend:{available:false}}}));
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dispatch-policy",async route=>{
+  const url=new URL(route.request().url());
+  if(url.searchParams.get("section")==="financial"){
+   if(route.request().method()==="GET")return route.fulfill({json:{ok:true,financial:financialSnapshot()}});
+   let input={};try{input=JSON.parse(route.request().postData()||"{}");}catch{}
+   if(input.action==="financial_save"&&input.policy?.expectedRevision===financialPolicy.revision){
+    const {expectedRevision,...nextPolicy}=input.policy;
+    financialPolicy={...nextPolicy,revision:financialPolicy.revision+1};
+    return route.fulfill({json:{ok:true,financial:financialSnapshot()}});
+   }
+   return route.fulfill({status:409,json:{ok:false,error:"Fixture financial policy revision changed."}});
+  }
   if(route.request().method()==="GET")return route.fulfill({json:{ok:true,policy:dispatchPolicy}});
   let input={};try{input=JSON.parse(route.request().postData()||"{}");}catch{}
   if(typeof input.paused!=="boolean"||input.expectedRevision!==dispatchPolicy.revision||input.dailyLimit!==dispatchPolicy.dailyLimit)return route.fulfill({status:409,json:{ok:false,error:"Fixture policy revision changed."}});
@@ -137,6 +150,20 @@ try{
   await nexus.getByText("Pause run · acknowledged",{exact:true}).waitFor({timeout:15000});
   await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:15000});
   return {raycastClick:true,ownerPrivate:true,stepReceipts:true,commandReview:true,acknowledgedPause:true};
+ });
+ await runCheck(page,"nexus-owner-controls-bento-budget-and-emergency-route",async()=>{
+  const nexus=page.getByTestId("command-nexus");
+  await page.getByRole("button",{name:"Open controls",exact:true}).click();
+  const menu=page.getByTestId("controls-menu");await menu.waitFor({timeout:10000});
+  const panel=menu.getByTestId("nexus-persistence-controls");
+  await panel.getByText("REQUESTS ENABLED",{exact:true}).waitFor({timeout:10000});
+  const slider=menu.getByTestId("financial-daily-budget-slider");await slider.waitFor({timeout:10000});
+  assert.equal((await slider.locator("output").innerText()).trim(),"$25");
+  assert.equal(await menu.getByRole("checkbox",{name:"Enforce this daily budget before provider dispatch"}).isChecked(),true);
+  await menu.getByRole("button",{name:"Open Emergency Stop confirmation",exact:true}).click();
+  const emergency=nexus.getByTestId("nexus-emergency-control");await emergency.waitFor({timeout:10000});
+  await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Emergency stop");
+  return {globalControlsBento:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
  });
  await runCheck(page,"nexus-owner-minimized-speak-avoids-telemetry",async()=>{
   const nexus=page.getByTestId("command-nexus");
