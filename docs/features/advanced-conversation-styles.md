@@ -2,24 +2,23 @@
 
 ## Implemented
 
-The existing chat personality field is the style-selection source of truth. Styles remain conversation-scoped and are passed through the existing prompt composition path; changing the selected model does not rewrite the saved conversation style.
+The existing chat personality field remains the source of truth. Styles are conversation-scoped and enter the shared instruction-composition path; changing the answer model does not silently reset a conversation's selected style.
 
-- `src/lib/mind/personalities/index.ts` contains 140 built-in style records plus the `custom` conversation profile. Each built-in record has its own identifier, category, description, keywords and system instruction.
+- `src/lib/mind/personalities/index.ts` contains 140 built-in style records with distinct IDs, categories, descriptions, keywords and instructions.
 - `uncensored`, `evil-ai` and `unhinged` have independent instruction profiles and regression assertions. The Evil AI persona is explicitly fictional, has no independent agenda, and grants no new permissions.
-- The chat selector is searchable by style name, description, category and keywords. Options are grouped into personality, intelligence, cybersecurity, development, business, creative, learning and custom categories.
-- `src/lib/mind/personalities/custom-style.ts` validates and formats a structured custom profile. The chat builder supports name, description, user-defined category, tone, response depth, technical level, keywords and behavioural instructions, with an instruction preview.
-- Custom edits are saved to the current conversation through the existing `customPersonality` field. Legacy free-text profiles longer than 430 characters remain intact until the user chooses to shorten them; the builder does not silently truncate them.
-- The style layer changes communication and task approach only. It does not grant tool, account, operating-system, network, approval or production permissions.
+- The chat selector searches names, descriptions, categories and keywords and groups the catalogue into personality, intelligence, cybersecurity, development, business, creative, learning and custom categories.
+- The Custom Style Builder supports name, description, user-defined category, tone, response depth, technical level, keywords and behavioural instructions. Legacy free-text profiles are preserved rather than silently truncated.
+- Reusable custom styles are stored in the owner workspace snapshot, not only in the active chat. The library supports search, favourites, recently-used ordering, create, apply, duplicate, edit/rename, version increments and delete.
+- Each conversation keeps its applied instruction snapshot and style version. Editing or deleting a library entry does not rewrite existing conversations; the user must explicitly reapply an updated version.
+- The style layer changes communication and task approach only. It does not grant tools, account, operating-system, network, approval or production permissions.
 
-## Current boundaries
+## Remaining verification and polish
 
-This is a conversation-level custom style builder, not yet a reusable account-wide custom style library. The following items from the full blueprint remain open:
+1. Verify reusable style persistence across separate authenticated devices/sessions; storage is owner-workspace-backed, but no real multi-device sign-in test was performed in this implementation phase.
+2. Add optional custom icon/accent-colour fields.
+3. Add safe export/import for user-created styles.
+4. Improve built-in style preview so it can show the selected style's actual instruction profile without activating it.
+5. Complete provider-by-provider parity tests across every configured model provider and local model adapter.
+6. Perform desktop and mobile visual regression on authenticated sessions.
 
-1. Cross-conversation custom style records with owner-scoped persistence and versioned snapshots.
-2. Global style favourites and recently-used history.
-3. Built-in style preview before activation, separate from the active-style description.
-4. Duplicate, rename, export/import and delete lifecycle for reusable custom styles.
-5. Custom icon and accent-colour selection.
-6. A dedicated cross-provider integration matrix proving instruction parity for every configured provider/model.
-
-Do not describe those open items as implemented. The current tests verify 140 unique built-in IDs, 140 distinct instructions, required metadata, and separation of the three primary styles.
+Do not describe those remaining verification and polish items as completed. The style feature remains separate from tool permissions and the shared execution approval system.
