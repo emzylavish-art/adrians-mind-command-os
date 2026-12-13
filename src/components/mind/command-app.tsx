@@ -9381,7 +9381,7 @@ ${message.content}`;
               {settingsPane === "archived" && <ArchiveSettings chats={ws.chats} ready={ready} onRestore={(id)=>runConversationAction("archive",[id])}/>}
               {settingsPane === "storage" && <StorageSettings ws={ws} ready={ready} onOpen={(kind)=>{setLibraryBand(kind);setLibraryProjectId(null);setView("files");}}/>}
               {settingsPane === "general" && <><AppearanceSettings {...interfaceSettings} light={theme==="light" || (theme==="system" && typeof window!=="undefined" && window.matchMedia("(prefers-color-scheme: light)").matches)}/><div className="settings-card rounded-panel p-4"><SendKey {...interfaceSettings}/></div></>}
-              {settingsPane === "profile" && account && <WorkspaceProfile key={account.id} account={account} workspace={ws} accountPhoto={profilePhoto} onBuild={() => setView("build")} />}
+              {settingsPane === "profile" && account && <WorkspaceProfile key={account.id} account={account} workspace={ws} accountPhoto={profilePhoto} defaultPersonalityId={defaultPersonalityId} onDefaultPersonalityChange={setDefaultPersonalityId} onOpenGeneralSettings={() => { setSettingsPane("general"); setView("settings"); }} onBuild={() => setView("build")} />}
               {settingsPane === "personalization" && <label className="settings-card grid gap-2 rounded-panel p-4 text-sm">
                 Default style for new conversations
                 <select value={defaultPersonalityId} onChange={(event) => setDefaultPersonalityId(resolvePersonalityId(event.target.value))} className="min-h-11 rounded-panel border border-line bg-surface px-3">
