@@ -20,7 +20,7 @@ APEX_CAPABILITIES = {
     "test_execution", "github_push", "draft_pr",
 }
 APEX_TASK_PATTERN = re.compile(
-    r"\\b(code|coding|implement|implementation|debug|refactor|github|repository|pull request|commit|website|browser|tooling|ci/cd|deployment config|infrastructure|mcp|database|integration)\\b",
+    r"\b(code|coding|implement|implementation|debug|refactor|github|repository|pull request|commit|website|browser|tooling|ci/cd|deployment config|infrastructure|mcp|database|integration)\b",
     re.IGNORECASE,
 )
 MANIFEST = ROOT / "team" / "manifest.json"
@@ -216,9 +216,9 @@ def invoke(tool_id, payload, manifest):
                     "blocked", evidence=evidence,
                     limitations=["Mandatory APEX skill or canonical APEX_ENGINEERING.md is missing; engineering prompt resolution is blocked."],
                 )
-            prompt_text += "\\n\\n---\\n\\n# MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)\\n\\n"
+            prompt_text += "\n\n---\n\n# MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)\n\n"
             prompt_text += APEX_SKILL.read_text(encoding="utf-8")
-            prompt_text += "\\n\\n---\\n\\n# Canonical APEX Engineering Identity and Execution Contract\\n\\n"
+            prompt_text += "\n\n---\n\n# Canonical APEX Engineering Identity and Execution Contract\n\n"
             prompt_text += APEX_CONTRACT.read_text(encoding="utf-8")
             evidence.extend([
                 str(APEX_SKILL.relative_to(ROOT)),
