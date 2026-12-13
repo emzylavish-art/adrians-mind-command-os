@@ -207,7 +207,8 @@ function LoginEntry() {
     if (recoveryToken) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
   }, [recoveryToken]);
   const betterAuthConfigured = "betterAuthConfigured" in data && data.betterAuthConfigured === true;
-  const authenticated = betterAuthConfigured ? Boolean(session.user && !session.user.isDevFallback) : Boolean(data.user);
+  const authenticated = Boolean(data.user) || (betterAuthConfigured && Boolean(session.user && !session.user.isDevFallback));
+  const needsBetterAuthCheck = betterAuthConfigured && !data.user && (session.isPending || session.error);
   useEffect(() => {
     if (authenticated && !search.error && !passwordRecovery && !new URLSearchParams(window.location.hash.slice(1)).has("reset")) {
       window.location.replace(next);
@@ -218,9 +219,9 @@ function LoginEntry() {
     setRecoveryToken("");
     setPasswordRecovery(false);
   }} />;
-  if ((betterAuthConfigured && (session.isPending || session.error)) || authenticated) {
+  if (needsBetterAuthCheck || authenticated) {
     return <main className="grid min-h-screen place-items-center bg-bg p-4"><AuthCard>
-      {session.error ? <><p role="alert">{session.error}</p>
+      {needsBetterAuthCheck && session.error ? <><p role="alert">{session.error}</p>
         <button className="min-h-11 underline" type="button" onClick={session.retry}>Retry account check</button>
         <a href="/dashboard" className="block min-h-11 underline">Open account recovery</a></> :
         authenticated ? <><AuthBrand title="Signed in" subtitle={search.error ? loginErrorBannerFromSearch(search.error) ?? "Your existing session is active." : "Opening your workspace…"} />
