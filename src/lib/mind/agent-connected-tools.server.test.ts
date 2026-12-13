@@ -240,3 +240,58 @@ it("honors the Files tool permission and rejects injected account identifiers", 
   assert.equal(invalid.ok, false);
   assert.match(invalid.text, /Unexpected argument/);
 });
+
+
+describe("connected capability revision and classification revocation", () => {
+  it("refuses dispatch when the operation definition changes after registration", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    const changed = connection({
+      operations: [{
+        ...saved.operations[0]!,
+        revision: "operation-r2",
+      }],
+    });
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [++listings === 1 ? saved : changed],
+      call: async () => {
+        calls++;
+        throw new Error("A changed operation definition must not dispatch.");
+      },
+      isHalted: async () => false,
+    });
+
+    const result = await tools[0]!.run({ query: "unread" }, signal());
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /permission changed/);
+  });
+
+  it("refuses dispatch when an operation loses its explicit read-only annotation", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    const changed = connection({
+      operations: [{
+        ...saved.operations[0]!,
+        annotations: { readOnlyHint: false },
+      }],
+    });
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [++listings === 1 ? saved : changed],
+      call: async () => {
+        calls++;
+        throw new Error("An operation reclassified as writable must not dispatch.");
+      },
+      isHalted: async () => false,
+    });
+
+    const result = await tools[0]!.run({ query: "unread" }, signal());
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /permission changed/);
+  });
+});
