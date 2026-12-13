@@ -40,7 +40,7 @@ class NexusAccountChanged extends Error{}
 function useNexusSnapshot(ownerId:string|null,live:boolean){
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[busy,setBusy]=useState(Boolean(ownerId)),[identityRejected,setIdentityRejected]=useState(false);
   const requestRef=useRef<()=>void>(()=>{});
-  const refresh=useCallback(()=>requestRef.current(),[]);
+  const refresh=useCallback(()=>{setIdentityRejected(false);requestRef.current();},[]);
   useEffect(()=>{setIdentityRejected(false);},[ownerId]);
   useEffect(()=>{
     if(!ownerId){setBusy(false);setSnapshot(null);requestRef.current=()=>{};return;}
