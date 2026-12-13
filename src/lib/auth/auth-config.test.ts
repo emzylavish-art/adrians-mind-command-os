@@ -72,9 +72,14 @@ test("hosted deployments require per-app credentials and durable Postgres", () =
 });
 
 test("Vercel local development remains a local preview", () => {
-  const config = resolveAuthDeployment({ VERCEL: "1", VERCEL_ENV: "development" });
-  assert.equal(config.workspacePreview, true);
-  assert.equal(config.storageReady, true);
+  for (const environment of [
+    { VERCEL: "1", VERCEL_ENV: "development" },
+    { VERCEL: "1", VERCEL_ENV: "development", GROK_PROJECT_ID: "local-project" },
+  ]) {
+    const config = resolveAuthDeployment(environment);
+    assert.equal(config.workspacePreview, true);
+    assert.equal(config.storageReady, true);
+  }
 });
 
 test("Vercel preview deployments are hosted deployments, not sandbox previews", () => {
