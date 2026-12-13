@@ -63,7 +63,7 @@ export function ScheduleCalendar({ schedules, suggestions, timeZone }: { schedul
     </div> : <div className={`mt-3 grid grid-cols-7 gap-1 ${view === "month" ? "" : "min-h-48"}`}>
       {view === "month" ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(label => <p key={label} className="px-1 py-2 text-center text-[11px] font-semibold text-muted">{label}</p>) : null}
       {days.map(day => { const rows = grouped[day.key] ?? []; return <button key={day.key} type="button" onClick={() => { setAnchorKey(day.key); setView("day"); }} className={`min-w-0 rounded-lg border p-1 text-left ${view === "month" ? "min-h-24" : "min-h-40"} ${day.key === anchorKey ? "border-accent" : "border-line"} ${view === "month" && !day.inMonth ? "opacity-50" : ""}`}>
-        <span className="text-xs font-semibold">{day.day}</span><span className="mt-1 block space-y-1">{rows.slice(0, view === "month" ? 2 : 4).map(renderItem)}</span>
+        <span className="text-xs font-semibold">{day.day}</span><div className="mt-1 space-y-1">{rows.slice(0, view === "month" ? 2 : 4).map(renderItem)}</div>
         {rows.length > (view === "month" ? 2 : 4) ? <span className="mt-1 block text-[10px] text-muted">+{rows.length - (view === "month" ? 2 : 4)} more</span> : null}
       </button>; })}
     </div>}
