@@ -68,3 +68,15 @@ it("does not repeat a weekly reminder in the duplicated hour when clocks fall ba
   assert.deepEqual(result.occurrences, [first]);
   assert.equal(result.nextRunAt, "2026-11-08T06:30:00.000Z");
 });
+
+
+it("advances selected weekdays in local time and skips unselected dates", () => {
+  const start = "2026-10-25T14:30:00.000Z"; // Sunday, 10:30 in New York
+  assert.equal(nextWeeklyClock(start, "America/New_York", [1, 3, 5], 10, 30).at, "2026-10-26T14:30:00.000Z");
+  const result = scheduleOccurrences({
+    nextRunAt: "2026-10-26T14:30:00.000Z", intervalMinutes: 10_080, timeZone: "America/New_York",
+    clockHour: 10, clockMinute: 30, clockWeekdays: [1, 3, 5], missedPolicy: "latest",
+  }, "2026-10-28T14:45:00.000Z");
+  assert.deepEqual(result.occurrences, ["2026-10-28T14:30:00.000Z"]);
+  assert.equal(result.nextRunAt, "2026-10-30T14:30:00.000Z");
+});
