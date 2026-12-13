@@ -12,8 +12,10 @@ import { Readable } from "node:stream";
 
 /** Hostnames that must never be reached from a hosted browser/MCP client. */
 export function isLocalHostname(host: string): boolean {
-  const normalized = host.toLowerCase().replace(/\\.$/, "");
+  const normalized = host.toLowerCase().replace(/\.$/, "");
+  if (normalized.includes(":")) return false; // IPv6 literals are classified by isPrivateAddressLiteral.
   return normalized === "localhost"
+    || normalized === "127.0.0.1"
     || normalized.endsWith(".localhost")
     || normalized.endsWith(".local")
     || normalized.endsWith(".internal")
