@@ -76,13 +76,20 @@ export async function removeOwnerHyperbrowserApiKey(
   if (!owner) return { ok: false, error: "Sign in is required." };
   try {
     const sql = await credentialSql(deps);
-    const active = await sql.query<{ session_id: string }>(
-      "select session_id from mind_managed_browser_control where user_id=$1 and phase<>'closed' and expires_at>now() limit 1",
-      [owner],
-    );
-    if (active.length) return { ok: false, error: "Close the active browser session before disconnecting Hyperbrowser." };
-    await sql.query("delete from mind_hyperbrowser_credentials where user_id=$1", [owner]);
-    return { ok: true };
+    if (!sql.transaction) return { ok: false, error: "Hyperbrowser cannot be disconnected safely without transactional storage." };
+    return await sql.transaction(async tx => {
+      // Serialize disconnect with browser-start claims. The same account control
+      // row is locked by managedBrowserRequest before it reserves a new session.
+      await tx.query("insert into mind_control(user_id,halted) values($1,false) on conflict do nothing", [owner]);
+      await tx.query("select user_id from mind_control where user_id=$1 for update", [owner]);
+      const active = await tx.query<{ session_id: string }>(
+        "select session_id from mind_managed_browser_control where user_id=$1 and phase<>'closed' and expires_at>now() limit 1",
+        [owner],
+      );
+      if (active.length) return { ok: false, error: "Close the active browser session before disconnecting Hyperbrowser." };
+      await tx.query("delete from mind_hyperbrowser_credentials where user_id=$1", [owner]);
+      return { ok: true };
+    });
   } catch {
     return { ok: false, error: "Hyperbrowser could not be disconnected safely." };
   }
