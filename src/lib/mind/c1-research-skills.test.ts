@@ -10,7 +10,7 @@ import { researchConfigFingerprint, assertResearchRetry } from "./research-servi
 import { researchFollowupContext, mergeResearchEvidence } from "./research-followup.ts";
 import { mergeSourceObservations } from "./research-evidence-merge.ts";
 import { loadSkillPreferences, saveSkillPreferences, skillPreferenceKey } from "./skill-preferences.ts";
-import { listInstructionMetadata, reviewedInstructionPreferences, selectReviewedInstructions } from "./skill-instructions.server.ts";
+import { clearInstructionCatalogCache, listInstructionMetadata, reviewedInstructionPreferences, selectReviewedInstructions } from "./skill-instructions.server.ts";
 import { planSkillUse } from "./skill-plan.ts";
 import { SKILLS, runSkill } from "./skills.ts";
 import { runLocalPlan } from "./local-tools.ts";
