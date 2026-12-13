@@ -1,5 +1,5 @@
 import { useEffect,useMemo,useRef,useState,type MutableRefObject,type PointerEvent as ReactPointerEvent } from "react";
-import { NEXUS_WORLDS,type NexusNode,type NexusRecord,type NexusScene } from "@/lib/mind/dashboard/nexus-data";
+import { NEXUS_WORLDS,makeNexusScene,type NexusNode,type NexusRecord,type NexusScene } from "@/lib/mind/dashboard/nexus-data";
 import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,nexusNodeRadius,placeNexusLabels,nexusZoomPose,nexusAutomaticOrbit,NEXUS_STATE_COLORS,type NexusVector,type NexusCameraPose,type NexusLabelTarget } from "@/lib/mind/dashboard/nexus-visual-model";
 import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch,Hand,RotateCw } from "lucide-react";
 import type * as Three from "three";
