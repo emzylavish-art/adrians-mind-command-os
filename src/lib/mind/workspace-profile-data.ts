@@ -8,6 +8,8 @@ export type WorkspaceProfile = {
   timeZone: string;
   dateFormat: "MM/DD/YYYY" | "DD/MM/YYYY" | "YYYY-MM-DD";
   timeFormat: "12h" | "24h";
+  shareBio: boolean;
+  shareLocation: boolean;
   projects: string[];
 };
 
@@ -21,6 +23,8 @@ export function defaultWorkspaceProfile(name: string): WorkspaceProfile {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     dateFormat: "MM/DD/YYYY",
     timeFormat: "12h",
+    shareBio: false,
+    shareLocation: false,
     projects: [],
   };
 }
@@ -42,6 +46,8 @@ export function readWorkspaceProfile(raw: string | null, fallback: WorkspaceProf
       timeZone: typeof value.timeZone === "string" ? value.timeZone.slice(0, 80) : fallback.timeZone,
       dateFormat: value.dateFormat === "DD/MM/YYYY" || value.dateFormat === "YYYY-MM-DD" ? value.dateFormat : "MM/DD/YYYY",
       timeFormat: value.timeFormat === "24h" ? "24h" : "12h",
+      shareBio: value.shareBio === true,
+      shareLocation: value.shareLocation === true,
       projects: Array.isArray(value.projects) ? value.projects.filter((id): id is string => typeof id === "string").slice(0, 100) : [],
     };
   } catch {
