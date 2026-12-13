@@ -941,13 +941,14 @@ export function addSchedule(ws: Workspace, name: string, agentId: string | null,
 
 /** An approval-created one-time reminder; it does not require an agent or model call. */
 export function addReminderSchedule(
-  ws: Workspace, name: string, dueAt: string, timeZone = "UTC", reminderText = "", suggestionId?: string, now = stamp(),
+  ws: Workspace, name: string, dueAt: string, timeZone = "UTC", reminderText = "", suggestionId?: string, now = stamp(), recurrenceMinutes = 0,
 ): { ok: true; ws: Workspace; job: ScheduleJob } | { ok: false; error: string } {
   const title = name.trim().slice(0, 80);
   const due = Date.parse(dueAt), current = Date.parse(now);
   if (!title) return { ok: false, error: "Name the reminder." };
   if (!Number.isFinite(due) || !Number.isFinite(current) || due <= current) return { ok: false, error: "Choose a future date and time." };
   if (!zoneIsValid(timeZone)) return { ok: false, error: "Enter a valid time zone." };
+  if (![0, 1440, 10_080].includes(recurrenceMinutes)) return { ok: false, error: "Choose a supported reminder recurrence." };
   const existing = ws.schedules.find(item => item.kind === "reminder" && suggestionId && item.suggestionId === suggestionId);
   if (existing) return { ok: true, ws, job: existing };
   const equivalent = ws.schedules.find(item => item.kind === "reminder" && item.enabled && item.name.trim().toLowerCase() === title.toLowerCase() && Math.abs(Date.parse(item.nextRunAt) - due) < 10 * 60_000);
@@ -955,9 +956,9 @@ export function addReminderSchedule(
   const conflict = ws.schedules.find(item => item.enabled && Number.isFinite(Date.parse(item.nextRunAt)) && Math.abs(Date.parse(item.nextRunAt) - due) < 5 * 60_000);
   if (conflict) return { ok: false, error: "Another active schedule is due within five minutes. Choose a different time to avoid a schedule conflict." };
   const job: ScheduleJob = {
-    id: nid("reminder"), kind: "reminder", oneTime: true, name: title,
+    id: nid("reminder"), kind: "reminder", oneTime: recurrenceMinutes === 0, name: title,
     reminderText: reminderText.trim().slice(0, 500), suggestionId, agentId: null,
-    intervalMinutes: 1440, nextRunAt: new Date(due).toISOString(), lastRunAt: null,
+    intervalMinutes: recurrenceMinutes || 1440, nextRunAt: new Date(due).toISOString(), lastRunAt: null,
     enabled: true, lastError: "", lastAdmissionError: "", lastExecutionError: "",
     timeZone, clockHour: null, clockMinute: null, leaseWorker: null, leaseUntil: null,
     lastStatus: "", timing: "fixed_rate", missedPolicy: "latest", resultDelivery: "runs",
@@ -1694,7 +1695,8 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
       const occurrence = { id: "reminder:" + job.id + ":" + dueAt, dueAt, updatedAt: now, state: "completed" as const, detail: job.reminderText || job.name, missedCount: recovery.missed };
       reminderAudit.push({ id: nid("audit"), at: now, action: "schedule_reminder_due", target: job.id, result: job.reminderText || job.name });
       report?.("queued");
-      return { ...job, enabled: false, lastAttemptAt: now, lastRunAt: now, lastStatus: "ran" as const,
+      const oneTime = job.oneTime !== false;
+      return { ...job, enabled: !oneTime, lastAttemptAt: now, lastRunAt: now, lastStatus: "ran" as const,
         lastAdmissionError: "", lastExecutionError: "", lastError: "", nextRunAt: recovery.nextRunAt,
         occurrences: [...(job.occurrences ?? []), occurrence].slice(-100) };
     }
