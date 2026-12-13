@@ -43,7 +43,7 @@
 .nexus-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(218px,26%);gap:11px;align-items:start;min-width:0}
 .nexus-grid[data-expanded=true]{grid-template-columns:minmax(0,1fr)}
 .nexus-grid[data-expanded=true] .nexus-side{display:none}
-.nexus-main{min-width:0;display:grid;gap:11px}
+.nexus-main{min-width:0;display:grid;gap:11px;container-type:inline-size;container-name:nexus-main}
 .nexus-panel{position:relative;border:1px solid var(--nx-border);border-radius:12px;padding:11px;background:linear-gradient(145deg,#191a34,#101426 60%,#12192a);box-shadow:inset 0 1px 0 #ffffff08,0 6px 16px #0000001f;min-width:0}
 .nexus-root .nexus-panel h2,.nexus-root .nexus-panel h3{display:flex;gap:7px;align-items:center;font:650 13px/1.3 var(--nexus-font-ui);margin:0 0 5px;color:#f1efff;letter-spacing:-.01em}
 .nexus-panel h2 svg,.nexus-panel h3 svg{color:#aaa5f2;flex:none}
@@ -402,3 +402,10 @@
 .nexus-root .nexus-signin .nexus-action { display: flex; width: 100%; min-height: 36px; justify-content: center; }
 .nexus-root .nexus-signin .nexus-action:hover { border-color: var(--nexus-border-hover); background: #2b2850; }
 .nexus-root .nexus-world-badge,.nexus-root .nexus-status-pill { white-space: nowrap; }
+
+@container nexus-main (max-width: 900px) {
+  .nexus-root .nexus-stats { grid-template-columns: repeat(2, minmax(215px, 1fr)); }
+}
+@container nexus-main (max-width: 480px) {
+  .nexus-root .nexus-stats { grid-template-columns: minmax(0, 1fr); }
+}
