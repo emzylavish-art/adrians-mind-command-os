@@ -2,6 +2,7 @@ import type {
   ScheduleDiscoveryScope,
   ScheduleDiscoverySettings,
   ScheduleDiscoveryState,
+  ScheduleConversationSummary,
   ScheduleIndexEntry,
   ScheduleSuggestion,
   ScheduleSuggestionCandidate,
@@ -25,7 +26,7 @@ const EMPTY_SETTINGS: ScheduleDiscoverySettings = {
 };
 
 export function emptyScheduleDiscovery(): ScheduleDiscoveryState {
-  return { settings: { ...EMPTY_SETTINGS }, index: [], suggestions: [], lastIndexedAt: null, lastReviewedAt: null, modelReviewedAt: null, modelReviewedFingerprint: null, modelStatus: "idle", modelName: null, modelError: null };
+  return { settings: { ...EMPTY_SETTINGS }, index: [], suggestions: [], summaries: [], lastIndexedAt: null, lastReviewedAt: null, modelReviewedAt: null, modelReviewedFingerprint: null, modelStatus: "idle", modelName: null, modelError: null };
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -98,6 +99,17 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
       ...(normalizeCandidate(raw.candidate) ? { candidate: normalizeCandidate(raw.candidate) } : {}),
     }];
   }) : [];
+  const summaries: ScheduleConversationSummary[] = Array.isArray(value.summaries) ? value.summaries.slice(-2000).flatMap(raw => {
+    if (!record(raw) || typeof raw.chatId !== "string" || typeof raw.contentHash !== "string") return [];
+    return [{
+      chatId: raw.chatId.slice(0, 200), projectId: typeof raw.projectId === "string" ? raw.projectId.slice(0, 200) : null,
+      chatTitle: cleanText(raw.chatTitle, 120), messageCount: Number.isFinite(raw.messageCount) ? Math.max(0, Math.min(1_000_000, Number(raw.messageCount))) : 0,
+      firstMessageAt: boundedDate(raw.firstMessageAt), lastMessageAt: boundedDate(raw.lastMessageAt),
+      summary: cleanText(raw.summary, 1200), keywords: strings(raw.keywords, 24), entities: strings(raw.entities, 16),
+      recentMessageIds: strings(raw.recentMessageIds, 5).map(id => id.slice(0, 200)),
+      contentHash: raw.contentHash.slice(0, 80), updatedAt: boundedDate(raw.updatedAt) ?? new Date(0).toISOString(),
+    }];
+  }) : [];
   const suggestions: ScheduleSuggestion[] = Array.isArray(value.suggestions) ? value.suggestions.slice(-2000).flatMap((raw) => {
     if (!record(raw) || typeof raw.id !== "string" || typeof raw.dedupeKey !== "string") return [];
     const title = cleanText(raw.title, 120);
@@ -120,7 +132,7 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     }];
   }) : [];
   return {
-    settings, index, suggestions,
+    settings, index, suggestions, summaries,
     lastIndexedAt: boundedDate(value.lastIndexedAt),
     lastReviewedAt: boundedDate(value.lastReviewedAt),
     modelReviewedAt: boundedDate(value.modelReviewedAt),
@@ -336,13 +348,17 @@ export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOSt
   const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
   if (state.settings.scope === "disabled") {
     const next: ScheduleDiscoveryState = {
-      ...state, index: [],
+      ...state, index: [], summaries: [],
       suggestions: state.suggestions.map(item => item.status === "pending" || item.status === "snoozed" ? { ...item, status: "stale", updatedAt: now } : item),
     };
     return JSON.stringify(next) === JSON.stringify(ws.scheduleDiscovery) ? ws : { ...ws, scheduleDiscovery: next };
   }
-  const selected = new Set(allowedChats(ws, state.settings).map(chat => chat.id));
+  const selectedChats = allowedChats(ws, state.settings);
+  const selected = new Set(selectedChats.map(chat => chat.id));
   const old = new Map(state.index.map(entry => [entry.chatId + ":" + entry.messageId, entry]));
+  const oldSummaries = new Map(state.summaries.map(summary => [summary.chatId, summary]));
+  const nextSummaries: ScheduleConversationSummary[] = [];
+  let summariesChanged = false;
   const nextIndex: ScheduleIndexEntry[] = [];
   let changed = false;
   for (const chat of ws.chats) {
@@ -361,6 +377,34 @@ export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOSt
   }
   if (old.size || nextIndex.length !== state.index.length) changed = true;
   nextIndex.splice(20_000, Math.max(0, nextIndex.length - 20_000));
+  for (const chat of selectedChats) {
+    const userMessages = chat.messages.filter(message => message.role === "user").slice().sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    if (!userMessages.length) continue;
+    const contentHash = fnv1a(userMessages.map(message => [message.id, message.at, message.content].join(":")).join("\n"));
+    const previous = oldSummaries.get(chat.id);
+    if (previous && previous.contentHash === contentHash && previous.projectId === chat.projectId && previous.chatTitle === chat.title && previous.messageCount === userMessages.length) {
+      nextSummaries.push(previous);
+      oldSummaries.delete(chat.id);
+      continue;
+    }
+    const recent = userMessages.slice(-5);
+    const combined = userMessages.map(message => message.content).join(" ");
+    const entityMatches = combined.match(/\b[A-Z][\p{L}\p{N}'’-]+(?:\s+[A-Z][\p{L}\p{N}'’-]+){0,2}\b/gu) ?? [];
+    const entities = [...new Set(entityMatches.map(value => cleanText(value, 80)).filter(value => value && !["I", "We", "You", "The", "This", "That", "Today", "Tomorrow"].includes(value)))].slice(0, 16);
+    nextSummaries.push({
+      chatId: chat.id, projectId: chat.projectId ?? null, chatTitle: cleanText(chat.title, 120), messageCount: userMessages.length,
+      firstMessageAt: boundedDate(userMessages[0]?.at) ?? null, lastMessageAt: boundedDate(userMessages.at(-1)?.at) ?? null,
+      summary: recent.map(message => cleanText(message.content, 200)).filter(Boolean).join(" · ").slice(0, 1200),
+      keywords: terms(combined).slice(0, 24), entities, recentMessageIds: recent.map(message => message.id).slice(-5),
+      contentHash, updatedAt: now,
+    });
+    oldSummaries.delete(chat.id);
+    summariesChanged = true;
+  }
+  if (oldSummaries.size) summariesChanged = true;
+  nextSummaries.sort((a, b) => Date.parse(b.lastMessageAt ?? "") - Date.parse(a.lastMessageAt ?? "") || a.chatId.localeCompare(b.chatId));
+  nextSummaries.splice(2_000, Math.max(0, nextSummaries.length - 2_000));
+  if (summariesChanged || nextSummaries.length !== state.summaries.length) changed = true;
   const candidates = nextIndex.flatMap(entry => entry.candidate ? [{ entry, candidate: entry.candidate }] : []);
   const groups: Array<{ candidate: ScheduleSuggestionCandidate; sources: ScheduleSuggestionSource[] }> = [];
   for (const item of candidates) {
@@ -415,6 +459,7 @@ export function refreshScheduleDiscovery(ws: Workspace, now = new Date().toISOSt
     settings: state.settings,
     index: nextIndex,
     suggestions: suggestions.slice(-2000),
+    summaries: nextSummaries,
     lastIndexedAt: changed ? now : state.lastIndexedAt,
     lastReviewedAt: reviewed ? now : state.lastReviewedAt,
   };
