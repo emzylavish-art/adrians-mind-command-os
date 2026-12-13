@@ -650,7 +650,7 @@ export function readFleet(input: unknown): FleetShape {
         timeZone: typeof row.timeZone === "string" && row.timeZone ? row.timeZone.slice(0, 80) : "UTC",
         clockHour: typeof row.clockHour === "number" ? Math.min(23, Math.max(0, Math.floor(row.clockHour))) : null,
         clockMinute: typeof row.clockMinute === "number" ? Math.min(59, Math.max(0, Math.floor(row.clockMinute))) : null,
-        clockWeekday: Number.isInteger(row.clockWeekday) && Number(row.clockWeekday) >= 0 && Number(row.clockWeekday) <= 6 ? Number(row.clockWeekday) : null,
+        clockWeekday: typeof row.clockWeekday === "number" && Number.isInteger(row.clockWeekday) && row.clockWeekday >= 0 && row.clockWeekday <= 6 ? row.clockWeekday : null,
         leaseWorker: typeof row.leaseWorker === "string" ? row.leaseWorker.slice(0, 80) : null,
         leaseUntil: typeof row.leaseUntil === "string" ? row.leaseUntil : null,
         lastStatus: row.lastStatus === "ran" || row.lastStatus === "failed" ? row.lastStatus : "",
