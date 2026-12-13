@@ -296,7 +296,7 @@ function publicGmailAccounts(rows: StoredConnection[], recoveries: Map<string, A
       accountId: row.externalAccountId || row.connectedAt,
       accountLabel: row.accountLabel,
       connectedAt: row.connectedAt,
-      ...(row.scopes ? { scopes: row.scopes.split(/\\s+/).filter(Boolean) } : {}),
+      ...(row.scopes ? { scopes: row.scopes.split(/\s+/).filter(Boolean) } : {}),
       ...(row.scopeEvidence ? { scopeEvidence: row.scopeEvidence } : {}),
       ...(row.expiresAt ? { expiresAt: row.expiresAt } : {}),
       authorization: row.expiresAt && Date.parse(row.expiresAt) <= Date.now() ? "expired" as const : "saved" as const,
