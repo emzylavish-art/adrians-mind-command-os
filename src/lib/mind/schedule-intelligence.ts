@@ -161,19 +161,31 @@ function localParts(date: Date, timeZone: string) {
 }
 function zonedInstant(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): string | null {
   try {
+    if (![year, month, day, hour, minute].every(Number.isInteger) ||
+      month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
     const target = Date.UTC(year, month - 1, day, hour, minute);
+    const normalized = new Date(target);
+    if (normalized.getUTCFullYear() !== year || normalized.getUTCMonth() + 1 !== month ||
+      normalized.getUTCDate() !== day || normalized.getUTCHours() !== hour || normalized.getUTCMinutes() !== minute) return null;
     let guess = target;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const p = localParts(new Date(guess), timeZone);
       const represented = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
-      guess += target - represented;
+      const correction = target - represented;
+      if (correction === 0) break;
+      guess += correction;
     }
+    // Reject nonexistent wall-clock times during the spring-forward gap rather
+    // than silently shifting an owner's requested reminder to another time.
+    const resolved = localParts(new Date(guess), timeZone);
+    if (resolved.year !== year || resolved.month !== month || resolved.day !== day ||
+      resolved.hour !== hour || resolved.minute !== minute) return null;
     return new Date(guess).toISOString();
   } catch { return null; }
 }
 
 export function scheduleDateTimeToIso(value: string, timeZone: string): string | null {
-  const match = value.match(/^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})$/);
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
   if (!match || !validTimeZone(timeZone)) return null;
   const [, y, m, d, h, minute] = match;
   return zonedInstant(Number(y), Number(m), Number(d), Number(h), Number(minute), timeZone);
