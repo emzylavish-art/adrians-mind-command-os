@@ -118,7 +118,10 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto, de
           const data = await response.json().catch(() => null);
           if (!response.ok || !data?.profile || typeof data.revision !== "string") throw Error(data?.error || "The account profile could not be confirmed.");
           setProfileRevision(data.revision);
-          setStatus("Account profile saved and synced.");
+          let cacheWarning = "";
+          try { storage.setItem("workspace-profile", JSON.stringify(saved)); }
+          catch { if (saved.avatar) cacheWarning = " The on-device profile photo could not be cached."; }
+          setStatus("Account profile saved and synced." + cacheWarning);
         }
         setProfile(saved);
         setDraft(null);
