@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, existsSync, readFileSync, mkdtempSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, readFileSync, mkdtempSync, symlinkSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -71,6 +71,49 @@ describe("oauth security H2 path traversal", () => {
       assert.equal(takePendingOAuth(bad), null);
     }
     assert.equal(existsSync(victim), true);
+    assert.equal(JSON.parse(readFileSync(victim, "utf8")).keep, "me");
+  });
+
+  it("refuses a symlinked pending-state file without reading or deleting its target", () => {
+    const root = mkdtempSync(join(tmpdir(), "mind-oauth-symlink-file-"));
+    const connectorRoot = join(root, "conn");
+    const pending = join(connectorRoot, "pending");
+    mkdirSync(pending, { recursive: true });
+    setConnectorDirectory(connectorRoot);
+    const victim = join(root, "victim.json");
+    writeFileSync(victim, JSON.stringify({ keep: "me" }));
+    const { state } = newOAuthState();
+    symlinkSync(victim, join(pending, `${state}.json`));
+
+    assert.equal(pendingOAuthPath(state), null);
+    assert.equal(takePendingOAuth(state), null);
+    assert.throws(() => savePendingOAuth({
+      state, ownerId: "owner", connector: "github", codeVerifier: "v",
+      redirectUri: "https://app.example/callback", createdAt: new Date().toISOString(),
+    }), /Invalid OAuth state path/);
+    assert.equal(JSON.parse(readFileSync(victim, "utf8")).keep, "me");
+    assert.equal(existsSync(join(pending, `${state}.json`)), true);
+  });
+
+  it("refuses a symlinked pending directory before creating, reading, or pruning state", () => {
+    const root = mkdtempSync(join(tmpdir(), "mind-oauth-symlink-dir-"));
+    const connectorRoot = join(root, "conn");
+    const outside = join(root, "outside");
+    mkdirSync(connectorRoot, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    const victim = join(outside, "victim.json");
+    writeFileSync(victim, JSON.stringify({ keep: "me" }));
+    symlinkSync(outside, join(connectorRoot, "pending"), "dir");
+    setConnectorDirectory(connectorRoot);
+    const { state } = newOAuthState();
+
+    assert.equal(pendingOAuthPath(state), null);
+    assert.equal(takePendingOAuth(state), null);
+    assert.throws(() => savePendingOAuth({
+      state, ownerId: "owner", connector: "github", codeVerifier: "v",
+      redirectUri: "https://app.example/callback", createdAt: new Date().toISOString(),
+    }), /Invalid OAuth state path/);
+    assert.deepEqual(readdirSync(outside), ["victim.json"]);
     assert.equal(JSON.parse(readFileSync(victim, "utf8")).keep, "me");
   });
 });
