@@ -122,6 +122,10 @@ describe("oauth providers beyond notion", () => {
         // Dynamic OAuth client metadata belongs only to Hyperbrowser; existing connectors
         // must not require migration 0039 to save or read their grants.
         assert.equal(readConnection("owner", connector)?.clientId, undefined);
+        if (connector === "gmail") {
+          const status = connectorConnectionStatus("gmail", "owner", env);
+          assert.deepEqual(status.accounts?.[0]?.scopes, provider.scopes);
+        }
 
         if (connector === "google_drive") {
           const resolved = resolveGoogleDriveAccessToken("owner");
