@@ -16,6 +16,14 @@ This repository is the implementation source for Adrian's Mind Command OS and it
 
 Before any coding task, read `APEX_ENGINEERING.md`, frame the mission, and create/update a task record under `.apex/records/`. Every code, configuration, migration, hook, or workflow change must be listed in that record. In Codespaces the pre-commit hook runs `node scripts/apex-guard.mjs --staged` and blocks commits without a valid record. Run `npm run apex:guard` before committing. Pull requests run the `apex-engineering-gate` GitHub Actions check; repository administrators must make that exact check required in branch protection/rulesets for it to block merges. Hooks are local controls and can be bypassed; the required remote check is the merge enforcement boundary.
 
+## Automatic APEX skill discovery — all engineering tools
+
+Before any coding-related action or tool invocation—including GitHub repository/PR/commit operations, website editing, CI/CD, deployment configuration, agents, MCP, databases, integrations or infrastructure—load the host-native APEX skill at `.agents/skills/apex-engineering/SKILL.md`. Do not wait for the user to say “use APEX.” It is the default operating skill for engineering work in this repository.
+
+Host discovery entry points are maintained for Codex/compatible Agent Skills (`.agents/skills/`), Claude Code (`.claude/skills/`), Gemini CLI (`.gemini/skills/`), GitHub Copilot (`.github/instructions/`), Cursor (`.cursor/rules/`), Windsurf (`.windsurf/rules/`) and Cline (`.clinerules/`). Always read the portable skill and canonical `APEX_ENGINEERING.md`; host wrappers must point to the same contract. The skill applies to tool use and website operations as well as source edits. Run `npm run apex:skill:check` to verify discovery entry points.
+
+This repository can supply discoverable instructions to compatible agents, but cannot force a disconnected or arbitrary hosted model to load or obey them. If a host has no skill loader, provide `AGENTS.md` and `APEX_ENGINEERING.md` as context. Tool access and authorization remain host-controlled.
+
 ## Discover and use the team
 
 1. Read `team/manifest.json` for the canonical agent/tool contract and readiness states.
