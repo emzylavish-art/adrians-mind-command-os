@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import type { Workspace } from "@/lib/mind/types";
 import type { AppUser } from "@/lib/auth/use-current-user";
 import { profileActivity, profileInsights, type ChartInterval } from "@/lib/mind/profile-activity";
-import { defaultWorkspaceProfile, readWorkspaceProfile, validateWorkspaceProfile } from "@/lib/mind/workspace-profile-data";
+import { defaultWorkspaceProfile, formatProfileDate, formatProfileTime, readWorkspaceProfile, validateWorkspaceProfile } from "@/lib/mind/workspace-profile-data";
+import { CONVERSATIONAL_PERSONALITIES, type PersonalityId } from "@/lib/mind/personalities";
 import { useAccountPreferences } from "./account-preferences-context";
 import { AccountPhotoSettings, type useAccountPhoto } from "./account-photo-settings";
 import { UsageHistory } from "./usage-history";
@@ -10,7 +11,7 @@ import { UsageHistory } from "./usage-history";
 export { useAccountPhoto } from "./account-photo-settings";
 
 export type Profile = import("@/lib/mind/workspace-profile-data").WorkspaceProfile;
-export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: { account: AppUser; workspace: Workspace; onBuild: () => void; accountPhoto: ReturnType<typeof useAccountPhoto> }) {
+export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto, defaultPersonalityId, onDefaultPersonalityChange, onOpenGeneralSettings }: { account: AppUser; workspace: Workspace; onBuild: () => void; accountPhoto: ReturnType<typeof useAccountPhoto>; defaultPersonalityId: PersonalityId; onDefaultPersonalityChange: (id: PersonalityId) => void; onOpenGeneralSettings: () => void }) {
   const storage = useAccountPreferences();
   const [profile, setProfile] = useState<Profile>(() => {
     const fallback = defaultWorkspaceProfile(account.isDevFallback ? "Local workspace" : account.displayName || "My workspace");
@@ -46,7 +47,7 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: 
   const max = Math.max(...stats.buckets.map(bucket => bucket.known), 1);
   const projects = workspace.projects.filter(project => !project.archived && project.lifecycle !== "archived");
   const featured = projects.filter(project => profile.projects.includes(project.id));
-  const shareText = [profile.name, profile.handle && "@" + profile.handle, profile.bio, profile.location, ...featured.map(project => project.name)].filter(Boolean).join("\n");
+  const shareText = [profile.name, profile.handle && "@" + profile.handle, profile.shareBio && profile.bio, profile.shareLocation && profile.location, ...featured.map(project => project.name)].filter(Boolean).join("\n");
   const avatar = accountPhoto.photo?.dataUrl || profile.avatar || account.profileImageUrl;
   const control = "min-h-11 rounded-panel border border-line px-3 text-sm";
   const summary = [
@@ -82,8 +83,12 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: 
       <label>Location or region <input className={control} maxLength={100} value={draft.location} onChange={event => setDraft({ ...draft, location: event.target.value })} placeholder="City, region or country" /></label>
       <label>Preferred language <input className={control} maxLength={35} value={draft.language} onChange={event => setDraft({ ...draft, language: event.target.value })} placeholder="en-US" /></label>
       <label>Time zone <input className={control} maxLength={80} value={draft.timeZone} onChange={event => setDraft({ ...draft, timeZone: event.target.value })} placeholder="America/New_York" /></label>
-      <p className="text-xs text-muted">Use an IANA time-zone name. These profile details are stored in this signed-in account’s local preferences on this device. Bio and location appear in the share preview; language and time zone remain private.</p>
+      <label>Date format <select className={control} value={draft.dateFormat} onChange={event => setDraft({ ...draft, dateFormat: event.target.value as Profile["dateFormat"] })}><option value="MM/DD/YYYY">MM/DD/YYYY</option><option value="DD/MM/YYYY">DD/MM/YYYY</option><option value="YYYY-MM-DD">YYYY-MM-DD</option></select></label>
+      <label>Time format <select className={control} value={draft.timeFormat} onChange={event => setDraft({ ...draft, timeFormat: event.target.value as Profile["timeFormat"] })}><option value="12h">12-hour (1:45 PM)</option><option value="24h">24-hour (13:45)</option></select></label>
+      <fieldset className="grid gap-2"><legend className="font-medium">Sharing privacy</legend><label className="flex items-center gap-2"><input type="checkbox" checked={draft.shareBio} onChange={event => setDraft({ ...draft, shareBio: event.target.checked })} />Include bio in share preview</label><label className="flex items-center gap-2"><input type="checkbox" checked={draft.shareLocation} onChange={event => setDraft({ ...draft, shareLocation: event.target.checked })} />Include region in share preview</label></fieldset>
+      <p className="text-xs text-muted">Language, region, time zone and formats are private account preferences. Bio and region are excluded from sharing unless you opt in.</p>
       <fieldset><legend>Projects to showcase</legend>{projects.map(project => <label key={project.id} className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={draft.projects.includes(project.id)} onChange={event => setDraft({ ...draft, projects: event.target.checked ? [...draft.projects, project.id] : draft.projects.filter(id => id !== project.id) })} />{project.name}</label>)}</fieldset>
+      <label>Preferred communication style <select className={control} value={defaultPersonalityId} onChange={event => onDefaultPersonalityChange(event.target.value as PersonalityId)}>{CONVERSATIONAL_PERSONALITIES.map(style => <option key={style.id} value={style.id}>{style.label}</option>)}</select><span className="text-xs text-muted">Uses the existing default style setting for new conversations; no duplicate preference is created.</span></label>
       <div className="flex gap-2"><button className={control} type="submit" disabled={readingPhoto}>Save profile</button><button className={control} type="button" onClick={() => { photoRequest.current++; setReadingPhoto(false); setDraft(null); }}>Cancel</button></div>
     </form>}
     {preview && <section className="rounded-panel border border-line p-4"><h3 className="font-semibold">Share preview</h3><pre className="my-2 whitespace-pre-wrap">{shareText}</pre><button className={control} type="button" onClick={async () => {
@@ -94,10 +99,10 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: 
     {!account.isDevFallback && <AccountPhotoSettings state={accountPhoto} />}
     <h3 className="font-semibold">Workspace activity</h3>
     <dl className="grid grid-cols-2 gap-2 md:grid-cols-5">{summary.map(([label, value]) => <div className="rounded-panel border border-line p-3" key={label}><dt className="text-xs text-muted">{label}</dt><dd className="font-semibold">{value}</dd></div>)}</dl>
-    <section className="rounded-panel border border-line p-4"><h3 className="font-semibold">Token activity</h3><p className="mb-2 text-xs text-muted">Last 84 UTC days from retained workspace receipts. {stats.missing} receipts have incomplete token counts.</p>
+    <section className="rounded-panel border border-line p-4"><h3 className="font-semibold">Token activity</h3><p className="mb-2 text-xs text-muted">Last 84 UTC days from retained workspace receipts. {stats.missing} receipts have incomplete token counts.</p><p className="text-xs text-muted">Display preview: {formatProfileDate(new Date().toISOString().slice(0, 10), profile)} · {formatProfileTime(new Date(), profile)} ({profile.timeZone})</p>
       <div role="group" aria-label="Chart interval" className="flex flex-wrap gap-1">{(["Daily", "Weekly", "Cumulative"] as const).map(value => <button className={control + " aria-pressed:bg-fg aria-pressed:text-bg"} type="button" key={value} aria-pressed={interval === value} onClick={() => setInterval(value)}>{value}</button>)}</div>
       <div className="mt-3 flex h-20 items-end gap-px" aria-hidden="true">{stats.buckets.map(bucket => <span key={bucket.date} className="min-w-0 flex-1 rounded-t-sm" style={{ height: Math.max(2, 100 * bucket.known / max) + "%", backgroundColor: bucket.known ? "var(--accent, currentColor)" : "currentColor", opacity: bucket.known ? 1 : .16 }} />)}</div>
-      <details className="mt-2 text-xs"><summary className="cursor-pointer py-2">Read chart values</summary><div className="max-h-52 overflow-auto"><table><thead><tr><th>Period (UTC)</th><th>Known tokens</th><th>Receipts</th><th>Incomplete receipts</th></tr></thead><tbody>{stats.buckets.map(bucket => <tr key={bucket.date}><td>{bucket.date}{interval === "Weekly" && " – " + bucket.end}</td><td>{bucket.known}</td><td>{bucket.receipts}</td><td>{bucket.partial}</td></tr>)}</tbody></table></div></details>
+      <details className="mt-2 text-xs"><summary className="cursor-pointer py-2">Read chart values</summary><div className="max-h-52 overflow-auto"><table><thead><tr><th>Period (UTC)</th><th>Known tokens</th><th>Receipts</th><th>Incomplete receipts</th></tr></thead><tbody>{stats.buckets.map(bucket => <tr key={bucket.date}><td>{formatProfileDate(bucket.date, profile)}{interval === "Weekly" && " – " + formatProfileDate(bucket.end, profile)}</td><td>{bucket.known}</td><td>{bucket.receipts}</td><td>{bucket.partial}</td></tr>)}</tbody></table></div></details>
     </section>
     <section className="rounded-panel border border-line p-4">
       <h3 className="font-semibold">Top plugins</h3>
@@ -115,6 +120,7 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: 
         <dt>Skills applied</dt><dd>{insights.skillReports ? insights.distinctSkills + " distinct skills · " + insights.appliedSkills + " instruction applications across " + insights.skillReports + " replies with skill reports" : "No skill reports recorded."}</dd>
       </dl>
     </section>
+    <section className="rounded-panel border border-line p-4"><h3 className="font-semibold">Default interface preferences</h3><p className="text-sm text-muted">Appearance, accessibility, keyboard and interface controls already have dedicated account settings. Manage the existing settings there to avoid conflicting duplicate controls.</p><button className={control + " mt-2"} type="button" onClick={onOpenGeneralSettings}>Open interface settings</button></section>
     <section className="rounded-panel border border-line p-4"><h3 className="font-semibold">Showcase</h3>{featured.length ? <ul>{featured.map(project => <li key={project.id}>{project.name}</li>)}</ul> : <p className="text-sm text-muted">Choose a project in Edit profile to feature it here.</p>}<button className={control + " mt-2"} type="button" onClick={onBuild}>Create a site in Build</button></section>
     {!account.isDevFallback && <UsageHistory ownerId={account.id} />}
   </section>;
