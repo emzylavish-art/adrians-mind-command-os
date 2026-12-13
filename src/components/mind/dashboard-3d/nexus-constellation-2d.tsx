@@ -22,7 +22,11 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, 
   const [focus, setFocus] = useState<"all" | "1" | "2" | "3">("all");
   const [zoom, setZoom] = useState(1);
   const [hover, setHover] = useState<string | null>(null);
-  const worlds = useMemo(() => {\n    if (world !== "nexus") return scene.nodes.filter(node => node.kind !== "core");\n    const available = new Map(scene.nodes.filter(node => node.kind === "world").map(node => [node.id, node]));\n    return NEXUS_WORLDS.map(item => available.get(item.id) ?? ({ id: item.id, world: item.id, name: item.name, state: "unknown" as const, detail: item.description, at: null, kind: "world" as const, color: item.color, count: records.filter(record => record.world === item.id).length }));\n  }, [scene.nodes, records, world]);
+  const worlds = useMemo(() => {
+    if (world !== "nexus") return scene.nodes.filter(node => node.kind !== "core");
+    const available = new Map(scene.nodes.filter(node => node.kind === "world").map(node => [node.id, node]));
+    return NEXUS_WORLDS.map(item => available.get(item.id) ?? ({ id: item.id, world: item.id, name: item.name, state: "unknown" as const, detail: item.description, at: null, kind: "world" as const, color: item.color, count: records.filter(record => record.world === item.id).length }));
+  }, [scene.nodes, records, world]);
   const core = scene.nodes.find(node => node.kind === "core");
   const visibleCount = worlds.length;
 
