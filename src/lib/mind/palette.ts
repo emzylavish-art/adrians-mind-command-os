@@ -1,4 +1,4 @@
-import { NEXUS_WORLDS } from "./dashboard/nexus-data";
+import { NEXUS_WORLDS } from "./dashboard/nexus-data.ts";
 
 export const PALETTE_DESTINATIONS = [
   { id: "command", label: "Chat" },
