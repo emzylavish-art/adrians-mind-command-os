@@ -7285,7 +7285,7 @@ ${message.content}`;
         if (destination === "dashboard") {
           const url = new URL(window.location.href);
           const mapMode = url.searchParams.get("nexusMap") === "2d" ? "2d" : "3d";
-          url.searchParams.delete("nexusWorld");
+          url.searchParams.set("nexusWorld", "nexus");
           url.searchParams.set("nexusState", "all");
           url.searchParams.set("nexusList", "worlds");
           url.searchParams.set("nexusMap", mapMode);
