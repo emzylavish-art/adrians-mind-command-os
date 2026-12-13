@@ -69,6 +69,13 @@ export function isPrivateAddressLiteral(hostname: string): boolean {
     );
   }
   if (!host.includes(":")) return false;
+  const nat64Dotted = /^64:ff9b::(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})$/.exec(host)
+    ?? /^64:ff9b:(?:0{1,4}:){4}(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})$/.exec(host);
+  if (nat64Dotted) {
+    const octets = nat64Dotted[1]!.split(".").map(Number);
+    if (octets.length !== 4 || octets.some(octet => !Number.isInteger(octet) || octet < 0 || octet > 255)) return true;
+    return isPrivateAddressLiteral(octets.join("."));
+  }
   if (host === "::" || host === "::1") return true;
   const mapped = /^::ffff:(.+)$/.exec(host);
   if (mapped) {
