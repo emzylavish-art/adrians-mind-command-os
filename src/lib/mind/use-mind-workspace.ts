@@ -12,7 +12,7 @@ import { chooseServerSync } from "./sync";
 import { ACCOUNT_ATTACHMENT_ID, prepareAccountAttachments } from "./media/attachment-integrity";
 import type { Chat, Workspace } from "./types";
 import { accountWorkspaceKey, emptyWorkspace, mergeChatDeletionState, mergeMemoryState, loadWorkspaceForAccount, readWorkspaceRawForAccount, stampWorkspaceEdits } from "./workspace";
-import { refreshScheduleDiscovery } from "./schedule-intelligence";
+import { refreshScheduleDiscovery, refreshScheduleDiscoveryForWorkspaceChanges } from "./schedule-intelligence";
 import { parseWorkspaceDeferred } from "./workspace-loader";
 import { applyWorkspaceImagePatches, createWorkspaceMediaLoader, type WorkspaceMediaProgress } from "./workspace-media-loader";
 import { mergeWorkspaceEdits } from "./workspace-edits";
@@ -40,13 +40,19 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
     setLoaded((current) => {
       if (current?.scope !== scope) return current;
       const next = typeof action === "function" ? action(current.workspace) : action;
-      // Index only when the conversation collection changes. refreshScheduleDiscovery
-      // reuses unchanged message hashes, so a saved user turn is indexed immediately
-      // without rebuilding the index or rescanning unrelated workspace updates.
-      const indexed = next.chats !== current.workspace.chats ? refreshScheduleDiscovery(next) : next;
+      // Reconcile schedule settings globally, but only re-index conversations whose
+      // user messages or scheduling metadata changed. Assistant streaming and unrelated
+      // workspace updates do not rescan every conversation history.
+      const indexed = refreshScheduleDiscoveryForWorkspaceChanges(current.workspace, next);
       return { scope, workspace: stampWorkspaceEdits(current.workspace, indexed) };
     });
   }, [scope]);
+  useEffect(() => {
+    if (!ready) return;
+    // Initial owner-workspace hydration is the one full index pass; later changes
+    // are reconciled incrementally by setWs above.
+    setWs(current => refreshScheduleDiscovery(current));
+  }, [ready, setWs]);
   const [syncNote, setSyncNote] = useState("Browser copy. Server copy has not been checked.");
   const [serverHeld, setServerHeld] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
