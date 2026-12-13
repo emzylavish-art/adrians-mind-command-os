@@ -1,8 +1,20 @@
 export type ScheduleCalendarView = "agenda" | "day" | "week" | "month";
 export type ScheduleCalendarDay = { key: string; year: number; month: number; day: number; inMonth: boolean };
 export type ScheduleCalendarItem = { id: string; kind: "schedule" | "suggestion"; title: string; at: string; status: string; detail?: string };
+export type ScheduleRecurrence = { oneTime?: boolean; clockWeekday?: number | null; clockHour?: number | null; intervalMinutes: number };
+export function scheduleRecurrenceLabel(job: ScheduleRecurrence): string | undefined {
+  if (job.oneTime !== false) return undefined;
+  if (job.clockWeekday != null) return "Repeats weekly";
+  if (job.clockHour != null) return "Repeats daily";
+  const minutes = Math.max(0, Math.trunc(job.intervalMinutes));
+  if (minutes === 60) return "Repeats hourly";
+  if (minutes > 0 && minutes % 60 === 0 && minutes < 1440) return "Repeats every " + minutes / 60 + " hours";
+  if (minutes === 1440) return "Repeats daily";
+  if (minutes > 1440 && minutes % 1440 === 0) return "Repeats every " + minutes / 1440 + " days";
+  return minutes > 0 ? "Repeats every " + minutes + " minutes" : "Repeats on its configured interval";
+}
 function parts(key: string): { year: number; month: number; day: number } | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(key);
   if (!match) return null;
   const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
   const date = new Date(Date.UTC(year, month - 1, day));
