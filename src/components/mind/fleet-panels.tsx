@@ -4,6 +4,7 @@ import { conversationSharePath } from "@/lib/mind/conversation-actions";
 import { BotBuilder } from "@/components/mind/bot-builder";
 import { ScheduleDiscoveryPanel } from "@/components/mind/schedule-discovery-panel";
 import { ScheduleCalendar } from "@/components/mind/schedule-calendar";
+import { ReminderScheduleEditor } from "@/components/mind/reminder-schedule-editor";
 import { scheduleRecurrenceLabel } from "@/lib/mind/schedule-calendar";
 import { zoneIsValid } from "@/lib/mind/schedule-clock";
 import { getBearerToken } from "@/lib/auth/client";
@@ -13,7 +14,7 @@ import { oauthBoardState } from "@/lib/mind/connection-board";
 import { fetchOauthStatusPayload } from "@/lib/mind/service-board-status";
 import { LOGIC_ROUTES, logicMenuState, type LogicRoutePublic } from "@/lib/mind/logic-routes";
 import {
-  runDueSchedules, tickFleet, AGENT_TEMPLATES, filterScheduleRegistry,
+  runDueSchedules, tickFleet, AGENT_TEMPLATES, filterScheduleRegistry, updateReminderSchedule,
   cancelSchedule, archiveSchedule, restoreSchedule, duplicateSchedule,
   type ScheduleRegistryStatus,
   FLEET_TOOLS,
@@ -45,6 +46,7 @@ import {
   toolCatalog,
   type FleetTool,
   type ProviderConnection,
+  type ReminderScheduleEdit,
 } from "@/lib/mind/fleet";
 import type { Workspace } from "@/lib/mind/types";
 import {
@@ -1027,6 +1029,12 @@ export function FleetPanel({
                   : <button type="button" disabled={Number.isFinite(Date.parse(job.leaseUntil ?? "")) && Date.parse(job.leaseUntil ?? "") > Date.now()} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => archiveSchedule(prev, job.id))}>Archive</button>}
               </div>
               {!isReminder && !job.enabled && !blocked && job.nextRunAt < new Date().toISOString() && <button type="button" disabled={ws.halted} className="ml-2 min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, true, new Date().toISOString(), true))}>Queue one missed occurrence on next check</button>}
+              {isReminder ? <ReminderScheduleEditor job={job} onSave={(input: ReminderScheduleEdit) => {
+                const result = updateReminderSchedule(ws, job.id, input);
+                if (!result.ok) return result.error;
+                setWs(() => result.ws);
+                return undefined;
+              }} /> : null}
             </li>
           ); })}
         </ul>
