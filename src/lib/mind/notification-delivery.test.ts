@@ -36,6 +36,9 @@ test("validates background zones, quiet hours and approved browser endpoints", (
   assert.equal(deliveryAllowed({ urgent: true }, quiet, duringQuiet), true);
   assert.equal(deliveryAllowed({ urgent: true }, { ...quiet, urgent: false }, duringQuiet), false);
   assert.equal(deliveryAllowed({ urgent: false }, quiet, new Date("2026-11-28T12:00:00Z")), true);
+  assert.equal(deliveryAllowed({ urgent: false, channels: [] }, quiet, new Date("2026-11-28T12:00:00Z"), "push"), false);
+  assert.equal(deliveryAllowed({ urgent: false, channels: ["push"] }, quiet, new Date("2026-11-28T12:00:00Z"), "push"), true);
+  assert.equal(deliveryAllowed({ urgent: false, channels: ["push"] }, quiet, new Date("2026-11-28T12:00:00Z"), "email"), false);
   const midday = new Date("2026-11-28T12:00:00Z");
   assert.equal(deliveryAllowed({ urgent: false, channels: ["push"] }, quiet, midday, "push"), true);
   assert.equal(deliveryAllowed({ urgent: false, channels: ["push"] }, quiet, midday, "email"), false);
