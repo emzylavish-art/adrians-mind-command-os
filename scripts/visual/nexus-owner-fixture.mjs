@@ -338,7 +338,10 @@ try{
   const floating=page.locator(".speak-float");await floating.waitFor({timeout:10000});
   const rect=await floating.boundingBox(),viewport=page.viewportSize();assert.ok(rect&&viewport);
   assert.ok(rect.width<=260&&Math.abs(rect.height-44)<=2,"Minimized Speak must remain a compact 260 by 44 pill");
+  assert.ok(viewport.height-(rect.y+rect.height)>120,"Minimized Speak must sit above the dashboard telemetry footer");
   assert.ok(Math.abs((rect.x+rect.width/2)-viewport.width/2)<20,"Minimized Speak must be centered at the bottom of the viewport");
+  const telemetry=await nexus.locator(".nexus-bottom-telemetry").boundingBox();
+  if(telemetry&&telemetry.y<viewport.height) assert.ok(rect.y+rect.height<=telemetry.y||rect.y>=telemetry.y+telemetry.height,"Minimized Speak must not overlap telemetry cards");
   await floating.locator("details > summary").click();
   await floating.getByRole("button",{name:"End call",exact:true}).click();
   await nexus.waitFor();
