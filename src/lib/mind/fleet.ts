@@ -225,6 +225,7 @@ export type ScheduleJob = {
   clockWeekdays?: number[] | null;
   clockDayOfMonth?: number | null;
   clockMonth?: number | null;
+  notificationMethod?: "in_app" | "push" | "email" | "both";
   leaseWorker: string | null;
   leaseUntil: string | null;
   lastStatus: "" | "ran" | "failed";
@@ -657,6 +658,7 @@ export function readFleet(input: unknown): FleetShape {
         clockWeekdays: Array.isArray(row.clockWeekdays) ? [...new Set(row.clockWeekdays.filter((day): day is number => typeof day === "number" && Number.isInteger(day) && day >= 0 && day <= 6))].slice(0, 7) : undefined,
         clockDayOfMonth: typeof row.clockDayOfMonth === "number" && Number.isInteger(row.clockDayOfMonth) && row.clockDayOfMonth >= 1 && row.clockDayOfMonth <= 31 ? row.clockDayOfMonth : null,
         clockMonth: typeof row.clockMonth === "number" && Number.isInteger(row.clockMonth) && row.clockMonth >= 1 && row.clockMonth <= 12 ? row.clockMonth : null,
+        notificationMethod: row.notificationMethod === "in_app" || row.notificationMethod === "push" || row.notificationMethod === "email" || row.notificationMethod === "both" ? row.notificationMethod : undefined,
         leaseWorker: typeof row.leaseWorker === "string" ? row.leaseWorker.slice(0, 80) : null,
         leaseUntil: typeof row.leaseUntil === "string" ? row.leaseUntil : null,
         lastStatus: row.lastStatus === "ran" || row.lastStatus === "failed" ? row.lastStatus : "",
@@ -951,12 +953,14 @@ export function addSchedule(ws: Workspace, name: string, agentId: string | null,
 export function addReminderSchedule(
   ws: Workspace, name: string, dueAt: string, timeZone = "UTC", reminderText = "", suggestionId?: string, now = stamp(), recurrenceMinutes = 0, recurrenceDays: number[] = [],
   recurrenceKind?: "once" | "interval" | "daily" | "weekly" | "selected_weekdays" | "monthly" | "yearly",
+  notificationMethod: "in_app" | "push" | "email" | "both" = "in_app",
 ): { ok: true; ws: Workspace; job: ScheduleJob } | { ok: false; error: string } {
   const title = name.trim().slice(0, 80);
   const due = Date.parse(dueAt), current = Date.parse(now);
   if (!title) return { ok: false, error: "Name the reminder." };
   if (!Number.isFinite(due) || !Number.isFinite(current) || due <= current) return { ok: false, error: "Choose a future date and time." };
   if (!zoneIsValid(timeZone)) return { ok: false, error: "Enter a valid time zone." };
+  if (!["in_app", "push", "email", "both"].includes(notificationMethod)) return { ok: false, error: "Choose a valid reminder notification method." };
   const recurrence = recurrenceKind ?? (recurrenceMinutes === 0 ? "once" : recurrenceMinutes === 1440 ? "daily" : recurrenceMinutes === 10_080 ? (recurrenceDays.length ? "selected_weekdays" : "weekly") : "interval");
   if (!["once", "interval", "daily", "weekly", "selected_weekdays", "monthly", "yearly"].includes(recurrence)
     || (recurrence === "once" ? recurrenceMinutes !== 0
@@ -989,6 +993,7 @@ export function addReminderSchedule(
     clockWeekday: selectedWeekdays?.length === 1 ? selectedWeekdays[0]! : null, clockWeekdays: selectedWeekdays,
     clockDayOfMonth: recurrence === "monthly" || recurrence === "yearly" ? localDate!.day : null,
     clockMonth: recurrence === "yearly" ? localDate!.month : null,
+    notificationMethod,
     leaseWorker: null, leaseUntil: null,
     lastStatus: "", timing: "fixed_rate", missedPolicy: "latest", resultDelivery: "runs",
     overlapPolicy: "skip", executionTarget: "hosted-worker", occurrences: [],
