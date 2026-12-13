@@ -1,4 +1,4 @@
-import { clockZone, nextClock } from "./schedule-clock.ts";
+import { clockZone, nextClock, nextWeeklyClock } from "./schedule-clock.ts";
 
 export type ScheduleTiming = "fixed_rate" | "fixed_delay";
 export type MissedSchedulePolicy = "latest" | "skip" | "ask" | "all" | "once" | "review" | "catch-up" | "run-once";
@@ -8,6 +8,7 @@ export type SchedulePolicyInput = {
   timeZone: string;
   clockHour: number | null;
   clockMinute: number | null;
+  clockWeekday?: number | null;
   timing?: ScheduleTiming;
   missedPolicy?: MissedSchedulePolicy;
 };
@@ -54,13 +55,18 @@ export function scheduleOccurrences(job: SchedulePolicyInput, now: string): {
       latest = cursor;
       if (due.length < limit) due.push(cursor);
       count++;
-      cursor = nextClock(cursor, zone.zone, job.clockHour, job.clockMinute ?? 0, cursor).at;
+      cursor = job.clockWeekday == null
+        ? nextClock(cursor, zone.zone, job.clockHour, job.clockMinute ?? 0, cursor).at
+        : nextWeeklyClock(cursor, zone.zone, job.clockWeekday, job.clockHour, job.clockMinute ?? 0).at;
     }
     missed = Math.max(0, count - 1);
     if (policy !== "all") due = [latest];
+    const advance = (from: string, previous?: string) => job.clockWeekday == null
+      ? nextClock(from, zone.zone, job.clockHour!, job.clockMinute ?? 0, previous).at
+      : nextWeeklyClock(from, zone.zone, job.clockWeekday, job.clockHour!, job.clockMinute ?? 0).at;
     nextRunAt = policy === "all"
-      ? nextClock(due[due.length - 1]!, zone.zone, job.clockHour, job.clockMinute ?? 0, due[due.length - 1]).at
-      : Date.parse(cursor) <= nowMs ? nextClock(now, zone.zone, job.clockHour, job.clockMinute ?? 0).at : cursor;
+      ? advance(due[due.length - 1]!, due[due.length - 1])
+      : Date.parse(cursor) <= nowMs ? advance(now) : cursor;
   }
   const isLate = nowMs - dueMs > 60_000;
   if (policy === "ask" && isLate) return { occurrences: [], nextRunAt: job.nextRunAt, missed: Math.max(1, missed), needsReview: true };
