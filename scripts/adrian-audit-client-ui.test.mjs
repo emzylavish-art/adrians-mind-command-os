@@ -417,3 +417,14 @@ test("AA064: the 2D topology fallback responds to live reduced-motion preference
   assert.match(canvas, /motion\.removeEventListener\?\.\("change",motionChange\)/);
   assert.match(canvas, /pulse=reduced\?0:Math\.sin/);
 });
+
+
+test("AA065: wide Command Nexus lays Operations and Operational Visibility in a full-width 7+5 evidence row", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /className="nexus-panel nexus-operations-panel"/);
+  assert.match(commandNexus, /className="nexus-panel nexus-coverage"/);
+  assert.match(styles, /@container nexus \(min-width:921px\)/);
+  assert.match(styles, /\.nexus-support-body>\.nexus-operations-panel\{grid-column:span 7\}/);
+  assert.match(styles, /\.nexus-support-body>\.nexus-coverage\{grid-column:span 5\}/);
+});
