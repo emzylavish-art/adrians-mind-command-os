@@ -35,7 +35,11 @@
 .nexus-search{width:100%;min-width:0;min-height:36px;border:0;outline:none;background:transparent;color:#e7edfb;font-size:12px}
 .nexus-search-wrap:focus-within{border-color:#a691ff}
 .nexus-search-wrap button{min-height:30px;background:transparent;border:0;padding:0 6px;font-size:19px}
-.nexus-select select{width:auto;max-width:130px}
+.nexus-select{position:relative;display:inline-flex;align-items:center}
+.nexus-select::after{content:"";position:absolute;right:10px;width:6px;height:6px;border-right:1.5px solid #aebbd2;border-bottom:1.5px solid #aebbd2;transform:translateY(-2px) rotate(45deg);pointer-events:none}
+.nexus-select select{width:auto;max-width:130px;min-height:34px;padding:6px 27px 6px 10px;appearance:none;-webkit-appearance:none;border:1px solid rgb(255 255 255 / 12%);border-radius:10px;background:#0b1020;color:#e2e8f0;color-scheme:dark;font-size:11px;line-height:1.2;outline:none}
+.nexus-select select:focus-visible{border-color:#8b5cf6;box-shadow:0 0 0 2px rgb(139 92 246 / 22%)}
+.nexus-select option{background:#0b1020;color:#e2e8f0}
 .nexus-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(218px,26%);gap:11px;align-items:start;min-width:0}
 .nexus-grid[data-expanded=true]{grid-template-columns:minmax(0,1fr)}
 .nexus-grid[data-expanded=true] .nexus-side{display:none}
