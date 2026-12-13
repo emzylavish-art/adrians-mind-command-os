@@ -222,6 +222,7 @@ export type ScheduleJob = {
   clockHour: number | null;
   clockMinute: number | null;
   clockWeekday?: number | null;
+  clockWeekdays?: number[] | null;
   leaseWorker: string | null;
   leaseUntil: string | null;
   lastStatus: "" | "ran" | "failed";
@@ -651,6 +652,7 @@ export function readFleet(input: unknown): FleetShape {
         clockHour: typeof row.clockHour === "number" ? Math.min(23, Math.max(0, Math.floor(row.clockHour))) : null,
         clockMinute: typeof row.clockMinute === "number" ? Math.min(59, Math.max(0, Math.floor(row.clockMinute))) : null,
         clockWeekday: typeof row.clockWeekday === "number" && Number.isInteger(row.clockWeekday) && row.clockWeekday >= 0 && row.clockWeekday <= 6 ? row.clockWeekday : null,
+        clockWeekdays: Array.isArray(row.clockWeekdays) ? [...new Set(row.clockWeekdays.filter((day): day is number => typeof day === "number" && Number.isInteger(day) && day >= 0 && day <= 6))].slice(0, 7) : undefined,
         leaseWorker: typeof row.leaseWorker === "string" ? row.leaseWorker.slice(0, 80) : null,
         leaseUntil: typeof row.leaseUntil === "string" ? row.leaseUntil : null,
         lastStatus: row.lastStatus === "ran" || row.lastStatus === "failed" ? row.lastStatus : "",
@@ -943,28 +945,33 @@ export function addSchedule(ws: Workspace, name: string, agentId: string | null,
 
 /** An approval-created one-time reminder; it does not require an agent or model call. */
 export function addReminderSchedule(
-  ws: Workspace, name: string, dueAt: string, timeZone = "UTC", reminderText = "", suggestionId?: string, now = stamp(), recurrenceMinutes = 0,
+  ws: Workspace, name: string, dueAt: string, timeZone = "UTC", reminderText = "", suggestionId?: string, now = stamp(), recurrenceMinutes = 0, recurrenceDays: number[] = [],
 ): { ok: true; ws: Workspace; job: ScheduleJob } | { ok: false; error: string } {
   const title = name.trim().slice(0, 80);
   const due = Date.parse(dueAt), current = Date.parse(now);
   if (!title) return { ok: false, error: "Name the reminder." };
   if (!Number.isFinite(due) || !Number.isFinite(current) || due <= current) return { ok: false, error: "Choose a future date and time." };
   if (!zoneIsValid(timeZone)) return { ok: false, error: "Enter a valid time zone." };
-  if (![0, 1440, 10_080].includes(recurrenceMinutes)) return { ok: false, error: "Choose a supported reminder recurrence." };
+  if (!Number.isInteger(recurrenceMinutes) || recurrenceMinutes < 0 || recurrenceMinutes > 10_080 || (recurrenceMinutes > 0 && recurrenceMinutes < 5)
+    || (recurrenceDays.length > 0 && (recurrenceMinutes !== 10_080 || recurrenceDays.length > 7 || recurrenceDays.some(day => !Number.isInteger(day) || day < 0 || day > 6) || new Set(recurrenceDays).size !== recurrenceDays.length))) {
+    return { ok: false, error: "Choose a supported reminder recurrence and valid weekdays." };
+  }
   const existing = ws.schedules.find(item => item.kind === "reminder" && suggestionId && item.suggestionId === suggestionId);
   if (existing) return { ok: true, ws, job: existing };
   const equivalent = ws.schedules.find(item => item.kind === "reminder" && item.enabled && item.name.trim().toLowerCase() === title.toLowerCase() && Math.abs(Date.parse(item.nextRunAt) - due) < 10 * 60_000);
   if (equivalent) return { ok: false, error: "An equivalent reminder already exists. Review the existing schedule instead of creating a duplicate." };
   const conflict = ws.schedules.find(item => item.enabled && Number.isFinite(Date.parse(item.nextRunAt)) && Math.abs(Date.parse(item.nextRunAt) - due) < 5 * 60_000);
   if (conflict) return { ok: false, error: "Another active schedule is due within five minutes. Choose a different time to avoid a schedule conflict." };
-  const localClock = recurrenceMinutes === 0 ? null : clockParts(new Date(due).toISOString(), timeZone);
+  const calendarRecurrence = recurrenceMinutes === 1440 || recurrenceMinutes === 10_080;
+  const localClock = calendarRecurrence ? clockParts(new Date(due).toISOString(), timeZone) : null;
+  const selectedWeekdays = recurrenceMinutes === 10_080 ? (recurrenceDays.length ? [...recurrenceDays].sort((a, b) => a - b) : [localClock!.weekday]) : null;
   const job: ScheduleJob = {
     id: nid("reminder"), kind: "reminder", oneTime: recurrenceMinutes === 0, name: title,
     reminderText: reminderText.trim().slice(0, 500), suggestionId, agentId: null,
     intervalMinutes: recurrenceMinutes || 1440, nextRunAt: new Date(due).toISOString(), lastRunAt: null,
     enabled: true, lastError: "", lastAdmissionError: "", lastExecutionError: "",
     timeZone, clockHour: localClock?.hour ?? null, clockMinute: localClock?.minute ?? null,
-    clockWeekday: recurrenceMinutes === 10_080 ? localClock?.weekday ?? null : null,
+    clockWeekday: selectedWeekdays?.length === 1 ? selectedWeekdays[0]! : null, clockWeekdays: selectedWeekdays,
     leaseWorker: null, leaseUntil: null,
     lastStatus: "", timing: "fixed_rate", missedPolicy: "latest", resultDelivery: "runs",
     overlapPolicy: "skip", executionTarget: "hosted-worker", occurrences: [],
