@@ -95,7 +95,7 @@ export function runGuard({ mode = "staged", base } = {}) {
   const engineeringFiles = [...new Set(paths.filter(isEngineeringFile))].sort();
   if (!engineeringFiles.length) return { status: "pass", mode, engineeringFiles, message: "No engineering code/config/instruction/workflow changes detected; APEX contract integrity verified." };
   const recordPaths = mode === "base"
-    ? git(["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "HEAD"]).split("\\0").filter(Boolean)
+    ? git(["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "HEAD"]).split(String.fromCharCode(0).filter(Boolean)
     : paths;
   const { path, record } = loadRecord(engineeringFiles, recordPaths);
   return { status: "pass", mode, engineeringFiles, record: path, message: `APEX gate passed: ${engineeringFiles.length} engineering file(s) exactly covered by ${path}. Acceptance criteria: ${record.acceptanceCriteria.length}; verification entries: ${record.verification.length}.` };
