@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 import { readFileSync, readdirSync } from "node:fs";
-import { resolve, relative, join } from "node:path";
+import { resolve, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const CODE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".sh", ".ps1", ".go", ".rs", ".java", ".cs", ".sql", ".yml", ".yaml"]);
-const CODE_FILES = new Set(["Dockerfile", "Makefile", "package.json", "package-lock.json", "pyproject.toml", "requirements.txt", "tsconfig.json"]);
+const CODE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".sh", ".ps1", ".go", ".rs", ".java", ".cs", ".sql", ".yml", ".yaml", ".json"]);
+const CODE_FILES = new Set(["Dockerfile", "Makefile", "package.json", "package-lock.json", "pyproject.toml", "requirements.txt"]);
 const RECORD_DIR = ".apex/records";
 
 export function isEngineeringFile(path) {
   const normalized = path.replaceAll("\\", "/");
+  if (normalized.startsWith(RECORD_DIR + "/")) return false;
   const name = normalized.split("/").at(-1);
   const ext = name.includes(".") ? name.slice(name.lastIndexOf(".")) : "";
   return CODE_EXTENSIONS.has(ext) || CODE_FILES.has(name) ||
@@ -21,20 +22,14 @@ export function isEngineeringFile(path) {
 
 export function validateRecord(record, changedFiles) {
   const errors = [];
-  const requiredStrings = ["objective", "constraints", "sourceOfTruth", "scope"];
-  for (const key of requiredStrings) {
+  for (const key of ["objective", "constraints", "sourceOfTruth", "scope"]) {
     if (typeof record?.[key] !== "string" || !record[key].trim()) errors.push(`record.${key} must be a non-empty string`);
   }
   for (const key of ["acceptanceCriteria", "verification"]) {
-    if (!Array.isArray(record?.[key]) || record[key].length === 0 || record[key].some((v) => typeof v !== "string" || !v.trim())) {
-      errors.push(`record.${key} must be a non-empty array of non-empty strings`);
-    }
+    if (!Array.isArray(record?.[key]) || record[key].length === 0 || record[key].some((v) => typeof v !== "string" || !v.trim())) errors.push(`record.${key} must be a non-empty array of non-empty strings`);
   }
-  if (typeof record?.implementation?.summary !== "string" || !record.implementation.summary.trim()) {
-    errors.push("record.implementation.summary must be a non-empty string");
-  }
-  if (!Array.isArray(record?.implementation?.files) || record.implementation.files.length === 0 ||
-      record.implementation.files.some((v) => typeof v !== "string" || !v.trim())) {
+  if (typeof record?.implementation?.summary !== "string" || !record.implementation.summary.trim()) errors.push("record.implementation.summary must be a non-empty string");
+  if (!Array.isArray(record?.implementation?.files) || record.implementation.files.length === 0 || record.implementation.files.some((v) => typeof v !== "string" || !v.trim())) {
     errors.push("record.implementation.files must list every changed engineering file");
   } else {
     const declared = new Set(record.implementation.files.map((v) => v.replaceAll("\\", "/")));
@@ -48,7 +43,7 @@ function git(args) {
   const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8", shell: false });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(result.stderr.trim() || `git ${args.join(" ")} failed`);
-  return result.stdout.trim();
+  return result.stdout;
 }
 
 function validateCanonicalContract() {
@@ -74,7 +69,7 @@ function loadRecord(changedFiles) {
     failures.push(...errors.map((error) => `${RECORD_DIR}/${name}: ${error}`));
   }
   throw new Error([
-    "APEX ENGINEERING GATE BLOCKED: code changes require a valid, committed engineering record.",
+    "APEX ENGINEERING GATE BLOCKED: code/config/workflow changes require a valid engineering record.",
     "Create .apex/records/<task>.json with objective, constraints, sourceOfTruth, scope, acceptanceCriteria, implementation.summary, implementation.files, verification, and risks.",
     ...failures,
   ].join("\n"));
@@ -82,33 +77,22 @@ function loadRecord(changedFiles) {
 
 export function runGuard({ mode = "staged", base } = {}) {
   validateCanonicalContract();
-  let paths;
-  if (mode === "staged") {
-    const output = git(["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"]);
-    paths = output ? output.split("\0").filter(Boolean) : [];
-  } else if (mode === "base") {
-    if (!base) throw new Error("--base requires a Git ref");
-    const output = git(["diff", "--name-only", "--diff-filter=ACMR", "-z", `${base}...HEAD`]);
-    paths = output ? output.split("\0").filter(Boolean) : [];
-  } else {
-    throw new Error("Usage: node scripts/apex-guard.mjs [--staged | --base <git-ref>]");
-  }
+  let output;
+  if (mode === "staged") output = git(["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"]);
+  else if (mode === "base" && base) output = git(["diff", "--name-only", "--diff-filter=ACMR", "-z", `${base}...HEAD`]);
+  else throw new Error("Usage: node scripts/apex-guard.mjs [--staged | --base <git-ref>]");
+  const paths = output ? output.split("\0").filter(Boolean) : [];
   const engineeringFiles = [...new Set(paths.filter(isEngineeringFile))].sort();
-  if (engineeringFiles.length === 0) {
-    return { status: "pass", mode, engineeringFiles, message: "No engineering code/config/workflow changes detected; APEX contract integrity verified." };
-  }
+  if (!engineeringFiles.length) return { status: "pass", mode, engineeringFiles, message: "No engineering code/config/workflow changes detected; APEX contract integrity verified." };
   const { path, record } = loadRecord(engineeringFiles);
-  return {
-    status: "pass", mode, engineeringFiles, record: path,
-    message: `APEX gate passed: ${engineeringFiles.length} engineering file(s) are covered by ${path}. Acceptance criteria: ${record.acceptanceCriteria.length}; verification entries: ${record.verification.length}.`,
-  };
+  return { status: "pass", mode, engineeringFiles, record: path, message: `APEX gate passed: ${engineeringFiles.length} engineering file(s) covered by ${path}. Acceptance criteria: ${record.acceptanceCriteria.length}; verification entries: ${record.verification.length}.` };
 }
 
 function main(args) {
   try {
-    let options = { mode: "staged" };
+    let options;
     if (args.length === 2 && args[0] === "--base") options = { mode: "base", base: args[1] };
-    else if (args.length === 0 || (args.length === 1 && args[0] === "--staged")) options = { mode: "staged" };
+    else if (!args.length || (args.length === 1 && args[0] === "--staged")) options = { mode: "staged" };
     else throw new Error("Usage: node scripts/apex-guard.mjs [--staged | --base <git-ref>]");
     const result = runGuard(options);
     console.log(`[APEX] ${result.message}`);
@@ -120,5 +104,4 @@ function main(args) {
     return 1;
   }
 }
-
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
