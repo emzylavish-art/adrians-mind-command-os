@@ -44,6 +44,16 @@ test("conversation summaries are scoped, incremental, and removed when their sou
   assert.equal(excluded.scheduleDiscovery?.summaries.length, 0);
 });
 
+test("current-conversation scope fails closed when there is no active conversation", () => {
+  const base = withChats([
+    { id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" },
+  ]);
+  const ws = updateScheduleDiscoverySettings(base, { scope: "current_only", currentChatId: "" });
+  const indexed = refreshScheduleDiscovery(ws, "2026-12-11T10:10:00.000Z");
+  assert.equal(indexed.scheduleDiscovery?.index.length, 0);
+  assert.equal(indexed.scheduleDiscovery?.summaries.length, 0);
+});
+
 test("incremental indexing updates one changed conversation and preserves other indexed objects", () => {
   const base = withChats([
     { id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" },
