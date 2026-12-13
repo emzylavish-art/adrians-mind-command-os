@@ -368,8 +368,11 @@ export function createHyperbrowserCloudWorker(input: {
     }
 
     const savedLiveUrl = safeLiveUrl(saved.liveUrl);
-    if (!saved.providerId || !saved.wsEndpoint || !savedLiveUrl) {
-      throw new Error("The cloud browser session credentials are unavailable or its live URL is invalid. Check or close the session.");
+    if (!saved.providerId || !saved.wsEndpoint) {
+      throw new Error("The cloud browser session credentials are unavailable. Check or close the session.");
+    }
+    if (action.action === "takeover" && !savedLiveUrl) {
+      throw new Error("The saved browser live-view URL is invalid; manual takeover was refused.");
     }
     if (!approvedOrigin) throw new Error("The approved website is no longer available for this session.");
 
@@ -416,7 +419,7 @@ export function createHyperbrowserCloudWorker(input: {
         : action.action === "handback" ? "managed"
         : currentPhase === "manual" ? "manual" : "managed";
       return { phase, frame, refusedLink: action.action === "follow" && blocked.value,
-        ...(action.action === "takeover" ? { liveUrl: savedLiveUrl } : {}) };
+        ...(action.action === "takeover" && savedLiveUrl ? { liveUrl: savedLiveUrl } : {}) };
     });
   };
 }
