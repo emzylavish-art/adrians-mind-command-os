@@ -122,12 +122,12 @@ try{
    assert.equal(Math.round(after.y),Math.round(before.y),"Search results must not push the topology map down the page");
    await search.fill("");
    await nexus.getByRole("button",{name:"2D map",exact:true}).click();
-   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusMode")==="2d");
+   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusMode")==="2d"&&new URL(location.href).searchParams.get("nexusMap")==="2d");
    const twoD=nexus.getByRole("region",{name:"2D Neural Constellation"});
    await twoD.waitFor({timeout:10000});
    assert.equal(await twoD.locator(".nexus-2d-directory").getByRole("button").count(),18,"The selectable 2D map must expose all 18 worlds");
    await nexus.getByRole("button",{name:"3D map",exact:true}).click();
-   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusMode")==="panels");
+   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusMode")==="panels"&&new URL(location.href).searchParams.get("nexusMap")==="3d");
    await scene.locator("canvas").waitFor({timeout:10000});
    const freshnessButton=nexus.getByTestId("nexus-freshness-trigger");
    await freshnessButton.click();
@@ -212,7 +212,7 @@ try{
   assert.ok(dimensions.height<=440,"Controls Bento must stay within 440px");
   assert.ok(dimensions.scrollHeight<=dimensions.clientHeight+1,"Desktop Controls Bento must not scroll");
   await menu.getByRole("button",{name:"Fleet graph",exact:true}).click();
-  await nexus.waitFor();
+  await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor({timeout:10000});
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
   const compactMenu=page.getByTestId("controls-menu");await compactMenu.waitFor({timeout:10000});
   const panel=compactMenu.getByTestId("nexus-persistence-controls");
