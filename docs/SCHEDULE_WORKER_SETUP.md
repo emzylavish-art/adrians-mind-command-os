@@ -50,7 +50,7 @@ The opt-in conversation index, deterministic opportunity detector, approval-firs
 6. Inspect durable schedule/run records. A 200 response alone does not prove that a schedule was due or completed.
 7. Check failed, skipped, recovered-lease, emergency-stop, and duplicate-invocation behavior.
 
-Schedule delivery is a trigger, not a durable execution guarantee. The schedule worker's durable records and leases remain the source of truth. Because the hosted trigger is hourly, a reminder can remain due until the next worker pass; the selected due time is not an exact-minute delivery guarantee.
+Schedule delivery is a trigger, not a durable execution guarantee. The schedule worker's durable records and leases remain the source of truth. Because the hosted trigger runs every 15 minutes and Vercel applies 1–15 minutes of jitter, a reminder can remain due until the next worker pass; the selected due time is not an exact-minute delivery guarantee.
 
 ## Conversation-based schedule discovery
 
