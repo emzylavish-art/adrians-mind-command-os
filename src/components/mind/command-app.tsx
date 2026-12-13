@@ -16,6 +16,7 @@ import { DictationSettings } from "./dictation-settings";
 import { VOICE_PREFS, readVoicePreferences, defaultVoicePreferences, formatDictation, recordDictation, type VoicePreferences } from "@/lib/mind/voice-preferences";
 import { ChatBits } from "./chat-bits";
 import { AppearanceSettings, KeyboardSettings, ModeInstructionsSettings, SendKey, useInterfaceSettings } from "./interface-settings";
+import { readInterface } from "@/lib/mind/interface-preferences";
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
@@ -1588,7 +1589,9 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       applyingLocation.current = true;
       locationHistory.current = "push";
       const resolved = resolveShare(window.location.search, wsRef.current, known);
-      setViewState(resolved.view as View);
+      const hasExplicitDestination = ["section", "chat", "project", "file", "bot", "agentId"].some(key => params.has(key));
+      const initialView = hasExplicitDestination ? resolved.view : readInterface(preferenceStorage).defaultLandingPage;
+      setViewState(initialView as View);
       if (resolved.view === "build") setWorkTarget(workLocation(window.location.search));
       setSettingsPane(settingsPaneFromSearch(window.location.search));
       if (params.get("resume") === "speak") {
