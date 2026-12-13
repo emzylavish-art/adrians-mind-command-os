@@ -367,6 +367,7 @@ describe("registered connected read capabilities", () => {
         discovered = true;
         return ready;
       },
+      isHalted: async () => false,
       call: async () => ({ ok: true, status: "ok", text: "ok", connection: ready, transport: null, rpc: null }),
     });
     assert.equal(typeof receivedGuard, "function");
