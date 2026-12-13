@@ -43,6 +43,11 @@ test("calendar recurrence labels expose selected weekly weekdays", () => {
   assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 10080, clockWeekdays: [1, 1, 9, -1] }), "Repeats weekly on Mon");
 });
 
+test("calendar recurrence labels expose monthly and yearly dates", () => {
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 1440, clockDayOfMonth: 31 }), "Repeats monthly on day 31");
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 1440, clockDayOfMonth: 29, clockMonth: 2 }), "Repeats yearly on 2/29");
+});
+
 test("calendar labels recurring agent schedules whose one-time flag is absent", () => {
   assert.equal(scheduleRecurrenceLabel({ intervalMinutes: 60, clockHour: null }), "Repeats hourly");
   assert.equal(scheduleRecurrenceLabel({ intervalMinutes: 1440, clockHour: 9 }), "Repeats daily");
