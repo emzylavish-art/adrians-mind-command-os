@@ -344,3 +344,16 @@ test("AA058: Command Nexus keeps every world navigable when WebGL is unavailable
   assert.match(styles, /\.nexus-2d-canvas/);
   assert.match(styles, /\.nexus-fallback-worlds/);
 });
+
+
+test("AA059: Command Nexus List mode renders a semantic telemetry table", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /graphics\?<div className="nexus-records"/);
+  assert.match(commandNexus, /<table className="nexus-telemetry-table">/);
+  assert.match(commandNexus, /<th scope="col">Evidence state<\/th>/);
+  assert.match(commandNexus, /<th scope="col">Last recorded<\/th>/);
+  assert.match(commandNexus, /data-testid=\{"nexus-enter-"\+row\.id\}/);
+  assert.match(styles, /\.nexus-telemetry-scroll/);
+  assert.match(styles, /\.nexus-telemetry-table/);
+});
