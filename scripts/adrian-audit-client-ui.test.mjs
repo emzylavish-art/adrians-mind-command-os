@@ -448,7 +448,7 @@ test("AA068: the all-world 2D canvas can be opened and dismissed without WebGL",
   const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
   const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
   assert.match(canvas, /data-testid="nexus-2d-map"/);
-  assert.match(canvas, /map2dOpen\?\?<[\s\S]*NexusFallbackCanvas scene=\{makeNexusScene\(records,"nexus"\)\}/);
+  assert.match(canvas, /map2dOpen&&<[\s\S]*NexusFallbackCanvas scene=\{makeNexusScene\(records,"nexus"\)\}/);
   assert.match(canvas, /map2dOpen\?"3D view":"2D map"/);
   assert.match(canvas, /Return to 3D/);
   assert.match(styles, /\.nexus-2d-overlay/);
