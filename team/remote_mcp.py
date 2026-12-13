@@ -182,10 +182,14 @@ def _post(url, token, payload, timeout=30, request_headers=None, return_metadata
         content_type = (response.getheader("Content-Type") or "application/json").lower()
         session_headers = {}
         session_id = response.getheader("Mcp-Session-Id")
-        protocol_version = response.getheader("MCP-Protocol-Version")
+        protocol_version = response.getheader("MCP-Protocol-Version") or "2025-03-26"
         if session_id:
+            if len(session_id) > 512 or any(ord(char) < 33 or ord(char) > 126 for char in session_id):
+                raise RemoteMCPError("Remote MCP returned an invalid session identifier.")
+            if not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", protocol_version):
+                raise RemoteMCPError("Remote MCP returned an invalid protocol version.")
             session_headers["Mcp-Session-Id"] = session_id
-            session_headers["MCP-Protocol-Version"] = protocol_version or "2025-03-26"
+            session_headers["MCP-Protocol-Version"] = protocol_version
     except RemoteMCPError:
         raise
     except (OSError, TimeoutError, ssl.SSLError, http.client.HTTPException) as exc:
