@@ -185,7 +185,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const toggleFavorite=(id:string)=>setFavorites(old=>old.includes(id)?old.filter(v=>v!==id):[...old,id].slice(-12));
   const safetyRef=useRef<HTMLDivElement>(null);
   const destination=navigation[navigation.length-1]??"nexus";
-  const urlStateRestored=useRef(false);
+  const urlStateRestored=useRef(false),urlWriteReady=useRef(false);
   useEffect(()=>{
     if(urlStateRestored.current)return;
     const params=new URLSearchParams(window.location.search);
@@ -201,6 +201,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   },[]);
   useEffect(()=>{
     if(!urlStateRestored.current)return;
+    if(!urlWriteReady.current){urlWriteReady.current=true;return;}
     const url=new URL(window.location.href);
     if(destination==="nexus")url.searchParams.delete("nexusWorld");else url.searchParams.set("nexusWorld",destination);
     if(filter==="all")url.searchParams.delete("nexusState");else url.searchParams.set("nexusState",filter);
