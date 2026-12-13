@@ -180,6 +180,24 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const storageKey=nexusViewStorageKey(ownerId,sessionEpoch);
   useEffect(()=>{if(storageKey)try{const raw=sessionStorage.getItem(storageKey);if(raw){const saved=normalizeNexusView(JSON.parse(raw));setNavigation(saved.trail);setGraphics(saved.graphics);setSupportOpen(saved.support);setFavorites(saved.favorites);}}catch{/* storage unavailable */}setViewLoaded(true);},[storageKey]);
   useEffect(()=>{if(storageKey&&viewLoaded)try{sessionStorage.setItem(storageKey,JSON.stringify({trail:navigation,graphics,support:supportOpen,favorites}));}catch{/* storage unavailable */}},[storageKey,viewLoaded,navigation,graphics,supportOpen,favorites]);
+  useEffect(()=>{
+    const applyUrlState=()=>{
+      const url=new URL(window.location.href),world=url.searchParams.get("nexusWorld"),state=url.searchParams.get("nexusState"),view=url.searchParams.get("nexusView");
+      setNavigation(world&&isNexusWorld(world)&&world!=="nexus"?["nexus",world]:["nexus"]);
+      setFilter((["all","attention","active","observed","saved","unknown"] as string[]).includes(state??"")?state as NexusFilter:"all");
+      if(view==="list"||view==="spatial")setGraphics(view==="spatial");
+    };
+    applyUrlState();window.addEventListener("popstate",applyUrlState);
+    return()=>window.removeEventListener("popstate",applyUrlState);
+  },[]);
+  useEffect(()=>{
+    if(!viewLoaded)return;
+    const url=new URL(window.location.href),world=navigation.at(-1)??"nexus";
+    if(world==="nexus")url.searchParams.delete("nexusWorld");else url.searchParams.set("nexusWorld",world);
+    if(filter==="all")url.searchParams.delete("nexusState");else url.searchParams.set("nexusState",filter);
+    url.searchParams.set("nexusView",graphics?"spatial":"list");
+    window.history.replaceState(window.history.state,"",url);
+  },[navigation,filter,graphics,viewLoaded]);
   const toggleFavorite=(id:string)=>setFavorites(old=>old.includes(id)?old.filter(v=>v!==id):[...old,id].slice(-12));
   const safetyRef=useRef<HTMLDivElement>(null);
   const destination=navigation[navigation.length-1]??"nexus";
