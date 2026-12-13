@@ -47,7 +47,6 @@ import { pgliteDialect } from "./pglite-dialect";
 import {
   GROK_ISSUER_DEFAULT,
   PREVIEW_ALLOWED_HOSTS,
-  PREVIEW_CLIENT_ID,
 } from "./preview";
 
 /**
@@ -78,7 +77,6 @@ const env = (key: string): string | undefined => {
 // Preview credentials are deliberately scoped to the sandbox. Hosted deployments
 // require their own client pair and durable Postgres before Better Auth is ready.
 const authDeployment = resolveAuthDeployment(process.env);
-const authDisabled = !authDeployment.enabled;
 const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
 const grokClientId = authDeployment.clientId;
 const grokClientSecret = authDeployment.clientSecret;
@@ -98,8 +96,6 @@ const accountMail = accountMailConfiguration(process.env);
 // Explicit `string[]` (not a readonly tuple) — Better Auth's DynamicBaseURLConfig
 // requires a mutable `allowedHosts: string[]`.
 const previewAllowedHosts: string[] = authDeployment.workspacePreview ? [...PREVIEW_ALLOWED_HOSTS] : [];
-const localDevHosts = authDeployment.workspacePreview ? ["localhost", "127.0.0.1", "[::1]"] : [];
-const localDevOrigins = authDeployment.workspacePreview ? LOCAL_DEV_ORIGINS : [];
 // Local `npm run dev` (port 8080 contract). Browsers may send Origin as any of
 // these for the same server — trusting only `localhost` rejects `127.0.0.1` and
 // breaks email/password with "Invalid origin".
@@ -108,6 +104,8 @@ const LOCAL_DEV_ORIGINS: string[] = [
   "http://127.0.0.1:8080",
   "http://[::1]:8080",
 ];
+const localDevHosts = authDeployment.workspacePreview ? ["localhost", "127.0.0.1", "[::1]"] : [];
+const localDevOrigins = authDeployment.workspacePreview ? LOCAL_DEV_ORIGINS : [];
 const APP_PUBLIC_HOSTS = ["adrians-mind.vercel.app"];
 const runtimeVercelHosts = vercelRuntimeHosts({ VERCEL_URL: process.env.VERCEL_URL, VERCEL_BRANCH_URL: process.env.VERCEL_BRANCH_URL });
 const APP_PUBLIC_ORIGINS = APP_PUBLIC_HOSTS.map((host) => `https://${host}`);
