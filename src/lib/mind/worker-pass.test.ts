@@ -3,7 +3,8 @@ import { describe, it } from "node:test";
 import type { Sql } from "../db.ts";
 import { addAgentFromTemplate, addSchedule, enqueueRun, type ScheduleJob } from "./fleet.ts";
 import type { Workspace } from "./types.ts";
-import { claimSchedules, mapWithConcurrency, runLocalSchedulePass, runWorkerPass, WORKER_OWNER_IO_CONCURRENCY } from "./worker-pass.ts";
+import { claimSchedules, mapWithConcurrency, runLocalSchedulePass, runWorkerPass, scheduleModelReviewDue, WORKER_OWNER_IO_CONCURRENCY } from "./worker-pass.ts";
+import { emptyScheduleDiscovery } from "./schedule-intelligence.ts";
 import { emptyWorkspace } from "./workspace.ts";
 
 function job(partial: Partial<ScheduleJob> & Pick<ScheduleJob, "id" | "name" | "nextRunAt">): ScheduleJob {
@@ -40,6 +41,22 @@ function db(initial: { userId: string; ws: Workspace }[]) {
 }
 
 describe("worker pass", () => {
+  it("honors the selected semantic review interval and separate failure cooldown", () => {
+    const state = emptyScheduleDiscovery();
+    state.settings.reviewIntervalMinutes = 180;
+    state.modelStatus = "ready";
+    state.modelReviewedAt = "2026-12-13T09:00:00.000Z";
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T11:59:59.999Z"), false);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T12:00:00.000Z"), true);
+
+    state.modelStatus = "error";
+    state.modelReviewedAt = "2026-12-13T09:00:00.000Z";
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T14:59:59.999Z"), false);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T15:00:00.000Z"), true);
+    state.modelReviewedAt = null;
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:00:00.000Z"), true);
+  });
+
   it("refuses local execution without shared transactions before reading or changing owner state", async () => {
     let reads = 0;
     let stopReads = 0;
