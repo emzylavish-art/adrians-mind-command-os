@@ -428,3 +428,10 @@ test("AA065: wide Command Nexus lays Operations and Operational Visibility in a 
   assert.match(styles, /\.nexus-support-body>\.nexus-operations-panel\{grid-column:span 7;grid-row:1\}/);
   assert.match(styles, /\.nexus-support-body>\.nexus-coverage\{grid-column:span 5;grid-row:1\}/);
 });
+
+
+test("AA066: desktop Command Nexus toolbar controls share a 34px height with mobile touch targets preserved", () => {
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(styles, /nexus-toolbar-actions>button[^}]*min-height:34px/);
+  assert.match(styles, /@container nexus \(max-width:700px\)[\s\S]*nexus-toolbar-actions>button[^}]*min-height:44px/);
+});
