@@ -330,3 +330,17 @@ test("AA057: conflicting identity recovery explicitly ends both sessions and sur
   assert.deepEqual(calls, [["/login", "both"]]);
   assert.deepEqual(errors, ["fixture sign-out unavailable"]);
 });
+
+
+test("AA058: Command Nexus keeps every world navigable when WebGL is unavailable", () => {
+  const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(canvas, /function NexusFallbackCanvas/);
+  assert.match(canvas, /NEXUS_WORLDS\.map\(world/);
+  assert.match(canvas, /setFocusRing/);
+  assert.match(canvas, /setOffset/);
+  assert.match(canvas, /onEnter\(world\.id\)/);
+  assert.match(canvas, /status==="unavailable"&&<>[\s\S]*NexusFallbackCanvas/);
+  assert.match(styles, /\.nexus-2d-canvas/);
+  assert.match(styles, /\.nexus-fallback-worlds/);
+});
