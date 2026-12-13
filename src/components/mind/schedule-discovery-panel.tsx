@@ -91,9 +91,29 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
       </div>
       <label className="mt-3 flex items-start gap-2 text-sm">
         <input type="checkbox" checked={state.settings.modelAssisted} disabled={state.settings.scope === "disabled"} onChange={event => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { modelAssisted: event.target.checked }), new Date().toISOString(), true))} />
-        <span><strong>Use local Ollama for semantic review</strong><span className="mt-1 block text-xs text-muted">When enabled, the hosted/local worker sends only the selected user-message excerpts to a loopback Ollama runner on that same machine. No cloud model or connected external provider receives these private excerpts. All results remain unapproved suggestions.</span></span>
+        <span><strong>Enable model-assisted semantic review</strong><span className="mt-1 block text-xs text-muted">A model can group related commitments across conversations. Suggestions remain unapproved until you approve them.</span></span>
       </label>
-      {state.settings.modelAssisted && <p className="mt-2 text-xs text-muted">Local model status: {state.modelStatus ?? "idle"}{state.modelName ? " · " + state.modelName : ""}{state.modelError ? " · " + state.modelError : ""}{state.modelReviewedAt ? " · Last model attempt " + new Date(state.modelReviewedAt).toLocaleString() : ""}</p>}
+      {state.settings.modelAssisted ? <>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={state.settings.localOnly} onChange={event => setWs(prev => updateScheduleDiscoverySettings(prev, { localOnly: event.target.checked, ...(event.target.checked ? { modelProvider: "ollama" as const } : {}) }))} />
+            <span><strong>Local-only processing</strong><span className="mt-1 block text-xs text-muted">Default. Keep conversation excerpts on this worker and use its loopback Ollama runner.</span></span>
+          </label>
+          <label className="grid gap-1 text-xs font-semibold text-muted">Model provider
+            <select aria-label="Scheduler model provider" disabled={state.settings.localOnly} value={state.settings.modelProvider} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => updateScheduleDiscoverySettings(prev, { modelProvider: event.target.value as "ollama" | "openrouter", localOnly: false }))}>
+              <option value="ollama">Local Ollama</option><option value="openrouter">OpenRouter · free models only</option>
+            </select>
+          </label>
+          <label className="grid gap-1 text-xs font-semibold text-muted">Primary model ID
+            <input aria-label="Scheduler primary model" value={state.settings.modelId} maxLength={200} placeholder={state.settings.modelProvider === "ollama" ? "Use OLLAMA_MODEL when blank" : "nvidia/nemotron-3.5-lightning:free"} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => updateScheduleDiscoverySettings(prev, { modelId: event.target.value }))} />
+          </label>
+          <label className="grid gap-1 text-xs font-semibold text-muted">Fallback model IDs (comma-separated, max 3)
+            <input aria-label="Scheduler fallback models" value={state.settings.fallbackModels.join(", ")} maxLength={600} placeholder="Use configured worker fallbacks when blank" className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => updateScheduleDiscoverySettings(prev, { fallbackModels: event.target.value.split(",").map(value => value.trim()).filter(Boolean).slice(0, 3) }))} />
+          </label>
+        </div>
+        <p className="mt-2 text-xs text-muted">{state.settings.localOnly || state.settings.modelProvider === "ollama" ? "Private excerpts stay on the worker and are sent only to its loopback Ollama service." : "Privacy notice: selected conversation excerpts will be sent to OpenRouter. Only model IDs ending in :free are permitted; a configured OPENROUTER_API_KEY is required."}</p>
+        <p className="mt-2 text-xs text-muted">Model status: {state.modelStatus ?? "idle"}{state.modelName ? " · " + state.modelName : ""}{state.modelError ? " · " + state.modelError : ""}{state.modelReviewedAt ? " · Last model attempt " + new Date(state.modelReviewedAt).toLocaleString() : ""}</p>
+      </> : null}
       {state.settings.scope === "selected" || state.settings.scope === "exclude_selected" ? (
         <div className="mt-3 max-h-64 space-y-3 overflow-y-auto rounded-panel border border-line p-2">
           {state.settings.scope === "selected" ? (
@@ -120,7 +140,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
         <span>Last index: {state.lastIndexedAt ? new Date(state.lastIndexedAt).toLocaleString() : "Not run"}</span>
         <span>Last review: {state.lastReviewedAt ? new Date(state.lastReviewedAt).toLocaleString() : "Not run"}</span>
       </div>
-      <p className="mt-2 text-xs text-muted">Privacy: indexing is off until enabled. Only your selected account scope is scanned. Rule-based extraction always runs. Optional semantic review uses only a loopback Ollama model on the worker host; if it is unavailable, rule-based suggestions remain. A detected date or task is evidence for review, not proof of your intent.</p>
+      <p className="mt-2 text-xs text-muted">Privacy: indexing is off until enabled. Only your selected account scope is scanned. Rule-based extraction always runs. Model-assisted review is opt-in and defaults to local-only Ollama; if the selected provider is unavailable, rule-based suggestions remain. A detected date or task is evidence for review, not proof of your intent.</p>
       {pending.length ? <ul className="mt-3 space-y-3">
         {pending.map(suggestion => {
           const input = edits[suggestion.id] ?? scheduleDateTimeInput(suggestion.dueAt, suggestion.timeZone);
