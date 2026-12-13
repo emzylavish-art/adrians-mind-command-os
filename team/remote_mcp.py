@@ -186,7 +186,7 @@ def _post(url, token, payload, timeout=30, request_headers=None, return_metadata
         if session_id:
             if len(session_id) > 512 or any(ord(char) < 33 or ord(char) > 126 for char in session_id):
                 raise RemoteMCPError("Remote MCP returned an invalid session identifier.")
-            if not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", protocol_version):
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", protocol_version):
                 raise RemoteMCPError("Remote MCP returned an invalid protocol version.")
             session_headers["Mcp-Session-Id"] = session_id
             session_headers["MCP-Protocol-Version"] = protocol_version
