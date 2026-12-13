@@ -1,6 +1,6 @@
 import type { Workspace } from "./types.ts";
 
-export type WorkspaceNotice = { id: string; title: string; detail: string; at: string; urgent: boolean; view: "runs" | "scheduled" | "activity" | "research" | "chat"; target: string; messageId?: string; group?: string; occurrences?: number };
+export type WorkspaceNotice = { id: string; title: string; detail: string; at: string; urgent: boolean; channels?: ("push" | "email")[]; view: "runs" | "scheduled" | "activity" | "research" | "chat"; target: string; messageId?: string; group?: string; occurrences?: number };
 export type NotificationPreferences = { completedRuns: boolean; activity: boolean; research?: boolean; media?: boolean; quietStart: number | null; quietEnd: number | null };
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = { completedRuns: true, activity: true, research: true, media: true, quietStart: null, quietEnd: null };
 
@@ -33,6 +33,8 @@ export function workspaceNotices(ws: Workspace, preferences = DEFAULT_NOTIFICATI
           view: "scheduled",
           target: job.id,
           group: `schedule-reminder:${job.id}`,
+          ...(job.notificationMethod ? { channels: job.notificationMethod === "both" ? ["push", "email"] as ("push" | "email")[]
+            : job.notificationMethod === "in_app" ? [] : [job.notificationMethod] } : {}),
         });
       }
     }
