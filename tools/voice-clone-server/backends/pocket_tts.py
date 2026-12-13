@@ -61,8 +61,8 @@ class PocketTTSBackend:
         self._export_model_state = export_state
         self._default_state: Any | None = None
         self._voice_states: dict[str, Any] = {}
-        self._voices = self._load_profiles()
         self._load_error: str | None = None
+        self._voices = self._load_profiles()
         if self._model is not None:
             self._initialize_states()
 
@@ -81,6 +81,9 @@ class PocketTTSBackend:
 
     def _load_profiles(self) -> dict[str, dict[str, Any]]:
         path = self._root / "profiles.json"
+        if path.is_symlink():
+            self._load_error = "Pocket TTS profile metadata must not be a symlink."
+            return {}
         if not path.exists():
             return {}
         if not self._regular_file(path):
@@ -210,7 +213,8 @@ class PocketTTSBackend:
         samples, sample_rate = Qwen3TTSBackend._decode_reference(audio, filename)
         fd, temporary_wav = tempfile.mkstemp(prefix=".reference-", suffix=".wav", dir=self._root)
         os.close(fd)
-        temporary_state = str(self._root / f".{voice_id}.safetensors.tmp")
+        state_fd, temporary_state = tempfile.mkstemp(prefix=".state-", suffix=".safetensors", dir=self._root)
+        os.close(state_fd)
         try:
             sf.write(temporary_wav, samples, sample_rate, format="WAV", subtype="PCM_16")
             os.chmod(temporary_wav, 0o600)
@@ -240,7 +244,17 @@ class PocketTTSBackend:
         }
         self._voices[voice_id] = profile
         self._voice_states[voice_id] = voice_state
-        self._save_profiles()
+        try:
+            self._save_profiles()
+        except Exception:
+            self._voices.pop(voice_id, None)
+            self._voice_states.pop(voice_id, None)
+            for path in (reference_path, state_path):
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+            raise RuntimeError("Pocket TTS profile metadata could not be saved.") from None
         return dict(profile)
 
     def delete_voice(self, voice_id: str) -> bool:
