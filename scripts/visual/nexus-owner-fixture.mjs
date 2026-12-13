@@ -83,7 +83,9 @@ try{
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
   await nexus.getByText("granted Notion pages loaded",{exact:false}).waitFor();
   await page.waitForTimeout(900);await snap(page,"nexus-owner-desktop-overview");
-  await nexus.getByRole("button",{name:"2D map",exact:true}).click();
+  await nexus.getByRole("button",{name:"Controls",exact:true}).click();
+  const quickControls=nexus.getByRole("dialog",{name:"Quick controls"});await quickControls.waitFor();
+  await quickControls.getByRole("button",{name:"2D constellation",exact:false}).click();
   const fallback=nexus.getByTestId("nexus-2d-map");await fallback.waitFor();
   assert.equal(await fallback.locator(".nexus-fallback-worlds button").count(),18,"2D map must expose all 18 worlds");
   const mapBox=await fallback.locator("canvas").boundingBox();
