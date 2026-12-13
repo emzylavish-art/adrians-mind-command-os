@@ -20,7 +20,7 @@ writeFileSync(join(extension, "manifest.json"), JSON.stringify({
   permissions: ["tabs"],
   background: { service_worker: "worker.js" },
 }));
-writeFileSync(join(extension, "worker.js"), "chrome.runtime.onStartup.addListener(() => {});\n");
+writeFileSync(join(extension, "worker.js"), "chrome.runtime.onStartup.addListener(() => {});\nchrome.tabs.onCreated.addListener(() => {});\n");
 
 const report = {
   revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
@@ -36,7 +36,7 @@ try {
     headless: false,
     viewport: null,
     reducedMotion: "reduce",
-    args: ["--window-size=1024,768", `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+    args: ["--window-size=1024,768", "--enable-extensions", `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   });
   const name = "chat-interrupted";
   const count = 500;
