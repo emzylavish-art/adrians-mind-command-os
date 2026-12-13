@@ -139,6 +139,27 @@ test("hosted cloud session starts without a worker URL, blocks external top-leve
   assert.equal(follow.phase, "managed");
   assert.equal(follow.refusedLink, true);
   assert.equal(externalAbort, true);
+
+  assert.ok(routeHandler, "request egress guard must be installed");
+  const routeAttempt = async (url: string, navigation = false, subframe = false) => {
+    let aborted = false;
+    let continued = false;
+    await routeHandler?.({
+      request: () => ({
+        isNavigationRequest: () => navigation,
+        frame: () => ({ parentFrame: () => subframe ? ({}) : null }),
+        url: () => url,
+      }),
+      abort: async () => { aborted = true; },
+      continue: async () => { continued = true; },
+    });
+    return { aborted, continued };
+  };
+  assert.equal((await routeAttempt("http://[::1]/admin")).aborted, true, "IPv6 loopback subresources are blocked");
+  assert.equal((await routeAttempt("http://169.254.169.254/latest/meta-data")).aborted, true, "metadata IP requests are blocked");
+  assert.equal((await routeAttempt("http://metadata.google.internal/latest/meta-data", true, true)).aborted, true, "private iframe navigation is blocked");
+  assert.equal((await routeAttempt("https://cdn.example/assets/image.png")).continued, true, "public image requests remain allowed");
+
   const takeover = await worker(workerId, { action: "takeover" }, undefined, undefined, "managed", "https://example.com");
   assert.equal(takeover.phase, "manual");
   assert.equal(takeover.liveUrl, liveUrl);
