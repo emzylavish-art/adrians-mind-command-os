@@ -443,6 +443,7 @@ describe("approved reminder recurrence", () => {
       assert.equal(created.job.clockHour, 13);
       assert.equal(created.job.clockMinute, 0);
       assert.equal(created.job.clockWeekday, recurrenceMinutes === 10_080 ? 3 : null);
+      assert.equal(readFleet(created.ws).schedules[0]?.clockWeekday, recurrenceMinutes === 10_080 ? 3 : null);
       const first = runDueSchedules(created.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
       const recurring = first.schedules.find(job => job.id === created.job.id);
       assert.equal(recurring?.enabled, true);
