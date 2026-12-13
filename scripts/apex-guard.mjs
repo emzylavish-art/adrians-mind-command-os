@@ -20,6 +20,10 @@ export function isEngineeringFile(path) {
     normalized.startsWith("migrations/");
 }
 
+export function isRecordCurrent(recordPath, changedPaths) {
+  return changedPaths.includes(recordPath);
+}
+
 export function validateRecord(record, changedFiles) {
   const errors = [];
   for (const key of ["objective", "constraints", "sourceOfTruth", "scope"]) {
@@ -56,17 +60,19 @@ function validateCanonicalContract() {
   if (!agents.includes("APEX_ENGINEERING.md")) throw new Error("AGENTS.md must require APEX_ENGINEERING.md");
 }
 
-function loadRecord(changedFiles) {
+function loadRecord(changedFiles, changedPaths) {
   const directory = join(ROOT, RECORD_DIR);
   let entries = [];
   try { entries = readdirSync(directory).filter((name) => name.endsWith(".json")).sort(); } catch { /* no records */ }
   const failures = [];
   for (const name of entries) {
+    const recordPath = `${RECORD_DIR}/${name}`;
+    if (!isRecordCurrent(recordPath, changedPaths)) continue;
     let record;
     try { record = JSON.parse(readFileSync(join(directory, name), "utf8")); }
     catch (error) { failures.push(`${RECORD_DIR}/${name}: invalid JSON (${error.message})`); continue; }
     const errors = validateRecord(record, changedFiles);
-    if (errors.length === 0) return { path: `${RECORD_DIR}/${name}`, record };
+    if (errors.length === 0) return { path: recordPath, record };
     failures.push(...errors.map((error) => `${RECORD_DIR}/${name}: ${error}`));
   }
   throw new Error([
@@ -85,7 +91,7 @@ export function runGuard({ mode = "staged", base } = {}) {
   const paths = output ? output.split("\0").filter(Boolean) : [];
   const engineeringFiles = [...new Set(paths.filter(isEngineeringFile))].sort();
   if (!engineeringFiles.length) return { status: "pass", mode, engineeringFiles, message: "No engineering code/config/workflow changes detected; APEX contract integrity verified." };
-  const { path, record } = loadRecord(engineeringFiles);
+  const { path, record } = loadRecord(engineeringFiles, paths);
   return { status: "pass", mode, engineeringFiles, record: path, message: `APEX gate passed: ${engineeringFiles.length} engineering file(s) covered by ${path}. Acceptance criteria: ${record.acceptanceCriteria.length}; verification entries: ${record.verification.length}.` };
 }
 
