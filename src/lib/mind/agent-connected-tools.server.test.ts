@@ -142,6 +142,142 @@ describe("registered connected read capabilities", () => {
     assert.deepEqual(tools, []);
   });
 
+
+  it("refuses dispatch when the operation definition changes after registration", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async (_db, owner) => {
+        assert.equal(owner, "owner-a");
+        listings++;
+        return [listings === 1 ? saved : connection({
+          operations: saved.operations.map(operation => ({ ...operation, revision: "operation-revoked" })),
+        })];
+      },
+      call: async () => {
+        calls++;
+        throw new Error("A changed operation must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const result = await tools[0]!.run({ query: "unread" }, signal());
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /permission changed/);
+  });
+
+  it("refuses dispatch when an operation loses its explicit read-only annotation", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [++listings === 1 ? saved : connection({
+        operations: saved.operations.map(operation => ({ ...operation, readOnlyHint: false })),
+      })],
+      call: async () => {
+        calls++;
+        throw new Error("A reclassified operation must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const result = await tools[0]!.run({ query: "unread" }, signal());
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /permission changed/);
+  });
+
+  it("refuses dispatch after a connection is disabled, becomes unready, or loses its bearer credential", async () => {
+    const saved = connection();
+    const revoked = [
+      connection({ enabled: false }),
+      connection({ state: "failed" }),
+      connection({ hasToken: false }),
+    ];
+    for (const current of revoked) {
+      let listings = 0;
+      let calls = 0;
+      const tools = await createAgentReadOnlyTools("owner-a", db, {
+        list: async (_db, owner) => {
+          assert.equal(owner, "owner-a");
+          return [++listings === 1 ? saved : current];
+        },
+        call: async () => {
+          calls++;
+          throw new Error("A revoked connection must never dispatch.");
+        },
+        isHalted: async () => false,
+      });
+      const result = await tools[0]!.run({ query: "unread" }, signal());
+      assert.equal(listings, 2);
+      assert.equal(calls, 0);
+      assert.equal(result.ok, false);
+      assert.match(result.text, /permission changed/);
+    }
+  });
+
+  it("stops an already-aborted request before re-reading or dispatching a connected tool", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => {
+        listings++;
+        return [saved];
+      },
+      call: async () => {
+        calls++;
+        throw new Error("An aborted request must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const result = await tools[0]!.run({ query: "unread" }, controller.signal);
+    assert.equal(listings, 1);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /stopped before the connected tool ran/);
+  });
+
+  it("stops if cancellation arrives while the fresh permission read is in flight", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    let releaseRefresh!: () => void;
+    let markRefreshStarted!: () => void;
+    const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    const refreshStarted = new Promise<void>((resolve) => { markRefreshStarted = resolve; });
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async (_db, owner) => {
+        assert.equal(owner, "owner-a");
+        listings++;
+        if (listings === 2) {
+          markRefreshStarted();
+          await refreshGate;
+        }
+        return [saved];
+      },
+      call: async () => {
+        calls++;
+        throw new Error("A cancelled refresh must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const controller = new AbortController();
+    const running = tools[0]!.run({ query: "unread" }, controller.signal);
+    await refreshStarted;
+    controller.abort();
+    releaseRefresh();
+    const result = await running;
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /stopped before the connected tool ran/);
+  });
+
   it("rechecks the saved connection and operation revision immediately before calling", async () => {
     const saved = connection();
     let listings = 0, calls = 0;
@@ -239,152 +375,4 @@ it("honors the Files tool permission and rejects injected account identifiers", 
   const invalid = await fileTool.run({ query: "pier", ownerId: "another-user" }, signal());
   assert.equal(invalid.ok, false);
   assert.match(invalid.text, /Unexpected argument/);
-});
-
-
-describe("connected capability revision and classification revocation", () => {
-  it("refuses dispatch when the operation definition changes after registration", async () => {
-    const saved = connection();
-    let listings = 0;
-    let calls = 0;
-    const changed = connection({
-      operations: [{
-        ...saved.operations[0]!,
-        revision: "operation-r2",
-      }],
-    });
-    const tools = await createAgentReadOnlyTools("owner-a", db, {
-      list: async () => [++listings === 1 ? saved : changed],
-      call: async () => {
-        calls++;
-        throw new Error("A changed operation definition must not dispatch.");
-      },
-      isHalted: async () => false,
-    });
-
-    const result = await tools[0]!.run({ query: "unread" }, signal());
-    assert.equal(listings, 2);
-    assert.equal(calls, 0);
-    assert.equal(result.ok, false);
-    assert.match(result.text, /permission changed/);
-  });
-
-  it("refuses dispatch when an operation loses its explicit read-only annotation", async () => {
-    const saved = connection();
-    let listings = 0;
-    let calls = 0;
-    const changed = connection({
-      operations: [{
-        ...saved.operations[0]!,
-        annotations: { readOnlyHint: false },
-      }],
-    });
-    const tools = await createAgentReadOnlyTools("owner-a", db, {
-      list: async () => [++listings === 1 ? saved : changed],
-      call: async () => {
-        calls++;
-        throw new Error("An operation reclassified as writable must not dispatch.");
-      },
-      isHalted: async () => false,
-    });
-
-    const result = await tools[0]!.run({ query: "unread" }, signal());
-    assert.equal(listings, 2);
-    assert.equal(calls, 0);
-    assert.equal(result.ok, false);
-    assert.match(result.text, /permission changed/);
-  });
-});
-
-describe("connected capability live revocation gates", () => {
-  it("refuses dispatch after a connection is disabled, becomes unready, or loses its bearer credential", async () => {
-    const saved = connection();
-    const revoked = [
-      connection({ enabled: false }),
-      connection({ state: "failed" }),
-      connection({ hasToken: false }),
-    ];
-    for (const current of revoked) {
-      let listings = 0;
-      let calls = 0;
-      const tools = await createAgentReadOnlyTools("owner-a", db, {
-        list: async (_db, owner) => {
-          assert.equal(owner, "owner-a");
-          return [++listings === 1 ? saved : current];
-        },
-        call: async () => {
-          calls++;
-          throw new Error("A revoked connection must never dispatch.");
-        },
-        isHalted: async () => false,
-      });
-      const result = await tools[0]!.run({ query: "unread" }, signal());
-      assert.equal(listings, 2);
-      assert.equal(calls, 0);
-      assert.equal(result.ok, false);
-      assert.match(result.text, /permission changed/);
-    }
-  });
-
-  it("stops an already-aborted request before re-reading or dispatching a connected tool", async () => {
-    const saved = connection();
-    let listings = 0;
-    let calls = 0;
-    const tools = await createAgentReadOnlyTools("owner-a", db, {
-      list: async () => {
-        listings++;
-        return [saved];
-      },
-      call: async () => {
-        calls++;
-        throw new Error("An aborted request must never dispatch.");
-      },
-      isHalted: async () => false,
-    });
-    const controller = new AbortController();
-    controller.abort();
-    const result = await tools[0]!.run({ query: "unread" }, controller.signal);
-    assert.equal(listings, 1);
-    assert.equal(calls, 0);
-    assert.equal(result.ok, false);
-    assert.match(result.text, /stopped before the connected tool ran/);
-  });
-});
-
-describe("connected capability cancellation during refresh", () => {
-  it("stops if cancellation arrives while the fresh permission read is in flight", async () => {
-    const saved = connection();
-    let listings = 0;
-    let calls = 0;
-    let releaseRefresh!: () => void;
-    let markRefreshStarted!: () => void;
-    const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
-    const refreshStarted = new Promise<void>((resolve) => { markRefreshStarted = resolve; });
-    const tools = await createAgentReadOnlyTools("owner-a", db, {
-      list: async (_db, owner) => {
-        assert.equal(owner, "owner-a");
-        listings++;
-        if (listings === 2) {
-          markRefreshStarted();
-          await refreshGate;
-        }
-        return [saved];
-      },
-      call: async () => {
-        calls++;
-        throw new Error("A cancelled refresh must never dispatch.");
-      },
-      isHalted: async () => false,
-    });
-    const controller = new AbortController();
-    const running = tools[0]!.run({ query: "unread" }, controller.signal);
-    await refreshStarted;
-    controller.abort();
-    releaseRefresh();
-    const result = await running;
-    assert.equal(listings, 2);
-    assert.equal(calls, 0);
-    assert.equal(result.ok, false);
-    assert.match(result.text, /stopped before the connected tool ran/);
-  });
 });
