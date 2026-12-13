@@ -54,8 +54,6 @@ class ProviderRouterTests(unittest.TestCase):
             status = provider_router.provider_status()
             self.assertNotIn("groq", status)
 
-    def test_
-
     def test_openrouter_response_is_parsed(self):
         response = MagicMock()
         response.read.return_value = json.dumps({
