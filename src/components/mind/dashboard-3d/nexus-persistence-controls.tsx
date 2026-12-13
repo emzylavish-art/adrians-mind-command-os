@@ -69,7 +69,7 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
       setPolicyNotice(error instanceof Error ? error.message : "The account dispatch policy could not be changed.");
     } finally { setPolicyBusy(false); }
   };
-  const controls = <><section className="nexus-panel nexus-persistence" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
+  const fullPanel = <section className="nexus-panel nexus-persistence" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
     <div className="nexus-panel-head"><h2><ShieldCheck size={17}/> Persistence Mode</h2><span className="nexus-tag" data-state={policy?.paused ? "attention" : policy ? "observed" : "unknown"}>{policy ? policy.paused ? "REQUESTS PAUSED" : "REQUESTS ENABLED" : "POLICY UNAVAILABLE"}</span></div>
     <p className="nexus-muted">Cadence and duration are saved dashboard preferences, not a scheduler. Pause/resume uses the durable account-wide provider-dispatch policy. Daily request limits count dispatch attempts; monetary limits below use the separate owner-approved USD reservation policy.</p>
     <div className="nexus-persistence-options">
@@ -78,6 +78,17 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
     </div>
     <div className="nexus-persistence-actions"><button type="button" disabled={!policy || policyBusy} onClick={() => void updateDispatchPolicy()}>{policyBusy ? "Updating…" : policy?.paused ? "Resume provider requests" : "Pause provider requests"}</button><button type="button" className="nexus-stop" title="Opens the server emergency-stop confirmation; no stop occurs until confirmed." aria-label="Open Emergency Stop confirmation" onClick={onOpenSafety}>Emergency Stop…</button></div>
     <p className="nexus-micro" role="status">{policy ? policy.usedToday + " / " + policy.dailyLimit + " provider requests reserved today · durable account policy" : "Account dispatch policy has not been verified."} {policyNotice}</p>
-  </section><FinancialControls compact={compact} /></>;
+  </section>;
+  const compactPanel = <section className="nexus-panel nexus-persistence nexus-persistence--compact" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
+    <div className="nexus-panel-head"><h2><ShieldCheck size={15}/> Persistence Mode</h2><span className="nexus-tag" data-state={policy?.paused ? "attention" : policy ? "observed" : "unknown"}>{policy ? policy.paused ? "PAUSED" : "ENABLED" : "UNVERIFIED"}</span></div>
+    <div className="nexus-persistence-options">
+      <label><span><Clock3 size={12}/> Check-in cadence</span><select aria-label="Persistence check-in cadence" value={preferences.cadence} onChange={event => update({ cadence: event.target.value as Preferences["cadence"] })}><option value="15m">Every 15m</option><option value="30m">Every 30m</option><option value="1h">Hourly</option><option value="milestone">On milestone</option></select></label>
+      <label><span><SlidersHorizontal size={12}/> Duration limit</span><select aria-label="Persistence duration limit" value={String(preferences.durationHours)} onChange={event => update({ durationHours: Number(event.target.value) as Preferences["durationHours"] })}><option value="1">1 hour</option><option value="2">2 hours</option><option value="4">4 hours</option><option value="8">8 hours</option></select></label>
+    </div>
+    <div className="nexus-persistence-actions"><button type="button" disabled={!policy || policyBusy} onClick={() => void updateDispatchPolicy()}>{policyBusy ? "Updating…" : policy?.paused ? "Resume" : "Pause"}</button><button type="button" className="nexus-stop" title="Opens the server emergency-stop confirmation; no stop occurs until confirmed." aria-label="Open Emergency Stop confirmation" onClick={onOpenSafety}>Emergency Stop…</button></div>
+    <p className="nexus-micro" role="status">{policy ? policy.usedToday + " / " + policy.dailyLimit + " requests reserved today" : "Account dispatch policy unverified."} {policyNotice}</p>
+    <p className="nexus-micro nexus-persistence-disclaimer">Cadence and duration are local preferences, not scheduler enforcement.</p>
+  </section>;
+  const controls = <>{compact ? compactPanel : fullPanel}<FinancialControls compact={compact} /></>;
   return compact ? <div className="nexus-root nexus-persistence-compact">{controls}</div> : controls;
 }
