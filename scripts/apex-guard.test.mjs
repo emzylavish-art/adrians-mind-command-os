@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isEngineeringFile, validateRecord } from "./apex-guard.mjs";
+import { isEngineeringFile, isRecordCurrent, validateRecord } from "./apex-guard.mjs";
 
 test("source, configuration, workflow and hook paths are gated", () => {
   for (const path of ["src/main.tsx", "team/runner.py", ".github/workflows/ci.yml", ".githooks/pre-commit", "migrations/001.sql", "package.json", ".devcontainer/devcontainer.json"]) assert.equal(isEngineeringFile(path), true, path);
@@ -24,4 +24,10 @@ test("record fails when criteria or changed-file coverage is missing", () => {
 test("record must disclose remaining risks", () => {
   const record = { objective: "x", constraints: "x", sourceOfTruth: "x", scope: "x", acceptanceCriteria: ["x"], verification: ["x"], implementation: { summary: "x", files: ["src/x.ts"] } };
   assert.ok(validateRecord(record, ["src/x.ts"]).some((item) => item.includes("risks")));
+});
+
+test("a task record must be part of the current change set, preventing stale-record reuse", () => {
+  const record = ".apex/records/task.json";
+  assert.equal(isRecordCurrent(record, [record, "src/feature.ts"]), true);
+  assert.equal(isRecordCurrent(record, ["src/feature.ts"]), false);
 });
