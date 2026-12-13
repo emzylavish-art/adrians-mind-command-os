@@ -32,6 +32,7 @@ let page;
 try {
   context = await chromium.launchPersistentContext(join(temporary, "profile"), {
     executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
+    ignoreDefaultArgs: ["--disable-extensions"],
     headless: false,
     viewport: null,
     reducedMotion: "reduce",
