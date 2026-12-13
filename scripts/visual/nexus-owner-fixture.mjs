@@ -136,6 +136,18 @@ try{
   await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:15000});
   return {raycastClick:true,ownerPrivate:true,stepReceipts:true,commandReview:true,acknowledgedPause:true};
  });
+ await runCheck(page,"nexus-owner-minimized-speak-avoids-telemetry",async()=>{
+  const nexus=page.getByTestId("command-nexus");
+  await page.getByRole("button",{name:"Go to Speak",exact:true}).click();
+  await page.getByTestId("speak-stage").waitFor({timeout:10000});
+  await page.getByRole("button",{name:"Minimize Speak",exact:true}).click();
+  const floating=page.locator(".speak-float");await floating.waitFor({timeout:10000});
+  const rect=await floating.boundingBox(),viewport=page.viewportSize();assert.ok(rect&&viewport);
+  assert.ok(viewport.height-(rect.y+rect.height)>120,"Minimized Speak must clear the dashboard's bottom telemetry cards");
+  await floating.getByRole("button",{name:"End call",exact:true}).click();
+  await nexus.waitFor();
+  return {minimizedSpeakPositionedAboveTelemetry:true,callCanEnd:true};
+ });
  await runCheck(page,"nexus-owner-instant-update",async()=>{
   const nexus=page.getByTestId("command-nexus");const before=healthReads;run.state="queued";revision="c".repeat(64);
   await page.waitForFunction(()=>typeof window.__nexusPush==="function",undefined,{timeout:15000});
