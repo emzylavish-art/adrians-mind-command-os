@@ -162,9 +162,9 @@ function RecordCommands({record,ownerId,revision,control,local,onReceipt,command
 
 function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{ownerId:string|null;localBridge?:NexusLocalBridge;sessionEpoch?:string|null}){
   const [dataMode,setDataMode]=useState<"live"|"standby">("live");
-  const {snapshot,busy,refresh,identityRejected}=useNexusSnapshot(verifiedOwnerId,Boolean(verifiedOwnerId&&dataMode==="live"));
+  const {snapshot,busy,refresh,identityRejected}=useNexusSnapshot(verifiedOwnerId,dataMode==="live");
   const ownerId=identityRejected?null:verifiedOwnerId;
-  const activeLive=Boolean(ownerId&&dataMode==="live");
+  const activeLive=dataMode==="live";
   const local=ownerId&&localBridge?.ownerId===ownerId?localBridge:undefined;
   const [receipts,setReceipts]=useState<SessionReceipt[]>([]),[commandPending,setCommandPending]=useState(false);
   useEffect(()=>{if(identityRejected)setReceipts([]);},[identityRejected]);
@@ -174,7 +174,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const beginCommand=()=>{if(flight.current||!sessionActive.current)return false;flight.current=true;setCommandPending(true);return true;};
   const finishCommand=()=>{flight.current=false;if(sessionActive.current){setCommandPending(false);refresh();}};
   const watchMode=useNexusWatch(ownerId,activeLive);
-  const fleet=useDashboardStatus();const notion=useWorkspaceGraph();
+  const fleet=useDashboardStatus(activeLive);const notion=useWorkspaceGraph(activeLive);
   const publicData=fleet.state.status==="ready"?fleet.state.data:null;
   const [navigation,setNavigation]=useState<string[]>(["nexus"]),[query,setQuery]=useState(""),[graphics,setGraphics]=useState(true);
   const [filter,setFilter]=useState<NexusFilter>("all"),[expanded,setExpanded]=useState(false);
@@ -387,7 +387,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
       <div className="nexus-main">
         {analysis&&ownerId?<NexusAnalyticsPanel input={analyticInput} preferredDimension={analysisDimension} onDimension={setAnalysisDimension} onFilter={f=>{setAnalysisFilter(f);setFilter(f.state as NexusFilter);}} onNavigate={navigate} onSpatial={()=>setAnalysis(false)}/>:graphics?(mapMode==="2d"?<NexusConstellation2D scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId}/>:<NexusCanvas scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions}/>):null}
         {query&&renderRecords()}
-        <div className="nexus-kpi-toolbar"><span className="nexus-small">Operational metrics</span><div className="nexus-live-mode" role="group" aria-label="Dashboard telemetry mode"><button type="button" disabled={!ownerId} aria-pressed={activeLive} onClick={()=>setDataMode("live")}>Live</button><button type="button" aria-pressed={!activeLive} onClick={()=>setDataMode("standby")}>Standby</button></div></div>
+        <div className="nexus-kpi-toolbar"><span className="nexus-small">Operational metrics</span><div className="nexus-live-mode" role="group" aria-label="Dashboard telemetry mode"><button type="button" aria-pressed={activeLive} onClick={()=>setDataMode("live")}>Live</button><button type="button" aria-pressed={!activeLive} onClick={()=>setDataMode("standby")}>Standby</button></div></div>
         <div className="nexus-stats" aria-label="Operational metrics">{counts.map(({name,value,detail,trend,Icon,tone})=><div className="nexus-stat" data-tone={tone} key={name}><span className="nexus-stat-icon"><Icon size={19}/></span><div><span className="nexus-small">{name}</span><strong>{value}</strong><span className="nexus-micro">{detail}</span><KpiSparkline values={trend} label={name+" trend across twelve two-hour bins; last 24 hours; retained evidence only"}/></div></div>)}</div>
 <NexusOperationsPanels history={snapshot?.health?.history??[]} generatedAt={snapshot?.health?.generatedAt} coverage={coverage} onNavigate={navigate}/>
         <NexusBottomTelemetry attention={attention.length} totalRecords={records.length} knowledge={notionCount===null?"—":String(notionCount)} usage={finance?.detail??"Spend not measured"} checkedAt={fmt(snapshot?.checkedAt)} freshness={{snapshot:snapshot?.checkedAt?fmt(snapshot.checkedAt):busy?"Checking…":"Not verified",knowledge:notion.graph?.available?fmt(notion.graph.generatedAt):notion.checking?"Checking…":"Unavailable",updates:!activeLive?"Standby":watchMode==="connected"?"Connected":watchMode==="connecting"?"Connecting":"Polling"}} onNavigate={navigate} onReviewAttention={()=>{setFilter("attention");setQuery("");setAnalysis(false);setGraphics(false);setExpanded(false);navigate("nexus");}} onRefreshKnowledge={()=>notion.refresh()}/>
