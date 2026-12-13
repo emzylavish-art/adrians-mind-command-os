@@ -233,3 +233,18 @@
 .nexus-root .nexus-chart-windows button{min-height:27px;padding:4px 8px;font:600 10px ui-monospace,monospace}
 .nexus-root .nexus-chart-windows button[aria-pressed=true]{border-color:#22d3ee;background:rgba(34,211,238,.13);color:#b8f4ff}
 .nexus-operations-svg{display:block;width:100%;height:auto;min-height:120px;overflow:visible;touch-action:pan-y}
+
+
+/* Command Nexus token normalization: 3 radii, 3 border roles, readable telemetry. */
+.nexus-root{--nx-radius-panel:16px;--nx-radius-control:10px;--nx-radius-pill:9999px;--nx-border-subtle:rgba(255,255,255,.08);--nx-border-hover:rgba(255,255,255,.16);--nx-border-active:#8b5cf6;font-family:"Plus Jakarta Sans",Inter,system-ui,sans-serif}
+.nexus-root .nexus-panel,.nexus-root .nexus-stat,.nexus-root .nexus-scene,.nexus-root .nexus-record-panel{border-radius:var(--nx-radius-panel)}
+.nexus-root button,.nexus-root input,.nexus-root select,.nexus-root .nexus-action{border-radius:var(--nx-radius-control)}
+.nexus-root .nexus-status-pill,.nexus-root .nexus-tag,.nexus-root .nexus-freshness,.nexus-root .nexus-record-icon{border-radius:var(--nx-radius-pill)}
+.nexus-root .nexus-panel,.nexus-root .nexus-stat,.nexus-root .nexus-record-panel{border-color:var(--nx-border-subtle)}
+.nexus-root button:hover,.nexus-root .nexus-action:hover{border-color:var(--nx-border-hover)}
+.nexus-root button[aria-pressed=true],.nexus-root .nexus-primary{border-color:var(--nx-border-active)}
+.nexus-root .nexus-kicker,.nexus-root .nexus-micro{font-size:11px;line-height:1.35}
+.nexus-root .nexus-small,.nexus-root .nexus-muted{font-variant-numeric:tabular-nums}
+.nexus-root .nexus-stat strong,.nexus-root .nexus-panel-number,.nexus-root .nexus-coverage-row small,.nexus-root .nexus-weather-foot,.nexus-root .nexus-telemetry-table{font-variant-numeric:tabular-nums}
+.nexus-root .nexus-tag,.nexus-root .nexus-status-pill,.nexus-root .nexus-node-label small{white-space:nowrap}
+.nexus-root svg{flex-shrink:0}
