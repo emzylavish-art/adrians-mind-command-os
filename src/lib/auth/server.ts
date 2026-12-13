@@ -67,6 +67,7 @@ function previewAuthSecret(): string {
 }
 
 let authInstance: ReturnType<typeof createAuth> | null = null;
+let activeAuthSchema: AuthSchemaSupport | null = null;
 
 /** Read an env var, treating empty/whitespace as unset. */
 const env = (key: string): string | undefined => {
@@ -187,6 +188,7 @@ function createAuth() {
       ? readAuthSchemaSupport((sql) => database.query(sql))
       : ensureDbReady().then((): AuthSchemaSupport => ({ available: true, core: true, twoFactor: true, twoFactorPartial: false, passkey: true }));
   return schemaPromise.then((schema) => {
+    activeAuthSchema = schema;
     if (databaseUrl && (!schema.available || !schema.core || schema.twoFactorPartial)) {
       throw new Error("Authentication schema is unavailable or inconsistent. Sign-in is temporarily unavailable; retry after database recovery or migration.");
     }
@@ -340,6 +342,36 @@ function loadAuth() {
     });
   }
   return authInstance;
+}
+
+export type AuthReadiness = {
+  betterAuth: boolean;
+  federated: boolean;
+  emailPassword: boolean;
+  passkeys: boolean;
+  twoFactor: boolean;
+  accountRecovery: boolean;
+};
+
+/** Resolve the actual runtime auth capabilities after schema verification. */
+export async function getAuthReadiness(): Promise<AuthReadiness> {
+  try {
+    await loadAuth();
+    const federated = authConfigured && authDeployment.federatedConfigured;
+    const emailPassword = authConfigured && emailAndPasswordEnabled;
+    const passkeyReady = authConfigured && Boolean(passkeys && activeAuthSchema?.passkey);
+    const betterAuth = federated || emailPassword || passkeyReady;
+    return {
+      betterAuth,
+      federated,
+      emailPassword,
+      passkeys: passkeyReady,
+      twoFactor: betterAuth && Boolean(activeAuthSchema?.twoFactor),
+      accountRecovery: betterAuth && Boolean(accountMail),
+    };
+  } catch {
+    return { betterAuth: false, federated: false, emailPassword: false, passkeys: false, twoFactor: false, accountRecovery: false };
+  }
 }
 
 /** Request-lazy Better Auth instance (Workers-safe import). */
