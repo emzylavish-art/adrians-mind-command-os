@@ -277,8 +277,15 @@ export type ScheduleDiscoverySettings = {
   /** Scheduler model routing is local-only unless the user explicitly opts into OpenRouter. */
   modelProvider: "ollama" | "openrouter"; modelId: string; fallbackModels: string[]; localOnly: boolean;
 };
+export type ScheduleConversationSummary = {
+  chatId: string; projectId: string | null; chatTitle: string; messageCount: number;
+  firstMessageAt: string | null; lastMessageAt: string | null; summary: string;
+  keywords: string[]; entities: string[]; recentMessageIds: string[]; contentHash: string; updatedAt: string;
+};
+
 export type ScheduleDiscoveryState = {
   settings: ScheduleDiscoverySettings; index: ScheduleIndexEntry[]; suggestions: ScheduleSuggestion[];
+  summaries: ScheduleConversationSummary[];
   lastIndexedAt: string | null; lastReviewedAt: string | null;
   modelReviewedAt?: string | null; modelReviewedFingerprint?: string | null;
   modelStatus?: "idle" | "ready" | "unavailable" | "error"; modelName?: string | null; modelError?: string | null;
