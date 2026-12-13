@@ -21,9 +21,9 @@ class FakeQwenModel:
         return [np.ones(2400, dtype=np.float32) * 0.01], 24000
 
 
-def wav_sample():
+def wav_sample(sample_rate=24000):
     output = io.BytesIO()
-    sf.write(output, np.zeros(24000, dtype=np.float32), 24000, format="WAV")
+    sf.write(output, np.zeros(sample_rate, dtype=np.float32), sample_rate, format="WAV")
     return output.getvalue()
 
 
@@ -56,3 +56,12 @@ def test_qwen_voice_clone_requires_base_model_when_not_configured(tmp_path):
         assert "not loaded" in str(exc).lower()
     else:
         raise AssertionError("voice creation should require the base model")
+
+
+def test_qwen_reference_audio_rejects_extreme_sample_rates():
+    try:
+        Qwen3TTSBackend._decode_reference(wav_sample(sample_rate=384000), "sample.wav")
+    except ValueError as exc:
+        assert "8–192 kHz" in str(exc)
+    else:
+        raise AssertionError("reference audio above 192 kHz must be rejected")
