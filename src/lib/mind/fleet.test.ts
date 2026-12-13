@@ -11,6 +11,7 @@ import {
   readFleet,
   addMailbox,
   addSchedule,
+  addReminderSchedule,
   approveRunAction,
   buildTaskPlan,
   canTransition,
@@ -428,4 +429,38 @@ it("keeps a bot's Telegram username and knowledge links when edited and reloaded
   const cleared = editBot(updated.ws, updated.agent.id, { ...draft, tools: [...draft.tools], telegramUsername: "" });
   assert(cleared.ok);
   assert.equal(cleared.agent.telegramUsername, "");
+});
+
+
+describe("approved reminder recurrence", () => {
+  it("keeps daily and weekly reminders enabled and advances their next occurrence", () => {
+    for (const recurrenceMinutes of [1440, 10_080]) {
+      const created = addReminderSchedule(emptyWorkspace(), "Repeat", "2026-04-01T13:00:00.000Z", "UTC", "Reminder body", "suggestion-" + recurrenceMinutes, NOW, recurrenceMinutes);
+      assert.equal(created.ok, true);
+      if (!created.ok) continue;
+      assert.equal(created.job.oneTime, false);
+      assert.equal(created.job.intervalMinutes, recurrenceMinutes);
+      const first = runDueSchedules(created.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
+      const recurring = first.schedules.find(job => job.id === created.job.id);
+      assert.equal(recurring?.enabled, true);
+      assert.equal(recurring?.lastStatus, "ran");
+      assert.equal(recurring?.nextRunAt, new Date(Date.parse("2026-04-01T13:00:00.000Z") + recurrenceMinutes * 60_000).toISOString());
+      const second = runDueSchedules(first, recurring!.nextRunAt, "hosted-worker");
+      const afterSecond = second.schedules.find(job => job.id === created.job.id);
+      assert.equal(afterSecond?.enabled, true);
+      assert.equal(afterSecond?.occurrences?.length, 2);
+      assert.equal(afterSecond?.lastStatus, "ran");
+    }
+  });
+
+  it("preserves one-time reminder completion and rejects unsupported recurrence", () => {
+    const created = addReminderSchedule(emptyWorkspace(), "Once", "2026-04-01T13:00:00.000Z", "UTC", "", "one-time", NOW);
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    const completed = runDueSchedules(created.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
+    assert.equal(completed.schedules[0]?.enabled, false);
+    assert.equal(completed.schedules[0]?.oneTime, true);
+    const invalid = addReminderSchedule(emptyWorkspace(), "Invalid", "2026-04-01T13:00:00.000Z", "UTC", "", undefined, NOW, 60);
+    assert.equal(invalid.ok, false);
+  });
 });
