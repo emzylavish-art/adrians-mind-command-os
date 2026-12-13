@@ -24,6 +24,28 @@ export type WorkerPass = {
 
 export type Claim = { jobs: ScheduleJob[]; claimed: string[]; skipped: string[]; recovered: string[] };
 
+/** Bound concurrent owner/database work so recovery or a large tenant set cannot stampede the pool. */
+export const WORKER_OWNER_IO_CONCURRENCY = 4;
+
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(limit) || limit < 1) throw new Error("Concurrency limit must be a positive integer.");
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workers = Math.min(items.length, limit);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index]!, index);
+    }
+  }));
+  return results;
+}
+
 function leaseKey(ownerId: string, id: string) {
   return `${ownerId}:${id}`;
 }
@@ -132,10 +154,10 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
   const owners = await sql<{ user_id: string }>`select user_id from mind_snapshot`;
   const emptyAdmission = (): Record<ScheduleAdmissionOutcome, number> => ({ queued: 0, reconciled: 0, rejected: 0, deferred: 0, review: 0, skipped: 0 });
   const admission = emptyAdmission();
-  const stopStates = new Map<string, "on" | "off" | "unknown">(
-    await Promise.all(owners.map(async owner => [owner.user_id, await readStop(owner.user_id)] as const))
-  );
-  const sourceSnapshots = await Promise.all(owners.map(async owner => {
+  const stopEntries = await mapWithConcurrency(owners, WORKER_OWNER_IO_CONCURRENCY,
+    async owner => [owner.user_id, await readStop(owner.user_id)] as const);
+  const stopStates = new Map<string, "on" | "off" | "unknown">(stopEntries);
+  const sourceSnapshots = await mapWithConcurrency(owners, WORKER_OWNER_IO_CONCURRENCY, async owner => {
     if (stopStates.get(owner.user_id) !== "off") return { userId: owner.user_id, halted: true, watches: [] as SkillSourceWatch[], discovery: null };
     const snapshot = await updateOwnerWorkspace(sql, owner.user_id, current => ({
       result: {
@@ -147,7 +169,7 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
       },
     }));
     return { userId: owner.user_id, halted: snapshot.halted, watches: snapshot.watches, discovery: snapshot.discovery };
-  }));
+  });
   const sourceCandidates = (environment === "hosted-worker" ? sourceSnapshots : [])
     .filter(snapshot => !snapshot.halted)
     .flatMap(snapshot => snapshot.watches.filter(watch => skillSourceDue(watch, now))
