@@ -12,17 +12,13 @@
  * each provider's `idp` hint.
  *
  * Tri-mode:
- *   - Deployed: the deployer injects a per-app `GROK_AUTH_*` + `BETTER_AUTH_URL`
- *     + `DATABASE_URL`, so real federated auth is persisted in Postgres.
- *   - Sandbox live preview: no injection -> falls back to the shared **preview
- *     client** (`./preview`) and derives the preview's `https://*.grok-sandbox.com`
- *     origin from the request, so real sign-in works (no demo users). Sessions
- *     and identities persist in the embedded PGLite DB (same DB as app data);
- *     the process restart wipes both. Live-preview iframe clients use a bearer
- *     token (partitioned cookies) — see `client.ts`.
- *   - Off (`VITE_AUTH_ENABLED=false`, the shipped default): no providers;
- *     `requireUserId` resolves a dev user with no database configured, and
- *     throws fail-closed once `DATABASE_URL` is set (see `verify.server.ts`).
+ *   - Deployed: the deployer injects a per-app `GROK_AUTH_*`, `BETTER_AUTH_URL`,
+ *     and durable `DATABASE_URL`; without all three, Better Auth stays disabled.
+ *   - Sandbox live preview: the public preview client id may be used, but its
+ *     secret must be injected at runtime. No client secret is committed to source.
+ *     Sessions persist in embedded PGLite and are cleared on process restart.
+ *   - Off (`VITE_AUTH_ENABLED=false`): no federated provider; only the explicit
+ *     local loopback preview identity is available, and hosted requests fail closed.
  *
  * NEVER import this from client code — it pulls in `pg` + the preview secret +
  * server-only Better Auth internals. The client uses `@/lib/auth/client`;
@@ -96,12 +92,14 @@ export const authConfigured = authDeployment.configured;
 // it derives the origin per-request from the (proxied) host, validated against the
 // preview allowlist, which makes the OAuth `redirect_uri` the concrete preview URL
 // the broker's preview client accepts.
-const explicitBaseURL = env("BETTER_AUTH_URL");
+const explicitBaseURL = authDeployment.baseURL;
 const passkeys = passkeyConfiguration(process.env);
 const accountMail = accountMailConfiguration(process.env);
 // Explicit `string[]` (not a readonly tuple) — Better Auth's DynamicBaseURLConfig
 // requires a mutable `allowedHosts: string[]`.
 const previewAllowedHosts: string[] = authDeployment.workspacePreview ? [...PREVIEW_ALLOWED_HOSTS] : [];
+const localDevHosts = authDeployment.workspacePreview ? ["localhost", "127.0.0.1", "[::1]"] : [];
+const localDevOrigins = authDeployment.workspacePreview ? LOCAL_DEV_ORIGINS : [];
 // Local `npm run dev` (port 8080 contract). Browsers may send Origin as any of
 // these for the same server — trusting only `localhost` rejects `127.0.0.1` and
 // breaks email/password with "Invalid origin".
@@ -116,7 +114,7 @@ const APP_PUBLIC_ORIGINS = APP_PUBLIC_HOSTS.map((host) => `https://${host}`);
 const baseURL = explicitBaseURL ?? {
   // Include loopback hosts so dynamic baseURL resolves for local email/password
   // (not only the preview wildcard).
-  allowedHosts: [...previewAllowedHosts, ...APP_PUBLIC_HOSTS, ...runtimeVercelHosts, "localhost", "127.0.0.1", "[::1]"],
+  allowedHosts: [...previewAllowedHosts, ...APP_PUBLIC_HOSTS, ...runtimeVercelHosts, ...localDevHosts],
   // `auto` → trust both http:// and https:// expansions of allowedHosts
   // (preview is https; local dev is http).
   protocol: "auto" as const,
@@ -129,7 +127,7 @@ const trustedOrigins: string[] = [...new Set([
   ...(explicitBaseURL ? [explicitBaseURL] : []),
   ...previewAllowedHosts,
   ...previewAllowedHosts.flatMap((host) => [`https://${host}`, `http://${host}`]),
-  ...LOCAL_DEV_ORIGINS,
+  ...localDevOrigins,
   ...APP_PUBLIC_ORIGINS,
   ...runtimeVercelHosts.map((host) => `https://${host}`),
 ])];
