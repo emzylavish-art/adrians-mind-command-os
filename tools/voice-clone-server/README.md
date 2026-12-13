@@ -77,6 +77,7 @@ Install only on the dedicated voice host. On Linux, install CPU-only PyTorch fir
 ```bash
 python3.12 -m venv .venv-pocket
 source .venv-pocket/bin/activate
+pip install -r requirements.txt
 pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.5"
 pip install -r requirements-pocket-tts.txt
 export VOICE_CLONE_BACKEND=pocket-tts
