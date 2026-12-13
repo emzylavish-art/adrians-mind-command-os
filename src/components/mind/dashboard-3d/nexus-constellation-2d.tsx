@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import type { NexusNode, NexusRecord, NexusScene } from "@/lib/mind/dashboard/nexus-data";
+import { NEXUS_WORLDS, type NexusNode, type NexusRecord, type NexusScene } from "@/lib/mind/dashboard/nexus-data";
 import { NEXUS_STATE_COLORS } from "@/lib/mind/dashboard/nexus-visual-model";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 
@@ -8,7 +8,7 @@ type Point = { x: number; y: number; radius: number; node: NexusNode; ring: numb
 const ringNames = ["Core", "Cognitive", "Edge"] as const;
 const ringColor = ["#8b5cf6", "#22d3ee", "#10b981"];
 
-export function NexusConstellation2D({ scene, records = [], onEnter, onPreview }: {
+export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, world = "nexus" }: {
   scene: NexusScene;
   records?: readonly NexusRecord[];
   onEnter: (id: string) => void;
@@ -22,7 +22,7 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview }
   const [focus, setFocus] = useState<"all" | "1" | "2" | "3">("all");
   const [zoom, setZoom] = useState(1);
   const [hover, setHover] = useState<string | null>(null);
-  const worlds = useMemo(() => scene.nodes.filter(node => node.kind !== "core"), [scene.nodes]);
+  const worlds = useMemo(() => {\n    if (world !== "nexus") return scene.nodes.filter(node => node.kind !== "core");\n    const available = new Map(scene.nodes.filter(node => node.kind === "world").map(node => [node.id, node]));\n    return NEXUS_WORLDS.map(item => available.get(item.id) ?? ({ id: item.id, world: item.id, name: item.name, state: "unknown" as const, detail: item.description, at: null, kind: "world" as const, color: item.color, count: records.filter(record => record.world === item.id).length }));\n  }, [scene.nodes, records, world]);
   const core = scene.nodes.find(node => node.kind === "core");
   const visibleCount = worlds.length;
 
