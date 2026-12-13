@@ -17,6 +17,7 @@ const EMPTY_SETTINGS: ScheduleDiscoverySettings = {
   excludedChatIds: [],
   currentChatId: null,
   reviewIntervalMinutes: 60,
+  expiresAt: null,
   timeZone: "UTC",
   modelAssisted: false,
   modelProvider: "ollama",
@@ -82,6 +83,7 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     excludedChatIds: strings(rawSettings.excludedChatIds, 500),
     currentChatId: typeof rawSettings.currentChatId === "string" && rawSettings.currentChatId.trim() ? rawSettings.currentChatId.slice(0, 200) : null,
     reviewIntervalMinutes: Number.isInteger(rawSettings.reviewIntervalMinutes) ? Math.max(15, Math.min(1440, Number(rawSettings.reviewIntervalMinutes))) : 60,
+    expiresAt: boundedDate(rawSettings.expiresAt),
     timeZone: validTimeZone(rawSettings.timeZone) ? rawSettings.timeZone : "UTC",
     modelAssisted: rawSettings.modelAssisted === true,
     localOnly: rawSettings.localOnly !== false,
@@ -548,7 +550,8 @@ export function updateScheduleDiscoverySettings(ws: Workspace, patch: Partial<Sc
   };
   const modelChanged = settings.modelAssisted !== current.settings.modelAssisted ||
     settings.modelProvider !== current.settings.modelProvider || settings.modelId !== current.settings.modelId ||
-    settings.localOnly !== current.settings.localOnly || JSON.stringify(settings.fallbackModels) !== JSON.stringify(current.settings.fallbackModels);
+    settings.localOnly !== current.settings.localOnly || settings.expiresAt !== current.settings.expiresAt ||
+    settings.reviewIntervalMinutes !== current.settings.reviewIntervalMinutes || JSON.stringify(settings.fallbackModels) !== JSON.stringify(current.settings.fallbackModels);
   return { ...ws, scheduleDiscovery: { ...current, settings, ...(modelChanged ? { modelReviewedFingerprint: null, modelStatus: "idle" as const, modelName: null, modelError: null } : {}) } };
 }
 
