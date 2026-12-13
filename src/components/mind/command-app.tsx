@@ -853,6 +853,13 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       return;
     }
     const previous = scheduleIndexSnapshotRef.current?.ownerId === account.id ? scheduleIndexSnapshotRef.current : null;
+    const settingsChanged = !previous || previous.settingsFingerprint !== scheduleSettingsFingerprint;
+    const scope = ws.scheduleDiscovery?.settings.scope ?? "disabled";
+    if (scope === "disabled") {
+      scheduleIndexSnapshotRef.current = { ownerId: account.id, settingsFingerprint: scheduleSettingsFingerprint, chats: new Map() };
+      if (settingsChanged) setWs(current => refreshScheduleDiscovery(current, new Date().toISOString()));
+      return;
+    }
     const currentChats = new Map<string, { messages: Chat["messages"]; userMessages: Msg[]; title: string; projectId: string | null; archived: boolean }>();
     const changedChatIds: string[] = [];
     for (const chat of ws.chats) {
@@ -870,13 +877,12 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       });
     }
     const deletedChat = previous ? [...previous.chats.keys()].some(id => !currentChats.has(id)) : false;
-    const settingsChanged = !previous || previous.settingsFingerprint !== scheduleSettingsFingerprint;
     scheduleIndexSnapshotRef.current = { ownerId: account.id, settingsFingerprint: scheduleSettingsFingerprint, chats: currentChats };
     if (settingsChanged || deletedChat) {
       setWs(current => refreshScheduleDiscovery(current, new Date().toISOString()));
       return;
     }
-    if (ws.scheduleDiscovery?.settings.scope === "disabled" || changedChatIds.length === 0) return;
+    if (changedChatIds.length === 0) return;
     setWs(current => refreshScheduleDiscoveryForChats(current, changedChatIds, new Date().toISOString()));
   }, [ready, account?.id, account?.isDevFallback, ws.chats, scheduleSettingsFingerprint, setWs]);
   const applyAccessibility = (value: AccessibilityPreferences) => { document.documentElement.style.setProperty("--mind-text-scale", String(value.textScale / 100)); document.documentElement.dataset.contrast = value.contrast; document.documentElement.dataset.readingSpacing = value.spacing; };
