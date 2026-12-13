@@ -13,7 +13,7 @@ const stateLabels={observed:"Observed",active:"Recorded active",attention:"Revie
 const origin={x:0,y:0,z:0};
 function NexusFallbackCanvas({scene,onEnter}:{scene:NexusScene;onEnter:(id:string)=>void}){
  const canvas=useRef<HTMLCanvasElement>(null);
- const [focusRing,setFocusRing]=useState<0|1|2|3>(0),[zoom,setZoom]=useState(1),[offset,setOffset]=useState({x:0,y:0}),[hovered,setHovered]=useState<{id:string;x:number;y:number}|null>(null),[expanded,setExpanded]=useState(false);
+ const [focusRing,setFocusRing]=useState<0|1|2|3>(0),[zoom,setZoom]=useState(1),[offset,setOffset]=useState({x:0,y:0}),[hovered,setHovered]=useState<{id:string;x:number;y:number}|null>(null),[expanded,setExpanded]=useState(false),[ready,setReady]=useState(false);
  const drag=useRef<{x:number;y:number;ox:number;oy:number}|null>(null);
  const points=useRef<Array<{id:string;x:number;y:number;r:number}>>([]);
  useEffect(()=>{
@@ -53,7 +53,7 @@ function NexusFallbackCanvas({scene,onEnter}:{scene:NexusScene;onEnter:(id:strin
    points.current=locations;
    if(!reduced)frame=requestAnimationFrame(draw);
   };
-  started=performance.now();draw(started);
+  started=performance.now();draw(started);setReady(points.current.length===NEXUS_WORLDS.length);
   const motionChange=()=>{reduced=motion.matches;if(reduced&&frame){cancelAnimationFrame(frame);frame=0;}else if(!reduced&&!frame)frame=requestAnimationFrame(draw);};motion.addEventListener?.("change",motionChange);
   observer=new ResizeObserver(()=>{if(frame)cancelAnimationFrame(frame);draw(performance.now());});observer.observe(element);
   return()=>{cancelAnimationFrame(frame);motion.removeEventListener?.("change",motionChange);observer?.disconnect();};
@@ -63,7 +63,7 @@ function NexusFallbackCanvas({scene,onEnter}:{scene:NexusScene;onEnter:(id:strin
  const pointerMove=(event:ReactPointerEvent<HTMLCanvasElement>)=>{const start=drag.current;if(start){setOffset({x:start.ox+event.clientX-start.x,y:start.oy+event.clientY-start.y});setHovered(null);return;}const rect=event.currentTarget.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top,hit=points.current.find(p=>Math.hypot(p.x-x,p.y-y)<=p.r);setHovered(hit?{id:hit.id,x,y}:null);};
  return <section className={"nexus-2d-fallback"+(expanded?" nexus-2d-expanded":"")} aria-label="2D Neural Constellation fallback">
   <div className="nexus-fallback-toolbar"><strong>Neural Constellation · 2D fallback</strong><button type="button" onClick={()=>setExpanded(v=>!v)}>{expanded?"Collapse":"Expand"}</button><div role="group" aria-label="Ring focus">{(["All","Inner","Middle","Outer"] as const).map((label,index)=><button type="button" key={label} aria-pressed={focusRing===index} onClick={()=>setFocusRing(index as 0|1|2|3)}>{label}</button>)}</div><div><button type="button" aria-label="Zoom out" onClick={()=>setZoom(v=>Math.max(.65,v-.15))}>−</button><button type="button" aria-label="Zoom in" onClick={()=>setZoom(v=>Math.min(1.8,v+.15))}>+</button><button type="button" onClick={()=>{setZoom(1);setOffset({x:0,y:0});setFocusRing(0);}}>Reset</button></div></div>
-  <div className="nexus-2d-canvas-wrap"><canvas ref={canvas} className="nexus-2d-canvas" role="img" aria-label="Interactive three-ring map of all 18 Adrian's Mind OS worlds. Drag to pan, hover for a world label, use zoom controls, or select a world from the list below." onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerLeave={()=>setHovered(null)} onPointerCancel={()=>{drag.current=null;setHovered(null);}}/>{hovered&&<div className="nexus-2d-hover-pill" style={{left:hovered.x,top:hovered.y}}>{NEXUS_WORLDS.find(world=>world.id===hovered.id)?.name??hovered.id}</div>}</div>
+  <div className="nexus-2d-canvas-wrap"><canvas ref={canvas} data-map-ready={ready} className="nexus-2d-canvas" role="img" aria-label="Interactive three-ring map of all 18 Adrian's Mind OS worlds. Drag to pan, hover for a world label, use zoom controls, or select a world from the list below." onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerLeave={()=>setHovered(null)} onPointerCancel={()=>{drag.current=null;setHovered(null);}}/>{hovered&&<div className="nexus-2d-hover-pill" style={{left:hovered.x,top:hovered.y}}>{NEXUS_WORLDS.find(world=>world.id===hovered.id)?.name??hovered.id}</div>}</div>
   <div className="nexus-fallback-worlds">{NEXUS_WORLDS.map(world=>{const node=scene.nodes.find(n=>n.id===world.id);return <button type="button" key={world.id} onClick={()=>onEnter(world.id)}><i style={{background:node?.color??world.color}}/><span>{world.name}</span><small>{node?.count??"—"}</small></button>;})}</div>
  </section>;
 }
