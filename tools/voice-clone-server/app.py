@@ -59,6 +59,14 @@ def build_backend() -> VoiceCloneBackend:
 
 
 BACKEND: VoiceCloneBackend = build_backend()
+MAX_UPLOAD_BYTES = 4_000_000
+
+
+async def read_limited_upload(file: UploadFile) -> bytes:
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="audio too large")
+    return raw
 
 
 class TtsRequest(BaseModel):
@@ -96,9 +104,7 @@ async def create_voice(
     language: str = Form("en"),
     _: None = Depends(require_api_token),
 ):
-    raw = await file.read()
-    if len(raw) > 4_000_000:
-        raise HTTPException(status_code=413, detail="audio too large")
+    raw = await read_limited_upload(file)
     if len(raw) < 32:
         raise HTTPException(status_code=400, detail="audio too small")
     voice_id = f"loc_{uuid.uuid4().hex[:12]}"
