@@ -37,6 +37,7 @@ export function validateRecord(record, changedFiles) {
   if (typeof record?.implementation?.summary !== "string" || !record.implementation.summary.trim()) errors.push("record.implementation.summary must be a non-empty string");
   if (!Array.isArray(record?.implementation?.files) || record.implementation.files.length === 0 || record.implementation.files.some((v) => typeof v !== "string" || !v.trim())) {
     errors.push("record.implementation.files must list every changed engineering file");
+    for (const file of changedFiles) errors.push(`changed engineering file is not declared in record: ${file}`);
   } else {
     const declared = new Set(record.implementation.files.map((v) => v.replaceAll(String.fromCharCode(92), "/")));
     for (const file of changedFiles) if (!declared.has(file)) errors.push(`changed engineering file is not declared in record: ${file}`);
