@@ -8,7 +8,7 @@ import { ownerConnections,nexusCommand,searchNexusMetadata,type DashboardConnect
 import { setExecutionHalt,paperclipStatus } from "@/lib/mind/server";
 import { notifyNexusChanged } from "@/lib/mind/dashboard/nexus-notify";
 import { isResourceAction,startsWork,type NexusAction } from "@/lib/mind/dashboard/nexus-actions";
-import type { OperationalHealth } from "@/lib/mind/dashboard/operational-health";
+import { bucketOperationalTrend, type OperationalHealth } from "@/lib/mind/dashboard/operational-health";
 import type { HaltSnapshot } from "@/lib/mind/halt.server";
 import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath,nexusWorldState,type NexusInventory,type NexusRecord,type NexusState,type NexusRelationship } from "@/lib/mind/dashboard/nexus-data";
 import { useDashboardStatus } from "./dashboard-3d/use-dashboard-status";
@@ -26,6 +26,7 @@ type Supplement={records:NexusRecord[];unavailable:string[];partial:string[]};
 type Snapshot={health:OperationalHealth|null;inventory:NexusInventory|null;control:HaltSnapshot|null;connections:DashboardConnection[];unavailable:string[];partial:string[];supplement:NexusRecord[];workspaceRevision:string|null;checkedAt:string};
 type HealthReply={ok:boolean;ownerId?:string;health?:OperationalHealth;inventory?:NexusInventory;control?:HaltSnapshot;supplement?:Supplement;workspaceRevision?:string|null};
 const fmt=(value:string|null|undefined)=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString():"Not recorded";
+function KpiSparkline({values,label}:{values:number[]|null;label:string}){if(!values)return null;const max=Math.max(1,...values);const points=values.map((value,index)=>({x:3+index*(94/Math.max(1,values.length-1)),y:21-(value/max)*17}));const path=points.map((point,index)=>(index?"L":"M")+point.x.toFixed(1)+" "+point.y.toFixed(1)).join(" ");return <svg className="nexus-kpi-sparkline" viewBox="0 0 100 24" role="img" aria-label={label}><path d={path} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>;}
 const colors:Record<NexusState,string>={observed:"#34d399",active:"#67e8f9",attention:"#fbbf24",unavailable:"#fb7185",unknown:"#94a3b8",saved:"#78a9ff"};
 const stateNames:Record<NexusState,string>={observed:"Observed evidence",active:"Recorded active",attention:"Needs attention",unavailable:"Unavailable",unknown:"Unverified",saved:"Saved record"};
 const runtimeState:Record<string,NexusState>={observed:"observed",needs_attention:"attention",unavailable:"unavailable",unverified:"unknown"};
@@ -319,11 +320,18 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const freshness=nexusFreshness(snapshot?.checkedAt);
   const sourceUnavailable=Boolean(snapshot?.unavailable.length);
   const failedUnknown=readable&&metrics?metrics.failed+metrics.unknown:null;
+  const trendNow=Date.parse(snapshot?.health?.generatedAt??"");
+  const trendEnd=Number.isFinite(trendNow)?trendNow:Date.now();
+  const operationHistory=snapshot?.health?.history??[];
+  const runHistory=snapshot?.health?.runHistory??[];
+  const acknowledgedTrend=bucketOperationalTrend(operationHistory,trendEnd,row=>row.state==="succeeded");
+  const failedUnknownTrend=bucketOperationalTrend(operationHistory,trendEnd,row=>row.state==="failed"||row.state==="unknown");
+  const verifiedTrend=bucketOperationalTrend(runHistory,trendEnd,row=>row.verified);
   const counts=[
-    {name:"Saved connections",value:snapshot&&!snapshot.unavailable.includes("Connections")?String(snapshot.connections.length):"—",detail:"Saved configuration",Icon:Link2,tone:"blue"},
-    {name:"Acknowledged operations",value:readable&&metrics?String(metrics.acknowledged):"—",detail:"Retained · 24h",Icon:ShieldAlert,tone:"violet"},
-    {name:"Failed / unknown",value:failedUnknown===null?"—":String(failedUnknown),detail:"Recorded operations · 24h",Icon:CircleAlert,tone:"amber"},
-    {name:"Verified objectives",value:readable&&metrics?String(metrics.verifiedObjectives):"—",detail:"Explicit verification · 24h",Icon:Target,tone:"mint"}
+    {name:"Saved connections",value:snapshot&&!snapshot.unavailable.includes("Connections")?String(snapshot.connections.length):"—",detail:"Saved configuration · trend unavailable",trend:null as number[]|null,Icon:Link2,tone:"blue"},
+    {name:"Acknowledged operations",value:readable&&metrics?String(metrics.acknowledged):"—",detail:"Retained · 24h",trend:acknowledgedTrend,Icon:ShieldAlert,tone:"violet"},
+    {name:"Failed / unknown",value:failedUnknown===null?"—":String(failedUnknown),detail:"Recorded operations · 24h",trend:failedUnknownTrend,Icon:CircleAlert,tone:"amber"},
+    {name:"Verified objectives",value:readable&&metrics?String(metrics.verifiedObjectives):"—",detail:"Explicit verification · 24h",trend:verifiedTrend,Icon:Target,tone:"mint"}
   ];
   const selectedRecent=records.filter(r=>r.at&&(isRoot||r.world===root.world)).sort((a,b)=>(b.at??"").localeCompare(a.at??"")).slice(0,6);
   const attention=records.filter(r=>r.state==="attention"||r.state==="unavailable");
@@ -352,7 +360,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
       <div className="nexus-main">
         {query&&renderRecords()}
         {analysis&&ownerId?<NexusAnalyticsPanel input={analyticInput} preferredDimension={analysisDimension} onDimension={setAnalysisDimension} onFilter={f=>{setAnalysisFilter(f);setFilter(f.state as NexusFilter);}} onNavigate={navigate} onSpatial={()=>setAnalysis(false)}/>:graphics&&<NexusCanvas scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions}/> }
-        <div className="nexus-stats" aria-label="Operational metrics">{counts.map(({name,value,detail,Icon,tone})=><div className="nexus-stat" data-tone={tone} key={name}><span className="nexus-stat-icon"><Icon size={19}/></span><div><span className="nexus-small">{name}</span><strong>{value}</strong><span className="nexus-micro">{detail}</span></div></div>)}</div>
+        <div className="nexus-stats" aria-label="Operational metrics">{counts.map(({name,value,detail,trend,Icon,tone})=><div className="nexus-stat" data-tone={tone} key={name}><span className="nexus-stat-icon"><Icon size={19}/></span><div><span className="nexus-small">{name}</span><strong>{value}</strong><span className="nexus-micro">{detail}</span><KpiSparkline values={trend} label={name+" trend across twelve two-hour bins; last 24 hours; retained evidence only"}/></div></div>)}</div>
 <NexusOperationsPanels history={snapshot?.health?.history??[]} generatedAt={snapshot?.health?.generatedAt} coverage={coverage} onNavigate={navigate}/>
         <NexusBottomTelemetry attention={attention.length} totalRecords={records.length} knowledge={notionCount===null?"—":String(notionCount)} usage={finance?.detail??"Spend not measured"} checkedAt={fmt(snapshot?.checkedAt)} onNavigate={navigate} onRefreshKnowledge={()=>notion.refresh()}/>
         {!query&&renderRecords()}

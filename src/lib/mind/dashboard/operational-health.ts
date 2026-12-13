@@ -10,10 +10,27 @@ export type OperationalHealth = {
   components: RuntimeComponent[];
   metrics: { acknowledged: number; failed: number; unknown: number; pending: number; invalidTiming: number; requestSuccessRate: number | null; latencySampleCount: number; medianLatencyMs: number | null; p95LatencyMs: number | null; terminalRuns: number; completedRuns: number; verifiedObjectives: number; completionRate: number | null; oldestQueueAgeMs: number | null; lastSnapshotWriteAt: string | null };
   history: Array<{ operationId: string; at: string; state: string; provider: string | null; latencyMs: number | null }>;
+  /** Bounded terminal-run trend; contains timestamps and verification state only, never goals or results. */
+  runHistory: Array<{ at: string; state: "completed" | "failed"; verified: boolean }>;
 };
 
 const time = (value?: string | null) => { const number = value ? Date.parse(value) : NaN; return Number.isFinite(number) ? number : null; };
 const percentile = (sorted: number[], p: number) => sorted.length ? sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] : null;
+
+/** Bucket only timestamped evidence inside the requested window. Empty input remains unavailable, not a fabricated zero trend. */
+export function bucketOperationalTrend<T extends { at: string }>(rows: readonly T[], now: number, include: (row: T) => boolean, windowHours = 24, bucketCount = 12): number[] | null {
+  if (!rows.length || !Number.isFinite(now) || !Number.isFinite(windowHours) || windowHours <= 0 || !Number.isInteger(bucketCount) || bucketCount < 1) return null;
+  const windowMs = windowHours * 60 * 60 * 1000;
+  const start = now - windowMs;
+  const buckets = Array.from({ length: bucketCount }, () => 0);
+  for (const row of rows) {
+    const at = Date.parse(row.at);
+    if (!Number.isFinite(at) || at < start || at > now || !include(row)) continue;
+    const index = Math.min(bucketCount - 1, Math.floor(((at - start) / windowMs) * bucketCount));
+    buckets[index]++;
+  }
+  return buckets;
+}
 
 /** Passive, owner-scoped evidence. A saved authorization is not a successful operation. */
 export function buildOperationalHealth(input: {
@@ -42,6 +59,11 @@ export function buildOperationalHealth(input: {
   const terminal = input.runs.filter(run => (run.state === "completed" || run.state === "failed") && (time(run.updatedAt) ?? 0) >= cutoff && (time(run.updatedAt) ?? Infinity) <= now);
   const completedRuns = terminal.filter(run => run.state === "completed").length;
   const verifiedObjectives = terminal.filter(run => run.verification?.state === "verified").length;
+  const runHistory = terminal.flatMap(run => {
+    const at = validDate(run.updatedAt);
+    if (!at) return [];
+    return [{ at, state: run.state === "completed" ? "completed" as const : "failed" as const, verified: run.verification?.state === "verified" }];
+  }).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const queuedAt = input.runs.filter(run => run.state === "queued").map(run => time(run.createdAt)).filter((at): at is number => at != null && at <= now);
   const latest = history[0];
   const latestAt = latest ? time(latest.at) : null;
@@ -58,6 +80,6 @@ export function buildOperationalHealth(input: {
     generatedAt: new Date(now).toISOString(), revision: /^[a-f0-9]{40,64}$/i.test(input.revision ?? "") ? input.revision! : null,
     windowHours: 24, population: "Latest server-connected operation for each retained owner run, during the last 24 hours; not all application requests.", components,
     metrics: { acknowledged, failed, unknown, pending, invalidTiming, requestSuccessRate: acknowledged + failed ? acknowledged / (acknowledged + failed) : null, latencySampleCount: latency.length, medianLatencyMs: percentile(latency, .5), p95LatencyMs: percentile(latency, .95), terminalRuns: terminal.length, completedRuns, verifiedObjectives, completionRate: terminal.length ? completedRuns / terminal.length : null, oldestQueueAgeMs: queuedAt.length ? now - Math.min(...queuedAt) : null, lastSnapshotWriteAt: validDate(input.snapshotUpdatedAt) },
-    history: history.slice(0, 50),
+    history: history.slice(0, 50), runHistory: runHistory.slice(-50),
   };
 }

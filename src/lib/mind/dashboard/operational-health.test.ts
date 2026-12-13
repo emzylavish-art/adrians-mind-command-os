@@ -80,3 +80,37 @@ test("a policy refusal is visibly not sent and is excluded from provider success
   assert.equal(health.history[0]!.state,"not_sent");assert.equal(health.metrics.failed,0);assert.equal(health.metrics.unknown,0);assert.equal(health.metrics.latencySampleCount,0);assert.equal(health.metrics.requestSuccessRate,null);
   assert.match(health.components.find(row=>row.id==="connected_execution")!.detail,/refused before provider dispatch/);
 });
+
+
+test("run history contains only bounded terminal timestamps and explicit objective verification", () => {
+  const verified = run("verified", "completed");
+  verified.updatedAt = iso(-2 * 60 * 60 * 1000);
+  verified.verification = { state: "verified", detail: "Objective checked" };
+  const failed = run("failed-run", "failed");
+  failed.updatedAt = iso(-60 * 60 * 1000);
+  const active = run("active-run", "running");
+  active.updatedAt = iso(-30 * 60 * 1000);
+  const old = run("old-run", "completed");
+  old.updatedAt = iso(-25 * 60 * 60 * 1000);
+  const health = buildOperationalHealth({ now: NOW, runs: [verified, failed, active, old], storageReadable: true, worker });
+  assert.deepEqual(health.runHistory, [
+    { at: iso(-2 * 60 * 60 * 1000), state: "completed", verified: true },
+    { at: iso(-60 * 60 * 1000), state: "failed", verified: false },
+  ]);
+});
+
+test("operational trend buckets count only matching timestamped evidence and preserve missing history", async () => {
+  const { bucketOperationalTrend } = await import("./operational-health.ts");
+  const rows = [
+    { at: iso(-23 * 60 * 60 * 1000), state: "succeeded" },
+    { at: iso(-2 * 60 * 60 * 1000), state: "failed" },
+    { at: iso(-30 * 60 * 1000), state: "succeeded" },
+    { at: iso(60_000), state: "succeeded" },
+  ];
+  const trend = bucketOperationalTrend(rows, NOW, row => row.state === "succeeded");
+  assert.ok(trend);
+  assert.equal(trend.reduce((sum, count) => sum + count, 0), 2);
+  assert.equal(trend[0], 1);
+  assert.equal(trend[11], 1);
+  assert.equal(bucketOperationalTrend([], NOW, () => true), null);
+});
