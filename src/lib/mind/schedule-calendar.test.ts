@@ -36,3 +36,9 @@ test("calendar recurrence labels reflect the actual configured interval", () => 
   assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 2880, clockHour: null }), "Repeats every 2 days");
   assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 90, clockHour: null }), "Repeats every 90 minutes");
 });
+
+test("calendar recurrence labels expose selected weekly weekdays", () => {
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 10080, clockWeekdays: [1, 3, 5] }), "Repeats on Mon, Wed, Fri");
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 10080, clockWeekdays: [4] }), "Repeats weekly on Thu");
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 10080, clockWeekdays: [1, 1, 9, -1] }), "Repeats weekly on Mon");
+});
