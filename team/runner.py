@@ -3,12 +3,26 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+APEX_SKILL = ROOT / ".agents" / "skills" / "apex-engineering" / "SKILL.md"
+APEX_CONTRACT = ROOT / "APEX_ENGINEERING.md"
+APEX_AGENT_IDS = {"engineering", "production-auditor", "production-implementer", "independent-verifier"}
+APEX_CAPABILITIES = {
+    "coding", "refactoring", "implementation", "tests", "ci",
+    "safe_branch_implementation", "evidence_backed_implementation",
+    "targeted_refactoring", "read_only_verification", "exact_sha_review",
+    "test_execution", "github_push", "draft_pr",
+}
+APEX_TASK_PATTERN = re.compile(
+    r"\\b(code|coding|implement|implementation|debug|refactor|github|repository|pull request|commit|website|browser|tooling|ci/cd|deployment config|infrastructure|mcp|database|integration)\\b",
+    re.IGNORECASE,
+)
 MANIFEST = ROOT / "team" / "manifest.json"
 ROUTER = ROOT / "team" / "router.py"
 
@@ -189,16 +203,27 @@ def invoke(tool_id, payload, manifest):
             )
         prompt_text = prompt_path.read_text(encoding="utf-8")
         evidence = [str(prompt_path.relative_to(ROOT))]
-        if agent_id == "engineering":
-            contract_path = ROOT / "APEX_ENGINEERING.md"
-            if not contract_path.is_file():
+        task_text = payload.get("task", "")
+        capabilities = set(payload.get("capabilities", [])) if isinstance(payload.get("capabilities", []), list) else set()
+        engineering_context = (
+            agent_id in APEX_AGENT_IDS
+            or bool(capabilities.intersection(APEX_CAPABILITIES))
+            or (isinstance(task_text, str) and bool(APEX_TASK_PATTERN.search(task_text)))
+        )
+        if engineering_context:
+            if not APEX_SKILL.is_file() or not APEX_CONTRACT.is_file():
                 return envelope(
                     "blocked", evidence=evidence,
-                    limitations=["Canonical APEX_ENGINEERING.md is missing; engineering prompt resolution is blocked."],
+                    limitations=["Mandatory APEX skill or canonical APEX_ENGINEERING.md is missing; engineering prompt resolution is blocked."],
                 )
-            prompt_text += "\n\n---\n\n# Canonical APEX Engineering Identity and Execution Contract\n\n"
-            prompt_text += contract_path.read_text(encoding="utf-8")
-            evidence.append(str(contract_path.relative_to(ROOT)))
+            prompt_text += "\\n\\n---\\n\\n# MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)\\n\\n"
+            prompt_text += APEX_SKILL.read_text(encoding="utf-8")
+            prompt_text += "\\n\\n---\\n\\n# Canonical APEX Engineering Identity and Execution Contract\\n\\n"
+            prompt_text += APEX_CONTRACT.read_text(encoding="utf-8")
+            evidence.extend([
+                str(APEX_SKILL.relative_to(ROOT)),
+                str(APEX_CONTRACT.relative_to(ROOT)),
+            ])
         return envelope(
             "ready",
             {"agent_id": agent_id, "role": agent.get("role"), "declared_status": agent.get("status"),
