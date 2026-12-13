@@ -12,6 +12,7 @@ import type {
 const EMPTY_SETTINGS: ScheduleDiscoverySettings = {
   scope: "disabled",
   selectedChatIds: [],
+  selectedProjectIds: [],
   excludedChatIds: [],
   currentChatId: null,
   reviewIntervalMinutes: 60,
@@ -72,6 +73,7 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
   const settings: ScheduleDiscoverySettings = {
     scope,
     selectedChatIds: strings(rawSettings.selectedChatIds, 500),
+    selectedProjectIds: strings(rawSettings.selectedProjectIds, 500),
     excludedChatIds: strings(rawSettings.excludedChatIds, 500),
     currentChatId: typeof rawSettings.currentChatId === "string" && rawSettings.currentChatId.trim() ? rawSettings.currentChatId.slice(0, 200) : null,
     reviewIntervalMinutes: Number.isInteger(rawSettings.reviewIntervalMinutes) ? Math.max(15, Math.min(1440, Number(rawSettings.reviewIntervalMinutes))) : 60,
@@ -300,7 +302,9 @@ function allowedChats(ws: Workspace, settings: ScheduleDiscoverySettings) {
     if (!settings.currentChatId) return [];
     return chats.filter(chat => chat.id === settings.currentChatId);
   }
-  if (settings.scope === "selected") return chats.filter(chat => settings.selectedChatIds.includes(chat.id));
+  if (settings.scope === "selected") return chats.filter(chat =>
+    settings.selectedChatIds.includes(chat.id) || (!!chat.projectId && settings.selectedProjectIds.includes(chat.projectId))
+  );
   if (settings.scope === "exclude_selected") return chats.filter(chat => !chat.archived && !settings.excludedChatIds.includes(chat.id));
   if (settings.scope === "all") return chats;
   if (settings.scope === "all_non_archived") return chats.filter(chat => !chat.archived);
@@ -414,6 +418,7 @@ export function updateScheduleDiscoverySettings(ws: Workspace, patch: Partial<Sc
   const settings: ScheduleDiscoverySettings = {
     ...current.settings, ...patch,
     selectedChatIds: patch.selectedChatIds ?? current.settings.selectedChatIds,
+    selectedProjectIds: patch.selectedProjectIds ?? current.settings.selectedProjectIds,
     excludedChatIds: patch.excludedChatIds ?? current.settings.excludedChatIds,
     currentChatId: patch.currentChatId !== undefined ? patch.currentChatId : current.settings.currentChatId,
   };
