@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyWorkspace } from "./workspace.ts";
-import { emptyScheduleDiscovery, refreshScheduleDiscovery, scheduleDateTimeInput, scheduleDateTimeToIso, setScheduleSuggestionStatus, updateScheduleDiscoverySettings } from "./schedule-intelligence.ts";
+import { emptyScheduleDiscovery, refreshScheduleDiscovery, refreshScheduleDiscoveryForChats, scheduleDateTimeInput, scheduleDateTimeToIso, setScheduleSuggestionStatus, updateScheduleDiscoverySettings } from "./schedule-intelligence.ts";
 
 function withChats(messages: Array<{ id: string; content: string; at: string }>, options: { scope?: "disabled" | "all_non_archived" | "all" | "selected"; archived?: boolean } = {}) {
   const ws = emptyWorkspace();
@@ -42,6 +42,50 @@ test("conversation summaries are scoped, incremental, and removed when their sou
   assert.notEqual(refreshed.scheduleDiscovery?.summaries[0]?.contentHash, summary?.contentHash);
   const excluded = refreshScheduleDiscovery({ ...refreshed, chats: [] }, "2026-12-11T12:03:00.000Z");
   assert.equal(excluded.scheduleDiscovery?.summaries.length, 0);
+});
+
+test("incremental indexing updates one changed conversation and preserves other indexed objects", () => {
+  const base = withChats([
+    { id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" },
+  ]);
+  const firstChat = base.chats[0]!;
+  const secondChat = {
+    ...firstChat, id: "chat-b", title: "Second conversation",
+    messages: [{ id: "m2", role: "user" as const, content: "I need to call the dentist tomorrow.", at: "2026-12-11T10:05:00.000Z" }],
+  };
+  const indexed = refreshScheduleDiscovery({ ...base, chats: [firstChat, secondChat] }, "2026-12-11T10:10:00.000Z");
+  const secondEntry = indexed.scheduleDiscovery!.index.find(entry => entry.chatId === "chat-b")!;
+  const secondSummary = indexed.scheduleDiscovery!.summaries.find(summary => summary.chatId === "chat-b")!;
+  const changedFirst = {
+    ...firstChat,
+    messages: [...firstChat.messages, {
+      id: "m3", role: "user" as const, content: "Remind me to send the revised report tomorrow.", at: "2026-12-11T10:15:00.000Z",
+    }],
+  };
+  const incremental = refreshScheduleDiscoveryForChats(
+    { ...indexed, chats: [changedFirst, secondChat] }, ["chat-a"], "2026-12-11T10:20:00.000Z",
+  );
+  assert.ok(incremental.scheduleDiscovery?.index.some(entry => entry.chatId === "chat-a" && entry.messageId === "m3"));
+  assert.equal(incremental.scheduleDiscovery?.index.find(entry => entry.chatId === "chat-b"), secondEntry);
+  assert.equal(incremental.scheduleDiscovery?.summaries.find(summary => summary.chatId === "chat-b"), secondSummary);
+  const dentist = incremental.scheduleDiscovery?.suggestions.find(item => item.title.toLowerCase().includes("dentist"));
+  assert.equal(dentist?.sources.length, 2, "cross-conversation evidence remains linked after a partial refresh");
+});
+
+test("incremental indexing removes deleted or newly excluded conversation sources", () => {
+  const base = withChats([
+    { id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" },
+  ]);
+  const firstChat = base.chats[0]!;
+  const secondChat = { ...firstChat, id: "chat-b", archived: false, messages: [{ id: "m2", role: "user" as const, content: "I need to call the dentist tomorrow.", at: "2026-12-11T10:05:00.000Z" }] };
+  const indexed = refreshScheduleDiscovery({ ...base, chats: [firstChat, secondChat] }, "2026-12-11T10:10:00.000Z");
+  const deleted = refreshScheduleDiscoveryForChats({ ...indexed, chats: [firstChat] }, ["chat-b"], "2026-12-11T10:20:00.000Z");
+  assert.equal(deleted.scheduleDiscovery?.index.some(entry => entry.chatId === "chat-b"), false);
+  assert.equal(deleted.scheduleDiscovery?.summaries.some(summary => summary.chatId === "chat-b"), false);
+  const archived = { ...firstChat, archived: true };
+  const excluded = refreshScheduleDiscoveryForChats({ ...indexed, chats: [firstChat, archived] }, ["chat-a"], "2026-12-11T10:30:00.000Z");
+  assert.equal(excluded.scheduleDiscovery?.index.some(entry => entry.chatId === "chat-a"), false);
+  assert.equal(excluded.scheduleDiscovery?.index.some(entry => entry.chatId === "chat-b"), true);
 });
 
 test("conversation summaries follow selected-project privacy scope and clear when discovery is disabled", () => {
