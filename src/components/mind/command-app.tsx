@@ -7210,7 +7210,7 @@ ${message.content}`;
               </button>
             ) : null}
             {controlsOpen ? (
-              <AnchoredCard anchor={null} trigger={controlsTrigger} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start">
+              <AnchoredCard anchor={null} trigger={controlsTrigger} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start" maxHeight={440} scrollable={false}>
                 <div className="controls-shelf" data-testid="controls-shelf">
                 <MenuCluster label="Active model" wide>
                   <button
@@ -7244,16 +7244,11 @@ ${message.content}`;
                       onChooseLogic={selectProviderInChat}
                     /> : null}
                   </> : null}
-                </MenuCluster>
-                <MenuCluster label="Intelligence" wide>
-                  <button type="button" role="menuitem" className="flex min-h-12 w-full flex-col items-start justify-center rounded-2xl border border-accent/40 bg-accent/10 px-3 text-left" onClick={() => { setSettingsPane("connections"); setView("settings"); setControlsOpen(false); setNavOpen(false); }}>
-                    <span className="text-sm font-semibold">Open Intelligence &amp; Model Control Center</span>
-                    <span className="text-xs text-muted">Providers, grouped models, free-first routes, defaults and live evidence</span>
-                  </button>
-                  <button type="button" role="menuitem" className="mt-2 flex min-h-11 w-full items-center justify-between rounded-2xl px-3 text-left text-sm" style={menuChip} onClick={() => { chooseComposerEffort(composerEffort === "orchestrator" ? "auto" : "orchestrator"); setControlsOpen(false); }}>
-                    <span>Orchestrator mode</span><span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span>
-                  </button>
-                </MenuCluster>
+                <div className="grid w-full grid-cols-2 gap-1">
+  <button type="button" role="menuitem" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={() => { setSettingsPane("connections"); setView("settings"); setControlsOpen(false); setNavOpen(false); }}>Open Intelligence &amp; Model Control Center</button>
+  <button type="button" role="menuitem" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" style={menuChip} onClick={() => { chooseComposerEffort(composerEffort === "orchestrator" ? "auto" : "orchestrator"); setControlsOpen(false); }}><span>Orchestrator mode</span><span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span></button>
+</div></MenuCluster>
+                
                 {account && !account.isDevFallback && draftOwner ? (
                   <MenuCluster label="Persistence Mode" wide>
                     <NexusPersistenceControls
@@ -7271,61 +7266,29 @@ ${message.content}`;
                     />
                   </MenuCluster>
                 ) : null}
-                <MenuCluster label="Plugins" wide>
-                  <button type="button" role="menuitem" className="flex min-h-11 w-full flex-col items-start justify-center rounded-2xl px-3 text-left" style={menuChip} onClick={() => { setView("connected"); setControlsOpen(false); setNavOpen(false); }}>
-                    <span className="text-sm">Open Plugins</span>
-                    <span className="text-xs text-muted">Services and tool connections stay separate from model controls</span>
-                  </button>
-                </MenuCluster>
+                
                 <MenuCluster label="Control center" wide>
-                  <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={openControlCenter}>Open Control Center</button>
-                  <div className="grid w-full grid-cols-2 gap-1">
-                    {([
-                      ["dashboard", "Fleet graph"], ["runs", "Runs and approvals"],
-                      ["scheduled", "Schedules"], ["activity", "Activity and receipts"],
-                      ["skills", "Reusable skills"], ["agents", "Bots"],
-                      ["connected", "Plugins and connections"], ["settings", "Account and preferences"],
-                    ] as const).map(([destination, label]) => <button type="button" key={destination} className="flex min-h-11 items-center gap-2 rounded-panel px-2 text-left text-sm hover:bg-surface-2" onClick={() => { setView(destination); if (destination === "settings") setSettingsPane(null); closeMenus(); }}>
-                      <img alt="" className="size-5 rounded" src={navMark(destination)} />{label}
-                    </button>)}
-                  </div>
-                </MenuCluster>
-                <MenuCluster label="Share">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left"
-                    style={menuChip}
-                    onClick={() => {
-                      const search = writeShareSearch(window.location.search, shareWriteForView(view, {
-                        chat: activeId,
-                        project: shareProjectId,
-                        file: openFileId,
-                        bot: shareBotId,
-                      }), Object.keys(TITLES));
-                      const url = `${window.location.origin}${window.location.pathname}${search}${window.location.hash}`;
-                      void navigator.clipboard?.writeText(url).then(
-                        () => setNotice("Link copied. It opens this item on a device that already has it."),
-                        () => setNotice("Clipboard copy was blocked. The address bar has the link."),
-                      );
-                      setControlsOpen(false);
-                    }}
-                  >
-                    <span className="text-sm">Copy link</span>
-                    <span className="text-xs text-muted">Share this page</span>
-                  </button>
-                </MenuCluster>
-                <MenuCluster label="Connection">
-                  <p className="flex min-h-11 flex-col justify-center rounded-2xl px-3 text-left" style={menuChip} aria-label="Voice route Direct">
-                    <span className="text-sm">Direct</span>
-                    <span className="text-xs text-muted">Voice route</span>
-                  </p>
-                </MenuCluster>
-                <MenuCluster label="Install" wide>
-                  <a role="menuitem" className="flex min-h-11 items-center rounded-2xl px-3 text-sm" style={menuChip} href={PUBLIC_INSTALLER} data-testid="header-download-installer">Windows release · four parts</a>
-                  <p className="px-3 pb-2 text-xs text-muted" data-testid="installer-note">Unsigned Windows app. It contains this product, including Build. It does not control the mouse, keyboard, or browser.</p>
-                  <DesktopUpdateNote />
-                </MenuCluster>
+  <div className="grid w-full grid-cols-2 gap-1">
+    <button type="button" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={openControlCenter}>Open Control Center</button>
+    <button type="button" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={() => {
+      const search = writeShareSearch(window.location.search, shareWriteForView(view, { chat: activeId, project: shareProjectId, file: openFileId, bot: shareBotId }), Object.keys(TITLES));
+      const url = `${window.location.origin}${window.location.pathname}${search}${window.location.hash}`;
+      void navigator.clipboard?.writeText(url).then(() => setNotice("Link copied. It opens this item on a device that already has it."), () => setNotice("Clipboard copy was blocked. The address bar has the link."));
+      setControlsOpen(false);
+    }}>Copy page link</button>
+  </div>
+  <div className="grid w-full grid-cols-2 gap-1">
+    {([
+      ["dashboard", "Fleet graph"], ["runs", "Runs and approvals"],
+      ["scheduled", "Schedules"], ["connected", "Plugins and connections"],
+    ] as const).map(([destination, label]) => <button type="button" key={destination} className="flex min-h-10 items-center gap-2 rounded-panel px-2 text-left text-xs hover:bg-surface-2" onClick={() => { setView(destination); closeMenus(); }}>
+      <img alt="" className="size-5 shrink-0 rounded" src={navMark(destination)} />{label}
+    </button>)}
+  </div>
+</MenuCluster>
+                
+                
+                
                 </div>
               </AnchoredCard>
             ) : null}
