@@ -7279,7 +7279,7 @@ ${message.content}`;
   </div>
   <div className="grid w-full grid-cols-2 gap-1">
     {([
-      ["dashboard", "Fleet graph"], ["runs", "Runs and approvals"],
+      ["dashboard", "Dashboard · Fleet graph"], ["runs", "Runs and approvals"],
       ["scheduled", "Schedules"], ["connected", "Plugins and connections"],
     ] as const).map(([destination, label]) => <button type="button" key={destination} className="flex min-h-10 items-center gap-2 rounded-panel px-2 text-left text-xs hover:bg-surface-2" onClick={() => {
         if (destination === "dashboard") {
