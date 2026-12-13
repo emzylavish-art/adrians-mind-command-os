@@ -61,12 +61,15 @@ export function nextClock(nowIso: string, timeZone: string, hour: number, minute
 
 
 /** Select the next matching local weekday and wall-clock time, preserving the zone across DST. */
-export function nextWeeklyClock(nowIso: string, timeZone: string, weekday: number, hour: number, minute: number): { at: string; zone: string } {
+export function nextWeeklyClock(nowIso: string, timeZone: string, weekday: number | readonly number[], hour: number, minute: number): { at: string; zone: string } {
   const resolved = clockZone(timeZone);
   if (!resolved.ok) throw new Error(resolved.error);
-  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || !Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
-    throw new Error("Enter a valid weekly schedule day and time.");
+  const weekdays = typeof weekday === "number" ? [weekday] : [...weekday];
+  if (!weekdays.length || weekdays.length > 7 || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)
+    || new Set(weekdays).size !== weekdays.length || !Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+    throw new Error("Enter valid weekly schedule days and time.");
   }
+  const selectedDays = new Set(weekdays);
   const start = Date.parse(nowIso);
   if (!Number.isFinite(start)) throw new Error("The schedule has an invalid due time. Nothing was queued.");
   const format = new Intl.DateTimeFormat("en-US", {
