@@ -6345,7 +6345,7 @@ html[data-theme="light"] [role="menu"] {
 .command-palette,
 #alerts-panel,
 #account-panel {
-  max-width: min(32rem, calc(100vw - 1.5rem));
+  max-width: min(35rem, calc(100vw - 1.5rem));
 .command-palette { max-width: min(35rem, calc(100vw - 1.5rem)); }
   max-height: min(70dvh, 32rem);
   overflow: auto;
