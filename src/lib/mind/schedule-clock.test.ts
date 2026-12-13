@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clockParts, clockZone, nextClock, nextMonthlyClock, nextWeeklyClock, nextYearlyClock, zoneIsValid } from "./schedule-clock.ts";
+import { clockDateParts, clockParts, clockZone, nextClock, nextMonthlyClock, nextWeeklyClock, nextYearlyClock, zoneIsValid } from "./schedule-clock.ts";
 import { scheduleRecovery } from "./schedule-recovery.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 
@@ -103,7 +103,7 @@ it("advances yearly reminders across DST and leap-year boundaries", () => {
 
 it("preserves monthly day and yearly month/day in local time across DST and leap years", () => {
   const january = "2026-01-31T15:30:00.000Z";
-  assert.deepEqual(clockParts(january, "America/New_York"), { year: 2026, month: 1, day: 31 });
+  assert.deepEqual(clockDateParts(january, "America/New_York"), { year: 2026, month: 1, day: 31 });
   const february = nextMonthlyClock(january, "America/New_York", 31, 10, 30);
   assert.equal(february.at, "2026-02-28T15:30:00.000Z");
   assert.equal(nextMonthlyClock(february.at, "America/New_York", 31, 10, 30).at, "2026-03-31T14:30:00.000Z");
