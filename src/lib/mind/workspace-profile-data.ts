@@ -36,14 +36,18 @@ export function readWorkspaceProfile(raw: string | null, fallback: WorkspaceProf
     if (!item || typeof item !== "object" || Array.isArray(item)) return fallback;
     const value = item as Record<string, unknown>;
     if (typeof value.name !== "string" || !value.name.trim()) return fallback;
+    let language = typeof value.language === "string" ? value.language.slice(0, 35) : fallback.language;
+    try { Intl.getCanonicalLocales(language); } catch { language = fallback.language; }
+    let timeZone = typeof value.timeZone === "string" ? value.timeZone.slice(0, 80) : fallback.timeZone;
+    try { new Intl.DateTimeFormat("en-US", { timeZone }); } catch { timeZone = fallback.timeZone; }
     return {
       avatar: typeof value.avatar === "string" && /^data:image\/(png|jpeg);base64,/.test(value.avatar) ? value.avatar : undefined,
       name: value.name.slice(0, 70),
       handle: typeof value.handle === "string" ? value.handle.slice(0, 40) : "",
       bio: typeof value.bio === "string" ? value.bio.slice(0, 280) : "",
       location: typeof value.location === "string" ? value.location.slice(0, 100) : "",
-      language: typeof value.language === "string" ? value.language.slice(0, 35) : fallback.language,
-      timeZone: typeof value.timeZone === "string" ? value.timeZone.slice(0, 80) : fallback.timeZone,
+      language,
+      timeZone,
       dateFormat: value.dateFormat === "DD/MM/YYYY" || value.dateFormat === "YYYY-MM-DD" ? value.dateFormat : "MM/DD/YYYY",
       timeFormat: value.timeFormat === "24h" ? "24h" : "12h",
       shareBio: value.shareBio === true,
