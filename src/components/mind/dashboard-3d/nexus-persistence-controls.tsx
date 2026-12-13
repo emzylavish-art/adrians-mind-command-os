@@ -29,7 +29,7 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety }: { ownerId: s
   }, [ownerId, preferences, loadedOwner]);
   const update = (patch: Partial<Preferences>) => setPreferences(current => ({ ...current, ...patch }));
   return <section className="nexus-panel nexus-persistence" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
-    <div className="nexus-panel-head"><h2><ShieldCheck size={17}/> Persistence Mode</h2><span className="nexus-tag" data-state={preferences.paused ? "attention" : "observed"}>{preferences.paused ? "PAUSED" : "ARMED · SETTINGS"}</span></div>
+    <div className="nexus-panel-head"><h2><ShieldCheck size={17}/> Persistence Mode</h2><span className="nexus-tag" data-state={preferences.paused ? "attention" : "observed"}>{preferences.paused ? "PREFERENCES PAUSED" : "PREFERENCES ONLY"}</span></div>
     <p className="nexus-muted">Dashboard policy preferences for this account. These values are saved in this browser; they do not enforce billing limits, start jobs, or change scheduler execution.</p>
     <div className="nexus-persistence-budget"><div><span><Gauge size={14}/> Max Budget Cap preference</span><strong>${preferences.budgetCap.toFixed(0)}</strong></div><input aria-label="Max Budget Cap preference" type="range" min="5" max="100" step="5" value={preferences.budgetCap} onChange={event => update({ budgetCap: Number(event.target.value) })}/><div className="nexus-persistence-scale"><span>$5</span><span>$100</span></div></div>
     <div className="nexus-persistence-options">
