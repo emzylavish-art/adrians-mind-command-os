@@ -10,7 +10,8 @@
     "The task record includes schema version, objective, constraints, source of truth, scope, acceptance criteria, exact changed files, verification entries, and risk disclosure.",
     "The pre-commit hook invokes the same executable guard for staged additions, modifications, renames, and deletions.",
     "GitHub Actions runs a stable apex-engineering-gate check on pull requests, main pushes, and manual dispatches using commit comparisons rather than an empty runner index.",
-    "Regression tests cover instruction files, schema validation, exact file coverage, stale records, and deleted paths."
+    "Regression tests cover instruction files, schema validation, exact file coverage, stale records, and deleted paths.",
+    "The task record itself is metadata and is not incorrectly listed as a changed engineering source file."
   ],
   "implementation": {
     "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring; hardened deletion detection, instruction-file coverage, record schema/exactness, and workflow dispatch validation.",
@@ -18,7 +19,6 @@
       "scripts/apex-guard.mjs",
       "scripts/apex-guard.test.mjs",
       ".github/workflows/apex-engineering-gate.yml",
-      ".apex/records/2026-12-13-apex-enforcement.json",
       ".githooks/pre-commit",
       "package.json",
       "tools/bootstrap/install-github-workspace.sh",
