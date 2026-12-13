@@ -12,6 +12,7 @@ export function isWorkspacePreview(processEnv: NodeJS.ProcessEnv = process.env):
   const vercelEnvironment = processEnv.VERCEL_ENV?.trim().toLowerCase();
   const hostedVercel = Boolean(processEnv.VERCEL?.trim()) && vercelEnvironment !== "development";
   const hostedEnvironment = hostedVercel || vercelEnvironment === "preview" || vercelEnvironment === "production";
+  if (vercelEnvironment === "development") return true;
   return !processEnv.GROK_PROJECT_ID?.trim() && !hostedEnvironment;
 }
 
