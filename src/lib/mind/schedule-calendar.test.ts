@@ -42,3 +42,9 @@ test("calendar recurrence labels expose selected weekly weekdays", () => {
   assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 10080, clockWeekdays: [4] }), "Repeats weekly on Thu");
   assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 10080, clockWeekdays: [1, 1, 9, -1] }), "Repeats weekly on Mon");
 });
+
+test("calendar labels recurring agent schedules whose one-time flag is absent", () => {
+  assert.equal(scheduleRecurrenceLabel({ intervalMinutes: 60, clockHour: null }), "Repeats hourly");
+  assert.equal(scheduleRecurrenceLabel({ intervalMinutes: 1440, clockHour: 9 }), "Repeats daily");
+  assert.equal(scheduleRecurrenceLabel({ intervalMinutes: 10080, clockWeekday: 2 }), "Repeats weekly on Tue");
+});
