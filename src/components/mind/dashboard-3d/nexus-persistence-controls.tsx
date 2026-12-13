@@ -44,6 +44,22 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
     setLoadedOwner(ownerId);
   }, [ownerId]);
   useEffect(() => {
+    const handle = (event: Event) => {
+      const detail = (event as CustomEvent<{ ownerId: string; preferences: Preferences }>).detail;
+      if (detail?.ownerId === ownerId) setPreferences(detail.preferences);
+    };
+    window.addEventListener("adrian:persistence-preferences-updated", handle);
+    return () => window.removeEventListener("adrian:persistence-preferences-updated", handle);
+  }, [ownerId]);
+  useEffect(() => {
+    const handle = (event: Event) => {
+      const detail = (event as CustomEvent<{ policy: DispatchPolicy; notice: string }>).detail;
+      if (detail?.policy) { setPolicy(detail.policy); setPolicyNotice(detail.notice || ""); }
+    };
+    window.addEventListener("adrian:dispatch-policy-updated", handle);
+    return () => window.removeEventListener("adrian:dispatch-policy-updated", handle);
+  }, []);
+  useEffect(() => {
     if (loadedOwner !== ownerId) return;
     try { localStorage.setItem(keyFor(ownerId), JSON.stringify(preferences)); } catch { /* browser storage may be unavailable */ }
   }, [ownerId, preferences, loadedOwner]);
@@ -54,7 +70,11 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
     void requestDispatchPolicy("GET").then(value => { if (alive && value) setPolicy(value); }).catch(error => { if (alive) setPolicyNotice(error instanceof Error ? error.message : "Account dispatch policy is unavailable."); });
     return () => { alive = false; };
   }, [ownerId]);
-  const update = (patch: Partial<Preferences>) => setPreferences(current => ({ ...current, ...patch }));
+  const update = (patch: Partial<Preferences>) => {
+    const next = { ...preferences, ...patch };
+    setPreferences(next);
+    window.dispatchEvent(new CustomEvent("adrian:persistence-preferences-updated", { detail: { ownerId, preferences: next } }));
+  };
   const updateDispatchPolicy = async () => {
     if (!policy || policyBusy) return;
     setPolicyBusy(true);
@@ -63,8 +83,10 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
       await requestDispatchPolicy("POST", { paused: !policy.paused, dailyLimit: policy.dailyLimit, expectedRevision: policy.revision });
       const refreshed = await requestDispatchPolicy("GET");
       if (!refreshed) throw new Error("The saved policy could not be re-read.");
+      const notice = refreshed.paused ? "New provider requests are paused for this account." : "Provider request dispatch is resumed for this account.";
       setPolicy(refreshed);
-      setPolicyNotice(refreshed.paused ? "New provider requests are paused for this account." : "Provider request dispatch is resumed for this account.");
+      setPolicyNotice(notice);
+      window.dispatchEvent(new CustomEvent("adrian:dispatch-policy-updated", { detail: { policy: refreshed, notice } }));
     } catch (error) {
       setPolicyNotice(error instanceof Error ? error.message : "The account dispatch policy could not be changed.");
     } finally { setPolicyBusy(false); }
