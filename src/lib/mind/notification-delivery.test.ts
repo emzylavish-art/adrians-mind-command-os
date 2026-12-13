@@ -309,6 +309,7 @@ test("notification reconciliation advances past already-covered recent events", 
   const [target] = await sql.query<{ id: string; preference_revision: string }>(
     "select id,preference_revision::text from mind_notification_target where user_id=$1 and channel='email'", ["owner"],
   );
+  assert.ok(target);
   const covered = Array.from({ length: 48 }, (_, index) => createHash("sha256").update("activity:backlog-" + String(index).padStart(2, "0")).digest("hex"));
   for (const hash of covered) {
     await sql.query("insert into mind_notification_delivery(target_id,event_hash,urgent,state,attempted_at,preference_revision) values($1,$2,false,'accepted',$3,$4)",
