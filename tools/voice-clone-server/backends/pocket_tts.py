@@ -321,19 +321,31 @@ class PocketTTSBackend:
         if not isinstance(text, str) or not text.strip() or len(text) > 500:
             raise ValueError("Text must contain between 1 and 500 characters.")
         model = self._ensure_model()
-        if voice_id in self._voices:
-            voice_state = self._voice_states.get(voice_id)
-            if voice_state is None:
-                state_path = self._path(voice_id, ".safetensors")
-                if not self._regular_file(state_path):
-                    raise KeyError(voice_id)
-                voice_state = model.get_state_for_audio_prompt(str(state_path))
-                self._voice_states[voice_id] = voice_state
-        elif voice_id in BUILTIN_VOICES:
-            voice_state = self._default_state if voice_id == self._default_voice else model.get_state_for_audio_prompt(voice_id)
-        else:
-            raise KeyError(voice_id)
-        audio = model.generate_audio(voice_state, text.strip())
+        try:
+            if voice_id in self._voices:
+                voice_state = self._voice_states.get(voice_id)
+                if voice_state is None:
+                    state_path = self._path(voice_id, ".safetensors")
+                    if not self._regular_file(state_path):
+                        raise KeyError(voice_id)
+                    voice_state = model.get_state_for_audio_prompt(str(state_path))
+                    self._voice_states[voice_id] = voice_state
+            elif voice_id in BUILTIN_VOICES:
+                voice_state = self._default_state if voice_id == self._default_voice else model.get_state_for_audio_prompt(voice_id)
+                if voice_state is None:
+                    raise RuntimeError("Pocket TTS default voice state is unavailable.")
+            else:
+                raise KeyError(voice_id)
+        except KeyError:
+            raise
+        except RuntimeError:
+            raise
+        except Exception:
+            raise RuntimeError("Pocket TTS could not load the requested voice state.") from None
+        try:
+            audio = model.generate_audio(voice_state, text.strip())
+        except Exception:
+            raise RuntimeError("Pocket TTS synthesis failed.") from None
         samples = self._audio_array(audio)
         sample_rate = int(getattr(model, "sample_rate", 0) or 0)
         if sample_rate < 8_000 or sample_rate > 192_000:
