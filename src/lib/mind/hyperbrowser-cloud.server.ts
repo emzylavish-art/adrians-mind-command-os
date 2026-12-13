@@ -367,10 +367,10 @@ export function createHyperbrowserCloudWorker(input: {
       return { phase: "closed" };
     }
 
-    if (!saved.providerId || !saved.wsEndpoint || !saved.liveUrl) {
-      throw new Error("The cloud browser session credentials are unavailable. Check or close the session.");
-    }
     const savedLiveUrl = safeLiveUrl(saved.liveUrl);
+    if (!saved.providerId || !saved.wsEndpoint || !savedLiveUrl) {
+      throw new Error("The cloud browser session credentials are unavailable or its live URL is invalid. Check or close the session.");
+    }
     if (!approvedOrigin) throw new Error("The approved website is no longer available for this session.");
 
     if (action.action === "recover") {
