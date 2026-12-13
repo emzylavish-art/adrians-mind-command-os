@@ -9,7 +9,7 @@ export const PROVIDER_MODALITIES: readonly InventoryModality[] = ["Reasoning", "
 type Support = "Implemented" | "Model-dependent" | "Unconfirmed" | "Unsupported";
 type CustomConnection = { id: string; label: string; hasKey: boolean; status: string; models: string[]; defaultModel: string; capabilities?: ProviderCapabilities; modelCapabilities?: ModelCapabilityRegistry; modelProfiles?: CatalogModelProfile[]; inferenceModel?: string; inferenceVerifiedAt?: string | null };
 type InventoryRow = { id: string; label: string; configuration: string; discovery: string; selection: string; model: string | null; capabilities: Record<InventoryModality, Support>; evidence: string };
-const labels = { grok: "xAI", groq: "Groq", openai: "OpenAI", anthropic: "Anthropic", gemini: "Gemini", openrouter: "OpenRouter · free only", ollama: "Ollama" };
+const labels = { grok: "xAI", openai: "OpenAI", anthropic: "Anthropic", gemini: "Gemini", openrouter: "OpenRouter · free only", ollama: "Ollama" };
 
 function audioSupport(value: ProviderCapabilities["speech"] | undefined): Support {
   return value === "implemented" ? "Implemented" : value === "not_wired" ? "Unsupported" : "Unconfirmed";
