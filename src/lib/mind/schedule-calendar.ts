@@ -1,10 +1,16 @@
 export type ScheduleCalendarView = "agenda" | "day" | "week" | "month";
 export type ScheduleCalendarDay = { key: string; year: number; month: number; day: number; inMonth: boolean };
 export type ScheduleCalendarItem = { id: string; kind: "schedule" | "suggestion"; title: string; at: string; status: string; detail?: string };
-export type ScheduleRecurrence = { oneTime?: boolean; clockWeekday?: number | null; clockWeekdays?: number[] | null; clockHour?: number | null; intervalMinutes: number };
+export type ScheduleRecurrence = { oneTime?: boolean; clockWeekday?: number | null; clockWeekdays?: number[] | null; clockHour?: number | null; clockDayOfMonth?: number | null; clockMonth?: number | null; intervalMinutes: number };
 export function scheduleRecurrenceLabel(job: ScheduleRecurrence): string | undefined {
   if (job.oneTime === true) return undefined;
-  const weekdays = [...new Set((job.clockWeekdays ?? []).filter(day => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b);\n  const labels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];\n  if (weekdays.length > 1) return "Repeats on " + weekdays.map(day => labels[day]).join(", ");\n  if (weekdays.length === 1) return "Repeats weekly on " + labels[weekdays[0]!];\n  if (job.clockWeekday != null) return "Repeats weekly on " + labels[job.clockWeekday];
+  const weekdays = [...new Set((job.clockWeekdays ?? []).filter(day => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b);
+  const labels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  if (weekdays.length > 1) return "Repeats on " + weekdays.map(day => labels[day]).join(", ");
+  if (weekdays.length === 1) return "Repeats weekly on " + labels[weekdays[0]!];
+  if (job.clockWeekday != null) return "Repeats weekly on " + labels[job.clockWeekday];
+  if (job.clockMonth != null && job.clockDayOfMonth != null) return "Repeats yearly on " + job.clockMonth + "/" + job.clockDayOfMonth;
+  if (job.clockDayOfMonth != null) return "Repeats monthly on day " + job.clockDayOfMonth;
   if (job.clockHour != null) return "Repeats daily";
   const minutes = Math.max(0, Math.trunc(job.intervalMinutes));
   if (minutes === 60) return "Repeats hourly";
