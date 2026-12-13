@@ -32,11 +32,17 @@ jobs:
         if: github.event_name == 'pull_request'
         run: node scripts/apex-guard.mjs --base "origin/${{ github.base_ref }}"
       - name: Verify APEX contract on protected branch
-        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
-        run: node scripts/apex-guard.mjs --base "${{ github.event.before }}"
+        if: github.event_name == 'push'
+        run: |
+          if [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            echo "Initial branch creation: no previous commit to compare."
+            node scripts/apex-guard.mjs --staged
+          else
+            node scripts/apex-guard.mjs --base "${{ github.event.before }}"
+          fi
       - name: Verify APEX contract for manual dispatch
         if: github.event_name == 'workflow_dispatch'
-        run: node scripts/apex-guard.mjs --staged
+        run: node scripts/apex-guard.mjs --base "origin/main"
       - name: Verify bootstrap and hook syntax plus package scripts
         run: |
           bash -n tools/bootstrap/install-github-workspace.sh
