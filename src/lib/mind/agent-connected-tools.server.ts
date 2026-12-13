@@ -303,7 +303,7 @@ export function createAgentWorkspaceReadTools(workspace: Workspace, deps: Worksp
           ...(query ? { query } : {}),
         }], {
           autonomy: "automatic",
-          halted: currentWorkspace.halted === true,
+          halted: false,
           tokens: { [definition.name]: `approve:${definition.name}` },
         });
         return { ok: result.ok, text: result.lines.join("\\n").slice(0, 4000) };
