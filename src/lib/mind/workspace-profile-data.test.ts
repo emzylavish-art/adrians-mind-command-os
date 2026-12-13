@@ -60,3 +60,11 @@ test("sharing remains opt-in for private profile fields", () => {
   assert.equal(parsed.shareBio, true);
   assert.equal(parsed.shareLocation, false);
 });
+
+test("profile reader falls back from corrupt saved locale and timezone values", () => {
+  const fallback = defaultWorkspaceProfile("Ada");
+  const parsed = readWorkspaceProfile(JSON.stringify({ name: "Ada", language: "bad_tag", timeZone: "Mars/Olympus" }), fallback);
+  assert.equal(parsed.language, fallback.language);
+  assert.equal(parsed.timeZone, fallback.timeZone);
+  assert.doesNotThrow(() => formatProfileTime(new Date("2026-01-02T13:05:00.000Z"), parsed));
+});
