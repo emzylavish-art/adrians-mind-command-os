@@ -101,6 +101,20 @@ async function runCheck(page,name,fn){try{const detail=await fn();report.checks.
 try{
  const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});await attach(context);const page=await context.newPage();
  await page.goto(origin+"/dashboard",{waitUntil:"domcontentloaded"});
+ await runCheck(page,"workspace-sidebar-no-extra-rail-or-duplicate-sections",async()=>{
+  const sidebar=page.locator("#workspace-sidebar");
+  const rect=await sidebar.boundingBox();assert.ok(rect);
+  const collapsed=await sidebar.getAttribute("data-collapsed");
+  if(collapsed==="true") assert.ok(Math.abs(rect.width-68)<=2,"Collapsed sidebar must be 68px wide");
+  else assert.ok(Math.abs(rect.width-240)<=4,"Expanded sidebar must be 240px wide");
+  assert.equal(await page.locator("#mind-workspace > .workspace-shortcuts").count(),0,"No standalone 56px shortcut rail may be rendered");
+  assert.equal(await sidebar.locator(".workspace-shortcuts-inline").count(),1,"Shortcuts must live inside the sidebar");
+  const shortcuts=page.getByRole("navigation",{name:"Workspace shortcuts"});
+  assert.equal(await shortcuts.getByRole("button",{name:"Go to Research",exact:true}).count(),0,"Research must not be duplicated in pinned shortcuts");
+  assert.equal(await shortcuts.getByRole("button",{name:"Go to Archive",exact:true}).count(),0,"Archive must not be duplicated in pinned shortcuts");
+  assert.equal(await page.getByTestId("conversation-sections").locator("details").count(),0,"An empty Archived chats section must not occupy sidebar space");
+  return {sidebar240or68:true,no56pxRail:true,shortcutsNested:true,noDuplicateResearch:true,noEmptyArchiveSection:true};
+ });
  await runCheck(page,"nexus-owner-overview",async()=>{
   const nexus=page.getByTestId("command-nexus");await nexus.waitFor({timeout:40000});await nexus.getByText("Private account view",{exact:true}).waitFor();await nexus.getByText("Change stream connected",{exact:true}).waitFor({timeout:15000});
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
