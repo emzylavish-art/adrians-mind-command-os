@@ -53,8 +53,8 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
   }, [ownerId]);
   useEffect(() => {
     const handle = (event: Event) => {
-      const detail = (event as CustomEvent<{ policy: DispatchPolicy; notice: string }>).detail;
-      if (detail?.policy) { setPolicy(detail.policy); setPolicyNotice(detail.notice || ""); }
+      const detail = (event as CustomEvent<{ ownerId: string; policy: DispatchPolicy; notice: string }>).detail;
+      if (detail?.ownerId === ownerId && detail.policy) { setPolicy(detail.policy); setPolicyNotice(detail.notice || ""); }
     };
     window.addEventListener("adrian:dispatch-policy-updated", handle);
     return () => window.removeEventListener("adrian:dispatch-policy-updated", handle);
@@ -86,7 +86,7 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
       const notice = refreshed.paused ? "New provider requests are paused for this account." : "Provider request dispatch is resumed for this account.";
       setPolicy(refreshed);
       setPolicyNotice(notice);
-      window.dispatchEvent(new CustomEvent("adrian:dispatch-policy-updated", { detail: { policy: refreshed, notice } }));
+      window.dispatchEvent(new CustomEvent("adrian:dispatch-policy-updated", { detail: { ownerId, policy: refreshed, notice } }));
     } catch (error) {
       setPolicyNotice(error instanceof Error ? error.message : "The account dispatch policy could not be changed.");
     } finally { setPolicyBusy(false); }
