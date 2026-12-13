@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Workspace } from "@/lib/mind/types";
 import type { AppUser } from "@/lib/auth/use-current-user";
 import { getBearerToken } from "@/lib/auth/client";
