@@ -16,7 +16,7 @@ const json = (body: object, status = 200) => Response.json(body, {
 async function handle(request: Request) {
   if (!assertSameOrigin(request).ok) return json({ error: "Open profile settings inside Adrian." }, 403);
   let owner: string;
-  try { owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\\s+/i, "")); }
+  try { owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "")); }
   catch (error) { return json({ error: "Sign in to manage your account profile." }, sessionErrorStatus(error)); }
   if (owner === DEV_USER_ID) return json({ error: "Sign in to manage your account profile." }, 401);
   try {
