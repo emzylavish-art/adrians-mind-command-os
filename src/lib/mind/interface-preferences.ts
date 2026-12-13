@@ -79,6 +79,10 @@ export const defaultPrefs: InterfacePrefs = {
     fontDecrease: "Alt+Shift+Minus", fontReset: "Alt+Shift+0",
   },
 };
+/** Reset keyboard behavior without changing unrelated appearance/startup preferences. */
+export function resetKeyboardPreferences(prefs: InterfacePrefs): InterfacePrefs {
+  return { ...prefs, sendKey: defaultPrefs.sendKey, bindings: { ...defaultPrefs.bindings } };
+}
 export const fonts = ["System", "Sans serif", "Serif", "Monospace"] as const;
 export const fontValues: Record<string, string> = { "Sans serif": "Arial, sans-serif", Serif: "Georgia, serif", Monospace: "ui-monospace, monospace" };
 
