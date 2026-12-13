@@ -55,7 +55,7 @@
 .nexus-grid[data-expanded=true] .nexus-canvas{height:clamp(420px,66dvh,900px)}
 .nexus-canvas.nexus-orbit-off{touch-action:pan-y pinch-zoom}
 .nexus-orbit-off canvas{pointer-events:none;touch-action:pan-y pinch-zoom}
-.nexus-scene-message{position:absolute;inset:50px 12px 58px;display:grid;align-content:center;justify-items:center;gap:10px;text-align:center;background:#0d1525;color:#dce5f9;padding:20px;border-radius:12px}
+.nexus-scene-message{pointer-events:none;position:absolute;inset:50px 12px 58px;display:grid;align-content:center;justify-items:center;gap:10px;text-align:center;background:#0d1525;color:#dce5f9;padding:20px;border-radius:12px}
 .nexus-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .nexus-stat{display:flex;align-items:center;gap:8px;padding:9px;border:1px solid #3a466c;border-radius:11px;background:linear-gradient(145deg,#172440,#10172b);min-width:0}
 .nexus-stat[data-tone=violet]{border-color:#55457e;background:linear-gradient(145deg,#302044,#17152c)}
