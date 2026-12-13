@@ -398,7 +398,107 @@ async function publishDiscovery(db: ConnectionDb | null, owner: string, previous
   return (await writeRow(db, owner, { ...latest, operations: next.operations, state: next.state, error: next.error })).ok;
 }
 
-export async function refreshMcp(db: ConnectionDb | null, userId: string, id: string, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; signal?:AbortSignal; isHalted?: (owner: string) => boolean | Promise<boolean> }): Promise<PublicConnection> {
+type McpRefreshDeps = {
+  fetch?: FetchLike;
+  lookup?: DnsLookupFn;
+  signal?: AbortSignal;
+  isHalted?: (owner: string) => boolean | Promise<boolean>;
+  now?: () => number;
+};
+
+type McpRefreshBackoff = { failures: number; retryAt: number };
+const MCP_REFRESH_BACKOFF_BASE_MS = 2_000;
+const MCP_REFRESH_BACKOFF_MAX_MS = 60_000;
+const mcpRefreshFlights = new Map<string, Promise<PublicConnection>>();
+const mcpRefreshBackoff = new Map<string, McpRefreshBackoff>();
+
+/** Test isolation only. Production refresh state is process-local and self-expiring. */
+export function resetMcpRefreshProtectionForTests(): void {
+  mcpRefreshFlights.clear();
+  mcpRefreshBackoff.clear();
+}
+
+export async function refreshMcp(
+  db: ConnectionDb | null,
+  userId: string,
+  id: string,
+  deps: McpRefreshDeps = {},
+): Promise<PublicConnection> {
+  const loaded = await loadRegistry(userId, db);
+  const row = loaded.servers.find((item) => item.id === id);
+  if (!row?.url) return { id, label: "", kind: "mcp", host: "", method: "MCP", auth: "none", hasToken: false, state: "failed", operations: [], error: "That connection is not saved." };
+  if (!row.enabled) return { ...toPublic(row)!, error: "This connection is disabled. No tools were refreshed." };
+
+  const revision = connectionRevision(row);
+  const key = userId + "\u0000" + id + "\u0000" + revision;
+  const now = deps.now?.() ?? Date.now();
+  const cooldown = mcpRefreshBackoff.get(key);
+  if (cooldown && now < cooldown.retryAt) {
+    const seconds = Math.max(1, Math.ceil((cooldown.retryAt - now) / 1000));
+    return {
+      ...toPublic(row)!,
+      state: "failed",
+      error: "MCP discovery is in a recovery cooldown for " + seconds + "s. Existing capability definitions were preserved; no network request was sent.",
+    };
+  }
+
+  const shareFlight = !deps.signal;
+  const existing = shareFlight ? mcpRefreshFlights.get(key) : undefined;
+  if (existing) return existing;
+
+  const pending = refreshMcpOnce(db, userId, id, {
+    fetch: deps.fetch,
+    lookup: deps.lookup,
+    signal: deps.signal,
+    isHalted: deps.isHalted,
+  });
+  if (shareFlight) mcpRefreshFlights.set(key, pending);
+
+  try {
+    let result: PublicConnection;
+    try {
+      result = await pending;
+    } catch {
+      result = {
+        ...toPublic(row)!,
+        state: "failed",
+        error: "MCP discovery failed unexpectedly. Existing capability definitions were preserved.",
+      };
+    }
+
+    let shouldThrottle = !deps.signal?.aborted;
+    if (shouldThrottle && deps.isHalted) {
+      try {
+        if (await deps.isHalted(userId)) shouldThrottle = false;
+      } catch {
+        shouldThrottle = false;
+      }
+    }
+    if (shouldThrottle) {
+      if (result.state === "ready" || result.state === "incompatible") {
+        mcpRefreshBackoff.delete(key);
+      } else {
+        const failures = Math.min((mcpRefreshBackoff.get(key)?.failures ?? 0) + 1, 6);
+        const delay = Math.min(MCP_REFRESH_BACKOFF_MAX_MS, MCP_REFRESH_BACKOFF_BASE_MS * (2 ** (failures - 1)));
+        mcpRefreshBackoff.set(key, { failures, retryAt: (deps.now?.() ?? Date.now()) + delay });
+      }
+      if (mcpRefreshBackoff.size > 500) {
+        const oldest = mcpRefreshBackoff.keys().next().value;
+        if (oldest) mcpRefreshBackoff.delete(oldest);
+      }
+    }
+    return result;
+  } finally {
+    if (shareFlight && mcpRefreshFlights.get(key) === pending) mcpRefreshFlights.delete(key);
+  }
+}
+
+async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: string, deps: {
+  fetch?: FetchLike;
+  lookup?: DnsLookupFn;
+  signal?: AbortSignal;
+  isHalted?: (owner: string) => boolean | Promise<boolean>;
+}): Promise<PublicConnection> {
   const deadline=AbortSignal.timeout(MCP_DISCOVERY_DEADLINE_MS);
   deps={...deps,signal:deps.signal?AbortSignal.any([deps.signal,deadline]):deadline};
   const loaded = await loadRegistry(userId, db);
