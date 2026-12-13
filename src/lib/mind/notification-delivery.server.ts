@@ -132,7 +132,9 @@ export async function mayDisplayScheduledPush(sql: Sql, owner: string, device: s
       and d.preference_revision=t.preference_revision
       and d.state in ('attempted','accepted','unknown') and d.attempted_at >= $4`, [owner, device, hash, new Date(now.getTime() - 310_000).toISOString()]);
   const prefs = deliveryPreferences(row?.preferences);
-  return Boolean(row && prefs && deliveryAllowed(row, prefs, now));
+  if (!row || !prefs || !deliveryAllowed(row, prefs, now, "push")) return false;
+  const currentNotice = (await targetNotices(sql, owner, prefs)).find(notice => digest(notice.id) === hash);
+  return Boolean(currentNotice && deliveryAllowed(currentNotice, prefs, now, "push"));
 }
 
 async function targetNotices(sql: Sql, owner: string, prefs: DeliveryPreferences) {
