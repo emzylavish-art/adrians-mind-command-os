@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock3, Gauge, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Clock3, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { getBearerToken } from "@/lib/auth/client";
 import { FinancialControls } from "@/components/mind/financial-controls";
 

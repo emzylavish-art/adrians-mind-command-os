@@ -218,14 +218,6 @@
 .nexus-root .nexus-freshness,
 .nexus-root .nexus-scene-title { font-variant-numeric: tabular-nums; }
 .nexus-root .nexus-persistence { display: grid; gap: 11px; border-color: rgb(16 185 129 / 24%); }
-.nexus-persistence-budget > div:first-child,
-.nexus-persistence-scale,
-.nexus-persistence-options label > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.nexus-persistence-budget > div:first-child span,
-.nexus-persistence-options label > span { color: #aab5ca; font-size: 11px; }
-.nexus-persistence-budget > div:first-child span { display: inline-flex; align-items: center; gap: 6px; }
-.nexus-persistence-budget strong { color: #eafaff; font: 600 13px var(--nexus-font-mono); font-variant-numeric: tabular-nums; }
-.nexus-persistence-budget input[type="range"] { width: 100%; accent-color: #22d3ee; }
 .nexus-persistence-scale { color: #71809c; font: 10px var(--nexus-font-mono); }
 .nexus-persistence-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .nexus-persistence-options label { display: grid; gap: 5px; min-width: 0; }
