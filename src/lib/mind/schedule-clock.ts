@@ -86,7 +86,7 @@ export function nextWeeklyClock(nowIso: string, timeZone: string, weekday: numbe
     const parts = partsAt(candidate);
     // The fall-back transition can contain the same wall-clock minute twice.
     // A weekly occurrence is once per local calendar date, not once per offset.
-    if (dateKey(parts) !== previousDate && WEEKDAYS[parts.weekday ?? ""] === weekday && parts.hour + ":" + parts.minute === desired) {
+    if (dateKey(parts) !== previousDate && selectedDays.has(WEEKDAYS[parts.weekday ?? ""] ?? -1) && parts.hour + ":" + parts.minute === desired) {
       return { at: candidate.toISOString(), zone: resolved.zone };
     }
   }
