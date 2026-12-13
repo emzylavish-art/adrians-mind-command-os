@@ -839,6 +839,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [settingsQuery, setSettingsQuery] = useState("");
   const [bitsPanel, setBitsPanel] = useState<HTMLDivElement | null>(null);
   const loopback = typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost");
+  const [activeId, setActiveId] = useState<string | null>(null);
   const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null, false, activeId);
   const applyAccessibility = (value: AccessibilityPreferences) => { document.documentElement.style.setProperty("--mind-text-scale", String(value.textScale / 100)); document.documentElement.dataset.contrast = value.contrast; document.documentElement.dataset.readingSpacing = value.spacing; };
   useEffect(() => { applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY))); return () => { document.documentElement.style.removeProperty("--mind-text-scale"); delete document.documentElement.dataset.contrast; delete document.documentElement.dataset.readingSpacing; }; }, [preferenceStorage]);
@@ -1135,7 +1136,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   });
   const [guide, setGuide] = useState<FirstStepsState>({ step: 0, dismissed: false });
   const [commandMode, setCommandMode] = useState<CommandMode>("ask");
-  const [activeId, setActiveId] = useState<string | null>(null);
   const [temporary, setTemporary] = useState(false);
   const draftOwner = account?.id ?? (loopback ? "dev-user" : null);
   const personalityKey = "amcos.default-style." + (draftOwner ?? "guest");
