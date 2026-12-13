@@ -20,7 +20,7 @@ export function scheduleRecurrenceLabel(job: ScheduleRecurrence): string | undef
   return minutes > 0 ? "Repeats every " + minutes + " minutes" : "Repeats on its configured interval";
 }
 function parts(key: string): { year: number; month: number; day: number } | null {
-  const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(key);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
   if (!match) return null;
   const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
   const date = new Date(Date.UTC(year, month - 1, day));
