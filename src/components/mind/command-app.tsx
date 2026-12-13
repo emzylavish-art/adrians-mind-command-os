@@ -84,6 +84,7 @@ import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
 import { WorkspaceControlCenter, ToolPermissionSettings } from "./workspace-control-center";
+import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import "./workspace-layout.css";
 import { getBearerToken, signOut } from "@/lib/auth/client";
@@ -6860,12 +6861,6 @@ ${message.content}`;
             <button type="button" className="nav-item min-h-11 px-3 text-left text-sm font-semibold" onClick={() => { setTemporary(false); setActiveId(null); setView("command"); setNavOpen(false); }}>New chat</button>
             <button type="button" className="nav-item min-h-11 px-3 text-left text-sm" onClick={() => { setTemporary(true); setActiveId(null); setView("command"); setNavOpen(false); }}>Temporary chat</button>
           </div>
-          <button type="button" title="Speak" aria-label="Speak" aria-current={speakStageOpen ? "page" : undefined} className={`nav-item mb-1 flex min-h-11 w-full items-center gap-3 rounded-2xl px-3 text-sm font-medium ${compactRail ? "justify-center px-0" : ""} ${speakStageOpen ? "nav-item-active" : "text-muted"}`} onClick={() => { openSpeakStage(); setNavOpen(false); closeMenus(); }}>
-            <Volume2 size={20} className="shrink-0" aria-hidden="true" />{!compactRail && "Speak"}
-          </button>
-          <button type="button" title="Control Center" aria-label="Control Center" aria-current={view === "controls" ? "page" : undefined} className={`nav-item mb-1 flex min-h-11 w-full items-center gap-3 rounded-2xl px-3 text-sm font-medium ${compactRail ? "justify-center px-0" : ""} ${view === "controls" ? "nav-item-active" : "text-muted"}`} onClick={() => { openControlCenter(); setNavOpen(false); closeMenus(); }}>
-            <Settings size={20} className="shrink-0" aria-hidden="true" />{!compactRail && "Control Center"}
-          </button>
           <button
             type="button"
             data-testid="nav-route-dashboard"
@@ -7046,6 +7041,19 @@ ${message.content}`;
             </div>
           )}
         </nav>
+        <WorkspaceShortcuts
+          inline
+          collapsed={compactRail}
+          onToggle={() => setRailCollapsed(value => !value)}
+          items={[
+            { id: "command", label: "Home", icon: Home, current: view === "command", open: () => { setView("command"); setNavOpen(false); } },
+            { id: "speak", label: "Speak", icon: Volume2, current: speakStageOpen, open: () => { openSpeakStage(); setNavOpen(false); } },
+            { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, current: view === "dashboard", open: () => { setView("dashboard"); setNavOpen(false); } },
+            { id: "controls", label: "Control Center", icon: Settings, current: view === "controls", open: () => { openControlCenter(); setNavOpen(false); } },
+            { id: "social", label: "Adrian Social", icon: MessageSquare, current: view === "social", open: openSocial },
+            ...[...NAV, ...MORE_NAV].map(item => ({ ...item, current: view === item.id, open: () => { setView(item.id); setNavOpen(false); closeMenus(); } })),
+          ]}
+        />
         <div className={`gpt-rail-foot shrink-0 bg-bg p-3 ${compactRail ? "flex flex-col items-center gap-2" : "flex items-center justify-between gap-3"}`}>
           <button
             type="button"
