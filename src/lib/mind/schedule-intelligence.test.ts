@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyWorkspace } from "./workspace.ts";
-import { emptyScheduleDiscovery, refreshScheduleDiscovery, setScheduleSuggestionStatus, updateScheduleDiscoverySettings } from "./schedule-intelligence.ts";
+import { emptyScheduleDiscovery, refreshScheduleDiscovery, scheduleDateTimeInput, scheduleDateTimeToIso, setScheduleSuggestionStatus, updateScheduleDiscoverySettings } from "./schedule-intelligence.ts";
 
 function withChats(messages: Array<{ id: string; content: string; at: string }>, options: { scope?: "disabled" | "all_non_archived" | "all" | "selected"; archived?: boolean } = {}) {
   const ws = emptyWorkspace();
@@ -222,4 +222,14 @@ test("current conversation scope fails closed when active conversation id is mis
   assert.equal(withoutId.scheduleDiscovery?.index.length, 0);
   const unavailable = refreshScheduleDiscovery(updateScheduleDiscoverySettings(base, { scope: "current_only", currentChatId: "missing" }), "2026-12-11T10:02:00.000Z");
   assert.equal(unavailable.scheduleDiscovery?.index.length, 0);
+});
+
+
+test("reminder approval converts valid zoned wall time and rejects invalid or nonexistent local times", () => {
+  assert.equal(scheduleDateTimeToIso("2026-03-08T02:30", "America/New_York"), null);
+  assert.equal(scheduleDateTimeToIso("2026-03-08T03:30", "America/New_York"), "2026-03-08T07:30:00.000Z");
+  assert.equal(scheduleDateTimeToIso("2026-02-31T12:00", "UTC"), null);
+  assert.equal(scheduleDateTimeToIso("2026-03-08T03:60", "UTC"), null);
+  assert.equal(scheduleDateTimeToIso("2026-03-08T03:30", "Not/AZone"), null);
+  assert.equal(scheduleDateTimeInput("2026-03-08T07:30:00.000Z", "America/New_York"), "2026-03-08T03:30");
 });
