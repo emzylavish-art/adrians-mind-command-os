@@ -193,7 +193,13 @@ export async function createAgentReadOnlyTools(
  * that snapshot before every model/tool step; this factory never reads an account
  * store or accepts an owner/project identifier from model arguments.
  */
-export function createAgentWorkspaceReadTools(workspace: Workspace): AgentExtraTool[] {
+type WorkspaceReadToolDeps = {
+  refresh?: () => Promise<Workspace>;
+  isHalted?: () => boolean | Promise<boolean>;
+};
+
+/** Revalidate owner-authorized workspace state and tool permissions immediately before each local read. */
+export function createAgentWorkspaceReadTools(workspace: Workspace, deps: WorkspaceReadToolDeps = {}): AgentExtraTool[] {
   const registry = createModuleCapabilityRegistry();
   const outputSchema = {
     type: "object",
@@ -276,14 +282,25 @@ export function createAgentWorkspaceReadTools(workspace: Workspace): AgentExtraT
         if (signal.aborted) return { ok: false, text: "The local workspace read was stopped before it ran." };
         const checked = validateArgs(definition.inputSchema, args);
         if (!checked.ok) return { ok: false, text: checked.error };
+        let currentWorkspace = workspace;
+        try {
+          if (deps.isHalted && await deps.isHalted()) return { ok: false, text: "Emergency stop is on. No workspace records were read." };
+          if (deps.refresh) currentWorkspace = await deps.refresh();
+          if (signal.aborted) return { ok: false, text: "The local workspace read was interrupted. No result was returned." };
+          if (deps.isHalted && await deps.isHalted()) return { ok: false, text: "Emergency stop is on. No workspace records were read." };
+        } catch {
+          return { ok: false, text: "The current owner workspace could not be verified. No records were read." };
+        }
+        if (currentWorkspace.halted === true) return { ok: false, text: "Emergency stop is on. No workspace records were read." };
+        if (currentWorkspace.toolPermissions?.[definition.name] === false) return { ok: false, text: "This tool is turned off for the workspace. Nothing was read." };
         const query = typeof checked.args.query === "string" ? checked.args.query : undefined;
-        const result = runLocalPlan(workspace, [{
+        const result = runLocalPlan(currentWorkspace, [{
           id: definition.name,
           tool: definition.localTool,
           ...(query ? { query } : {}),
         }], {
           autonomy: "automatic",
-          halted: workspace.halted === true,
+          halted: currentWorkspace.halted === true,
           tokens: { [definition.name]: `approve:${definition.name}` },
         });
         return { ok: result.ok, text: result.lines.join("\\n").slice(0, 4000) };
