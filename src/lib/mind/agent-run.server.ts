@@ -145,7 +145,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   try {
     const { databaseConfigured } = await import("./mcp/registry-store.ts");
     const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
-    connectedTools = await createAgentReadOnlyTools(userId, db);
+    connectedTools = await createAgentReadOnlyTools(userId, db, { isHalted: haltIsOn });
   } catch {
     // Owner-authorized local reads remain available; no unverified connector tools are advertised.
   }
