@@ -44,6 +44,10 @@ test("Hyperbrowser API key is encrypted, owner-scoped and cannot be removed whil
     "insert into mind_managed_browser_control(user_id,session_id,origin,phase,expires_at) values($1,$2,$3,'managed',now()+interval '5 minutes')",
     ["owner-a", id, "https://example.com"],
   );
+  const rotated = await saveOwnerHyperbrowserApiKey("owner-a", "hb_replacement_key_0123456789abcdef", { sql });
+  assert.equal(rotated.ok, false, "active browser sessions keep the API key needed to stop them");
+  assert.equal(await readOwnerHyperbrowserApiKey("owner-a", { sql }), "hb_test_key_0123456789abcdef");
+  assert.deepEqual(await saveOwnerHyperbrowserApiKey("owner-a", "hb_test_key_0123456789abcdef", { sql }), { ok: true });
   const denied = await removeOwnerHyperbrowserApiKey("owner-a", { sql });
   assert.equal(denied.ok, false);
   await sql.query("update mind_managed_browser_control set phase='closed' where user_id=$1 and session_id=$2", ["owner-a", id]);
