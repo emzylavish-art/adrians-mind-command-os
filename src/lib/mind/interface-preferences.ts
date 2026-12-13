@@ -58,11 +58,18 @@ export type Action = typeof KEY_COMMANDS[number]["id"];
 export const KEY_ACTIONS = KEY_COMMANDS.filter((command) => command.customizable).map((command) => [command.id, command.category, command.title, command.description] as const);
 
 export type Appearance = { accent: string; foreground: string; background: string; font: string };
-export type InterfacePrefs = { appearance: Appearance; sendKey: "enter" | "modified"; bindings: Partial<Record<Action, string>> };
+export type DefaultLandingPage = "command" | "dashboard" | "chat" | "research" | "agents" | "projects";
+export const DEFAULT_LANDING_PAGES: { value: DefaultLandingPage; label: string }[] = [
+  { value: "command", label: "Command home" }, { value: "dashboard", label: "Dashboard" },
+  { value: "chat", label: "Chat" }, { value: "research", label: "Research" },
+  { value: "agents", label: "Agents" }, { value: "projects", label: "Projects" },
+];
+export type InterfacePrefs = { appearance: Appearance; sendKey: "enter" | "modified"; bindings: Partial<Record<Action, string>>; defaultLandingPage: DefaultLandingPage };
 export const defaultAppearance: Appearance = { accent: "", foreground: "", background: "", font: "System" };
 export const defaultPrefs: InterfacePrefs = {
   appearance: defaultAppearance,
   sendKey: "enter",
+  defaultLandingPage: "command",
   bindings: {
     newChat: "Mod+Shift+O", branch: "Alt+Shift+J", background: "Mod+Enter", queue: "Alt+Shift+Q", commandPalette: "Mod+K",
     settings: "Alt+Shift+I", toggleSidebar: "Alt+Shift+B", searchChats: "Alt+Shift+F",
@@ -87,7 +94,7 @@ export function readInterface(storage: Pick<PreferenceStorage, "getItem">): Inte
       if (/^#[\da-f]{6}$/i.test(value.appearance?.[key] || "")) appearance[key] = value.appearance[key];
     }
     if (fonts.includes(value.appearance?.font)) appearance.font = value.appearance.font;
-    const prefs: InterfacePrefs = { appearance, bindings: {}, sendKey: value.sendKey === "modified" ? "modified" : "enter" };
+    const prefs: InterfacePrefs = { appearance, bindings: {}, sendKey: value.sendKey === "modified" ? "modified" : "enter", defaultLandingPage: DEFAULT_LANDING_PAGES.some(page => page.value === value.defaultLandingPage) ? value.defaultLandingPage : "command" };
     for (const [id] of KEY_ACTIONS) {
       const binding = typeof value.bindings?.[id] === "string" ? value.bindings[id] : defaultPrefs.bindings[id];
       if (binding === "") prefs.bindings[id] = "";
