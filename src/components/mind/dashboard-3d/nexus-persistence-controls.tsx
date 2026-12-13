@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } 
 import { getBearerToken } from "@/lib/auth/client";
 import type { FinancialSnapshot } from "@/lib/mind/financial-policy";
 import { emptyScheduleDiscovery, updateScheduleDiscoverySettings } from "@/lib/mind/schedule-intelligence";
-import type { ScheduleDiscoveryState, Workspace } from "@/lib/mind/types";
+import type { ScheduleDiscoverySettings, ScheduleDiscoveryState, Workspace } from "@/lib/mind/types";
 
 type Props = {
   ownerId: string;
@@ -85,12 +85,13 @@ export function NexusPersistenceControls({ ownerId, scheduleDiscovery, setWorksp
   const expired = Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now();
   const hasWindow = Number.isFinite(expiresAtMs);
   const scopeReady = settings.scope !== "disabled";
-  const active = settings.modelAssisted && scopeReady && !expired;
+  const active = settings.modelAssisted && !expired;
+  const paused = !settings.modelAssisted && hasWindow && !expired;
   const blocked = active && (state.modelStatus === "unavailable" || state.modelStatus === "error");
-  const statusLabel = !scopeReady ? "SCOPE REQUIRED" : expired ? "EXPIRED" : blocked ? "RUNTIME BLOCKED" : active ? "ARMED" : settings.modelAssisted ? "CHECK SETTINGS" : hasWindow ? "PAUSED" : "OFF";
+  const statusLabel = expired ? "EXPIRED" : settings.modelAssisted && !scopeReady ? "SCOPE REQUIRED" : blocked ? "RUNTIME BLOCKED" : active ? "ARMED" : paused ? "PAUSED" : "OFF";
   const committedToday = financial ? money(financial.totals.dayMicros) : "Unavailable";
   const dailyCap = financial?.policy.dailyLimitMicros ? money(financial.policy.dailyLimitMicros) : "No daily cap";
-  const updateSchedule = (patch: Partial<Workspace["scheduleDiscovery"] extends infer _T ? import("@/lib/mind/types").ScheduleDiscoverySettings : never>) => {
+  const updateSchedule = (patch: Partial<ScheduleDiscoverySettings>) => {
     setWorkspace(previous => updateScheduleDiscoverySettings(previous, patch));
     setNotice("Persistence settings saved to the owner workspace.");
   };
@@ -192,10 +193,9 @@ export function NexusPersistenceControls({ ownerId, scheduleDiscovery, setWorksp
       <div className="nexus-persistence-actions">
         {active
           ? <button type="button" className="nexus-button" onClick={pause}>Pause reviews</button>
-          : <button type="button" className="nexus-button nexus-button-primary" disabled={!scopeReady} onClick={arm}>{expired || !hasWindow ? "Start review window" : "Arm / renew window"}</button>}
-        {!active && settings.modelAssisted && hasWindow && !expired
-          ? <button type="button" className="nexus-button" disabled={!scopeReady} onClick={resume}>Resume reviews</button>
-          : null}
+          : paused
+            ? <button type="button" className="nexus-button nexus-button-primary" disabled={!scopeReady} onClick={resume}>Resume reviews</button>
+            : <button type="button" className="nexus-button nexus-button-primary" disabled={!scopeReady} onClick={arm}>{expired || !hasWindow ? "Start review window" : "Arm / renew window"}</button>}
         <button type="button" className="nexus-button nexus-button-danger" onClick={onOpenSafety}>Open emergency stop</button>
       </div>
 
