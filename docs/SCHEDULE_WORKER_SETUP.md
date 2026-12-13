@@ -23,7 +23,7 @@ Vercel Schedules path requests send `Authorization: Bearer <CRON_SECRET>`. The G
 
 Vercel Schedules is in public beta on all plans. The current connected Vercel team is on Hobby; Hobby includes 500 schedule creations and 5,000 runs per month. An hourly trigger is approximately 720 runs in a 30-day month, within that included run allowance. Pro and Enterprise usage is billed at $5 per million runs and $10 per million schedule creations. Verify the actual project and plan before activation.
 
-The repository is not currently linked to an Adrian's Mind OS project in the connected Vercel account. The checked-in configuration is therefore code-only until the owner links the existing project and authorizes deployment. No project was created and no deployment was performed as part of this change.
+The existing Vercel project `adrians-mind` has now been located in the connected account and is associated with this GitHub repository. Its latest observed Production deployment is from `main` at commit `59a440e`; the current PR branch has not been deployed. A Production/Preview `CRON_SECRET` environment-variable entry exists, but its value was deliberately not decrypted or inspected, so its length and validity are unverified. The project was not created, no deployment was performed, and schedule activation has not been claimed. Before relying on the worker, the owner must authorize release of the reviewed commit, confirm that `CRON_SECRET` contains at least 32 characters, and verify the `mind-os-hourly-worker` entry and successful executions in the Vercel Schedules dashboard.
 
 ## Execution boundary
 
