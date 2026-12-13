@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { authSchemaSupport, readAuthSchemaSupport } from "./auth-schema-gate.ts";
+import { authSchemaSupport, readAuthSchemaSupport, type AuthSchemaRow } from "./auth-schema-gate.ts";
 
 test("two-factor stays off unless both the column and table exist", () => {
   assert.deepEqual(authSchemaSupport(null), { available: false, core: false, twoFactor: false, twoFactorPartial: false, passkey: false });
@@ -27,7 +27,7 @@ test("a schema probe failure does not pretend the plugins are ready", async () =
 test("live auth schema probe recognizes the required Better Auth tables", async () => {
   const db = await PGlite.create();
   try {
-    const probe = (sql: string) => db.query(sql).then(result => ({ rows: result.rows }));
+    const probe = (sql: string) => db.query<Partial<AuthSchemaRow>>(sql).then(result => ({ rows: result.rows }));
     assert.equal((await readAuthSchemaSupport(probe)).core, false);
     await db.exec(await readFile(new URL("../../../migrations/0001_auth.sql", import.meta.url), "utf8"));
     const support = await readAuthSchemaSupport(probe);
