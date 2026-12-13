@@ -92,3 +92,78 @@ export function nextWeeklyClock(nowIso: string, timeZone: string, weekday: numbe
   }
   throw new Error("No valid weekly occurrence for the selected time.");
 }
+
+
+function localDateParts(date: Date, timeZone: string): { year: number; month: number; day: number } {
+  const parts = clockFormat(timeZone).formatToParts(date);
+  const get = (name: string) => Number(parts.find(part => part.type === name)?.value ?? 0);
+  return { year: get("year"), month: get("month"), day: get("day") };
+}
+
+export function clockDateParts(at: string, timeZone: string): { year: number; month: number; day: number } {
+  const resolved = clockZone(timeZone);
+  if (!resolved.ok) throw new Error(resolved.error);
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) throw new Error("The schedule has an invalid due time. Nothing was queued.");
+  return localDateParts(date, resolved.zone);
+}
+
+export function localClockInstant(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): string | null {
+  const resolved = clockZone(timeZone);
+  if (!resolved.ok) return null;
+  if (![year, month, day, hour, minute].every(Number.isInteger) || month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  const target = Date.UTC(year, month - 1, day, hour, minute);
+  const normalized = new Date(target);
+  if (normalized.getUTCFullYear() !== year || normalized.getUTCMonth() + 1 !== month || normalized.getUTCDate() !== day) return null;
+  let guess = target;
+  for (let index = 0; index < 4; index += 1) {
+    const parts = clockFormat(resolved.zone).formatToParts(new Date(guess));
+    const get = (name: string) => Number(parts.find(part => part.type === name)?.value ?? 0);
+    const represented = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
+    const correction = target - represented;
+    if (!correction) break;
+    guess += correction;
+  }
+  const finalDate = new Date(guess);
+  const finalParts = localDateParts(finalDate, resolved.zone);
+  const finalTime = clockFormat(resolved.zone).formatToParts(finalDate);
+  const get = (name: string) => Number(finalTime.find(part => part.type === name)?.value ?? 0);
+  if (finalParts.year !== year || finalParts.month !== month || finalParts.day !== day || get("hour") !== hour || get("minute") !== minute) return null;
+  return finalDate.toISOString();
+}
+
+function monthLength(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+export function nextMonthlyClock(nowIso: string, timeZone: string, dayOfMonth: number, hour: number, minute: number): { at: string; zone: string } {
+  const resolved = clockZone(timeZone);
+  if (!resolved.ok) throw new Error(resolved.error);
+  if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31 || !Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) throw new Error("Enter a valid monthly schedule day and time.");
+  const start = Date.parse(nowIso);
+  if (!Number.isFinite(start)) throw new Error("The schedule has an invalid due time. Nothing was queued.");
+  const local = localDateParts(new Date(start), resolved.zone);
+  for (let offset = 0; offset <= 14; offset += 1) {
+    const absolute = local.year * 12 + local.month - 1 + offset;
+    const year = Math.floor(absolute / 12), month = absolute % 12 + 1;
+    const day = Math.min(dayOfMonth, monthLength(year, month));
+    const candidate = localClockInstant(year, month, day, hour, minute, resolved.zone);
+    if (candidate && Date.parse(candidate) > start) return { at: candidate, zone: resolved.zone };
+  }
+  throw new Error("No valid monthly occurrence for the selected time.");
+}
+
+export function nextYearlyClock(nowIso: string, timeZone: string, month: number, dayOfMonth: number, hour: number, minute: number): { at: string; zone: string } {
+  const resolved = clockZone(timeZone);
+  if (!resolved.ok) throw new Error(resolved.error);
+  if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31 || !Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) throw new Error("Enter a valid yearly schedule date and time.");
+  const start = Date.parse(nowIso);
+  if (!Number.isFinite(start)) throw new Error("The schedule has an invalid due time. Nothing was queued.");
+  const local = localDateParts(new Date(start), resolved.zone);
+  for (let year = local.year; year <= local.year + 12; year += 1) {
+    const day = Math.min(dayOfMonth, monthLength(year, month));
+    const candidate = localClockInstant(year, month, day, hour, minute, resolved.zone);
+    if (candidate && Date.parse(candidate) > start) return { at: candidate, zone: resolved.zone };
+  }
+  throw new Error("No valid yearly occurrence for the selected time.");
+}
