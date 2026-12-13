@@ -82,7 +82,7 @@ export function NexusBottomTelemetry({ attention, totalRecords, knowledge, usage
     <button type="button" onClick={() => onNavigate("finance")}><Wallet size={16}/><span>Usage & spend</span><strong>Recorded</strong><small>{usage}</small></button>
     <button type="button" data-testid="nexus-attention-review" aria-label="Review attention records" onClick={onReviewAttention}><AlertTriangle size={16}/><span>Attention</span><strong>{attention}</strong><small>Review loaded records</small></button>
     <div className="nexus-freshness-wrap">
-      <button type="button" aria-expanded={freshnessOpen} aria-controls={freshnessOpen ? "nexus-freshness-drawer" : undefined} onClick={() => setFreshnessOpen(open => !open)}><Database size={16}/><span>Data freshness</span><strong>{checkedAt}</strong><small>Last source check · details</small></button>
+      <button type="button" data-testid="nexus-freshness-trigger" aria-expanded={freshnessOpen} aria-controls={freshnessOpen ? "nexus-freshness-drawer" : undefined} onClick={() => setFreshnessOpen(open => !open)}><Database size={16}/><span>Data freshness</span><strong>{checkedAt}</strong><small>Last source check · details</small></button>
       {freshnessOpen&&<div id="nexus-freshness-drawer" className="nexus-freshness-drawer" role="region" aria-label="Data freshness details">
         <div><span>Account snapshot</span><strong>{freshness.snapshot}</strong><small>Owner-scoped health and inventory</small></div>
         <div><span>Knowledge graph</span><strong>{freshness.knowledge}</strong><small>Granted Notion workspace data</small></div>
