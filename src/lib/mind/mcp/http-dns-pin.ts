@@ -21,6 +21,8 @@ export function isLocalHostname(host: string): boolean {
     || normalized.endsWith(".internal")
     || normalized.endsWith(".test")
     || normalized.endsWith(".invalid")
+    || normalized.endsWith(".home.arpa")
+    || normalized.endsWith(".lan")
     || !normalized.includes(".");
 }
 
