@@ -63,14 +63,22 @@ export function NexusOperationsPanels({ history, generatedAt, coverage, onNaviga
   </div>;
 }
 
-export function NexusBottomTelemetry({ attention, knowledge, usage, checkedAt, onNavigate }: {
-  attention: number; knowledge: string; usage: string; checkedAt: string; onNavigate: (id: string) => void;
+export function NexusBottomTelemetry({ attention, totalRecords, knowledge, usage, checkedAt, onNavigate, onRefreshKnowledge }: {
+  attention: number; totalRecords: number; knowledge: string; usage: string; checkedAt: string;
+  onNavigate: (id: string) => void; onRefreshKnowledge: () => void;
 }) {
+  const attentionShare = totalRecords ? Math.min(1, attention / totalRecords) : 0;
   return <section className="nexus-bottom-telemetry" aria-label="Bottom telemetry">
-    <button type="button" onClick={() => onNavigate("nexus")}><Cloud size={16}/><span>System weather</span><strong>{attention ? "Review" : "Evidence-led"}</strong><small>{attention} attention records</small></button>
-    <button type="button" onClick={() => onNavigate("knowledge")}><FolderOpen size={16}/><span>Knowledge</span><strong>{knowledge}</strong><small>Granted pages loaded</small></button>
+    <div className="nexus-weather-tile">
+      <button type="button" onClick={() => onNavigate("nexus")}><Cloud size={16}/><span>System weather</span><strong>{attention}/{totalRecords}</strong><small>Attention / loaded evidence</small></button>
+      <svg viewBox="0 0 44 44" role="img" aria-label={totalRecords ? Math.round(attentionShare * 100) + "% of loaded records need review" : "No evidence loaded"}>
+        <circle cx="22" cy="22" r="17" fill="none" stroke="#263246" strokeWidth="4"/>
+        <circle cx="22" cy="22" r="17" fill="none" stroke="#f59e0b" strokeWidth="4" strokeLinecap="round" strokeDasharray="106.8" strokeDashoffset={106.8 * (1 - attentionShare)} transform="rotate(-90 22 22)"/>
+      </svg>
+    </div>
+    <div className="nexus-knowledge-tile"><button type="button" onClick={() => onNavigate("knowledge")}><FolderOpen size={16}/><span>Knowledge</span><strong>{knowledge}</strong><small>Granted pages loaded</small></button><button type="button" className="nexus-knowledge-refresh" onClick={onRefreshKnowledge}>Re-sync</button></div>
     <button type="button" onClick={() => onNavigate("finance")}><Wallet size={16}/><span>Usage & spend</span><strong>Recorded</strong><small>{usage}</small></button>
-    <button type="button" onClick={() => onNavigate("controls")}><AlertTriangle size={16}/><span>Attention</span><strong>{attention}</strong><small>Loaded records</small></button>
+    <button type="button" onClick={() => onNavigate("controls")}><AlertTriangle size={16}/><span>Attention</span><strong>{attention}</strong><small>Review loaded records</small></button>
     <button type="button" onClick={() => onNavigate("infrastructure")}><Database size={16}/><span>Data freshness</span><strong>{checkedAt}</strong><small>Last source check</small></button>
   </section>;
 }
