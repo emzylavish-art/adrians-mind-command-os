@@ -37,7 +37,9 @@ async function handle(request: Request) {
     if (!body.profile || typeof body.profile !== "object" || Array.isArray(body.profile)) {
       return json({ error: "A profile object is required." }, 400);
     }
-    const encoded = JSON.stringify(body.profile);
+    const rawProfile = body.profile as Record<string, unknown>;
+    if (typeof rawProfile.name !== "string" || !rawProfile.name.trim()) return json({ error: "Enter a display name." }, 400);
+    const encoded = JSON.stringify(rawProfile);
     if (encoded.length > MAX_PROFILE_CHARS) return json({ error: "The profile is too large to save." }, 413);
     const profile = readWorkspaceProfile(encoded, defaultWorkspaceProfile("My workspace"));
     const validation = validateWorkspaceProfile(profile);
