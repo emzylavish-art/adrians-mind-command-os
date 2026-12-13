@@ -242,7 +242,7 @@ import {
 } from "@/lib/mind/voice/spam-guard";
 import { createCallHistory, type CallHistory } from "@/lib/mind/voice/voice-chat-turn";
 import type { Chat, Msg, Workspace, MemoryScope } from "@/lib/mind/types";
-import { refreshScheduleDiscovery, refreshScheduleDiscoveryForChats } from "@/lib/mind/schedule-intelligence";
+import { refreshScheduleDiscovery, refreshScheduleDiscoveryForChats, updateScheduleDiscoverySettings } from "@/lib/mind/schedule-intelligence";
 import { buildHandoffKey, chatBuildFiles, chatBuildImages, prepareChatBuildHandoff, workImageKey, type BuildSelection, type WorkImageRef, type WorkOriginalRef } from "@/lib/mind/kimi/build-handoff";
 import { appendBuildResultToChat, type BuildStoredResult } from "@/lib/mind/kimi/build-result";
 import { ChatBuildPicker } from "@/components/mind/chat-build-picker";
@@ -855,6 +855,10 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     const previous = scheduleIndexSnapshotRef.current?.ownerId === account.id ? scheduleIndexSnapshotRef.current : null;
     const settingsChanged = !previous || previous.settingsFingerprint !== scheduleSettingsFingerprint;
     const scope = ws.scheduleDiscovery?.settings.scope ?? "disabled";
+    if (scope === "current_only" && (ws.scheduleDiscovery?.settings.currentChatId ?? "") !== (activeId ?? "")) {
+      setWs(current => updateScheduleDiscoverySettings(current, { currentChatId: activeId ?? "" }));
+      return;
+    }
     if (scope === "disabled") {
       scheduleIndexSnapshotRef.current = { ownerId: account.id, settingsFingerprint: scheduleSettingsFingerprint, chats: new Map() };
       if (settingsChanged) setWs(current => refreshScheduleDiscovery(current, new Date().toISOString()));
@@ -884,7 +888,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     }
     if (changedChatIds.length === 0) return;
     setWs(current => refreshScheduleDiscoveryForChats(current, changedChatIds, new Date().toISOString()));
-  }, [ready, account?.id, account?.isDevFallback, ws.chats, scheduleSettingsFingerprint, setWs]);
+  }, [ready, account?.id, account?.isDevFallback, activeId, ws.chats, scheduleSettingsFingerprint, setWs]);
   const applyAccessibility = (value: AccessibilityPreferences) => { document.documentElement.style.setProperty("--mind-text-scale", String(value.textScale / 100)); document.documentElement.dataset.contrast = value.contrast; document.documentElement.dataset.readingSpacing = value.spacing; };
   useEffect(() => { applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY))); return () => { document.documentElement.style.removeProperty("--mind-text-scale"); delete document.documentElement.dataset.contrast; delete document.documentElement.dataset.readingSpacing; }; }, [preferenceStorage]);
   const router = useRouter();
