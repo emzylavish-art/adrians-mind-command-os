@@ -121,6 +121,7 @@ export async function createAgentReadOnlyTools(
         execute: async (args, signal) => {
           if (signal.aborted) return { ok: false, text: "The request was stopped before the connected tool ran." };
           const latest = (await list(db, ownerId)).find((item) => item.id === connection.id);
+          if (signal.aborted) return { ok: false, text: "The request was stopped before the connected tool ran." };
           const currentOperation = latest?.operations.find((item) => item.name === operation.name);
           if (!latest || latest.enabled !== true || latest.state !== "ready" ||
               (latest.auth === "bearer" && latest.hasToken !== true) ||
