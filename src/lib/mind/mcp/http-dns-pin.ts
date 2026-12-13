@@ -19,6 +19,28 @@ export function isLocalHostname(host: string): boolean {
  * True for private, loopback, link-local, CGNAT, unspecified, multicast and
  * IPv4-mapped literals. Hostnames that are not IP literals return false.
  */
+function ipv6Words(host: string): number[] | null {
+  let source = host.toLowerCase();
+  const dotted = /(\\d{1,3}(?:\\.\\d{1,3}){3})$/.exec(source);
+  if (dotted) {
+    const octets = dotted[1].split(".").map(Number);
+    if (octets.some(value => !Number.isInteger(value) || value < 0 || value > 255)) return null;
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    source = source.slice(0, dotted.index) + high + ":" + low;
+  }
+  const halves = source.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - left.length - right.length;
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) return null;
+  const parts = [...left, ...Array(missing).fill("0"), ...right];
+  if (parts.length !== 8) return null;
+  const words = parts.map(part => /^[0-9a-f]{1,4}$/.test(part) ? Number.parseInt(part, 16) : Number.NaN);
+  return words.every(Number.isFinite) ? words : null;
+}
+
 export function isPrivateAddressLiteral(hostname: string): boolean {
   let host = hostname.toLowerCase();
   if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
@@ -47,6 +69,14 @@ export function isPrivateAddressLiteral(hostname: string): boolean {
       return isPrivateAddressLiteral([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."));
     }
     return true;
+  }
+  const words = ipv6Words(host);
+  if (!words) return true;
+  if (words[0] === 0x64 && words[1] === 0xff9b && words.slice(2, 6).every(word => word === 0)) {
+    const embeddedIPv4 = [
+      words[6] >> 8, words[6] & 0xff, words[7] >> 8, words[7] & 0xff,
+    ].join(".");
+    return isPrivateAddressLiteral(embeddedIPv4);
   }
   return /^(fc|fd|fe[89ab]|ff)/.test(host)
     || /^2001:(?:0|2|10|20|db8):/.test(host)
