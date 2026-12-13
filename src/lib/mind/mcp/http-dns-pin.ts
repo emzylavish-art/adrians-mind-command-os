@@ -1,6 +1,6 @@
 /**
  * DNS resolve + pin for external HTTP MCP servers.
- * Refuse if ANY resolved address is private/loopback/link-local/ULA/metadata;
+ * Refuse if ANY resolved address is private, reserved, documentation, loopback, link-local, ULA or metadata;
  * pin the TCP connection to a validated public IP so a later DNS answer cannot
  * swap in a private target (DNS rebinding).
  */
