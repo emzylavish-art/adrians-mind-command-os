@@ -119,8 +119,8 @@ try{
   const label=scene.getByTestId("nexus-spatial-node-agents");await label.waitFor();
   const xy=await label.evaluate(el=>({x:Number(el.dataset.nodeX),y:Number(el.dataset.nodeY)}));
   assert.ok(Number.isFinite(xy.x)&&Number.isFinite(xy.y));
-  // Click the mesh centre, rather than the projected text button, to exercise raycasting.
-  await scene.locator("canvas").click({position:xy});
+  // Click the mesh centre on the canvas. The projected label is a separate overlay that intentionally wins Playwright hit-testing; force dispatches the pointer to the canvas at the same measured mesh coordinates so the renderer raycast path is exercised.
+  await scene.locator("canvas").click({position:xy,force:true});
   await nexus.getByRole("heading",{name:"Agents World",exact:true}).waitFor({timeout:10000});
   await page.waitForTimeout(650);await snap(page,"nexus-owner-agents-world");
   await nexus.getByTestId("nexus-enter-agent:research").click();await nexus.getByRole("heading",{name:"Research agent · fixture World",exact:true}).waitFor();
