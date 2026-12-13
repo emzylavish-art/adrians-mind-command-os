@@ -15,6 +15,7 @@ import { useDashboardStatus } from "./dashboard-3d/use-dashboard-status";
 import { useWorkspaceGraph } from "./dashboard-3d/use-workspace-graph";
 import type { NexusCameraPose } from "@/lib/mind/dashboard/nexus-visual-model";
 import { NexusCanvas } from "./dashboard-3d/nexus-canvas";
+import { NexusConstellation2D } from "./dashboard-3d/nexus-constellation-2d";
 import { NexusPersistenceControls } from "./dashboard-3d/nexus-persistence-controls";
 import { NexusOperationsPanels, NexusBottomTelemetry } from "./dashboard-3d/nexus-operations-panels";
 import { useNexusWatch } from "./dashboard-3d/use-nexus-watch";
@@ -174,6 +175,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const publicData=fleet.state.status==="ready"?fleet.state.data:null;
   const [navigation,setNavigation]=useState<string[]>(["nexus"]),[query,setQuery]=useState(""),[graphics,setGraphics]=useState(true);
   const [filter,setFilter]=useState<NexusFilter>("all"),[expanded,setExpanded]=useState(false);
+  const [mapMode,setMapMode]=useState<"3d"|"2d">("3d");
   const [filterOpen,setFilterOpen]=useState(false);
   const filterRef=useRef<HTMLDivElement>(null);
   const [analysis,setAnalysis]=useState(false),[analysisFilter,setAnalysisFilter]=useState<NexusAnalyticsFilter>(DEFAULT_ANALYSIS_FILTER),[analysisDimension,setAnalysisDimension]=useState<DimensionId|null>(null);
@@ -207,7 +209,8 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
       if(["all","attention","active","observed","saved","unknown"].includes(requestedState??""))setFilter(requestedState as NexusFilter);
       const requestedMode=params.get("nexusMode");
       if(requestedMode==="list"){setGraphics(false);setAnalysis(false);}
-      if(requestedMode==="panels"){setGraphics(true);setAnalysis(false);}
+      if(requestedMode==="panels"){setGraphics(true);setAnalysis(false);setMapMode("3d");}
+      if(requestedMode==="2d"){setGraphics(true);setAnalysis(false);setMapMode("2d");}
       if(requestedMode==="analytics"){setAnalysis(true);setExpanded(false);}
     };
     if(!urlStateRestored.current){restoreFromUrl();urlStateRestored.current=true;}
@@ -220,9 +223,9 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     const url=new URL(window.location.href);
     if(destination==="nexus")url.searchParams.delete("nexusWorld");else url.searchParams.set("nexusWorld",destination);
     if(filter==="all")url.searchParams.delete("nexusState");else url.searchParams.set("nexusState",filter);
-    url.searchParams.set("nexusMode",analysis?"analytics":graphics?"panels":"list");
+    url.searchParams.set("nexusMode",analysis?"analytics":!graphics?"list":mapMode==="2d"?"2d":"panels");
     window.history.replaceState(window.history.state,"",url.pathname+url.search+url.hash);
-  },[destination,filter,graphics,analysis]);
+  },[destination,filter,graphics,analysis,mapMode]);
   const searchText=query.trim().slice(0,120);
   const metadataCurrent=ownerId&&metadata?.query===searchText?metadata:null;
   useEffect(()=>{
@@ -368,7 +371,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
         {filterOpen&&<div id="nexus-evidence-filter-options" className="nexus-filter-options" role="listbox" aria-label="Evidence states">
           {([["all","All states"],["attention","Attention"],["active","Recorded active"],["observed","Observed"],["saved","Saved"],["unknown","Unverified"]] as const).map(([value,label])=><button key={value} type="button" role="option" aria-selected={filter===value} onClick={()=>{setFilter(value);setFilterOpen(false);}}>{label}{filter===value?<span aria-hidden="true">✓</span>:null}</button>)}
         </div>}
-      </div><button type="button" disabled={busy||fleet.refreshing} onClick={()=>{refresh();void fleet.refresh();if(ownerId)notion.refresh();}}><RefreshCw size={16}/>{busy||fleet.refreshing?"Checking…":"Refresh"}</button>{ownerId&&<div className="nxa-mode" role="group" aria-label="Dashboard mode"><button type="button" aria-pressed={!analysis} onClick={()=>setAnalysis(false)}><Network size={15}/> Spatial</button><button type="button" aria-pressed={analysis} onClick={()=>{setAnalysis(true);setExpanded(false);}}><ChartNoAxesCombined size={15}/> Analytics</button></div>}<button type="button" aria-label={graphics?"List mode":"Panels mode"} title={graphics?"Switch to telemetry table":"Switch to world panels"} aria-pressed={!graphics} onClick={()=>{setAnalysis(false);setGraphics(v=>!v);}}>{graphics?<List size={16}/>:<Network size={16}/>} {graphics?"List":"Panels"}</button><button type="button" aria-pressed={supportOpen} onClick={()=>{setExpanded(false);setSupportOpen(v=>!v);}}><Layers3 size={16}/> Panels</button>{graphics&&!analysis&&<button type="button" aria-pressed={expanded} onClick={()=>setExpanded(v=>!v)} title={expanded?"Restore panels":"Expand 3D scene"} aria-label={expanded?"Restore panels":"Expand 3D scene"}>{expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>}{ownerId&&<button type="button" className="nexus-stop" onClick={()=>{setExpanded(false);setSupportOpen(true);requestAnimationFrame(()=>{safetyRef.current?.scrollIntoView({block:"center"});safetyRef.current?.querySelector("button")?.focus({preventScroll:true});});}}><ShieldAlert size={16}/> Safety</button>}</div>
+      </div><button type="button" disabled={busy||fleet.refreshing} onClick={()=>{refresh();void fleet.refresh();if(ownerId)notion.refresh();}}><RefreshCw size={16}/>{busy||fleet.refreshing?"Checking…":"Refresh"}</button>{ownerId&&<div className="nxa-mode" role="group" aria-label="Dashboard mode"><button type="button" aria-pressed={!analysis} onClick={()=>setAnalysis(false)}><Network size={15}/> Spatial</button><button type="button" aria-pressed={analysis} onClick={()=>{setAnalysis(true);setExpanded(false);}}><ChartNoAxesCombined size={15}/> Analytics</button></div>{graphics&&!analysis&&<div className="nxa-mode" role="group" aria-label="Spatial map rendering"><button type="button" aria-label="3D map" aria-pressed={mapMode==="3d"} onClick={()=>{setMapMode("3d");setExpanded(false);}}>3D</button><button type="button" aria-label="2D map" aria-pressed={mapMode==="2d"} onClick={()=>{setMapMode("2d");setExpanded(false);}}>2D</button></div>}}<button type="button" aria-label={graphics?"List mode":"Panels mode"} title={graphics?"Switch to telemetry table":"Switch to world panels"} aria-pressed={!graphics} onClick={()=>{setAnalysis(false);setGraphics(v=>!v);}}>{graphics?<List size={16}/>:<Network size={16}/>} {graphics?"List":"Panels"}</button><button type="button" aria-pressed={supportOpen} onClick={()=>{setExpanded(false);setSupportOpen(v=>!v);}}><Layers3 size={16}/> Panels</button>{graphics&&!analysis&&<button type="button" aria-pressed={expanded} onClick={()=>setExpanded(v=>!v)} title={expanded?"Restore panels":"Expand 3D scene"} aria-label={expanded?"Restore panels":"Expand 3D scene"}>{expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>}{ownerId&&<button type="button" className="nexus-stop" onClick={()=>{setExpanded(false);setSupportOpen(true);requestAnimationFrame(()=>{safetyRef.current?.scrollIntoView({block:"center"});safetyRef.current?.querySelector("button")?.focus({preventScroll:true});});}}><ShieldAlert size={16}/> Safety</button>}</div>
     </div>
     {favorites.length>0&&<div className="nexus-favorites" aria-label="Pinned worlds">{favorites.map(id=>{const w=NEXUS_WORLDS.find(world=>world.id===id)!;return <button key={id} type="button" onClick={()=>navigate(id)}><span style={{background:w.color}}/>{w.name}</button>})}</div>}
     {identityRejected&&<div className="nexus-panel" role="alert">Private sources were cleared after an account verification mismatch. <button type="button" onClick={refresh}>Recheck account</button></div>}
@@ -376,7 +379,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     {(analysisFilter.provider||analysisFilter.project||analysisFilter.agent)&&<div className="nxa-filter-notice">Analytical entity filters are linked to the spatial scene. Global search can still find any authorized record. <button type="button" onClick={()=>setAnalysisFilter({...DEFAULT_ANALYSIS_FILTER,state:filter})}>Clear entity filters</button></div>}
     <div className="nexus-grid" data-expanded={expanded&&graphics&&!analysis} data-support={supportOpen} data-analysis={analysis}>
       <div className="nexus-main">
-        {analysis&&ownerId?<NexusAnalyticsPanel input={analyticInput} preferredDimension={analysisDimension} onDimension={setAnalysisDimension} onFilter={f=>{setAnalysisFilter(f);setFilter(f.state as NexusFilter);}} onNavigate={navigate} onSpatial={()=>setAnalysis(false)}/>:graphics&&<NexusCanvas scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions}/> }
+        {analysis&&ownerId?<NexusAnalyticsPanel input={analyticInput} preferredDimension={analysisDimension} onDimension={setAnalysisDimension} onFilter={f=>{setAnalysisFilter(f);setFilter(f.state as NexusFilter);}} onNavigate={navigate} onSpatial={()=>setAnalysis(false)}/>:graphics?(mapMode==="2d"?<NexusConstellation2D scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId}/>:<NexusCanvas scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions}/>):null}
         {query&&renderRecords()}
         <div className="nexus-stats" aria-label="Operational metrics">{counts.map(({name,value,detail,trend,Icon,tone})=><div className="nexus-stat" data-tone={tone} key={name}><span className="nexus-stat-icon"><Icon size={19}/></span><div><span className="nexus-small">{name}</span><strong>{value}</strong><span className="nexus-micro">{detail}</span><KpiSparkline values={trend} label={name+" trend across twelve two-hour bins; last 24 hours; retained evidence only"}/></div></div>)}</div>
 <NexusOperationsPanels history={snapshot?.health?.history??[]} generatedAt={snapshot?.health?.generatedAt} coverage={coverage} onNavigate={navigate}/>
