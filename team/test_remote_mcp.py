@@ -18,14 +18,18 @@ def config_entry(**overrides):
 
 
 class FakeResponse:
-    def __init__(self, status=200, body=None):
+    def __init__(self, status=200, body=None, headers=None):
         self.status = status
         self.body = body if body is not None else json.dumps({
             "jsonrpc": "2.0", "id": 1, "result": {"ok": True}
         }).encode("utf-8")
+        self.headers = {key.lower(): value for key, value in (headers or {}).items()}
 
     def getheader(self, name):
-        return str(len(self.body)) if name.lower() == "content-length" else None
+        key = name.lower()
+        if key == "content-length":
+            return str(len(self.body))
+        return self.headers.get(key)
 
     def read(self, limit):
         return self.body[:limit]
@@ -34,6 +38,7 @@ class FakeResponse:
 class FakeConnection:
     instances = []
     response = FakeResponse()
+    responses = []
 
     def __init__(self, hostname, port, pinned_address, timeout):
         self.hostname = hostname
@@ -48,6 +53,8 @@ class FakeConnection:
         self.request_args = (method, path, body, headers)
 
     def getresponse(self):
+        if FakeConnection.responses:
+            return FakeConnection.responses.pop(0)
         return FakeConnection.response
 
     def close(self):
@@ -58,6 +65,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
     def setUp(self):
         FakeConnection.instances = []
         FakeConnection.response = FakeResponse()
+        FakeConnection.responses = []
 
     def test_disabled_server_is_blocked(self):
         with self.assertRaises(remote_mcp.RemoteMCPError):
@@ -144,6 +152,34 @@ class RemoteMCPConfigTests(unittest.TestCase):
         self.assertEqual((method, path), ("POST", "/rpc?version=1"))
         self.assertEqual(headers["Authorization"], "Bearer secret-token")
         self.assertTrue(connection.closed)
+
+    def test_streamable_http_session_headers_are_forwarded_after_initialize(self):
+        FakeConnection.responses = [
+            FakeResponse(body=json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}).encode(),
+                         headers={"Mcp-Session-Id": "session-123", "MCP-Protocol-Version": "2025-03-26"}),
+            FakeResponse(status=202, body=b""),
+            FakeResponse(body=json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "read"}]}}).encode()),
+        ]
+        with patch.object(remote_mcp, "_server", return_value=(
+            "https://mcp.example/tools", "secret", config_entry()["servers"]["demo"]
+        )), patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \\
+                patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
+            result = remote_mcp.list_tools("demo")
+        self.assertEqual(result["count"], 1)
+        self.assertNotIn("Mcp-Session-Id", FakeConnection.instances[0].request_args[3])
+        for connection in FakeConnection.instances[1:]:
+            headers = connection.request_args[3]
+            self.assertEqual(headers["Mcp-Session-Id"], "session-123")
+            self.assertEqual(headers["MCP-Protocol-Version"], "2025-03-26")
+
+    def test_post_accepts_json_rpc_response_in_event_stream(self):
+        payload = {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
+        body = ("event: message\\ndata: " + json.dumps(payload) + "\\n\\n").encode()
+        FakeConnection.response = FakeResponse(body=body, headers={"Content-Type": "text/event-stream"})
+        with patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \\
+                patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
+            result = remote_mcp._post("https://mcp.example/rpc", "secret", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        self.assertEqual(result, {"ok": True})
 
     def test_post_refuses_redirect_without_following(self):
         FakeConnection.response = FakeResponse(status=302, body=b"")
