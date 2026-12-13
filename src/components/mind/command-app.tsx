@@ -7261,7 +7261,7 @@ ${message.content}`;
                       ownerId={draftOwner}
                       onOpenSafety={() => {
                         setControlsOpen(false);
-                        setView("command");
+                        setView("dashboard");
                         requestAnimationFrame(() => {
                           const panel = document.querySelector('[data-testid="nexus-emergency-control"]');
                           panel?.scrollIntoView({ block: "center" });
