@@ -7,6 +7,8 @@ import {
   setScheduleSuggestionStatus, updateScheduleDiscoverySettings,
 } from "@/lib/mind/schedule-intelligence";
 
+const WEEKDAY_OPTIONS = [{ label: "Sun", value: 0 }, { label: "Mon", value: 1 }, { label: "Tue", value: 2 }, { label: "Wed", value: 3 }, { label: "Thu", value: 4 }, { label: "Fri", value: 5 }, { label: "Sat", value: 6 }];
+
 export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }: {
   ws: Workspace; setWs: (updater: (prev: Workspace) => Workspace) => void; activeChatId?: string | null; onAskAdrian?: (prompt: string) => void;
 }) {
@@ -31,6 +33,8 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
   const [descriptions, setDescriptions] = useState<Record<string, string>>({});
   const [timeZones, setTimeZones] = useState<Record<string, string>>({});
   const [recurrences, setRecurrences] = useState<Record<string, number>>({});
+  const [selectedWeekdays, setSelectedWeekdays] = useState<Record<string, number[]>>({});
+  const [customIntervals, setCustomIntervals] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
   const pending = state.suggestions.filter(item => item.status === "pending");
   const selectable = ws.chats.filter(chat => !chat.temporary).sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
@@ -54,11 +58,15 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
     const dueAt = scheduleDateTimeToIso(value, timeZone);
     if (!dueAt) { setError("Enter a valid IANA time zone and date/time before approving this reminder."); return; }
     if (Date.parse(dueAt) <= Date.now()) { setError("Choose a future date and time before approving this reminder."); return; }
+    const recurrenceChoice = recurrences[suggestionId] ?? 0;
+    const recurrenceMinutes = recurrenceChoice === 10081 ? 10_080 : recurrenceChoice === 10082 ? customIntervals[suggestionId] ?? 30 : recurrenceChoice;
+    const recurrenceDays = recurrenceChoice === 10081 ? selectedWeekdays[suggestionId] ?? [] : [];
+    if (recurrenceChoice === 10081 && !recurrenceDays.length) { setError("Select at least one weekday for this reminder."); return; }
     const now = new Date().toISOString();
     const title = (titles[suggestionId] ?? suggestion.title).trim();
     if (!title) { setError("Give this reminder a title before approving it."); return; }
     setWs(previous => {
-      const created = addReminderSchedule(previous, title, dueAt, timeZone, descriptions[suggestionId] ?? suggestion.description, suggestion.id, now, recurrences[suggestionId] ?? 0);
+      const created = addReminderSchedule(previous, title, dueAt, timeZone, descriptions[suggestionId] ?? suggestion.description, suggestion.id, now, recurrenceMinutes, recurrenceDays);
       if (!created.ok) { setError(created.error); return previous; }
       setError("");
       return setScheduleSuggestionStatus(created.ws, suggestionId, "approved", now, created.job.id);
@@ -162,6 +170,8 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
         {pending.map(suggestion => {
           const timeZone = timeZones[suggestion.id] ?? suggestion.timeZone;
           const input = edits[suggestion.id] ?? scheduleDateTimeInput(suggestion.dueAt, timeZone);
+          const recurrence = recurrences[suggestion.id] ?? 0;
+          const days = selectedWeekdays[suggestion.id] ?? [];
           return <li key={suggestion.id} className="rounded-panel border border-line p-3">
             <div className="flex flex-wrap items-center gap-2">
               <p className="font-semibold">{suggestion.title}</p>
@@ -189,10 +199,12 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <label className="mt-3 block text-xs font-semibold text-muted">Repeat
-                <select aria-label={"Reminder recurrence for " + suggestion.title} value={recurrences[suggestion.id] ?? 0} onChange={event => setRecurrences(prev => ({ ...prev, [suggestion.id]: Number(event.target.value) }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg">
-                  <option value={0}>Does not repeat</option><option value={1440}>Every day</option><option value={10080}>Every week</option>
+                <select aria-label={"Reminder recurrence for " + suggestion.title} value={recurrence} onChange={event => setRecurrences(prev => ({ ...prev, [suggestion.id]: Number(event.target.value) }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg">
+                  <option value={0}>Does not repeat</option><option value={60}>Every hour</option><option value={1440}>Every day</option><option value={10080}>Every week</option><option value={10081}>Selected weekdays</option><option value={10082}>Custom interval</option>
                 </select>
               </label>
+              {recurrence === 10081 ? <fieldset className="mt-2 w-full rounded-panel border border-line p-2"><legend className="px-1 text-xs font-semibold text-muted">Repeat on</legend><div className="flex flex-wrap gap-3">{WEEKDAY_OPTIONS.map(day => <label key={day.value} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={days.includes(day.value)} onChange={event => setSelectedWeekdays(prev => ({ ...prev, [suggestion.id]: event.target.checked ? [...new Set([...(prev[suggestion.id] ?? []), day.value])].sort((a,b) => a-b) : (prev[suggestion.id] ?? []).filter(value => value !== day.value) }))} />{day.label}</label>)}</div></fieldset> : null}
+              {recurrence === 10082 ? <label className="mt-2 block w-full text-xs font-semibold text-muted">Repeat every (minutes)<input type="number" min={5} max={10079} step={1} value={customIntervals[suggestion.id] ?? 30} onChange={event => setCustomIntervals(prev => ({ ...prev, [suggestion.id]: Number(event.target.value) }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" /></label> : null}
               <button type="button" disabled={ws.halted || !input} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" onClick={() => approve(suggestion.id)}>Approve reminder</button>
               <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-sm" disabled={!onAskAdrian} onClick={() => onAskAdrian?.([
                 "Review this schedule suggestion using the quoted source evidence.",
