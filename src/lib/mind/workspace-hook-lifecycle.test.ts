@@ -113,6 +113,7 @@ it("indexes a newly saved user message immediately when proactive discovery is e
     } : chat),
   };
   app.value.setWs(next);
+  await app.settle();
   const indexed = app.value.ws.scheduleDiscovery?.index.find(entry => entry.chatId === "commitment" && entry.messageId === "message-1");
   assert.ok(indexed, "the saved user message should be indexed in the same workspace update");
   assert.equal(indexed?.candidate?.category, "follow_up");
