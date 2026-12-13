@@ -136,6 +136,7 @@ try{
    await freshnessButton.click();
    await nexus.getByRole("button",{name:"Review attention records",exact:true}).click();
    assert.equal((await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).innerText()).trim(),"Attention");
+   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusState")==="attention"&&new URL(location.href).searchParams.get("nexusList")==="records");
    assert.ok(await nexus.getByTestId("nexus-records-table").isVisible(),"Attention review must show actual records, not only world summaries");
    await nexus.getByRole("button",{name:"Panels mode",exact:true}).click();
    await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).click();
@@ -169,6 +170,7 @@ try{
   await nexus.getByRole("button",{name:"List mode"}).click();
   const listTabs=nexus.getByRole("group",{name:"List content"});
   await listTabs.getByRole("button",{name:"Worlds",exact:true}).click();
+  await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusList")==="worlds");
   const table=nexus.getByTestId("nexus-worlds-table");
   await table.waitFor({timeout:10000});
   assert.equal(await table.locator("tbody tr").count(),18,"Explore Worlds must list all 18 worlds");
