@@ -4,6 +4,7 @@ import test from "node:test";
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
 import { createHyperbrowserCloudWorker, readOwnerHyperbrowserApiKey, removeOwnerHyperbrowserApiKey, saveOwnerHyperbrowserApiKey } from "./hyperbrowser-cloud.server.ts";
+import { encryptSecret } from "./connectors/crypto.ts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 
 function sqlAdapter(db: PGlite | Transaction): Sql {
@@ -151,6 +152,59 @@ test("hosted cloud session starts without a worker URL, blocks external top-leve
   assert.equal(stored.length, 0);
   assert.ok(apiCalls.some(call => call.method === "PUT" && call.url.endsWith("/api/session/provider-session-01/stop")));
   assert.ok(unrouteCalls >= 1, "temporary navigation guard is removed after each browser action");
+});
+
+test("manual takeover rejects an invalid saved live URL while recovery can refresh it", async t => {
+  const previous = process.env.CONNECTOR_TOKEN_SECRET;
+  process.env.CONNECTOR_TOKEN_SECRET = "mind-os-test-secret-with-sufficient-length";
+  t.after(() => { if (previous === undefined) delete process.env.CONNECTOR_TOKEN_SECRET; else process.env.CONNECTOR_TOKEN_SECRET = previous; });
+  const sql = await setup(t);
+  await sql.query("insert into mind_snapshot(user_id,payload) values($1,'{}'::jsonb)", ["owner-live-url"]);
+  const apiCalls: string[] = [];
+  const liveUrl = "https://app.hyperbrowser.ai/live?token=refreshed-owner-session";
+  const wsEndpoint = "wss://connect.hyperbrowser.ai/?sessionId=provider-session-live-url";
+  const request = async (method: string, url: URL) => {
+    apiCalls.push(method + " " + url.pathname);
+    if (method === "POST" && url.pathname === "/api/session") {
+      return { status: 200, ok: true, data: { id: "provider-session-live-url", status: "active", wsEndpoint, liveUrl } };
+    }
+    if (method === "GET" && url.pathname === "/api/session/provider-session-live-url") {
+      return { status: 200, ok: true, data: { status: "active", liveUrl } };
+    }
+    if (method === "PUT" && url.pathname.endsWith("/stop")) return { status: 200, ok: true, data: {} };
+    return { status: 404, ok: false, data: {} };
+  };
+  const page = {
+    setDefaultTimeout: () => undefined, url: () => "https://example.com/",
+    goto: async () => undefined, screenshot: async () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    waitForLoadState: async () => undefined,
+  } as unknown as Page;
+  const context = {
+    pages: () => [page], newPage: async () => page,
+    route: async () => undefined, unroute: async () => undefined,
+  } as unknown as BrowserContext;
+  const browser = { contexts: () => [context], newContext: async () => context, close: async () => undefined } as unknown as Browser;
+  const worker = createHyperbrowserCloudWorker({
+    sql, owner: "owner-live-url", apiKey: "hb_test_key_0123456789abcdef",
+    dependencies: { request, connect: async () => browser },
+  });
+  const id = "44444444-5555-4666-8777-888888888888";
+  const started = await worker(id, { action: "start" }, "https://example.com", undefined, "starting", "https://example.com");
+  assert.equal(started.phase, "managed");
+
+  const invalidCiphertext = encryptSecret("https://evil.example/live?token=not-owner-controlled").ciphertext;
+  await sql.query(
+    "update mind_hyperbrowser_cloud_sessions set live_url_enc=$3 where user_id=$1 and worker_session_id=$2",
+    ["owner-live-url", id, invalidCiphertext],
+  );
+  await assert.rejects(
+    () => worker(id, { action: "takeover" }, undefined, undefined, "managed", "https://example.com"),
+    /live-view URL is invalid/,
+  );
+
+  const recovered = await worker(id, { action: "recover" }, undefined, undefined, "managed", "https://example.com");
+  assert.equal(recovered.phase, "managed");
+  assert.ok(apiCalls.includes("GET /api/session/provider-session-live-url"));
 });
 
 test("stop confirms provider shutdown when saved browser endpoints cannot be decrypted", async t => {
