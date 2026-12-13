@@ -128,6 +128,19 @@ try{
   assert.ok(chartBox&&visibilityBox);
   const chartRatio=chartBox.width/visibilityBox.width;
   assert.ok(chartRatio>1.3&&chartRatio<1.55,"Operations chart and visibility panel must retain the 7:5 layout");
+  const windows=operations.getByRole("group",{name:"Operations time window"});
+  assert.equal(await windows.getByRole("button").count(),3,"Operations chart must offer 24h, 12h and 6h windows");
+  await windows.getByRole("button",{name:"12h",exact:true}).click();
+  assert.equal(await windows.getByRole("button",{name:"12h",exact:true}).getAttribute("aria-pressed"),"true");
+  await windows.getByRole("button",{name:"6h",exact:true}).click();
+  assert.equal(await windows.getByRole("button",{name:"6h",exact:true}).getAttribute("aria-pressed"),"true");
+  await windows.getByRole("button",{name:"24h",exact:true}).click();
+  const chartSvg=operations.locator("svg.nexus-operations-svg");
+  if(await chartSvg.count()){
+    const chartSize=await chartSvg.boundingBox();assert.ok(chartSize);
+    await chartSvg.hover({position:{x:chartSize.width/2,y:chartSize.height/2}});
+    await page.waitForFunction(()=>document.querySelectorAll(".nexus-operations-svg text").length>=3);
+  }
   assert.equal(await nexus.locator(".nexus-bottom-telemetry > *").count(),5,"Telemetry footer must contain five balanced tiles");
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
   await nexus.getByText("Granted pages loaded",{exact:true}).waitFor();
