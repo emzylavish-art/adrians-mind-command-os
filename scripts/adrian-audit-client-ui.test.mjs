@@ -357,3 +357,16 @@ test("AA059: Command Nexus List mode renders a semantic telemetry table", () => 
   assert.match(styles, /\.nexus-telemetry-scroll/);
   assert.match(styles, /\.nexus-telemetry-table/);
 });
+
+
+test("AA060: evidence filtering uses a dark, keyboard-dismissible menu instead of a native select", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /aria-haspopup="listbox"/);
+  assert.match(commandNexus, /aria-expanded=\{filterOpen\}/);
+  assert.match(commandNexus, /role="listbox"/);
+  assert.match(commandNexus, /role="option"/);
+  assert.match(commandNexus, /if\(e\.key==="Escape"\)setFilterOpen\(false\)/);
+  assert.match(styles, /\.nexus-select-menu/);
+  assert.doesNotMatch(commandNexus, /<select aria-label="Filter by evidence"/);
+});
