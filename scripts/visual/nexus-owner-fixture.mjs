@@ -231,7 +231,16 @@ try{
   assert.equal(await inspector.getByText("Not measured",{exact:true}).count(),1,"Unavailable latency must be explicit, never fabricated");
   await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
-  return {worldsListMode:true,all18WorldsVisible:true,worldRowsNavigate:true};
+  await nexus.getByRole("button",{name:"Panels mode",exact:true}).click();
+  await nexus.getByRole("button",{name:"2D map",exact:true}).click();
+  const directory=nexus.locator(".nexus-2d-directory");
+  await directory.getByTestId("nexus-enter-knowledge").focus();
+  const previewMetrics=nexus.getByTestId("nexus-preview-metrics");
+  await previewMetrics.waitFor({timeout:10000});
+  assert.equal(await previewMetrics.locator(".nexus-inspector-metric").count(),6,"Canvas hover preview must expose the same live inspector metrics");
+  assert.equal(await previewMetrics.getByText("Ring 2 · Cognitive",{exact:true}).count(),1);
+  await nexus.getByRole("button",{name:"Close node preview",exact:true}).click();
+  return {worldsListMode:true,all18WorldsVisible:true,worldRowsNavigate:true,liveNodeInspector:true,canvasHoverPreview:true};
  });
  await runCheck(page,"nexus-owner-live-standby-pauses-automatic-refresh",async()=>{
   const nexus=page.getByTestId("command-nexus");
