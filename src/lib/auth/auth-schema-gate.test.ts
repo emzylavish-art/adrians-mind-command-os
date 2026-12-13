@@ -20,7 +20,7 @@ test("a schema probe failure does not pretend the plugins are ready", async () =
   assert.deepEqual(await readAuthSchemaSupport(async () => { throw new Error("database unavailable"); }),
     { available: false, core: false, twoFactor: false, twoFactorPartial: false, passkey: false });
   assert.deepEqual(await readAuthSchemaSupport(async () => ({ rows: [] })),
-    { available: false, core: false, twoFactor: false, passkey: false });
+    { available: false, core: false, twoFactor: false, twoFactorPartial: false, passkey: false });
 });
 
 
