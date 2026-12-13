@@ -435,3 +435,10 @@ test("AA066: desktop Command Nexus toolbar controls share a 34px height with mob
   assert.match(styles, /nexus-toolbar-actions>button[^}]*min-height:34px/);
   assert.match(styles, /@container nexus \(max-width:700px\)[\s\S]*nexus-toolbar-actions>button[^}]*min-height:44px/);
 });
+
+
+test("AA067: Command Nexus toolbar controls have fixed desktop and mobile heights", () => {
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(styles, /nexus-toolbar-actions>button[^}]*height:34px;min-height:34px/);
+  assert.match(styles, /@container nexus \(max-width:700px\)[\s\S]*nexus-toolbar-actions>button[^}]*height:44px;min-height:44px/);
+});
