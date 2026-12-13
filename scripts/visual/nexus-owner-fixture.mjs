@@ -108,7 +108,13 @@ try{
    const after=await scene.boundingBox();assert.ok(after);
    assert.equal(Math.round(after.y),Math.round(before.y),"Search results must not push the topology map down the page");
    await search.fill("");
-   return {customDarkFilter:true,allStatesReachable:true,escapeCloses:true,searchKeepsTopologyPosition:true};
+   await nexus.getByRole("button",{name:"2D map",exact:true}).click();
+   const twoD=nexus.getByRole("region",{name:"2D Neural Constellation fallback"});
+   await twoD.waitFor({timeout:10000});
+   assert.equal(await twoD.locator(".nexus-2d-directory").getByRole("button").count(),18,"The selectable 2D map must expose all 18 worlds");
+   await nexus.getByRole("button",{name:"3D map",exact:true}).click();
+   await scene.locator("canvas").waitFor({timeout:10000});
+   return {customDarkFilter:true,allStatesReachable:true,escapeCloses:true,searchKeepsTopologyPosition:true,independent2DMap:true,all18WorldsAccessible:true,returnTo3D:true};
   });
   const label=scene.getByTestId("nexus-spatial-node-agents");await label.waitFor();
   const xy=await label.evaluate(el=>({x:Number(el.dataset.nodeX),y:Number(el.dataset.nodeY)}));
