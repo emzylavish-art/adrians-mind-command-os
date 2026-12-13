@@ -223,7 +223,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
                   <option value="in_app">In-app only</option><option value="push">Push notification</option><option value="email">Email</option><option value="both">Push and email</option>
                 </select>
               </label>
-              <p className="mt-1 w-full text-xs text-muted">Push and email also require an active, verified notification subscription in Settings. In-app reminders remain visible in your inbox.</p>
+              <p className="mt-1 w-full text-xs text-muted">Push/email require server-side VAPID or email-sender credentials plus a verified subscription/target in Settings. In-app inbox reminders remain available even when those transports are not configured.</p>
               <button type="button" disabled={ws.halted || !input} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" onClick={() => approve(suggestion.id)}>Approve reminder</button>
               <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-sm" disabled={!onAskAdrian} onClick={() => onAskAdrian?.([
                 "Review this schedule suggestion using the quoted source evidence.",
