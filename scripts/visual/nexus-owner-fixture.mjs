@@ -122,6 +122,13 @@ try{
   const kpiWidths=await nexus.locator(".nexus-stats > *").evaluateAll(items=>items.map(item=>item.getBoundingClientRect().width));
   assert.equal(kpiWidths.length,4,"The Command Nexus must render four KPI cards");
   assert.ok(kpiWidths.every(width=>width>=215),"KPI cards must not collapse below 215px");
+  const operations=nexus.locator(".nexus-operations-row");await operations.waitFor({timeout:10000});
+  const chartBox=await operations.locator(".nexus-operations-chart").boundingBox();
+  const visibilityBox=await operations.locator(".nexus-operations-visibility").boundingBox();
+  assert.ok(chartBox&&visibilityBox);
+  const chartRatio=chartBox.width/visibilityBox.width;
+  assert.ok(chartRatio>1.3&&chartRatio<1.55,"Operations chart and visibility panel must retain the 7:5 layout");
+  assert.equal(await nexus.locator(".nexus-bottom-telemetry > *").count(),5,"Telemetry footer must contain five balanced tiles");
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
   await nexus.getByText("Granted pages loaded",{exact:true}).waitFor();
   await page.waitForTimeout(900);await snap(page,"nexus-owner-desktop-overview");
