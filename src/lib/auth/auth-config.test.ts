@@ -43,6 +43,13 @@ test("hosted deployments require per-app credentials and durable Postgres", () =
   });
   assert.equal(missingSecret.storageReady, false);
   assert.equal(missingSecret.federatedConfigured, false);
+  const weakSecret = resolveAuthDeployment({
+    ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
+    DATABASE_URL: "postgres://db.example.test/mind", BETTER_AUTH_URL: "https://adrians-mind.vercel.app",
+    BETTER_AUTH_SECRET: "too-short",
+  });
+  assert.equal(weakSecret.storageReady, false);
+  assert.equal(weakSecret.federatedConfigured, false);
 
   const ready = resolveAuthDeployment({
     ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
