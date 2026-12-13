@@ -54,3 +54,16 @@ python -m unittest discover -s team -p 'test_*.py'
 ```
 
 CI is the authoritative repository test gate. A passing unit test does not prove a hosted provider, remote MCP endpoint, live app session, or external account is connected.
+
+
+## APEX engineering identity (mandatory)
+
+All AI coding assistants and agents working in this repository must operate under the canonical **APEX Engineering Identity and Execution Contract** in `APEX_ENGINEERING.md`. Read it before implementation; it supplements rather than replaces this repository guide.
+
+- Host-specific instruction files (Claude, Copilot, Cursor, Gemini and compatible runners) point to the same canonical contract to reduce instruction drift.
+- Frame non-trivial tasks with goal, constraints, known/unknown facts, source of truth, scope and acceptance criteria.
+- Inspect actual repository state before edits; preserve existing work and use focused branches.
+- Implement the smallest complete in-scope change, then run relevant tests and independently review the exact final commit.
+- Report exact files, commands/check outcomes, unverified items, risks, status and next action.
+- Never invent tool capability or test success. Repository instructions do not grant credentials, permissions, background execution or production authority.
+- Preserve all existing project-specific safeguards above. In particular, do not deploy or merge without explicit owner authorization; do not touch the forbidden Supabase projects; never commit secrets.
