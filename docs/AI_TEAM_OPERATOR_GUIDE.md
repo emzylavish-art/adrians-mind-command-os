@@ -132,3 +132,17 @@ Example (replace with an actual endpoint and exact tools; do not commit secrets)
 ```
 
 Use `mcp.remote` through the runner/MCP: action `list` discovers filtered tools; action `call` invokes only a tool in the configured allowlist. This bridge is a reusable transport client, not proof that any vendor MCP endpoint, model provider, or Notion integration is connected. Tests cover disabled endpoints, HTTPS enforcement, environment-only credentials, and tool allowlists.
+
+
+## APEX engineering identity
+
+`APEX_ENGINEERING.md` is the canonical engineering identity and execution contract for AI coding assistants. The root `AGENTS.md` and host-specific instruction files require it to be read before substantial work. It defines scope locking, source-of-truth inspection, architecture-aware implementation, security, root-cause debugging, testing, Git/release boundaries, agent coordination, evidence standards and the mandatory completion report.
+
+Host instruction files:
+- `AGENTS.md`: repository-wide compatible agent contract.
+- `CLAUDE.md`: Claude Code entrypoint.
+- `.github/copilot-instructions.md`: GitHub Copilot repository instructions.
+- `.cursor/rules/apex-engineering.mdc`: always-applied Cursor project rule.
+- `GEMINI.md`: Gemini CLI entrypoint.
+
+These files point to one canonical contract to minimize drift. They do not grant tools, credentials, permissions or capabilities the host does not possess.
