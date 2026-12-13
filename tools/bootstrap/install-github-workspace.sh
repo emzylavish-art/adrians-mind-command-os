@@ -2,6 +2,15 @@
 set -Eeuo pipefail
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+
+# Install the repository APEX pre-commit guard for every Codespaces coding session.
+if [[ -d "$ROOT/.githooks" && -f "$ROOT/.githooks/pre-commit" ]]; then
+  git -C "$ROOT" config core.hooksPath .githooks
+  chmod +x "$ROOT/.githooks/pre-commit"
+  log "APEX engineering pre-commit gate installed (core.hooksPath=.githooks)"
+else
+  warn "APEX hook files are missing; run npm run apex:install-hook after restoring them."
+fi
 TOOLS_ROOT="${MIND_COMMAND_TOOLS_ROOT:-$ROOT/.tools}"
 UPSTREAM_ROOT="$ROOT/upstream"
 LOG_ROOT="$TOOLS_ROOT/logs"
