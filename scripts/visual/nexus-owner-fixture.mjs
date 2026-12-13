@@ -249,13 +249,23 @@ try{
   const fullSlider=nexus.getByTestId("financial-daily-budget-slider");
   await page.waitForFunction(()=>[...document.querySelectorAll('[data-testid="financial-daily-budget-slider"] output')].some(output=>output.textContent?.trim()==="$40"));
   assert.equal((await fullSlider.locator("output").innerText()).trim(),"$40","The dashboard and global Controls Bento must stay in sync");
+  const pauseResponse=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/mind/dispatch-policy"&&response.request().method()==="POST",{timeout:10000});
+  await compactMenu.getByRole("button",{name:"Pause",exact:true}).click();
+  await pauseResponse;
+  assert.equal(dispatchPolicy.paused,true,"Pause must update the durable account dispatch policy");
+  await nexus.getByTestId("nexus-persistence-controls").getByText("REQUESTS PAUSED",{exact:true}).waitFor({timeout:10000});
+  const resumeResponse=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/mind/dispatch-policy"&&response.request().method()==="POST",{timeout:10000});
+  await compactMenu.getByRole("button",{name:"Resume",exact:true}).click();
+  await resumeResponse;
+  assert.equal(dispatchPolicy.paused,false,"Resume must clear the durable account dispatch pause");
+  await nexus.getByTestId("nexus-persistence-controls").getByText("REQUESTS ENABLED",{exact:true}).waitFor({timeout:10000});
   await compactMenu.getByRole("button",{name:"Open Emergency Stop confirmation",exact:true}).click();
   const emergency=nexus.getByTestId("nexus-emergency-control");await emergency.waitFor({timeout:10000});
   await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Emergency stop");
   await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Research run");
   await nexus.getByTestId("nexus-enter-run:research-run").click();
   await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:10000});
-  return {globalControlsBento:true,nonScrolling440pxBento:true,fleetGraphNavigation:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,budgetCapSavedToAccountPolicy:true,instancesStayInSync:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
+  return {globalControlsBento:true,nonScrolling440pxBento:true,fleetGraphNavigation:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,budgetCapSavedToAccountPolicy:true,instancesStayInSync:true,durablePauseResume:true,persistenceSurfacesStayInSync:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
  });
  await runCheck(page,"nexus-owner-minimized-speak-avoids-telemetry",async()=>{
   const nexus=page.getByTestId("command-nexus");
