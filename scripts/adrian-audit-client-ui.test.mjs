@@ -394,3 +394,16 @@ test("AA062: Command Nexus restores and writes world, filter and view mode in UR
   assert.match(commandNexus, /searchParams\.set\("nexusView",graphics\?"spatial":"list"\)/);
   assert.match(commandNexus, /addEventListener\("popstate",applyUrlState\)/);
 });
+
+
+test("AA063: Command Nexus applies the requested typography, radius and evidence border tokens", () => {
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(styles, /--nx-radius-panel:16px/);
+  assert.match(styles, /--nx-radius-control:10px/);
+  assert.match(styles, /--nx-radius-pill:9999px/);
+  assert.match(styles, /--nx-border-subtle:rgba\(255,255,255,\.08\)/);
+  assert.match(styles, /--nx-border-hover:rgba\(255,255,255,\.16\)/);
+  assert.match(styles, /--nx-border-active:#8b5cf6/);
+  assert.match(styles, /font-family:"Plus Jakarta Sans"/);
+  assert.match(styles, /font-variant-numeric:tabular-nums/);
+});
