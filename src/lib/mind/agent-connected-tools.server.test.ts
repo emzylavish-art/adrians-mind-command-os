@@ -342,6 +342,55 @@ describe("registered connected read capabilities", () => {
     });
   });
 
+  it("always gives first-use Hyperbrowser discovery an emergency-stop guard", async () => {
+    const unchecked = connection({
+      id: "oauth-hyperbrowser-grant-456",
+      label: "Hyperbrowser",
+      state: "unchecked",
+      operations: [],
+    });
+    const ready = connection({
+      ...unchecked,
+      state: "ready",
+      operations: [{
+        name: "search_web", description: "Search the web", compatible: true,
+        inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+        revision: "hb-search-r2",
+      }],
+    });
+    let receivedGuard: unknown;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [ready],
+      refresh: async (_db, _owner, _id, options) => {
+        receivedGuard = options?.isHalted;
+        return ready;
+      },
+      call: async () => ({ ok: true, status: "ok", text: "ok", connection: ready, transport: null, rpc: null }),
+    });
+    assert.equal(typeof receivedGuard, "function");
+    assert.deepEqual(tools.map(tool => tool.capability?.operation), ["search_web"]);
+  });
+
+  it("does not discover pending Hyperbrowser tools when the emergency stop is on", async () => {
+    const unchecked = connection({
+      id: "oauth-hyperbrowser-grant-789",
+      label: "Hyperbrowser",
+      state: "unchecked",
+      operations: [],
+    });
+    let refreshCalls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [unchecked],
+      refresh: async () => {
+        refreshCalls++;
+        return unchecked;
+      },
+      isHalted: async () => true,
+    });
+    assert.equal(refreshCalls, 0);
+    assert.deepEqual(tools, []);
+  });
+
   it("exposes only Hyperbrowser read tools to automatic agents and refuses browser tasks", async () => {
     const saved = connection({
       id: "oauth-hyperbrowser-grant-123",
