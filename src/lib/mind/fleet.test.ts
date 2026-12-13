@@ -468,3 +468,20 @@ describe("approved reminder recurrence", () => {
     assert.equal(invalid.ok, false);
   });
 });
+
+
+it("creates and persists a weekly reminder using its local weekday and time", () => {
+  const selected = "2026-10-25T14:30:00.000Z";
+  const created = addReminderSchedule(emptyWorkspace(), "Sunday review", selected, "America/New_York", "Review the week", "weekly-dst", NOW, 10_080);
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  assert.equal(created.job.clockHour, 10);
+  assert.equal(created.job.clockMinute, 30);
+  assert.equal(created.job.clockWeekday, 0);
+  const restored = readFleet(created.ws).schedules[0]!;
+  assert.equal(restored.clockWeekday, 0);
+  const delivered = runDueSchedules({ ...created.ws, schedules: [restored] }, "2026-11-01T16:00:00.000Z", "hosted-worker");
+  const next = delivered.schedules.find(job => job.id === restored.id);
+  assert.equal(next?.enabled, true);
+  assert.equal(next?.nextRunAt, "2026-11-08T15:30:00.000Z");
+});
