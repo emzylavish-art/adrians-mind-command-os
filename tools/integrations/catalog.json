@@ -26,23 +26,14 @@
     {
       "id": "model.groq",
       "name": "Groq",
-      "kind": "openai-compatible-model-route",
-      "status": "adapter-implemented",
-      "entrypoint": "team/provider_router.py",
-      "runner_tool": "model.generate",
+      "kind": "owner-scoped-model-connection",
+      "status": "blocked-until-owner-connection-adapter",
       "activation": {
-        "env": [
-          "GROQ_API_KEY",
-          "MIND_COMMAND_BUDGET_LIMIT_USD",
-          "MIND_COMMAND_BUDGET_SPENT_USD"
-        ],
-        "optional": [
-          "GROQ_MODEL"
-        ],
-        "model_selection": "caller-selected model or GROQ_MODEL; no silent default"
+        "connection": "encrypted owner-scoped Groq BYOK in the application Connections system",
+        "standalone_runner": "not-supported"
       },
       "live": "not-verified",
-      "notes": "Explicit invocation only. Paid route requires budget preflight. Groq is a separate provider from xAI/Grok; selected model identity is preserved."
+      "notes": "The standalone Python runner deliberately refuses global GROQ_API_KEY/GROQ_MODEL credentials. Groq may only be enabled through the application's encrypted owner-scoped connection adapter; live provider execution remains unverified."
     },
     {
       "id": "model.openrouter",
