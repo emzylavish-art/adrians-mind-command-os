@@ -267,3 +267,6 @@
 
 .nexus-root .nexus-toolbar-actions>button,.nexus-root .nexus-toolbar-actions .nexus-select-custom>button,.nexus-root .nexus-toolbar-actions .nxa-mode button{min-height:34px}
 @container nexus (max-width:700px){.nexus-root .nexus-toolbar-actions>button,.nexus-root .nexus-toolbar-actions .nexus-select-custom>button,.nexus-root .nexus-toolbar-actions .nxa-mode button{min-height:44px}}
+
+.nexus-root .nexus-toolbar-actions>button,.nexus-root .nexus-toolbar-actions .nexus-select-custom>button,.nexus-root .nexus-toolbar-actions .nxa-mode button{height:34px;min-height:34px;padding-block:4px}
+@container nexus (max-width:700px){.nexus-root .nexus-toolbar-actions>button,.nexus-root .nexus-toolbar-actions .nexus-select-custom>button,.nexus-root .nexus-toolbar-actions .nxa-mode button{height:44px;min-height:44px;padding-block:6px}}
