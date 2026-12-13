@@ -139,8 +139,9 @@ class VoxCPM2Backend(VoiceCloneBackend):
             samples, sample_rate = sf.read(io.BytesIO(audio), dtype="float32", always_2d=True)
         except Exception as exc:  # noqa: BLE001
             raise ValueError("VoxCPM2 reference audio must be a valid WAV or FLAC file.") from exc
-        if samples.shape[0] < int(sample_rate * 1.0) or sample_rate < 8_000:
-            raise ValueError("reference audio is too short or has an invalid sample rate")
+        duration = samples.shape[0] / max(1, int(sample_rate))
+        if sample_rate < 8_000 or sample_rate > 192_000 or duration < 1 or duration > 60:
+            raise ValueError("reference audio must be 1–60 seconds at 8–192 kHz")
         mono = np.mean(samples, axis=1)
         target = self._voice_dir / (voice_id + ".wav")
         sf.write(str(target), mono, int(sample_rate), format="WAV", subtype="PCM_16")
