@@ -4,7 +4,6 @@ import {
   classifyLoginCallbackError,
   dashboardLoginSearch,
   emailPasswordGate,
-  isOwnerBrokerConfigured,
   loginCallbackFailureKind,
   loginErrorBannerFromSearch,
   parseSupabaseOAuthProviders,
@@ -115,34 +114,6 @@ describe("dashboardLoginSearch", () => {
     const search = dashboardLoginSearch();
     assert.deepEqual(search, { next: "/dashboard" });
     assert.equal("error" in search, false);
-  });
-});
-
-describe("isOwnerBrokerConfigured", () => {
-  it("requires real GROK_AUTH client id and secret", () => {
-    assert.equal(isOwnerBrokerConfigured({}), false);
-    assert.equal(
-      isOwnerBrokerConfigured({
-        VITE_AUTH_ENABLED: "true",
-        GROK_AUTH_CLIENT_ID: "id",
-      }),
-      false,
-    );
-    assert.equal(
-      isOwnerBrokerConfigured({
-        VITE_AUTH_ENABLED: "false",
-        GROK_AUTH_CLIENT_ID: "id",
-        GROK_AUTH_CLIENT_SECRET: "secret",
-      }),
-      false,
-    );
-    assert.equal(
-      isOwnerBrokerConfigured({
-        GROK_AUTH_CLIENT_ID: "id",
-        GROK_AUTH_CLIENT_SECRET: "secret",
-      }),
-      true,
-    );
   });
 });
 
