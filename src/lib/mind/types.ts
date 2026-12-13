@@ -273,7 +273,9 @@ export type ScheduleDiscoverySettings = {
   scope: ScheduleDiscoveryScope; selectedChatIds: string[]; selectedProjectIds: string[]; excludedChatIds: string[];
   /** Explicit active conversation for current_only; null fails closed. */
   currentChatId: string | null;
-  reviewIntervalMinutes: number; timeZone: string; modelAssisted: boolean;
+  reviewIntervalMinutes: number;
+  /** Optional owner-configured end of the model-assisted review window. */
+  expiresAt: string | null; timeZone: string; modelAssisted: boolean;
   /** Scheduler model routing is local-only unless the user explicitly opts into OpenRouter. */
   modelProvider: "ollama" | "openrouter"; modelId: string; fallbackModels: string[]; localOnly: boolean;
 };
