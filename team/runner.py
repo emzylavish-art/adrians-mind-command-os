@@ -221,7 +221,7 @@ def invoke(tool_id, payload, manifest):
             prompt_text += APEX_SKILL.read_text(encoding="utf-8")
             prompt_text += "\n\n---\n\n# Canonical APEX Engineering Identity and Execution Contract\n\n"
             prompt_text += APEX_CONTRACT.read_text(encoding="utf-8")
-            prompt_text += "\\n\\n---\\n\\n# Mandatory APEX V3 Autonomous Execution and Anti-Loop Protocol (AUTO-INJECTED)\\n\\n"
+            prompt_text += "\n\n---\n\n# Mandatory APEX V3 Autonomous Execution and Anti-Loop Protocol (AUTO-INJECTED)\n\n"
             prompt_text += APEX_V3.read_text(encoding="utf-8")
             evidence.extend([
                 str(APEX_SKILL.relative_to(ROOT)),
