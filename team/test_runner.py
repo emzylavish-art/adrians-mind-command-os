@@ -169,6 +169,29 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("## 12. Definition of done", result["result"]["prompt"])
         self.assertIn("APEX_ENGINEERING.md", result["evidence"])
 
+    def test_production_and_research_roles_are_registered_with_safe_contracts(self):
+        manifest = json.loads((ROOT / "team" / "manifest.json").read_text())
+        agents = {agent["id"]: agent for agent in manifest["agents"]}
+        for agent_id, path in (
+            ("production-auditor", "team/agents/production-auditor.md"),
+            ("production-implementer", "team/agents/production-implementer.md"),
+            ("independent-verifier", "team/agents/independent-verifier.md"),
+        ):
+            self.assertIn(agent_id, agents)
+            self.assertEqual(agents[agent_id]["entrypoint"], path)
+            self.assertEqual(agents[agent_id]["status"], "adapter_required")
+            self.assertTrue((ROOT / path).is_file())
+        auditor = (ROOT / "team/agents/production-auditor.md").read_text().lower()
+        implementer = (ROOT / "team/agents/production-implementer.md").read_text().lower()
+        verifier = (ROOT / "team/agents/independent-verifier.md").read_text().lower()
+        research = (ROOT / "team/agents/research.md").read_text().lower()
+        self.assertIn("audit-and-fix by default", auditor)
+        self.assertIn("never merge, deploy", auditor)
+        self.assertIn("optional specialist", implementer)
+        self.assertIn("strictly read-only", verifier)
+        self.assertIn("40–50 minute", research)
+        self.assertIn("notion", research)
+
     def test_agent_prompt_resolution_by_capability(self):
         code, result = call({
             "operation": "invoke", "tool_id": "team.agent.resolve",
