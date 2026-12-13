@@ -415,5 +415,5 @@ test("AA064: the 2D topology fallback responds to live reduced-motion preference
   assert.match(canvas, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/);
   assert.match(canvas, /motion\.addEventListener\?\.\("change",motionChange\)/);
   assert.match(canvas, /motion\.removeEventListener\?\.\("change",motionChange\)/);
-  assert.match(canvas, /if\(reduced\?0:Math\.sin/);
+  assert.match(canvas, /pulse=reduced\?0:Math\.sin/);
 });
