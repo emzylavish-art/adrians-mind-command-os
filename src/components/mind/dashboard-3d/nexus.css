@@ -228,3 +228,8 @@
 .nexus-root .nexus-select-menu button{min-height:32px;justify-content:flex-start;padding:6px 9px;border-color:transparent;background:transparent;text-align:left}
 .nexus-root .nexus-select-menu button[aria-selected=true]{border-color:rgba(139,92,246,.55);background:rgba(139,92,246,.18);color:#e9ddff}
 .nexus-root .nexus-select-menu button:hover{background:rgba(255,255,255,.08)}
+
+.nexus-chart-windows{display:flex;justify-content:flex-end;gap:5px;margin:4px 0}
+.nexus-root .nexus-chart-windows button{min-height:27px;padding:4px 8px;font:600 10px ui-monospace,monospace}
+.nexus-root .nexus-chart-windows button[aria-pressed=true]{border-color:#22d3ee;background:rgba(34,211,238,.13);color:#b8f4ff}
+.nexus-operations-svg{display:block;width:100%;height:auto;min-height:120px;overflow:visible;touch-action:pan-y}
