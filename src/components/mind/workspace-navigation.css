@@ -19,7 +19,7 @@
   .workspace-shortcuts button:hover, .workspace-shortcuts button:focus-visible, .workspace-shortcuts [aria-current=page] { background: var(--workspace-highlight); }
   .workspace-shortcuts button:focus-visible { outline: 2px solid var(--mind-accent); outline-offset: -2px; }
   #mind-workspace > #workspace-sidebar:not([data-collapsed=true]) {
-    width: 240px !important; max-width: 42vw !important;
+    width: var(--adrian-sidebar-width, 240px) !important; max-width: 42vw !important;
   }
   #mind-workspace > #workspace-sidebar[data-collapsed=true] { display: flex !important; width: 68px !important; max-width: 68px !important; }
   .workspace-divider:not([hidden]) {
