@@ -31,3 +31,19 @@ test("insights count confirmed operations and applied instructions once", async 
   assert.deepEqual(profileInsights(input), { topEfforts: ["medium"], effortReports: 1, peakEffort: 1, plugins: [{ name: "Gmail", count: 1 }], tierReceipts: 1, replies: 1,
     fast: 1, skillReports: 1, distinctSkills: 1, appliedSkills: 1 });
 });
+
+test("profile activity groups receipts by the saved timezone rather than UTC", () => {
+  const usage = [
+    { id: "before-midnight-local", at: "2026-01-02T01:00:00Z", model: "model", requestId: null, chatId: "chat", promptTokens: 4, completionTokens: 2, kind: "actual" },
+    { id: "after-midnight-local", at: "2026-01-02T23:00:00Z", model: "model", requestId: null, chatId: "chat", promptTokens: 5, completionTokens: 3, kind: "actual" },
+  ] as UsageEntry[];
+  const input = { usage, runs: [] };
+  const local = profileActivity(input, "Daily", Date.parse("2026-01-03T12:00:00Z"), "America/Los_Angeles");
+  const first = local.buckets.find(bucket => bucket.date === "2026-01-01");
+  const second = local.buckets.find(bucket => bucket.date === "2026-01-02");
+  assert.equal(first?.known, 6);
+  assert.equal(second?.known, 8);
+  assert.equal(local.currentStreak, 2);
+  const utc = profileActivity(input, "Daily", Date.parse("2026-01-03T12:00:00Z"), "UTC");
+  assert.equal(utc.buckets.find(bucket => bucket.date === "2026-01-02")?.known, 14);
+});
