@@ -423,3 +423,6 @@
 .nexus-inspector-metric { min-width: 0; padding: 8px 9px; border: 1px solid var(--nexus-line); border-radius: 10px; background: rgb(12 19 34 / 72%); }
 .nexus-inspector-metric span { display: block; color: var(--nexus-muted); font-size: 9px; line-height: 1.25; letter-spacing: .055em; text-transform: uppercase; }
 .nexus-inspector-metric strong { display: block; margin-top: 4px; color: var(--nexus-text); font-size: 12px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+
+.nexus-telemetry-table.nexus-worlds-table { min-width: 1040px; }
+.nexus-worlds-table th:last-child,.nexus-worlds-table td:last-child { text-align: right; white-space: nowrap; }
