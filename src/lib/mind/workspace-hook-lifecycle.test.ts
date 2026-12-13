@@ -109,7 +109,7 @@ it("indexes a newly saved user message immediately when proactive discovery is e
     ...app.value.ws,
     chats: app.value.ws.chats.map(chat => chat.id === "commitment" ? {
       ...chat,
-      messages: [{ id: "message-1", role: "user" as const, content: "Remind me to call the client tomorrow.", at: new Date(Date.now() - 60_000).toISOString() }],
+      messages: [{ id: "message-1", role: "user" as const, content: "Remind me to follow up with the client tomorrow.", at: new Date(Date.now() - 60_000).toISOString() }],
     } : chat),
   };
   app.value.setWs(next);
