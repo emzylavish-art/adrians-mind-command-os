@@ -27,13 +27,15 @@
       "id": "model.groq",
       "name": "Groq",
       "kind": "owner-scoped-model-connection",
-      "status": "blocked-until-owner-connection-adapter",
+      "status": "application-adapter-implemented",
       "activation": {
         "connection": "encrypted owner-scoped Groq BYOK in the application Connections system",
+        "interactive_dispatch": "application agent route only",
         "standalone_runner": "not-supported"
       },
       "live": "not-verified",
-      "notes": "The standalone Python runner deliberately refuses global GROQ_API_KEY/GROQ_MODEL credentials. Groq may only be enabled through the application's encrypted owner-scoped connection adapter; live provider execution remains unverified."
+      "notes": "The application supports Groq only through the signed-in owner's encrypted saved connection and bounded agent adapter. The standalone Python team runner intentionally refuses global GROQ_API_KEY/GROQ_MODEL credentials and does not access the application connection store. A configured connection is not proof of a live provider call.",
+      "entrypoint": "src/lib/mind/agent-model-dispatch.server.ts"
     },
     {
       "id": "model.openrouter",
