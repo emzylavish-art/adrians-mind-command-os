@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { Sql } from "../db.ts";
 import { addAgentFromTemplate, addSchedule, enqueueRun, type ScheduleJob } from "./fleet.ts";
 import type { Workspace } from "./types.ts";
-import { claimSchedules, runLocalSchedulePass, runWorkerPass } from "./worker-pass.ts";
+import { claimSchedules, mapWithConcurrency, runLocalSchedulePass, runWorkerPass, WORKER_OWNER_IO_CONCURRENCY } from "./worker-pass.ts";
 import { emptyWorkspace } from "./workspace.ts";
 
 function job(partial: Partial<ScheduleJob> & Pick<ScheduleJob, "id" | "name" | "nextRunAt">): ScheduleJob {
@@ -214,4 +214,43 @@ it("C5 hosted worker dispatch is explicit, secret-authorized, and bounded", asyn
   const unsupported = await handleScheduleTick(new Request("https://fixture.example/api/mind/schedules/tick", { method: "PUT", headers: { authorization: `Bearer ${token}` } }), { token, pass });
   assert.equal(unsupported.status, 405);
   assert.equal(passes, 2);
+});
+
+
+describe("bounded worker database fan-out", () => {
+  it("limits concurrent owner I/O while preserving result order", async () => {
+    let active = 0;
+    let peak = 0;
+    const items = Array.from({ length: 17 }, (_, index) => index);
+    const results = await mapWithConcurrency(items, WORKER_OWNER_IO_CONCURRENCY, async (item) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise(resolve => setImmediate(resolve));
+      active -= 1;
+      return item * 2;
+    });
+    assert.equal(peak, WORKER_OWNER_IO_CONCURRENCY);
+    assert.deepEqual(results, items.map(item => item * 2));
+    assert.equal(active, 0);
+  });
+
+  it("rejects invalid concurrency limits before starting any work", async () => {
+    let calls = 0;
+    await assert.rejects(mapWithConcurrency([1, 2], 0, async item => {
+      calls += 1;
+      return item;
+    }), /positive integer/);
+    assert.equal(calls, 0);
+  });
+
+  it("stops scheduling new owner work after a mapper failure", async () => {
+    let calls = 0;
+    await assert.rejects(mapWithConcurrency([0, 1, 2, 3, 4], 2, async item => {
+      calls += 1;
+      if (item === 0) throw new Error("database unavailable");
+      await new Promise(resolve => setImmediate(resolve));
+      return item;
+    }), /database unavailable/);
+    assert.ok(calls <= 3, `expected bounded in-flight work, saw ${calls} mapper calls`);
+  });
 });
