@@ -80,9 +80,11 @@ const authDeployment = resolveAuthDeployment(process.env);
 const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
 const grokClientId = authDeployment.clientId;
 const grokClientSecret = authDeployment.clientSecret;
+const passkeys = passkeyConfiguration(process.env);
 
-/** True only when the correct client credentials and storage exist for this mode. */
-export const authConfigured = authDeployment.configured;
+/** True when at least one Better Auth method has valid storage for this mode. */
+export const authConfigured = authDeployment.enabled && authDeployment.storageReady
+  && (emailAndPasswordEnabled || Boolean(passkeys) || authDeployment.federatedConfigured);
 
 // This app's own Better Auth origin. When deployed the deployer injects the
 // public URL. In the sandbox live preview there's no fixed URL (each preview gets
@@ -91,7 +93,6 @@ export const authConfigured = authDeployment.configured;
 // preview allowlist, which makes the OAuth `redirect_uri` the concrete preview URL
 // the broker's preview client accepts.
 const explicitBaseURL = authDeployment.baseURL;
-const passkeys = passkeyConfiguration(process.env);
 const accountMail = accountMailConfiguration(process.env);
 // Explicit `string[]` (not a readonly tuple) — Better Auth's DynamicBaseURLConfig
 // requires a mutable `allowedHosts: string[]`.
@@ -155,7 +156,7 @@ export const SESSION_TOKEN_COOKIE = "__Host-grok-auth.session_token";
 
 // Built separately so the `betterAuth({...})` call stays easy to edit without
 // breaking brackets (models often trip on the conditional plugin spread).
-const grokOAuthPlugin = authConfigured
+const grokOAuthPlugin = authDeployment.federatedConfigured
   ? genericOAuth({
       config: GROK_PROVIDERS.map(({ providerId, idp }) => ({
         providerId,
@@ -180,9 +181,11 @@ const grokOAuthPlugin = authConfigured
 function createAuth() {
   // Request-time only: bootstrap after import, and await the preview schema before
   // Better Auth is constructed so a cold start cannot race its own migrations.
-  const schemaPromise = databaseUrl && "query" in database
-    ? readAuthSchemaSupport((sql) => database.query(sql))
-    : ensureDbReady().then((): AuthSchemaSupport => ({ available: true, core: true, twoFactor: true, twoFactorPartial: false, passkey: true }));
+  const schemaPromise = !authDeployment.workspacePreview && !authDeployment.storageReady
+    ? Promise.reject(new Error("Hosted Better Auth requires a canonical URL and durable Postgres; sign-in is disabled until deployment configuration is complete."))
+    : databaseUrl && "query" in database
+      ? readAuthSchemaSupport((sql) => database.query(sql))
+      : ensureDbReady().then((): AuthSchemaSupport => ({ available: true, core: true, twoFactor: true, twoFactorPartial: false, passkey: true }));
   return schemaPromise.then((schema) => {
     if (databaseUrl && (!schema.available || !schema.core || schema.twoFactorPartial)) {
       throw new Error("Authentication schema is unavailable or inconsistent. Sign-in is temporarily unavailable; retry after database recovery or migration.");
@@ -241,7 +244,7 @@ function createAuth() {
   session: { cookieCache: { enabled: false } },
 
   // Local email/password — toggled only via `./email-password` (not a plugin).
-  ...(emailAndPasswordEnabled ? { emailAndPassword: {
+  ...(authConfigured && emailAndPasswordEnabled ? { emailAndPassword: {
     enabled: true,
     ...(accountMail ? {
       revokeSessionsOnPasswordReset: true,
@@ -293,13 +296,13 @@ function createAuth() {
 
   plugins: [
     gateIdentitySessions(),
-    ...(schema.twoFactor ? [twoFactor({
+    ...(authConfigured && schema.twoFactor ? [twoFactor({
       issuer: "Adrian's Mind",
       allowPasswordless: false,
       skipVerificationOnEnable: false,
       backupCodeOptions: { storeBackupCodes: "encrypted" },
     })] : []),
-    ...(passkeys && schema.passkey ? [passkey({
+    ...(authConfigured && passkeys && schema.passkey ? [passkey({
       rpID: passkeys.rpID, rpName: "Adrian's Mind", origin: passkeys.origin,
       advanced: { webAuthnChallengeCookie: "passkey_challenge" },
       registration: { requireSession: true },
