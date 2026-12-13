@@ -13,6 +13,7 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, 
   records?: readonly NexusRecord[];
   onEnter: (id: string) => void;
   onPreview?: (id: string | null) => void;
+  world?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef(0);
