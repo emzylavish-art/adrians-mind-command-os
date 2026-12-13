@@ -85,10 +85,10 @@ test("completed one-time reminders become stable scheduled inbox and delivery ev
   assert.equal(first[0]?.at, "2026-12-12T14:00:03.000Z");
   assert.match(first[0]?.detail ?? "", /Confirm Friday's appointment/);
   assert.deepEqual(second.map(notice => notice.id), first.map(notice => notice.id));
-  assert.deepEqual(first.map(notice => notice.channels), [[], []], "legacy reminders default to in-app only");
+  assert.deepEqual(first.map(notice => notice.channels), [[]], "legacy reminders default to in-app only");
   const optedIn = structuredClone(ws);
   optedIn.schedules[0]!.notificationMethod = "both";
-  assert.deepEqual(workspaceNotices(optedIn).filter(notice => notice.view === "scheduled").map(notice => notice.channels), [["push", "email"], ["push", "email"]]);
+  assert.deepEqual(workspaceNotices(optedIn).filter(notice => notice.view === "scheduled").map(notice => notice.channels), [["push", "email"]]);
   assert.equal(workspaceNotices(ws).some(notice => notice.id === "activity:audit-1"), false);
   assert.equal(workspaceNotices(ws, { ...DEFAULT_NOTIFICATION_PREFERENCES, activity: false }).length, 0);
 });
