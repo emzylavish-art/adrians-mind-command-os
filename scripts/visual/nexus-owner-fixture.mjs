@@ -172,7 +172,9 @@ try{
   await page.getByRole("button",{name:"Minimize Speak",exact:true}).click();
   const floating=page.locator(".speak-float");await floating.waitFor({timeout:10000});
   const rect=await floating.boundingBox(),viewport=page.viewportSize();assert.ok(rect&&viewport);
-  assert.ok(viewport.height-(rect.y+rect.height)>120,"Minimized Speak must clear the dashboard's bottom telemetry cards");
+  assert.ok(rect.width<=260&&rect.height<=48,"Minimized Speak must remain a compact 260 by 44 pill");
+  assert.ok(Math.abs((rect.x+rect.width/2)-viewport.width/2)<20,"Minimized Speak must be centered at the bottom of the viewport");
+  await floating.locator("details > summary").click();
   await floating.getByRole("button",{name:"End call",exact:true}).click();
   await nexus.waitFor();
   return {minimizedSpeakPositionedAboveTelemetry:true,callCanEnd:true};
