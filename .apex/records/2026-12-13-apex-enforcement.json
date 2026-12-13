@@ -3,36 +3,42 @@
   "objective": "Make APEX an executable prerequisite for repository coding changes, not only a prompt or documentation recommendation.",
   "constraints": "Preserve current project architecture and safeguards. No merge, deployment, production mutation, credential change, or forbidden Supabase access.",
   "sourceOfTruth": "Current main and implementation branch repository files, package scripts, Codespaces bootstrap, and GitHub Actions workflow definitions.",
-  "scope": "Add an executable task-record validator, a local pre-commit hook, Codespaces hook installation, npm command, and a GitHub Actions PR gate.",
+  "scope": "Add an executable task-record validator, a local pre-commit hook, Codespaces hook installation, npm command, and a GitHub Actions PR gate; close gaps discovered by independent review.",
   "acceptanceCriteria": [
     "The gate verifies the canonical APEX contract and AGENTS.md linkage.",
-    "Engineering code/config/workflow changes fail unless covered by a valid .apex/records JSON task record.",
-    "The task record includes objective, constraints, source of truth, scope, acceptance criteria, changed files, verification entries, and risk disclosure.",
-    "The pre-commit hook invokes the same executable guard for staged changes.",
-    "GitHub Actions runs a stable apex-engineering-gate check on pull requests and tests the validator."
+    "Engineering code/config/instruction/workflow changes fail unless covered by a valid .apex/records JSON task record.",
+    "The task record includes schema version, objective, constraints, source of truth, scope, acceptance criteria, exact changed files, verification entries, and risk disclosure.",
+    "The pre-commit hook invokes the same executable guard for staged additions, modifications, renames, and deletions.",
+    "GitHub Actions runs a stable apex-engineering-gate check on pull requests, main pushes, and manual dispatches using commit comparisons rather than an empty runner index.",
+    "Regression tests cover instruction files, schema validation, exact file coverage, stale records, and deleted paths."
   ],
   "implementation": {
-    "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring.",
+    "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring; hardened deletion detection, instruction-file coverage, record schema/exactness, and workflow dispatch validation.",
     "files": [
       "scripts/apex-guard.mjs",
       "scripts/apex-guard.test.mjs",
-      ".githooks/pre-commit",
       ".github/workflows/apex-engineering-gate.yml",
+      ".apex/records/2026-12-13-apex-enforcement.json",
+      ".githooks/pre-commit",
       "package.json",
       "tools/bootstrap/install-github-workspace.sh",
       "AGENTS.md",
       ".github/copilot-instructions.md",
       "APEX_ENGINEERING.md",
-      "team/agents/engineering.md"
+      "team/agents/engineering.md",
+      ".cursor/rules/apex-engineering.mdc",
+      "CLAUDE.md",
+      "GEMINI.md",
+      "docs/AI_TEAM_OPERATOR_GUIDE.md"
     ]
   },
   "verification": [
-    "node --test scripts/apex-guard.test.mjs — GitHub Actions APEX gate",
-    "node scripts/apex-guard.mjs --base origin/<base-ref> — GitHub Actions pull-request validation",
+    "node --test scripts/apex-guard.test.mjs — run in GitHub Actions on the final PR head",
+    "node scripts/apex-guard.mjs --base origin/<base-ref> — pull-request diff validation",
     "bash -n tools/bootstrap/install-github-workspace.sh — GitHub Actions syntax check",
     "sh -n .githooks/pre-commit — GitHub Actions syntax check",
     "Node package.json script assertion — GitHub Actions syntax check",
-    "Remote GitHub file readback"
+    "Remote GitHub file readback and final-head check-run inspection"
   ],
-  "risks": "A local Git hook can be bypassed by an agent that deliberately disables hooks. The GitHub Actions check only becomes a hard merge blocker after repository administrators configure branch protection/rulesets to require the exact check name apex-engineering-gate. GitHub integration permissions do not expose branch-protection administration in this session. A repository prompt or hook cannot force arbitrary hosted AI models to obey while they are not using this repository's guarded workflow."
+  "risks": "A local Git hook can be deliberately bypassed. The GitHub Actions status check only becomes a hard merge blocker after a repository administrator configures the exact apex-engineering-gate check as required in branch protection/rulesets. Connected GitHub permissions have not allowed branch-protection administration. Repository instructions cannot compel arbitrary hosted models that ignore them or are not using this repository."
 }
