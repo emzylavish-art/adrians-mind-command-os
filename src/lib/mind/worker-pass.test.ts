@@ -57,6 +57,18 @@ describe("worker pass", () => {
     assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:00:00.000Z"), true);
   });
 
+  it("stops model-assisted review when the owner-configured persistence window expires", () => {
+    const state = emptyScheduleDiscovery();
+    state.settings.scope = "all_non_archived";
+    state.settings.modelAssisted = true;
+    state.settings.expiresAt = "2026-12-13T10:00:00.000Z";
+    state.modelStatus = "ready";
+    state.modelReviewedAt = null;
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:59:59.999Z"), true);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T10:00:00.000Z"), false);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T10:15:00.000Z"), false);
+  });
+
   it("refuses local execution without shared transactions before reading or changing owner state", async () => {
     let reads = 0;
     let stopReads = 0;
