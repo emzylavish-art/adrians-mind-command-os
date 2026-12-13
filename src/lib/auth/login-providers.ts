@@ -90,7 +90,7 @@ export function emailPasswordGate(supabaseConfigured: boolean): {
   return {
     ok: false,
     message:
-      "Email sign-in isn’t configured yet (needs SUPABASE_URL and SUPABASE_ANON_KEY on the server).",
+      "Email sign-in isn’t ready: configure Better Auth with durable storage, a canonical URL, and a signing secret, or set SUPABASE_URL and SUPABASE_ANON_KEY.",
   };
 }
 
