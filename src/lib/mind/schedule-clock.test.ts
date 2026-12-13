@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clockZone, nextClock, zoneIsValid } from "./schedule-clock.ts";
+import { clockParts, clockZone, nextClock, nextWeeklyClock, zoneIsValid } from "./schedule-clock.ts";
 import { scheduleRecovery } from "./schedule-recovery.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 
@@ -26,4 +26,15 @@ describe("schedule clock", () => {
 it("aligns to the minute and runs once per local date on clock rollback", () => {
   assert.equal(nextClock("2026-04-01T12:59:58.123Z", "Africa/Lagos", 14, 0).at, "2026-04-01T13:00:00.000Z");
   assert.equal(nextClock("2026-11-01T05:30:00Z", "America/New_York", 1, 30, "2026-11-01T05:30:00Z").at, "2026-11-02T06:30:00.000Z");
+});
+
+
+it("keeps daily and weekly reminders at their selected local wall-clock time across DST", () => {
+  const selected = "2026-10-25T14:30:00.000Z"; // 10:30 in New York before the fall-back transition
+  const parts = clockParts(selected, "America/New_York");
+  assert.deepEqual(parts, { hour: 10, minute: 30, weekday: 0 });
+  const weekly = nextWeeklyClock(selected, "America/New_York", parts.weekday, parts.hour, parts.minute);
+  assert.equal(weekly.at, "2026-11-01T15:30:00.000Z"); // still 10:30 local after DST ends
+  const daily = nextClock("2026-10-31T14:30:00.000Z", "America/New_York", 10, 30, "2026-10-31T14:30:00.000Z");
+  assert.equal(daily.at, "2026-11-01T15:30:00.000Z");
 });
