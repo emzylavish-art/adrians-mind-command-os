@@ -1001,6 +1001,85 @@ export function addReminderSchedule(
   return { ok: true, ws: { ...ws, schedules: [job, ...ws.schedules] }, job };
 }
 
+/** Edit an existing reminder without changing its identity or erasing delivery history. */
+export type ReminderScheduleEdit = {
+  name: string;
+  reminderText: string;
+  dueAt: string;
+  timeZone: string;
+  recurrenceMinutes: number;
+  recurrenceDays?: number[];
+  recurrenceKind: "once" | "interval" | "daily" | "weekly" | "selected_weekdays" | "monthly" | "yearly";
+  notificationMethod: "in_app" | "push" | "email" | "both";
+};
+
+export function updateReminderSchedule(
+  ws: Workspace,
+  id: string,
+  input: ReminderScheduleEdit,
+  now = stamp(),
+): { ok: true; ws: Workspace; job: ScheduleJob } | { ok: false; error: string } {
+  const existing = ws.schedules.find(item => item.id === id);
+  if (!existing || existing.kind !== "reminder") return { ok: false, error: "That reminder is no longer available." };
+  if (existing.cancelledAt || existing.archivedAt) return { ok: false, error: "Restore this reminder before editing it." };
+  const leaseUntil = Date.parse(existing.leaseUntil ?? "");
+  const current = Date.parse(now);
+  if (Number.isFinite(leaseUntil) && leaseUntil > current) return { ok: false, error: "This reminder is being processed. Wait for the current occurrence before editing it." };
+  const title = input.name.trim().slice(0, 80);
+  const due = Date.parse(input.dueAt);
+  if (!title) return { ok: false, error: "Name the reminder." };
+  if (!Number.isFinite(due) || !Number.isFinite(current) || due <= current) return { ok: false, error: "Choose a future date and time." };
+  if (!zoneIsValid(input.timeZone)) return { ok: false, error: "Enter a valid time zone." };
+  if (![ "in_app", "push", "email", "both" ].includes(input.notificationMethod)) return { ok: false, error: "Choose a valid reminder notification method." };
+  const recurrence = input.recurrenceKind;
+  const days = [...new Set(input.recurrenceDays ?? [])].sort((a,b) => a-b);
+  const minutes = input.recurrenceMinutes;
+  if (![ "once", "interval", "daily", "weekly", "selected_weekdays", "monthly", "yearly" ].includes(recurrence)
+    || (recurrence === "once" ? minutes !== 0
+      : recurrence === "interval" ? !Number.isInteger(minutes) || minutes < 5 || minutes > 10_080
+      : recurrence === "daily" ? minutes !== 1440
+      : recurrence === "weekly" || recurrence === "selected_weekdays" ? minutes !== 10_080
+      : recurrence === "monthly" || recurrence === "yearly" ? minutes !== 1440 : true)
+    || (recurrence === "selected_weekdays" ? !days.length || days.length > 7 || days.some(day => !Number.isInteger(day) || day < 0 || day > 6)
+      : days.length > 0)) {
+    return { ok: false, error: "Choose a supported reminder recurrence and valid weekdays." };
+  }
+  const calendarRecurrence = [ "daily", "weekly", "selected_weekdays", "monthly", "yearly" ].includes(recurrence);
+  const localClock = calendarRecurrence ? clockParts(new Date(due).toISOString(), input.timeZone) : null;
+  const localDate = calendarRecurrence ? clockDateParts(new Date(due).toISOString(), input.timeZone) : null;
+  if (recurrence === "selected_weekdays" && !days.includes(localClock!.weekday)) return { ok: false, error: "Choose a first date that falls on one of the selected weekdays." };
+  const selectedWeekdays = recurrence === "weekly" ? [localClock!.weekday]
+    : recurrence === "selected_weekdays" ? days : null;
+  const storedInterval = recurrence === "weekly" || recurrence === "selected_weekdays" ? 10_080
+    : recurrence === "monthly" || recurrence === "yearly" || recurrence === "daily" ? 1440 : minutes;
+  const conflict = ws.schedules.find(item => item.id !== id && item.enabled && !item.cancelledAt && !item.archivedAt
+    && Number.isFinite(Date.parse(item.nextRunAt)) && Math.abs(Date.parse(item.nextRunAt) - due) < 5 * 60_000);
+  if (conflict) return { ok: false, error: "Another active schedule is due within five minutes. Choose a different time." };
+  const job: ScheduleJob = {
+    ...existing,
+    name: title,
+    reminderText: input.reminderText.trim().slice(0, 500),
+    nextRunAt: new Date(due).toISOString(),
+    timeZone: input.timeZone,
+    intervalMinutes: storedInterval || 1440,
+    oneTime: recurrence === "once",
+    clockHour: localClock?.hour ?? null,
+    clockMinute: localClock?.minute ?? null,
+    clockWeekday: selectedWeekdays?.length === 1 ? selectedWeekdays[0]! : null,
+    clockWeekdays: selectedWeekdays,
+    clockDayOfMonth: recurrence === "monthly" || recurrence === "yearly" ? localDate!.day : null,
+    clockMonth: recurrence === "yearly" ? localDate!.month : null,
+    notificationMethod: input.notificationMethod,
+    enabled: true,
+    lastError: "",
+    lastAdmissionError: "",
+    lastExecutionError: "",
+    recoveryPending: false,
+    recoveryApprovalFor: undefined,
+  };
+  return { ok: true, ws: { ...ws, schedules: ws.schedules.map(item => item.id === id ? job : item) }, job };
+}
+
 export type ScheduleRegistryCategory = "all" | "agent" | "reminder";
 export type ScheduleRegistryStatus = "all" | "active" | "upcoming" | "running" | "paused" | "completed" | "failed" | "requires_approval" | "cancelled" | "archived";
 export function filterScheduleRegistry(
