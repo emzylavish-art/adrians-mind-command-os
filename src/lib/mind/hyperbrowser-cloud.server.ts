@@ -370,7 +370,7 @@ export function createHyperbrowserCloudWorker(input: {
     if (!saved.providerId || !saved.wsEndpoint || !saved.liveUrl) {
       throw new Error("The cloud browser session credentials are unavailable. Check or close the session.");
     }
-    const savedLiveUrl = saved.liveUrl;
+    const savedLiveUrl = safeLiveUrl(saved.liveUrl);
     if (!approvedOrigin) throw new Error("The approved website is no longer available for this session.");
 
     if (action.action === "recover") {
