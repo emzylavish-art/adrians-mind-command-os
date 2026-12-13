@@ -72,6 +72,20 @@ test("selected scope limits indexing to the explicitly selected conversation", (
   assert.equal(refreshScheduleDiscovery(selected, "2026-12-11T10:01:00.000Z").scheduleDiscovery?.index.length, 1);
 });
 
+
+test("selected scope combines explicitly selected conversations with every conversation in selected projects", () => {
+  const base = withChats([{ id: "m1", content: "Remind me to send the project report tomorrow.", at: "2026-12-11T10:00:00.000Z" }], { scope: "selected" });
+  const projectA = { ...base.chats[0]!, id: "project-a-chat", projectId: "project-a" };
+  const projectB = { ...base.chats[0]!, id: "project-b-chat", projectId: "project-b", messages: [{ id: "m2", role: "user" as const, content: "Remind me to pay the project invoice tomorrow.", at: "2026-12-11T10:05:00.000Z" }] };
+  const standalone = { ...base.chats[0]!, id: "standalone-chat", messages: [{ id: "m3", role: "user" as const, content: "Remind me to book the dentist tomorrow.", at: "2026-12-11T10:10:00.000Z" }] };
+  const selected = updateScheduleDiscoverySettings({ ...base, chats: [projectA, projectB, standalone] }, {
+    scope: "selected", selectedProjectIds: ["project-a"], selectedChatIds: ["standalone-chat"],
+  });
+  const next = refreshScheduleDiscovery(selected, "2026-12-11T10:20:00.000Z");
+  assert.deepEqual([...new Set(next.scheduleDiscovery?.index.map(entry => entry.chatId))], ["project-a-chat", "standalone-chat"]);
+  assert.deepEqual(next.scheduleDiscovery?.settings.selectedProjectIds, ["project-a"]);
+});
+
 test("related commitments in two conversations are grouped with both source references", () => {
   const base = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
   const first = base.chats[0]!;
