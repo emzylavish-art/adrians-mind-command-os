@@ -12,6 +12,7 @@ import { fetchOauthStatusPayload } from "@/lib/mind/service-board-status";
 import { LOGIC_ROUTES, logicMenuState, type LogicRoutePublic } from "@/lib/mind/logic-routes";
 import {
   runDueSchedules, tickFleet, AGENT_TEMPLATES, filterScheduleRegistry,
+  cancelSchedule, archiveSchedule, restoreSchedule, duplicateSchedule,
   type ScheduleRegistryStatus,
   FLEET_TOOLS,
   addAgentFromTemplate,
@@ -844,6 +845,8 @@ export function FleetPanel({
     { label: "Completed", value: filterScheduleRegistry(ws.schedules, "all", "completed", scheduleNow).length },
     { label: "Failed", value: filterScheduleRegistry(ws.schedules, "all", "failed", scheduleNow).length },
     { label: "Requires approval", value: filterScheduleRegistry(ws.schedules, "all", "requires_approval", scheduleNow).length },
+    { label: "Cancelled", value: filterScheduleRegistry(ws.schedules, "all", "cancelled", scheduleNow).length },
+    { label: "Archived", value: filterScheduleRegistry(ws.schedules, "all", "archived", scheduleNow).length },
     { label: "Draft suggestions", value: ws.scheduleDiscovery?.suggestions.filter(item => item.status === "pending").length ?? 0 },
   ];
 
@@ -948,7 +951,7 @@ export function FleetPanel({
         </div>
         <div className="mt-3 flex flex-wrap gap-2" aria-label="Schedule filters">
           <label className="grid gap-1 text-xs text-muted">Category<select className="min-h-11 rounded-panel border border-line bg-surface px-3 text-sm text-fg" value={scheduleCategory} onChange={event => setScheduleCategory(event.target.value as typeof scheduleCategory)}><option value="all">All categories</option><option value="agent">Agent jobs</option><option value="reminder">Reminders</option></select></label>
-          <label className="grid gap-1 text-xs text-muted">Status<select className="min-h-11 rounded-panel border border-line bg-surface px-3 text-sm text-fg" value={scheduleStatus} onChange={event => setScheduleStatus(event.target.value as typeof scheduleStatus)}><option value="all">All statuses</option><option value="active">Active</option><option value="upcoming">Upcoming · next 24 hours</option><option value="running">Running now</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="failed">Failed / needs attention</option><option value="requires_approval">Requires approval</option></select></label>
+          <label className="grid gap-1 text-xs text-muted">Status<select className="min-h-11 rounded-panel border border-line bg-surface px-3 text-sm text-fg" value={scheduleStatus} onChange={event => setScheduleStatus(event.target.value as typeof scheduleStatus)}><option value="all">All statuses</option><option value="active">Active</option><option value="upcoming">Upcoming · next 24 hours</option><option value="running">Running now</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="failed">Failed / needs attention</option><option value="requires_approval">Requires approval</option><option value="cancelled">Cancelled</option><option value="archived">Archived</option></select></label>
           <button type="button" className="mt-auto min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { setScheduleCategory("all"); setScheduleStatus("all"); }}>Clear filters</button>
           <button type="button" className="mt-auto min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => runDueSchedules(prev, new Date().toISOString()))}>Run due schedules</button>
         </div>
@@ -970,13 +973,23 @@ export function FleetPanel({
               <p className="font-semibold">{job.name}</p>
               <p className="text-sm">{isReminder ? "Reminder: " + (job.reminderText || job.name) : "Task: " + (job.instruction || job.name)}</p>
               <p className="text-sm text-muted">{isReminder ? "One-time reminder. Due events are recorded in the in-app activity inbox; push/email delivery follows your notification settings." : "Runs in an open browser or a running local schedule worker."}</p>
-              <p className="mt-1 text-sm text-muted">{job.enabled ? (blocked ? "Blocked" : "On") : "Off"} · {isReminder ? "One-time reminder" : bot?.name ?? "No bot assigned"}</p>
+              <p className="mt-1 text-sm text-muted">{job.archivedAt ? "Archived" : job.cancelledAt ? "Cancelled" : job.enabled ? (blocked ? "Blocked" : "On") : "Off"} · {isReminder ? "One-time reminder" : bot?.name ?? "No bot assigned"}</p>
               {isReminder ? <p className="text-sm text-muted">{job.lastStatus === "ran" ? "Completed once" : "Due once at"} · <time dateTime={job.lastRunAt ?? job.nextRunAt}>{new Date(job.lastRunAt ?? job.nextRunAt).toLocaleString()}</time></p> : <p className="text-sm text-muted">{job.clockHour == null ? `Every ${job.intervalMinutes} minutes` : `Daily at ${String(job.clockHour).padStart(2, "0")}:${String(job.clockMinute ?? 0).padStart(2, "0")} ${job.timeZone || "UTC"}`}</p>}
               {blocked ? <p className="text-sm text-danger">{bot?.archived ? "Agent archived" : "Agent unavailable"}</p> : <p className="text-sm text-muted">Next due in your local time <time dateTime={job.nextRunAt}>{new Date(job.nextRunAt).toLocaleString()}</time></p>}
               {job.chatId && ws.chats.some((chat) => chat.id === job.chatId) && <a className="underline" href={conversationSharePath(job.chatId, ["chat"])}>Open conversation</a>}
               {job.lastQueuedRunId && <p>Last occurrence: {ws.runs.find((run) => run.id === job.lastQueuedRunId)?.state ?? "Run record unavailable"}</p>}
               {job.lastRunAt && <p>{isReminder ? "Reminder recorded: " : "Last execution finished: "}{new Date(job.lastRunAt).toLocaleString()}{!isReminder ? " · Objective " + (job.lastVerification === "verified" ? "verified" : "not verified") : ""}</p>}
               {job.lastAttemptAt && <p>Last attempt: {new Date(job.lastAttemptAt).toLocaleString()}</p>}
+              {!!job.occurrences?.length && <details className="mt-2 rounded-panel border border-line px-3 py-2">
+                <summary className="min-h-11 cursor-pointer">Execution history ({job.occurrences.length})</summary>
+                <ol className="space-y-2 pb-2">
+                  {[...job.occurrences].slice(-12).reverse().map(occurrence => <li key={occurrence.id} className="border-t border-line pt-2">
+                    <p className="font-medium">{occurrence.state} · <time dateTime={occurrence.updatedAt}>{new Date(occurrence.updatedAt).toLocaleString()}</time></p>
+                    <p className="text-xs text-muted">Due {new Date(occurrence.dueAt).toLocaleString()}</p>
+                    {occurrence.detail ? <p className="text-xs text-muted">{occurrence.detail}</p> : null}
+                  </li>)}
+                </ol>
+              </details>}
               {job.lastAdmissionError === undefined && job.lastError && job.lastError !== job.lastExecutionError && <p className="text-sm text-danger"><span>Saved status: </span><span>{job.lastError}</span></p>}
               {job.lastAdmissionError && <p className="text-sm text-danger"><span>Next occurrence: </span><span>{job.lastAdmissionError}</span></p>}
               {job.lastExecutionError && <p className="text-sm text-danger"><span>Last execution: </span><span>{job.lastExecutionError}</span></p>}
@@ -1002,7 +1015,14 @@ export function FleetPanel({
                   {ws.agents.filter((agent) => !agent.archived).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </select>
               </label>}
-              <button type="button" disabled={!job.enabled && (blocked || ws.halted || (isReminder && job.lastStatus === "ran"))} className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, !job.enabled))}>{job.enabled ? "Turn off" : "Turn on for next occurrence"}</button>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" disabled={!!job.cancelledAt || !!job.archivedAt || (!job.enabled && (blocked || ws.halted || (isReminder && job.lastStatus === "ran")))} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, !job.enabled))}>{job.enabled ? "Turn off" : "Turn on for next occurrence"}</button>
+                <button type="button" disabled={!!job.cancelledAt || !!job.archivedAt} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => duplicateSchedule(prev, job.id))}>Duplicate</button>
+                {!job.cancelledAt && !job.archivedAt ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => cancelSchedule(prev, job.id))}>Cancel</button> : null}
+                {job.cancelledAt || job.archivedAt
+                  ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => restoreSchedule(prev, job.id))}>Restore disabled</button>
+                  : <button type="button" disabled={Number.isFinite(Date.parse(job.leaseUntil ?? "")) && Date.parse(job.leaseUntil ?? "") > Date.now()} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setWs(prev => archiveSchedule(prev, job.id))}>Archive</button>}
+              </div>
               {!isReminder && !job.enabled && !blocked && job.nextRunAt < new Date().toISOString() && <button type="button" disabled={ws.halted} className="ml-2 min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => setScheduleEnabled(prev, job.id, true, new Date().toISOString(), true))}>Queue one missed occurrence on next check</button>}
             </li>
           ); })}
