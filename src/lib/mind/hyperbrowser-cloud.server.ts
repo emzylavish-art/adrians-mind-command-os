@@ -370,6 +370,7 @@ export function createHyperbrowserCloudWorker(input: {
     if (!saved.providerId || !saved.wsEndpoint || !saved.liveUrl) {
       throw new Error("The cloud browser session credentials are unavailable. Check or close the session.");
     }
+    const savedLiveUrl = saved.liveUrl;
     if (!approvedOrigin) throw new Error("The approved website is no longer available for this session.");
 
     if (action.action === "recover") {
@@ -415,7 +416,7 @@ export function createHyperbrowserCloudWorker(input: {
         : action.action === "handback" ? "managed"
         : currentPhase === "manual" ? "manual" : "managed";
       return { phase, frame, refusedLink: action.action === "follow" && blocked.value,
-        ...(action.action === "takeover" ? { liveUrl: saved.liveUrl } : {}) };
+        ...(action.action === "takeover" ? { liveUrl: savedLiveUrl } : {}) };
     });
   };
 }
