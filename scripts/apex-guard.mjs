@@ -38,7 +38,7 @@ export function validateRecord(record, changedFiles) {
   if (!Array.isArray(record?.implementation?.files) || record.implementation.files.length === 0 || record.implementation.files.some((v) => typeof v !== "string" || !v.trim())) {
     errors.push("record.implementation.files must list every changed engineering file");
   } else {
-    const declared = new Set(record.implementation.files.map((v) => v.replaceAll("\\\\", "/")));
+    const declared = new Set(record.implementation.files.map((v) => v.replaceAll(String.fromCharCode(92), "/")));
     for (const file of changedFiles) if (!declared.has(file)) errors.push(`changed engineering file is not declared in record: ${file}`);
     for (const file of declared) if (!changedFiles.includes(file)) errors.push(`record declares a file outside this change set: ${file}`);
   }
@@ -87,8 +87,8 @@ function loadRecord(changedFiles, changedPaths) {
 export function runGuard({ mode = "staged", base } = {}) {
   validateCanonicalContract();
   let output;
-  if (mode === "staged") output = git(["diff", "--cached", "--name-only", "-z"]);
-  else if (mode === "base" && base) output = git(["diff", "--name-only", "-z", `${base}...HEAD`]);
+  if (mode === "staged") output = git(["diff", "--cached", "--name-only", "--no-renames", "-z"]);
+  else if (mode === "base" && base) output = git(["diff", "--name-only", "--no-renames", "-z", `${base}...HEAD`]);
   else throw new Error("Usage: node scripts/apex-guard.mjs [--staged | --base <git-ref>]");
   const paths = output ? output.split("\0").filter(Boolean) : [];
   const engineeringFiles = [...new Set(paths.filter(isEngineeringFile))].sort();
