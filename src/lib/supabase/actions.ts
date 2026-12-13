@@ -12,7 +12,6 @@ import { passkeyConfiguration } from "@/lib/auth/passkey-policy";
 import { accountMailConfiguration } from "@/lib/auth/account-mail";
 import {
   dashboardLoginSearch,
-  isOwnerBrokerConfigured,
   parseSupabaseOAuthProviders,
   type SupabaseOAuthProviderId,
 } from "@/lib/auth/login-providers";
@@ -31,14 +30,6 @@ async function requestOrigin(): Promise<string> {
   return url.origin;
 }
 
-function probeBrokerConfigured(): boolean {
-  return isOwnerBrokerConfigured({
-    VITE_AUTH_ENABLED: process.env.VITE_AUTH_ENABLED,
-    GROK_AUTH_CLIENT_ID: process.env.GROK_AUTH_CLIENT_ID,
-    GROK_AUTH_CLIENT_SECRET: process.env.GROK_AUTH_CLIENT_SECRET,
-  });
-}
-
 function probeSupabaseOAuthProviders(): SupabaseOAuthProviderId[] {
   return parseSupabaseOAuthProviders(process.env.SUPABASE_OAUTH_PROVIDERS);
 }
@@ -47,19 +38,26 @@ async function probeAuthUser(): Promise<{
   configured: boolean;
   user: SupabaseGateUser | null;
   brokerConfigured: boolean;
+  betterAuthConfigured: boolean;
+  passkeysReady: boolean;
+  accountRecoveryReady: boolean;
   supabaseOAuthProviders: SupabaseOAuthProviderId[];
 }> {
-  const brokerConfigured = probeBrokerConfigured();
+  const readiness = await import("../auth/server").then(module => module.getAuthReadiness());
+  const brokerConfigured = readiness.federated;
+  const betterAuthConfigured = readiness.betterAuth;
+  const passkeysReady = readiness.passkeys;
+  const accountRecoveryReady = readiness.accountRecovery;
   const supabaseOAuthProviders = probeSupabaseOAuthProviders();
   const { readSupabaseEnv, createSupabaseServerClient } = await loadServer();
   if (!readSupabaseEnv()) {
-    return { configured: false, user: null, brokerConfigured, supabaseOAuthProviders };
+    return { configured: false, user: null, brokerConfigured, betterAuthConfigured, passkeysReady, accountRecoveryReady, supabaseOAuthProviders };
   }
   const supabase = createSupabaseServerClient();
   // Prefer getUser() over getSession() — validates the JWT with the Auth server.
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) {
-    return { configured: true, user: null, brokerConfigured, supabaseOAuthProviders };
+    return { configured: true, user: null, brokerConfigured, betterAuthConfigured, passkeysReady, accountRecoveryReady, supabaseOAuthProviders };
   }
   return {
     configured: true,
@@ -68,6 +66,9 @@ async function probeAuthUser(): Promise<{
       email: data.user.email ?? null,
     },
     brokerConfigured,
+    betterAuthConfigured,
+    passkeysReady,
+    accountRecoveryReady,
     supabaseOAuthProviders,
   };
 }
@@ -76,6 +77,7 @@ export type AuthUserResult = {
   configured: boolean;
   user: SupabaseGateUser | null;
   brokerConfigured: boolean;
+  betterAuthConfigured: boolean;
   supabaseOAuthProviders: SupabaseOAuthProviderId[];
   passkeysConfigured?: boolean;
   accountRecoveryConfigured?: boolean;
@@ -83,13 +85,18 @@ export type AuthUserResult = {
 
 export const getSupabaseAuthUser = createServerFn({ method: "GET" }).handler(
   async (): Promise<AuthUserResult> => {
+    const probe = await probeAuthUser();
     const passkeys = passkeyConfiguration(process.env);
     const mail = accountMailConfiguration(process.env);
     const origin = passkeys || mail ? await requestOrigin() : null;
     return {
-      ...await probeAuthUser(),
-      passkeysConfigured: Boolean(passkeys && passkeys.origin === origin),
-      accountRecoveryConfigured: Boolean(mail && mail.origin === origin),
+      configured: probe.configured,
+      user: probe.user,
+      brokerConfigured: probe.brokerConfigured,
+      betterAuthConfigured: probe.betterAuthConfigured,
+      supabaseOAuthProviders: probe.supabaseOAuthProviders,
+      passkeysConfigured: Boolean(probe.passkeysReady && passkeys && passkeys.origin === origin),
+      accountRecoveryConfigured: Boolean(probe.accountRecoveryReady && mail && mail.origin === origin),
     };
   },
 );
