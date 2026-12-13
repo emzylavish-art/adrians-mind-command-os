@@ -1,0 +1,5 @@
+# Optional CPU-first Pocket TTS backend (install on the dedicated voice host only).
+# On Linux, install a CPU-only PyTorch wheel first to avoid pulling a CUDA runtime:
+#   pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.5"
+# Then install this file:
+pocket-tts==4.0.1
