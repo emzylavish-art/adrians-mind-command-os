@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
 import { readHaltState } from "./halt.server.ts";
+import { decryptSecret } from "./connectors/crypto.ts";
 import { createHyperbrowserCloudWorker, readOwnerHyperbrowserApiKey } from "./hyperbrowser-cloud.server.ts";
 import {
   browserInput, managedBrowserId, managedBrowserLifetimeMs, managedBrowserOrigins, managedBrowserUrl,
@@ -9,7 +10,7 @@ import {
 
 type WorkerResult = { phase: "managed" | "manual" | "closed"; frame?: ManagedFrame; refusedLink?: boolean; liveUrl?: string };
 type Worker = (id: string, input: BrowserInput, target?: string, expires?: number, currentPhase?: BrowserPhase, approvedOrigin?: string) => Promise<WorkerResult>;
-type Options = { origins: Set<string>; worker?: Worker; localHalt?: typeof readHaltState; allowOwnerApprovedOrigins?: boolean };
+type Options = { origins: Set<string>; worker?: Worker; localHalt?: typeof readHaltState; allowOwnerApprovedOrigins?: boolean; apiKey?: string };
 type Row = {
   session_id: string; origin: string; phase: BrowserPhase; revision: number; pending: string | null;
   pending_at: string | null; expires_at: string; receipts: BrowserReceipt[];
@@ -32,7 +33,7 @@ function workerId(owner: string, id: string) {
 export function managedBrowserConfig(env = process.env, cloud?: { sql: Sql; owner: string; apiKey?: string | null }): Options {
   const origins = managedBrowserOrigins(env.ADRIAN_MANAGED_BROWSER_ORIGINS);
   if (cloud?.apiKey) {
-    return { origins, allowOwnerApprovedOrigins: true, worker: createHyperbrowserCloudWorker({ sql: cloud.sql, owner: cloud.owner, apiKey: cloud.apiKey }) };
+    return { origins, allowOwnerApprovedOrigins: true, apiKey: cloud.apiKey, worker: createHyperbrowserCloudWorker({ sql: cloud.sql, owner: cloud.owner, apiKey: cloud.apiKey }) };
   }
   const token = env.ADRIAN_MANAGED_BROWSER_TOKEN?.trim();
   try {
@@ -104,14 +105,17 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
     if (input.action === "start" && target) {
       await tx.query("insert into mind_snapshot(user_id,payload) values($1,'{}'::jsonb) on conflict do nothing", [owner]);
       if (options.allowOwnerApprovedOrigins) {
-        // The API key was read before this transaction. Reconfirm its owner row
-        // under the account lock so a concurrent disconnect cannot start a
-        // remote session with a credential that has already been removed.
-        const credential = await tx.query<{ user_id: string }>(
-          "select user_id from mind_hyperbrowser_credentials where user_id=$1 for update",
+        // The API key was read before this transaction. Reconfirm that exact
+        // credential under the account lock so a concurrent disconnect or key
+        // rotation cannot dispatch a browser with stale authorization.
+        const credential = await tx.query<{ api_key_enc: string }>(
+          "select api_key_enc from mind_hyperbrowser_credentials where user_id=$1 for update",
           [owner],
         );
-        if (!credential.length) return { failure: error(409, "Hyperbrowser was disconnected. Reconnect before starting a browser session.") } as const;
+        const currentApiKey = credential[0]?.api_key_enc ? decryptSecret(credential[0].api_key_enc) : null;
+        if (!currentApiKey || !options.apiKey || currentApiKey !== options.apiKey) {
+          return { failure: error(409, "Hyperbrowser credentials changed or were disconnected. Refresh Connections before starting a browser session.") } as const;
+        }
       }
       const active = await tx.query("select session_id from mind_managed_browser_control where user_id=$1 and phase<>'closed' and expires_at>now() limit 1", [owner]);
       if (active.length) return { failure: error(409, "Close or recover your existing browser session first.") } as const;
