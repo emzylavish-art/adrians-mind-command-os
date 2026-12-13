@@ -4,7 +4,39 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { clearInstructionCatalogCache, listInstructionMetadata } from "./skill-instructions.server.ts";
+import { clearInstructionCatalogCache, instructionContext, listInstructionMetadata, reviewedInstructionPreferences, selectReviewedInstructions } from "./skill-instructions.server.ts";
+
+test("reviewed skill assignments are account-approved, agent-scoped and revision-locked", () => {
+  const catalog = [
+    { id: "research", name: "Research", description: "Research procedure", body: "Use evidence and cite sources.", revision: "rev-1", origin: "repository:skills/research/SKILL.md", category: "instruction" as const },
+    { id: "deploy", name: "Deploy", description: "Deployment procedure", body: "Never deploy without explicit approval.", revision: "rev-2", origin: "repository:skills/deploy/SKILL.md", category: "instruction" as const },
+  ];
+  const preferences = reviewedInstructionPreferences({
+    research: { enabled: true, agents: ["chat"], reviewedRevision: "rev-1" },
+    deploy: { enabled: false, agents: ["implementation"], reviewedRevision: "rev-2" },
+  }, catalog, "2026-12-13T00:00:00.000Z");
+  const selected = selectReviewedInstructions(preferences, catalog, "chat");
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0]?.id, "research");
+  assert.match(instructionContext(selected), /does not grant tools/);
+  assert.throws(() => reviewedInstructionPreferences({
+    research: { enabled: true, agents: ["chat"], reviewedRevision: "old-revision" },
+  }, catalog), /changed/);
+  assert.throws(() => selectReviewedInstructions(preferences, catalog, "implementation"), /never deploy/i);
+});
+
+test("reviewed skill assignments enforce the four-skill and 24k-character budget", () => {
+  const catalog = Array.from({ length: 5 }, (_, index) => ({
+    id: `skill-${index}`, name: `Skill ${index}`, description: "Budget test",
+    body: "A".repeat(6_000), revision: `rev-${index}`,
+    origin: `repository:skills/skill-${index}/SKILL.md`, category: "instruction" as const,
+  }));
+  const value = Object.fromEntries(catalog.map(entry => [entry.id, {
+    enabled: true, agents: ["chat"], reviewedRevision: entry.revision,
+  }]));
+  const preferences = reviewedInstructionPreferences(value, catalog);
+  assert.throws(() => selectReviewedInstructions(preferences, catalog, "chat"), /four skills or 24,000 characters/);
+});
 
 test("instruction catalog caches verified metadata and supports explicit invalidation", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "mind-skill-catalog-"));
