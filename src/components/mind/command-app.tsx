@@ -1589,9 +1589,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       applyingLocation.current = true;
       locationHistory.current = "push";
       const resolved = resolveShare(window.location.search, wsRef.current, known);
-      const hasExplicitDestination = ["section", "pane", "chat", "project", "file", "bot", "agentId"].some(key => params.has(key));
-      const initialView = hasExplicitDestination ? resolved.view : readInterface(preferenceStorage).defaultLandingPage;
-      setViewState(initialView as View);
+      setViewState((["section", "pane", "chat", "project", "file", "bot", "agentId"].some(key => params.has(key)) ? resolved.view : readInterface(preferenceStorage).defaultLandingPage) as View);
       if (resolved.view === "build") setWorkTarget(workLocation(window.location.search));
       setSettingsPane(settingsPaneFromSearch(window.location.search));
       if (params.get("resume") === "speak") {
