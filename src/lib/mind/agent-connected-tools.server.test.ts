@@ -359,10 +359,12 @@ describe("registered connected read capabilities", () => {
       }],
     });
     let receivedGuard: unknown;
+    let discovered = false;
     const tools = await createAgentReadOnlyTools("owner-a", db, {
-      list: async () => [ready],
+      list: async () => [discovered ? ready : unchecked],
       refresh: async (_db, _owner, _id, options) => {
         receivedGuard = options?.isHalted;
+        discovered = true;
         return ready;
       },
       call: async () => ({ ok: true, status: "ok", text: "ok", connection: ready, transport: null, rpc: null }),
