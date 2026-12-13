@@ -19,7 +19,7 @@
 .nexus-tag[data-state=observed]{background:#12362e;border-color:#2c6554;color:#a2f2d0}
 .nexus-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:0 0 3px;border-bottom:1px solid #242844}
 .nexus-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.nexus-root button,.nexus-action,.nexus-select select{min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:7px 10px;border:1px solid #383d5c;border-radius:9px;color:#e7ebff;background:linear-gradient(145deg,#20243c,#13172b);font:550 12px/1.25 var(--nexus-font-ui);text-decoration:none;cursor:pointer;white-space:normal;transition:background .15s,border-color .15s}
+.nexus-root button,.nexus-action,.nexus-select select{min-height:36px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:7px 10px;border:1px solid #383d5c;border-radius:9px;color:#e7ebff;background:linear-gradient(145deg,#20243c,#13172b);font:550 12px/1.25 var(--nexus-font-ui);text-decoration:none;cursor:pointer;white-space:normal;transition:background .15s,border-color .15s}
 .nexus-root button:hover,.nexus-action:hover{border-color:#8a79e3;background:#2b2850}
 .nexus-root button:focus-visible,.nexus-action:focus-visible,.nexus-root input:focus-visible,.nexus-root select:focus-visible,.nexus-root summary:focus-visible{outline:2px solid #c5b7ff;outline-offset:2px}
 .nexus-root button:disabled{opacity:.48;cursor:not-allowed}
@@ -327,12 +327,13 @@
 .nexus-root .nexus-2d-head > div:first-child span { font-size: 11px; }
 
 /* The blueprint uses three radii only: panel 16px, control 10px and pill 9999px. */
-.nexus-root :where(button,input,select,textarea,summary,.nexus-search-wrap,.nexus-record,.nexus-stat,.nexus-queue-counts>div,.nexus-confirm,.nexus-alert,.nxa-card,.nxa-summary>div,.nxa-dimensions button,.nxa-metric,.nxa-filter-notice,.nexus-filter-options) { border-radius: var(--nexus-radius-control); }
-.nexus-root :where(.nexus-panel,.nexus-frame,.nexus-scene,.nexus-scene-message,.nexus-stat,.nexus-2d-fallback,.nexus-2d-stage,.nexus-weather-tile,.nexus-knowledge-tile,.nexus-bottom-telemetry>button,.nxa-hero,.nxa-card,.nxa-summary>div) { border-radius: var(--nexus-radius-panel); }
-.nexus-root :where(.nexus-tag,.nexus-status-pill,.nexus-live-dot,.nexus-indicator,.nexus-table-state i,.nexus-chart-legend i,.nexus-visibility-track,.nexus-favorites button span) { border-radius: var(--nexus-radius-pill); }
-.nexus-root :where(.nexus-panel,.nexus-scene,.nexus-stat,.nexus-2d-fallback,.nexus-2d-stage,.nexus-bottom-telemetry>button,.nxa-card,.nxa-summary>div) { border-color: var(--nexus-border-subtle); }
-.nexus-root :where(button,input,select,textarea,.nexus-record,.nexus-due-row):hover { border-color: var(--nexus-border-hover); }
-.nexus-root :where(button[aria-pressed="true"],.nexus-filter-options button[aria-selected="true"]) { border-color: var(--nexus-border-active); }
+.nexus-root :where(button,input,select,textarea,summary,.nexus-search-wrap,.nexus-record,.nexus-stat,.nexus-queue-counts>div,.nexus-confirm,.nexus-alert,.nxa-card,.nxa-summary>div,.nxa-dimensions button,.nxa-metric,.nxa-filter-notice,.nexus-filter-options,.nexus-node-label) { border-radius: var(--nexus-radius-control) !important; }
+.nexus-root :where(.nexus-panel,.nexus-frame,.nexus-scene,.nexus-scene-message,.nexus-stat,.nexus-2d-fallback,.nexus-2d-stage,.nexus-weather-tile,.nexus-knowledge-tile,.nexus-bottom-telemetry>button,.nxa-hero,.nxa-card,.nxa-summary>div,.nexus-emblem) { border-radius: var(--nexus-radius-panel) !important; }
+.nexus-root :where(.nexus-tag,.nexus-status-pill,.nexus-live-dot,.nexus-indicator,.nexus-table-state i,.nexus-chart-legend i,.nexus-visibility-track,.nexus-favorites button span) { border-radius: var(--nexus-radius-pill) !important; }
+.nexus-root :where(.nexus-panel,.nexus-scene,.nexus-stat,.nexus-2d-fallback,.nexus-2d-stage,.nexus-bottom-telemetry>button,.nxa-card,.nxa-summary>div) { border-color: var(--nexus-border-subtle) !important; }
+.nexus-root button:hover,.nexus-root .nexus-action:hover { border-color: var(--nexus-border-hover) !important; }
+.nexus-root button[aria-pressed="true"],.nexus-root .nexus-filter-options button[aria-selected="true"] { border-color: var(--nexus-border-active) !important; }
+.nexus-root .nexus-kicker,.nexus-root .nexus-small,.nexus-root .nexus-micro,.nexus-root .nexus-chart-legend,.nexus-root .nexus-freshness,.nexus-root .nexus-2d-head span,.nexus-root .nexus-2d-directory button>span,.nexus-root .nexus-2d-directory button>small,.nexus-root .nexus-visibility-list button>span,.nexus-root .nexus-visibility-list button>small,.nexus-root .nexus-bottom-telemetry button>span,.nexus-root .nexus-bottom-telemetry button>small { font-size: 11px !important; }
 
 /* Accessibility and telemetry typography floors from the dashboard token contract. */
 .nexus-root .nexus-micro,
