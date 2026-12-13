@@ -52,3 +52,19 @@ it("advances weekly calendar occurrences at the same local time across daylight 
   assert.equal(clockParts(result.nextRunAt, "America/New_York").hour, 10);
   assert.equal(clockParts(result.nextRunAt, "America/New_York").minute, 30);
 });
+
+
+it("does not repeat a weekly reminder in the duplicated hour when clocks fall back", () => {
+  const first = "2026-11-01T05:30:00.000Z"; // first 01:30 in New York (EDT)
+  const afterSecond = "2026-11-01T06:45:00.000Z"; // after the repeated 01:30 (EST)
+  assert.equal(
+    nextWeeklyClock(first, "America/New_York", 0, 1, 30).at,
+    "2026-11-08T06:30:00.000Z",
+  );
+  const result = scheduleOccurrences({
+    nextRunAt: first, intervalMinutes: 10_080, timeZone: "America/New_York",
+    clockHour: 1, clockMinute: 30, clockWeekday: 0, missedPolicy: "latest",
+  }, afterSecond);
+  assert.deepEqual(result.occurrences, [first]);
+  assert.equal(result.nextRunAt, "2026-11-08T06:30:00.000Z");
+});
