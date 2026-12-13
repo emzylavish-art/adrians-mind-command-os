@@ -5,8 +5,9 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const CODE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".sh", ".ps1", ".go", ".rs", ".java", ".cs", ".sql", ".yml", ".yaml", ".json"]);
-const CODE_FILES = new Set(["Dockerfile", "Makefile", "package.json", "package-lock.json", "pyproject.toml", "requirements.txt"]);
+const CODE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".sh", ".ps1", ".go", ".rs", ".java", ".cs", ".kt", ".swift", ".rb", ".php", ".vue", ".svelte", ".css", ".scss", ".html", ".sql", ".yml", ".yaml", ".json", ".toml", ".ini", ".cfg", ".xml", ".properties", ".gradle", ".tf", ".hcl", ".graphql", ".proto", ".mdc"]);
+const CODE_FILES = new Set(["Dockerfile", "Makefile", "package.json", "package-lock.json", "pyproject.toml", "requirements.txt", "Pipfile", "Gemfile", "Cargo.toml", "go.mod", "go.sum", ".gitignore", ".dockerignore", ".windsurfrules"]);
+const ROOT_INSTRUCTIONS = new Set(["AGENTS.md", "APEX_ENGINEERING.md", "CLAUDE.md", "GEMINI.md", "CODEX.md", "CONTRIBUTING.md"]);
 const RECORD_DIR = ".apex/records";
 
 export function isEngineeringFile(path) {
@@ -14,10 +15,10 @@ export function isEngineeringFile(path) {
   if (normalized.startsWith(RECORD_DIR + "/")) return false;
   const name = normalized.split("/").at(-1);
   const ext = name.includes(".") ? name.slice(name.lastIndexOf(".")) : "";
-  return CODE_EXTENSIONS.has(ext) || CODE_FILES.has(name) ||
-    normalized.startsWith(".github/workflows/") ||
-    normalized.startsWith(".githooks/") ||
-    normalized.startsWith("migrations/");
+  return CODE_EXTENSIONS.has(ext) || CODE_FILES.has(name) || ROOT_INSTRUCTIONS.has(name) ||
+    normalized.startsWith(".github/") || normalized.startsWith(".cursor/") ||
+    normalized.startsWith(".githooks/") || normalized.startsWith(".devcontainer/") ||
+    normalized.startsWith("migrations/") || normalized.startsWith("team/agents/");
 }
 
 export function isRecordCurrent(recordPath, changedPaths) {
@@ -26,6 +27,7 @@ export function isRecordCurrent(recordPath, changedPaths) {
 
 export function validateRecord(record, changedFiles) {
   const errors = [];
+  if (record?.schemaVersion !== 1) errors.push("record.schemaVersion must equal 1");
   for (const key of ["objective", "constraints", "sourceOfTruth", "scope"]) {
     if (typeof record?.[key] !== "string" || !record[key].trim()) errors.push(`record.${key} must be a non-empty string`);
   }
@@ -35,10 +37,10 @@ export function validateRecord(record, changedFiles) {
   if (typeof record?.implementation?.summary !== "string" || !record.implementation.summary.trim()) errors.push("record.implementation.summary must be a non-empty string");
   if (!Array.isArray(record?.implementation?.files) || record.implementation.files.length === 0 || record.implementation.files.some((v) => typeof v !== "string" || !v.trim())) {
     errors.push("record.implementation.files must list every changed engineering file");
-    for (const file of changedFiles) errors.push(`changed engineering file is not declared in record: ${file}`);
   } else {
-    const declared = new Set(record.implementation.files.map((v) => v.replaceAll("\\", "/")));
+    const declared = new Set(record.implementation.files.map((v) => v.replaceAll("\\\\", "/")));
     for (const file of changedFiles) if (!declared.has(file)) errors.push(`changed engineering file is not declared in record: ${file}`);
+    for (const file of declared) if (!changedFiles.includes(file)) errors.push(`record declares a file outside this change set: ${file}`);
   }
   if (typeof record?.risks !== "string" || !record.risks.trim()) errors.push("record.risks must describe remaining risks or explicitly say none identified");
   return errors;
@@ -54,10 +56,10 @@ function git(args) {
 function validateCanonicalContract() {
   const contract = readFileSync(join(ROOT, "APEX_ENGINEERING.md"), "utf8");
   const agents = readFileSync(join(ROOT, "AGENTS.md"), "utf8");
-  const required = ["Mission framing", "Root-cause", "Security", "Testing", "Git", "Definition of done"];
+  const required = ["## 3. Mission framing", "## 6. Error, edge-case and root-cause protocol", "## 7. Security", "## 8. Testing", "## 9. Git", "## 12. Definition of done"];
   const missing = required.filter((term) => !contract.toLowerCase().includes(term.toLowerCase()));
   if (missing.length) throw new Error(`APEX_ENGINEERING.md is missing required contract sections: ${missing.join(", ")}`);
-  if (!agents.includes("APEX_ENGINEERING.md")) throw new Error("AGENTS.md must require APEX_ENGINEERING.md");
+  if (!agents.includes("APEX_ENGINEERING.md") || !agents.includes("Mandatory APEX engineering gate")) throw new Error("AGENTS.md must explicitly require the canonical APEX contract and executable gate");
 }
 
 function loadRecord(changedFiles, changedPaths) {
@@ -70,14 +72,14 @@ function loadRecord(changedFiles, changedPaths) {
     if (!isRecordCurrent(recordPath, changedPaths)) continue;
     let record;
     try { record = JSON.parse(readFileSync(join(directory, name), "utf8")); }
-    catch (error) { failures.push(`${RECORD_DIR}/${name}: invalid JSON (${error.message})`); continue; }
+    catch (error) { failures.push(`${recordPath}: invalid JSON (${error.message})`); continue; }
     const errors = validateRecord(record, changedFiles);
     if (errors.length === 0) return { path: recordPath, record };
-    failures.push(...errors.map((error) => `${RECORD_DIR}/${name}: ${error}`));
+    failures.push(...errors.map((error) => `${recordPath}: ${error}`));
   }
   throw new Error([
-    "APEX ENGINEERING GATE BLOCKED: code/config/workflow changes require a valid engineering record.",
-    "Create .apex/records/<task>.json with objective, constraints, sourceOfTruth, scope, acceptanceCriteria, implementation.summary, implementation.files, verification, and risks.",
+    "APEX ENGINEERING GATE BLOCKED: engineering changes require a valid task record included in this change set.",
+    "Create .apex/records/<task>.json with schemaVersion 1, objective, constraints, sourceOfTruth, scope, acceptanceCriteria, implementation.summary, exact implementation.files, verification, and risks.",
     ...failures,
   ].join("\n"));
 }
@@ -85,14 +87,14 @@ function loadRecord(changedFiles, changedPaths) {
 export function runGuard({ mode = "staged", base } = {}) {
   validateCanonicalContract();
   let output;
-  if (mode === "staged") output = git(["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"]);
-  else if (mode === "base" && base) output = git(["diff", "--name-only", "--diff-filter=ACMR", "-z", `${base}...HEAD`]);
+  if (mode === "staged") output = git(["diff", "--cached", "--name-only", "-z"]);
+  else if (mode === "base" && base) output = git(["diff", "--name-only", "-z", `${base}...HEAD`]);
   else throw new Error("Usage: node scripts/apex-guard.mjs [--staged | --base <git-ref>]");
   const paths = output ? output.split("\0").filter(Boolean) : [];
   const engineeringFiles = [...new Set(paths.filter(isEngineeringFile))].sort();
-  if (!engineeringFiles.length) return { status: "pass", mode, engineeringFiles, message: "No engineering code/config/workflow changes detected; APEX contract integrity verified." };
+  if (!engineeringFiles.length) return { status: "pass", mode, engineeringFiles, message: "No engineering code/config/instruction/workflow changes detected; APEX contract integrity verified." };
   const { path, record } = loadRecord(engineeringFiles, paths);
-  return { status: "pass", mode, engineeringFiles, record: path, message: `APEX gate passed: ${engineeringFiles.length} engineering file(s) covered by ${path}. Acceptance criteria: ${record.acceptanceCriteria.length}; verification entries: ${record.verification.length}.` };
+  return { status: "pass", mode, engineeringFiles, record: path, message: `APEX gate passed: ${engineeringFiles.length} engineering file(s) exactly covered by ${path}. Acceptance criteria: ${record.acceptanceCriteria.length}; verification entries: ${record.verification.length}.` };
 }
 
 function main(args) {
