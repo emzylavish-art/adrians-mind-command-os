@@ -7610,6 +7610,7 @@ ${message.content}`;
           {view === "intelligence" && (
             <EveWorkbench
               workspace={ws}
+              ownerId={account?.id ?? null}
               personalityId={active?.personalityId ?? "assistant"}
               customPersonality={active?.customPersonality ?? ""}
               chatTitle={active?.title ?? ""}
