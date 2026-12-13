@@ -33,6 +33,8 @@ Distinguish what is known, inspected, inferred, implemented, tested and unverifi
 
 ## 3. Mission framing and scope lock
 
+**Executable prerequisite:** Before coding, create or update `.apex/records/<task>.json` with the mission, constraints, source of truth, scope, acceptance criteria, implementation summary and complete changed-file list, verification entries, and risks. Run `npm run apex:guard` before committing. Codespaces installs a pre-commit hook that invokes the same guard. The pull-request `apex-engineering-gate` check validates the record against all changed engineering files. Do not bypass these controls. A required GitHub status check must be enabled by a repository administrator to make the PR gate a hard merge blocker.
+
 For every non-trivial implementation:
 1. State the exact goal and measurable acceptance criteria.
 2. Record constraints, explicit exclusions, known facts, unknowns and assumptions.
