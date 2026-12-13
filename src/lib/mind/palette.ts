@@ -93,7 +93,7 @@ export type PaletteInput = PaletteData & {
 };
 const COLLECTIONS = ["projects", "chats", "memories", "files", "agents", "runs", "schedules", "research", "activity", "connections", "skills", "browserSessions", "deployments"] as const;
 const WORLD_INDEX: readonly IndexedPaletteDocument[] = NEXUS_WORLDS.map((world) => ({
-  hit: { key: `nexus-world-${world.id}`, label: world.name, meta: "Dashboard world", view: "dashboard", ref: world.id },
+  hit: { key: `nexus-world-${world.id}`, label: world.name, meta: "Dashboard world", view: "dashboard", ref: world.id, rank: -10 },
   searchText: searchable(`${world.name} ${world.description} dashboard world`),
   labelText: searchable(world.name),
 }));
