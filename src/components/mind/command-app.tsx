@@ -85,7 +85,6 @@ import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
 import { WorkspaceControlCenter, ToolPermissionSettings } from "./workspace-control-center";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
-import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import "./workspace-layout.css";
 import { getBearerToken, signOut } from "@/lib/auth/client";
 import { loadMcpWithHttpFallback } from "@/lib/mind/mcp-list-http";
@@ -6828,14 +6827,6 @@ ${message.content}`;
       {showGlobalMicrophoneBanner({ taskRecording, dictating: dictation.phase === "recording", voiceListening, voiceMuted }) && <p role="status" className="fixed top-2 right-3 z-[180] rounded-panel bg-surface px-3 py-2 text-sm">Microphone in use</p>}
       <MenuMotion />
       {navOpen ? <button type="button" className="fixed inset-0 md:hidden" aria-label="Close menu" style={{ zIndex: 150, background: "transparent" }} onClick={() => setNavOpen(false)} /> : null}
-      <WorkspaceShortcuts key={draftOwner ?? "guest"} collapsed={railCollapsed} onToggle={() => setRailCollapsed(value => !value)} items={[
-        { id: "command", label: "Home", icon: Home, current: view === "command", open: () => setView("command") },
-        { id: "speak", label: "Speak", icon: Volume2, current: speakStageOpen, open: openSpeakStage },
-        { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, current: view === "dashboard", open: () => setView("dashboard") },
-        { id: "controls", label: "Control Center", icon: Settings, current: view === "controls", open: openControlCenter },
-        { id: "social", label: "Adrian Social", icon: MessageSquare, current: view === "social", open: openSocial },
-        ...[...NAV, ...MORE_NAV].map(item => ({ ...item, current: view === item.id, open: () => { setView(item.id); setNavOpen(false); closeMenus(); } })),
-      ]} />
       <aside id="workspace-sidebar" data-collapsed={compactRail} ref={(node) => { navDrawerRef.current = node; pinRailFrame(node); }} onMouseDown={closeNavFromBackdrop} role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined} aria-label={navOpen ? "Workspace navigation" : undefined} className={`rail gpt-rail ${navOpen ? "nav-drawer-open flex" : "hidden"} fixed inset-0 z-40 w-full flex-col overflow-hidden md:static md:flex md:h-dvh ${compactRail ? "md:w-[68px]" : "md:w-[240px]"} md:shrink-0`}>
         <div className="gpt-rail-head flex items-center gap-3 px-4 py-4">
           {!compactRail && (
@@ -6871,6 +6862,12 @@ ${message.content}`;
             <button type="button" className="nav-item min-h-11 px-3 text-left text-sm font-semibold" onClick={() => { setTemporary(false); setActiveId(null); setView("command"); setNavOpen(false); }}>New chat</button>
             <button type="button" className="nav-item min-h-11 px-3 text-left text-sm" onClick={() => { setTemporary(true); setActiveId(null); setView("command"); setNavOpen(false); }}>Temporary chat</button>
           </div>
+          <button type="button" title="Speak" aria-label="Speak" aria-current={speakStageOpen ? "page" : undefined} className={`nav-item mb-1 flex min-h-11 w-full items-center gap-3 rounded-2xl px-3 text-sm font-medium ${compactRail ? "justify-center px-0" : ""} ${speakStageOpen ? "nav-item-active" : "text-muted"}`} onClick={() => { openSpeakStage(); setNavOpen(false); closeMenus(); }}>
+            <Volume2 size={20} className="shrink-0" aria-hidden="true" />{!compactRail && "Speak"}
+          </button>
+          <button type="button" title="Control Center" aria-label="Control Center" aria-current={view === "controls" ? "page" : undefined} className={`nav-item mb-1 flex min-h-11 w-full items-center gap-3 rounded-2xl px-3 text-sm font-medium ${compactRail ? "justify-center px-0" : ""} ${view === "controls" ? "nav-item-active" : "text-muted"}`} onClick={() => { openControlCenter(); setNavOpen(false); closeMenus(); }}>
+            <Settings size={20} className="shrink-0" aria-hidden="true" />{!compactRail && "Control Center"}
+          </button>
           <button
             type="button"
             data-testid="nav-route-dashboard"
@@ -6920,15 +6917,6 @@ ${message.content}`;
           >
             <img className="service-mark size-5 rounded-md object-cover" src="/brand/marks/explore.png" alt="" width={22} height={22} />
             {!compactRail && "Explore"}
-          </Link>
-          <Link
-            to="/research"
-            data-testid="nav-route-research"
-            className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
-            onClick={() => setNavOpen(false)}
-          >
-            <img className="service-mark size-5 rounded-md object-cover" src="/brand/marks/research.png" alt="" width={22} height={22} />
-            {!compactRail && "Research"}
           </Link>
           <button
             type="button"
