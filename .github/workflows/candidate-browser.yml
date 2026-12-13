@@ -146,7 +146,8 @@ jobs:
         run: |
           export BROWSER_EXECUTABLE_PATH="$(command -v google-chrome)"
           test -x "$BROWSER_EXECUTABLE_PATH"
-          node scripts/visual/run-c3-fixture.mjs
+          test -x "$(command -v xvfb-run)"
+          xvfb-run -a node scripts/visual/run-c3-fixture.mjs
         env:
           FIXTURE_SCRIPT: scripts/visual/browser-zoom.mjs
           VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/browser-zoom
