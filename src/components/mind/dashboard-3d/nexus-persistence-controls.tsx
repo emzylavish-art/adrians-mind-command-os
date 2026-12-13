@@ -32,7 +32,7 @@ async function requestDispatchPolicy(method: "GET" | "POST", body?: { paused: bo
 }
 
 /** Owner-scoped preferences plus the existing durable provider-dispatch pause control. */
-export function NexusPersistenceControls({ ownerId, onOpenSafety }: { ownerId: string; onOpenSafety: () => void }) {
+export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = false }: { ownerId: string; onOpenSafety: () => void; compact?: boolean }) {
   const [preferences, setPreferences] = useState<Preferences>(defaults);
   const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
   const [policy, setPolicy] = useState<DispatchPolicy | null>(null);
@@ -69,7 +69,7 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety }: { ownerId: s
       setPolicyNotice(error instanceof Error ? error.message : "The account dispatch policy could not be changed.");
     } finally { setPolicyBusy(false); }
   };
-  return <><section className="nexus-panel nexus-persistence" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
+  const controls = <><section className="nexus-panel nexus-persistence" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
     <div className="nexus-panel-head"><h2><ShieldCheck size={17}/> Persistence Mode</h2><span className="nexus-tag" data-state={policy?.paused ? "attention" : policy ? "observed" : "unknown"}>{policy ? policy.paused ? "REQUESTS PAUSED" : "REQUESTS ENABLED" : "POLICY UNAVAILABLE"}</span></div>
     <p className="nexus-muted">Cadence and duration are saved dashboard preferences, not a scheduler. Pause/resume uses the durable account-wide provider-dispatch policy. Daily request limits count dispatch attempts; monetary limits below use the separate owner-approved USD reservation policy.</p>
     <div className="nexus-persistence-options">
@@ -78,5 +78,6 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety }: { ownerId: s
     </div>
     <div className="nexus-persistence-actions"><button type="button" disabled={!policy || policyBusy} onClick={() => void updateDispatchPolicy()}>{policyBusy ? "Updating…" : policy?.paused ? "Resume provider requests" : "Pause provider requests"}</button><button type="button" className="nexus-stop" onClick={onOpenSafety}>Emergency controls</button></div>
     <p className="nexus-micro" role="status">{policy ? policy.usedToday + " / " + policy.dailyLimit + " provider requests reserved today · durable account policy" : "Account dispatch policy has not been verified."} {policyNotice}</p>
-  </section><FinancialControls /></>;
+  </section><FinancialControls compact={compact} /></>;
+  return compact ? <div className="nexus-root nexus-persistence-compact">{controls}</div> : controls;
 }
