@@ -31,7 +31,7 @@ export const Route = createFileRoute("/api/mind/receipts")({
           const status = sessionErrorStatus(error);
           return json({ ok: false, error: status === 401 ? "Sign in is required to access receipts." : "Receipt storage is temporarily unavailable." }, status);
         }
-      },,
+      },
     },
   },
 });
