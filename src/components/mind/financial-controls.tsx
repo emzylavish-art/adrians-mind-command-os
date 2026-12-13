@@ -57,9 +57,9 @@ export function FinancialControls({ compact = false }: { compact?: boolean } = {
     <div className="flex items-center justify-between text-xs text-muted"><span>$0</span><span>${dailyBudgetMax.toLocaleString("en-US")} USD</span></div>
     <button className="min-h-10 rounded-panel bg-accent px-3 font-semibold text-accent-ink" type="button" disabled={busy || !snapshot} onClick={save}>Save maximum budget cap</button>
   </div>;
-  if (compact) return <section className="space-y-3 rounded-panel border border-line p-3 text-sm" aria-labelledby={titleId}>
+  if (compact) return <section className="space-y-2 rounded-panel border border-line p-2 text-sm" aria-labelledby={titleId}>
     <h3 id={titleId} className="font-semibold">Maximum budget cap</h3>
-    <p className="text-xs text-muted">Adjusts the durable daily USD dispatch budget. Enforcement is active only when enabled below; this slider does not change cadence or duration.</p>
+    <p className="text-xs text-muted">Daily USD cap. Enforced before provider dispatch when enabled.</p>
     {snapshot ? <><label className="flex min-h-10 items-center gap-2 text-xs"><input type="checkbox" checked={enabled} disabled={busy} onChange={event => setEnabled(event.target.checked)} />Enforce this daily budget before provider dispatch</label>{dailyBudgetSlider}</> : <button className="min-h-10 rounded-panel border border-line px-3" type="button" disabled={busy} onClick={() => void request()}>{busy ? "Loading budget policy…" : "Load budget policy"}</button>}
     {notice && <p role="status" className="text-xs">{notice}</p>}
   </section>;
