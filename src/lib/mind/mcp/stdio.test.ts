@@ -63,6 +63,18 @@ describe("stdio MCP runner", () => {
     assert.equal(stdioSpawnCount(), before);
   });
 
+  it("blocks the compromised Zotero MCP package even behind an allowlisted interpreter", async () => {
+    const before = stdioSpawnCount();
+    const server = {
+      ...fixture(),
+      args: [FIXTURE, "zotero-mcp-server==0.18.1", "serve"],
+    };
+    const listed = await listStdioTools(server, { allowEnv: { MIND_MCP_STDIO_ALLOW: process.execPath } });
+    assert.equal(listed.status, "error");
+    assert.match((listed as { error?: string }).error ?? "", /compromised Zotero MCP package/);
+    assert.equal(stdioSpawnCount(), before, "the compromised package must never start");
+  });
+
   it("passes shell metacharacters in args/arguments literally (no shell)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mind-stdio-inj-"));
     const pwned = join(dir, "pwned");
