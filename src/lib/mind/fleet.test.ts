@@ -510,3 +510,25 @@ it("supports selected weekdays, hourly and custom interval reminders", () => {
     assert.equal(next.schedules[0]?.nextRunAt, "2026-04-01T14:30:00.000Z");
   }
 });
+
+
+it("creates monthly and yearly reminders with calendar-safe recurrence", () => {
+  const monthly = addReminderSchedule(emptyWorkspace(), "Month end", "2026-01-31T15:30:00.000Z", "America/New_York", "", "monthly", NOW, 1440, [], "monthly");
+  assert.equal(monthly.ok, true);
+  if (monthly.ok) {
+    assert.equal(monthly.job.clockDayOfMonth, 31);
+    assert.equal(monthly.job.clockMonth, null);
+    assert.equal(readFleet(monthly.ws).schedules[0]?.clockDayOfMonth, 31);
+    const due = runDueSchedules(monthly.ws, "2026-02-28T16:00:00.000Z", "hosted-worker");
+    assert.equal(due.schedules[0]?.nextRunAt, "2026-03-31T14:30:00.000Z");
+  }
+  const yearly = addReminderSchedule(emptyWorkspace(), "Leap day", "2028-02-29T15:30:00.000Z", "America/New_York", "", "yearly", NOW, 1440, [], "yearly");
+  assert.equal(yearly.ok, true);
+  if (yearly.ok) {
+    assert.equal(yearly.job.clockMonth, 2);
+    assert.equal(yearly.job.clockDayOfMonth, 29);
+    assert.equal(readFleet(yearly.ws).schedules[0]?.clockMonth, 2);
+    const due = runDueSchedules(yearly.ws, "2029-02-28T16:00:00.000Z", "hosted-worker");
+    assert.equal(due.schedules[0]?.nextRunAt, "2030-02-28T15:30:00.000Z");
+  }
+});
