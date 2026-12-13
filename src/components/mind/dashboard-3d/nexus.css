@@ -319,6 +319,21 @@
 .nexus-knowledge-tile { align-content: space-between; }
 .nexus-root .nexus-knowledge-tile .nexus-knowledge-refresh { justify-self: start; min-height: 26px; padding: 3px 8px; border: 1px solid rgb(34 211 238 / 24%); border-radius: 10px; background: rgb(34 211 238 / 8%); color: #a5f3fc; font-size: 10px; }
 
+.nexus-root .nexus-kicker { font-size: 11px; }
+.nexus-root .nexus-small,
+.nexus-root .nexus-micro,
+.nexus-root .nexus-kicker,
+.nexus-root .nexus-chart-legend,
+.nexus-root .nexus-2d-head > div:first-child span { font-size: 11px; }
+
+/* The blueprint uses three radii only: panel 16px, control 10px and pill 9999px. */
+.nexus-root :where(button,input,select,textarea,summary,.nexus-search-wrap,.nexus-record,.nexus-stat,.nexus-queue-counts>div,.nexus-confirm,.nexus-alert,.nxa-card,.nxa-summary>div,.nxa-dimensions button,.nxa-metric,.nxa-filter-notice,.nexus-filter-options) { border-radius: var(--nexus-radius-control); }
+.nexus-root :where(.nexus-panel,.nexus-frame,.nexus-scene,.nexus-scene-message,.nexus-stat,.nexus-2d-fallback,.nexus-2d-stage,.nexus-weather-tile,.nexus-knowledge-tile,.nexus-bottom-telemetry>button,.nxa-hero,.nxa-card,.nxa-summary>div) { border-radius: var(--nexus-radius-panel); }
+.nexus-root :where(.nexus-tag,.nexus-status-pill,.nexus-live-dot,.nexus-indicator,.nexus-table-state i,.nexus-chart-legend i,.nexus-visibility-track,.nexus-favorites button span) { border-radius: var(--nexus-radius-pill); }
+.nexus-root :where(.nexus-panel,.nexus-scene,.nexus-stat,.nexus-2d-fallback,.nexus-2d-stage,.nexus-bottom-telemetry>button,.nxa-card,.nxa-summary>div) { border-color: var(--nexus-border-subtle); }
+.nexus-root :where(button,input,select,textarea,.nexus-record,.nexus-due-row):hover { border-color: var(--nexus-border-hover); }
+.nexus-root :where(button[aria-pressed="true"],.nexus-filter-options button[aria-selected="true"]) { border-color: var(--nexus-border-active); }
+
 /* Accessibility and telemetry typography floors from the dashboard token contract. */
 .nexus-root .nexus-micro,
 .nexus-root .nexus-small { font-size: 11px; }
