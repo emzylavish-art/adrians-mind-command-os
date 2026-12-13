@@ -51,8 +51,8 @@ describe("worker pass", () => {
 
     state.modelStatus = "error";
     state.modelReviewedAt = "2026-12-13T09:00:00.000Z";
-    assert.equal(scheduleModelReviewDue(state, "2026-12-13T14:59:59.999Z"), false);
-    assert.equal(scheduleModelReviewDue(state, "2026-12-13T15:00:00.000Z"), true);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:14:59.999Z"), false);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:15:00.000Z"), true);
     state.modelReviewedAt = null;
     assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:00:00.000Z"), true);
   });
