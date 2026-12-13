@@ -84,7 +84,7 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto, de
   const avatar = accountPhoto.photo?.dataUrl || profile.avatar || account.profileImageUrl;
   const control = "min-h-11 rounded-panel border border-line px-3 text-sm";
   const summary = [
-    ["Known tokens", stats.knownTokens.toLocaleString()], ["Peak UTC day", stats.peak.toLocaleString()],
+    ["Known tokens", stats.knownTokens.toLocaleString()], ["Peak daily tokens", stats.peak.toLocaleString()],
     ["Longest completed task", stats.longestRunMs === null ? "No completed runs" : Math.ceil(stats.longestRunMs / 60000) + " min"],
     ["Longest streak", stats.longestStreak + " days"], ["Current streak", stats.currentStreak + " days"],
   ];
