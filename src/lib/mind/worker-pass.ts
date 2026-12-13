@@ -27,7 +27,7 @@ export type Claim = { jobs: ScheduleJob[]; claimed: string[]; skipped: string[];
 export const WORKER_OWNER_IO_CONCURRENCY = 4;
 
 /** Model-assisted semantic reviews honor the owner's cadence; failed/unavailable
- * attempts keep a separate 15-minute retry cooldown to avoid hammering a broken provider.
+ * attempts keep a 15-minute minimum retry cooldown; actual retries wait for the next worker pass.
  * Deterministic indexing and due-schedule execution remain independent of this gate.
  */
 export function scheduleModelReviewDue(state: ScheduleDiscoveryState, now: string): boolean {
