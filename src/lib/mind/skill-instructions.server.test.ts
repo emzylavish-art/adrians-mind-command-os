@@ -22,7 +22,7 @@ test("reviewed skill assignments are account-approved, agent-scoped and revision
   assert.throws(() => reviewedInstructionPreferences({
     research: { enabled: true, agents: ["chat"], reviewedRevision: "old-revision" },
   }, catalog), /changed/);
-  assert.throws(() => selectReviewedInstructions(preferences, catalog, "implementation"), /never deploy/i);
+  assert.equal(selectReviewedInstructions(preferences, catalog, "implementation").length, 0, "disabled skills must not load for an agent");
 });
 
 test("reviewed skill assignments enforce the four-skill and 24k-character budget", () => {
