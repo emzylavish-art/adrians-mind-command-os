@@ -35,7 +35,7 @@ export function FinancialControls({ compact = false }: { compact?: boolean } = {
     };
     window.addEventListener("adrian:financial-policy-updated", handle);
     return () => window.removeEventListener("adrian:financial-policy-updated", handle);
-  }, []);
+  }, [ownerId]);
   async function request(action?: Record<string,unknown>, exportOnly = false) {
     if (flight.current) return;
     const controller = new AbortController(); flight.current = controller; setBusy(true); setNotice("");
