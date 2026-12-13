@@ -27,7 +27,7 @@ export type Claim = { jobs: ScheduleJob[]; claimed: string[]; skipped: string[];
 export const WORKER_OWNER_IO_CONCURRENCY = 4;
 
 /** Model-assisted semantic reviews honor the owner's cadence; failed/unavailable
- * attempts keep the existing six-hour cooldown to avoid hammering a broken provider.
+ * attempts keep a separate 15-minute retry cooldown to avoid hammering a broken provider.
  * Deterministic indexing and due-schedule execution remain independent of this gate.
  */
 export function scheduleModelReviewDue(state: ScheduleDiscoveryState, now: string): boolean {
@@ -40,7 +40,7 @@ export function scheduleModelReviewDue(state: ScheduleDiscoveryState, now: strin
   const failed = state.modelStatus === "unavailable" || state.modelStatus === "error";
   const allowed = [60, 180, 360, 720, 1440];
   const intervalMinutes = allowed.includes(state.settings.reviewIntervalMinutes) ? state.settings.reviewIntervalMinutes : 60;
-  const minimumIntervalMs = failed ? 6 * 60 * 60_000 : intervalMinutes * 60_000;
+  const minimumIntervalMs = failed ? 15 * 60_000 : intervalMinutes * 60_000;
   return elapsed >= minimumIntervalMs;
 }
 
