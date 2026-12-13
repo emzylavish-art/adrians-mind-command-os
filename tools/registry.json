@@ -229,7 +229,7 @@
       "status": "implemented",
       "install": "repo-code-present",
       "live": "callable-runner-and-mcp",
-      "guardrail": "Returns agent contract prompt and requirements; external model/runtime execution remains host-controlled.",
+      "guardrail": "Returns verified specialist prompt and requirements; engineering resolution appends the complete canonical APEX_ENGINEERING.md contract and cites it as evidence. External model/runtime execution remains host-controlled.",
       "team_agent": "orchestrator"
     },
     {
