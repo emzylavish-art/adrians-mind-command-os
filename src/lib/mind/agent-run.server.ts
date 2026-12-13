@@ -138,7 +138,14 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     const pricing = await refreshVerifiedFreePricing(userId);
     if (!pricing.ok) return json({ ok: false, error: "OpenRouter free pricing could not be verified right now. No model request was sent.", log: [] }, 503);
   }
-  const workspaceTools = createAgentWorkspaceReadTools(ws);
+  const workspaceTools = createAgentWorkspaceReadTools(ws, {
+    refresh: async () => {
+      const current = await readAuthorizedAgentContext(userId, read.body);
+      if (!current.ok) throw new Error(current.error);
+      return current.workspace;
+    },
+    isHalted: () => haltIsOn(userId),
+  });
   const researchTools = createAgentResearchTools(userId, { enabled: ws.toolPermissions?.research_web !== false, freeOnly: read.body.freeOnly === true });
   const accountTools = createAgentAccountReadTools(userId);
   let connectedTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
