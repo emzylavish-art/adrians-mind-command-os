@@ -342,7 +342,8 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     const records24h=worldRecords.filter(record=>{const at=Date.parse(record.at??"");return Number.isFinite(at)&&at<=now&&now-at<=86400000;}).length;
     const sources=[...new Set(worldRecords.map(record=>record.source).filter((source):source is string=>typeof source==="string"&&source.length>0))];
     const latest=worldRecords.reduce((best,record)=>!best||(record.at??"")>(best.at??"")?record:best,null as NexusRecord|null);
-    return {worldId,ring:nexusRingLabel(worldId),records:worldRecords.length,records24h,sources,latestAt:latest?.at??null,capabilities:Array.isArray(root.capabilities)?root.capabilities.length:0};
+    const capabilities=new Set(worldRecords.flatMap(record=>record.capabilities??[]));if(Array.isArray(root.capabilities))root.capabilities.forEach(capability=>capabilities.add(capability));
+    return {worldId,ring:nexusRingLabel(worldId),records:worldRecords.length,records24h,sources,latestAt:latest?.at??null,capabilities:capabilities.size};
   },[root,current,records]);
   const previewEvidence=useMemo(()=>{
     if(!preview)return null;
@@ -353,8 +354,8 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     const records24h=worldRecords.filter(record=>{const at=Date.parse(record.at??"");return Number.isFinite(at)&&at<=now&&now-at<=86400000;}).length;
     const sources=[...new Set(worldRecords.map(record=>record.source).filter((source):source is string=>typeof source==="string"&&source.length>0))];
     const latest=worldRecords.reduce((best,record)=>!best||(record.at??"")>(best.at??"")?record:best,null as NexusRecord|null);
-    const capabilities="capabilities" in preview&&Array.isArray(preview.capabilities)?preview.capabilities.length:0;
-    return {worldId,ring:nexusRingLabel(worldId),records:worldRecords.length,records24h,sources,latestAt:latest?.at??null,capabilities};
+    const capabilities=new Set(worldRecords.flatMap(record=>record.capabilities??[]));if("capabilities" in preview&&Array.isArray(preview.capabilities))preview.capabilities.forEach(capability=>capabilities.add(capability));
+    return {worldId,ring:nexusRingLabel(worldId),records:worldRecords.length,records24h,sources,latestAt:latest?.at??null,capabilities:capabilities.size};
   },[preview,records]);
   useEffect(()=>setPreviewId(null),[current]);
   const navigate=(id:string)=>{const found=metadataCurrent?.records.find(row=>row.id===id);const catalog=found?[...records,found]:records;const p=nexusPath(catalog,id);const next=p[p.length-1];if(found&&metadataCurrent&&!records.some(row=>row.id===id)){setSelectedMetadata({record:found,revision:metadataCurrent.revision});if(metadataCurrent.revision!==snapshot?.workspaceRevision)refresh();}else if(next!==selectedMetadata?.record.id)setSelectedMetadata(null);if(next===current&&!missing)return;setNavigation(prev=>advanceNexusTrail(prev,p));setAnalysisDimension(null);setQuery("");if(!analysis)setFilter("all");setVisited(true);};
