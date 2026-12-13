@@ -137,7 +137,7 @@ try{
    await nexus.getByRole("button",{name:"Review attention records",exact:true}).click();
    assert.equal((await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).innerText()).trim(),"Attention");
    assert.ok(await nexus.getByTestId("nexus-records-table").isVisible(),"Attention review must show actual records, not only world summaries");
-   await nexus.getByRole("button",{name:"Panels",exact:true}).click();
+   await nexus.getByRole("button",{name:"Panels mode",exact:true}).click();
    await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).click();
    await nexus.getByRole("option",{name:"All states",exact:true}).click();
    return {customDarkFilter:true,allStatesReachable:true,escapeCloses:true,searchKeepsTopologyPosition:true,independent2DMap:true,all18WorldsAccessible:true,returnTo3D:true,threeTileFreshnessDrawer:true,attentionReviewOpensFilteredRecords:true};
