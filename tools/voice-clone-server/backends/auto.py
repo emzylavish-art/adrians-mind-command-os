@@ -19,10 +19,15 @@ class AutoVoiceBackend(VoiceCloneBackend):
     def health(self) -> dict:
         qwen = self.qwen.health()
         kokoro = self.kokoro.health()
-        ready = bool(qwen.get("ok") or kokoro.get("ok"))
+        clone_ready = bool(qwen.get("clone_ready"))
+        speak_ready = bool(qwen.get("speak_ready") or kokoro.get("speak_ready"))
+        ready = clone_ready or speak_ready
+        weights_loaded = bool(qwen.get("weights_loaded") or qwen.get("custom_model_loaded"))
         return {
             "ok": ready, "status": "ready" if ready else "weights_not_loaded", "backend": "auto",
-            "weights_loaded": clone_ready, "clone_ready": clone_ready, "speak_ready": speak_ready, "clone_error": None if clone_ready else qwen.get("load_error") or "Qwen3-TTS Base model is not loaded; reference-voice cloning is unavailable.", "saved_voice_count": qwen.get("saved_voice_count", 0),
+            "weights_loaded": weights_loaded, "clone_ready": clone_ready, "speak_ready": speak_ready,
+            "clone_error": None if clone_ready else qwen.get("load_error") or "Qwen3-TTS Base model is not loaded; reference-voice cloning is unavailable.",
+            "saved_voice_count": qwen.get("saved_voice_count", 0),
             "load_error": None if ready else "; ".join(filter(None, [qwen.get("load_error"), kokoro.get("load_error")])),
             "watermark": qwen.get("watermark") or kokoro.get("watermark"),
             "fallback_order": ["qwen3-tts", "kokoro"],
