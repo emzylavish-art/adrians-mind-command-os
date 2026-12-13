@@ -6,6 +6,8 @@ export type WorkspaceProfile = {
   location: string;
   language: string;
   timeZone: string;
+  dateFormat: "MM/DD/YYYY" | "DD/MM/YYYY" | "YYYY-MM-DD";
+  timeFormat: "12h" | "24h";
   projects: string[];
 };
 
@@ -17,6 +19,8 @@ export function defaultWorkspaceProfile(name: string): WorkspaceProfile {
     location: "",
     language: "en-US",
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    dateFormat: "MM/DD/YYYY",
+    timeFormat: "12h",
     projects: [],
   };
 }
@@ -36,6 +40,8 @@ export function readWorkspaceProfile(raw: string | null, fallback: WorkspaceProf
       location: typeof value.location === "string" ? value.location.slice(0, 100) : "",
       language: typeof value.language === "string" ? value.language.slice(0, 35) : fallback.language,
       timeZone: typeof value.timeZone === "string" ? value.timeZone.slice(0, 80) : fallback.timeZone,
+      dateFormat: value.dateFormat === "DD/MM/YYYY" || value.dateFormat === "YYYY-MM-DD" ? value.dateFormat : "MM/DD/YYYY",
+      timeFormat: value.timeFormat === "24h" ? "24h" : "12h",
       projects: Array.isArray(value.projects) ? value.projects.filter((id): id is string => typeof id === "string").slice(0, 100) : [],
     };
   } catch {
@@ -52,4 +58,21 @@ export function validateWorkspaceProfile(profile: WorkspaceProfile): string | un
   try { new Intl.DateTimeFormat("en-US", { timeZone: profile.timeZone }); }
   catch { return "Enter a valid IANA time zone, such as America/New_York."; }
   return undefined;
+}
+
+export function formatProfileDate(dateKey: string, profile: WorkspaceProfile): string {
+  const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(dateKey);
+  if (!match) return dateKey;
+  const [, year, month, day] = match;
+  if (profile.dateFormat === "YYYY-MM-DD") return year + "-" + month + "-" + day;
+  return profile.dateFormat === "DD/MM/YYYY" ? day + "/" + month + "/" + year : month + "/" + day + "/" + year;
+}
+
+export function formatProfileTime(value: Date, profile: WorkspaceProfile): string {
+  return new Intl.DateTimeFormat(profile.language || "en-US", {
+    timeZone: profile.timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: profile.timeFormat === "12h",
+  }).format(value);
 }
