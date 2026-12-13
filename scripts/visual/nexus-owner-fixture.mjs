@@ -223,6 +223,12 @@ try{
   assert.equal(await table.locator("tbody tr").count(),18,"Explore Worlds must list all 18 worlds");
   await table.getByTestId("nexus-enter-knowledge").click();
   await nexus.getByRole("heading",{name:"Knowledge World",exact:true}).waitFor();
+  await nexus.getByRole("button",{name:"Panels",exact:true}).click();
+  const inspector=nexus.getByTestId("nexus-world-inspector-metrics");
+  await inspector.waitFor({timeout:10000});
+  assert.equal(await inspector.locator(".nexus-inspector-metric").count(),6,"The live Node Inspector must expose six evidence-backed metrics");
+  assert.equal(await inspector.getByText("Ring 2 · Cognitive",{exact:true}).count(),1,"Knowledge must be classified in the Cognitive ring");
+  assert.equal(await inspector.getByText("Not measured",{exact:true}).count(),1,"Unavailable latency must be explicit, never fabricated");
   await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
   return {worldsListMode:true,all18WorldsVisible:true,worldRowsNavigate:true};
