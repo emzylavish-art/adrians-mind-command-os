@@ -454,3 +454,15 @@ test("AA068: the all-world 2D canvas can be opened and dismissed without WebGL",
   assert.match(styles, /\.nexus-2d-overlay/);
   assert.match(styles, /\.nexus-2d-overlay \.nexus-fallback-worlds/);
 });
+
+
+test("AA069: 2D topology exposes hover labels and full-screen expand/collapse", () => {
+  const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(canvas, /hover for a world label/);
+  assert.match(canvas, /nexus-2d-hover-pill/);
+  assert.match(canvas, /expanded\?" nexus-2d-expanded":""/);
+  assert.match(canvas, /expanded\?"Collapse":"Expand"/);
+  assert.match(styles, /\.nexus-2d-hover-pill/);
+  assert.match(styles, /\.nexus-2d-expanded\{position:fixed/);
+});
