@@ -9,12 +9,22 @@ export type InstructionPreference = { enabled: boolean; agents: string[]; review
 export type InstructionPreferences = Record<string, InstructionPreference>;
 export type LoadedInstruction = { id: string; revision: string; body: string; agentId: string };
 
+const INSTRUCTION_CATALOG_CACHE_MS = 30_000;
+let instructionCatalogCache: { directory: string; expiresAt: number; entries: InstructionMetadata[] } | null = null;
+
+export function clearInstructionCatalogCache(): void {
+  instructionCatalogCache = null;
+}
+
 export async function listInstructionMetadata(directory = path.join(process.cwd(), "skills")): Promise<InstructionMetadata[]> {
   let base: string;
   try {
     base = await realpath(directory);
   } catch {
     return BUNDLED_SKILLS.map((entry) => ({ ...entry }));
+  }
+  if (instructionCatalogCache?.directory === base && instructionCatalogCache.expiresAt > Date.now()) {
+    return instructionCatalogCache.entries.map((entry) => ({ ...entry }));
   }
   const directories = (await readdir(base, { withFileTypes: true })).filter((entry) => entry.isDirectory()).slice(0, 100);
   const entries: InstructionMetadata[] = [];
@@ -29,7 +39,9 @@ export async function listInstructionMetadata(directory = path.join(process.cwd(
       entries.push({ id: entry.name, name, description, body, revision: createHash("sha256").update(body).digest("hex"), origin: `repository:skills/${entry.name}/SKILL.md`, category: "instruction" });
     } catch { /* A missing or oversized instruction is not installable. */ }
   }
-  return entries.sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = entries.sort((a, b) => a.name.localeCompare(b.name));
+  instructionCatalogCache = { directory: base, expiresAt: Date.now() + INSTRUCTION_CATALOG_CACHE_MS, entries: sorted };
+  return sorted.map((entry) => ({ ...entry }));
 }
 async function database(db?: Sql): Promise<Sql> { return db ?? (await import("../db.ts")).getSql(); }
 export async function readInstructionPreferences(owner: string, db?: Sql): Promise<{ revision: number; preferences: InstructionPreferences }> {
