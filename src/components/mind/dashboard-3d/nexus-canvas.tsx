@@ -1,5 +1,5 @@
 import { useEffect,useMemo,useRef,useState,type MutableRefObject } from "react";
-import type { NexusNode,NexusRecord,NexusScene } from "@/lib/mind/dashboard/nexus-data";
+import { NEXUS_WORLDS,type NexusNode,type NexusRecord,type NexusScene } from "@/lib/mind/dashboard/nexus-data";
 import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,nexusNodeRadius,placeNexusLabels,nexusZoomPose,nexusAutomaticOrbit,NEXUS_STATE_COLORS,type NexusVector,type NexusCameraPose,type NexusLabelTarget } from "@/lib/mind/dashboard/nexus-visual-model";
 import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch,Hand,RotateCw } from "lucide-react";
 import type * as Three from "three";
@@ -11,6 +11,63 @@ type MotionLink={curve:Three.QuadraticBezierCurve3;particles:Three.Mesh[];source
 type Art=ReturnType<typeof import("./nexus-scene-art").createNexusArt>;
 const stateLabels={observed:"Observed",active:"Recorded active",attention:"Review",unavailable:"Unavailable",unknown:"Unverified",saved:"Saved"};
 const origin={x:0,y:0,z:0};
+function NexusFallbackCanvas({scene,onEnter}:{scene:NexusScene;onEnter:(id:string)=>void}){
+ const canvas=useRef<HTMLCanvasElement>(null);
+ const [focusRing,setFocusRing]=useState<0|1|2|3>(0),[zoom,setZoom]=useState(1),[offset,setOffset]=useState({x:0,y:0});
+ const drag=useRef<{x:number;y:number;ox:number;oy:number}|null>(null);
+ const points=useRef<Array<{id:string;x:number;y:number;r:number}>>([]);
+ useEffect(()=>{
+  const element=canvas.current;if(!element)return;
+  const context=element.getContext("2d");if(!context)return;
+  let frame=0,observer:ResizeObserver|null=null,started=0;
+  const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const draw=(now:number)=>{
+   const rect=element.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,rect.width),h=Math.max(1,rect.height);
+   if(element.width!==Math.round(w*dpr)||element.height!==Math.round(h*dpr)){element.width=Math.round(w*dpr);element.height=Math.round(h*dpr);}
+   context.setTransform(dpr,0,0,dpr,0,0);context.clearRect(0,0,w,h);
+   const cx=w/2+offset.x,cy=h/2+offset.y,base=Math.min(w*.39,h*.39)*zoom;
+   context.strokeStyle="rgba(148,163,184,.17)";context.lineWidth=1;
+   for(let ring=1;ring<=3;ring++){context.beginPath();context.arc(cx,cy,base*ring/3,0,Math.PI*2);context.stroke();}
+   context.fillStyle="rgba(34,211,238,.045)";context.beginPath();context.arc(cx,cy,base*.12,0,Math.PI*2);context.fill();
+   const rows=NEXUS_WORLDS.map((world,index)=>({world,index,node:scene.nodes.find(n=>n.id===world.id)}));
+   const rings=[4,6,8],locations:Array<{id:string;x:number;y:number;r:number}>=[];
+   let cursor=0;
+   for(let ring=1;ring<=3;ring++){
+    const count=rings[ring-1],radius=base*ring/3;
+    for(let j=0;j<count;j++){
+     const entry=rows[cursor++];if(!entry)continue;
+     const angle=-Math.PI/2+j*Math.PI*2/count+(ring===2?Math.PI/6:ring===3?Math.PI/8:0);
+     const x=cx+Math.cos(angle)*radius,y=cy+Math.sin(angle)*radius;
+     if(focusRing&&focusRing!==ring)continue;
+     const color=entry.node?.color??entry.world.color,pulse=reduced?0:Math.sin((now-started)/650+entry.index)*1.7;
+     context.strokeStyle=color+"88";context.lineWidth=1.2;context.beginPath();context.moveTo(cx,cy);context.lineTo(x,y);context.stroke();
+     context.fillStyle=color;context.shadowColor=color;context.shadowBlur=12;
+     context.beginPath();context.arc(x,y,6+pulse,0,Math.PI*2);context.fill();context.shadowBlur=0;
+     context.fillStyle="#e5e7eb";context.font="11px system-ui";context.textAlign="center";
+     context.fillText(entry.world.name.length>17?entry.world.name.slice(0,16)+"…":entry.world.name,x,y+20);
+     locations.push({id:entry.world.id,x,y,r:18});
+    }
+   }
+   context.fillStyle="#c4b5fd";context.shadowColor="#8b5cf6";context.shadowBlur=18;context.beginPath();context.arc(cx,cy,10,0,Math.PI*2);context.fill();context.shadowBlur=0;
+   context.fillStyle="#f8fafc";context.font="600 11px system-ui";context.textAlign="center";context.fillText("ADRIAN’S MIND",cx,cy+28);
+   points.current=locations;
+   if(!reduced)frame=requestAnimationFrame(draw);
+  };
+  started=performance.now();draw(started);
+  if(!reduced)frame=requestAnimationFrame(draw);
+  observer=new ResizeObserver(()=>draw(performance.now()));observer.observe(element);
+  return()=>{cancelAnimationFrame(frame);observer?.disconnect();};
+ },[scene,focusRing,zoom,offset]);
+ const pointerDown=(event:React.PointerEvent<HTMLCanvasElement>)=>{drag.current={x:event.clientX,y:event.clientY,ox:offset.x,oy:offset.y};event.currentTarget.setPointerCapture(event.pointerId);};
+ const pointerUp=(event:React.PointerEvent<HTMLCanvasElement>)=>{const start=drag.current;drag.current=null;if(!start||Math.hypot(event.clientX-start.x,event.clientY-start.y)>6)return;const rect=event.currentTarget.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;const hit=points.current.find(p=>Math.hypot(p.x-x,p.y-y)<=p.r);if(hit)onEnter(hit.id);};
+ const pointerMove=(event:React.PointerEvent<HTMLCanvasElement>)=>{const start=drag.current;if(start)setOffset({x:start.ox+event.clientX-start.x,y:start.oy+event.clientY-start.y});};
+ return <section className="nexus-2d-fallback" aria-label="2D Neural Constellation fallback">
+  <div className="nexus-fallback-toolbar"><strong>Neural Constellation · 2D fallback</strong><div role="group" aria-label="Ring focus">{(["All","Inner","Middle","Outer"] as const).map((label,index)=><button type="button" key={label} aria-pressed={focusRing===index} onClick={()=>setFocusRing(index as 0|1|2|3)}>{label}</button>)}</div><div><button type="button" aria-label="Zoom out" onClick={()=>setZoom(v=>Math.max(.65,v-.15))}>−</button><button type="button" aria-label="Zoom in" onClick={()=>setZoom(v=>Math.min(1.8,v+.15))}>+</button><button type="button" onClick={()=>{setZoom(1);setOffset({x:0,y:0});setFocusRing(0);}}>Reset</button></div></div>
+  <canvas ref={canvas} className="nexus-2d-canvas" role="img" aria-label="Interactive three-ring map of all 18 Adrian's Mind OS worlds. Drag to pan, use zoom controls, or select a world from the list below." onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={()=>{drag.current=null;}}/>
+  <div className="nexus-fallback-worlds">{NEXUS_WORLDS.map(world=>{const node=scene.nodes.find(n=>n.id===world.id);return <button type="button" key={world.id} onClick={()=>onEnter(world.id)}><i style={{background:node?.color??world.color}}/><span>{world.name}</span><small>{node?.count??"—"}</small></button>;})}</div>
+ </section>;
+}
+
 export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositions}:{scene:NexusScene;records?:readonly NexusRecord[];onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,NexusCameraPose>>}){
  const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),preview=useRef(onPreview),orbitRef=useRef(true),panRef=useRef(false),autoRef=useRef(false);
  const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true),[branches,setBranches]=useState(true),[pan,setPan]=useState(false),[autoRotate,setAutoRotate]=useState(false),[motionReduced,setMotionReduced]=useState(false);
@@ -188,7 +245,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    <div className="nexus-stage">
     <div ref={host} className={"nexus-canvas "+(!orbit?"nexus-orbit-off":"")} role="region" aria-label="360 degree interactive Command Nexus" data-testid="nexus-canvas"/>
     {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={n.name+" · "+stateLabels[n.state]} aria-label={"Enter "+n.name} onFocus={()=>preview.current?.(n.id)} onPointerEnter={e=>{if(e.pointerType!=="touch")preview.current?.(n.id);}} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
-    {status!=="ready"&&<div className="nexus-scene-message" role="status">{status==="loading"?"Opening 3D space…":"3D graphics unavailable. All worlds and controls remain accessible below."}{status==="unavailable"&&<button type="button" onClick={()=>setRetry(n=>n+1)}>Retry 3D</button>}</div>}
+    {status==="loading"&&<div className="nexus-scene-message" role="status">Opening 3D space…</div>}{status==="unavailable"&&<><NexusFallbackCanvas scene={makeNexusScene(records,"nexus")} onEnter={onEnter}/><div className="nexus-scene-message" role="status">WebGL is unavailable. The 2D map keeps all 18 worlds navigable.</div><button type="button" onClick={()=>setRetry(n=>n+1)}>Retry 3D</button></>}
    </div>
    <div className="nexus-scene-bottom">
    {pageData.pages>1&&<div className="nexus-sector-nav" aria-label="Scene pages"><button type="button" aria-label="Previous scene page" disabled={pageData.index===0} onClick={()=>movePage(-1)}><ChevronLeft size={16}/></button><span><strong>{pageData.label}</strong><small>{pageData.index+1} of {pageData.pages} · all worlds in directory</small></span><button type="button" aria-label="Next scene page" disabled={pageData.index+1>=pageData.pages} onClick={()=>movePage(1)}><ChevronRight size={16}/></button></div>}
