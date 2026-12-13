@@ -10,9 +10,16 @@ import https from "node:https";
 import { Readable } from "node:stream";
 
 
-/** Hostnames that are always local by design (http allowed). */
+/** Hostnames that must never be reached from a hosted browser/MCP client. */
 export function isLocalHostname(host: string): boolean {
-  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  const normalized = host.toLowerCase().replace(/\\.$/, "");
+  return normalized === "localhost"
+    || normalized.endsWith(".localhost")
+    || normalized.endsWith(".local")
+    || normalized.endsWith(".internal")
+    || normalized.endsWith(".test")
+    || normalized.endsWith(".invalid")
+    || !normalized.includes(".");
 }
 
 /**
