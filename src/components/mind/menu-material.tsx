@@ -218,7 +218,7 @@ export function placeNear(card: HTMLElement, anchor: DOMRect, width = 320, align
   card.style.setProperty("max-width", `${w}px`, "important");
   card.style.setProperty("min-width", "0", "important");
   card.style.setProperty("max-height", `${Math.max(0, Math.min(maxHeight, vh - margin * 2))}px`, "important");
-  card.style.setProperty("overflow-y", scrollable ? "auto" : "hidden", "important");
+  card.style.setProperty("overflow-y", scrollable || card.scrollHeight > maxHeight ? "auto" : "hidden", "important");
   card.style.setProperty("overflow-x", "hidden", "important");
   card.style.setProperty("z-index", "1201", "important");
   card.style.setProperty("margin", "0", "important");
