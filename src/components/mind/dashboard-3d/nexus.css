@@ -332,6 +332,3 @@
 .nexus-root .nexus-2d-ring-focus button,
 .nexus-2d-hover { font-size: 11px; }
 
-.nexus-list-world-jumps{display:flex;align-items:center;gap:7px;max-width:100%;overflow-x:auto;padding:2px 0 9px;scrollbar-width:thin}
-.nexus-list-world-jumps button{flex:0 0 auto;min-height:32px;padding:0 10px;border:1px solid var(--nexus-border-subtle);border-radius:var(--nexus-radius-pill);background:rgba(255,255,255,.035);color:var(--nexus-text);font-size:11px;white-space:nowrap}
-.nexus-list-world-jumps button:hover,.nexus-list-world-jumps button:focus-visible{border-color:var(--nexus-border-hover);background:rgba(139,92,246,.12)}
