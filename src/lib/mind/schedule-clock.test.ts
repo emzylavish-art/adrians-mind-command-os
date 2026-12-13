@@ -38,3 +38,17 @@ it("keeps daily and weekly reminders at their selected local wall-clock time acr
   const daily = nextClock("2026-10-31T14:30:00.000Z", "America/New_York", 10, 30, "2026-10-31T14:30:00.000Z");
   assert.equal(daily.at, "2026-11-01T15:30:00.000Z");
 });
+
+
+it("advances weekly calendar occurrences at the same local time across daylight saving", () => {
+  const selected = "2026-10-25T14:30:00.000Z";
+  const parts = clockParts(selected, "America/New_York");
+  const result = scheduleOccurrences({
+    nextRunAt: selected, intervalMinutes: 10_080, timeZone: "America/New_York",
+    clockHour: parts.hour, clockMinute: parts.minute, clockWeekday: parts.weekday, missedPolicy: "latest",
+  }, "2026-11-01T16:00:00.000Z");
+  assert.deepEqual(result.occurrences, ["2026-11-01T15:30:00.000Z"]);
+  assert.equal(result.nextRunAt, "2026-11-08T15:30:00.000Z");
+  assert.equal(clockParts(result.nextRunAt, "America/New_York").hour, 10);
+  assert.equal(clockParts(result.nextRunAt, "America/New_York").minute, 30);
+});
