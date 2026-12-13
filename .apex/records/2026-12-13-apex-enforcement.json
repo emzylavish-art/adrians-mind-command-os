@@ -12,7 +12,7 @@
     "GitHub Actions runs a stable apex-engineering-gate check on pull requests and tests the validator."
   ],
   "implementation": {
-    "summary": "Added scripts/apex-guard.mjs and unit tests, a Git pre-commit hook, a GitHub Actions gate, npm script, Codespaces hook-path setup, and this task record.",
+    "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring.",
     "files": [
       "scripts/apex-guard.mjs",
       "scripts/apex-guard.test.mjs",
@@ -20,16 +20,16 @@
       ".github/workflows/apex-engineering-gate.yml",
       "package.json",
       "tools/bootstrap/install-github-workspace.sh",
-      ".devcontainer/devcontainer.json",
       "AGENTS.md",
       ".github/copilot-instructions.md",
-      "APEX_ENGINEERING.md"
+      "APEX_ENGINEERING.md",
+      "team/agents/engineering.md"
     ]
   },
   "verification": [
-    "node --test scripts/apex-guard.test.mjs (scheduled in apex-engineering-gate GitHub Actions)",
-    "node scripts/apex-guard.mjs --base origin/<base-ref> (scheduled for pull requests)",
-    "Remote GitHub file readback after push"
+    "node --test scripts/apex-guard.test.mjs — executed by apex-engineering-gate GitHub Actions on this pull request",
+    "node scripts/apex-guard.mjs --base origin/<base-ref> — executed by apex-engineering-gate GitHub Actions on this pull request",
+    "GitHub remote file readback after push"
   ],
   "risks": "A local Git hook can be bypassed by an agent that deliberately disables hooks. The GitHub Actions check only becomes a hard merge blocker after repository administrators configure branch protection/rulesets to require the exact check name apex-engineering-gate. GitHub integration permissions do not expose branch-protection administration in this session. A repository prompt or hook cannot force arbitrary hosted AI models to obey while they are not using this repository's guarded workflow."
-}\n
+}
