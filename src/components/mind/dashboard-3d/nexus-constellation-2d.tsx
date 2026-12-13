@@ -200,6 +200,6 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, 
       <div className="nexus-2d-ring-focus" role="group" aria-label="Ring focus">{(["all", "1", "2", "3"] as const).map((value, index) => <button key={value} type="button" aria-pressed={focus === value} onClick={() => setFocus(value)}>{index === 0 ? "All" : ringNames[index - 1]}</button>)}</div>
       {hover && <div className="nexus-2d-hover" role="status">{worlds.find(node => node.id === hover)?.name ?? hover}</div>}
     </div>
-    <div className="nexus-2d-directory" aria-label="World shortcuts">{focusedWorlds.map(node => <button type="button" key={node.id} data-state={node.state} onFocus={() => onPreview?.(node.id)} onClick={() => onEnter(node.id)}><i style={{ background: NEXUS_STATE_COLORS[node.state] }}/><span>{node.name}</span><small>{node.count ?? records.filter(record => record.world === node.id).length} records</small></button>)}</div>
+    <div className="nexus-2d-directory" aria-label="World shortcuts">{focusedWorlds.map(node => <button type="button" key={node.id} data-testid={"nexus-enter-"+node.id} data-state={node.state} onFocus={() => onPreview?.(node.id)} onClick={() => onEnter(node.id)}><i style={{ background: NEXUS_STATE_COLORS[node.state] }}/><span>{node.name}</span><small>{node.count ?? records.filter(record => record.world === node.id).length} records</small></button>)}</div>
   </section>;
 }
