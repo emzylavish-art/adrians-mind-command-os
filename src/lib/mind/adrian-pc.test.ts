@@ -46,11 +46,12 @@ describe("Adrian PC", () => {
     assert.match(wrote.output, /wrote/i);
     const read = await runAdrianPc({ text: "read file notes.txt", halted: false, root, platform: "linux" });
     assert.match(read.output, /hello adrian/);
-    const ran = await runAdrianPc({ text: "run command printf ok", halted: false, root, platform: "linux" });
-    assert.match(ran.output, /ok/);
+    const ran = await runAdrianPc({ text: "run command pwd", halted: false, root, platform: "linux" });
+    assert.match(ran.output, /read-only diagnostic pwd/);
+    assert.ok(ran.output.includes(root));
   });
 
-  it("does not click on Linux", async () => {
+  it("blocks shell metacharacters and arbitrary evaluation commands", async () => {\n    const root = await mkdtemp(path.join(tmpdir(), "adrian-pc-shell-"));\n    const result = await runAdrianPc({ text: "run command pwd; touch injected.txt", halted: false, root, platform: "linux" });\n    assert.match(result.output, /Blocked: arbitrary shell commands are disabled/);\n    assert.doesNotMatch(result.output, /ran the read-only diagnostic/);\n  });\n\n  it("does not click on Linux", async () => {
     const result = await runAdrianPc({ text: "click 10 20", halted: false, platform: "linux" });
     assert.match(result.output, /not Windows/);
   });
