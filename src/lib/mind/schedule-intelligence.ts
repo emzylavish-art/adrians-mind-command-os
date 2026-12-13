@@ -18,6 +18,10 @@ const EMPTY_SETTINGS: ScheduleDiscoverySettings = {
   reviewIntervalMinutes: 60,
   timeZone: "UTC",
   modelAssisted: false,
+  modelProvider: "ollama",
+  modelId: "",
+  fallbackModels: [],
+  localOnly: true,
 };
 
 export function emptyScheduleDiscovery(): ScheduleDiscoveryState {
@@ -79,6 +83,10 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     reviewIntervalMinutes: Number.isInteger(rawSettings.reviewIntervalMinutes) ? Math.max(15, Math.min(1440, Number(rawSettings.reviewIntervalMinutes))) : 60,
     timeZone: validTimeZone(rawSettings.timeZone) ? rawSettings.timeZone : "UTC",
     modelAssisted: rawSettings.modelAssisted === true,
+    localOnly: rawSettings.localOnly !== false,
+    modelProvider: rawSettings.localOnly !== false ? "ollama" : rawSettings.modelProvider === "openrouter" ? "openrouter" : "ollama",
+    modelId: cleanText(rawSettings.modelId, 200),
+    fallbackModels: strings(rawSettings.fallbackModels, 3).map(value => cleanText(value, 200)).filter(Boolean),
   };
   const index: ScheduleIndexEntry[] = Array.isArray(value.index) ? value.index.slice(-20_000).flatMap((raw) => {
     if (!record(raw) || typeof raw.chatId !== "string" || typeof raw.messageId !== "string" || typeof raw.contentHash !== "string") return [];
@@ -420,9 +428,12 @@ export function updateScheduleDiscoverySettings(ws: Workspace, patch: Partial<Sc
     selectedChatIds: patch.selectedChatIds ?? current.settings.selectedChatIds,
     selectedProjectIds: patch.selectedProjectIds ?? current.settings.selectedProjectIds,
     excludedChatIds: patch.excludedChatIds ?? current.settings.excludedChatIds,
+    fallbackModels: patch.fallbackModels ?? current.settings.fallbackModels,
     currentChatId: patch.currentChatId !== undefined ? patch.currentChatId : current.settings.currentChatId,
   };
-  const modelChanged = patch.modelAssisted !== undefined && patch.modelAssisted !== current.settings.modelAssisted;
+  const modelChanged = settings.modelAssisted !== current.settings.modelAssisted ||
+    settings.modelProvider !== current.settings.modelProvider || settings.modelId !== current.settings.modelId ||
+    settings.localOnly !== current.settings.localOnly || JSON.stringify(settings.fallbackModels) !== JSON.stringify(current.settings.fallbackModels);
   return { ...ws, scheduleDiscovery: { ...current, settings, ...(modelChanged ? { modelReviewedFingerprint: null, modelStatus: "idle" as const, modelName: null, modelError: null } : {}) } };
 }
 
