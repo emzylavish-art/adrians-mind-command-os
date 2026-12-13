@@ -12,6 +12,7 @@ Research pick (2026-11-03): `/workspace/research/voice-cloning-models-2026-11.md
 | fallback | `kokoro` | Kokoro-82M | Apache-2.0 | low | downloaded on voice host | none built-in |
 | legacy optional | `chatterbox` | Chatterbox (Resemble AI) | MIT / MIT | ~4 GB | ~3.2 GB | PerTh (on) |
 | 2 | `cosyvoice3` | Fun-CosyVoice3-0.5B | Apache-2.0 | ~8 GB | ~9.7 GB (`FunAudioLLM/Fun-CosyVoice3-0.5B-2512`) | none built-in |
+| CPU candidate | `pocket-tts` | Kyutai Pocket TTS (100M) | MIT | CPU; ~2 GB RAM | downloaded on voice host | none built-in |
 | test | `mock` | Deterministic tone | n/a | n/a | 0 | off |
 
 ## Setup on the dedicated voice host
@@ -66,6 +67,27 @@ uvicorn app:app --host 127.0.0.1 --port 7860
 ```
 
 Use only a reference recording you own or have explicit permission to use. The default Speak path requires the configured reference file to exist; saved Studio profiles use their own reference samples. WAV is the supported synthesis format for this adapter. The adapter refuses to download weights automatically when the configured model directory is missing. Its contract tests use a fake model; real GPU loading and human listening acceptance remain host-side tasks.
+
+### Pocket TTS (optional CPU-first candidate)
+
+Pocket TTS has an opt-in adapter in `backends/pocket_tts.py`. It supports the built-in `alba`/`marius` voices, consented reference-audio profiles, persisted voice states, WAV output and MP3 output when ffmpeg is installed. It is a lightweight CPU candidate, **not** the selected premium default; no human listening acceptance has been recorded.
+
+Install only on the dedicated voice host. On Linux, install CPU-only PyTorch first so pip does not select a CUDA wheel:
+
+```bash
+python3.12 -m venv .venv-pocket
+source .venv-pocket/bin/activate
+pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.5"
+pip install -r requirements-pocket-tts.txt
+export VOICE_CLONE_BACKEND=pocket-tts
+export VOICE_CLONE_POCKET_AUTO_LOAD=1
+export VOICE_CLONE_POCKET_DEFAULT_VOICE=alba
+export VOICE_CLONE_DATA_DIR=/var/lib/adrian-voice-clone
+export VOICE_CLONE_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app:app --host 127.0.0.1 --port 7860
+```
+
+The model is loaded only when `VOICE_CLONE_POCKET_AUTO_LOAD=1` is set on the voice host. Do not install its model weights on the agent box. The adapter reports `clone_ready=false` if the loaded checkpoint does not include voice-cloning weights. Use only recordings you own or have explicit permission to use. The backend stores the reference WAV and exported `.safetensors` state in a private per-engine directory. Human listening tests and CPU latency measurements remain required before changing the default backend.
 
 ### Mock (Studio e2e only — mock-verified, not a real clone)
 
