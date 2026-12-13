@@ -81,7 +81,7 @@ try{
  await runCheck(page,"nexus-owner-overview",async()=>{
   const nexus=page.getByTestId("command-nexus");await nexus.waitFor({timeout:40000});await nexus.getByText("Private account view",{exact:true}).waitFor();await nexus.getByText("Change stream connected",{exact:true}).waitFor({timeout:15000});
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
-  await nexus.getByText("granted Notion pages loaded",{exact:false}).waitFor();
+  await nexus.getByText("Granted pages loaded",{exact:true}).waitFor();
   await page.waitForTimeout(900);await snap(page,"nexus-owner-desktop-overview");
   const label=scene.getByTestId("nexus-spatial-node-agents");await label.waitFor();
   const xy=await label.evaluate(el=>({x:Number(el.dataset.nodeX),y:Number(el.dataset.nodeY)}));
