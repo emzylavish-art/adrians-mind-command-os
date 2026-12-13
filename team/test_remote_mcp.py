@@ -172,6 +172,16 @@ class RemoteMCPConfigTests(unittest.TestCase):
             self.assertEqual(headers["Mcp-Session-Id"], "session-123")
             self.assertEqual(headers["MCP-Protocol-Version"], "2025-03-26")
 
+    def test_post_rejects_malformed_session_header_values(self):
+        FakeConnection.response = FakeResponse(
+            body=json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}).encode(),
+            headers={"Mcp-Session-Id": "session-123\\r\\nInjected: yes", "MCP-Protocol-Version": "2025-03-26"},
+        )
+        with patch.object(remote_mcp, "_resolve_public_address", return_value="8.8.8.8"), \\
+                patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "session identifier"):
+                remote_mcp._post("https://mcp.example/rpc", "secret", {"jsonrpc": "2.0", "id": 1, "method": "initialize"}, return_metadata=True)
+
     def test_post_accepts_json_rpc_response_in_event_stream(self):
         payload = {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
         body = ("event: message\ndata: " + json.dumps(payload) + "\n\n").encode()
