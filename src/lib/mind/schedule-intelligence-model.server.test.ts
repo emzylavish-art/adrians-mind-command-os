@@ -55,6 +55,39 @@ test("explicit OpenRouter selection uses the configured free model and configure
   assert.equal(result.state.modelName, "meta-llama/llama-3.3-70b-instruct:free");
 });
 
+
+test("adding OpenRouter credentials bypasses the unavailable-provider retry cooldown", async () => {
+  const workspace = workspaceWithMessages();
+  workspace.scheduleDiscovery!.settings = { ...workspace.scheduleDiscovery!.settings, localOnly: false, modelProvider: "openrouter" };
+  const unavailable = await modelAssistScheduleDiscovery(workspace, now, {}, { isLocal: () => false });
+  assert.equal(unavailable.state.modelStatus, "unavailable");
+  assert.equal(unavailable.state.modelReviewedFingerprint?.length, 64);
+  let calls = 0;
+  const retried = await modelAssistScheduleDiscovery(
+    { ...workspace, scheduleDiscovery: unavailable.state },
+    new Date(Date.parse(now) + 60_000).toISOString(),
+    { OPENROUTER_API_KEY: "test-key" },
+    { isLocal: () => false, route: async () => { calls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; } },
+  );
+  assert.equal(calls, 1);
+  assert.equal(retried.state.modelStatus, "ready");
+});
+
+test("unchanged unavailable provider configuration is throttled briefly rather than retried every tick", async () => {
+  const workspace = workspaceWithMessages();
+  workspace.scheduleDiscovery!.settings = { ...workspace.scheduleDiscovery!.settings, localOnly: false, modelProvider: "openrouter" };
+  const unavailable = await modelAssistScheduleDiscovery(workspace, now, {}, { isLocal: () => false });
+  let calls = 0;
+  const repeated = await modelAssistScheduleDiscovery(
+    { ...workspace, scheduleDiscovery: unavailable.state },
+    new Date(Date.parse(now) + 60_000).toISOString(),
+    {},
+    { isLocal: () => false, route: async () => { calls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; } },
+  );
+  assert.equal(calls, 0);
+  assert.equal(repeated.changed, false);
+});
+
 test("OpenRouter schedule review refuses paid models and does not send private excerpts", async () => {
   const workspace = workspaceWithMessages();
   workspace.scheduleDiscovery!.settings = {
@@ -148,7 +181,7 @@ test("invalid model structure is rejected without creating or approving suggesti
   }, { isLocal: () => true, route: routeSuccess("not JSON") });
   assert.equal(result.state.modelStatus, "error");
   assert.equal(result.state.suggestions.length, 0);
-  assert.equal(result.state.modelReviewedFingerprint, null);
+  assert.equal(result.state.modelReviewedFingerprint?.length, 64);
 });
 
 test("review fingerprint prevents repeating the same successful local model scan", async () => {
