@@ -37,5 +37,10 @@ jobs:
       - name: Verify APEX contract for manual dispatch
         if: github.event_name == 'workflow_dispatch'
         run: node scripts/apex-guard.mjs --staged
+      - name: Verify bootstrap and hook syntax plus package scripts
+        run: |
+          bash -n tools/bootstrap/install-github-workspace.sh
+          sh -n .githooks/pre-commit
+          node -e 'const p = JSON.parse(require("node:fs").readFileSync("package.json", "utf8")); if (p.scripts["apex:guard"] !== "node scripts/apex-guard.mjs --staged" || !p.scripts["apex:install-hook"]) process.exit(1)'
       - name: Test the APEX gate itself
         run: node --test scripts/apex-guard.test.mjs
