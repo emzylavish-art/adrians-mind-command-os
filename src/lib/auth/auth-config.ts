@@ -19,6 +19,17 @@ export type AuthDeploymentConfig = {
  *   be injected at runtime; no client secret is committed to source.
  * - Hosted deployments require per-app credentials and durable Postgres.
  */
+function isCanonicalAuthBaseURL(value: string | undefined): boolean {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password
+      && url.pathname === "/" && !url.search && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveAuthDeployment(processEnv: NodeJS.ProcessEnv = process.env): AuthDeploymentConfig {
   const read = (key: string): string | undefined => {
     const value = processEnv[key]?.trim();
@@ -31,7 +42,7 @@ export function resolveAuthDeployment(processEnv: NodeJS.ProcessEnv = process.en
   const databaseUrl = resolveDatabaseUrl(processEnv);
   const baseURL = read("BETTER_AUTH_URL");
   const betterAuthSecret = read("BETTER_AUTH_SECRET");
-  const storageReady = workspacePreview || Boolean(databaseUrl && baseURL && betterAuthSecret && betterAuthSecret.length >= 32);
+  const storageReady = workspacePreview || Boolean(databaseUrl && isCanonicalAuthBaseURL(baseURL) && betterAuthSecret && betterAuthSecret.length >= 32);
   return {
     workspacePreview,
     enabled,
