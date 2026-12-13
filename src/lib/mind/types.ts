@@ -274,6 +274,8 @@ export type ScheduleDiscoverySettings = {
   /** Explicit active conversation for current_only; null fails closed. */
   currentChatId: string | null;
   reviewIntervalMinutes: number; timeZone: string; modelAssisted: boolean;
+  /** Scheduler model routing is local-only unless the user explicitly opts into OpenRouter. */
+  modelProvider: "ollama" | "openrouter"; modelId: string; fallbackModels: string[]; localOnly: boolean;
 };
 export type ScheduleDiscoveryState = {
   settings: ScheduleDiscoverySettings; index: ScheduleIndexEntry[]; suggestions: ScheduleSuggestion[];
