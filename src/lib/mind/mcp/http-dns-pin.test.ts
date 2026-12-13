@@ -84,6 +84,8 @@ describe("MCP DNS rebinding guard (resolve + pin)", () => {
   it("allows the well-known NAT64 prefix only when its embedded IPv4 target is public", () => {
     assert.equal(isPrivateAddressLiteral("64:ff9b::0808:0808"), false);
     assert.equal(isPrivateAddressLiteral("64:ff9b::8.8.8.8"), false);
+    assert.equal(isPrivateAddressLiteral("64:ff9b::169.254.169.254"), true);
+    assert.equal(isPrivateAddressLiteral("64:ff9b::10.0.0.1"), true);
   });
 
   it("pins a public IPv4 when dual-stack answers are all public", async () => {
