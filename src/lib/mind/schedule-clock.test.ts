@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clockParts, clockZone, nextClock, nextMonthlyClock, nextWeeklyClock, nextYearlyClock, zoneIsValid } from "./schedule-clock.ts";
+import { clockDateParts, clockParts, clockZone, nextClock, nextMonthlyClock, nextWeeklyClock, nextYearlyClock, zoneIsValid } from "./schedule-clock.ts";
 import { scheduleRecovery } from "./schedule-recovery.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 
