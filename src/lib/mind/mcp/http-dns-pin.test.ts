@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  isLocalHostname,
   isPrivateAddressLiteral,
   resolveAndPinMcpHostname,
   type DnsLookupFn,
@@ -17,6 +18,14 @@ import { join } from "node:path";
 const noSql = async () => ({ query: async () => [] });
 
 describe("MCP DNS rebinding guard (resolve + pin)", () => {
+  it("rejects local, internal and single-label hostnames", () => {
+    for (const host of ["localhost", "admin.localhost", "printer.local", "metadata.google.internal", "router.test", "device.invalid", "metadata"]) {
+      assert.equal(isLocalHostname(host), true, `expected local hostname to be blocked: ${host}`);
+    }
+    assert.equal(isLocalHostname("cdn.example"), false);
+    assert.equal(isLocalHostname("example.com"), false);
+  });
+
   it("refuses when ANY resolved address is private (public then private)", async () => {
     const lookup: DnsLookupFn = async () => ["8.8.8.8", "169.254.169.254"];
     const result = await resolveAndPinMcpHostname("rebinder.example", lookup);
