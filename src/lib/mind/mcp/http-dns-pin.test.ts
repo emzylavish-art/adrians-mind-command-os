@@ -24,6 +24,9 @@ describe("MCP DNS rebinding guard (resolve + pin)", () => {
     }
     assert.equal(isLocalHostname("cdn.example"), false);
     assert.equal(isLocalHostname("example.com"), false);
+    assert.equal(isLocalHostname("2001:4860:4860::8888"), false);
+    assert.equal(isLocalHostname("[2001:4860:4860::8888]"), false);
+    assert.equal(isPrivateAddressLiteral("2001:4860:4860::8888"), false);
   });
 
   it("refuses when ANY resolved address is private (public then private)", async () => {
