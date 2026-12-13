@@ -238,6 +238,7 @@ try{
   assert.ok(dimensions.scrollHeight<=dimensions.clientHeight+1,"Desktop Controls Bento must not scroll");
   await menu.getByRole("button",{name:"Fleet graph",exact:true}).click();
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor({timeout:10000});
+  await nexus.getByRole("button",{name:"Panels",exact:true}).click();
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
   const compactMenu=page.getByTestId("controls-menu");await compactMenu.waitFor({timeout:10000});
   const panel=compactMenu.getByTestId("nexus-persistence-controls");
