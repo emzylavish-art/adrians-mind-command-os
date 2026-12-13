@@ -187,17 +187,20 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const destination=navigation[navigation.length-1]??"nexus";
   const urlStateRestored=useRef(false),urlWriteReady=useRef(false);
   useEffect(()=>{
-    if(urlStateRestored.current)return;
-    const params=new URLSearchParams(window.location.search);
-    const requestedWorld=params.get("nexusWorld");
-    if(requestedWorld&&(requestedWorld==="nexus"||isNexusWorld(requestedWorld)))setNavigation(requestedWorld==="nexus"?["nexus"]:["nexus",requestedWorld]);
-    const requestedState=params.get("nexusState");
-    if(["all","attention","active","observed","saved","unknown"].includes(requestedState??""))setFilter(requestedState as NexusFilter);
-    const requestedMode=params.get("nexusMode");
-    if(requestedMode==="list")setGraphics(false);
-    if(requestedMode==="panels")setGraphics(true);
-    if(requestedMode==="analytics")setAnalysis(true);
-    urlStateRestored.current=true;
+    const restoreFromUrl=()=>{
+      const params=new URLSearchParams(window.location.search);
+      const requestedWorld=params.get("nexusWorld");
+      if(requestedWorld&&(requestedWorld==="nexus"||isNexusWorld(requestedWorld)))setNavigation(requestedWorld==="nexus"?["nexus"]:["nexus",requestedWorld]);
+      const requestedState=params.get("nexusState");
+      if(["all","attention","active","observed","saved","unknown"].includes(requestedState??""))setFilter(requestedState as NexusFilter);
+      const requestedMode=params.get("nexusMode");
+      if(requestedMode==="list"){setGraphics(false);setAnalysis(false);}
+      if(requestedMode==="panels"){setGraphics(true);setAnalysis(false);}
+      if(requestedMode==="analytics"){setAnalysis(true);setExpanded(false);}
+    };
+    if(!urlStateRestored.current){restoreFromUrl();urlStateRestored.current=true;}
+    window.addEventListener("popstate",restoreFromUrl);
+    return()=>window.removeEventListener("popstate",restoreFromUrl);
   },[]);
   useEffect(()=>{
     if(!urlStateRestored.current)return;
