@@ -133,7 +133,7 @@ def _resolve_public_address(hostname, port):
     return next((item for item in addresses if ":" not in item), addresses[0])
 
 
-def _post(url, token, payload, timeout=30):
+def _post(url, token, payload, timeout=30, request_headers=None, return_metadata=False):
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= MAX_TIMEOUT:
         raise RemoteMCPError("Remote MCP timeout must be between 1 and 120 seconds.")
     parsed = urllib.parse.urlsplit(url or "")
@@ -153,9 +153,11 @@ def _post(url, token, payload, timeout=30):
     if parsed.query:
         path += "?" + parsed.query
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     if token:
         headers["Authorization"] = "Bearer " + token
+    if request_headers:
+        headers.update(request_headers)
     connection = _PinnedHTTPSConnection(hostname, port, pinned, timeout)
     try:
         connection.request("POST", path, body=body, headers=headers)
@@ -174,6 +176,13 @@ def _post(url, token, payload, timeout=30):
         raw = response.read(MAX_RESPONSE + 1)
         if len(raw) > MAX_RESPONSE:
             raise RemoteMCPError("Remote MCP response exceeded the 2 MB limit.")
+        content_type = (response.getheader("Content-Type") or "application/json").lower()
+        session_headers = {}
+        session_id = response.getheader("Mcp-Session-Id")
+        protocol_version = response.getheader("MCP-Protocol-Version")
+        if session_id:
+            session_headers["Mcp-Session-Id"] = session_id
+            session_headers["MCP-Protocol-Version"] = protocol_version or "2025-03-26"
     except RemoteMCPError:
         raise
     except (OSError, TimeoutError, ssl.SSLError, http.client.HTTPException) as exc:
@@ -182,33 +191,64 @@ def _post(url, token, payload, timeout=30):
         connection.close()
 
     if not raw:
-        return None
+        message = None
+    elif "text/event-stream" in content_type:
+        message = _parse_sse_message(raw)
+    else:
+        try:
+            message = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise RemoteMCPError("Remote MCP returned invalid JSON.") from None
+    if message is not None:
+        if not isinstance(message, dict):
+            raise RemoteMCPError("Remote MCP response must be a JSON object.")
+        expected_id = payload.get("id")
+        if expected_id is not None and message.get("id") != expected_id:
+            raise RemoteMCPError("Remote MCP response id did not match the request.")
+        if message.get("error"):
+            raise RemoteMCPError("Remote MCP JSON-RPC request failed.")
+        result = message.get("result")
+    else:
+        result = None
+    return (result, session_headers) if return_metadata else result
+
+
+def _parse_sse_message(raw):
     try:
-        message = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        raise RemoteMCPError("Remote MCP returned invalid JSON.") from None
-    if not isinstance(message, dict):
-        raise RemoteMCPError("Remote MCP response must be a JSON object.")
-    if message.get("error"):
-        raise RemoteMCPError("Remote MCP JSON-RPC request failed.")
-    return message.get("result")
+        body = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise RemoteMCPError("Remote MCP returned invalid event-stream text.") from None
+    for block in re.split(r"\\r?\\n\\r?\\n", body):
+        data = [line[5:].lstrip() for line in block.splitlines() if line.startswith("data:")]
+        if not data:
+            continue
+        payload = "\\n".join(data)
+        if payload == "[DONE]":
+            continue
+        try:
+            message = json.loads(payload)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise RemoteMCPError("Remote MCP returned invalid event-stream JSON.") from None
+        if isinstance(message, dict) and "id" in message:
+            return message
+    raise RemoteMCPError("Remote MCP event stream contained no matching JSON-RPC response.")
 
 
-def _rpc(url, token, method, params=None, request_id=1, timeout=30):
+def _rpc(url, token, method, params=None, request_id=1, timeout=30, request_headers=None, return_metadata=False):
     return _post(url, token, {
         "jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}
-    }, timeout=timeout)
+    }, timeout=timeout, request_headers=request_headers, return_metadata=return_metadata)
 
 
 def list_tools(server_name, timeout=30):
     url, token, entry = _server(server_name)
-    _rpc(url, token, "initialize", {
+    _init_result, session_headers = _rpc(url, token, "initialize", {
         "protocolVersion": "2025-03-26",
         "capabilities": {},
         "clientInfo": {"name": "mind-command-os-remote-bridge", "version": "0.1.0"},
-    }, timeout=timeout)
-    _post(url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout)
-    result = _rpc(url, token, "tools/list", timeout=timeout)
+    }, timeout=timeout, return_metadata=True)
+    _post(url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout, request_headers=session_headers)
+    result = _rpc(url, token, "tools/list", timeout=timeout, request_headers=session_headers)
     tools = result.get("tools", []) if isinstance(result, dict) else []
     allowed = set(entry["allowed_tools"])
     tools = [tool for tool in tools if isinstance(tool, dict) and tool.get("name") in allowed]
@@ -223,15 +263,15 @@ def call_tool(server_name, tool_name, arguments, timeout=30):
     url, token, entry = _server(server_name)
     if tool_name not in entry["allowed_tools"]:
         raise RemoteMCPError("Tool is not in this server's explicit allowed_tools list.")
-    _rpc(url, token, "initialize", {
+    _init_result, session_headers = _rpc(url, token, "initialize", {
         "protocolVersion": "2025-03-26",
         "capabilities": {},
         "clientInfo": {"name": "mind-command-os-remote-bridge", "version": "0.1.0"},
-    }, timeout=timeout)
-    _post(url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout)
+    }, timeout=timeout, return_metadata=True)
+    _post(url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout, request_headers=session_headers)
     result = _rpc(url, token, "tools/call", {
         "name": tool_name, "arguments": arguments
-    }, timeout=timeout)
+    }, timeout=timeout, request_headers=session_headers)
     if not isinstance(result, dict):
         raise RemoteMCPError("Remote MCP tools/call returned an invalid result.")
     return {"server": server_name, "tool": tool_name, "result": result}
