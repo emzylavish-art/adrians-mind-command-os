@@ -351,3 +351,18 @@
 .nexus-root .nexus-2d-ring-focus button,
 .nexus-2d-hover { font-size: 11px; }
 
+
+.nexus-kpi-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 8px; }
+.nexus-live-mode { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--nexus-border-subtle); border-radius: 10px; background: #0b1020; }
+.nexus-root .nexus-live-mode button { min-height: 32px; height: 32px; padding: 4px 10px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #aebbd2; font: 600 11px/1.2 var(--nexus-font-ui); }
+.nexus-root .nexus-live-mode button[aria-pressed="true"] { border-color: var(--nexus-border-active); background: rgb(139 92 246 / 18%); color: #f0eaff; }
+.nexus-root .nexus-live-mode button:disabled { opacity: .5; cursor: not-allowed; }
+.nexus-root .nexus-stats { display: grid; grid-template-columns: repeat(4, minmax(215px, 1fr)); grid-auto-rows: 1fr; gap: 9px; }
+.nexus-root .nexus-stat { min-height: 124px; height: 100%; }
+@container nexus (max-width: 1050px) {
+  .nexus-root .nexus-stats { grid-template-columns: repeat(2, minmax(215px, 1fr)); }
+}
+@container nexus (max-width: 430px) {
+  .nexus-root .nexus-stats { grid-template-columns: minmax(0, 1fr); }
+  .nexus-kpi-toolbar { align-items: flex-start; }
+}
