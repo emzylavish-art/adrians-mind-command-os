@@ -53,6 +53,8 @@ describe("MCP DNS rebinding guard (resolve + pin)", () => {
       "2001:db8::1",
       "2002::1",
       "64:ff9b:1::1",
+      "64:ff9b::a9fe:a9fe",
+      "64:ff9b::192.168.1.1",
       "100::1",
       "169.254.169.254",
       "::1",
@@ -65,6 +67,11 @@ describe("MCP DNS rebinding guard (resolve + pin)", () => {
       const result = await resolveAndPinMcpHostname("x.example", async () => [address]);
       assert.equal(result.ok, false, address);
     }
+  });
+
+  it("allows the well-known NAT64 prefix only when its embedded IPv4 target is public", () => {
+    assert.equal(isPrivateAddressLiteral("64:ff9b::0808:0808"), false);
+    assert.equal(isPrivateAddressLiteral("64:ff9b::8.8.8.8"), false);
   });
 
   it("pins a public IPv4 when dual-stack answers are all public", async () => {
