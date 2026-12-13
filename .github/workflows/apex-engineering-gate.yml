@@ -35,8 +35,8 @@ jobs:
         if: github.event_name == 'push'
         run: |
           if [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
-            echo "Initial branch creation: no previous commit to compare."
-            node scripts/apex-guard.mjs --staged
+            echo "Initial branch creation: compare against Git empty tree."
+            node scripts/apex-guard.mjs --base "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
           else
             node scripts/apex-guard.mjs --base "${{ github.event.before }}"
           fi
