@@ -8,8 +8,7 @@ import { refreshScheduleDiscovery } from "./schedule-intelligence.ts";
 import { modelAssistScheduleDiscovery, scheduleModelInputFingerprint, type ScheduleModelAssistResult } from "./schedule-intelligence-model.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { refreshSkillSourceWatches, skillSourceDue } from "./skill-upstream.server.ts";
-import type { SkillSourceWatch } from "./types.ts";
-import type { AuditEntry } from "./types.ts";
+import type { SkillSourceWatch, ScheduleDiscoveryState, AuditEntry } from "./types.ts";
 
 export type WorkerPass = {
   owners: number; ran: number; skipped: number; failed: number; recovered: number;
@@ -26,6 +25,24 @@ export type Claim = { jobs: ScheduleJob[]; claimed: string[]; skipped: string[];
 
 /** Bound concurrent owner/database work so recovery or a large tenant set cannot stampede the pool. */
 export const WORKER_OWNER_IO_CONCURRENCY = 4;
+
+/** Model-assisted semantic reviews honor the owner's cadence; failed/unavailable
+ * attempts keep the existing six-hour cooldown to avoid hammering a broken provider.
+ * Deterministic indexing and due-schedule execution remain independent of this gate.
+ */
+export function scheduleModelReviewDue(state: ScheduleDiscoveryState, now: string): boolean {
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return false;
+  const lastAttempt = state.modelReviewedAt ? Date.parse(state.modelReviewedAt) : Number.NaN;
+  if (!Number.isFinite(lastAttempt)) return true;
+  const elapsed = nowMs - lastAttempt;
+  if (elapsed < 0) return false;
+  const failed = state.modelStatus === "unavailable" || state.modelStatus === "error";
+  const allowed = [60, 180, 360, 720, 1440];
+  const intervalMinutes = allowed.includes(state.settings.reviewIntervalMinutes) ? state.settings.reviewIntervalMinutes : 60;
+  const minimumIntervalMs = failed ? 6 * 60 * 60_000 : intervalMinutes * 60_000;
+  return elapsed >= minimumIntervalMs;
+}
 
 export async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -204,8 +221,8 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
     const state = indexed.scheduleDiscovery!;
     const fingerprint = scheduleModelInputFingerprint(indexed);
     if (!fingerprint || (state.modelStatus === "ready" && state.modelReviewedFingerprint === fingerprint)) return [];
+    if (!scheduleModelReviewDue(state, now)) return [];
     const lastAttempt = state.modelReviewedAt ? Date.parse(state.modelReviewedAt) : Number.NaN;
-    if ((state.modelStatus === "unavailable" || state.modelStatus === "error") && Number.isFinite(lastAttempt) && Date.parse(now) - lastAttempt < 6 * 60 * 60 * 1000) return [];
     return [{ userId: snapshot.userId, workspace: indexed, lastAttempt: Number.isFinite(lastAttempt) ? lastAttempt : 0 }];
   }).sort((a, b) => a.lastAttempt - b.lastAttempt).slice(0, 3);
   const modelUpdates = new Map<string, ScheduleModelAssistResult>();
