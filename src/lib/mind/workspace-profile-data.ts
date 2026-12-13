@@ -10,6 +10,7 @@ export type WorkspaceProfile = {
   timeFormat: "12h" | "24h";
   shareBio: boolean;
   shareLocation: boolean;
+  shareHandle: boolean;
   projects: string[];
 };
 
@@ -25,6 +26,7 @@ export function defaultWorkspaceProfile(name: string): WorkspaceProfile {
     timeFormat: "12h",
     shareBio: false,
     shareLocation: false,
+    shareHandle: false,
     projects: [],
   };
 }
@@ -52,6 +54,7 @@ export function readWorkspaceProfile(raw: string | null, fallback: WorkspaceProf
       timeFormat: value.timeFormat === "24h" ? "24h" : "12h",
       shareBio: value.shareBio === true,
       shareLocation: value.shareLocation === true,
+      shareHandle: value.shareHandle === true,
       projects: Array.isArray(value.projects) ? value.projects.filter((id): id is string => typeof id === "string").slice(0, 100) : [],
     };
   } catch {
