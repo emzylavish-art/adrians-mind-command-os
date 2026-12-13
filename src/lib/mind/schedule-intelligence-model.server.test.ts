@@ -33,6 +33,57 @@ function routeSuccess(text: string) {
   return async () => ({ ok: true, text }) as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
 }
 
+
+test("explicit OpenRouter selection uses the configured free model and configured free fallback", async () => {
+  const workspace = workspaceWithMessages();
+  workspace.scheduleDiscovery!.settings = {
+    ...workspace.scheduleDiscovery!.settings, localOnly: false, modelProvider: "openrouter",
+    modelId: "openai/gpt-oss-20b:free", fallbackModels: ["meta-llama/llama-3.3-70b-instruct:free"],
+  };
+  const tried: string[] = [];
+  const result = await modelAssistScheduleDiscovery(workspace, now, { OPENROUTER_API_KEY: "test-key" }, {
+    isLocal: () => false,
+    route: async input => {
+      const modelName = input.env?.OPENROUTER_MODEL ?? "";
+      tried.push(input.id + ":" + modelName);
+      if (modelName === "openai/gpt-oss-20b:free") return { ok: false, error: "model unavailable" } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+      return { ok: true, text: modelReply([{ sourceMessageIds: ["message-a"], title: "Call dentist", category: "appointment" }]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+    },
+  });
+  assert.deepEqual(tried, ["openrouter:openai/gpt-oss-20b:free", "openrouter:meta-llama/llama-3.3-70b-instruct:free"]);
+  assert.equal(result.state.modelStatus, "ready");
+  assert.equal(result.state.modelName, "meta-llama/llama-3.3-70b-instruct:free");
+});
+
+test("OpenRouter schedule review refuses paid models and does not send private excerpts", async () => {
+  const workspace = workspaceWithMessages();
+  workspace.scheduleDiscovery!.settings = {
+    ...workspace.scheduleDiscovery!.settings, localOnly: false, modelProvider: "openrouter",
+    modelId: "anthropic/claude-sonnet-4.5", fallbackModels: [],
+  };
+  let calls = 0;
+  const result = await modelAssistScheduleDiscovery(workspace, now, { OPENROUTER_API_KEY: "test-key" }, {
+    isLocal: () => false,
+    route: async () => { calls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(result.state.modelStatus, "error");
+  assert.match(result.state.modelError ?? "", /only permits free OpenRouter models/);
+});
+
+test("OpenRouter schedule review remains unavailable without an explicit API key", async () => {
+  const workspace = workspaceWithMessages();
+  workspace.scheduleDiscovery!.settings = { ...workspace.scheduleDiscovery!.settings, localOnly: false, modelProvider: "openrouter" };
+  let calls = 0;
+  const result = await modelAssistScheduleDiscovery(workspace, now, {}, {
+    isLocal: () => false,
+    route: async () => { calls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(calls, 0);
+  assert.equal(result.state.modelStatus, "unavailable");
+  assert.match(result.state.modelError ?? "", /OPENROUTER_API_KEY is not configured/);
+});
+
 test("local model groups related commitments across chats without inventing dates", async () => {
   const workspace = workspaceWithMessages();
   const result = await modelAssistScheduleDiscovery(workspace, now, { LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local" }, {
