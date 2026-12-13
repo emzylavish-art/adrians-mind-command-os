@@ -189,7 +189,7 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, 
     if (point) onEnter(point.node.id);
   };
   const focusedWorlds = worlds.filter((_, index) => focus === "all" || String(Math.floor(index / 6) + 1) === focus);
-  return <section className="nexus-2d-fallback" aria-label="2D Neural Constellation">
+  return <section className="nexus-2d-fallback" aria-label="2D Neural Constellation" data-testid="nexus-2d-map" data-zoom={zoom.toFixed(2)} data-ring-focus={focus}>
     <div className="nexus-2d-head"><div><strong>Neural Constellation</strong><span>2D map · {visibleCount} worlds · drag to pan, scroll to zoom</span></div><div className="nexus-2d-actions">
       <button type="button" aria-label="Zoom out" onClick={() => updateZoom(zoom - .15)}><Minus size={15}/></button>
       <button type="button" aria-label="Zoom in" onClick={() => updateZoom(zoom + .15)}><Plus size={15}/></button>
