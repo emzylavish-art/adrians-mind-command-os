@@ -19,6 +19,7 @@ type ReadOnlyToolDeps = {
   call?: typeof callCustomConnection;
   isHalted?: (ownerId: string) => boolean | Promise<boolean>;
   refresh?: typeof refreshMcp;
+  signal?: AbortSignal;
 };
 
 const READ_INTENT = /\b(research|search|find|lookup|look up|browse|open|read|list|check|fetch|retrieve|query|show|view|get|pull|tasks?|agents?|schedules?|projects?)\b/i;
@@ -94,13 +95,15 @@ export async function createAgentReadOnlyTools(
     connection.enabled === true &&
     connection.state === "unchecked"
   );
+  if (deps.signal?.aborted) return [];
   const isHalted = deps.isHalted ?? (async (owner: string) => (await readHaltState(owner)) !== "off");
   const refresh = deps.refresh ?? refreshMcp;
   for (const connection of pendingHyperbrowser) {
-    if (await isHalted(ownerId)) break;
-    await refresh(db, ownerId, connection.id, { isHalted });
+    if (deps.signal?.aborted || await isHalted(ownerId)) break;
+    await refresh(db, ownerId, connection.id, { isHalted, signal: deps.signal });
+    if (deps.signal?.aborted) return [];
   }
-  if (pendingHyperbrowser.length) connections = await list(db, ownerId);
+  if (pendingHyperbrowser.length && !deps.signal?.aborted) connections = await list(db, ownerId);
   const registry = createModuleCapabilityRegistry();
   const names = new Set<string>();
 
