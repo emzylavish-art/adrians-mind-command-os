@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, readdirSync, renameSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, readdirSync, renameSync, lstatSync, openSync, closeSync } from "node:fs";
 import { join, resolve, relative, sep, isAbsolute } from "node:path";
 import { decryptSecret, encryptSecret } from "./crypto.ts";
 import { localDataPath } from "../../local-data.ts";
@@ -355,20 +355,39 @@ function pendingDir(): string {
   return resolve(directory, "pending");
 }
 
-/** Resolve pending file path only when state is a strict token and stays inside pending/. */
+/** Resolve pending file path only when both the directory and entry are regular filesystem objects. */
 export function pendingOAuthPath(state: string): string | null {
   if (!isValidOAuthState(state)) return null;
   const base = pendingDir();
+  try {
+    const directoryInfo = lstatSync(base);
+    // A symlinked pending directory defeats lexical containment even when the
+    // resolved filename appears to remain under the configured connector root.
+    if (directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory()) return null;
+  } catch {
+    return null;
+  }
   const candidate = resolve(base, `${state}.json`);
   const rel = relative(base, candidate);
   if (!rel || rel.startsWith("..") || isAbsolute(rel) || rel.includes(`..${sep}`)) return null;
   if (!candidate.startsWith(base + sep)) return null;
+  try {
+    const entryInfo = lstatSync(candidate);
+    if (entryInfo.isSymbolicLink() || !entryInfo.isFile()) return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
+  }
   return candidate;
 }
 
 export function pruneStalePendingOAuth(nowMs = Date.now()): number {
   const base = pendingDir();
-  if (!existsSync(base)) return 0;
+  try {
+    const directoryInfo = lstatSync(base);
+    if (directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory()) return 0;
+  } catch {
+    return 0;
+  }
   let removed = 0;
   for (const name of readdirSync(base)) {
     if (!name.endsWith(".json")) continue;
@@ -379,15 +398,23 @@ export function pruneStalePendingOAuth(nowMs = Date.now()): number {
       const pending = JSON.parse(readFileSync(path, "utf8")) as PendingOAuth;
       const created = Date.parse(pending.createdAt);
       if (!Number.isFinite(created) || nowMs - created > PENDING_OAUTH_TTL_MS) {
-        unlinkSync(path);
-        removed += 1;
+        // Re-check immediately before unlink so a replaced symlink is never
+        // followed or treated as an expired pending-state file.
+        const entryInfo = lstatSync(path);
+        if (!entryInfo.isSymbolicLink() && entryInfo.isFile()) {
+          unlinkSync(path);
+          removed += 1;
+        }
       }
     } catch {
       try {
-        unlinkSync(path);
-        removed += 1;
+        const entryInfo = lstatSync(path);
+        if (!entryInfo.isSymbolicLink() && entryInfo.isFile()) {
+          unlinkSync(path);
+          removed += 1;
+        }
       } catch {
-        /* ignore */
+        /* ignore missing, replaced, or inaccessible entries */
       }
     }
   }
@@ -406,7 +433,14 @@ export function savePendingOAuth(pending: PendingOAuth) {
   pruneStalePendingOAuth();
   const path = pendingOAuthPath(pending.state);
   if (!path) throw new Error("Invalid OAuth state path.");
-  writeFileSync(path, JSON.stringify(pending));
+  // Exclusive creation prevents a pre-existing symlink or file from being
+  // followed/overwritten if a state token is unexpectedly reused.
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    writeFileSync(fd, JSON.stringify(pending), "utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -425,6 +459,12 @@ export function takePendingOAuth(state: string, nowMs = Date.now()): PendingOAut
     return null;
   }
   try {
+    // rename moves a symlink itself; never read through it after the claim.
+    const claimedInfo = lstatSync(claimed);
+    if (claimedInfo.isSymbolicLink() || !claimedInfo.isFile()) {
+      unlinkSync(claimed);
+      return null;
+    }
     const raw = readFileSync(claimed, "utf8");
     unlinkSync(claimed);
     const pending = JSON.parse(raw) as PendingOAuth;
