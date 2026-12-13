@@ -33,7 +33,8 @@ export function deliveryPreferences(value: unknown): DeliveryPreferences | null 
   } catch { return null; }
 }
 
-export function deliveryAllowed(event: Pick<WorkspaceNotice, "urgent">, prefs: DeliveryPreferences, now: Date) {
+export function deliveryAllowed(event: Pick<WorkspaceNotice, "urgent" | "channels">, prefs: DeliveryPreferences, now: Date, channel?: "push" | "email") {
+  if (channel && event.channels && !event.channels.includes(channel)) return false;
   if (event.urgent) return prefs.urgent;
   const hour = new Intl.DateTimeFormat("en", { timeZone: prefs.zone, hour: "numeric", hourCycle: "h23" })
     .formatToParts(now).find(part => part.type === "hour");
