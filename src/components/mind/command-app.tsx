@@ -242,6 +242,7 @@ import {
 } from "@/lib/mind/voice/spam-guard";
 import { createCallHistory, type CallHistory } from "@/lib/mind/voice/voice-chat-turn";
 import type { Chat, Msg, Workspace, MemoryScope } from "@/lib/mind/types";
+import { refreshScheduleDiscovery, refreshScheduleDiscoveryForChats } from "@/lib/mind/schedule-intelligence";
 import { buildHandoffKey, chatBuildFiles, chatBuildImages, prepareChatBuildHandoff, workImageKey, type BuildSelection, type WorkImageRef, type WorkOriginalRef } from "@/lib/mind/kimi/build-handoff";
 import { appendBuildResultToChat, type BuildStoredResult } from "@/lib/mind/kimi/build-result";
 import { ChatBuildPicker } from "@/components/mind/chat-build-picker";
@@ -840,6 +841,44 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [bitsPanel, setBitsPanel] = useState<HTMLDivElement | null>(null);
   const loopback = typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost");
   const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null);
+  const scheduleIndexSnapshotRef = useRef<{
+    ownerId: string;
+    settingsFingerprint: string;
+    chats: Map<string, { messages: Chat["messages"]; userMessages: Msg[]; title: string; projectId: string | null; archived: boolean }>;
+  } | null>(null);
+  const scheduleSettingsFingerprint = JSON.stringify(ws.scheduleDiscovery?.settings ?? null);
+  useEffect(() => {
+    if (!ready || !account?.id || account.isDevFallback) {
+      scheduleIndexSnapshotRef.current = null;
+      return;
+    }
+    const previous = scheduleIndexSnapshotRef.current?.ownerId === account.id ? scheduleIndexSnapshotRef.current : null;
+    const currentChats = new Map<string, { messages: Chat["messages"]; userMessages: Msg[]; title: string; projectId: string | null; archived: boolean }>();
+    const changedChatIds: string[] = [];
+    for (const chat of ws.chats) {
+      const prior = previous?.chats.get(chat.id);
+      const userMessages = prior && prior.messages === chat.messages
+        ? prior.userMessages
+        : chat.messages.filter(message => message.role === "user");
+      const changed = !prior || prior.title !== chat.title || prior.projectId !== chat.projectId ||
+        prior.archived !== Boolean(chat.archived) || prior.userMessages.length !== userMessages.length ||
+        prior.userMessages.some((message, index) => message !== userMessages[index]);
+      if (changed) changedChatIds.push(chat.id);
+      currentChats.set(chat.id, {
+        messages: chat.messages, userMessages, title: chat.title,
+        projectId: chat.projectId, archived: Boolean(chat.archived),
+      });
+    }
+    const deletedChat = previous ? [...previous.chats.keys()].some(id => !currentChats.has(id)) : false;
+    const settingsChanged = !previous || previous.settingsFingerprint !== scheduleSettingsFingerprint;
+    scheduleIndexSnapshotRef.current = { ownerId: account.id, settingsFingerprint: scheduleSettingsFingerprint, chats: currentChats };
+    if (settingsChanged || deletedChat) {
+      setWs(current => refreshScheduleDiscovery(current, new Date().toISOString()));
+      return;
+    }
+    if (ws.scheduleDiscovery?.settings.scope === "disabled" || changedChatIds.length === 0) return;
+    setWs(current => refreshScheduleDiscoveryForChats(current, changedChatIds, new Date().toISOString()));
+  }, [ready, account?.id, account?.isDevFallback, ws.chats, scheduleSettingsFingerprint, setWs]);
   const applyAccessibility = (value: AccessibilityPreferences) => { document.documentElement.style.setProperty("--mind-text-scale", String(value.textScale / 100)); document.documentElement.dataset.contrast = value.contrast; document.documentElement.dataset.readingSpacing = value.spacing; };
   useEffect(() => { applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY))); return () => { document.documentElement.style.removeProperty("--mind-text-scale"); delete document.documentElement.dataset.contrast; delete document.documentElement.dataset.readingSpacing; }; }, [preferenceStorage]);
   const router = useRouter();
