@@ -191,7 +191,7 @@ function createAuth() {
       ? readAuthSchemaSupport((sql) => database.query(sql))
       : ensureDbReady().then(async () => {
       const sql = await getSql();
-      return readAuthSchemaSupport((query) => sql.query(query));
+      return readAuthSchemaSupport(async (query) => ({ rows: await sql.query<Partial<AuthSchemaRow>>(query) }));
     });
   return schemaPromise.then((schema) => {
     activeAuthSchema = schema;
