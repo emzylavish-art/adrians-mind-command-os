@@ -17,7 +17,9 @@ export type AuthDeploymentConfig = {
  * Resolve the only supported auth modes.
  * - Workspace preview may use the public preview client id, but its secret must
  *   be injected at runtime; no client secret is committed to source.
- * - Hosted deployments require per-app credentials and durable Postgres.
+ * - Hosted Better Auth requires a canonical HTTPS origin, durable Postgres, and
+ *   a stable signing secret. Federated login additionally requires a per-app
+ *   client id and secret. Supabase Auth can remain an independent sign-in path.
  */
 function isCanonicalAuthBaseURL(value: string | undefined): boolean {
   if (!value) return false;
