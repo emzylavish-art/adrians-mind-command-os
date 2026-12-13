@@ -21,12 +21,12 @@ function readPreferences(ownerId: string): Preferences {
 /** Owner-scoped dashboard preferences. They are deliberately not represented as an execution budget or scheduler. */
 export function NexusPersistenceControls({ ownerId, onOpenSafety }: { ownerId: string; onOpenSafety: () => void }) {
   const [preferences, setPreferences] = useState<Preferences>(defaults);
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => { setPreferences(readPreferences(ownerId)); setLoaded(true); }, [ownerId]);
+  const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
+  useEffect(() => { setLoadedOwner(null); setPreferences(readPreferences(ownerId)); setLoadedOwner(ownerId); }, [ownerId]);
   useEffect(() => {
-    if (!loaded) return;
+    if (loadedOwner !== ownerId) return;
     try { localStorage.setItem(keyFor(ownerId), JSON.stringify(preferences)); } catch { /* browser storage may be unavailable */ }
-  }, [ownerId, preferences, loaded]);
+  }, [ownerId, preferences, loadedOwner]);
   const update = (patch: Partial<Preferences>) => setPreferences(current => ({ ...current, ...patch }));
   return <section className="nexus-panel nexus-persistence" aria-label="Persistence mode preferences" data-testid="nexus-persistence-controls">
     <div className="nexus-panel-head"><h2><ShieldCheck size={17}/> Persistence Mode</h2><span className="nexus-tag" data-state={preferences.paused ? "attention" : "observed"}>{preferences.paused ? "PAUSED" : "ARMED · SETTINGS"}</span></div>
