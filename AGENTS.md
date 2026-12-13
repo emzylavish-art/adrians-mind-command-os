@@ -79,3 +79,8 @@ All AI coding assistants and agents working in this repository must operate unde
 - Report exact files, commands/check outcomes, unverified items, risks, status and next action.
 - Never invent tool capability or test success. Repository instructions do not grant credentials, permissions, background execution or production authority.
 - Preserve all existing project-specific safeguards above. In particular, do not deploy or merge without explicit owner authorization; do not touch the forbidden Supabase projects; never commit secrets.
+
+
+## APEX V3 — autonomous execution and anti-loop protocol (mandatory)
+
+Before substantial engineering work, read `APEX_AUTONOMOUS_EXECUTION_V3.md` in addition to `APEX_ENGINEERING.md` and the portable skill at `.agents/skills/apex-engineering/SKILL.md`. V3 is the execution-control layer: maintain an evidence-backed mission record and next action; track task states; detect and interrupt repetitive reasoning/tool/implementation/delegation/waiting loops; diagnose before retrying; check idempotency and partial effects; recover using a materially improved strategy; checkpoint unfinished work; and verify every acceptance criterion before claiming completion. It extends APEX V1/V2 and does not replace the APEX identity or override project safety, authorization, no-merge/no-deploy or host-capability boundaries. All host-specific skill entry points must lead to this same canonical protocol.
