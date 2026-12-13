@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { bindingConflict, chord, contrastRatio, defaultAppearance, defaultPrefs, fonts, fontValues, INTERFACE_KEY, KEY_ACTIONS, KEY_COMMANDS, isValidShortcutBinding, readInterface, DEFAULT_LANDING_PAGES, type Action, type Appearance, type InterfacePrefs, type KeyboardCommand } from "@/lib/mind/interface-preferences";
+import { bindingConflict, chord, contrastRatio, defaultAppearance, defaultPrefs, fonts, fontValues, INTERFACE_KEY, KEY_ACTIONS, KEY_COMMANDS, isValidShortcutBinding, readInterface, resetKeyboardPreferences, DEFAULT_LANDING_PAGES, type Action, type Appearance, type InterfacePrefs, type KeyboardCommand } from "@/lib/mind/interface-preferences";
 import { useAccountPreferences } from "./account-preferences-context";
 
 export function useInterfaceSettings() {
@@ -131,7 +131,7 @@ export function KeyboardSettings(settings: Settings) {
     }
   };
   return <section className="settings-card rounded-panel p-4 space-y-3 text-sm">
-    <div className="flex items-center justify-between gap-3 flex-wrap"><div><h3>Keyboard shortcuts</h3><p className="text-muted">Search, record, disable, reset, and transfer your account-level bindings.</p></div><button type="button" className={field} onClick={() => { if (save(defaultPrefs)) { setRecording(null); setStatus("All shortcuts reset to defaults."); } }}>Reset all defaults</button></div>
+    <div className="flex items-center justify-between gap-3 flex-wrap"><div><h3>Keyboard shortcuts</h3><p className="text-muted">Search, record, disable, reset, and transfer your account-level bindings.</p></div><button type="button" className={field} onClick={() => { if (save(resetKeyboardPreferences(prefs))) { setRecording(null); setStatus("Keyboard shortcuts reset to defaults. Appearance and startup preferences were kept."); } }}>Reset all defaults</button></div>
     <input type="search" className={field + " w-full"} aria-label="Search shortcuts by name or key combination" placeholder="Search command or key combination" value={query} onChange={(e) => setQuery(e.target.value)}/>
     <div className="flex flex-wrap gap-2" aria-label="Shortcut filters">{categories.map((item) => <button type="button" key={item} aria-pressed={item === group} className={field} onClick={() => {setGroup(item);setRecording(null);}}>{item}</button>)}</div>
     {(group === "All" || group === "Composer") && ("send message".includes(query.toLowerCase()) || query === "") && <SendKey {...settings}/>}
