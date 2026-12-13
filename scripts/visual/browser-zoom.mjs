@@ -31,7 +31,7 @@ let context;
 let page;
 try {
   context = await chromium.launchPersistentContext(join(temporary, "profile"), {
-    channel: "chromium",
+    executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
     headless: true,
     viewport: null,
     reducedMotion: "reduce",
