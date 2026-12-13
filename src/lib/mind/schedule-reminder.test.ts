@@ -108,6 +108,7 @@ test("reminder editing rejects invalid times, time zones, weekday anchors and sc
   assert.equal(updateReminderSchedule(created.ws, created.job.id, { ...base, dueAt: "2026-12-10T10:00:00.000Z" }, now).ok, false);
   assert.equal(updateReminderSchedule(created.ws, created.job.id, { ...base, timeZone: "Not/AZone" }, now).ok, false);
   assert.equal(updateReminderSchedule(created.ws, created.job.id, { ...base, dueAt: "2026-12-15T15:30:00.000Z" }, now).ok, false);
+  assert.equal(updateReminderSchedule(created.ws, created.job.id, { ...base, recurrenceDays: [1, 1] }, now).ok, false);
   const second = addReminderSchedule(created.ws, "Second", "2026-12-14T15:32:00.000Z", "UTC", "", "second", now);
   assert.equal(second.ok, true);
   if (!second.ok) return;
