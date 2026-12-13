@@ -117,6 +117,10 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
         <input type="checkbox" checked={state.settings.modelAssisted} disabled={state.settings.scope === "disabled"} onChange={event => setWs(prev => refreshScheduleDiscovery(updateScheduleDiscoverySettings(prev, { modelAssisted: event.target.checked }), new Date().toISOString(), true))} />
         <span><strong>Enable model-assisted semantic review</strong><span className="mt-1 block text-xs text-muted">A model can group related commitments across conversations. Suggestions remain unapproved until you approve them.</span></span>
       </label>
+      {state.settings.expiresAt ? <p role="status" className="mt-2 text-xs text-muted">
+        Review window {Date.parse(state.settings.expiresAt) <= Date.now() ? "expired" : "ends"} {new Date(state.settings.expiresAt).toLocaleString()}.
+        {Date.parse(state.settings.expiresAt) <= Date.now() ? " Model-assisted reviews are stopped until renewed in Command Nexus." : ""}
+      </p> : null}
       {state.settings.modelAssisted ? <>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="flex items-start gap-2 text-sm">
