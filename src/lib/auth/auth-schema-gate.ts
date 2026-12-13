@@ -1,7 +1,11 @@
 /** Which optional auth plugins the live database can actually serve. */
-export type AuthSchemaSupport = { twoFactor: boolean; passkey: boolean };
+export type AuthSchemaSupport = { available: boolean; core: boolean; twoFactor: boolean; passkey: boolean };
 
 export type AuthSchemaRow = {
+  user_table: boolean;
+  session_table: boolean;
+  account_table: boolean;
+  verification_table: boolean;
   two_factor_column: boolean;
   two_factor_table: boolean;
   passkey_table: boolean;
@@ -9,6 +13,10 @@ export type AuthSchemaRow = {
 
 export const AUTH_SCHEMA_PROBE = `
 select
+  exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'user') as user_table,
+  exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'session') as session_table,
+  exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'account') as account_table,
+  exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'verification') as verification_table,
   exists (
     select 1 from information_schema.columns
     where table_schema = 'public' and table_name = 'user' and column_name = 'twoFactorEnabled'
@@ -26,6 +34,8 @@ select
 /** A missing column or table must keep the site usable instead of failing every session read. */
 export function authSchemaSupport(row: Partial<AuthSchemaRow> | null | undefined): AuthSchemaSupport {
   return {
+    available: row != null,
+    core: row?.user_table === true && row?.session_table === true && row?.account_table === true && row?.verification_table === true,
     twoFactor: row?.two_factor_column === true && row?.two_factor_table === true,
     passkey: row?.passkey_table === true,
   };
@@ -38,6 +48,6 @@ export async function readAuthSchemaSupport(
     const result = await query(AUTH_SCHEMA_PROBE);
     return authSchemaSupport(result.rows?.[0]);
   } catch {
-    return { twoFactor: false, passkey: false };
+    return { available: false, core: false, twoFactor: false, passkey: false };
   }
 }
