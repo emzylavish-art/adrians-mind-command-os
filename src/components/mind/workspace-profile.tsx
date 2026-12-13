@@ -2,22 +2,20 @@ import { useMemo, useRef, useState } from "react";
 import type { Workspace } from "@/lib/mind/types";
 import type { AppUser } from "@/lib/auth/use-current-user";
 import { profileActivity, profileInsights, type ChartInterval } from "@/lib/mind/profile-activity";
+import { defaultWorkspaceProfile, readWorkspaceProfile, validateWorkspaceProfile } from "@/lib/mind/workspace-profile-data";
 import { useAccountPreferences } from "./account-preferences-context";
 import { AccountPhotoSettings, type useAccountPhoto } from "./account-photo-settings";
 import { UsageHistory } from "./usage-history";
 
 export { useAccountPhoto } from "./account-photo-settings";
 
-type Profile = { avatar?: string; name: string; handle: string; bio: string; location: string; language: string; timeZone: string; projects: string[] };
+export type Profile = import("@/lib/mind/workspace-profile-data").WorkspaceProfile;
 export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: { account: AppUser; workspace: Workspace; onBuild: () => void; accountPhoto: ReturnType<typeof useAccountPhoto> }) {
   const storage = useAccountPreferences();
   const [profile, setProfile] = useState<Profile>(() => {
-    const fallback = { name: account.isDevFallback ? "Local workspace" : account.displayName || "My workspace", handle: "", bio: "", location: "", language: "en-US", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", projects: [] };
-    try {
-      const item = JSON.parse(storage.getItem("workspace-profile") || "null");
-      if (!item || typeof item.name !== "string") return fallback;
-      return { avatar: typeof item.avatar === "string" && /^data:image\/(png|jpeg);base64,/.test(item.avatar) ? item.avatar : undefined, name: item.name, handle: typeof item.handle === "string" ? item.handle : "", bio: typeof item.bio === "string" ? item.bio.slice(0, 280) : "", location: typeof item.location === "string" ? item.location.slice(0, 100) : "", language: typeof item.language === "string" ? item.language.slice(0, 35) : fallback.language, timeZone: typeof item.timeZone === "string" ? item.timeZone.slice(0, 80) : fallback.timeZone, projects: Array.isArray(item.projects) ? item.projects.filter((id: unknown) => typeof id === "string") : [] };
-    } catch { return fallback; }
+    const fallback = defaultWorkspaceProfile(account.isDevFallback ? "Local workspace" : account.displayName || "My workspace");
+    try { return readWorkspaceProfile(storage.getItem("workspace-profile"), fallback); }
+    catch { return fallback; }
   });
   const [draft, setDraft] = useState<Profile | null>(null);
   const photoRequest = useRef(0);
@@ -66,8 +64,8 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: 
     {draft && <form className="grid gap-3 rounded-panel border border-line p-4" onSubmit={event => {
       event.preventDefault(); const saved = { ...draft, name: draft.name.trim(), handle: draft.handle.trim(), bio: draft.bio.trim(), location: draft.location.trim(), language: draft.language.trim(), timeZone: draft.timeZone.trim() };
       if (!saved.name) { setStatus("Enter a display name."); return; }
-      if (saved.language) { try { Intl.getCanonicalLocales(saved.language); } catch { setStatus("Enter a valid language tag, such as en-US."); return; } }
-      try { new Intl.DateTimeFormat("en-US", { timeZone: saved.timeZone }); } catch { setStatus("Enter a valid IANA time zone, such as America/New_York."); return; }
+      const validation = validateWorkspaceProfile(saved);
+      if (validation) { setStatus(validation); return; }
       try { storage.setItem("workspace-profile", JSON.stringify(saved)); setProfile(saved); setDraft(null); setStatus("Profile saved for this account on this device."); }
       catch { setStatus("Your profile could not be saved. Your edits are still here."); }
     }}>
