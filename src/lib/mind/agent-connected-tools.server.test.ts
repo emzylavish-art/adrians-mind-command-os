@@ -373,6 +373,30 @@ describe("registered connected read capabilities", () => {
     assert.deepEqual(tools.map(tool => tool.capability?.operation), ["search_web"]);
   });
 
+  it("cancels first-use Hyperbrowser discovery when the agent request is aborted", async () => {
+    const unchecked = connection({
+      id: "oauth-hyperbrowser-grant-cancel",
+      label: "Hyperbrowser",
+      state: "unchecked",
+      operations: [],
+    });
+    const controller = new AbortController();
+    let refreshCalls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [unchecked],
+      refresh: async (_db, _owner, _id, options) => {
+        refreshCalls++;
+        assert.equal(options?.signal, controller.signal);
+        controller.abort();
+        return unchecked;
+      },
+      isHalted: async () => false,
+      signal: controller.signal,
+    });
+    assert.equal(refreshCalls, 1);
+    assert.deepEqual(tools, []);
+  });
+
   it("does not discover pending Hyperbrowser tools when the emergency stop is on", async () => {
     const unchecked = connection({
       id: "oauth-hyperbrowser-grant-789",
