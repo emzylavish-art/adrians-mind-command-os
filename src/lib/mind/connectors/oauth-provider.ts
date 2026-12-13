@@ -33,6 +33,9 @@ function ownerIdsMatch(a: string, b: string): boolean {
   }
 }
 
+/** Keep state-validation failures indistinguishable across missing, reused, wrong-provider and cross-owner callbacks. */
+const OAUTH_STATE_REJECTED = "OAuth state is invalid or expired. Nothing was stored.";
+
 /** Never relay upstream bodies that might contain tokens; fixed client-safe errors only. */
 function safeTokenExchangeError(status: number): string {
   return `Token exchange failed (${status}). Nothing was stored.`;
@@ -201,13 +204,13 @@ export async function exchangeAuthorizationCode(
   const claim = newOAuthState().state;
   const pending = hasDurableOAuthStore() ? await takeDurablePendingOAuth(input.state, claim) : takePendingOAuth(input.state);
   if (!pending || pending.connector !== provider.id) {
-    return { ok: false, error: "OAuth state is invalid or expired. Nothing was stored." };
+    return { ok: false, error: OAUTH_STATE_REJECTED };
   }
   if (input.expectedOwnerId && !ownerIdsMatch(pending.ownerId, input.expectedOwnerId)) {
-    return { ok: false, error: "OAuth state does not match the signed-in user. Nothing was stored." };
+    return { ok: false, error: OAUTH_STATE_REJECTED };
   }
   if (env.redirectUri && pending.redirectUri !== env.redirectUri) {
-    return { ok: false, error: "OAuth redirect URI mismatch. Nothing was stored." };
+    return { ok: false, error: OAUTH_STATE_REJECTED };
   }
   const clientId = pending.clientId ?? env.clientId;
   if (!clientId || !env.tokenUrl) return { ok: false, error: `${name} OAuth client registration is missing. Nothing was stored.` };
