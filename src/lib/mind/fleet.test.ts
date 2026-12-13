@@ -464,7 +464,7 @@ describe("approved reminder recurrence", () => {
     const completed = runDueSchedules(created.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
     assert.equal(completed.schedules[0]?.enabled, false);
     assert.equal(completed.schedules[0]?.oneTime, true);
-    const invalid = addReminderSchedule(emptyWorkspace(), "Invalid", "2026-04-01T13:00:00.000Z", "UTC", "", undefined, NOW, 60);
+    const invalid = addReminderSchedule(emptyWorkspace(), "Invalid", "2026-04-01T13:00:00.000Z", "UTC", "", undefined, NOW, 4);
     assert.equal(invalid.ok, false);
   });
 });
