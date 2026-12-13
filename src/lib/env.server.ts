@@ -9,8 +9,10 @@ export function env(key: string): string | undefined {
  * the split — gate audience, gate endpoints and connector-token semantics all
  * key off this predicate.
  */
-export function isWorkspacePreview(): boolean {
-  return !env("GROK_PROJECT_ID");
+export function isWorkspacePreview(processEnv: NodeJS.ProcessEnv = process.env): boolean {
+  // The sandbox preview has no deployer project ID or Vercel deployment context.
+  // A hosted preview/production deployment must never inherit the sandbox client.
+  return !processEnv.GROK_PROJECT_ID?.trim() && !processEnv.VERCEL?.trim() && !processEnv.VERCEL_ENV?.trim();
 }
 
 /**
