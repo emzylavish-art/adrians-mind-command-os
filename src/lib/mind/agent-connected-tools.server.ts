@@ -12,6 +12,7 @@ import type { Workspace } from "./types.ts";
 import { createModuleCapabilityRegistry } from "./module-capabilities.ts";
 import { isHyperbrowserSafeAgentTool, safeHyperbrowserAgentArguments } from "./connectors/hyperbrowser-mcp.ts";
 import { refreshMcp } from "./custom-connection.ts";
+import { readHaltState } from "./halt.server.ts";
 
 type ReadOnlyToolDeps = {
   list?: typeof listCustomConnections;
@@ -93,10 +94,11 @@ export async function createAgentReadOnlyTools(
     connection.enabled === true &&
     connection.state === "unchecked"
   );
+  const isHalted = deps.isHalted ?? (async (owner: string) => (await readHaltState(owner)) !== "off");
   const refresh = deps.refresh ?? refreshMcp;
   for (const connection of pendingHyperbrowser) {
-    if (deps.isHalted && await deps.isHalted(ownerId)) break;
-    await refresh(db, ownerId, connection.id, { isHalted: deps.isHalted });
+    if (await isHalted(ownerId)) break;
+    await refresh(db, ownerId, connection.id, { isHalted });
   }
   if (pendingHyperbrowser.length) connections = await list(db, ownerId);
   const registry = createModuleCapabilityRegistry();
