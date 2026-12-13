@@ -25,8 +25,8 @@ def test_voice_api_token_requires_host_secret(monkeypatch):
     assert result.value.status_code == 503
 
 
-@pytest.mark.asyncio
-async def test_voice_upload_reader_caps_bytes_before_materializing_the_file():
+def test_voice_upload_reader_caps_bytes_before_materializing_the_file():
+    import asyncio
     from app import MAX_UPLOAD_BYTES, read_limited_upload
 
     class OversizedUpload:
@@ -38,6 +38,6 @@ async def test_voice_upload_reader_caps_bytes_before_materializing_the_file():
 
     upload = OversizedUpload()
     with pytest.raises(HTTPException) as result:
-        await read_limited_upload(upload)
+        asyncio.run(read_limited_upload(upload))
     assert result.value.status_code == 413
     assert upload.requested == MAX_UPLOAD_BYTES + 1
