@@ -22,6 +22,7 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, 
   const dragRef = useRef<{ x: number; y: number; originX: number; originY: number } | null>(null);
   const [focus, setFocus] = useState<"all" | "1" | "2" | "3">("all");
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({x:0,y:0});
   const [hover, setHover] = useState<string | null>(null);
   const worlds = useMemo(() => {
     if (world !== "nexus") return scene.nodes.filter(node => node.kind !== "core");
@@ -189,11 +190,11 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, 
     if (point) onEnter(point.node.id);
   };
   const focusedWorlds = worlds.filter((_, index) => focus === "all" || String(Math.floor(index / 6) + 1) === focus);
-  return <section className="nexus-2d-fallback" aria-label="2D Neural Constellation" data-testid="nexus-2d-map" data-zoom={zoom.toFixed(2)} data-ring-focus={focus}>
+  return <section className="nexus-2d-fallback" aria-label="2D Neural Constellation" data-testid="nexus-2d-map" data-zoom={zoom.toFixed(2)} data-pan-x={pan.x.toFixed(1)} data-pan-y={pan.y.toFixed(1)} data-ring-focus={focus}>
     <div className="nexus-2d-head"><div><strong>Neural Constellation</strong><span>2D map · {visibleCount} worlds · drag to pan, scroll to zoom</span></div><div className="nexus-2d-actions">
       <button type="button" aria-label="Zoom out" onClick={() => updateZoom(zoom - .15)}><Minus size={15}/></button>
       <button type="button" aria-label="Zoom in" onClick={() => updateZoom(zoom + .15)}><Plus size={15}/></button>
-      <button type="button" onClick={() => { viewRef.current = { zoom: 1, x: 0, y: 0 }; setZoom(1); }}><RotateCcw size={14}/> Fit</button>
+      <button type="button" onClick={() => { viewRef.current = { zoom: 1, x: 0, y: 0 }; setZoom(1); setPan({x:0,y:0}); }}><RotateCcw size={14}/> Fit</button>
     </div></div>
     <div className="nexus-2d-stage">
       <canvas ref={canvasRef} aria-label="Interactive 2D map of the 18 operational worlds" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={() => { setHover(null); onPreview?.(null); }} onWheel={event => { event.preventDefault(); updateZoom(zoom + (event.deltaY < 0 ? .08 : -.08)); }} />
