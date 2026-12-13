@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupScheduleCalendarItems, scheduleCalendarDayKey, scheduleCalendarDays, shiftScheduleCalendarAnchor } from "./schedule-calendar.ts";
+import { groupScheduleCalendarItems, scheduleCalendarDayKey, scheduleCalendarDays, scheduleRecurrenceLabel, shiftScheduleCalendarAnchor } from "./schedule-calendar.ts";
 test("month calendar starts on Monday and always renders six complete weeks", () => {
   const days = scheduleCalendarDays("2026-12-13", "month");
   assert.equal(days.length, 42); assert.equal(days[0]?.key, "2026-11-30"); assert.equal(days[1]?.key, "2026-12-01");
@@ -25,4 +25,14 @@ test("calendar groups items in the selected timezone and sorts events by time", 
     { id: "invalid", kind: "schedule", title: "Invalid", at: "not-a-date", status: "Active" },
   ], "UTC");
   assert.deepEqual(grouped["2026-12-13"]?.map(item => item.id), ["early", "late"]); assert.equal(grouped["2026-12-13"]?.length, 2);
+});
+
+test("calendar recurrence labels reflect the actual configured interval", () => {
+  assert.equal(scheduleRecurrenceLabel({ oneTime: true, intervalMinutes: 60 }), undefined);
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 60, clockHour: null }), "Repeats hourly");
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 120, clockHour: null }), "Repeats every 2 hours");
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 1440, clockHour: 9 }), "Repeats daily");
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 10080, clockWeekday: 1 }), "Repeats weekly");
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 2880, clockHour: null }), "Repeats every 2 days");
+  assert.equal(scheduleRecurrenceLabel({ oneTime: false, intervalMinutes: 90, clockHour: null }), "Repeats every 90 minutes");
 });
