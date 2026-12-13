@@ -378,3 +378,20 @@
 @container nexus (max-width: 560px) {
   .nexus-freshness-drawer { grid-template-columns: minmax(0, 1fr); width: min(300px, calc(100vw - 24px)); }
 }
+
+.nexus-persistence-compact { width: 100%; min-width: 0; min-height: 0; padding: 0; background: transparent; }
+.nexus-persistence-compact .nexus-persistence--compact { display: grid; gap: 7px; margin: 0; padding: 9px; border-radius: 16px; }
+.nexus-persistence-compact .nexus-persistence--compact .nexus-panel-head { gap: 6px; }
+.nexus-persistence-compact .nexus-persistence--compact .nexus-panel-head h2 { font-size: 12px; }
+.nexus-persistence-compact .nexus-persistence-options { gap: 6px; }
+.nexus-persistence-compact .nexus-persistence-options label { gap: 4px; font-size: 11px; }
+.nexus-persistence-compact .nexus-persistence-options select { min-height: 32px; height: 32px; padding: 4px 6px; font-size: 11px; }
+.nexus-persistence-compact .nexus-persistence-actions { gap: 6px; }
+.nexus-persistence-compact .nexus-persistence-actions button { min-height: 32px; padding: 4px 7px; font-size: 11px; }
+.nexus-persistence-compact .nexus-persistence-disclaimer { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nexus-persistence-compact [data-testid="financial-daily-budget-slider"] { display: grid; gap: 5px; padding: 8px; }
+.nexus-persistence-compact [data-testid="financial-daily-budget-slider"] button { min-height: 32px; padding: 4px 7px; font-size: 11px; }
+.nexus-persistence-compact [data-testid="financial-daily-budget-slider"] input[type="range"] { min-height: 16px; }
+[data-testid="controls-menu"] { border-radius: 16px; }
+[data-testid="controls-menu"] .controls-shelf { grid-auto-rows: min-content; align-items: start; }
+[data-testid="controls-menu"] .controls-shelf > * { min-width: 0; }
