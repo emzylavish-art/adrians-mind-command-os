@@ -1,4 +1,4 @@
-/** Which optional auth plugins the live database can actually serve. */
+/** Verify required Better Auth tables separately from optional plugin support. */
 export type AuthSchemaSupport = { available: boolean; core: boolean; twoFactor: boolean; twoFactorPartial: boolean; passkey: boolean };
 
 export type AuthSchemaRow = {
@@ -31,7 +31,7 @@ select
   ) as passkey_table
 `;
 
-/** A missing column or table must keep the site usable instead of failing every session read. */
+/** Optional plugins may be absent; unavailable or partially applied schemas are never reported ready. */
 export function authSchemaSupport(row: Partial<AuthSchemaRow> | null | undefined): AuthSchemaSupport {
   const hasTwoFactorColumn = row?.two_factor_column === true;
   const hasTwoFactorTable = row?.two_factor_table === true;
