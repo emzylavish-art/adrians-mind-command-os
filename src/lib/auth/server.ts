@@ -191,7 +191,7 @@ function createAuth() {
   // Better Auth is constructed so a cold start cannot race its own migrations.
   const schemaPromise = databaseUrl && "query" in database
     ? readAuthSchemaSupport((sql) => database.query(sql))
-    : ensureDbReady().then((): AuthSchemaSupport => ({ available: true, core: true, twoFactor: true, passkey: true }));
+    : ensureDbReady().then((): AuthSchemaSupport => ({ available: true, core: true, twoFactor: true, twoFactorPartial: false, passkey: true }));
   return schemaPromise.then((schema) => {
     if (databaseUrl && (!schema.available || !schema.core || schema.twoFactorPartial)) {
       throw new Error("Authentication schema is unavailable or inconsistent. Sign-in is temporarily unavailable; retry after database recovery or migration.");
