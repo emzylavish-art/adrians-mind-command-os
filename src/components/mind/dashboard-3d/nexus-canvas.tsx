@@ -54,12 +54,12 @@ function NexusFallbackCanvas({scene,onEnter}:{scene:NexusScene;onEnter:(id:strin
    if(!reduced)frame=requestAnimationFrame(draw);
   };
   started=performance.now();draw(started);
-  observer=new ResizeObserver(()=>draw(performance.now()));observer.observe(element);
+  observer=new ResizeObserver(()=>{if(frame)cancelAnimationFrame(frame);draw(performance.now());});observer.observe(element);
   return()=>{cancelAnimationFrame(frame);observer?.disconnect();};
  },[scene,focusRing,zoom,offset]);
  const pointerDown=(event:ReactPointerEvent<HTMLCanvasElement>)=>{drag.current={x:event.clientX,y:event.clientY,ox:offset.x,oy:offset.y};event.currentTarget.setPointerCapture(event.pointerId);};
- const pointerUp=(event:React.PointerEvent<HTMLCanvasElement>)=>{const start=drag.current;drag.current=null;if(!start||Math.hypot(event.clientX-start.x,event.clientY-start.y)>6)return;const rect=event.currentTarget.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;const hit=points.current.find(p=>Math.hypot(p.x-x,p.y-y)<=p.r);if(hit)onEnter(hit.id);};
- const pointerMove=(event:React.PointerEvent<HTMLCanvasElement>)=>{const start=drag.current;if(start)setOffset({x:start.ox+event.clientX-start.x,y:start.oy+event.clientY-start.y});};
+ const pointerUp=(event:ReactPointerEvent<HTMLCanvasElement>)=>{const start=drag.current;drag.current=null;if(!start||Math.hypot(event.clientX-start.x,event.clientY-start.y)>6)return;const rect=event.currentTarget.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;const hit=points.current.find(p=>Math.hypot(p.x-x,p.y-y)<=p.r);if(hit)onEnter(hit.id);};
+ const pointerMove=(event:ReactPointerEvent<HTMLCanvasElement>)=>{const start=drag.current;if(start)setOffset({x:start.ox+event.clientX-start.x,y:start.oy+event.clientY-start.y});};
  return <section className="nexus-2d-fallback" aria-label="2D Neural Constellation fallback">
   <div className="nexus-fallback-toolbar"><strong>Neural Constellation · 2D fallback</strong><div role="group" aria-label="Ring focus">{(["All","Inner","Middle","Outer"] as const).map((label,index)=><button type="button" key={label} aria-pressed={focusRing===index} onClick={()=>setFocusRing(index as 0|1|2|3)}>{label}</button>)}</div><div><button type="button" aria-label="Zoom out" onClick={()=>setZoom(v=>Math.max(.65,v-.15))}>−</button><button type="button" aria-label="Zoom in" onClick={()=>setZoom(v=>Math.min(1.8,v+.15))}>+</button><button type="button" onClick={()=>{setZoom(1);setOffset({x:0,y:0});setFocusRing(0);}}>Reset</button></div></div>
   <canvas ref={canvas} className="nexus-2d-canvas" role="img" aria-label="Interactive three-ring map of all 18 Adrian's Mind OS worlds. Drag to pan, use zoom controls, or select a world from the list below." onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={()=>{drag.current=null;}}/>
