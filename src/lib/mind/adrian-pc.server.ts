@@ -390,7 +390,7 @@ const SAFE_PC_DIAGNOSTICS = new Set(["pwd", "whoami", "hostname"]);
 
 async function runOwnerCommand(root: string, platform: NodeJS.Platform, command: string): Promise<string> {
   const selected = command.trim().toLowerCase();
-  if (!SAFE_PC_DIAGNOSTICS.has(selected) || /\\s|[;&|<>$\x60(){}[\\]]/.test(command.trim())) {
+  if (!SAFE_PC_DIAGNOSTICS.has(selected) || command.trim() !== selected) {
     return "Blocked: arbitrary shell commands are disabled. Only the read-only pwd, whoami, and hostname diagnostics are available. Nothing ran.";
   }
   let executable = selected;
