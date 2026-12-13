@@ -145,6 +145,52 @@ test("hosted cloud session starts without a worker URL, blocks external top-leve
   assert.ok(unrouteCalls >= 1, "temporary navigation guard is removed after each browser action");
 });
 
+test("stop confirms provider shutdown when saved browser endpoints cannot be decrypted", async t => {
+  const previous = process.env.CONNECTOR_TOKEN_SECRET;
+  process.env.CONNECTOR_TOKEN_SECRET = "mind-os-test-secret-with-sufficient-length";
+  t.after(() => { if (previous === undefined) delete process.env.CONNECTOR_TOKEN_SECRET; else process.env.CONNECTOR_TOKEN_SECRET = previous; });
+  const sql = await setup(t);
+  await sql.query("insert into mind_snapshot(user_id,payload) values($1,'{}'::jsonb)", ["owner-corrupt"]);
+  const apiCalls: string[] = [];
+  const wsEndpoint = "wss://connect.hyperbrowser.ai/?sessionId=provider-session-corrupt";
+  const liveUrl = "https://app.hyperbrowser.ai/live?token=provider-session-token";
+  const request = async (method: string, url: URL) => {
+    apiCalls.push(method + " " + url.pathname);
+    if (method === "POST" && url.pathname === "/api/session") {
+      return { status: 200, ok: true, data: { id: "provider-session-corrupt", status: "active", wsEndpoint, liveUrl } };
+    }
+    if (method === "PUT" && url.pathname.endsWith("/stop")) return { status: 200, ok: true, data: {} };
+    return { status: 404, ok: false, data: {} };
+  };
+  const page = {
+    setDefaultTimeout: () => undefined,
+    url: () => "https://example.com/",
+    goto: async () => undefined,
+    screenshot: async () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+  } as unknown as Page;
+  const context = { pages: () => [page], route: async () => undefined } as unknown as BrowserContext;
+  const browser = { contexts: () => [context], close: async () => undefined } as unknown as Browser;
+  const worker = createHyperbrowserCloudWorker({
+    sql, owner: "owner-corrupt", apiKey: "hb_test_key_0123456789abcdef",
+    dependencies: { request, connect: async () => browser },
+  });
+  const id = "33333333-4444-4555-8666-777777777777";
+  const started = await worker(id, { action: "start" }, "https://example.com", undefined, "starting", "https://example.com");
+  assert.equal(started.phase, "managed");
+  assert.ok(apiCalls.includes("POST /api/session"));
+
+  // Simulate an encryption-key rotation/corruption after the remote session was persisted.
+  process.env.CONNECTOR_TOKEN_SECRET = "a-different-test-secret-with-enough-length";
+  const stopped = await worker(id, { action: "stop" }, undefined, undefined, "uncertain");
+  assert.equal(stopped.phase, "closed");
+  assert.ok(apiCalls.includes("PUT /api/session/provider-session-corrupt/stop"));
+  const remaining = await sql.query<{ worker_session_id: string }>(
+    "select worker_session_id from mind_hyperbrowser_cloud_sessions where user_id=$1 and worker_session_id=$2",
+    ["owner-corrupt", id],
+  );
+  assert.equal(remaining.length, 0);
+});
+
 test("cloud session secrets are not stored in the browser control receipts", async t => {
   const previous = process.env.CONNECTOR_TOKEN_SECRET;
   process.env.CONNECTOR_TOKEN_SECRET = "mind-os-test-secret-with-sufficient-length";
