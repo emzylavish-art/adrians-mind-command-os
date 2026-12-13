@@ -78,7 +78,7 @@
   ],
   "schedules": {
     "mind-os-hourly-worker": {
-      "schedule": "0 * * * *",
+      "schedule": "*/15 * * * *",
       "path": "/api/mind/schedules/tick",
       "timezone": "UTC",
       "requestMethod": "GET"
