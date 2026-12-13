@@ -7281,7 +7281,20 @@ ${message.content}`;
     {([
       ["dashboard", "Fleet graph"], ["runs", "Runs and approvals"],
       ["scheduled", "Schedules"], ["connected", "Plugins and connections"],
-    ] as const).map(([destination, label]) => <button type="button" key={destination} className="flex min-h-10 items-center gap-2 rounded-panel px-2 text-left text-xs hover:bg-surface-2" onClick={() => { setView(destination); closeMenus(); }}>
+    ] as const).map(([destination, label]) => <button type="button" key={destination} className="flex min-h-10 items-center gap-2 rounded-panel px-2 text-left text-xs hover:bg-surface-2" onClick={() => {
+        if (destination === "dashboard") {
+          const url = new URL(window.location.href);
+          const mapMode = url.searchParams.get("nexusMap") === "2d" ? "2d" : "3d";
+          url.searchParams.delete("nexusWorld");
+          url.searchParams.set("nexusFilter", "all");
+          url.searchParams.set("nexusMap", mapMode);
+          url.searchParams.set("nexusMode", mapMode === "2d" ? "2d" : "panels");
+          window.history.pushState({}, "", url);
+          setView("dashboard");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        } else setView(destination);
+        closeMenus();
+      }}>
       <img alt="" className="size-5 shrink-0 rounded" src={navMark(destination)} />{label}
     </button>)}
   </div>
