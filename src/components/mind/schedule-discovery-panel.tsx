@@ -102,7 +102,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
             <option value="exclude_selected">All non-archived except selected</option>
           </select>
         </label>
-        <label className="grid gap-1 text-xs font-semibold text-muted">Periodic review
+        <label className="grid gap-1 text-xs font-semibold text-muted">Model-assisted review interval
           <select aria-label="Periodic review interval" value={state.settings.reviewIntervalMinutes} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" onChange={event => setWs(prev => updateScheduleDiscoverySettings(prev, { reviewIntervalMinutes: Number(event.target.value) }))}>
             <option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Daily</option>
           </select>
