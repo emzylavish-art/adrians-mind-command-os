@@ -136,6 +136,7 @@ try{
    await freshnessButton.click();
    await nexus.getByRole("button",{name:"Review attention records",exact:true}).click();
    assert.equal((await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).innerText()).trim(),"Attention");
+   assert.ok(await nexus.getByTestId("nexus-records-table").isVisible(),"Attention review must show actual records, not only world summaries");
    await nexus.getByRole("button",{name:"Panels",exact:true}).click();
    await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).click();
    await nexus.getByRole("option",{name:"All states",exact:true}).click();
@@ -160,6 +161,22 @@ try{
   await nexus.getByText("Pause run · acknowledged",{exact:true}).waitFor({timeout:15000});
   await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:15000});
   return {raycastClick:true,ownerPrivate:true,stepReceipts:true,commandReview:true,acknowledgedPause:true};
+ });
+ await runCheck(page,"nexus-owner-worlds-list-table",async()=>{
+  const nexus=page.getByTestId("command-nexus");
+  await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
+  await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+  await nexus.getByRole("button",{name:"List mode"}).click();
+  const listTabs=nexus.getByRole("group",{name:"List content"});
+  await listTabs.getByRole("button",{name:"Worlds",exact:true}).click();
+  const table=nexus.getByTestId("nexus-worlds-table");
+  await table.waitFor({timeout:10000});
+  assert.equal(await table.locator("tbody tr").count(),18,"Explore Worlds must list all 18 worlds");
+  await table.getByTestId("nexus-enter-knowledge").click();
+  await nexus.getByRole("heading",{name:"Knowledge World",exact:true}).waitFor();
+  await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
+  await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
+  return {worldsListMode:true,all18WorldsVisible:true,worldRowsNavigate:true};
  });
  await runCheck(page,"nexus-owner-live-standby-pauses-automatic-refresh",async()=>{
   const nexus=page.getByTestId("command-nexus");
