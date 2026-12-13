@@ -267,7 +267,7 @@ function createAuth() {
       },
     } : {}),
   } } : {}),
-  ...(accountMail ? { emailVerification: {
+  ...(authConfigured && accountMail ? { emailVerification: {
     expiresIn: 1800,
     sendVerificationEmail: async ({ user, token }: { user: { email: string }; token: string }) => {
       if (!await sendAccountMail(accountMail, "verify", user.email, token)) throw Error("Verification email was not acknowledged.");
