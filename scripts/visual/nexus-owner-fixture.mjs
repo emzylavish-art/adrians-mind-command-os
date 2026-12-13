@@ -91,6 +91,25 @@ try{
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
   await nexus.getByText("Granted pages loaded",{exact:true}).waitFor();
   await page.waitForTimeout(900);await snap(page,"nexus-owner-desktop-overview");
+  await runCheck(page,"nexus-owner-evidence-filter-and-search-layout",async()=>{
+   const filter=nexus.getByRole("button",{name:"Filter by evidence",exact:true});
+   await filter.click();
+   const options=nexus.getByRole("listbox",{name:"Evidence states"});
+   assert.equal(await options.getByRole("option").count(),6,"The dark evidence menu must expose every filter state");
+   await options.getByRole("option",{name:"Attention",exact:true}).click();
+   assert.equal((await filter.innerText()).trim(),"Attention");
+   await filter.click();await page.keyboard.press("Escape");
+   assert.equal(await nexus.getByRole("listbox",{name:"Evidence states"}).count(),0,"Escape must close the evidence menu");
+   await filter.click();await nexus.getByRole("option",{name:"All states",exact:true}).click();
+   const before=await scene.boundingBox();assert.ok(before);
+   const search=nexus.getByRole("textbox",{name:"Search worlds and records"});
+   await search.fill("Research");
+   await nexus.getByText("Search results",{exact:true}).waitFor({timeout:10000});
+   const after=await scene.boundingBox();assert.ok(after);
+   assert.equal(Math.round(after.y),Math.round(before.y),"Search results must not push the topology map down the page");
+   await search.fill("");
+   return {customDarkFilter:true,allStatesReachable:true,escapeCloses:true,searchKeepsTopologyPosition:true};
+  });
   const label=scene.getByTestId("nexus-spatial-node-agents");await label.waitFor();
   const xy=await label.evaluate(el=>({x:Number(el.dataset.nodeX),y:Number(el.dataset.nodeY)}));
   assert.ok(Number.isFinite(xy.x)&&Number.isFinite(xy.y));
