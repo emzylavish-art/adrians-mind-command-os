@@ -91,24 +91,27 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
   };
   const index: ScheduleIndexEntry[] = Array.isArray(value.index) ? value.index.slice(-20_000).flatMap((raw) => {
     if (!record(raw) || typeof raw.chatId !== "string" || typeof raw.messageId !== "string" || typeof raw.contentHash !== "string") return [];
-    return [{
+    const candidate = normalizeCandidate(raw.candidate);
+    const normalized: ScheduleIndexEntry = {
       chatId: raw.chatId.slice(0, 200), messageId: raw.messageId.slice(0, 200),
       projectId: typeof raw.projectId === "string" ? raw.projectId.slice(0, 200) : null,
       messageAt: boundedDate(raw.messageAt) ?? new Date(0).toISOString(),
       contentHash: raw.contentHash.slice(0, 80), indexedAt: boundedDate(raw.indexedAt) ?? new Date(0).toISOString(),
-      ...(normalizeCandidate(raw.candidate) ? { candidate: normalizeCandidate(raw.candidate) } : {}),
-    }];
+      ...(candidate ? { candidate } : {}),
+    };
+    return [JSON.stringify(normalized) === JSON.stringify(raw) ? raw as unknown as ScheduleIndexEntry : normalized];
   }) : [];
   const summaries: ScheduleConversationSummary[] = Array.isArray(value.summaries) ? value.summaries.slice(-2000).flatMap(raw => {
     if (!record(raw) || typeof raw.chatId !== "string" || typeof raw.contentHash !== "string") return [];
-    return [{
+    const normalized: ScheduleConversationSummary = {
       chatId: raw.chatId.slice(0, 200), projectId: typeof raw.projectId === "string" ? raw.projectId.slice(0, 200) : null,
       chatTitle: cleanText(raw.chatTitle, 120), messageCount: Number.isFinite(raw.messageCount) ? Math.max(0, Math.min(1_000_000, Number(raw.messageCount))) : 0,
       firstMessageAt: boundedDate(raw.firstMessageAt), lastMessageAt: boundedDate(raw.lastMessageAt),
       summary: cleanText(raw.summary, 1200), keywords: strings(raw.keywords, 24), entities: strings(raw.entities, 16),
       recentMessageIds: strings(raw.recentMessageIds, 5).map(id => id.slice(0, 200)),
       contentHash: raw.contentHash.slice(0, 80), updatedAt: boundedDate(raw.updatedAt) ?? new Date(0).toISOString(),
-    }];
+    };
+    return [JSON.stringify(normalized) === JSON.stringify(raw) ? raw as unknown as ScheduleConversationSummary : normalized];
   }) : [];
   const suggestions: ScheduleSuggestion[] = Array.isArray(value.suggestions) ? value.suggestions.slice(-2000).flatMap((raw) => {
     if (!record(raw) || typeof raw.id !== "string" || typeof raw.dedupeKey !== "string") return [];
