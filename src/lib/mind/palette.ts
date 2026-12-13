@@ -1,3 +1,4 @@
+import { NEXUS_WORLDS } from "./dashboard/nexus-data.ts";
 export const PALETTE_DESTINATIONS = [
   { id: "command", label: "Chat" },
   { id: "dashboard", label: "Dashboard" },
@@ -96,6 +97,12 @@ const NAVIGATION_INDEX: readonly IndexedPaletteDocument[] = PALETTE_DESTINATIONS
   labelText: item.label.toLowerCase(),
 }));
 
+const WORLD_INDEX: readonly IndexedPaletteDocument[] = NEXUS_WORLDS.map((world) => ({
+  hit: { key: `nexus-world-${world.id}`, label: world.name, meta: "Dashboard world", view: "dashboard", ref: world.id, rank: -10 },
+  searchText: searchable(`${world.name} ${world.description} dashboard world`),
+  labelText: searchable(world.name),
+}));
+
 /**
  * One latest snapshot per collection, with no unbounded query-result cache.
  * Callers use immutable collection/record updates. Unchanged message objects
@@ -177,7 +184,7 @@ export function createPaletteIndexBuilder(): (input: PaletteData) => PaletteSear
     previous = input;
     latest = {
       navigation: NAVIGATION_INDEX.map((item) => item.hit),
-      documents: [...NAVIGATION_INDEX, ...COLLECTIONS.flatMap(key => sections[key] ?? [])],
+      documents: [...NAVIGATION_INDEX, ...WORLD_INDEX, ...COLLECTIONS.flatMap(key => sections[key] ?? [])],
     };
     return latest;
   };
@@ -185,7 +192,7 @@ export function createPaletteIndexBuilder(): (input: PaletteData) => PaletteSear
 
 export function queryPaletteIndex(index: PaletteSearchIndex, query: string): PaletteHit[] {
   const search = searchable(query);
-  if (!search) return index.navigation.map((hit) => ({ ...hit }));
+  if (!search) return [...index.navigation.map((hit) => ({ ...hit })), ...WORLD_INDEX.map((item) => ({ ...item.hit }))];
   const terms = searchTerms(search);
   const matches = (text: string) => terms.every((term) => text.includes(term));
   const matching = index.documents.filter((item) => matches(item.searchText));
