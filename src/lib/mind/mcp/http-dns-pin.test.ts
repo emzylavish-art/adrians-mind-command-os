@@ -19,7 +19,7 @@ const noSql = async () => ({ query: async () => [] });
 
 describe("MCP DNS rebinding guard (resolve + pin)", () => {
   it("rejects local, internal and single-label hostnames", () => {
-    for (const host of ["localhost", "admin.localhost", "printer.local", "metadata.google.internal", "router.test", "device.invalid", "metadata"]) {
+    for (const host of ["localhost", "admin.localhost", "printer.local", "metadata.google.internal", "router.test", "device.invalid", "router.home.arpa", "printer.lan", "metadata"]) {
       assert.equal(isLocalHostname(host), true, `expected local hostname to be blocked: ${host}`);
     }
     assert.equal(isLocalHostname("cdn.example"), false);
