@@ -138,8 +138,8 @@ class Qwen3TTSBackend(VoiceCloneBackend):
                 samples, rate = sf.read(io.BytesIO(result.stdout), dtype="float32", always_2d=True)
             except Exception as exc:  # noqa: BLE001
                 raise ValueError("Reference audio must be a valid WAV/FLAC or browser recording decodable by local ffmpeg.") from exc
-        if rate < 8_000 or samples.shape[0] < int(rate * 1.0) or samples.shape[0] > int(rate * 30):
-            raise ValueError("Reference audio must be between one and thirty seconds.")
+        if rate < 8_000 or rate > 192_000 or samples.shape[0] < int(rate * 1.0) or samples.shape[0] > int(rate * 30):
+            raise ValueError("Reference audio must be 1–30 seconds at 8–192 kHz.")
         mono = np.mean(samples, axis=1).astype(np.float32)
         return mono, int(rate)
 
