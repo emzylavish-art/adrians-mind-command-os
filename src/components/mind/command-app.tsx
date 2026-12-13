@@ -85,6 +85,7 @@ import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
 import { WorkspaceControlCenter, ToolPermissionSettings } from "./workspace-control-center";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
+import { NexusPersistenceControls } from "./dashboard-3d/nexus-persistence-controls";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import "./workspace-layout.css";
 import { getBearerToken, signOut } from "@/lib/auth/client";
@@ -7253,6 +7254,23 @@ ${message.content}`;
                     <span>Orchestrator mode</span><span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span>
                   </button>
                 </MenuCluster>
+                {account && !account.isDevFallback && draftOwner ? (
+                  <MenuCluster label="Persistence Mode" wide>
+                    <NexusPersistenceControls
+                      compact
+                      ownerId={draftOwner}
+                      onOpenSafety={() => {
+                        setControlsOpen(false);
+                        setView("command");
+                        requestAnimationFrame(() => {
+                          const panel = document.querySelector('[data-testid="nexus-emergency-control"]');
+                          panel?.scrollIntoView({ block: "center" });
+                          panel?.querySelector("button")?.focus({ preventScroll: true });
+                        });
+                      }}
+                    />
+                  </MenuCluster>
+                ) : null}
                 <MenuCluster label="Plugins" wide>
                   <button type="button" role="menuitem" className="flex min-h-11 w-full flex-col items-start justify-center rounded-2xl px-3 text-left" style={menuChip} onClick={() => { setView("connected"); setControlsOpen(false); setNavOpen(false); }}>
                     <span className="text-sm">Open Plugins</span>
