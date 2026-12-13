@@ -35,14 +35,22 @@ export async function mapWithConcurrency<T, R>(
   if (!Number.isInteger(limit) || limit < 1) throw new Error("Concurrency limit must be a positive integer.");
   const results = new Array<R>(items.length);
   let cursor = 0;
+  let failed = false;
   const workers = Math.min(items.length, limit);
-  await Promise.all(Array.from({ length: workers }, async () => {
-    while (true) {
+  const settled = await Promise.allSettled(Array.from({ length: workers }, async () => {
+    while (!failed) {
       const index = cursor++;
       if (index >= items.length) return;
-      results[index] = await mapper(items[index]!, index);
+      try {
+        results[index] = await mapper(items[index]!, index);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     }
   }));
+  const rejection = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (rejection) throw rejection.reason;
   return results;
 }
 
