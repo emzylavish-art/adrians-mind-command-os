@@ -474,6 +474,8 @@ test("AA070: Controls Bento exposes functional dashboard quick actions", () => {
   const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
   assert.match(commandNexus, /aria-haspopup="dialog" aria-controls="nexus-controls-popover" aria-expanded=\{controlsOpen\}/);
   assert.match(commandNexus, /role="dialog" aria-label="Quick controls"/);
+  assert.match(commandNexus, /if\(e\.key==="Escape"\)setControlsOpen\(false\)/);
+  assert.match(commandNexus, /aria-label="Close controls"/);
   assert.match(commandNexus, /2D constellation/);
   assert.match(commandNexus, /setAnalysis\(true\)/);
   assert.match(commandNexus, /setGraphics\(false\)/);
