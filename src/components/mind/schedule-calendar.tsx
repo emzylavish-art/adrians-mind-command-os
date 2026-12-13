@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ScheduleJob } from "@/lib/mind/fleet";
 import type { ScheduleSuggestion } from "@/lib/mind/types";
-import { groupScheduleCalendarItems, scheduleCalendarDayKey, scheduleCalendarDays, shiftScheduleCalendarAnchor, type ScheduleCalendarItem, type ScheduleCalendarView } from "@/lib/mind/schedule-calendar";
+import { groupScheduleCalendarItems, scheduleCalendarDayKey, scheduleCalendarDays, scheduleRecurrenceLabel, shiftScheduleCalendarAnchor, type ScheduleCalendarItem, type ScheduleCalendarView } from "@/lib/mind/schedule-calendar";
 function dayLabel(key: string, options: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }): string {
   const [year, month, day] = key.split("-").map(Number);
   return new Date(Date.UTC(year!, month! - 1, day!, 12)).toLocaleDateString(undefined, { ...options, timeZone: "UTC" });
@@ -14,7 +14,7 @@ function buildItems(schedules: readonly ScheduleJob[], suggestions: readonly Sch
   const scheduleItems = schedules.map(job => ({
     id: job.id, kind: "schedule" as const, title: job.name, at: job.nextRunAt,
     status: (job.archivedAt ? "Archived" : job.cancelledAt ? "Cancelled" : job.enabled ? "Active" : "Paused")
-      + (job.kind === "reminder" && job.oneTime === false ? (job.clockWeekday == null ? " · Repeats daily" : " · Repeats weekly") : ""),
+      + (job.kind === "reminder" ? (scheduleRecurrenceLabel(job) ? " · " + scheduleRecurrenceLabel(job) : "") : ""),
     detail: job.kind === "reminder" ? (job.reminderText || job.name) + " · " + (job.timeZone || "UTC") : (job.agentId ?? undefined),
   }));
   const draftItems = suggestions.filter(item => item.status === "pending" && item.dueAt).map(item => ({
