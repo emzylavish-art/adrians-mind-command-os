@@ -190,6 +190,14 @@ class RemoteMCPConfigTests(unittest.TestCase):
         self.assertEqual(len(FakeConnection.instances), 1)
         self.assertTrue(FakeConnection.instances[0].closed)
 
+    def test_oversized_request_is_rejected_before_dns_or_network(self):
+        with patch.object(remote_mcp.socket, "getaddrinfo") as lookup, \\
+                patch.object(remote_mcp, "_PinnedHTTPSConnection", FakeConnection):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "1 MB limit"):
+                remote_mcp._post("https://mcp.example/rpc", "secret", {"data": "x" * remote_mcp.MAX_REQUEST})
+        lookup.assert_not_called()
+        self.assertEqual(FakeConnection.instances, [])
+
     def test_timeout_is_bounded(self):
         with self.assertRaises(remote_mcp.RemoteMCPError):
             remote_mcp._post("https://mcp.example/rpc", "secret", {}, timeout=0)
