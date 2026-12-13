@@ -211,7 +211,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
       const requestedState=params.get("nexusState");
       if(["all","attention","active","observed","saved","unknown"].includes(requestedState??""))setFilter(requestedState as NexusFilter);
       const requestedTelemetry=params.get("nexusTelemetry");
-      if(requestedTelemetry==="standby")setDataMode("standby");else if(requestedTelemetry==="live")setDataMode("live");
+      if(requestedTelemetry==="standby")setDataMode("standby");else setDataMode("live");
       const requestedMode=params.get("nexusMode");
       if(requestedMode==="list"){setGraphics(false);setAnalysis(false);}
       if(requestedMode==="panels"){setGraphics(true);setAnalysis(false);setMapMode("3d");}
