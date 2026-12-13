@@ -89,6 +89,7 @@ async function attach(context){
    const url=new URL(typeof input==="string"?input:input instanceof URL?input.href:input.url,location.href);
    if(url.origin!==location.origin||url.pathname!=="/api/mind/dashboard/health"||!url.searchParams.has("watch"))return original(input,init);
    const encoder=new TextEncoder();
+   window.__nexusStreamOpen++;
    let push;const stream=new ReadableStream({start(controller){controller.enqueue(encoder.encode("event: ready\ndata: 1\n\n"));push=()=>{try{controller.enqueue(encoder.encode("event: changed\ndata: 1\n\n"));return true;}catch{return false;}};window.__nexusPush=push;init?.signal?.addEventListener("abort",()=>{window.__nexusStreamClosed++;try{controller.close();}catch{}if(window.__nexusPush===push)window.__nexusPush=undefined;},{once:true});},cancel(){window.__nexusStreamClosed++;if(window.__nexusPush===push)window.__nexusPush=undefined;}});
    return new Response(stream,{headers:{"content-type":"text/event-stream"}});
   };
