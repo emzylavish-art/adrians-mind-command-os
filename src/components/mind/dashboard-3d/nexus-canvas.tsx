@@ -22,7 +22,7 @@ function NexusFallbackCanvas({scene,onEnter}:{scene:NexusScene;onEnter:(id:strin
   let frame=0,observer:ResizeObserver|null=null,started=0;
   const motion=window.matchMedia("(prefers-reduced-motion: reduce)");let reduced=motion.matches;
   const draw=(now:number)=>{
-   const rect=element.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,rect.width),h=Math.max(1,rect.height);
+   frame=0;const rect=element.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,rect.width),h=Math.max(1,rect.height);
    if(element.width!==Math.round(w*dpr)||element.height!==Math.round(h*dpr)){element.width=Math.round(w*dpr);element.height=Math.round(h*dpr);}
    context.setTransform(dpr,0,0,dpr,0,0);context.clearRect(0,0,w,h);
    const cx=w/2+offset.x,cy=h/2+offset.y,base=Math.min(w*.39,h*.39)*zoom;
