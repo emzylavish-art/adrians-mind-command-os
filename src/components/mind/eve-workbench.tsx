@@ -33,8 +33,8 @@ type ReceiptRow = { id: string; state: string; action: string; detail: string };
 type ReceiptReply = { ok?: boolean; receipts?: ReceiptRow[]; receipt?: ReceiptRow; error?: string };
 async function postOwnerReceipt(ownerId: string | null, input: { operation: "list" } | { operation: "record"; state: "PROPOSED" | "EXECUTED"; action: string; detail: string }): Promise<ReceiptReply | null> {
   if (!ownerId) return null;
-  const bearer = getBearerToken();
   try {
+    const bearer = getBearerToken();
     const response = await fetch("/api/mind/receipts", {
       method: "POST",
       credentials: "same-origin",
