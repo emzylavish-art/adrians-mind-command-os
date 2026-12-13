@@ -23,6 +23,7 @@ import { Route as UnauthorizedRouteImport } from './routes/unauthorized'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiMindAccountPhotoRouteImport } from './routes/api/mind/account-photo'
+import { Route as ApiMindAccountProfileRouteImport } from './routes/api/mind/account-profile'
 import { Route as ApiMindAgentRouteImport } from './routes/api/mind/agent'
 import { Route as ApiMindDesktopUpdateRouteImport } from './routes/api/mind/desktop-update'
 import { Route as ApiMindDispatchPolicyRouteImport } from './routes/api/mind/dispatch-policy'
@@ -179,6 +180,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
 const ApiMindAccountPhotoRoute = ApiMindAccountPhotoRouteImport.update({
   id: '/api/mind/account-photo',
   path: '/api/mind/account-photo',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindAccountProfileRoute = ApiMindAccountProfileRouteImport.update({
+  id: '/api/mind/account-profile',
+  path: '/api/mind/account-profile',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindAgentRoute = ApiMindAgentRouteImport.update({
@@ -643,6 +649,7 @@ export interface FileRoutesByFullPath {
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
+  '/api/mind/account-profile': typeof ApiMindAccountProfileRoute
   '/api/mind/agent': typeof ApiMindAgentRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
@@ -1057,6 +1064,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
+    | '/api/mind/account-profile'
     | '/api/mind/agent'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
@@ -1552,6 +1560,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mind/account-photo'
       fullPath: '/api/mind/account-photo'
       preLoaderRoute: typeof ApiMindAccountPhotoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mind/account-profile': {
+      id: '/api/mind/account-profile'
+      path: '/api/mind/account-profile'
+      fullPath: '/api/mind/account-profile'
+      preLoaderRoute: typeof ApiMindAccountProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mind/agent': {
