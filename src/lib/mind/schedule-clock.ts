@@ -69,13 +69,22 @@ export function nextWeeklyClock(nowIso: string, timeZone: string, weekday: numbe
   }
   const start = Date.parse(nowIso);
   if (!Number.isFinite(start)) throw new Error("The schedule has an invalid due time. Nothing was queued.");
-  const format = new Intl.DateTimeFormat("en-US", { timeZone: resolved.zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone: resolved.zone, year: "numeric", month: "2-digit", day: "2-digit",
+    weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  const partsAt = (value: Date) => Object.fromEntries(format.formatToParts(value).map(part => [part.type, part.value]));
+  const dateKey = (parts: Record<string, string>) => `${parts.year}-${parts.month}-${parts.day}`;
+  const previousDate = dateKey(partsAt(new Date(start)));
   const desired = String(hour).padStart(2, "0") + ":" + String(minute).padStart(2, "0");
   const origin = Math.floor(start / 60_000) * 60_000;
   for (let step = 1; step <= 8 * 24 * 60; step += 1) {
-    const parts = Object.fromEntries(format.formatToParts(new Date(origin + step * 60_000)).map(part => [part.type, part.value]));
-    if (WEEKDAYS[parts.weekday ?? ""] === weekday && parts.hour + ":" + parts.minute === desired) {
-      return { at: new Date(origin + step * 60_000).toISOString(), zone: resolved.zone };
+    const candidate = new Date(origin + step * 60_000);
+    const parts = partsAt(candidate);
+    // The fall-back transition can contain the same wall-clock minute twice.
+    // A weekly occurrence is once per local calendar date, not once per offset.
+    if (dateKey(parts) !== previousDate && WEEKDAYS[parts.weekday ?? ""] === weekday && parts.hour + ":" + parts.minute === desired) {
+      return { at: candidate.toISOString(), zone: resolved.zone };
     }
   }
   throw new Error("No valid weekly occurrence for the selected time.");
