@@ -167,7 +167,10 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["status"], "ready", result)
         self.assertIn("APEX — Advanced Engineering Intelligence", result["result"]["prompt"])
         self.assertIn("## 12. Definition of done", result["result"]["prompt"])
+        self.assertIn("APEX V3 — Autonomous Execution & Anti-Loop Intelligence", result["result"]["prompt"])
+        self.assertIn("Mandatory APEX V3 Autonomous Execution and Anti-Loop Protocol (AUTO-INJECTED)", result["result"]["prompt"])
         self.assertIn("APEX_ENGINEERING.md", result["evidence"])
+        self.assertIn("APEX_AUTONOMOUS_EXECUTION_V3.md", result["evidence"])
 
 
     def test_apex_skill_auto_injected_for_production_coding_agents(self):
@@ -182,6 +185,8 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)", prompt)
             self.assertIn("GitHub and website-tool behavior", prompt)
             self.assertIn("## 12. Definition of done", prompt)
+            self.assertIn("APEX V3 — Autonomous Execution & Anti-Loop Intelligence", prompt)
+            self.assertIn("APEX_AUTONOMOUS_EXECUTION_V3.md", result["evidence"])
             self.assertIn(".agents/skills/apex-engineering/SKILL.md", result["evidence"])
 
     def test_apex_skill_auto_injected_for_github_tool_tasks(self):
@@ -192,6 +197,8 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(result["status"], "ready", result)
         self.assertIn("MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)", result["result"]["prompt"])
+        self.assertIn("APEX V3 — Autonomous Execution & Anti-Loop Intelligence", result["result"]["prompt"])
+        self.assertIn("APEX_AUTONOMOUS_EXECUTION_V3.md", result["evidence"])
         self.assertIn(".agents/skills/apex-engineering/SKILL.md", result["evidence"])
 
     def test_production_and_research_roles_are_registered_with_safe_contracts(self):
