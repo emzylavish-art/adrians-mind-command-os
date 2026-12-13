@@ -9,6 +9,7 @@ export type SchedulePolicyInput = {
   clockHour: number | null;
   clockMinute: number | null;
   clockWeekday?: number | null;
+  clockWeekdays?: number[] | null;
   timing?: ScheduleTiming;
   missedPolicy?: MissedSchedulePolicy;
 };
@@ -55,15 +56,17 @@ export function scheduleOccurrences(job: SchedulePolicyInput, now: string): {
       latest = cursor;
       if (due.length < limit) due.push(cursor);
       count++;
-      cursor = job.clockWeekday == null
-        ? nextClock(cursor, zone.zone, job.clockHour, job.clockMinute ?? 0, cursor).at
-        : nextWeeklyClock(cursor, zone.zone, job.clockWeekday, job.clockHour, job.clockMinute ?? 0).at;
+      const weekdays = job.clockWeekdays?.length ? job.clockWeekdays : job.clockWeekday == null ? null : [job.clockWeekday];
+      cursor = weekdays
+        ? nextWeeklyClock(cursor, zone.zone, weekdays, job.clockHour, job.clockMinute ?? 0).at
+        : nextClock(cursor, zone.zone, job.clockHour, job.clockMinute ?? 0, cursor).at;
     }
     missed = Math.max(0, count - 1);
     if (policy !== "all") due = [latest];
-    const advance = (from: string, previous?: string) => job.clockWeekday == null
-      ? nextClock(from, zone.zone, job.clockHour!, job.clockMinute ?? 0, previous).at
-      : nextWeeklyClock(from, zone.zone, job.clockWeekday, job.clockHour!, job.clockMinute ?? 0).at;
+    const weekdays = job.clockWeekdays?.length ? job.clockWeekdays : job.clockWeekday == null ? null : [job.clockWeekday];
+    const advance = (from: string, previous?: string) => weekdays
+      ? nextWeeklyClock(from, zone.zone, weekdays, job.clockHour!, job.clockMinute ?? 0).at
+      : nextClock(from, zone.zone, job.clockHour!, job.clockMinute ?? 0, previous).at;
     nextRunAt = policy === "all"
       ? advance(due[due.length - 1]!, due[due.length - 1])
       : Date.parse(cursor) <= nowMs ? advance(now) : cursor;
