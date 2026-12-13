@@ -184,6 +184,7 @@ try{
  });
  await runCheck(page,"nexus-owner-controls-bento-budget-and-emergency-route",async()=>{
   const nexus=page.getByTestId("command-nexus");
+  await page.getByRole("button",{name:"Go to Home",exact:true}).click();
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
   const menu=page.getByTestId("controls-menu");await menu.waitFor({timeout:10000});
   const dimensions=await menu.evaluate(el=>({height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight}));
@@ -198,10 +199,20 @@ try{
   const slider=compactMenu.getByTestId("financial-daily-budget-slider");await slider.waitFor({timeout:10000});
   assert.match((await slider.locator("output").innerText()).trim(),/^\$25(?:\.0+)?$/);
   assert.equal(await compactMenu.getByRole("checkbox",{name:"Enforce this daily budget before provider dispatch"}).isChecked(),true);
+  const range=slider.locator('input[type="range"]');
+  await range.evaluate(el=>{const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set;setter.call(el,"40");el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));});
+  assert.equal((await slider.locator("output").innerText()).trim(),"$40");
+  const saved=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname==="/api/mind/dispatch-policy"&&url.searchParams.get("section")==="financial"&&response.request().method()==="POST";},{timeout:10000});
+  await slider.getByRole("button",{name:"Save maximum budget cap",exact:true}).click();
+  await saved;
+  assert.equal(financialPolicy.dailyLimitMicros,40_000_000,"The daily budget cap must persist to the account policy");
+  const fullSlider=nexus.getByTestId("financial-daily-budget-slider");
+  await page.waitForFunction(()=>[...document.querySelectorAll('[data-testid="financial-daily-budget-slider"] output')].some(output=>output.textContent?.trim()==="$40"));
+  assert.equal((await fullSlider.locator("output").innerText()).trim(),"$40","The dashboard and global Controls Bento must stay in sync");
   await compactMenu.getByRole("button",{name:"Open Emergency Stop confirmation",exact:true}).click();
   const emergency=nexus.getByTestId("nexus-emergency-control");await emergency.waitFor({timeout:10000});
   await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Emergency stop");
-  return {globalControlsBento:true,nonScrolling440pxBento:true,fleetGraphNavigation:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
+  return {globalControlsBento:true,nonScrolling440pxBento:true,fleetGraphNavigation:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,budgetCapSavedToAccountPolicy:true,instancesStayInSync:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
  });
  await runCheck(page,"nexus-owner-minimized-speak-avoids-telemetry",async()=>{
   const nexus=page.getByTestId("command-nexus");
