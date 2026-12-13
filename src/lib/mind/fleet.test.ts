@@ -485,3 +485,28 @@ it("creates and persists a weekly reminder using its local weekday and time", ()
   assert.equal(next?.enabled, true);
   assert.equal(next?.nextRunAt, "2026-11-08T15:30:00.000Z");
 });
+
+
+it("supports selected weekdays, hourly and custom interval reminders", () => {
+  const selected = addReminderSchedule(emptyWorkspace(), "Weekday check", "2026-10-26T14:30:00.000Z", "America/New_York", "", "selected-days", NOW, 10_080, [1, 3, 5]);
+  assert.equal(selected.ok, true);
+  if (!selected.ok) return;
+  assert.deepEqual(selected.job.clockWeekdays, [1, 3, 5]);
+  assert.deepEqual(readFleet(selected.ws).schedules[0]?.clockWeekdays, [1, 3, 5]);
+  const delivered = runDueSchedules(selected.ws, "2026-10-28T14:45:00.000Z", "hosted-worker");
+  assert.equal(delivered.schedules[0]?.nextRunAt, "2026-10-30T14:30:00.000Z");
+  const wrongStart = addReminderSchedule(emptyWorkspace(), "Wrong weekday", "2026-10-25T14:30:00.000Z", "America/New_York", "", undefined, NOW, 10_080, [1, 3, 5]);
+  assert.equal(wrongStart.ok, false);
+  const hourly = addReminderSchedule(emptyWorkspace(), "Hourly", "2026-04-01T13:00:00.000Z", "UTC", "", "hourly", NOW, 60);
+  assert.equal(hourly.ok, true);
+  if (hourly.ok) {
+    const next = runDueSchedules(hourly.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
+    assert.equal(next.schedules[0]?.nextRunAt, "2026-04-01T14:00:00.000Z");
+  }
+  const custom = addReminderSchedule(emptyWorkspace(), "Custom", "2026-04-01T13:00:00.000Z", "UTC", "", "custom", NOW, 90);
+  assert.equal(custom.ok, true);
+  if (custom.ok) {
+    const next = runDueSchedules(custom.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
+    assert.equal(next.schedules[0]?.nextRunAt, "2026-04-01T14:30:00.000Z");
+  }
+});
