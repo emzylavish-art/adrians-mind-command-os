@@ -3,7 +3,7 @@ export type ScheduleCalendarDay = { key: string; year: number; month: number; da
 export type ScheduleCalendarItem = { id: string; kind: "schedule" | "suggestion"; title: string; at: string; status: string; detail?: string };
 export type ScheduleRecurrence = { oneTime?: boolean; clockWeekday?: number | null; clockWeekdays?: number[] | null; clockHour?: number | null; intervalMinutes: number };
 export function scheduleRecurrenceLabel(job: ScheduleRecurrence): string | undefined {
-  if (job.oneTime !== false) return undefined;
+  if (job.oneTime === true) return undefined;
   const weekdays = [...new Set((job.clockWeekdays ?? []).filter(day => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b);\n  const labels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];\n  if (weekdays.length > 1) return "Repeats on " + weekdays.map(day => labels[day]).join(", ");\n  if (weekdays.length === 1) return "Repeats weekly on " + labels[weekdays[0]!];\n  if (job.clockWeekday != null) return "Repeats weekly on " + labels[job.clockWeekday];
   if (job.clockHour != null) return "Repeats daily";
   const minutes = Math.max(0, Math.trunc(job.intervalMinutes));
