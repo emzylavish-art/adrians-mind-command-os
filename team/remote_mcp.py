@@ -218,11 +218,11 @@ def _parse_sse_message(raw):
         body = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise RemoteMCPError("Remote MCP returned invalid event-stream text.") from None
-    for block in re.split(r"\\r?\\n\\r?\\n", body):
+    for block in re.split(r"\r?\n\r?\n", body):
         data = [line[5:].lstrip() for line in block.splitlines() if line.startswith("data:")]
         if not data:
             continue
-        payload = "\\n".join(data)
+        payload = "\n".join(data)
         if payload == "[DONE]":
             continue
         try:
