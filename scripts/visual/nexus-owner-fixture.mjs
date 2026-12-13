@@ -129,7 +129,17 @@ try{
    await nexus.getByRole("button",{name:"3D map",exact:true}).click();
    await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusMode")==="panels");
    await scene.locator("canvas").waitFor({timeout:10000});
-   return {customDarkFilter:true,allStatesReachable:true,escapeCloses:true,searchKeepsTopologyPosition:true,independent2DMap:true,all18WorldsAccessible:true,returnTo3D:true};
+   const freshnessButton=nexus.getByRole("button",{name:/Data freshness/});
+   await freshnessButton.click();
+   const freshnessDrawer=nexus.getByRole("region",{name:"Data freshness details"});
+   assert.equal(await freshnessDrawer.locator(":scope > div").count(),3,"Freshness drawer must expose account, knowledge and update sources");
+   await freshnessButton.click();
+   await nexus.getByRole("button",{name:"Review attention records",exact:true}).click();
+   assert.equal((await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).innerText()).trim(),"Attention");
+   await nexus.getByRole("button",{name:"Panels",exact:true}).click();
+   await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).click();
+   await nexus.getByRole("option",{name:"All states",exact:true}).click();
+   return {customDarkFilter:true,allStatesReachable:true,escapeCloses:true,searchKeepsTopologyPosition:true,independent2DMap:true,all18WorldsAccessible:true,returnTo3D:true,threeTileFreshnessDrawer:true,attentionReviewOpensFilteredRecords:true};
   });
   const label=scene.getByTestId("nexus-spatial-node-agents");await label.waitFor();
   const xy=await label.evaluate(el=>({x:Number(el.dataset.nodeX),y:Number(el.dataset.nodeY)}));
