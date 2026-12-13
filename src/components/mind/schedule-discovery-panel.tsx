@@ -28,6 +28,8 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
 
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [titles, setTitles] = useState<Record<string, string>>({});
+  const [descriptions, setDescriptions] = useState<Record<string, string>>({});
+  const [timeZones, setTimeZones] = useState<Record<string, string>>({});
   const [recurrences, setRecurrences] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
   const pending = state.suggestions.filter(item => item.status === "pending");
@@ -47,14 +49,15 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
   const approve = (suggestionId: string) => {
     const suggestion = state.suggestions.find(item => item.id === suggestionId);
     if (!suggestion) return;
-    const value = edits[suggestionId] ?? scheduleDateTimeInput(suggestion.dueAt, suggestion.timeZone);
-    const dueAt = scheduleDateTimeToIso(value, suggestion.timeZone);
+    const timeZone = (timeZones[suggestionId] ?? suggestion.timeZone).trim();
+    const value = edits[suggestionId] ?? scheduleDateTimeInput(suggestion.dueAt, timeZone);
+    const dueAt = scheduleDateTimeToIso(value, timeZone);
     if (!dueAt || Date.parse(dueAt) <= Date.now()) { setError("Choose a future date and time before approving this reminder."); return; }
     const now = new Date().toISOString();
     const title = (titles[suggestionId] ?? suggestion.title).trim();
     if (!title) { setError("Give this reminder a title before approving it."); return; }
     setWs(previous => {
-      const created = addReminderSchedule(previous, title, dueAt, suggestion.timeZone, suggestion.description, suggestion.id, now, recurrences[suggestionId] ?? 0);
+      const created = addReminderSchedule(previous, title, dueAt, timeZone, descriptions[suggestionId] ?? suggestion.description, suggestion.id, now, recurrences[suggestionId] ?? 0);
       if (!created.ok) { setError(created.error); return previous; }
       setError("");
       return setScheduleSuggestionStatus(created.ws, suggestionId, "approved", now, created.job.id);
@@ -156,18 +159,24 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
       <p className="mt-2 text-xs text-muted">Privacy: indexing is off until enabled. Only your selected account scope is scanned. Rule-based extraction always runs. Model-assisted review is opt-in and defaults to local-only Ollama; if the selected provider is unavailable, rule-based suggestions remain. A detected date or task is evidence for review, not proof of your intent.</p>
       {pending.length ? <ul className="mt-3 space-y-3">
         {pending.map(suggestion => {
-          const input = edits[suggestion.id] ?? scheduleDateTimeInput(suggestion.dueAt, suggestion.timeZone);
+          const timeZone = timeZones[suggestion.id] ?? suggestion.timeZone;
+          const input = edits[suggestion.id] ?? scheduleDateTimeInput(suggestion.dueAt, timeZone);
           return <li key={suggestion.id} className="rounded-panel border border-line p-3">
             <div className="flex flex-wrap items-center gap-2">
               <p className="font-semibold">{suggestion.title}</p>
               <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">{suggestion.confidence} confidence</span>
               <span className="text-[11px] text-muted">{suggestion.dateKind} date · {suggestion.timeKind} time</span>
             </div>
-            <p className="mt-1 text-sm text-muted">{suggestion.description}</p>
+            <label className="mt-3 block text-xs font-semibold text-muted">Reminder details
+              <textarea value={descriptions[suggestion.id] ?? suggestion.description} onChange={event => setDescriptions(prev => ({ ...prev, [suggestion.id]: event.target.value }))} rows={3} maxLength={500} className="mt-1 min-h-20 w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm font-normal text-fg" />
+            </label>
             <label className="mt-3 block text-xs font-semibold text-muted">Reminder title
               <input value={titles[suggestion.id] ?? suggestion.title} onChange={event => setTitles(prev => ({ ...prev, [suggestion.id]: event.target.value }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" />
             </label>
-            <label className="mt-3 block text-xs font-semibold text-muted">Proposed date and time ({suggestion.timeZone})
+            <label className="mt-3 block text-xs font-semibold text-muted">Time zone (IANA)
+              <input aria-label={"Time zone for " + suggestion.title} value={timeZone} onChange={event => setTimeZones(prev => ({ ...prev, [suggestion.id]: event.target.value }))} placeholder="America/New_York" className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" />
+            </label>
+            <label className="mt-3 block text-xs font-semibold text-muted">Proposed date and time ({timeZone})
               <input type="datetime-local" value={input} onChange={event => setEdits(prev => ({ ...prev, [suggestion.id]: event.target.value }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" />
             </label>
             <div className="mt-2 space-y-1">
@@ -188,8 +197,8 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
                 "Review this schedule suggestion using the quoted source evidence.",
                 "Do not create or change any schedule. Explain whether the sources refer to one real obligation, distinguish explicit dates from inferred ones, identify missing details and possible conflicts, and recommend an appropriate reminder only if the evidence supports it.",
                 "Suggestion: " + suggestion.title,
-                "Description: " + suggestion.description,
-                "Proposed date: " + (suggestion.dueAt ?? "not known") + " (" + suggestion.dateKind + "; " + suggestion.timeZone + ")",
+                "Description: " + (descriptions[suggestion.id] ?? suggestion.description),
+                "Proposed date: " + (suggestion.dueAt ?? "not known") + " (" + suggestion.dateKind + "; " + timeZone + ")",
                 "Sources:",
                 ...suggestion.sources.map(source => "- " + source.chatTitle + " [" + source.chatId + "/" + source.messageId + "] · " + source.messageAt + " · “" + source.quote + "”"),
               ].join("\n"))}>Ask Adrian</button>
