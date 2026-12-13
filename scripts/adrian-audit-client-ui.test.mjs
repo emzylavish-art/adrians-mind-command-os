@@ -48,7 +48,7 @@ test("AA006/007/008: actual location effects preserve first Back entry, Settings
     ready: true, applyingLocation: { current: false }, locationHistory: { current: "replace" },
     wsRef: { current: { chats: [{ id: "thread-a" }, { id: "thread-b" }], projects: [], files: [], agents: [] } },
     TITLES: { command: "Home", settings: "Settings", code: "Intelligence", chat: "Chat", files: "Library", connected: "Plugins", build: "Build" },
-    resolveShare, shareWriteForView, shareWriteDropsMissing, writeShareSearch, sameShareLocation, settingsPaneFromSearch, shareMissLabel, workLocation,
+    resolveShare, shareWriteForView, shareWriteDropsMissing, writeShareSearch, sameShareLocation, settingsPaneFromSearch, shareMissLabel, workLocation, readInterface: () => ({ defaultLandingPage: "command" }), preferenceStorage: {},
     requestAnimationFrame: (work) => frames.push(work),
     window: { location, addEventListener: (type, callback) => listeners.set(type, callback), removeEventListener: (type) => listeners.delete(type), history: { state: null, replaceState: (_s, _t, path) => { entries[index] = path; updateLocation(path); } } },
     router: { history: {
