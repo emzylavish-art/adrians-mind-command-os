@@ -965,22 +965,32 @@ export function addReminderSchedule(
 }
 
 export type ScheduleRegistryCategory = "all" | "agent" | "reminder";
-export type ScheduleRegistryStatus = "all" | "active" | "paused" | "completed" | "failed";
+export type ScheduleRegistryStatus = "all" | "active" | "upcoming" | "running" | "paused" | "completed" | "failed" | "requires_approval";
 export function filterScheduleRegistry(
   schedules: readonly ScheduleJob[],
   category: ScheduleRegistryCategory = "all",
   status: ScheduleRegistryStatus = "all",
+  now = new Date().toISOString(),
 ): ScheduleJob[] {
+  const nowMs = Date.parse(now);
   return schedules.filter(job => {
     const reminder = job.kind === "reminder";
     if (category === "reminder" && !reminder) return false;
     if (category === "agent" && reminder) return false;
     const failed = job.lastStatus === "failed" || Boolean(job.lastAdmissionError || job.lastExecutionError || job.lastError);
-    const completed = reminder && job.lastStatus === "ran";
-    if (status === "active" && (!job.enabled || failed)) return false;
+    const completed = reminder && job.oneTime === true && job.lastStatus === "ran";
+    const nextRun = Date.parse(job.nextRunAt);
+    const runningUntil = Date.parse(job.leaseUntil ?? "");
+    const running = Number.isFinite(nowMs) && Number.isFinite(runningUntil) && runningUntil > nowMs;
+    const upcoming = Number.isFinite(nowMs) && Number.isFinite(nextRun) && nextRun > nowMs && nextRun <= nowMs + 24 * 60 * 60_000;
+    const requiresApproval = job.recoveryPending === true || Boolean(job.recoveryApprovalFor);
+    if (status === "active" && (!job.enabled || failed || completed)) return false;
+    if (status === "upcoming" && (!job.enabled || failed || !upcoming)) return false;
+    if (status === "running" && !running) return false;
     if (status === "paused" && (job.enabled || failed || completed)) return false;
     if (status === "completed" && !completed) return false;
     if (status === "failed" && !failed) return false;
+    if (status === "requires_approval" && !requiresApproval) return false;
     return true;
   });
 }
