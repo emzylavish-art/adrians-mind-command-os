@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { bindingConflict, chord, contrastRatio, defaultAppearance, defaultPrefs, fonts, fontValues, INTERFACE_KEY, KEY_ACTIONS, KEY_COMMANDS, isValidShortcutBinding, readInterface, type Action, type Appearance, type InterfacePrefs, type KeyboardCommand } from "@/lib/mind/interface-preferences";
+import { bindingConflict, chord, contrastRatio, defaultAppearance, defaultPrefs, fonts, fontValues, INTERFACE_KEY, KEY_ACTIONS, KEY_COMMANDS, isValidShortcutBinding, readInterface, DEFAULT_LANDING_PAGES, type Action, type Appearance, type InterfacePrefs, type KeyboardCommand } from "@/lib/mind/interface-preferences";
 import { useAccountPreferences } from "./account-preferences-context";
 
 export function useInterfaceSettings() {
@@ -24,6 +24,18 @@ export function useInterfaceSettings() {
 }
 type Settings = ReturnType<typeof useInterfaceSettings>;
 const field = "min-h-11 rounded-panel border border-line bg-surface px-3";
+export function DefaultLandingPageSettings(settings: Settings) {
+  const { prefs, save } = settings;
+  return <section className="settings-card rounded-panel p-4 space-y-2 text-sm">
+    <h3 className="font-semibold">Startup and default interface</h3>
+    <label className="settings-row">Default landing page
+      <select className={field} value={prefs.defaultLandingPage} onChange={event => save({ ...prefs, defaultLandingPage: event.target.value as InterfacePrefs["defaultLandingPage"] })}>
+        {DEFAULT_LANDING_PAGES.map(page => <option key={page.value} value={page.value}>{page.label}</option>)}
+      </select>
+    </label>
+    <p className="text-xs text-muted">Used when Adrian’s Mind OS opens without a specific section or shared destination in the URL.</p>
+  </section>;
+}
 export function SendKey({ prefs, save }: Settings) {
   const [review, setReview] = useState(false);
   const conflict = KEY_ACTIONS.find(([id]) => prefs.bindings[id] === "Mod+Enter");
