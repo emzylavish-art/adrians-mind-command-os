@@ -42,6 +42,8 @@ function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState, en
     state.settings.modelId,
     state.settings.fallbackModels.join(","),
     String(state.settings.localOnly),
+    String(state.settings.reviewIntervalMinutes),
+    state.settings.expiresAt ?? "",
     env.LOCAL_MODEL_URL ?? "",
     env.OLLAMA_MODEL ?? "",
     env.OLLAMA_FALLBACK_MODELS ?? "",
