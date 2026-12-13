@@ -486,3 +486,13 @@ test("AA070: Controls Bento exposes functional dashboard quick actions", () => {
   assert.match(styles, /\.nexus-controls-popover/);
   assert.match(styles, /\.nexus-controls-grid/);
 });
+
+
+test("AA071: System Weather arc reflects known evidence and remains empty without records", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /evidenceTotal>0\?\(evidenceTotal-evidence\.unknown\)\/evidenceTotal:0/);
+  assert.match(commandNexus, /strokeDashoffset=\{157\.1\*\(1-evidenceCoverage\)\}/);
+  assert.match(commandNexus, /evidenceTotal\?Math\.round\(evidenceCoverage\*100\)\+"%":"—"/);
+  assert.match(styles, /\.nexus-weather-gauge/);
+});
