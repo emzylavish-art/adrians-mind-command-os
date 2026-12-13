@@ -35,6 +35,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
   const [recurrences, setRecurrences] = useState<Record<string, number>>({});
   const [selectedWeekdays, setSelectedWeekdays] = useState<Record<string, number[]>>({});
   const [customIntervals, setCustomIntervals] = useState<Record<string, number>>({});
+  const [notificationMethods, setNotificationMethods] = useState<Record<string, "in_app" | "push" | "email" | "both">>({});
   const [error, setError] = useState("");
   const pending = state.suggestions.filter(item => item.status === "pending");
   const selectable = ws.chats.filter(chat => !chat.temporary).sort((a,b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
@@ -74,7 +75,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
     const title = (titles[suggestionId] ?? suggestion.title).trim();
     if (!title) { setError("Give this reminder a title before approving it."); return; }
     setWs(previous => {
-      const created = addReminderSchedule(previous, title, dueAt, timeZone, descriptions[suggestionId] ?? suggestion.description, suggestion.id, now, recurrenceMinutes, recurrenceDays, recurrenceKind);
+      const created = addReminderSchedule(previous, title, dueAt, timeZone, descriptions[suggestionId] ?? suggestion.description, suggestion.id, now, recurrenceMinutes, recurrenceDays, recurrenceKind, notificationMethods[suggestionId] ?? "in_app");
       if (!created.ok) { setError(created.error); return previous; }
       setError("");
       return setScheduleSuggestionStatus(created.ws, suggestionId, "approved", now, created.job.id);
@@ -215,6 +216,12 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
               {recurrence === 10082 ? <label className="mt-2 block w-full text-xs font-semibold text-muted">Repeat every (minutes)<input type="number" min={5} max={10079} step={1} value={customIntervals[suggestion.id] ?? 30} onChange={event => setCustomIntervals(prev => ({ ...prev, [suggestion.id]: Number(event.target.value) }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg" /></label> : null}
               {recurrence === 10083 ? <p className="mt-2 w-full text-xs text-muted">Uses the same calendar day each month. Days 29–31 fall back to the last day of shorter months.</p> : null}
               {recurrence === 10084 ? <p className="mt-2 w-full text-xs text-muted">Uses the same month and day each year. February 29 falls back to February 28 in non-leap years.</p> : null}
+              <label className="mt-3 block w-full text-xs font-semibold text-muted">Notification method
+                <select value={notificationMethods[suggestion.id] ?? "in_app"} onChange={event => setNotificationMethods(prev => ({ ...prev, [suggestion.id]: event.target.value as "in_app" | "push" | "email" | "both" }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg">
+                  <option value="in_app">In-app only</option><option value="push">Push notification</option><option value="email">Email</option><option value="both">Push and email</option>
+                </select>
+              </label>
+              <p className="mt-1 w-full text-xs text-muted">Push and email also require an active, verified notification subscription in Settings. In-app reminders remain visible in your inbox.</p>
               <button type="button" disabled={ws.halted || !input} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" onClick={() => approve(suggestion.id)}>Approve reminder</button>
               <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-sm" disabled={!onAskAdrian} onClick={() => onAskAdrian?.([
                 "Review this schedule suggestion using the quoted source evidence.",
