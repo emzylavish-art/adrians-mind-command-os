@@ -119,6 +119,9 @@ try{
  });
  await runCheck(page,"nexus-owner-overview",async()=>{
   const nexus=page.getByTestId("command-nexus");await nexus.waitFor({timeout:40000});await nexus.getByText("Private account view",{exact:true}).waitFor();await nexus.getByText("Change stream connected",{exact:true}).waitFor({timeout:15000});
+  const kpiWidths=await nexus.locator(".nexus-stats > *").evaluateAll(items=>items.map(item=>item.getBoundingClientRect().width));
+  assert.equal(kpiWidths.length,4,"The Command Nexus must render four KPI cards");
+  assert.ok(kpiWidths.every(width=>width>=215),"KPI cards must not collapse below 215px");
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
   await nexus.getByText("Granted pages loaded",{exact:true}).waitFor();
   await page.waitForTimeout(900);await snap(page,"nexus-owner-desktop-overview");
