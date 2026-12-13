@@ -61,17 +61,17 @@ test("model review uses conversation summaries to retain older cross-chat source
     keywords: ["dentist", "appointment"], entities: ["Dentist"],
     recentMessageIds: ["older-119"], contentHash: "summary-hash", updatedAt: now,
   }];
-  let payload: { conversations: Array<{ chatId: string; summary: string }>; messages: Array<{ id: string }> } | null = null;
+  const captured: Array<{ conversations: Array<{ chatId: string; summary: string }>; messages: Array<{ id: string }> }> = [];
   await modelAssistScheduleDiscovery(workspace, now, { LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local" }, {
     isLocal: () => true,
     route: async input => {
-      payload = JSON.parse(input.prompt) as typeof payload;
+      captured.push(JSON.parse(input.prompt) as { conversations: Array<{ chatId: string; summary: string }>; messages: Array<{ id: string }> });
       return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
     },
   });
-  assert.equal(payload?.conversations[0]?.chatId, "chat-a");
-  assert.match(payload?.conversations[0]?.summary ?? "", /dentist appointment/);
-  assert.ok(payload?.messages.some(message => message.id === "older-119"), "summary-linked older message remains citeable");
+  assert.equal(captured[0]?.conversations[0]?.chatId, "chat-a");
+  assert.match(captured[0]?.conversations[0]?.summary ?? "", /dentist appointment/);
+  assert.ok(captured[0]?.messages.some(message => message.id === "older-119"), "summary-linked older message remains citeable");
 });
 
 test("explicit OpenRouter selection uses the configured free model and configured free fallback", async () => {
