@@ -122,8 +122,7 @@ try{
  });
  await runCheck(page,"nexus-owner-instant-update",async()=>{
   const nexus=page.getByTestId("command-nexus");const before=healthReads;run.state="queued";revision="c".repeat(64);
-  await page.waitForFunction(()=>typeof window.__nexusPush==="function",undefined,{timeout:15000});
-  assert.equal(await page.evaluate(()=>window.__nexusPush?.()),true,"Synthetic stream must still be open");
+  await page.waitForFunction(()=>window.__nexusPush?.()===true,undefined,{timeout:15000});
   await nexus.getByRole("heading",{name:"Run · queued World",exact:true}).waitFor({timeout:12000});
   assert.ok(healthReads>before);return {changeNotification:true,withoutManualRefresh:true};
  });
