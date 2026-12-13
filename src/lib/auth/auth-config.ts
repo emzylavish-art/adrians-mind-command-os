@@ -7,6 +7,7 @@ export type AuthDeploymentConfig = {
   clientId?: string;
   clientSecret?: string;
   databaseUrl?: string;
+  baseURL?: string;
   configured: boolean;
 };
 
@@ -26,12 +27,14 @@ export function resolveAuthDeployment(processEnv: NodeJS.ProcessEnv = process.en
   const clientId = read("GROK_AUTH_CLIENT_ID") ?? (workspacePreview ? PREVIEW_CLIENT_ID : undefined);
   const clientSecret = read("GROK_AUTH_CLIENT_SECRET");
   const databaseUrl = resolveDatabaseUrl(processEnv);
+  const baseURL = read("BETTER_AUTH_URL");
   return {
     workspacePreview,
     enabled,
     ...(clientId ? { clientId } : {}),
     ...(clientSecret ? { clientSecret } : {}),
     ...(databaseUrl ? { databaseUrl } : {}),
-    configured: enabled && Boolean(clientId && clientSecret) && (workspacePreview || Boolean(databaseUrl)),
+    ...(baseURL ? { baseURL } : {}),
+    configured: enabled && Boolean(clientId && clientSecret) && (workspacePreview || Boolean(databaseUrl && baseURL)),
   };
 }
