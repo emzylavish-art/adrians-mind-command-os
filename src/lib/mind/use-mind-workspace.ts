@@ -12,7 +12,7 @@ import { chooseServerSync } from "./sync";
 import { ACCOUNT_ATTACHMENT_ID, prepareAccountAttachments } from "./media/attachment-integrity";
 import type { Chat, Workspace } from "./types";
 import { accountWorkspaceKey, emptyWorkspace, mergeChatDeletionState, mergeMemoryState, loadWorkspaceForAccount, readWorkspaceRawForAccount, stampWorkspaceEdits } from "./workspace";
-import { refreshScheduleDiscovery, refreshScheduleDiscoveryForWorkspaceChanges } from "./schedule-intelligence";
+import { refreshScheduleDiscovery, refreshScheduleDiscoveryForWorkspaceChanges, updateScheduleDiscoverySettings } from "./schedule-intelligence";
 import { parseWorkspaceDeferred } from "./workspace-loader";
 import { applyWorkspaceImagePatches, createWorkspaceMediaLoader, type WorkspaceMediaProgress } from "./workspace-media-loader";
 import { mergeWorkspaceEdits } from "./workspace-edits";
@@ -22,7 +22,7 @@ function hasContent(ws: Workspace) {
   return ws.chats.length + ws.memories.length + ws.projects.length + ws.files.length + (ws.deletedMemoryIds?.length ?? 0) + (ws.deletedChatIds?.length ?? 0) + ws.audit.length + ws.agents.length > 0;
 }
 
-export function useMindWorkspace(userId: string | null = "dev-user", email: string | null = null, authLoading = false) {
+export function useMindWorkspace(userId: string | null = "dev-user", email: string | null = null, authLoading = false, activeChatId?: string | null) {
   const scope = useMemo(() => {
     const empty = emptyWorkspace();
     const images = accountImageStore(userId, async (id) => {
@@ -47,12 +47,26 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
       return { scope, workspace: stampWorkspaceEdits(current.workspace, indexed) };
     });
   }, [scope]);
+  const scheduleIndexInitializedRef = useRef(false);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready) {
+      scheduleIndexInitializedRef.current = false;
+      return;
+    }
+    const discovery = ws.scheduleDiscovery;
+    if (discovery?.settings.scope === "current_only" && activeChatId !== undefined) {
+      const desiredChatId = activeChatId ?? "";
+      if ((discovery.settings.currentChatId ?? "") !== desiredChatId) {
+        setWs(current => updateScheduleDiscoverySettings(current, { currentChatId: desiredChatId }));
+        return;
+      }
+    }
+    if (scheduleIndexInitializedRef.current) return;
+    scheduleIndexInitializedRef.current = true;
     // Initial owner-workspace hydration is the one full index pass; later changes
     // are reconciled incrementally by setWs above.
     setWs(current => refreshScheduleDiscovery(current));
-  }, [ready, setWs]);
+  }, [ready, activeChatId, ws.scheduleDiscovery?.settings.scope, ws.scheduleDiscovery?.settings.currentChatId, setWs]);
   const [syncNote, setSyncNote] = useState("Browser copy. Server copy has not been checked.");
   const [serverHeld, setServerHeld] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
