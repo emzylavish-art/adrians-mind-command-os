@@ -136,7 +136,7 @@ Use `mcp.remote` through the runner/MCP: action `list` discovers filtered tools;
 
 ## APEX engineering identity
 
-`APEX_ENGINEERING.md` is the canonical engineering identity and execution contract for AI coding assistants. The root `AGENTS.md` and host-specific instruction files require it to be read before substantial work. It defines scope locking, source-of-truth inspection, architecture-aware implementation, security, root-cause debugging, testing, Git/release boundaries, agent coordination, evidence standards and the mandatory completion report.
+`APEX_ENGINEERING.md` is the canonical engineering identity and execution contract for AI coding assistants. The root `AGENTS.md` and host-specific instruction files require it to be read before substantial work. The `team.agent.resolve` runtime also appends the complete contract to the Engineering specialist prompt and returns `APEX_ENGINEERING.md` as evidence, so the internal engineering agent receives the full policy rather than only a reminder to read it. It defines scope locking, source-of-truth inspection, architecture-aware implementation, security, root-cause debugging, testing, Git/release boundaries, agent coordination, evidence standards and the mandatory completion report.
 
 Host instruction files:
 - `AGENTS.md`: repository-wide compatible agent contract.
