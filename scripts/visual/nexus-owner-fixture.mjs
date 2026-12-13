@@ -83,6 +83,12 @@ try{
   const scene=nexus.locator(".nexus-scene");await scene.locator("canvas").waitFor();await page.waitForFunction(()=>Number(document.querySelector('[data-testid="nexus-canvas"]')?.dataset.geometryCount)>1);
   await nexus.getByText("granted Notion pages loaded",{exact:false}).waitFor();
   await page.waitForTimeout(900);await snap(page,"nexus-owner-desktop-overview");
+  await nexus.getByRole("button",{name:"2D map",exact:true}).click();
+  const fallback=nexus.getByTestId("nexus-2d-map");await fallback.waitFor();
+  assert.equal(await fallback.locator(".nexus-fallback-worlds button").count(),18,"2D map must expose all 18 worlds");
+  await fallback.getByRole("button",{name:"Return to 3D",exact:true}).click();
+  await fallback.waitFor({state:"detached"});
+  await page.waitForFunction(()=>document.querySelector(".nexus-scene")?.getAttribute("data-nexus-state")==="ready");
   // Verify the keyboard-accessible list using the authenticated owner fixture.
   // The unauthenticated transition suite must not expect private workspace records.
   await nexus.getByRole("button",{name:"List mode",exact:true}).click();
