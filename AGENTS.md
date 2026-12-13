@@ -12,6 +12,10 @@ This repository is the implementation source for Adrian's Mind Command OS and it
 - No code changes to production/main or deployment of consequential changes without owner authorization and successful validation. Work in a focused branch/preview where appropriate.
 - Do not report a tool, agent, provider, or deployment as active merely because its name appears in a registry, manifest, prompt, or source file. State evidence and limitations.
 
+## Mandatory APEX engineering gate
+
+Before any coding task, read `APEX_ENGINEERING.md`, frame the mission, and create/update a task record under `.apex/records/`. Every code, configuration, migration, hook, or workflow change must be listed in that record. In Codespaces the pre-commit hook runs `node scripts/apex-guard.mjs --staged` and blocks commits without a valid record. Run `npm run apex:guard` before committing. Pull requests run the `apex-engineering-gate` GitHub Actions check; repository administrators must make that exact check required in branch protection/rulesets for it to block merges. Hooks are local controls and can be bypassed; the required remote check is the merge enforcement boundary.
+
 ## Discover and use the team
 
 1. Read `team/manifest.json` for the canonical agent/tool contract and readiness states.
