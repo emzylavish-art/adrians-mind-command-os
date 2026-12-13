@@ -1,5 +1,5 @@
 /** Which optional auth plugins the live database can actually serve. */
-export type AuthSchemaSupport = { available: boolean; core: boolean; twoFactor: boolean; passkey: boolean };
+export type AuthSchemaSupport = { available: boolean; core: boolean; twoFactor: boolean; twoFactorPartial: boolean; passkey: boolean };
 
 export type AuthSchemaRow = {
   user_table: boolean;
@@ -33,10 +33,13 @@ select
 
 /** A missing column or table must keep the site usable instead of failing every session read. */
 export function authSchemaSupport(row: Partial<AuthSchemaRow> | null | undefined): AuthSchemaSupport {
+  const hasTwoFactorColumn = row?.two_factor_column === true;
+  const hasTwoFactorTable = row?.two_factor_table === true;
   return {
     available: row != null,
     core: row?.user_table === true && row?.session_table === true && row?.account_table === true && row?.verification_table === true,
-    twoFactor: row?.two_factor_column === true && row?.two_factor_table === true,
+    twoFactor: hasTwoFactorColumn && hasTwoFactorTable,
+    twoFactorPartial: hasTwoFactorColumn !== hasTwoFactorTable,
     passkey: row?.passkey_table === true,
   };
 }
@@ -48,6 +51,6 @@ export async function readAuthSchemaSupport(
     const result = await query(AUTH_SCHEMA_PROBE);
     return authSchemaSupport(result.rows?.[0]);
   } catch {
-    return { available: false, core: false, twoFactor: false, passkey: false };
+    return { available: false, core: false, twoFactor: false, twoFactorPartial: false, passkey: false };
   }
 }
