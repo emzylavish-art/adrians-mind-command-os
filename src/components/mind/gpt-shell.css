@@ -3660,6 +3660,9 @@ button[aria-pressed="true"] {
   left: 50%;
   right: auto;
   bottom: max(.75rem, env(safe-area-inset-bottom));
+body:has(.nexus-bottom-telemetry) .speak-float {
+  bottom: max(8rem, calc(7.5rem + env(safe-area-inset-bottom)));
+}
   transform: translateX(-50%);
   display: flex;
   align-items: center;
