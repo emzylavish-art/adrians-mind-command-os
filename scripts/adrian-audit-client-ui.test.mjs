@@ -480,6 +480,7 @@ test("AA070: Controls Bento exposes functional dashboard quick actions", () => {
   assert.match(commandNexus, /2D constellation/);
   assert.match(commandNexus, /setAnalysis\(true\)/);
   assert.match(commandNexus, /setGraphics\(false\)/);
+  assert.match(commandNexus, /setSupportOpen\(true\);setExpanded\(false\);setControlsOpen\(false\);requestAnimationFrame\(\(\)=>requestAnimationFrame/);
   assert.match(commandNexus, /setAnalysis\(false\);setGraphics\(true\);setControlsOpen\(false\);requestAnimationFrame/);
   assert.match(commandNexus, /nexus:open-2d-map/);
   assert.match(canvas, /addEventListener\("nexus:open-2d-map",open2d\)/);
