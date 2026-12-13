@@ -59,14 +59,22 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
     if (!dueAt) { setError("Enter a valid IANA time zone and date/time before approving this reminder."); return; }
     if (Date.parse(dueAt) <= Date.now()) { setError("Choose a future date and time before approving this reminder."); return; }
     const recurrenceChoice = recurrences[suggestionId] ?? 0;
-    const recurrenceMinutes = recurrenceChoice === 10081 ? 10_080 : recurrenceChoice === 10082 ? customIntervals[suggestionId] ?? 30 : recurrenceChoice;
+    const recurrenceMinutes = recurrenceChoice === 10081 ? 10_080 : recurrenceChoice === 10082 ? customIntervals[suggestionId] ?? 30
+      : recurrenceChoice === 10083 || recurrenceChoice === 10084 ? 1440 : recurrenceChoice;
     const recurrenceDays = recurrenceChoice === 10081 ? selectedWeekdays[suggestionId] ?? [] : [];
+    const recurrenceKind = recurrenceChoice === 10081 ? "selected_weekdays" as const
+      : recurrenceChoice === 10082 ? "interval" as const
+      : recurrenceChoice === 10083 ? "monthly" as const
+      : recurrenceChoice === 10084 ? "yearly" as const
+      : recurrenceChoice === 0 ? "once" as const
+      : recurrenceChoice === 1440 ? "daily" as const
+      : recurrenceChoice === 10080 ? "weekly" as const : "interval" as const;
     if (recurrenceChoice === 10081 && !recurrenceDays.length) { setError("Select at least one weekday for this reminder."); return; }
     const now = new Date().toISOString();
     const title = (titles[suggestionId] ?? suggestion.title).trim();
     if (!title) { setError("Give this reminder a title before approving it."); return; }
     setWs(previous => {
-      const created = addReminderSchedule(previous, title, dueAt, timeZone, descriptions[suggestionId] ?? suggestion.description, suggestion.id, now, recurrenceMinutes, recurrenceDays);
+      const created = addReminderSchedule(previous, title, dueAt, timeZone, descriptions[suggestionId] ?? suggestion.description, suggestion.id, now, recurrenceMinutes, recurrenceDays, recurrenceKind);
       if (!created.ok) { setError(created.error); return previous; }
       setError("");
       return setScheduleSuggestionStatus(created.ws, suggestionId, "approved", now, created.job.id);
@@ -200,7 +208,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
             <div className="mt-3 flex flex-wrap gap-2">
               <label className="mt-3 block text-xs font-semibold text-muted">Repeat
                 <select aria-label={"Reminder recurrence for " + suggestion.title} value={recurrence} onChange={event => setRecurrences(prev => ({ ...prev, [suggestion.id]: Number(event.target.value) }))} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg">
-                  <option value={0}>Does not repeat</option><option value={60}>Every hour</option><option value={1440}>Every day</option><option value={10080}>Every week</option><option value={10081}>Selected weekdays</option><option value={10082}>Custom interval</option>
+                  <option value={0}>Does not repeat</option><option value={60}>Every hour</option><option value={1440}>Every day</option><option value={10080}>Every week</option><option value={10081}>Selected weekdays</option><option value={10083}>Every month</option><option value={10084}>Every year</option><option value={10082}>Custom interval</option>
                 </select>
               </label>
               {recurrence === 10081 ? <fieldset className="mt-2 w-full rounded-panel border border-line p-2"><legend className="px-1 text-xs font-semibold text-muted">Repeat on</legend><div className="flex flex-wrap gap-3">{WEEKDAY_OPTIONS.map(day => <label key={day.value} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={days.includes(day.value)} onChange={event => setSelectedWeekdays(prev => ({ ...prev, [suggestion.id]: event.target.checked ? [...new Set([...(prev[suggestion.id] ?? []), day.value])].sort((a,b) => a-b) : (prev[suggestion.id] ?? []).filter(value => value !== day.value) }))} />{day.label}</label>)}</div></fieldset> : null}
