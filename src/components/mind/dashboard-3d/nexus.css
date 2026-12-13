@@ -248,3 +248,5 @@
 .nexus-root .nexus-stat strong,.nexus-root .nexus-panel-number,.nexus-root .nexus-coverage-row small,.nexus-root .nexus-weather-foot,.nexus-root .nexus-telemetry-table{font-variant-numeric:tabular-nums}
 .nexus-root .nexus-tag,.nexus-root .nexus-status-pill,.nexus-root .nexus-node-label small{white-space:nowrap}
 .nexus-root svg{flex-shrink:0}
+
+.nexus-root .nexus-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr))}
