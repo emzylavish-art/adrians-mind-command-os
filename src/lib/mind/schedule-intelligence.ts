@@ -144,9 +144,6 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     modelName: cleanText(value.modelName, 120) || null,
     modelError: cleanText(value.modelError, 300) || null,
   };
-  // In-memory workspaces are already normalized; preserve their nested references
-  // so partial indexing can reuse untouched entries without allocating replacements.
-  try { if (JSON.stringify(normalized) === JSON.stringify(value)) return value as ScheduleDiscoveryState; } catch { /* sanitize non-serializable input below */ }
   return normalized;
 }
 
