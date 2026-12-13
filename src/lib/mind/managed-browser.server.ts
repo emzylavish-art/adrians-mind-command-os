@@ -103,6 +103,16 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
     if (row && input.action === "start") return { failure: result(200, { session: apiSession(row) }) } as const;
     if (input.action === "start" && target) {
       await tx.query("insert into mind_snapshot(user_id,payload) values($1,'{}'::jsonb) on conflict do nothing", [owner]);
+      if (options.allowOwnerApprovedOrigins) {
+        // The API key was read before this transaction. Reconfirm its owner row
+        // under the account lock so a concurrent disconnect cannot start a
+        // remote session with a credential that has already been removed.
+        const credential = await tx.query<{ user_id: string }>(
+          "select user_id from mind_hyperbrowser_credentials where user_id=$1 for update",
+          [owner],
+        );
+        if (!credential.length) return { failure: error(409, "Hyperbrowser was disconnected. Reconnect before starting a browser session.") } as const;
+      }
       const active = await tx.query("select session_id from mind_managed_browser_control where user_id=$1 and phase<>'closed' and expires_at>now() limit 1", [owner]);
       if (active.length) return { failure: error(409, "Close or recover your existing browser session first.") } as const;
       await tx.query("delete from mind_managed_browser_control where user_id=$1 and session_id in (select session_id from mind_managed_browser_control where user_id=$1 order by expires_at desc offset 15)", [owner]);
