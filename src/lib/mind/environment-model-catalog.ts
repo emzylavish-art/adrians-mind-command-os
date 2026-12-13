@@ -1,7 +1,7 @@
 import { readModelCapabilityRegistry, type ModelCapabilities, type ModelCapabilityRegistry } from "./model-capabilities.ts";
 import { validCatalogModelId } from "./provider-catalog.ts";
 
-export const ENVIRONMENT_PROVIDERS = ["grok", "groq", "openai", "anthropic", "gemini", "openrouter", "ollama"] as const;
+export const ENVIRONMENT_PROVIDERS = ["grok", "openai", "anthropic", "gemini", "openrouter", "ollama"] as const;
 export type EnvironmentProvider = typeof ENVIRONMENT_PROVIDERS[number];
 export const MODEL_CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
 export type EnvironmentModelCatalog = {
