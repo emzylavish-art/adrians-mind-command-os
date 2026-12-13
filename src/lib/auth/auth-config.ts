@@ -1,0 +1,37 @@
+import { resolveDatabaseUrl, isWorkspacePreview } from "../env.server.ts";
+import { PREVIEW_CLIENT_ID } from "./preview.ts";
+
+export type AuthDeploymentConfig = {
+  workspacePreview: boolean;
+  enabled: boolean;
+  clientId?: string;
+  clientSecret?: string;
+  databaseUrl?: string;
+  configured: boolean;
+};
+
+/**
+ * Resolve the only supported auth modes.
+ * - Workspace preview may use the public preview client id, but its secret must
+ *   be injected at runtime; no client secret is committed to source.
+ * - Hosted deployments require per-app credentials and durable Postgres.
+ */
+export function resolveAuthDeployment(processEnv: NodeJS.ProcessEnv = process.env): AuthDeploymentConfig {
+  const read = (key: string): string | undefined => {
+    const value = processEnv[key]?.trim();
+    return value || undefined;
+  };
+  const workspacePreview = isWorkspacePreview(processEnv);
+  const enabled = read("VITE_AUTH_ENABLED")?.toLowerCase() !== "false";
+  const clientId = read("GROK_AUTH_CLIENT_ID") ?? (workspacePreview ? PREVIEW_CLIENT_ID : undefined);
+  const clientSecret = read("GROK_AUTH_CLIENT_SECRET");
+  const databaseUrl = resolveDatabaseUrl(processEnv);
+  return {
+    workspacePreview,
+    enabled,
+    ...(clientId ? { clientId } : {}),
+    ...(clientSecret ? { clientSecret } : {}),
+    ...(databaseUrl ? { databaseUrl } : {}),
+    configured: enabled && Boolean(clientId && clientSecret) && (workspacePreview || Boolean(databaseUrl)),
+  };
+}
