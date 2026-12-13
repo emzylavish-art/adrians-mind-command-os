@@ -38,7 +38,6 @@ try {
     reducedMotion: "reduce",
     args: ["--window-size=1024,768", `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   });
-  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker", { timeout: 15_000 });
   const name = "chat-interrupted";
   const count = 500;
   const chatId = "fixture-chat";
@@ -58,6 +57,9 @@ try {
   const ready = (tab) => tab.locator('#mind-workspace[data-workspace-ready="true"]');
   const warmup = context.pages()[0] ?? await context.newPage();
   await warmup.goto(origin, { waitUntil: "domcontentloaded" });
+  // Loading the isolated app page gives Chromium a normal tab before we
+  // inspect the MV3 extension worker; it may not be running at context return.
+  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker", { timeout: 15_000 });
   try {
     await ready(warmup).waitFor({ timeout: 15_000 });
   } catch {
