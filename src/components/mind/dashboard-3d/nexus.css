@@ -240,7 +240,7 @@
 .nexus-root .nexus-panel,.nexus-root .nexus-stat,.nexus-root .nexus-scene,.nexus-root .nexus-record-panel{border-radius:var(--nx-radius-panel)}
 .nexus-root button,.nexus-root input,.nexus-root select,.nexus-root .nexus-action{border-radius:var(--nx-radius-control)}
 .nexus-root .nexus-status-pill,.nexus-root .nexus-tag,.nexus-root .nexus-freshness,.nexus-root .nexus-record-icon{border-radius:var(--nx-radius-pill)}
-.nexus-root .nexus-panel,.nexus-root .nexus-stat,.nexus-root .nexus-record-panel{border-color:var(--nx-border-subtle)}
+.nexus-root .nexus-panel,.nexus-root .nexus-record-panel{border-color:var(--nx-border-subtle)}
 .nexus-root button:hover,.nexus-root .nexus-action:hover{border-color:var(--nx-border-hover)}
 .nexus-root button[aria-pressed=true],.nexus-root .nexus-primary{border-color:var(--nx-border-active)}
 .nexus-root .nexus-kicker,.nexus-root .nexus-micro{font-size:11px;line-height:1.35}
