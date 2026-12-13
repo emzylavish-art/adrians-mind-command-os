@@ -67,7 +67,7 @@ export function validateWorkspaceProfile(profile: WorkspaceProfile): string | un
 }
 
 export function formatProfileDate(dateKey: string, profile: WorkspaceProfile): string {
-  const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(dateKey);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
   if (!match) return dateKey;
   const [, year, month, day] = match;
   if (profile.dateFormat === "YYYY-MM-DD") return year + "-" + month + "-" + day;
