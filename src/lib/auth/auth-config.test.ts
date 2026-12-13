@@ -29,7 +29,7 @@ test("hosted deployments require per-app credentials and durable Postgres", () =
   assert.equal(missingDatabase.configured, false);
   const missingBaseURL = resolveAuthDeployment({
     ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
-    DATABASE_URL: "postgres://db.example.test/mind", BETTER_AUTH_URL: "https://adrians-mind.vercel.app",
+    DATABASE_URL: "postgres://db.example.test/mind",
   });
   assert.equal(missingBaseURL.configured, false);
 
