@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addReminderSchedule, runDueSchedules } from "./fleet.ts";
+import { addReminderSchedule, runDueSchedules, updateReminderSchedule } from "./fleet.ts";
 import { emptyWorkspace } from "./workspace.ts";
 
 test("approved one-time reminders execute without an agent and emit an in-app activity receipt", () => {
@@ -59,4 +59,57 @@ test("reminder creation rejects conflicting active schedule times", () => {
   const conflict = addReminderSchedule(first.ws, "Send the invoice", "2026-12-11T11:03:00.000Z", "UTC", "", "suggestion-2", now);
   assert.equal(conflict.ok, false);
   if (!conflict.ok) assert.match(conflict.error, /schedule is due within five minutes/i);
+});
+
+test("editing an approved reminder preserves its identity and delivery history", () => {
+  const now = "2026-12-11T10:00:00.000Z";
+  const dueAt = "2026-12-11T11:00:00.000Z";
+  const created = addReminderSchedule(emptyWorkspace(), "Call the dentist", dueAt, "UTC", "Original details.", "suggestion-edit", now);
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const delivered = runDueSchedules(created.ws, dueAt, "hosted-worker");
+  const edit = updateReminderSchedule(delivered, created.job.id, {
+    name: "Call the dentist again",
+    reminderText: "Ask about the follow-up appointment.",
+    dueAt: "2026-12-14T15:30:00.000Z",
+    timeZone: "America/New_York",
+    recurrenceMinutes: 10_080,
+    recurrenceKind: "weekly",
+    notificationMethod: "push",
+  }, "2026-12-12T10:00:00.000Z");
+  assert.equal(edit.ok, true);
+  if (!edit.ok) return;
+  assert.equal(edit.job.id, created.job.id);
+  assert.equal(edit.job.name, "Call the dentist again");
+  assert.equal(edit.job.enabled, true);
+  assert.equal(edit.job.oneTime, false);
+  assert.equal(edit.job.notificationMethod, "push");
+  assert.equal(edit.job.occurrences?.length, 1);
+  assert.equal(edit.job.lastRunAt, dueAt);
+  assert.equal(edit.job.occurrences?.[0]?.state, "completed");
+  assert.equal(edit.ws.schedules.length, 1);
+});
+
+test("reminder editing rejects invalid times, time zones, weekday anchors and schedule conflicts", () => {
+  const now = "2026-12-11T10:00:00.000Z";
+  const created = addReminderSchedule(emptyWorkspace(), "First", "2026-12-11T11:00:00.000Z", "UTC", "", "first", now);
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const base = {
+    name: "First edited",
+    reminderText: "",
+    dueAt: "2026-12-14T15:30:00.000Z",
+    timeZone: "UTC",
+    recurrenceMinutes: 10_080,
+    recurrenceKind: "selected_weekdays" as const,
+    recurrenceDays: [1],
+    notificationMethod: "in_app" as const,
+  };
+  assert.equal(updateReminderSchedule(created.ws, created.job.id, { ...base, dueAt: "2026-12-10T10:00:00.000Z" }, now).ok, false);
+  assert.equal(updateReminderSchedule(created.ws, created.job.id, { ...base, timeZone: "Not/AZone" }, now).ok, false);
+  assert.equal(updateReminderSchedule(created.ws, created.job.id, { ...base, dueAt: "2026-12-15T15:30:00.000Z" }, now).ok, false);
+  const second = addReminderSchedule(created.ws, "Second", "2026-12-14T15:32:00.000Z", "UTC", "", "second", now);
+  assert.equal(second.ok, true);
+  if (!second.ok) return;
+  assert.equal(updateReminderSchedule(second.ws, created.job.id, { ...base, recurrenceKind: "once", recurrenceMinutes: 0, recurrenceDays: [] }, now).ok, false);
 });
