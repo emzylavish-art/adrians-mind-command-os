@@ -5,10 +5,10 @@
  * URL, which can't be pre-registered per app. The broker instead exposes ONE
  * shared "preview" client that accepts any
  * `https://*.grok-sandbox.com/api/auth/oauth2/callback/*`
- * (broker: `app-builder-deployer/auth/src/preview-oauth.ts`). Baking it here lets
- * the live preview do REAL sign-in — no demo/mock users — with no platform
- * injection. When deployed the deployer injects a per-app
- * `GROK_AUTH_*` that overrides these (see `server.ts`).
+ * (broker: `app-builder-deployer/auth/src/preview-oauth.ts`). The client id is
+ * public; the matching client secret is injected by the sandbox runtime and is
+ * never committed here. Hosted deployments require their own per-app
+ * `GROK_AUTH_*` credentials (see `server.ts`).
  *
  * The preview client secret is NEVER committed here. Inject
  * `GROK_AUTH_CLIENT_SECRET` into the sandbox runtime; without it, preview sign-in
