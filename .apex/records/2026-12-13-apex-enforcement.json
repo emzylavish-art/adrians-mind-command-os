@@ -11,10 +11,11 @@
     "The pre-commit hook invokes the same executable guard for staged additions, modifications, renames, and deletions.",
     "GitHub Actions runs a stable apex-engineering-gate check on pull requests, main pushes, and manual dispatches using commit comparisons rather than an empty runner index.",
     "Regression tests cover instruction files, schema validation, exact file coverage, stale records, and deleted paths.",
-    "The task record itself is metadata and is not incorrectly listed as a changed engineering source file."
+    "The task record itself is metadata and is not incorrectly listed as a changed engineering source file.",
+    "Pull-request validation requires the task record to be modified in the latest commit, preventing reuse after later code changes."
   ],
   "implementation": {
-    "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring; hardened deletion detection, instruction-file coverage, record schema/exactness, and workflow dispatch validation.",
+    "summary": "Added executable guard and unit tests, pre-commit hook and Codespaces hook installation, npm commands, GitHub Actions PR gate, and agent/operator instruction wiring; hardened deletion detection, instruction-file coverage, record schema/exactness, and workflow dispatch validation. The PR validator also requires the record to be refreshed in the final commit.",
     "files": [
       "scripts/apex-guard.mjs",
       "scripts/apex-guard.test.mjs",
@@ -38,7 +39,8 @@
     "bash -n tools/bootstrap/install-github-workspace.sh — GitHub Actions syntax check",
     "sh -n .githooks/pre-commit — GitHub Actions syntax check",
     "Node package.json script assertion — GitHub Actions syntax check",
-    "Remote GitHub file readback and final-head check-run inspection"
+    "Remote GitHub file readback and final-head check-run inspection",
+    "Latest-commit task-record freshness validation — APEX PR gate"
   ],
   "risks": "A local Git hook can be deliberately bypassed. The GitHub Actions status check only becomes a hard merge blocker after a repository administrator configures the exact apex-engineering-gate check as required in branch protection/rulesets. Connected GitHub permissions have not allowed branch-protection administration. Repository instructions cannot compel arbitrary hosted models that ignore them or are not using this repository."
 }
