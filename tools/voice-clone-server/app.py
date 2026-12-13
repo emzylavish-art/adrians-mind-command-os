@@ -53,8 +53,11 @@ def build_backend() -> VoiceCloneBackend:
         return CosyVoice3Backend()
     if kind in ("voxcpm2", "vox-cpm2"):
         return VoxCPM2Backend()
+    if kind in ("pocket-tts", "pocket_tts"):
+        from backends.pocket_tts import PocketTTSBackend
+        return PocketTTSBackend()
     raise RuntimeError(
-        f"Unknown VOICE_CLONE_BACKEND={kind!r}. Use auto | qwen3-tts | kokoro | chatterbox | cosyvoice3 | voxcpm2 | mock."
+        f"Unknown VOICE_CLONE_BACKEND={kind!r}. Use auto | qwen3-tts | kokoro | chatterbox | cosyvoice3 | voxcpm2 | pocket-tts | mock."
     )
 
 
@@ -145,6 +148,8 @@ def tts(body: TtsRequest, _: None = Depends(require_api_token)):
         raise HTTPException(status_code=404, detail="voice not found") from None
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if len(audio) > 4_000_000:
         raise HTTPException(status_code=500, detail="tts too large")
     return Response(content=audio, media_type=mime)
