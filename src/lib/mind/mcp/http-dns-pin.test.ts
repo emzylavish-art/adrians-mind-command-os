@@ -40,6 +40,20 @@ describe("MCP DNS rebinding guard (resolve + pin)", () => {
       "172.16.0.1",
       "192.168.0.1",
       "100.64.1.1",
+      "192.0.0.1",
+      "192.0.2.1",
+      "192.88.99.1",
+      "198.18.0.1",
+      "198.51.100.1",
+      "203.0.113.1",
+      "2001:0::1",
+      "2001:2::1",
+      "2001:10::1",
+      "2001:20::1",
+      "2001:db8::1",
+      "2002::1",
+      "64:ff9b:1::1",
+      "100::1",
       "169.254.169.254",
       "::1",
       "fc00::1",
@@ -80,7 +94,7 @@ describe("MCP DNS rebinding guard (resolve + pin)", () => {
     const lookup: DnsLookupFn = async () => {
       lookups += 1;
       // Classic rebinding dual answer: first public, second private.
-      return ["203.0.113.10", "127.0.0.1"];
+      return ["1.1.1.1", "127.0.0.1"];
     };
     const called = await callRegistryTool({
       userId: "dns-owner",
@@ -98,7 +112,7 @@ describe("MCP DNS rebinding guard (resolve + pin)", () => {
 
   it("after a public pin, a second DNS answer is never consulted for the socket (pin sticky)", async () => {
     let calls = 0;
-    const answers: string[][] = [["203.0.113.50"], ["169.254.169.254"]];
+    const answers: string[][] = [["1.1.1.1"], ["169.254.169.254"]];
     const lookup: DnsLookupFn = async () => {
       const next = answers[Math.min(calls, answers.length - 1)]!;
       calls += 1;
@@ -107,12 +121,12 @@ describe("MCP DNS rebinding guard (resolve + pin)", () => {
     const first = await resolveAndPinMcpHostname("sticky.example", lookup);
     assert.equal(first.ok, true);
     if (!first.ok) return;
-    assert.equal(first.pinnedAddress, "203.0.113.50");
+    assert.equal(first.pinnedAddress, "1.1.1.1");
     // A later resolve that would rebind must not change the already-chosen pin;
     // callers must keep using first.pinnedAddress (pinnedHttpFetch locks lookup).
     const second = await resolveAndPinMcpHostname("sticky.example", lookup);
     assert.equal(second.ok, false);
-    assert.equal(first.pinnedAddress, "203.0.113.50");
+    assert.equal(first.pinnedAddress, "1.1.1.1");
     assert.equal(calls, 2);
   });
 });
