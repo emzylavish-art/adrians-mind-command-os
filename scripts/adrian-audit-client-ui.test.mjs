@@ -382,3 +382,15 @@ test("AA061: Operations chart exposes 6h, 12h and 24h controls with an SVG cross
   assert.match(commandNexus, /strokeDasharray="4 4"/);
   assert.match(styles, /\.nexus-operations-svg/);
 });
+
+
+test("AA062: Command Nexus restores and writes world, filter and view mode in URL state", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  assert.match(commandNexus, /searchParams\.get\("nexusWorld"\)/);
+  assert.match(commandNexus, /searchParams\.get\("nexusState"\)/);
+  assert.match(commandNexus, /searchParams\.get\("nexusView"\)/);
+  assert.match(commandNexus, /searchParams\.set\("nexusWorld",world\)/);
+  assert.match(commandNexus, /searchParams\.set\("nexusState",filter\)/);
+  assert.match(commandNexus, /searchParams\.set\("nexusView",graphics\?"spatial":"list"\)/);
+  assert.match(commandNexus, /addEventListener\("popstate",applyUrlState\)/);
+});
