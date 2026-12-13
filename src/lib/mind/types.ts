@@ -270,7 +270,7 @@ export type ScheduleSuggestion = {
   createdAt: string; updatedAt: string; snoozedUntil?: string; scheduleId?: string;
 };
 export type ScheduleDiscoverySettings = {
-  scope: ScheduleDiscoveryScope; selectedChatIds: string[]; excludedChatIds: string[];
+  scope: ScheduleDiscoveryScope; selectedChatIds: string[]; selectedProjectIds: string[]; excludedChatIds: string[];
   /** Explicit active conversation for current_only; null fails closed. */
   currentChatId: string | null;
   reviewIntervalMinutes: number; timeZone: string; modelAssisted: boolean;
