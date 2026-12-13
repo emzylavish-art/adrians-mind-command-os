@@ -186,7 +186,10 @@ function createAuth() {
     ? Promise.reject(new Error("Hosted Better Auth requires a canonical URL and durable Postgres; sign-in is disabled until deployment configuration is complete."))
     : databaseUrl && "query" in database
       ? readAuthSchemaSupport((sql) => database.query(sql))
-      : ensureDbReady().then((): AuthSchemaSupport => ({ available: true, core: true, twoFactor: true, twoFactorPartial: false, passkey: true }));
+      : ensureDbReady().then(async () => {
+      const sql = await getSql();
+      return readAuthSchemaSupport((query) => sql.query(query));
+    });
   return schemaPromise.then((schema) => {
     activeAuthSchema = schema;
     if (databaseUrl && (!schema.available || !schema.core || schema.twoFactorPartial)) {
