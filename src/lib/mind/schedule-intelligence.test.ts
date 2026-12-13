@@ -145,7 +145,7 @@ test("incremental indexing removes deleted or newly excluded conversation source
   assert.equal(deleted.scheduleDiscovery?.index.some(entry => entry.chatId === "chat-b"), false);
   assert.equal(deleted.scheduleDiscovery?.summaries.some(summary => summary.chatId === "chat-b"), false);
   const archived = { ...firstChat, archived: true };
-  const excluded = refreshScheduleDiscoveryForChats({ ...indexed, chats: [firstChat, archived] }, ["chat-a"], "2026-12-11T10:30:00.000Z");
+  const excluded = refreshScheduleDiscoveryForChats({ ...indexed, chats: [archived, secondChat] }, ["chat-a"], "2026-12-11T10:30:00.000Z");
   assert.equal(excluded.scheduleDiscovery?.index.some(entry => entry.chatId === "chat-a"), false);
   assert.equal(excluded.scheduleDiscovery?.index.some(entry => entry.chatId === "chat-b"), true);
 });
