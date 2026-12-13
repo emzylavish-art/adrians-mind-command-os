@@ -370,3 +370,15 @@ test("AA060: evidence filtering uses a dark, keyboard-dismissible menu instead o
   assert.match(styles, /\.nexus-select-menu/);
   assert.doesNotMatch(commandNexus, /<select aria-label="Filter by evidence"/);
 });
+
+
+test("AA061: Operations chart exposes 6h, 12h and 24h controls with an SVG crosshair", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /setOpsWindow\(hours\)/);
+  assert.match(commandNexus, /aria-label="Operations chart time window"/);
+  assert.match(commandNexus, /className="nexus-operations-svg"/);
+  assert.match(commandNexus, /setOpsHover\(/);
+  assert.match(commandNexus, /strokeDasharray="4 4"/);
+  assert.match(styles, /\.nexus-operations-svg/);
+});
