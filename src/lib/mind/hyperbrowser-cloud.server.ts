@@ -64,7 +64,7 @@ export async function readOwnerHyperbrowserApiKey(owner: string, deps: Hyperbrow
   }
 }
 
-/** Persists the secret encrypted and verifies a same-owner readback before returning success. */
+/** Persists an owner key transactionally; active sessions cannot lose their stop credential. */
 export async function saveOwnerHyperbrowserApiKey(
   owner: string, value: string, deps: HyperbrowserKeyDependencies = {},
 ): Promise<HyperbrowserKeySaveResult> {
@@ -74,18 +74,39 @@ export async function saveOwnerHyperbrowserApiKey(
   const secret = connectorTokenSecretStatus(deps.secret);
   if (!secret.ok) return { ok: false, error: "Credential encryption is not configured. Nothing was saved." };
   try {
-    const encrypted = encryptSecret(key, secret.secret).ciphertext;
     const sql = await credentialSql(deps);
-    await sql.query("insert into mind_snapshot(user_id,payload) values($1,'{}'::jsonb) on conflict do nothing", [owner]);
-    await sql.query(
-      `insert into mind_hyperbrowser_credentials(user_id,api_key_enc,updated_at)
-       values($1,$2,now())
-       on conflict(user_id) do update set api_key_enc=excluded.api_key_enc,updated_at=excluded.updated_at`,
-      [owner, encrypted],
-    );
-    return await readOwnerHyperbrowserApiKey(owner, deps) === key
-      ? { ok: true }
-      : { ok: false, error: "The encrypted key could not be confirmed after saving." };
+    if (!sql.transaction) return { ok: false, error: "Hyperbrowser keys require transactional storage. Nothing was saved." };
+    return await sql.transaction(async tx => {
+      await tx.query("insert into mind_snapshot(user_id,payload) values($1,'{}'::jsonb) on conflict do nothing", [owner]);
+      // Match the browser-start/disconnect lock order to prevent key rotation
+      // from racing a session claim or removing the credential needed to stop it.
+      await tx.query("insert into mind_control(user_id,halted) values($1,false) on conflict do nothing", [owner]);
+      await tx.query("select user_id from mind_control where user_id=$1 for update", [owner]);
+      const [existing] = await tx.query<SecretRow>(
+        "select api_key_enc from mind_hyperbrowser_credentials where user_id=$1 for update",
+        [owner],
+      );
+      const existingKey = existing?.api_key_enc ? decryptSecret(existing.api_key_enc, secret.secret) : null;
+      const active = await tx.query<{ session_id: string }>(
+        "select session_id from mind_managed_browser_control where user_id=$1 and phase<>'closed' and expires_at>now() limit 1",
+        [owner],
+      );
+      if (active.length) {
+        return existingKey === key
+          ? { ok: true }
+          : { ok: false, error: "Close the active browser session before changing its Hyperbrowser key." };
+      }
+      const encrypted = encryptSecret(key, secret.secret).ciphertext;
+      await tx.query(
+        `insert into mind_hyperbrowser_credentials(user_id,api_key_enc,updated_at)
+         values($1,$2,now())
+         on conflict(user_id) do update set api_key_enc=excluded.api_key_enc,updated_at=excluded.updated_at`,
+        [owner, encrypted],
+      );
+      return await readOwnerHyperbrowserApiKey(owner, { sql: tx, secret: secret.secret }) === key
+        ? { ok: true }
+        : { ok: false, error: "The encrypted key could not be confirmed after saving." };
+    });
   } catch {
     return { ok: false, error: "The encrypted key could not be saved for this account." };
   }
