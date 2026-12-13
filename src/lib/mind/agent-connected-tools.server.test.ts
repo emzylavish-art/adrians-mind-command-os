@@ -350,3 +350,39 @@ describe("connected capability live revocation gates", () => {
     assert.match(result.text, /stopped before the connected tool ran/);
   });
 });
+
+  it("stops if cancellation arrives while the fresh permission read is in flight", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    let releaseRefresh!: () => void;
+    let markRefreshStarted!: () => void;
+    const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    const refreshStarted = new Promise<void>((resolve) => { markRefreshStarted = resolve; });
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async (_db, owner) => {
+        assert.equal(owner, "owner-a");
+        listings++;
+        if (listings === 2) {
+          markRefreshStarted();
+          await refreshGate;
+        }
+        return [saved];
+      },
+      call: async () => {
+        calls++;
+        throw new Error("A cancelled refresh must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const controller = new AbortController();
+    const running = tools[0]!.run({ query: "unread" }, controller.signal);
+    await refreshStarted;
+    controller.abort();
+    releaseRefresh();
+    const result = await running;
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /stopped before the connected tool ran/);
+  });
