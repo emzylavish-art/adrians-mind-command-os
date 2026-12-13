@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "team" / "remote_mcp.json"
 NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,80}$")
 MAX_RESPONSE = 2_000_000
+MAX_REQUEST = 1_000_000
 MAX_TIMEOUT = 120
 
 
@@ -148,11 +149,13 @@ def _post(url, token, payload, timeout=30, request_headers=None, return_metadata
     hostname = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
     if hostname.endswith((".localhost", ".local", ".internal")) or hostname in {"localhost", "metadata.google.internal"}:
         raise RemoteMCPError("Local and internal remote MCP hostnames are refused.")
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    if len(body) > MAX_REQUEST:
+        raise RemoteMCPError("Remote MCP request exceeded the 1 MB limit.")
     pinned = _resolve_public_address(hostname, port)
     path = parsed.path or "/"
     if parsed.query:
         path += "?" + parsed.query
-    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     if token:
         headers["Authorization"] = "Bearer " + token
