@@ -144,14 +144,3 @@ export function dashboardLoginSearch(): { next: "/dashboard" } {
   return { next: "/dashboard" };
 }
 
-/** Owner-broker Google/X are usable only when real GROK_AUTH_* env is set. */
-export function isOwnerBrokerConfigured(env: {
-  VITE_AUTH_ENABLED?: string;
-  GROK_AUTH_CLIENT_ID?: string;
-  GROK_AUTH_CLIENT_SECRET?: string;
-}): boolean {
-  if ((env.VITE_AUTH_ENABLED ?? "").trim() === "false") return false;
-  const id = (env.GROK_AUTH_CLIENT_ID ?? "").trim();
-  const secret = (env.GROK_AUTH_CLIENT_SECRET ?? "").trim();
-  return Boolean(id && secret);
-}
