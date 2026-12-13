@@ -106,7 +106,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
           <select aria-label="Model-assisted review interval" disabled={!state.settings.modelAssisted} value={state.settings.reviewIntervalMinutes} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm font-normal text-fg disabled:opacity-60" onChange={event => setWs(prev => updateScheduleDiscoverySettings(prev, { reviewIntervalMinutes: Number(event.target.value) }))}>
             <option value="60">Every hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Daily</option>
           </select>
-          <span className="text-xs font-normal text-muted">Enable model-assisted semantic review below to use this interval. Failed or unavailable reviews retry after a 15-minute cooldown.</span>
+          <span className="text-xs font-normal text-muted">Enable model-assisted semantic review below to use this interval. Failed or unavailable reviews observe a 15-minute minimum cooldown; the next retry waits for the next hourly worker pass.</span>
         </label>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
