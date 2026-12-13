@@ -193,7 +193,7 @@ def _post(url, token, payload, timeout=30, request_headers=None, return_metadata
     if not raw:
         message = None
     elif "text/event-stream" in content_type:
-        message = _parse_sse_message(raw)
+        message = _parse_sse_message(raw, payload.get("id"))
     else:
         try:
             message = json.loads(raw)
@@ -213,7 +213,7 @@ def _post(url, token, payload, timeout=30, request_headers=None, return_metadata
     return (result, session_headers) if return_metadata else result
 
 
-def _parse_sse_message(raw):
+def _parse_sse_message(raw, expected_id=None):
     try:
         body = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -230,7 +230,8 @@ def _parse_sse_message(raw):
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise RemoteMCPError("Remote MCP returned invalid event-stream JSON.") from None
         if isinstance(message, dict) and "id" in message:
-            return message
+            if expected_id is None or message.get("id") == expected_id:
+                return message
     raise RemoteMCPError("Remote MCP event stream contained no matching JSON-RPC response.")
 
 
