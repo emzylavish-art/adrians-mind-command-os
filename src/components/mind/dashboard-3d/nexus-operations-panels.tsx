@@ -5,7 +5,7 @@ import type { OperationalHealth } from "@/lib/mind/dashboard/operational-health"
 
 type Coverage = { world: string; loaded: number; known: number; observed: number; active: number; attention: number; saved: number; unknown: number };
 type Bin = { total: number; acknowledged: number; failed: number; unknown: number };
-const stateColor: Record<NexusState, string> = { observed: "#10b981", active: "#22d3ee", attention: "#f59e0b", unavailable: "#f43f5e", unknown: "#94a3b8", saved: "#60a5fa" };
+const stateColor: Record<NexusState, string> = { observed: "#22d3ee", active: "#10b981", attention: "#f59e0b", unavailable: "#f43f5e", unknown: "#94a3b8", saved: "#22d3ee" };
 
 export function NexusOperationsPanels({ history, generatedAt, coverage, onNavigate }: {
   history: OperationalHealth["history"];
@@ -63,10 +63,12 @@ export function NexusOperationsPanels({ history, generatedAt, coverage, onNaviga
   </div>;
 }
 
-export function NexusBottomTelemetry({ attention, totalRecords, knowledge, usage, checkedAt, onNavigate, onRefreshKnowledge }: {
+export function NexusBottomTelemetry({ attention, totalRecords, knowledge, usage, checkedAt, freshness, onNavigate, onReviewAttention, onRefreshKnowledge }: {
   attention: number; totalRecords: number; knowledge: string; usage: string; checkedAt: string;
-  onNavigate: (id: string) => void; onRefreshKnowledge: () => void;
+  freshness: { snapshot: string; knowledge: string; updates: string };
+  onNavigate: (id: string) => void; onReviewAttention: () => void; onRefreshKnowledge: () => void;
 }) {
+  const [freshnessOpen, setFreshnessOpen] = useState(false);
   const attentionShare = totalRecords ? Math.min(1, attention / totalRecords) : 0;
   return <section className="nexus-bottom-telemetry" aria-label="Bottom telemetry">
     <div className="nexus-weather-tile">
@@ -78,7 +80,14 @@ export function NexusBottomTelemetry({ attention, totalRecords, knowledge, usage
     </div>
     <div className="nexus-knowledge-tile"><button type="button" onClick={() => onNavigate("knowledge")}><FolderOpen size={16}/><span>Knowledge</span><strong>{knowledge}</strong><small>Granted pages loaded</small></button><button type="button" className="nexus-knowledge-refresh" onClick={onRefreshKnowledge}>Re-sync</button></div>
     <button type="button" onClick={() => onNavigate("finance")}><Wallet size={16}/><span>Usage & spend</span><strong>Recorded</strong><small>{usage}</small></button>
-    <button type="button" onClick={() => onNavigate("controls")}><AlertTriangle size={16}/><span>Attention</span><strong>{attention}</strong><small>Review loaded records</small></button>
-    <button type="button" onClick={() => onNavigate("infrastructure")}><Database size={16}/><span>Data freshness</span><strong>{checkedAt}</strong><small>Last source check</small></button>
+    <button type="button" data-testid="nexus-attention-review" aria-label="Review attention records" onClick={onReviewAttention}><AlertTriangle size={16}/><span>Attention</span><strong>{attention}</strong><small>Review loaded records</small></button>
+    <div className="nexus-freshness-wrap">
+      <button type="button" aria-expanded={freshnessOpen} aria-controls="nexus-freshness-drawer" onClick={() => setFreshnessOpen(open => !open)}><Database size={16}/><span>Data freshness</span><strong>{checkedAt}</strong><small>Last source check · details</small></button>
+      {freshnessOpen&&<div id="nexus-freshness-drawer" className="nexus-freshness-drawer" role="region" aria-label="Data freshness details">
+        <div><span>Account snapshot</span><strong>{freshness.snapshot}</strong><small>Owner-scoped health and inventory</small></div>
+        <div><span>Knowledge graph</span><strong>{freshness.knowledge}</strong><small>Granted Notion workspace data</small></div>
+        <div><span>Live updates</span><strong>{freshness.updates}</strong><small>Change stream and polling state</small></div>
+      </div>}
+    </div>
   </section>;
 }
