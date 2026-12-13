@@ -401,7 +401,7 @@
 
 .nexus-root .nexus-signin .nexus-action { display: flex; width: 100%; min-height: 36px; justify-content: center; }
 .nexus-root .nexus-signin .nexus-action:hover { border-color: var(--nexus-border-hover); background: #2b2850; }
-.nexus-root .nexus-world-badge,.nexus-root .nexus-status-pill { white-space: nowrap; }
+.nexus-root .nexus-world-badge,.nexus-root .nexus-status-pill,.nexus-root .nexus-table-state,.nexus-root .nexus-tag { white-space: nowrap; }
 
 @container nexus-main (max-width: 900px) {
   .nexus-root .nexus-stats { grid-template-columns: repeat(2, minmax(215px, 1fr)); }
