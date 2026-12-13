@@ -169,6 +169,7 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, 
     if (drag && (event.buttons & 1) === 1) {
       viewRef.current.x = drag.originX + event.clientX - drag.x;
       viewRef.current.y = drag.originY + event.clientY - drag.y;
+      setPan({x:viewRef.current.x,y:viewRef.current.y});
       return;
     }
     const rect = event.currentTarget.getBoundingClientRect();
