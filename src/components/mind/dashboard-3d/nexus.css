@@ -311,3 +311,19 @@
 .nexus-weather-tile > svg { width: 42px; height: 42px; }
 .nexus-knowledge-tile { align-content: space-between; }
 .nexus-root .nexus-knowledge-tile .nexus-knowledge-refresh { justify-self: start; min-height: 26px; padding: 3px 8px; border: 1px solid rgb(34 211 238 / 24%); border-radius: 10px; background: rgb(34 211 238 / 8%); color: #a5f3fc; font-size: 10px; }
+
+/* Accessibility and telemetry typography floors from the dashboard token contract. */
+.nexus-root .nexus-micro,
+.nexus-root .nexus-small { font-size: 11px; }
+.nexus-root svg { flex-shrink: 0; }
+.nexus-root .nexus-node-label strong,
+.nexus-root .nexus-node-label small,
+.nexus-root .nexus-tag { white-space: nowrap; }
+.nexus-bottom-telemetry button > small { font-size: 11px; }
+.nexus-2d-directory button > small,
+.nexus-visibility-list button > small,
+.nexus-chart-legend,
+.nexus-2d-head > div:first-child span { font-size: 11px; }
+.nexus-root .nexus-2d-actions button,
+.nexus-root .nexus-2d-ring-focus button,
+.nexus-2d-hover { font-size: 11px; }
