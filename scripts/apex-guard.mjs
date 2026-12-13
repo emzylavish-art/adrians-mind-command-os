@@ -17,6 +17,9 @@ export function isEngineeringFile(path) {
   const ext = name.includes(".") ? name.slice(name.lastIndexOf(".")) : "";
   return CODE_EXTENSIONS.has(ext) || CODE_FILES.has(name) || ROOT_INSTRUCTIONS.has(name) ||
     normalized.startsWith(".github/") || normalized.startsWith(".cursor/") ||
+    normalized.startsWith(".agents/") || normalized.startsWith(".claude/") ||
+    normalized.startsWith(".gemini/") || normalized.startsWith(".windsurf/") ||
+    normalized.startsWith(".clinerules/") ||
     normalized.startsWith(".githooks/") || normalized.startsWith(".devcontainer/") ||
     normalized.startsWith("migrations/") || normalized.startsWith("team/agents/") || normalized === "docs/AI_TEAM_OPERATOR_GUIDE.md";
 }
