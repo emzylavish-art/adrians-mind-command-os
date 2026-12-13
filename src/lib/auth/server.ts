@@ -187,14 +187,15 @@ const grokOAuthPlugin = authConfigured
   : null;
 
 function createAuth() {
-  // Request-time only: mint secrets/bootstrap after import.
-  if (!resolveDatabaseUrl(process.env)) {
-    void ensureDbReady();
-  }
+  // Request-time only: bootstrap after import, and await the preview schema before
+  // Better Auth is constructed so a cold start cannot race its own migrations.
   const schemaPromise = databaseUrl && "query" in database
     ? readAuthSchemaSupport((sql) => database.query(sql))
-    : Promise.resolve<AuthSchemaSupport>({ twoFactor: true, passkey: true });
+    : ensureDbReady().then((): AuthSchemaSupport => ({ available: true, core: true, twoFactor: true, passkey: true }));
   return schemaPromise.then((schema) => {
+    if (databaseUrl && (!schema.available || !schema.core)) {
+      throw new Error("Authentication schema readiness could not be verified. Sign-in is temporarily unavailable; retry after database recovery or migration.");
+    }
     if (databaseUrl && !schema.twoFactor) console.warn("Two-factor sign-in is not loaded because its database columns are not present.");
     if (databaseUrl && passkeys && !schema.passkey) console.warn("Passkey sign-in is not loaded because its database table is not present.");
   return betterAuth({
@@ -335,7 +336,15 @@ function createAuth() {
 }
 
 function loadAuth() {
-  authInstance ??= createAuth();
+  if (!authInstance) {
+    const pending = createAuth();
+    authInstance = pending;
+    // A transient database/schema outage must not poison this process forever.
+    // The current request still receives the failure; a later request retries.
+    void pending.catch(() => {
+      if (authInstance === pending) authInstance = null;
+    });
+  }
   return authInstance;
 }
 
