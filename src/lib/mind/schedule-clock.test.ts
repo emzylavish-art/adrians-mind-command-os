@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clockParts, clockZone, nextClock, nextWeeklyClock, zoneIsValid } from "./schedule-clock.ts";
+import { clockParts, clockZone, nextClock, nextMonthlyClock, nextWeeklyClock, nextYearlyClock, zoneIsValid } from "./schedule-clock.ts";
 import { scheduleRecovery } from "./schedule-recovery.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 
@@ -79,4 +79,23 @@ it("advances selected weekdays in local time and skips unselected dates", () => 
   }, "2026-10-28T14:45:00.000Z");
   assert.deepEqual(result.occurrences, ["2026-10-28T14:30:00.000Z"]);
   assert.equal(result.nextRunAt, "2026-10-30T14:30:00.000Z");
+});
+
+
+it("advances monthly reminders on the selected day and clamps short months", () => {
+  const february = nextMonthlyClock("2026-01-31T14:00:00.000Z", "America/New_York", 31, 9, 0);
+  assert.equal(february.at, "2026-02-28T14:00:00.000Z");
+  const march = nextMonthlyClock(february.at, "America/New_York", 31, 9, 0);
+  assert.equal(march.at, "2026-03-31T13:00:00.000Z");
+  assert.throws(() => nextMonthlyClock("2026-01-01T00:00:00.000Z", "UTC", 32, 9, 0), /valid monthly schedule/);
+});
+
+it("advances yearly reminders across DST and leap-year boundaries", () => {
+  const fallBack = nextYearlyClock("2026-10-01T12:00:00.000Z", "America/New_York", 11, 1, 1, 30);
+  assert.equal(fallBack.at, "2026-11-01T05:30:00.000Z");
+  const nextYear = nextYearlyClock(fallBack.at, "America/New_York", 11, 1, 1, 30);
+  assert.equal(nextYear.at, "2027-11-01T05:30:00.000Z");
+  const leapDay = nextYearlyClock("2025-01-01T00:00:00.000Z", "UTC", 2, 29, 9, 0);
+  assert.equal(leapDay.at, "2025-02-28T09:00:00.000Z");
+  assert.throws(() => nextYearlyClock("2026-01-01T00:00:00.000Z", "UTC", 13, 1, 9, 0), /valid yearly schedule/);
 });
