@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { isLocalConsultRunner } from "./model-consult.ts";
+import { isOpenRouterFreeModel, NEMOTRON_FREE_MODEL } from "./provider-catalog.ts";
 import { routeSelectedModel } from "./provider-call.ts";
 import { normalizeScheduleDiscovery } from "./schedule-intelligence.ts";
 import type { ScheduleDiscoveryState, ScheduleSuggestion, ScheduleSuggestionCategory, ScheduleSuggestionSource, Workspace } from "./types.ts";
@@ -37,6 +38,10 @@ function fingerprint(messages: LocalMessage[], state: ScheduleDiscoveryState): s
     state.settings.selectedProjectIds.join(","),
     state.settings.excludedChatIds.join(","),
     state.settings.currentChatId ?? "",
+    state.settings.modelProvider,
+    state.settings.modelId,
+    state.settings.fallbackModels.join(","),
+    String(state.settings.localOnly),
     ...messages.map(message => [message.chatId, message.id, message.at, message.text].join(":")),
   ].join("\n");
   return createHash("sha256").update(body).digest("hex");
@@ -169,9 +174,14 @@ export async function modelAssistScheduleDiscovery(
   if (state.modelReviewedFingerprint === inputFingerprint && state.modelStatus === "ready") return { state, inputFingerprint, changed: false };
   const lastAttempt = state.modelReviewedAt ? Date.parse(state.modelReviewedAt) : Number.NaN;
   if ((state.modelStatus === "unavailable" || state.modelStatus === "error") && Number.isFinite(lastAttempt) && Date.parse(now) - lastAttempt < 6 * 60 * 60 * 1000) return { state, inputFingerprint, changed: false };
-  const localRunner = (dependencies.isLocal ?? isLocalConsultRunner)(env.LOCAL_MODEL_URL);
-  if (!localRunner) {
+  const provider = state.settings.localOnly ? "ollama" : state.settings.modelProvider;
+  if (provider === "ollama" && !(dependencies.isLocal ?? isLocalConsultRunner)(env.LOCAL_MODEL_URL)) {
     const error = "No loopback Ollama runner is configured on this worker. Rules-only discovery remains active.";
+    const unavailable = { ...state, modelReviewedAt: now, modelStatus: "unavailable" as const, modelName: null, modelError: error };
+    return { state: unavailable, inputFingerprint, changed: state.modelStatus !== "unavailable" || state.modelError !== error || state.modelName !== null };
+  }
+  if (provider === "openrouter" && !env.OPENROUTER_API_KEY?.trim()) {
+    const error = "OpenRouter is selected for schedule review, but OPENROUTER_API_KEY is not configured. Rules-only discovery remains active.";
     const unavailable = { ...state, modelReviewedAt: now, modelStatus: "unavailable" as const, modelName: null, modelError: error };
     return { state: unavailable, inputFingerprint, changed: state.modelStatus !== "unavailable" || state.modelError !== error || state.modelName !== null };
   }
@@ -190,17 +200,22 @@ export async function modelAssistScheduleDiscovery(
     "Return only JSON with shape {\"suggestions\":[{\"sourceMessageIds\":[\"id\"],\"title\":\"short editable title\",\"description\":\"brief context\",\"category\":\"task|meeting|appointment|payment|bill|deadline|follow_up|recurring|travel|event|personal|work|health|finance|purchase|delivery|return|subscription|milestone|application\"}]}",
     "A source message may contain more than one distinct task; use separate suggestions with distinct titles. Maximum 15 suggestions.",
   ].join(" ");
-  const preferred = (env.OLLAMA_MODEL || "local").trim();
-  const fallbacks = (env.OLLAMA_FALLBACK_MODELS || "").split(",").map(value => value.trim()).filter(Boolean);
-  const models = [...new Set([preferred, ...fallbacks])].slice(0, 3);
+  const preferred = state.settings.modelId.trim() || (provider === "ollama" ? (env.OLLAMA_MODEL || "local").trim() : (env.OPENROUTER_MODEL || NEMOTRON_FREE_MODEL).trim());
+  const envFallbacks = (provider === "ollama" ? env.OLLAMA_FALLBACK_MODELS : env.OPENROUTER_FALLBACK_MODELS) || "";
+  const fallbacks = state.settings.fallbackModels.length ? state.settings.fallbackModels : envFallbacks.split(",").map(value => value.trim()).filter(Boolean);
+  const models = [...new Set([preferred, ...fallbacks])].filter(Boolean).slice(0, 3);
   const errors: string[] = [];
   for (const modelName of models) {
+    if (provider === "openrouter" && !isOpenRouterFreeModel(modelName)) {
+      errors.push(modelName + ": schedule review only permits free OpenRouter models");
+      continue;
+    }
     try {
       const response = await (dependencies.route ?? routeSelectedModel)({
-        id: "ollama",
+        id: provider,
         prompt: JSON.stringify(payload),
         systemPrompt,
-        env: { ...env, OLLAMA_MODEL: modelName },
+        env: provider === "ollama" ? { ...env, OLLAMA_MODEL: modelName } : { ...env, OPENROUTER_MODEL: modelName },
         signal: AbortSignal.timeout(25_000),
         fetch,
       });
@@ -227,7 +242,7 @@ export async function modelAssistScheduleDiscovery(
       errors.push(modelName + ": " + (error instanceof Error ? error.message : "local model request failed"));
     }
   }
-  const error = clean(errors.join(" | "), 300) || "No local Ollama model returned a valid response.";
+  const error = clean(errors.join(" | "), 300) || "No configured " + provider + " model returned a valid response.";
   const failed = { ...state, modelReviewedAt: now, modelStatus: "error" as const, modelName: null, modelError: error };
   return { state: failed, inputFingerprint, changed: state.modelStatus !== "error" || state.modelError !== error || state.modelName !== null };
 }
