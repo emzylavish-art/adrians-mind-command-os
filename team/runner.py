@@ -79,7 +79,7 @@ def invoke(tool_id, payload, manifest):
             return envelope("blocked", result=result, evidence=["tools/notion/controller.py"],
                             limitations=["Notion request was not successful. Check token permissions and integration sharing."])
         return envelope("ready", result, ["tools/notion/controller.py"],
-                        ["Notion access requires NOTION_API_KEY and page/database sharing. append-text is a write operation and only runs when explicitly requested."])
+                        ["Notion access requires NOTION_API_KEY or NOTION_TOKEN and page/database sharing. append-text is a write operation and only runs when explicitly requested."])
 
     if tool_id == "visual.audit":
         action = payload.get("action", "audit")
