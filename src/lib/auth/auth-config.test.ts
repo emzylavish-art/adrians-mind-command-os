@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PREVIEW_CLIENT_ID } from "./preview.ts";
+import { resolveAuthDeployment } from "./auth-config.ts";
+
+test("workspace preview uses only an injected client secret", () => {
+  const missingSecret = resolveAuthDeployment({});
+  assert.equal(missingSecret.workspacePreview, true);
+  assert.equal(missingSecret.clientId, PREVIEW_CLIENT_ID);
+  assert.equal(missingSecret.clientSecret, undefined);
+  assert.equal(missingSecret.configured, false);
+
+  const ready = resolveAuthDeployment({ GROK_AUTH_CLIENT_SECRET: "runtime-preview-secret" });
+  assert.equal(ready.workspacePreview, true);
+  assert.equal(ready.clientId, PREVIEW_CLIENT_ID);
+  assert.equal(ready.configured, true);
+});
+
+test("hosted deployments require per-app credentials and durable Postgres", () => {
+  const hosted = { GROK_PROJECT_ID: "project-123", VERCEL: "1", VERCEL_ENV: "production" };
+  const missingCredentials = resolveAuthDeployment(hosted);
+  assert.equal(missingCredentials.workspacePreview, false);
+  assert.equal(missingCredentials.clientId, undefined);
+  assert.equal(missingCredentials.configured, false);
+
+  const missingDatabase = resolveAuthDeployment({
+    ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
+  });
+  assert.equal(missingDatabase.configured, false);
+
+  const ready = resolveAuthDeployment({
+    ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
+    DATABASE_URL: "postgres://db.example.test/mind",
+  });
+  assert.equal(ready.configured, true);
+  assert.equal(ready.databaseUrl, "postgres://db.example.test/mind");
+});
+
+test("Vercel preview deployments are hosted deployments, not sandbox previews", () => {
+  const config = resolveAuthDeployment({
+    VERCEL: "1", VERCEL_ENV: "preview", GROK_AUTH_CLIENT_SECRET: "runtime-secret",
+  });
+  assert.equal(config.workspacePreview, false);
+  assert.equal(config.clientId, undefined);
+  assert.equal(config.configured, false);
+});
+
+test("explicit auth disable wins even when all credentials exist", () => {
+  const config = resolveAuthDeployment({
+    VITE_AUTH_ENABLED: "false", GROK_PROJECT_ID: "project-123",
+    GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
+    DATABASE_URL: "postgres://db.example.test/mind",
+  });
+  assert.equal(config.enabled, false);
+  assert.equal(config.configured, false);
+});
