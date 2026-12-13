@@ -217,7 +217,8 @@ export function EveWorkbench({
     if (decision.kind !== "none") {
       setAskReply(decision.message);
       const recorded = await postOwnerReceipt(ownerId, { operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message });
-      if (recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
+      const receipt = recorded?.receipt;
+      if (receipt) setReceipts((prev) => [receipt, ...prev].slice(0, 8));
       return;
     }
     setAskBusy(true);
@@ -232,7 +233,8 @@ export function EveWorkbench({
       setAskReply(result.playbackError ? `${result.text}\n\nAudio: ${result.playbackError}` : result.text);
       setAsk("");
       const recorded = await postOwnerReceipt(ownerId, { operation: "record", state: "EXECUTED", action: "ask-eve", detail: "EVE returned a written answer." });
-      if (recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
+      const receipt = recorded?.receipt;
+      if (receipt) setReceipts((prev) => [receipt, ...prev].slice(0, 8));
     } catch {
       setAskReply("EVE did not finish that reply. Nothing was marked complete.");
     } finally {
