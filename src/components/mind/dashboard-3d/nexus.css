@@ -250,3 +250,17 @@
 .nexus-root svg{flex-shrink:0}
 
 .nexus-root .nexus-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr))}
+
+
+/* Wide dashboard: full-width primary workspace and a 12-column evidence row. */
+@container nexus (min-width:921px){
+ .nexus-grid{grid-template-columns:minmax(0,1fr)}
+ .nexus-grid[data-expanded=true]{grid-template-columns:minmax(0,1fr)}
+ .nexus-side{display:grid;grid-column:1/-1;min-width:0}
+ .nexus-support-body{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));align-items:stretch}
+ .nexus-support-body>*{grid-column:span 4;min-width:0}
+ .nexus-support-body>.nexus-coverage{grid-column:span 5}
+ .nexus-support-body>.nexus-operations-panel{grid-column:span 7}
+ .nexus-support-body>.nexus-weather{grid-column:span 4}
+ .nexus-support-body>.nexus-source-details{grid-column:span 4}
+}
