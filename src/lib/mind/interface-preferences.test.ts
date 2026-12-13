@@ -31,3 +31,11 @@ test("interface settings load defaults and account-specific overrides", () => {
   assert.equal(stored.bindings.commandPalette, "Alt+Shift+K");
   assert.equal(stored.bindings.scheduleCentre, "");
 });
+
+test("default landing page is validated and persisted with interface preferences", () => {
+  assert.equal(readInterface({ getItem: () => null }).defaultLandingPage, "command");
+  const stored = readInterface({ getItem: () => JSON.stringify({ defaultLandingPage: "research" }) });
+  assert.equal(stored.defaultLandingPage, "research");
+  const invalid = readInterface({ getItem: () => JSON.stringify({ defaultLandingPage: "unregistered-route" }) });
+  assert.equal(invalid.defaultLandingPage, "command");
+});
