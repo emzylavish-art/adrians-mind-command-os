@@ -43,7 +43,7 @@ async function handle(request: Request) {
     const validation = validateWorkspaceProfile(profile);
     if (validation) return json({ error: validation }, 400);
     // The account photo is stored separately and never duplicated in profile JSON.
-    const { avatar: _avatar, ...privateProfile } = profile;
+    const privateProfile = { ...profile };\n    delete privateProfile.avatar;
     const saved = await saveAccountProfile(sql, owner, privateProfile, revision as string | null);
     return saved ? json(saved) : json({ error: "Your profile changed in another session. Refresh before saving." }, 409);
   } catch {
