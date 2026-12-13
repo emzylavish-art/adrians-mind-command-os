@@ -8,15 +8,15 @@ import { UsageHistory } from "./usage-history";
 
 export { useAccountPhoto } from "./account-photo-settings";
 
-type Profile = { avatar?: string; name: string; handle: string; projects: string[] };
+type Profile = { avatar?: string; name: string; handle: string; bio: string; location: string; language: string; timeZone: string; projects: string[] };
 export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: { account: AppUser; workspace: Workspace; onBuild: () => void; accountPhoto: ReturnType<typeof useAccountPhoto> }) {
   const storage = useAccountPreferences();
   const [profile, setProfile] = useState<Profile>(() => {
-    const fallback = { name: account.isDevFallback ? "Local workspace" : account.displayName || "My workspace", handle: "", projects: [] };
+    const fallback = { name: account.isDevFallback ? "Local workspace" : account.displayName || "My workspace", handle: "", bio: "", location: "", language: "en-US", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", projects: [] };
     try {
       const item = JSON.parse(storage.getItem("workspace-profile") || "null");
       if (!item || typeof item.name !== "string") return fallback;
-      return { avatar: typeof item.avatar === "string" && /^data:image\/(png|jpeg);base64,/.test(item.avatar) ? item.avatar : undefined, name: item.name, handle: typeof item.handle === "string" ? item.handle : "", projects: Array.isArray(item.projects) ? item.projects.filter((id: unknown) => typeof id === "string") : [] };
+      return { avatar: typeof item.avatar === "string" && /^data:image\/(png|jpeg);base64,/.test(item.avatar) ? item.avatar : undefined, name: item.name, handle: typeof item.handle === "string" ? item.handle : "", bio: typeof item.bio === "string" ? item.bio.slice(0, 280) : "", location: typeof item.location === "string" ? item.location.slice(0, 100) : "", language: typeof item.language === "string" ? item.language.slice(0, 35) : fallback.language, timeZone: typeof item.timeZone === "string" ? item.timeZone.slice(0, 80) : fallback.timeZone, projects: Array.isArray(item.projects) ? item.projects.filter((id: unknown) => typeof id === "string") : [] };
     } catch { return fallback; }
   });
   const [draft, setDraft] = useState<Profile | null>(null);
@@ -48,7 +48,7 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: 
   const max = Math.max(...stats.buckets.map(bucket => bucket.known), 1);
   const projects = workspace.projects.filter(project => !project.archived && project.lifecycle !== "archived");
   const featured = projects.filter(project => profile.projects.includes(project.id));
-  const shareText = [profile.name, profile.handle && "@" + profile.handle, ...featured.map(project => project.name)].filter(Boolean).join("\n");
+  const shareText = [profile.name, profile.handle && "@" + profile.handle, profile.bio, profile.location, ...featured.map(project => project.name)].filter(Boolean).join("\n");
   const avatar = accountPhoto.photo?.dataUrl || profile.avatar || account.profileImageUrl;
   const control = "min-h-11 rounded-panel border border-line px-3 text-sm";
   const summary = [
@@ -59,13 +59,15 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: 
   return <section className="space-y-4">
     <header className="flex flex-wrap items-center gap-3">
       {avatar ? <img className="size-12 rounded-full object-cover" src={avatar} alt="" /> : <span className="grid size-12 place-items-center rounded-full bg-surface-2 text-xl">{profile.name.slice(0, 1)}</span>}
-      <div className="mr-auto"><h2 className="text-xl font-semibold">{profile.name}</h2><p className="text-sm text-muted">{profile.handle && `@${profile.handle} · `}Private workspace profile</p></div>
+      <div className="mr-auto"><h2 className="text-xl font-semibold">{profile.name}</h2><p className="text-sm text-muted">{profile.handle && `@${profile.handle} · `}Private workspace profile</p>{profile.bio && <p className="mt-1 max-w-2xl text-sm">{profile.bio}</p>}{profile.location && <p className="text-xs text-muted">{profile.location}</p>}</div>
       <button className={control} type="button" onClick={() => { setDraft({ ...profile }); setStatus(""); }}>Edit profile</button>
       <button className={control} type="button" aria-expanded={preview} onClick={() => setPreview(!preview)}>Preview sharing</button>
     </header>
     {draft && <form className="grid gap-3 rounded-panel border border-line p-4" onSubmit={event => {
-      event.preventDefault(); const saved = { ...draft, name: draft.name.trim(), handle: draft.handle.trim() };
+      event.preventDefault(); const saved = { ...draft, name: draft.name.trim(), handle: draft.handle.trim(), bio: draft.bio.trim(), location: draft.location.trim(), language: draft.language.trim(), timeZone: draft.timeZone.trim() };
       if (!saved.name) { setStatus("Enter a display name."); return; }
+      if (saved.language) { try { Intl.getCanonicalLocales(saved.language); } catch { setStatus("Enter a valid language tag, such as en-US."); return; } }
+      try { new Intl.DateTimeFormat("en-US", { timeZone: saved.timeZone }); } catch { setStatus("Enter a valid IANA time zone, such as America/New_York."); return; }
       try { storage.setItem("workspace-profile", JSON.stringify(saved)); setProfile(saved); setDraft(null); setStatus("Profile saved for this account on this device."); }
       catch { setStatus("Your profile could not be saved. Your edits are still here."); }
     }}>
@@ -78,6 +80,11 @@ export function WorkspaceProfile({ account, workspace, onBuild, accountPhoto }: 
       </div>}
       <label>Display name <input className={control} required maxLength={70} value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
       <label>Handle <input className={control} maxLength={40} pattern="[A-Za-z0-9_]+" value={draft.handle} onChange={event => setDraft({ ...draft, handle: event.target.value })} /></label>
+      <label className="grid gap-1">Bio <textarea className={control + " min-h-20 py-2"} maxLength={280} value={draft.bio} onChange={event => setDraft({ ...draft, bio: event.target.value })} placeholder="A short introduction (280 characters maximum)." /></label>
+      <label>Location or region <input className={control} maxLength={100} value={draft.location} onChange={event => setDraft({ ...draft, location: event.target.value })} placeholder="City, region or country" /></label>
+      <label>Preferred language <input className={control} maxLength={35} value={draft.language} onChange={event => setDraft({ ...draft, language: event.target.value })} placeholder="en-US" /></label>
+      <label>Time zone <input className={control} maxLength={80} value={draft.timeZone} onChange={event => setDraft({ ...draft, timeZone: event.target.value })} placeholder="America/New_York" /></label>
+      <p className="text-xs text-muted">Use an IANA time-zone name. These profile details are stored in this signed-in account’s local preferences on this device. Bio and location appear in the share preview; language and time zone remain private.</p>
       <fieldset><legend>Projects to showcase</legend>{projects.map(project => <label key={project.id} className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={draft.projects.includes(project.id)} onChange={event => setDraft({ ...draft, projects: event.target.checked ? [...draft.projects, project.id] : draft.projects.filter(id => id !== project.id) })} />{project.name}</label>)}</fieldset>
       <div className="flex gap-2"><button className={control} type="submit" disabled={readingPhoto}>Save profile</button><button className={control} type="button" onClick={() => { photoRequest.current++; setReadingPhoto(false); setDraft(null); }}>Cancel</button></div>
     </form>}
