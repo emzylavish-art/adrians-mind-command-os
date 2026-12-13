@@ -212,10 +212,12 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
       if(["all","attention","active","observed","saved","unknown"].includes(requestedState??""))setFilter(requestedState as NexusFilter);
       const requestedTelemetry=params.get("nexusTelemetry");
       if(requestedTelemetry==="standby")setDataMode("standby");else setDataMode("live");
+      const requestedMap=params.get("nexusMap");
       const requestedMode=params.get("nexusMode");
       if(requestedMode==="list"){setGraphics(false);setAnalysis(false);}
       if(requestedMode==="panels"){setGraphics(true);setAnalysis(false);setMapMode("3d");}
       if(requestedMode==="2d"){setGraphics(true);setAnalysis(false);setMapMode("2d");}
+      if(requestedMap==="2d")setMapMode("2d");else if(requestedMap==="3d")setMapMode("3d");
       if(requestedMode==="analytics"){setAnalysis(true);setExpanded(false);}
     };
     if(!urlStateRestored.current){restoreFromUrl();urlStateRestored.current=true;}
@@ -229,6 +231,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     if(destination==="nexus")url.searchParams.delete("nexusWorld");else url.searchParams.set("nexusWorld",destination);
     if(filter==="all")url.searchParams.delete("nexusState");else url.searchParams.set("nexusState",filter);
     url.searchParams.set("nexusMode",analysis?"analytics":!graphics?"list":mapMode==="2d"?"2d":"panels");
+    url.searchParams.set("nexusMap",mapMode);
     if(dataMode==="standby")url.searchParams.set("nexusTelemetry","standby");else url.searchParams.delete("nexusTelemetry");
     window.history.replaceState(window.history.state,"",url.pathname+url.search+url.hash);
   },[destination,filter,graphics,analysis,mapMode,dataMode]);
