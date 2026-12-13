@@ -351,6 +351,7 @@ describe("connected capability live revocation gates", () => {
   });
 });
 
+describe("connected capability cancellation during refresh", () => {
   it("stops if cancellation arrives while the fresh permission read is in flight", async () => {
     const saved = connection();
     let listings = 0;
@@ -386,3 +387,4 @@ describe("connected capability live revocation gates", () => {
     assert.equal(result.ok, false);
     assert.match(result.text, /stopped before the connected tool ran/);
   });
+});
