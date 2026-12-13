@@ -34,6 +34,46 @@ function routeSuccess(text: string) {
 }
 
 
+
+test("model review uses conversation summaries to retain older cross-chat source messages", async () => {
+  const workspace = workspaceWithMessages();
+  const start = Date.parse(now) - 120 * 60_000;
+  const olderMessages = Array.from({ length: 120 }, (_, index) => ({
+    id: "older-" + index, role: "user" as const, content: "Earlier discussion about the dentist appointment and follow-up.",
+    at: new Date(start + index * 60_000).toISOString(),
+  }));
+  const newerMessages = Array.from({ length: 120 }, (_, index) => ({
+    id: "newer-" + index, role: "user" as const, content: "Unrelated newer conversation message.",
+    at: new Date(Date.parse(now) + index * 60_000).toISOString(),
+  }));
+  workspace.chats = [
+    { ...workspace.chats[0]!, messages: olderMessages },
+    { ...workspace.chats[1]!, messages: newerMessages },
+  ];
+  workspace.scheduleDiscovery!.index = [
+    ...olderMessages.map(message => ({ chatId: "chat-a", messageId: message.id, projectId: null, messageAt: message.at, contentHash: "a".repeat(64), indexedAt: now })),
+    ...newerMessages.map(message => ({ chatId: "chat-b", messageId: message.id, projectId: null, messageAt: message.at, contentHash: "b".repeat(64), indexedAt: now })),
+  ];
+  workspace.scheduleDiscovery!.summaries = [{
+    chatId: "chat-a", projectId: null, chatTitle: "Dentist", messageCount: 120,
+    firstMessageAt: olderMessages[0]!.at, lastMessageAt: olderMessages.at(-1)!.at,
+    summary: "Earlier context about confirming the dentist appointment.",
+    keywords: ["dentist", "appointment"], entities: ["Dentist"],
+    recentMessageIds: ["older-119"], contentHash: "summary-hash", updatedAt: now,
+  }];
+  let payload: { conversations: Array<{ chatId: string; summary: string }>; messages: Array<{ id: string }> } | null = null;
+  await modelAssistScheduleDiscovery(workspace, now, { LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local" }, {
+    isLocal: () => true,
+    route: async input => {
+      payload = JSON.parse(input.prompt) as typeof payload;
+      return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+    },
+  });
+  assert.equal(payload?.conversations[0]?.chatId, "chat-a");
+  assert.match(payload?.conversations[0]?.summary ?? "", /dentist appointment/);
+  assert.ok(payload?.messages.some(message => message.id === "older-119"), "summary-linked older message remains citeable");
+});
+
 test("explicit OpenRouter selection uses the configured free model and configured free fallback", async () => {
   const workspace = workspaceWithMessages();
   workspace.scheduleDiscovery!.settings = {
