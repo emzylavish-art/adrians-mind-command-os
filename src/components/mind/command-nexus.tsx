@@ -192,7 +192,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   },[]);
   useEffect(()=>{
     if(!viewLoaded)return;
-    const url=new URL(window.location.href),world=navigation.at(-1)??"nexus";
+    const url=new URL(window.location.href),world=[...navigation].reverse().find(id=>isNexusWorld(id)&&id!=="nexus")??"nexus";
     if(world==="nexus")url.searchParams.delete("nexusWorld");else url.searchParams.set("nexusWorld",world);
     if(filter==="all")url.searchParams.delete("nexusState");else url.searchParams.set("nexusState",filter);
     url.searchParams.set("nexusView",graphics?"spatial":"list");
