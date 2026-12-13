@@ -398,3 +398,7 @@
 
 .nexus-root .nexus-freshness-wrap > button { min-height: 92px; padding: 10px; border: 1px solid var(--nexus-border-subtle); border-radius: 16px; background: linear-gradient(145deg, rgb(20 29 48 / 90%), rgb(11 16 30 / 94%)); color: #e4ebfa; cursor: pointer; transition: border-color .15s, background .15s; }
 .nexus-root .nexus-freshness-wrap > button:hover { border-color: var(--nexus-border-hover); background: rgb(255 255 255 / 5%); }
+
+.nexus-root .nexus-signin .nexus-action { display: flex; width: 100%; min-height: 36px; justify-content: center; }
+.nexus-root .nexus-signin .nexus-action:hover { border-color: var(--nexus-border-hover); background: #2b2850; }
+.nexus-root .nexus-world-badge,.nexus-root .nexus-status-pill { white-space: nowrap; }
