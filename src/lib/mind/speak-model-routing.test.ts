@@ -11,7 +11,7 @@ import {
 import type { EnvironmentModelCatalog } from "./environment-model-catalog.ts";
 
 const freeModel = "nvidia/nemotron-3.5-lightning:free";
-const catalog: EnvironmentModelCatalog = {
+const catalog = (): EnvironmentModelCatalog => ({
   provider: "openrouter",
   configured: true,
   discoverySupported: true,
@@ -25,11 +25,13 @@ const catalog: EnvironmentModelCatalog = {
       supportsTools: true,
     },
   },
-  checkedAt: new Date().toISOString(),
+  // Build the fixture at assertion time so an earlier module load or test clock
+  // cannot make this catalogue appear to be from the future.
+  checkedAt: new Date(Date.now() - 1_000).toISOString(),
   expiresAt: "2099-12-31T23:59:59.000Z",
   error: null,
   inferenceVerified: false,
-};
+});
 
 describe("Speak answer routing", () => {
   it("builds exact model choices and keeps speech input/output separate", () => {
@@ -44,7 +46,7 @@ describe("Speak answer routing", () => {
         { id: "nemotron", label: "Nemotron", enabled: true },
         { id: "custom:provider:model", label: "Saved model", enabled: true },
       ],
-      catalogs: [catalog],
+      catalogs: [catalog()],
       effectiveProvider: "openrouter",
       modelTier: "Auto",
       grokModel: null,
