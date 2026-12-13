@@ -15,3 +15,11 @@ test("freshness never infers that a missing or future timestamp is live",()=>{
 });
 
 test("queue summary distinguishes unresolved work from running work and due dates from execution",()=>{const rows=[{id:"run:a",world:"agents",name:"A",state:"active" as const,detail:"",at:null,runState:"running"},{id:"run:b",world:"agents",name:"B",state:"attention" as const,detail:"",at:null,runState:"paused"},{id:"schedule:s",world:"automations",name:"S",state:"saved" as const,detail:"",at:null,schedule:{enabled:true,dueAt:"2026-11-30T12:00:00Z",review:false,environment:"device"}}];const result=nexusQueueSummary(rows);assert.equal(result.categories.running,1);assert.equal(result.categories.review,1);assert.equal(result.schedules.enabled,1);assert.equal(result.schedules.upcoming[0].id,"schedule:s");});
+
+test("history chart windows filter retained operations to 6h, 12h and 24h",()=>{
+ const end="2026-11-30T12:00:00Z";
+ const history=[{at:"2026-11-30T10:00:00Z",state:"succeeded"},{at:"2026-11-30T05:00:00Z",state:"failed"},{at:"2026-11-29T15:00:00Z",state:"unknown"}];
+ assert.equal(nexusHistoryBins(history,end,6).total,1);
+ assert.equal(nexusHistoryBins(history,end,12).total,2);
+ assert.equal(nexusHistoryBins(history,end,24).total,3);
+});
