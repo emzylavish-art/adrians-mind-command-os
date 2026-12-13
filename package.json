@@ -36,7 +36,8 @@
     "release:prepare": "node scripts/release-promotion.mjs",
     "check:architecture": "node scripts/frontend-architecture.mjs",
     "apex:guard": "node scripts/apex-guard.mjs --staged",
-    "apex:install-hook": "git config core.hooksPath .githooks && chmod +x .githooks/pre-commit"
+    "apex:install-hook": "git config core.hooksPath .githooks && chmod +x .githooks/pre-commit",
+    "apex:skill:check": "node scripts/validate-apex-skill.mjs"
   },
   "dependencies": {
     "@better-auth/passkey": "1.7.18",
