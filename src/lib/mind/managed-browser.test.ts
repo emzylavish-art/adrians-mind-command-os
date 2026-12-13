@@ -6,7 +6,7 @@ import { PGlite, type Transaction } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
 import { managedBrowserRequest, stopOwnerManagedBrowser } from "./managed-browser.server.ts";
 import { managedBrowserUrl, type BrowserInput, type ManagedBrowserSession } from "./managed-browser.ts";
-import { removeOwnerHyperbrowserApiKey } from "./hyperbrowser-cloud.server.ts";
+import { removeOwnerHyperbrowserApiKey, saveOwnerHyperbrowserApiKey } from "./hyperbrowser-cloud.server.ts";
 
 function sqlAdapter(db: PGlite | Transaction): Sql {
   const sql = (() => { throw new Error("Use the query interface"); }) as unknown as Sql;
@@ -140,6 +140,37 @@ test("a stale preloaded key cannot start a browser after a concurrent disconnect
     ["owner-race"],
   );
   assert.equal(active.length, 0);
+});
+
+test("a stale preloaded Hyperbrowser key cannot start a session after key rotation", async t => {
+  const previous = process.env.CONNECTOR_TOKEN_SECRET;
+  process.env.CONNECTOR_TOKEN_SECRET = "mind-os-test-secret-with-sufficient-length";
+  t.after(() => { if (previous === undefined) delete process.env.CONNECTOR_TOKEN_SECRET; else process.env.CONNECTOR_TOKEN_SECRET = previous; });
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql", "0040_hyperbrowser_cloud_browser.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  const oldKey = "hb_original_key_0123456789abcdef";
+  const newKey = "hb_rotated_key_0123456789abcdef";
+  assert.deepEqual(await saveOwnerHyperbrowserApiKey("owner-rotate", oldKey, { sql }), { ok: true });
+  assert.deepEqual(await saveOwnerHyperbrowserApiKey("owner-rotate", newKey, { sql }), { ok: true });
+  let workerCalls = 0;
+  const reply = await managedBrowserRequest(sql, "owner-rotate", {
+    id: randomUUID(), action: "start", target: "https://fixture.example", approved: true,
+  }, {
+    origins: new Set(),
+    allowOwnerApprovedOrigins: true,
+    apiKey: oldKey,
+    localHalt: async () => "off",
+    worker: async () => {
+      workerCalls++;
+      return { phase: "managed", frame: { image: "/9j/AAAA", path: "/" } };
+    },
+  });
+  assert.equal(reply.status, 409);
+  assert.equal(workerCalls, 0);
 });
 
 test("preserves the previous worker's receipts while leaving unfinished sessions uncertified", async t => {
