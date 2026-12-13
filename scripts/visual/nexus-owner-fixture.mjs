@@ -103,6 +103,8 @@ try{
  await page.goto(origin+"/dashboard",{waitUntil:"domcontentloaded"});
  await runCheck(page,"workspace-sidebar-no-extra-rail-or-duplicate-sections",async()=>{
   const sidebar=page.locator("#workspace-sidebar");
+  await sidebar.waitFor({timeout:40000});
+  await page.getByTestId("conversation-sections").waitFor({timeout:40000});
   const rect=await sidebar.boundingBox();assert.ok(rect);
   const collapsed=await sidebar.getAttribute("data-collapsed");
   if(collapsed==="true") assert.ok(Math.abs(rect.width-68)<=2,"Collapsed sidebar must be 68px wide");
