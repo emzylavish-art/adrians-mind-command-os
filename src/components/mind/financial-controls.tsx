@@ -26,6 +26,16 @@ export function FinancialControls({ compact = false }: { compact?: boolean } = {
     setProjects(Object.entries(policy.projectMonthlyCaps).map(([name,micros]) => ({ name, dollars: inputMoney(micros) })));
     setPrices(policy.ceilings.map(row => ({ provider: row.provider, model: row.model, dollars: inputMoney(row.ceilingMicros), expiresAt: row.expiresAt, note: row.note })));
   }
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
+  useEffect(() => {
+    const handle = (event: Event) => {
+      const value = (event as CustomEvent<FinancialSnapshot>).detail;
+      if (value?.policy) applyRef.current(value);
+    };
+    window.addEventListener("adrian:financial-policy-updated", handle);
+    return () => window.removeEventListener("adrian:financial-policy-updated", handle);
+  }, []);
   async function request(action?: Record<string,unknown>, exportOnly = false) {
     if (flight.current) return;
     const controller = new AbortController(); flight.current = controller; setBusy(true); setNotice("");
@@ -38,7 +48,7 @@ export function FinancialControls({ compact = false }: { compact?: boolean } = {
         const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), currency: "USD", scope: "Latest 1,000 retained reservations and latest 1,000 invoice corrections; reservations are not proven spend", ...body.financial }, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = "adrian-financial-usage.json"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
         setNotice(body.financial.incompleteHistory ? "Exported up to 1,000 reservations and 1,000 invoice corrections. Older history exists; this is a partial export." : "Exported the retained usage ledger with cost-evidence labels. Unknown amounts remain unknown.");
-      } else if (body.financial) apply(body.financial);
+      } else if (body.financial) { apply(body.financial); if (action) window.dispatchEvent(new CustomEvent("adrian:financial-policy-updated", { detail: body.financial })); }
       else { setSnapshot(null); setNotice(body.count !== undefined ? `Verified ${body.count} eligible free text-model price records for 15 minutes. Refresh budgets to see them.` : "Saved. Refresh budgets to review current balances and policy before another change."); }
     } catch (error) { if (mounted.current) setNotice(controller.signal.aborted ? "The financial request timed out or was canceled. Refresh before repeating a change; its save result may be unknown." : error instanceof Error ? error.message : "Financial controls are unavailable."); }
     finally { clearTimeout(timer); if (flight.current === controller) flight.current = null; if (mounted.current) setBusy(false); }
