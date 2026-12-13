@@ -87,7 +87,7 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
         <div>
           <h3 id="schedule-discovery-title" className="font-semibold">Conversation discovery</h3>
           <p className="mt-1 max-w-2xl text-xs text-muted">Find possible commitments across the conversations you authorise. Suggestions require your approval; nothing is scheduled automatically.</p>
-          <p className="mt-1 max-w-2xl text-xs text-muted">Hosted reminders are checked by a 15-minute worker schedule, with 1–15 minutes of scheduler jitter. Delivery may occur after the selected time; exact-minute delivery is not guaranteed.</p>
+          <p className="mt-1 max-w-2xl text-xs text-muted">Hosted reminders are checked by the hourly worker, with 1–15 minutes of scheduler jitter. Delivery may occur after the selected time; exact-minute delivery is not guaranteed.</p>
         </div>
         <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-sm" disabled={state.settings.scope === "disabled"} onClick={() => setWs(prev => refreshScheduleDiscovery(prev, new Date().toISOString(), true))}>Review now</button>
       </div>
