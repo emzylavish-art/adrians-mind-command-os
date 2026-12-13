@@ -18,7 +18,7 @@ export function isEngineeringFile(path) {
   return CODE_EXTENSIONS.has(ext) || CODE_FILES.has(name) || ROOT_INSTRUCTIONS.has(name) ||
     normalized.startsWith(".github/") || normalized.startsWith(".cursor/") ||
     normalized.startsWith(".githooks/") || normalized.startsWith(".devcontainer/") ||
-    normalized.startsWith("migrations/") || normalized.startsWith("team/agents/");
+    normalized.startsWith("migrations/") || normalized.startsWith("team/agents/") || normalized === "docs/AI_TEAM_OPERATOR_GUIDE.md";
 }
 
 export function isRecordCurrent(recordPath, changedPaths) {
