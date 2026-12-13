@@ -88,6 +88,7 @@ try{
   await quickControls.getByRole("button",{name:"2D constellation",exact:false}).click();
   const fallback=nexus.getByTestId("nexus-2d-map");await fallback.waitFor();
   assert.equal(await fallback.locator(".nexus-fallback-worlds button").count(),18,"2D map must expose all 18 worlds");
+  await fallback.locator('canvas[data-map-ready="true"]').waitFor();
   const mapBox=await fallback.locator("canvas").boundingBox();
   assert.ok(mapBox,"2D canvas must be visible");
   await page.mouse.move(mapBox.x+mapBox.width/2,mapBox.y+mapBox.height/2-Math.min(mapBox.width*.39,mapBox.height*.39)/3);
