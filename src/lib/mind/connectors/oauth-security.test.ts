@@ -199,6 +199,24 @@ describe("oauth security H3 TTL single-use cross-provider", () => {
       fetch: fetchOk,
     });
     assert.equal(badOwner.ok, false);
+
+    const invalidState = await exchangeConnectorCode("gmail", { code: "c5", state: "forged-state", expectedOwnerId: "owner-a", env, fetch: fetchOk });
+    assert.equal(invalidState.ok, false);
+    const expectedStateError = "OAuth state is invalid or expired. Nothing was stored.";
+    for (const result of [reuse, wrongProvider, badOwner, invalidState]) {
+      assert.equal(result.ok, false);
+      if (!result.ok) assert.equal(result.error, expectedStateError);
+    }
+
+    const redirectPending = buildConnectorAuthorizeUrl("gmail", { ownerId: "owner-a", env });
+    assert.equal(redirectPending.ok, true);
+    if (!redirectPending.ok) return;
+    const redirectMismatch = await exchangeConnectorCode("gmail", {
+      code: "c6", state: redirectPending.state, expectedOwnerId: "owner-a",
+      env: { ...env, redirectUri: "http://127.0.0.1:8099/other-callback" }, fetch: fetchOk,
+    });
+    assert.equal(redirectMismatch.ok, false);
+    if (!redirectMismatch.ok) assert.equal(redirectMismatch.error, expectedStateError);
   });
 
   it("pruneStalePendingOAuth removes expired files", () => {
