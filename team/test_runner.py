@@ -158,6 +158,17 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("Orchestrator", result["result"]["prompt"])
         self.assertIn("team/agents/orchestrator.md", result["evidence"])
 
+    def test_engineering_agent_prompt_includes_full_apex_contract(self):
+        code, result = call({
+            "operation": "invoke", "tool_id": "team.agent.resolve",
+            "input": {"agent_id": "engineering"},
+        })
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "ready", result)
+        self.assertIn("APEX — Advanced Engineering Intelligence", result["result"]["prompt"])
+        self.assertIn("## 12. Definition of done", result["result"]["prompt"])
+        self.assertIn("APEX_ENGINEERING.md", result["evidence"])
+
     def test_agent_prompt_resolution_by_capability(self):
         code, result = call({
             "operation": "invoke", "tool_id": "team.agent.resolve",
