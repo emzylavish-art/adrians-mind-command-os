@@ -264,3 +264,6 @@
  .nexus-support-body>.nexus-weather{grid-column:span 4}
  .nexus-support-body>.nexus-source-details{grid-column:span 4}
 }
+
+.nexus-root .nexus-toolbar-actions>button,.nexus-root .nexus-toolbar-actions .nexus-select-custom>button,.nexus-root .nexus-toolbar-actions .nxa-mode button{min-height:34px}
+@container nexus (max-width:700px){.nexus-root .nexus-toolbar-actions>button,.nexus-root .nexus-toolbar-actions .nexus-select-custom>button,.nexus-root .nexus-toolbar-actions .nxa-mode button{min-height:44px}}
