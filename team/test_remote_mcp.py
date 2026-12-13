@@ -115,7 +115,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
         with patch.object(remote_mcp, "_server", return_value=(
             "https://mcp.example/tools", "secret", config_entry()["servers"]["demo"]
         )), patch.object(remote_mcp, "_rpc") as rpc, patch.object(remote_mcp, "_post"):
-            rpc.side_effect = [{"ok": True}, {"content": [{"type": "text", "text": "ok"}]}]
+            rpc.side_effect = [({}, {}), {"content": [{"type": "text", "text": "ok"}]}]
             result = remote_mcp.call_tool("demo", "read", {})
             self.assertEqual(result["tool"], "read")
             self.assertEqual(rpc.call_args_list[-1].args[2], "tools/call")
