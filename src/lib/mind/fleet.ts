@@ -1,5 +1,5 @@
 import { runLocalPlan, type LocalTool } from "./local-tools.ts";
-import { clockZone, nextClock, zoneIsValid } from "./schedule-clock.ts";
+import { clockParts, clockZone, nextClock, zoneIsValid } from "./schedule-clock.ts";
 import { scheduleRecovery } from "./schedule-recovery.ts";
 import { scheduleOccurrences, type ScheduleTiming, type MissedSchedulePolicy } from "./schedule-policy.ts";
 import { normalizeBotModel } from "./bot-model.ts";
@@ -221,6 +221,7 @@ export type ScheduleJob = {
   timeZone: string;
   clockHour: number | null;
   clockMinute: number | null;
+  clockWeekday?: number | null;
   leaseWorker: string | null;
   leaseUntil: string | null;
   lastStatus: "" | "ran" | "failed";
@@ -955,12 +956,15 @@ export function addReminderSchedule(
   if (equivalent) return { ok: false, error: "An equivalent reminder already exists. Review the existing schedule instead of creating a duplicate." };
   const conflict = ws.schedules.find(item => item.enabled && Number.isFinite(Date.parse(item.nextRunAt)) && Math.abs(Date.parse(item.nextRunAt) - due) < 5 * 60_000);
   if (conflict) return { ok: false, error: "Another active schedule is due within five minutes. Choose a different time to avoid a schedule conflict." };
+  const localClock = recurrenceMinutes === 0 ? null : clockParts(new Date(due).toISOString(), timeZone);
   const job: ScheduleJob = {
     id: nid("reminder"), kind: "reminder", oneTime: recurrenceMinutes === 0, name: title,
     reminderText: reminderText.trim().slice(0, 500), suggestionId, agentId: null,
     intervalMinutes: recurrenceMinutes || 1440, nextRunAt: new Date(due).toISOString(), lastRunAt: null,
     enabled: true, lastError: "", lastAdmissionError: "", lastExecutionError: "",
-    timeZone, clockHour: null, clockMinute: null, leaseWorker: null, leaseUntil: null,
+    timeZone, clockHour: localClock?.hour ?? null, clockMinute: localClock?.minute ?? null,
+    clockWeekday: recurrenceMinutes === 10_080 ? localClock?.weekday ?? null : null,
+    leaseWorker: null, leaseUntil: null,
     lastStatus: "", timing: "fixed_rate", missedPolicy: "latest", resultDelivery: "runs",
     overlapPolicy: "skip", executionTarget: "hosted-worker", occurrences: [],
   };
