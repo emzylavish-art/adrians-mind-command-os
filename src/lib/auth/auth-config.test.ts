@@ -8,12 +8,14 @@ test("workspace preview uses only an injected client secret", () => {
   assert.equal(missingSecret.workspacePreview, true);
   assert.equal(missingSecret.clientId, PREVIEW_CLIENT_ID);
   assert.equal(missingSecret.clientSecret, undefined);
-  assert.equal(missingSecret.configured, false);
+  assert.equal(missingSecret.storageReady, true);
+  assert.equal(missingSecret.federatedConfigured, false);
 
   const ready = resolveAuthDeployment({ GROK_AUTH_CLIENT_SECRET: "runtime-preview-secret" });
   assert.equal(ready.workspacePreview, true);
   assert.equal(ready.clientId, PREVIEW_CLIENT_ID);
-  assert.equal(ready.configured, true);
+  assert.equal(ready.storageReady, true);
+  assert.equal(ready.federatedConfigured, true);
 });
 
 test("hosted deployments require per-app credentials and durable Postgres", () => {
@@ -21,23 +23,27 @@ test("hosted deployments require per-app credentials and durable Postgres", () =
   const missingCredentials = resolveAuthDeployment(hosted);
   assert.equal(missingCredentials.workspacePreview, false);
   assert.equal(missingCredentials.clientId, undefined);
-  assert.equal(missingCredentials.configured, false);
+  assert.equal(missingCredentials.storageReady, false);
+  assert.equal(missingCredentials.federatedConfigured, false);
 
   const missingDatabase = resolveAuthDeployment({
     ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
   });
-  assert.equal(missingDatabase.configured, false);
+  assert.equal(missingDatabase.storageReady, false);
+  assert.equal(missingDatabase.federatedConfigured, false);
   const missingBaseURL = resolveAuthDeployment({
     ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
     DATABASE_URL: "postgres://db.example.test/mind",
   });
-  assert.equal(missingBaseURL.configured, false);
+  assert.equal(missingBaseURL.storageReady, false);
+  assert.equal(missingBaseURL.federatedConfigured, false);
 
   const ready = resolveAuthDeployment({
     ...hosted, GROK_AUTH_CLIENT_ID: "app-client", GROK_AUTH_CLIENT_SECRET: "app-secret",
     DATABASE_URL: "postgres://db.example.test/mind", BETTER_AUTH_URL: "https://adrians-mind.vercel.app",
   });
-  assert.equal(ready.configured, true);
+  assert.equal(ready.storageReady, true);
+  assert.equal(ready.federatedConfigured, true);
   assert.equal(ready.databaseUrl, "postgres://db.example.test/mind");
   assert.equal(ready.baseURL, "https://adrians-mind.vercel.app");
 });
@@ -48,7 +54,8 @@ test("Vercel preview deployments are hosted deployments, not sandbox previews", 
   });
   assert.equal(config.workspacePreview, false);
   assert.equal(config.clientId, undefined);
-  assert.equal(config.configured, false);
+  assert.equal(config.storageReady, false);
+  assert.equal(config.federatedConfigured, false);
 });
 
 test("explicit auth disable wins even when all credentials exist", () => {
@@ -58,5 +65,6 @@ test("explicit auth disable wins even when all credentials exist", () => {
     DATABASE_URL: "postgres://db.example.test/mind",
   });
   assert.equal(config.enabled, false);
-  assert.equal(config.configured, false);
+  assert.equal(config.storageReady, true);
+  assert.equal(config.federatedConfigured, false);
 });
