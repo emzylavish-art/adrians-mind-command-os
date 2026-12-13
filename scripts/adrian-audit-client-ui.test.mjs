@@ -408,3 +408,12 @@ test("AA063: Command Nexus applies the requested typography, radius and evidence
   assert.match(styles, /font-variant-numeric:tabular-nums/);
   assert.match(styles, /grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,215px\),1fr\)\)/);
 });
+
+
+test("AA064: the 2D topology fallback responds to live reduced-motion preference changes", () => {
+  const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
+  assert.match(canvas, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/);
+  assert.match(canvas, /motion\.addEventListener\?\.\("change",motionChange\)/);
+  assert.match(canvas, /motion\.removeEventListener\?\.\("change",motionChange\)/);
+  assert.match(canvas, /if\(reduced\?0:Math\.sin/);
+});
