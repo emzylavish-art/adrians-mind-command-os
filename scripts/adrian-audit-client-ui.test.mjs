@@ -425,6 +425,6 @@ test("AA065: wide Command Nexus lays Operations and Operational Visibility in a 
   assert.match(commandNexus, /className="nexus-panel nexus-operations-panel"/);
   assert.match(commandNexus, /className="nexus-panel nexus-coverage"/);
   assert.match(styles, /@container nexus \(min-width:921px\)/);
-  assert.match(styles, /\.nexus-support-body>\.nexus-operations-panel\{grid-column:span 7\}/);
-  assert.match(styles, /\.nexus-support-body>\.nexus-coverage\{grid-column:span 5\}/);
+  assert.match(styles, /\.nexus-support-body>\.nexus-operations-panel\{grid-column:span 7;grid-row:1\}/);
+  assert.match(styles, /\.nexus-support-body>\.nexus-coverage\{grid-column:span 5;grid-row:1\}/);
 });
