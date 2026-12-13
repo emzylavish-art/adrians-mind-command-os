@@ -83,12 +83,13 @@ async function attach(context){
   return route.fallback();
  });
  await context.addInitScript(()=>{
+  window.__nexusStreamOpen=0;window.__nexusStreamClosed=0;
   const original=window.fetch.bind(window);
   window.fetch=async(input,init)=>{
    const url=new URL(typeof input==="string"?input:input instanceof URL?input.href:input.url,location.href);
    if(url.origin!==location.origin||url.pathname!=="/api/mind/dashboard/health"||!url.searchParams.has("watch"))return original(input,init);
    const encoder=new TextEncoder();
-   let push;const stream=new ReadableStream({start(controller){controller.enqueue(encoder.encode("event: ready\ndata: 1\n\n"));push=()=>{try{controller.enqueue(encoder.encode("event: changed\ndata: 1\n\n"));return true;}catch{return false;}};window.__nexusPush=push;init?.signal?.addEventListener("abort",()=>{try{controller.close();}catch{}if(window.__nexusPush===push)window.__nexusPush=undefined;},{once:true});},cancel(){if(window.__nexusPush===push)window.__nexusPush=undefined;}});
+   let push;const stream=new ReadableStream({start(controller){controller.enqueue(encoder.encode("event: ready\ndata: 1\n\n"));push=()=>{try{controller.enqueue(encoder.encode("event: changed\ndata: 1\n\n"));return true;}catch{return false;}};window.__nexusPush=push;init?.signal?.addEventListener("abort",()=>{window.__nexusStreamClosed++;try{controller.close();}catch{}if(window.__nexusPush===push)window.__nexusPush=undefined;},{once:true});},cancel(){window.__nexusStreamClosed++;if(window.__nexusPush===push)window.__nexusPush=undefined;}});
    return new Response(stream,{headers:{"content-type":"text/event-stream"}});
   };
  });
@@ -188,18 +189,22 @@ try{
   },{timeout:10000});
   const mode=nexus.getByRole("group",{name:"Dashboard telemetry mode"});
   const before=healthReads;
+  const streamClosedBefore=await page.evaluate(()=>window.__nexusStreamClosed||0);
   await mode.getByRole("button",{name:"Standby",exact:true}).click();
   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusTelemetry")==="standby");
   await nexus.getByText("Standby · updates paused",{exact:true}).waitFor({timeout:10000});
+  await page.waitForFunction(before=>window.__nexusStreamClosed>before,streamClosedBefore);
   await page.waitForTimeout(6500);
   assert.equal(healthReads,before,"Standby must stop automatic owner-health refreshes");
+  const streamOpenBefore=await page.evaluate(()=>window.__nexusStreamOpen||0);
   const resumed=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname==="/api/mind/dashboard/health"&&!url.searchParams.has("watch")&&response.request().method()==="GET";},{timeout:15000});
   await mode.getByRole("button",{name:"Live",exact:true}).click();
   await page.waitForFunction(()=>!new URL(location.href).searchParams.has("nexusTelemetry"));
   await resumed;
   await nexus.getByText("Change stream connected",{exact:true}).waitFor({timeout:15000});
+  await page.waitForFunction(before=>window.__nexusStreamOpen>before,streamOpenBefore);
   assert.ok(healthReads>before,"Live must resume owner-health refreshes");
-  return {standbyPausesPolling:true,standbyPausesStream:true,liveResumesPolling:true,liveResumesStream:true,urlState:true};
+  return {standbyPausesPolling:true,standbyClosesStream:true,liveResumesPolling:true,liveReopensStream:true,urlState:true};
  });
  await runCheck(page,"nexus-owner-spotlight-indexes-all-worlds",async()=>{
   const search=page.getByRole("combobox",{name:"Search",exact:true});
