@@ -33,8 +33,9 @@ export function workspaceNotices(ws: Workspace, preferences = DEFAULT_NOTIFICATI
           view: "scheduled",
           target: job.id,
           group: `schedule-reminder:${job.id}`,
-          ...(job.notificationMethod ? { channels: job.notificationMethod === "both" ? ["push", "email"] as ("push" | "email")[]
-            : job.notificationMethod === "in_app" ? [] : [job.notificationMethod] } : {}),
+          // Legacy reminders have no explicit delivery consent; keep them in-app only.
+          channels: job.notificationMethod === "both" ? ["push", "email"] as ("push" | "email")[]
+            : job.notificationMethod === "push" ? ["push"] : job.notificationMethod === "email" ? ["email"] : [],
         });
       }
     }
