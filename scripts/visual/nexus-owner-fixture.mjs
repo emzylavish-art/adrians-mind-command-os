@@ -245,6 +245,9 @@ try{
   await panel.getByText("ENABLED",{exact:true}).waitFor({timeout:10000});
   const compactPreferences=compactMenu.getByTestId("nexus-persistence-controls");
   const fullPreferences=nexus.getByTestId("nexus-persistence-controls");
+  const fullSlider=nexus.getByTestId("financial-daily-budget-slider");
+  await fullSlider.locator("output").waitFor({timeout:10000});
+  assert.equal((await fullSlider.locator("output").innerText()).trim(),"$25","The dashboard budget policy must load before the compact save");
   await compactPreferences.getByLabel("Persistence check-in cadence").selectOption("15m");
   assert.equal(await fullPreferences.getByLabel("Persistence check-in cadence").inputValue(),"15m","Cadence preference must synchronize between the two controls surfaces");
   await compactPreferences.getByLabel("Persistence duration limit").selectOption("2");
@@ -259,7 +262,6 @@ try{
   await slider.getByRole("button",{name:"Save maximum budget cap",exact:true}).click();
   await saved;
   assert.equal(financialPolicy.dailyLimitMicros,40_000_000,"The daily budget cap must persist to the account policy");
-  const fullSlider=nexus.getByTestId("financial-daily-budget-slider");
   await page.waitForFunction(()=>[...document.querySelectorAll('[data-testid="financial-daily-budget-slider"] output')].some(output=>output.textContent?.trim()==="$40"));
   assert.equal((await fullSlider.locator("output").innerText()).trim(),"$40","The dashboard and global Controls Bento must stay in sync");
   const pauseResponse=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/mind/dispatch-policy"&&response.request().method()==="POST",{timeout:10000});
