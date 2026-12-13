@@ -486,7 +486,7 @@ function refreshScheduleDiscoveryInternal(
     else if (item.status === "approved" || item.status === "rejected") suggestions.push(item);
     else suggestions.push({ ...item, status: "stale", updatedAt: now });
   }
-  const reviewed = forceReview || !state.lastReviewedAt || Date.parse(now) - Date.parse(state.lastReviewedAt) >= state.settings.reviewIntervalMinutes * 60_000;
+  const reviewed = forceReview || (!onlyChatIds && (!state.lastReviewedAt || Date.parse(now) - Date.parse(state.lastReviewedAt) >= state.settings.reviewIntervalMinutes * 60_000));
   const next: ScheduleDiscoveryState = {
     ...state,
     settings: state.settings,
