@@ -225,6 +225,9 @@ try{
   assert.equal(await table.getByText("Not measured",{exact:true}).count(),18,"Latency must remain explicitly unmeasured instead of fabricated");
   assert.equal(await table.getByRole("columnheader",{name:"Records · 24h",exact:true}).count(),1);
   assert.equal(await table.getByRole("columnheader",{name:"Evidence sources",exact:true}).count(),1);
+  assert.equal(await table.getByText("Ring 1 · Core",{exact:true}).count(),6);
+  assert.equal(await table.getByText("Ring 2 · Cognitive",{exact:true}).count(),6);
+  assert.equal(await table.getByText("Ring 3 · Edge",{exact:true}).count(),6);
   await table.getByTestId("nexus-enter-knowledge").click();
   await nexus.getByRole("heading",{name:"Knowledge World",exact:true}).waitFor();
   await nexus.getByRole("button",{name:"Panels",exact:true}).click();
