@@ -288,10 +288,14 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--db", str(payload["db"])])
         if "lease_seconds" in payload:
             command.extend(["--lease-seconds", str(payload["lease_seconds"])])
+        task_timeout = payload.get("task_timeout_seconds", 900)
+        if not isinstance(task_timeout, int) or isinstance(task_timeout, bool) or not 1 <= task_timeout <= 86400:
+            return envelope("blocked", limitations=["task_timeout_seconds must be an integer from 1 to 86400."])
+        command.extend(["--task-timeout-seconds", str(task_timeout)])
         try:
             completed = subprocess.run(
                 command, cwd=ROOT, capture_output=True, text=True,
-                timeout=int(payload.get("timeout_seconds", 150)), check=False,
+                timeout=int(payload.get("timeout_seconds", task_timeout + 15)), check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             return envelope("blocked", limitations=[f"Worker invocation failed: {exc}"])

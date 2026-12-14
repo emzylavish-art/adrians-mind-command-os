@@ -41,3 +41,6 @@ The branch's exact-head GitHub Actions results are the authority for build, type
 The queue now persists cancellation intent separately from the legacy job status constraint, avoiding a destructive table rebuild for existing databases. Claims exclude cancelled jobs; workers check cancellation before dispatch and during lease heartbeats; a cancelled worker terminates its child process; completion and failure updates are fenced against cancellation. Exhausted failures are recorded in a distinct `dead_letters` table and exposed through list/replay operations. Replay is explicit, resets attempts, and retains a replay receipt. This is not rollback: reconcile external side effects before replaying.
 
 Automated regression coverage was added for queued/claimed cancellation, claim exclusion, completion fencing, dead-letter insertion, single replay, and worker termination on cancellation. Exact-head CI is required before these changes can be marked verified.
+
+ 
+The worker also enforces a configurable hard execution deadline (default 900 seconds, bounded to 1–86,400 seconds). On expiry it terminates the runner child, waits briefly, then kills it if necessary. The shared runner passes the deadline explicitly and gives its own subprocess timeout a small supervisory margin.

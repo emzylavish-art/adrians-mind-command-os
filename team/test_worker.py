@@ -74,6 +74,20 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(outcome["status"], "cancelled")
             self.assertEqual(worker.queue_call(db, "check", ["--id", queued["id"]])["status"], "cancelled")
 
+    def test_execute_enforces_hard_task_timeout_and_terminates_child(self):
+        with patch.object(worker.time, "monotonic", side_effect=[0.0, 10.0]):
+            with patch.object(worker.subprocess, "Popen") as popen:
+                child = popen.return_value
+                child.poll.return_value = 0
+                child.communicate.side_effect = [
+                    worker.subprocess.TimeoutExpired("runner", 2),
+                    ("", ""),
+                ]
+                with self.assertRaisesRegex(TimeoutError, "execution deadline"):
+                    worker.execute({"operation": "invoke"}, heartbeat_interval=2, timeout_seconds=5)
+                child.terminate.assert_called_once()
+                self.assertEqual(child.communicate.call_count, 2)
+
     def test_idle_queue_returns_idle(self):
         with tempfile.TemporaryDirectory() as tmp:
             outcome = worker.process_one(Path(tmp) / "empty.sqlite3", "test-worker", 120)
