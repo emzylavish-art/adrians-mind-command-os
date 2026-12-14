@@ -176,7 +176,7 @@ import { sanitizeAudioFilename } from "@/lib/mind/voice/voice-input";
 import { captureSpeakUtterance } from "@/lib/mind/voice/capture-utterance";
 import { snapshotSpeakRetryParams, speakRetryLabel, type SpeakRetryParams } from "@/lib/mind/voice/speak-action";
 import { createVoiceStagesReceipt, recordVoiceStage, recordVoicePlayback, storeVoiceReceipt, type VoiceStagesReceipt } from "@/lib/mind/voice/stage-receipts";
-import { runMountedSpeak, runSpeechOutputWithFallback } from "@/lib/mind/voice/speak-click";
+import { runMountedSpeak, runSpeakOutputStage } from "@/lib/mind/voice/speak-click";
 import { speakCanRetry } from "@/lib/mind/voice/speak-failures";
 import { interruptMessageSpeak } from "@/lib/mind/voice/speak-control";
 import { withSessionTimeout } from "@/lib/mind/voice/session-timeout";
@@ -5664,26 +5664,16 @@ ${message.content}`;
         synthesize: async (reply, voice) => {
           if (voiceOutput.current.muted || !voiceOutput.current.volume) { muted = true; return { ok: true, audio: "muted" }; }
           if (outputProvider === "browser") { spokeProvider = "Browser speech"; browserReply = reply; return { ok: true, audio: "browser-speech" }; }
-          const { result: spoken } = await runSpeechOutputWithFallback({
+          return runSpeakOutputStage({
             primaryProvider: outputProvider,
             fallbackProvider: outputFallbackProvider,
             freeOnly: () => currentFreeOnly.current,
             aborted: () => abort.signal.aborted || !current(),
-            primary: async () => {
-              const result = await observedStage("output", async () => {
-                noteSpokenText(reply);
-                const response = await speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
-                if (response && typeof response === "object" && "ok" in response && response.ok) {
-                  const audio = "audio" in response && typeof response.audio === "string" ? response.audio.trim() : "";
-                  if (!audio) return { ok: false, error: "The provider returned no audio. Nothing was played." };
-                  if ("provider" in response && typeof response.provider === "string" && response.provider) spokeProvider = response.provider;
-                }
-                return response;
-              });
-              if (result && typeof result === "object" && "ok" in result && result.ok) return result;
-              const error = result && typeof result === "object" && "error" in result && typeof result.error === "string" ? result.error : "The selected speech provider did not return audio.";
-              throw new Error(error);
-            },
+            primary: () => observedStage("output", async () => {
+              noteSpokenText(reply);
+              return speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
+            }),
+            onPrimaryProvider: (provider) => { spokeProvider = provider; },
             browserFallback: async () => {
               browserFallbackActive = true;
               spokeProvider = "Browser speech fallback";
@@ -5694,7 +5684,6 @@ ${message.content}`;
               return { ok: true, audio: "browser-speech-fallback" };
             },
           });
-          return spoken;
         },
         play: async (audio) => {
           if (muted || voiceOutput.current.muted || !voiceOutput.current.volume) {
