@@ -57,3 +57,11 @@ test("structured analytics projection keeps recorded provider identity separate 
 test("deleted-chat derived run and recovery metadata is not revived by analytical projection",()=>{const p=projectNexusWorkspace({deletedChatIds:["x"],runs:[{id:"r",chatId:"x",state:"running"}],recovery:[{id:"r2",chatId:"x",state:"open"}],usage:[{id:"u",chatId:"x"}]},true);assert.equal(p.records.length,0);});
 
 test("aggregate health cannot reintroduce temporary or deleted-chat operations",()=>{const payload={chats:[{id:"temp",temporary:true}],deletedChatIds:["deleted"],runs:[{id:"private",temporary:true},{id:"deleted-run",chatId:"deleted"},{id:"temp-run",chatId:"temp"},{id:"valid"}]};assert.deepEqual(nexusHealthRuns(payload,[{id:"private"},{id:"deleted-run"},{id:"temp-run"},{id:"valid"}]).map(r=>r.id),["valid"]);});
+
+test("the 18-world topology uses explicit source-defined ring assignments",()=>{
+ const counts=[1,2,3].map(ring=>NEXUS_WORLDS.filter(world=>world.ring===ring).length);
+ assert.deepEqual(counts,[6,6,6]);
+ assert.equal(NEXUS_WORLDS.find(world=>world.id==="knowledge")?.ring,1);
+ assert.equal(NEXUS_WORLDS.find(world=>world.id==="automations")?.ring,2);
+ assert.equal(NEXUS_WORLDS.find(world=>world.id==="media")?.ring,3);
+});
