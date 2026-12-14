@@ -357,6 +357,12 @@ function normalizeChat(row: unknown): Chat | null {
     ...(typeof row.botRevision === "number" && Number.isSafeInteger(row.botRevision) ? { botRevision: row.botRevision } : {}),
     ...(Array.isArray(row.documentSources) ? { documentSources: row.documentSources.filter((item) => isRecord(item) && typeof item.fileId === "string" && typeof item.revision === "string" && typeof item.name === "string").map((item) => ({ fileId: String(item.fileId), revision: String(item.revision), name: String(item.name), ...(typeof item.messageId === "string" ? { messageId: item.messageId } : {}) })) } : {}),
     ...chatBotModel(row),
+    ...(isRecord(row.persistentMode) ? { persistentMode: {
+      enabled: row.persistentMode.enabled === true,
+      durationHours: row.persistentMode.durationHours === 1 || row.persistentMode.durationHours === 4 || row.persistentMode.durationHours === 8 ? row.persistentMode.durationHours : 2,
+      checkInMinutes: row.persistentMode.checkInMinutes === 15 || row.persistentMode.checkInMinutes === 60 ? row.persistentMode.checkInMinutes : 30,
+      maxModelCalls: Number.isInteger(row.persistentMode.maxModelCalls) ? Math.max(1, Math.min(8, Number(row.persistentMode.maxModelCalls))) : 4,
+    } } : {}),
     ...(normalizeContextPolicy(row.contextPolicy) ? { contextPolicy: normalizeContextPolicy(row.contextPolicy) } : {}),
     ...(isConnectedGrokModel(row.botExactModel) ? { botExactModel: row.botExactModel } : {}),
     memory,
