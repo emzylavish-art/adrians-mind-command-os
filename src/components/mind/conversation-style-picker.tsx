@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   CONVERSATIONAL_PERSONALITIES,
   PERSONALITY_CATEGORIES,
@@ -233,7 +234,7 @@ export function ConversationStylePicker({
         <span className="truncate">{compact ? "Style" : "Conversation style"}: {selected.label}</span>
         <span aria-hidden="true" className="text-muted">⌄</span>
       </button>
-      {open && (
+      {open && typeof document !== "undefined" && createPortal(
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-3 sm:p-6" role="presentation"
           onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
           <section role="dialog" aria-modal="true" aria-labelledby={titleId}
@@ -380,7 +381,8 @@ export function ConversationStylePicker({
               )}
             </div>
           </section>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
