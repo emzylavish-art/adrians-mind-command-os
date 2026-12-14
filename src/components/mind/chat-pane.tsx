@@ -454,7 +454,7 @@ export function ChatPane({
             <p className="text-sm text-muted">Only a configured provider can be selected. Another provider is not substituted.</p>
             <ConversationComparison chats={chats} activeId={active?.id} onOpen={onPick} />
            <div className="mt-2">
-             <ConversationStylePicker personalityId={personalityId} onChange={onPersonalityChange} disabled={!active || busy} />
+             <ConversationStylePicker personalityId={personalityId} customPersonality={customPersonality} onChange={onPersonalityChange} onCustomStyleSelect={onCustomPersonalityChange} disabled={!active || busy} />
            </div>
           {active && personalityId === "custom" && (
             <div className="mt-2 max-w-xl space-y-1">
@@ -835,7 +835,7 @@ export function ChatPane({
                   <button type="button" className="min-h-11 rounded-panel border border-line/80 bg-white/5 px-3 text-sm" style={menuChip} onClick={() => onMemoryChange(memoryChoice === "on" ? "off" : "on")} disabled={!active || busy || halted} aria-label={memoryChoice === "on" ? "Memory on for this chat" : "Don't use memory for this chat"}>{memoryChoice === "on" ? "Memory on" : "Memory off"}</button>
                   <ComposerEffortControl mode={composerEffort} onChoose={onComposerEffort} consultModules={consultModules} consultModel={consultModel} onConsultModel={onConsultModel} consultHelpers={consultHelpers} onConsultHelper={onConsultHelper} />
                   <div className="min-w-0 flex-1">
-                    <ConversationStylePicker personalityId={personalityId} onChange={onPersonalityChange} disabled={!active || busy} compact />
+                    <ConversationStylePicker personalityId={personalityId} customPersonality={customPersonality} onChange={onPersonalityChange} onCustomStyleSelect={onCustomPersonalityChange} disabled={!active || busy} compact />
                   </div>
                 </MenuCluster>
             </ComposerMore>
