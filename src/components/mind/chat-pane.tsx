@@ -15,7 +15,7 @@ import { type LogicRouteId, type LogicRoutePublic } from "@/lib/mind/logic-route
 import { type ImageAttachment } from "@/lib/mind/media";
 import { type ModelTier, type ModelTierCatalogRow } from "@/lib/mind/model-tiers";
 import { agentActivityFromTimeline, connectedServicesRail, elapsedMs, formatElapsed, recentTasksFromAudit, systemStatusRail, timelineCounts, toolTimelineLogo, type ToolTimelineRow } from "@/lib/mind/tools-timeline";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ComposerBar, type ComposerModelId, DictationPill as PreviewDictationPill, LiveSpeakControl, LiveVoiceBar as PresentationalLiveVoiceBar, VoiceModeStage } from "@/components/mind/voice-ui";
 import { routeForBotChat } from "@/lib/mind/bot-model";
 import { INITIAL_MESSAGE_WINDOW, messageWindow } from "@/lib/mind/render-window";
@@ -57,6 +57,7 @@ type ConversationStylePickerProps = {
 
 function ConversationStylePicker({ personalityId, onChange, disabled = false, compact = false }: ConversationStylePickerProps) {
   const [open, setOpen] = useState(false);
+  const titleId = useId();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<PersonalityCategory | "all">("all");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -115,12 +116,12 @@ function ConversationStylePicker({ personalityId, onChange, disabled = false, co
           <section
             role="dialog"
             aria-modal="true"
-            aria-labelledby="conversation-style-library-title"
+            aria-labelledby={titleId}
             className="flex max-h-[min(86vh,48rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-surface text-fg shadow-2xl"
           >
             <header className="flex items-start justify-between gap-3 border-b border-line p-4">
               <div className="min-w-0">
-                <h2 id="conversation-style-library-title" className="text-lg font-semibold">Style Library</h2>
+                <h2 id={titleId} className="text-lg font-semibold">Style Library</h2>
                 <p className="mt-1 text-sm text-muted">Choose a conversation profile. Each style changes presentation, not permissions.</p>
               </div>
               <button type="button" onClick={() => { setOpen(false); triggerRef.current?.focus(); }} className="min-h-10 rounded-panel border border-line px-3 text-sm">Close</button>
