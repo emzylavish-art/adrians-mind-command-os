@@ -1,14 +1,21 @@
-# Research archive database migration — 2026-12-14
+# Research archive database privilege hardening — 2026-12-14
 
 ## Scope
 
-This change records a migration already applied to the separate Supabase **Adrian Mind OS Research** project (`lbihuejheootbhitjhvf`). It is not an application/production database migration and must not be copied into the app's production migration chain.
+These migrations were applied to the separate Supabase **Adrian Mind OS Research** project (`lbihuejheootbhitjhvf`). This is a dedicated research-archive database, not the application/production database. Do not copy these migrations into the app's production migration chain.
 
-## Applied migration
+Affected tables:
+
+- `public.research_runs`
+- `public.research_findings`
+- `public.research_artifacts`
+- `public.implementation_tasks`
+
+## Applied migrations
+
+### 1. Remove TRUNCATE from API roles
 
 - Migration: `20261214125630_revoke_archive_truncate_from_api_roles`
-- Purpose: remove unnecessary table-level `TRUNCATE` grants from the API roles on the four research-archive tables.
-- Tables: `public.research_runs`, `public.research_findings`, `public.research_artifacts`, and `public.implementation_tasks`.
 
 ```sql
 REVOKE TRUNCATE ON TABLE
@@ -19,16 +26,31 @@ REVOKE TRUNCATE ON TABLE
 FROM anon, authenticated;
 ```
 
+### 2. Remove all table-level privileges from API roles
+
+- Migration: `20261214125845_revoke_archive_api_role_table_privileges`
+
+```sql
+REVOKE ALL PRIVILEGES ON TABLE
+  public.research_runs,
+  public.research_findings,
+  public.research_artifacts,
+  public.implementation_tasks
+FROM anon, authenticated;
+```
+
+The second migration removes the remaining table-level SELECT/INSERT/UPDATE/DELETE/REFERENCES/TRIGGER privileges as well. The archive remains service-role operated.
+
 ## Verification performed
 
-After the migration, `information_schema.role_table_grants` was queried for the four tables:
+After both migrations, `information_schema.role_table_grants` was queried across all four tables and the three relevant roles:
 
-- `anon` and `authenticated` no longer have `TRUNCATE` on any of the four tables.
-- `service_role` retains its existing SELECT/INSERT/UPDATE/DELETE access.
-- The Supabase migration history contains both the original archive-table migration and this follow-up migration.
+- No table-level grants remain for `anon` or `authenticated` on any of the four tables.
+- `service_role` retains its existing SELECT/INSERT/UPDATE/DELETE and supporting table privileges on all four tables.
+- Supabase migration history contains the original archive-table migration and both hardening migrations.
 
 ## Deliberate non-changes
 
-- No RLS policies were added. The four tables have RLS enabled with no policies; access remains denied by default for roles subject to RLS. Policy design requires a separate review of the intended archive writer/read paths.
-- No broader grants were revoked because the archive's service-role writer requirements must remain intact.
-- No production application database, application code, credentials, deployment, or live provider was changed by this migration.
+- No RLS policies were added. RLS remains enabled with no policies; the archive is not exposed through client-role table access. Any future client-facing access must receive an explicit, narrowly scoped policy and grants after its use case is reviewed.
+- No service-role privileges were revoked, preserving the existing trusted archive writer.
+- No application/production database, application code, credentials, deployment, or live provider was changed by these migrations.
