@@ -34,3 +34,10 @@ Scope: local SQLite-backed agent job queue in `team/queue.py`.
 ## Verification rule
 
 The branch's exact-head GitHub Actions results are the authority for build, typecheck, migration, unit, script, and browser verification. A local queue test does not prove a hosted worker, external provider, or production database is configured.
+
+ 
+## Follow-up implementation — cancellation and dead-letter recovery
+
+The queue now persists cancellation intent separately from the legacy job status constraint, avoiding a destructive table rebuild for existing databases. Claims exclude cancelled jobs; workers check cancellation before dispatch and during lease heartbeats; a cancelled worker terminates its child process; completion and failure updates are fenced against cancellation. Exhausted failures are recorded in a distinct `dead_letters` table and exposed through list/replay operations. Replay is explicit, resets attempts, and retains a replay receipt. This is not rollback: reconcile external side effects before replaying.
+
+Automated regression coverage was added for queued/claimed cancellation, claim exclusion, completion fencing, dead-letter insertion, single replay, and worker termination on cancellation. Exact-head CI is required before these changes can be marked verified.

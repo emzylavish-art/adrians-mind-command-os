@@ -336,7 +336,7 @@
       "status": "ready",
       "entrypoint": "python3 team/queue.py",
       "input_schema": {
-        "action": "enqueue|claim|renew|complete|fail|list",
+        "action": "enqueue|claim|renew|complete|fail|list|cancel|check|dead_letters|replay",
         "task": "string",
         "payload": "object",
         "worker": "string",
@@ -345,7 +345,10 @@
         "result": "object",
         "error": "string",
         "db": "string",
-        "idempotency_key": "string (optional, 1..255 printable characters; enqueue only)"
+        "idempotency_key": "string (optional, 1..255 printable characters; enqueue only)",
+        "cancel": "durable cancellation request by job_id; running worker terminates its child at the next heartbeat",
+        "dead_letters": "list exhausted jobs awaiting operator replay",
+        "replay": "requeue one active dead letter by job_id, resetting attempts"
       },
       "safety": "SQLite local queue; stores payloads only and never executes queued task data; worker must apply policy and approvals."
     },

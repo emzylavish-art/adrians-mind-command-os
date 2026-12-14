@@ -197,8 +197,8 @@ def invoke(tool_id, payload, manifest):
 
     if tool_id == "team.queue":
         operation = payload.get("action", payload.get("operation"))
-        if operation not in {"enqueue", "claim", "renew", "complete", "fail", "list"}:
-            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, renew, complete, fail, or list."])
+        if operation not in {"enqueue", "claim", "renew", "complete", "fail", "list", "cancel", "check", "dead_letters", "replay"}:
+            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, renew, complete, fail, list, cancel, check, dead_letters, or replay."])
         db_path = str(payload.get("db", ROOT / "team" / "queue.sqlite3"))
         command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, operation]
         if operation == "enqueue":
@@ -242,6 +242,18 @@ def invoke(tool_id, payload, manifest):
                 if not isinstance(error, str) or not error.strip():
                     return envelope("blocked", limitations=["fail requires a non-empty error string."])
                 command.extend(["--error", error])
+        elif operation in {"cancel", "check", "replay"}:
+            job_id = payload.get("id", payload.get("job_id"))
+            if not isinstance(job_id, str) or not job_id.strip():
+                return envelope("blocked", limitations=[f"{operation} requires job_id."])
+            command.extend(["--id", job_id])
+            if operation == "cancel":
+                reason = payload.get("reason", "Cancelled by operator")
+                if not isinstance(reason, str) or not reason.strip():
+                    return envelope("blocked", limitations=["cancel reason must be a non-empty string."])
+                command.extend(["--reason", reason])
+        elif operation == "dead_letters":
+            command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, "dead-letters", "--limit", str(payload.get("limit", 100))]
         else:
             if payload.get("status"):
                 command.extend(["--status", str(payload["status"])])

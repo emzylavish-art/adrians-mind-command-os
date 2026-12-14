@@ -83,7 +83,7 @@ python team/queue.py list
 ```
 
 The shared runner and MCP server expose this as `team.queue` with actions
-`enqueue`, `claim`, `complete`, `fail`, and `list`. For isolated tests, pass a
+`enqueue`, `claim`, `renew`, `complete`, `fail`, `list`, `cancel`, `check`, `dead_letters`, and `replay`. For isolated tests, pass a
 temporary `db` path. Do not put secrets into queued payloads. A worker must apply
 authorization, tool policy, and any required human approval before external actions.
 

@@ -97,12 +97,13 @@ def tool_specs(manifest):
             schema = {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["enqueue", "claim", "renew", "complete", "fail", "list"]},
+                    "action": {"type": "string", "enum": ["enqueue", "claim", "renew", "complete", "fail", "list", "cancel", "check", "dead_letters", "replay"]},
                     "operation": {"type": "string", "enum": ["enqueue", "claim", "renew", "complete", "fail", "list"]},
                     "db": {"type": "string"},
                     "task": {"type": "string"},
                     "payload": {"type": "object"},
                     "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 255},
+                    "reason": {"type": "string", "maxLength": 1000},
                     "worker": {"type": "string"},
                     "worker_id": {"type": "string"},
                     "id": {"type": "string"},
