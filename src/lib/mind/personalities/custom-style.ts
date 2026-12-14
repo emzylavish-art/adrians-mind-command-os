@@ -29,9 +29,11 @@ export const DEFAULT_CUSTOM_STYLE: CustomStyleDraft = {
   accent: "blue",
 };
 
+export const CUSTOM_STYLE_ICONS = ["sparkles", "shield", "code", "brain", "pen", "compass", "terminal", "book-open"] as const;
+export const CUSTOM_STYLE_ACCENTS = ["blue", "violet", "amber", "green", "rose", "cyan"] as const;
 const LIMITS: Record<CustomStyleField, number> = {
   name: 48, description: 72, category: 24, tone: 24,
-  responseDepth: 24, technicalLevel: 24, keywords: 72, instructions: 430,
+  responseDepth: 24, technicalLevel: 24, keywords: 72, instructions: 430, icon: 24, accent: 24,
 };
 
 function clean(value: unknown, limit: number): string {
@@ -78,8 +80,8 @@ export function formatCustomStyle(input: CustomStyleDraft): string {
     technicalLevel: clean(input.technicalLevel, LIMITS.technicalLevel) || DEFAULT_CUSTOM_STYLE.technicalLevel,
     keywords: clean(input.keywords, LIMITS.keywords),
     instructions: clean(input.instructions, LIMITS.instructions),
-    icon: clean(input.icon, LIMITS.icon) || DEFAULT_CUSTOM_STYLE.icon,
-    accent: clean(input.accent, LIMITS.accent) || DEFAULT_CUSTOM_STYLE.accent,
+    icon: CUSTOM_STYLE_ICONS.includes(clean(input.icon, LIMITS.icon) as typeof CUSTOM_STYLE_ICONS[number]) ? clean(input.icon, LIMITS.icon) : DEFAULT_CUSTOM_STYLE.icon,
+    accent: CUSTOM_STYLE_ACCENTS.includes(clean(input.accent, LIMITS.accent) as typeof CUSTOM_STYLE_ACCENTS[number]) ? clean(input.accent, LIMITS.accent) : DEFAULT_CUSTOM_STYLE.accent,
   };
   const formatted = [
     MARKER,
