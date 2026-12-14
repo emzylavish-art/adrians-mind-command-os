@@ -74,7 +74,7 @@ import { WorkspaceDialog as Overlay } from "./workspace-dialog";
 import type { NotionPage } from "@/lib/mind/notion";
 import { AccountPreferencesProvider, useAccountPreferences } from "./account-preferences-context";
 import { accountPreferenceKey } from "@/lib/mind/account-preferences";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import "./command-search.css";
 import "./command-voice-mode.css";
@@ -1267,6 +1267,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     return () => document.removeEventListener("keydown", dismiss);
   }, [view, chatSettingsOpen]);
   const controlsTrigger = useRef<HTMLButtonElement>(null);
+const controlsPopoverAnchor = useCallback(() => {
+  const trigger = controlsTrigger.current?.getBoundingClientRect();
+  const header = document.querySelector(".topbar")?.getBoundingClientRect();
+  return trigger && header ? new DOMRect(trigger.left, header.bottom, trigger.width, 0) : null;
+}, []);
   const [navMoreOpen, setNavMoreOpen] = chromeMenus.bind("nav-more");
   const [navMoreHold, setNavMoreHold] = useState(false);
   const [navMoreAnchor, setNavMoreAnchor] = useState<DOMRect | null>(null);
@@ -7209,7 +7214,7 @@ ${message.content}`;
               </button>
             ) : null}
             {controlsOpen ? (
-              <AnchoredCard anchor={null} trigger={controlsTrigger} positionAnchor={() => { const trigger = controlsTrigger.current?.getBoundingClientRect(); const header = document.querySelector(".topbar")?.getBoundingClientRect(); return trigger && header ? new DOMRect(trigger.left, header.bottom, trigger.width, 0) : null; }} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start" maxHeight={440} scrollable={false}>
+              <AnchoredCard anchor={null} trigger={controlsTrigger} positionAnchor={controlsPopoverAnchor} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start" maxHeight={440} scrollable={false}>
                 <div className="controls-shelf" data-testid="controls-shelf">
                 <MenuCluster label="Active model" wide>
                   <button
