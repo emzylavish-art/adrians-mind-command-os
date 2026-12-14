@@ -41,7 +41,7 @@ export function FinancialControls({ compact = false, ownerId }: { compact?: bool
     const controller = new AbortController(); flight.current = controller; setBusy(true); setNotice("");
     const timer = setTimeout(() => controller.abort(), 20_000);
     try {
-      const token = getBearerToken(); const response = await fetch("/api/mind/dispatch-policy?section=financial", { method: action ? "POST" : "GET", credentials: "same-origin", signal: controller.signal, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(action ? { "content-type": "application/json" } : {}) }, body: action ? JSON.stringify(action) : undefined });
+      const token = getBearerToken(); const response = await fetch(`/api/mind/dispatch-policy?section=financial&ownerId=${encodeURIComponent(ownerId)}`, { method: action ? "POST" : "GET", credentials: "same-origin", signal: controller.signal, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(action ? { "content-type": "application/json" } : {}) }, body: action ? JSON.stringify(action) : undefined });
       const body = await response.json(); if (!response.ok || !body.ok) throw new Error(body.error || "Monetary controls are unavailable.");
       if (!mounted.current || controller.signal.aborted) return;
       if (exportOnly) {
