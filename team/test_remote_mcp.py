@@ -69,5 +69,32 @@ class RemoteMCPConfigTests(unittest.TestCase):
         self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "https://attacker.example/collect"))
 
 
+    def test_rpc_rejects_mismatched_response_id(self):
+        with patch.object(remote_mcp.urllib.request, "build_opener") as opener:
+            response = type("Response", (), {"status": 200, "__enter__": lambda self: self, "__exit__": lambda self, *a: None, "read": lambda self, n: b'{"jsonrpc":"2.0","id":999,"result":{}}'})()
+            opener.return_value.open.return_value = response
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "mismatched"):
+                remote_mcp._rpc("https://example.com/mcp", None, "tools/list", request_id=7)
+
+    def test_rpc_rejects_malformed_error_object(self):
+        with patch.object(remote_mcp.urllib.request, "build_opener") as opener:
+            response = type("Response", (), {"status": 200, "__enter__": lambda self: self, "__exit__": lambda self, *a: None, "read": lambda self, n: b'{"jsonrpc":"2.0","id":1,"error":"bad"}'})()
+            opener.return_value.open.return_value = response
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "malformed"):
+                remote_mcp._rpc("https://example.com/mcp", None, "tools/list")
+
+    def test_timeout_is_bounded(self):
+        for value in (0, -1, 121, float("inf"), True):
+            with self.subTest(value=value):
+                with self.assertRaises(remote_mcp.RemoteMCPError):
+                    remote_mcp._timeout(value)
+        self.assertEqual(remote_mcp._timeout(30), 30.0)
+
+    def test_malformed_tool_descriptors_are_rejected(self):
+        config = {"servers": {"demo": {"enabled": True, "url": "https://example.com/mcp"}}}
+        with patch.object(remote_mcp, "_server", return_value=("https://example.com/mcp", None, config["servers"]["demo"])), patch.object(remote_mcp, "_rpc", side_effect=[{"ok": True}, {"tools": ["invalid"]}]), patch.object(remote_mcp, "_post"):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid tool descriptor"):
+                remote_mcp.list_tools("demo")
+
 if __name__ == "__main__":
     unittest.main()

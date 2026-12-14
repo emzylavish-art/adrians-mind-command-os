@@ -134,5 +134,33 @@ class MCPHTTPTests(unittest.TestCase):
             server.shutdown(); server.server_close(); thread.join(timeout=3)
 
 
+    def test_rejects_transfer_encoding(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.putrequest("POST", "/mcp")
+        conn.putheader("Authorization", f"Bearer {self.token}")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", "2")
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders()
+        response = conn.getresponse()
+        body = json.loads(response.read())
+        conn.close()
+        self.assertEqual(response.status, 400)
+        self.assertIn("Transfer-Encoding", body["error"])
+
+    def test_rejects_duplicate_content_length(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.putrequest("POST", "/mcp")
+        conn.putheader("Authorization", f"Bearer {self.token}")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", "2")
+        conn.putheader("Content-Length", "2")
+        conn.endheaders(b"{}")
+        response = conn.getresponse()
+        body = json.loads(response.read())
+        conn.close()
+        self.assertEqual(response.status, 400)
+        self.assertIn("Multiple Content-Length", body["error"])
+
 if __name__ == "__main__":
     unittest.main()

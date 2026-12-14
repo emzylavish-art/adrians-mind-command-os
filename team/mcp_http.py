@@ -27,6 +27,11 @@ def make_handler(token, manifest, oauth=None):
     class MCPHandler(BaseHTTPRequestHandler):
         server_version = "MindCommandMCP/0.1"
 
+        def setup(self):
+            super().setup()
+            # Bound slow/incomplete request bodies so clients cannot pin a worker thread.
+            self.connection.settimeout(15)
+
         def _send(self, status, payload=None, content_type="application/json", headers=None):
             body = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
             self.send_response(status)
@@ -83,6 +88,12 @@ def make_handler(token, manifest, oauth=None):
             if content_type != "application/x-www-form-urlencoded":
                 self._send(415, {"error": "Content-Type must be application/x-www-form-urlencoded."})
                 return None
+            if self.headers.get("Transfer-Encoding") is not None:
+                self._send(400, {"error": "Transfer-Encoding is not supported."})
+                return
+            if len(self.headers.get_all("Content-Length", [])) > 1:
+                self._send(400, {"error": "Multiple Content-Length headers are not allowed."})
+                return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 1 or length > MAX_BODY_BYTES:
@@ -140,7 +151,11 @@ def make_handler(token, manifest, oauth=None):
                 self._send(415, {"error": "Content-Type must be application/json."})
                 return
             try:
-                message = json.loads(self.rfile.read(length))
+                raw_body = self.rfile.read(length)
+                if len(raw_body) != length:
+                    self._send(400, {"error": "Request body ended before Content-Length bytes were received."})
+                    return
+                message = json.loads(raw_body)
                 validate_jsonrpc(message)
                 response = handle(message, manifest)
             except json.JSONDecodeError as exc:

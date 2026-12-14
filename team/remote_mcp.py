@@ -16,6 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "team" / "remote_mcp.json"
 NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,80}$")
 MAX_RESPONSE = 2_000_000
+MIN_TIMEOUT = 1
+MAX_TIMEOUT = 120
+
+
+def _timeout(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not MIN_TIMEOUT <= value <= MAX_TIMEOUT:
+        raise RemoteMCPError(f"Remote MCP timeout must be {MIN_TIMEOUT}..{MAX_TIMEOUT} seconds.")
+    return float(value)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -53,8 +61,14 @@ def _server(name, config=None):
         url = os.environ.get(url_env)
         if not url:
             raise RemoteMCPError(f"Required endpoint environment variable is unset: {url_env}")
-    parsed = urllib.parse.urlparse(url or "")
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+    if not isinstance(url, str) or not url or any(ord(char) < 32 for char in url):
+        raise RemoteMCPError("Remote MCP endpoint must be a valid HTTPS URL.")
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        raise RemoteMCPError("Remote MCP endpoint has an invalid port or URL.") from None
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
         raise RemoteMCPError("Remote MCP endpoint must be an HTTPS URL without embedded credentials.")
     token_env = entry.get("token_env")
     if token_env:
@@ -65,10 +79,13 @@ def _server(name, config=None):
             raise RemoteMCPError(f"Required credential environment variable is unset: {token_env}")
     else:
         token = None
+    if port is not None and not 1 <= port <= 65535:
+        raise RemoteMCPError("Remote MCP endpoint port is invalid.")
     return url, token, entry
 
 
-def _post(url, token, payload, timeout=30):
+def _post(url, token, payload, timeout=30, expected_id=None):
+    timeout = _timeout(timeout)
     body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if token:
@@ -97,16 +114,24 @@ def _post(url, token, payload, timeout=30):
         raise RemoteMCPError("Remote MCP returned invalid JSON.") from None
     if not isinstance(message, dict):
         raise RemoteMCPError("Remote MCP response must be a JSON object.")
-    if message.get("error"):
+    if expected_id is not None:
+        if message.get("jsonrpc") != "2.0" or message.get("id") != expected_id:
+            raise RemoteMCPError("Remote MCP returned a mismatched JSON-RPC response.")
+        has_result, has_error = "result" in message, "error" in message
+        if has_result == has_error:
+            raise RemoteMCPError("Remote MCP response must contain exactly one of result or error.")
+    if "error" in message:
         err = message["error"]
-        raise RemoteMCPError(f"Remote MCP JSON-RPC error: {err.get('code', 'unknown')} {err.get('message', 'error')}")
+        if not isinstance(err, dict) or isinstance(err.get("code"), bool) or not isinstance(err.get("code"), int) or not isinstance(err.get("message"), str):
+            raise RemoteMCPError("Remote MCP returned a malformed JSON-RPC error.")
+        raise RemoteMCPError(f"Remote MCP JSON-RPC error: {err['code']} {err['message'][:300]}")
     return message.get("result")
 
 
 def _rpc(url, token, method, params=None, request_id=1, timeout=30):
     return _post(url, token, {
         "jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}
-    }, timeout=timeout)
+    }, timeout=timeout, expected_id=request_id)
 
 
 def list_tools(server_name, timeout=30):
@@ -118,12 +143,16 @@ def list_tools(server_name, timeout=30):
     }, timeout=timeout)
     _post(url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout)
     result = _rpc(url, token, "tools/list", timeout=timeout)
-    tools = result.get("tools", []) if isinstance(result, dict) else []
+    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+        raise RemoteMCPError("Remote MCP tools/list returned an invalid result.")
+    tools = result["tools"]
+    if any(not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or not NAME_RE.fullmatch(tool["name"]) for tool in tools):
+        raise RemoteMCPError("Remote MCP tools/list contains an invalid tool descriptor.")
     allowed = entry.get("allowed_tools")
     if allowed is not None:
-        if not isinstance(allowed, list) or not all(isinstance(x, str) for x in allowed):
-            raise RemoteMCPError("allowed_tools must be a list of tool names.")
-        tools = [tool for tool in tools if tool.get("name") in allowed]
+        if not isinstance(allowed, list) or not all(isinstance(x, str) and NAME_RE.fullmatch(x) for x in allowed):
+            raise RemoteMCPError("allowed_tools must be a list of valid tool names.")
+        tools = [tool for tool in tools if tool["name"] in allowed]
     return {"server": server_name, "tools": tools, "count": len(tools)}
 
 
@@ -157,9 +186,10 @@ def main():
     parser.add_argument("--server", required=True)
     parser.add_argument("--tool")
     parser.add_argument("--arguments", default="{}")
-    parser.add_argument("--timeout", type=int, default=30)
+    parser.add_argument("--timeout", type=int, default=30, help="Request timeout in seconds (1..120).")
     args = parser.parse_args()
     try:
+        _timeout(args.timeout)
         if args.action == "list":
             result = list_tools(args.server, args.timeout)
         else:
