@@ -37,6 +37,7 @@ export function FinancialControls({ compact = false, ownerId }: { compact?: bool
     return () => window.removeEventListener("adrian:financial-policy-updated", handle);
   }, [ownerId]);
   async function request(action?: Record<string,unknown>, exportOnly = false) {
+    if (!ownerId) { setNotice("Sign in to load account-scoped financial controls."); return; }
     if (flight.current) return;
     const controller = new AbortController(); flight.current = controller; setBusy(true); setNotice("");
     const timer = setTimeout(() => controller.abort(), 20_000);
@@ -55,10 +56,21 @@ export function FinancialControls({ compact = false, ownerId }: { compact?: bool
   }
   // Load the durable owner policy on mount so the dashboard and Controls Bento never show an invented default.
   useEffect(() => {
+    const previous = flight.current;
+    flight.current = null;
+    previous?.abort();
+    setSnapshot(null);
+    if (!ownerId) { setNotice("Sign in to load account-scoped financial controls."); return; }
+    setNotice("Loading the account's saved financial policy…");
     void request();
-    // request is a component-local command whose identity is stable for this mounted instance.
+    return () => {
+      const active = flight.current;
+      flight.current = null;
+      active?.abort();
+    };
+    // request is a component-local command; ownerId is the account boundary.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [ownerId]);
   const dailyBudgetDollars = Math.max(0, Number(limits.dailyLimitMicros) || 0);
   const dailyBudgetMax = Math.max(100, Math.ceil(dailyBudgetDollars / 100) * 100);
   const dailyBudgetSlider = <div className="space-y-2 rounded-panel border border-line p-3" data-testid="financial-daily-budget-slider">
