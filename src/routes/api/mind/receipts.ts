@@ -14,7 +14,12 @@ export const Route = createFileRoute("/api/mind/receipts")({
         const same = assertSameOrigin(request);
         if (!same.ok) return json({ ok: false, error: same.error }, 403);
         const bearer = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || undefined;
-        const userId = await requireUserId(bearer);
+        let userId: string;
+        try {
+          userId = await requireUserId(bearer);
+        } catch {
+          return json({ ok: false, error: "Sign in is required." }, 401);
+        }
         const body = (await request.json().catch(() => ({}))) as { operation?: string; state?: string; action?: string; detail?: string };
         if (body.operation === "list") {
           const receipts = await listReceipts(userId);
