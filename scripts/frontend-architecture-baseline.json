@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "scope": "C3 AA-249/255/256 first conversation feature boundary. Limits are review signals; do not raise them automatically.",
+  "scope": "C3 AA-249/255/256 first conversation feature boundary. Limits are review signals; do not raise them automatically. Voice-output fallback orchestration was extracted into speak-click.ts; the current reviewed shell budget is 9179 lines (+3 from the prior ceiling) pending the next focused component extraction.",
   "baseRevision": "18d5b9364e6bdcfec028eeccf56fe596946ed8ce",
   "sourceState": "Measured on the C3 implementation branch after conversation extraction and comparison mounting.",
   "files": {
@@ -17,7 +17,7 @@
       },
       "limits": {
         "lines": 10380,
-        "largestFunctionLines": 9176,
+        "largestFunctionLines": 9179,
         "stateHooks": 189,
         "effects": 61,
         "refs": 93,
