@@ -73,6 +73,27 @@ describe("mind store", () => {
     assert.equal(await readControl(sql, "other"), false);
   });
 
+  it("persists reusable conversation styles in the owner snapshot for another signed-in session", async () => {
+    const { sql } = memorySql();
+    const mine = emptyWorkspace();
+    mine.styleLibrary = [{
+      id: "style-cross-device", name: "Focused Researcher", description: "Evidence-first",
+      category: "research", tone: "direct", responseDepth: "detailed", technicalLevel: "advanced",
+      keywords: "research, evidence", instructions: "Separate facts from assumptions.",
+      icon: "shield", accent: "violet", createdAt: "2026-12-14T08:00:00.000Z",
+      updatedAt: "2026-12-14T08:00:00.000Z", version: 2, favorite: true, lastUsedAt: null,
+    }];
+    await writeSnapshot(sql, "owner", mine);
+    const reloaded = normalizeWorkspace(await readSnapshot(sql, "owner"));
+    assert.equal(reloaded.styleLibrary?.length, 1);
+    assert.equal(reloaded.styleLibrary?.[0]?.name, "Focused Researcher");
+    assert.equal(reloaded.styleLibrary?.[0]?.version, 2);
+    assert.equal(reloaded.styleLibrary?.[0]?.favorite, true);
+    assert.equal(reloaded.styleLibrary?.[0]?.icon, "shield");
+    assert.equal(reloaded.styleLibrary?.[0]?.accent, "violet");
+    assert.equal(normalizeWorkspace(await readSnapshot(sql, "another-owner")).styleLibrary?.length, 0);
+  });
+
   it("rejects a stale snapshot without replacing a newer reply", async () => {
     const { sql } = memorySql();
     const base = emptyWorkspace();

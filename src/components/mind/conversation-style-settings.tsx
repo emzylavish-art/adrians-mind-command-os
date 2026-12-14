@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Chat, SavedConversationStyle } from "@/lib/mind/types";
 import type { CustomStyleDraft } from "@/lib/mind/personalities/custom-style";
 import { CONVERSATIONAL_PERSONALITIES, parseCustomStyle, updateCustomStyle, type PersonalityId } from "@/lib/mind/personalities";
+import { exportSavedStyles } from "@/lib/mind/personalities/style-library";
 
 export function ConversationStyleSettings(props: {
   active: Chat | null; busy: boolean; personalityId: PersonalityId; onPersonalityChange: (id: PersonalityId) => void;
@@ -10,12 +11,15 @@ export function ConversationStyleSettings(props: {
   onApplySavedStyle: (id: string) => void; onDuplicateSavedStyle: (id: string) => void;
   onDeleteSavedStyle: (id: string) => void; onToggleSavedStyleFavorite: (id: string) => void;
   onUpdateSavedStyle: (id: string, draft: CustomStyleDraft) => void;
+  onImportSavedStyles: (payload: unknown) => void;
 }) {
   const { active, busy, personalityId, onPersonalityChange, customPersonality, onCustomPersonalityChange,
     styleLibrary, onSaveCustomStyle, onApplySavedStyle, onDuplicateSavedStyle, onDeleteSavedStyle,
-    onToggleSavedStyleFavorite, onUpdateSavedStyle } = props;
+    onToggleSavedStyleFavorite, onUpdateSavedStyle, onImportSavedStyles } = props;
   const [styleSearch, setStyleSearch] = useState("");
   const [stylePreviewId, setStylePreviewId] = useState<string | null>(null);
+  const [importError, setImportError] = useState("");
+  const matchingBuiltinStyles = CONVERSATIONAL_PERSONALITIES.filter(profile => profile.id !== "custom" && [profile.label, profile.description, profile.category, ...(profile.keywords ?? [])].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())).slice(0, 12);
   const customStyleDraft = parseCustomStyle(customPersonality);
   const matchingSavedStyles = styleLibrary.filter(style => [style.name, style.description, style.category, style.keywords, style.tone].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())).sort((a,b) => Number(b.favorite) - Number(a.favorite) || (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? "") || a.name.localeCompare(b.name));
   const selectedBuiltinStyle = CONVERSATIONAL_PERSONALITIES.find(profile => profile.id === personalityId);
@@ -36,7 +40,18 @@ export function ConversationStyleSettings(props: {
       </div>
     </div>
     <p className="max-w-xl text-xs text-muted">{selectedBuiltinStyle?.description ?? "Choose a conversation style."} {styleSearch.trim() ? `${CONVERSATIONAL_PERSONALITIES.filter(profile => [profile.label, profile.description, profile.category, ...(profile.keywords ?? [])].join(" ").toLowerCase().includes(styleSearch.trim().toLowerCase())).length} matching built-in styles.` : "The selected style is saved with this conversation and applied to Direct and voice instruction composition."}</p>
-    {personalityId !== "custom" && <div className="mt-2"><button type="button" className="min-h-9 rounded-panel border border-line px-3 text-xs" onClick={() => setStylePreviewId(stylePreviewId === personalityId ? null : personalityId)}>{stylePreviewId === personalityId ? "Hide style preview" : "Preview selected style"}</button>{stylePreviewId === personalityId && <p className="mt-2 max-w-xl rounded-panel border border-line p-3 text-sm">{selectedBuiltinStyle?.description ?? "No additional preview is available."}</p>}</div>}
+    {personalityId !== "custom" && <div className="mt-2"><button type="button" className="min-h-9 rounded-panel border border-line px-3 text-xs" onClick={() => setStylePreviewId(stylePreviewId === personalityId ? null : personalityId)}>{stylePreviewId === personalityId ? "Hide style preview" : "Preview selected style"}</button>{stylePreviewId === personalityId && <pre className="mt-2 max-h-40 max-w-xl overflow-auto whitespace-pre-wrap break-words rounded-panel border border-line p-3 text-xs">{selectedBuiltinStyle?.systemInstruction ?? "No additional preview is available."}</pre>}</div>}
+    <section className="mt-3 max-w-2xl rounded-panel border border-line p-3" data-testid="builtin-style-preview-list">
+      <h4 className="text-sm font-semibold">Browse built-in styles</h4>
+      <p className="text-xs text-muted">Preview the actual instruction profile before applying it to this conversation.</p>
+      <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto">{matchingBuiltinStyles.map(profile => <li key={profile.id} className="flex flex-wrap items-center gap-2 rounded-panel border border-line p-2">
+        <div className="min-w-0 flex-1"><strong className="block text-sm">{profile.label}</strong><span className="block text-xs text-muted">{profile.description}</span></div>
+        <button type="button" className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => setStylePreviewId(stylePreviewId === profile.id ? null : profile.id)}>{stylePreviewId === profile.id ? "Hide preview" : "Preview"}</button>
+        <button type="button" disabled={!active || busy} className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => onPersonalityChange(profile.id)}>Use style</button>
+        {stylePreviewId === profile.id && <pre className="basis-full max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-panel bg-bg p-2 text-xs">{profile.systemInstruction}</pre>}
+      </li>)}</ul>
+      {matchingBuiltinStyles.length === 0 && <p className="text-xs text-muted">No built-in styles match this search.</p>}
+    </section>
     {active && personalityId === "custom" && customPersonality.length > 430 && !customPersonality.startsWith("[[ADRIAN_CUSTOM_STYLE_V1]]\n") && <div className="mt-3 max-w-2xl space-y-2 rounded-panel border border-line p-3" data-testid="legacy-custom-style">
       <h4 className="text-sm font-semibold">Existing custom instructions</h4>
       <p className="text-xs text-muted">This conversation has a legacy custom prompt longer than 430 characters. It is preserved as-is. Shorten it below 430 characters to unlock the structured Custom Style Builder; nothing is truncated automatically.</p>
@@ -67,8 +82,13 @@ export function ConversationStyleSettings(props: {
     </div>}
     <section className="mt-3 max-w-2xl space-y-2 rounded-panel border border-line p-3" data-testid="reusable-style-library">
       <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="text-sm font-semibold">My reusable styles</h4><p className="text-xs text-muted">Saved to this account. Each conversation keeps its own style snapshot when a library entry changes or is deleted.</p></div><span className="text-xs text-muted">{styleLibrary.length} saved</span></div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" disabled={!styleLibrary.length} className="min-h-9 rounded-panel border border-line px-3 text-xs" onClick={() => { const body = exportSavedStyles(styleLibrary); const url = URL.createObjectURL(new Blob([body], { type: "application/json" })); const link = document.createElement("a"); link.href = url; link.download = "adrians-mind-conversation-styles.json"; link.click(); URL.revokeObjectURL(url); }}>Export styles</button>
+        <label className="inline-flex min-h-9 cursor-pointer items-center rounded-panel border border-line px-3 text-xs">Import styles<input type="file" accept="application/json,.json" className="sr-only" disabled={busy} onChange={async event => { const file = event.currentTarget.files?.[0]; if (!file) return; setImportError(""); if (file.size > 500_000) setImportError("The selected file is larger than 500 KB."); else { try { onImportSavedStyles(await file.text()); } catch { setImportError("The selected file could not be read."); } } event.currentTarget.value = ""; }} /></label>
+      </div>
+      {importError && <p role="alert" className="text-xs text-danger">{importError}</p>}
       {matchingSavedStyles.length ? <ul className="space-y-2">{matchingSavedStyles.map(style => <li key={style.id} className="rounded-panel border border-line p-3">
-        <div className="flex flex-wrap items-center gap-2"><strong>{style.name}</strong><span className="text-xs text-muted">{style.category} · v{style.version}</span>{style.favorite ? <span className="text-xs text-muted">★ Favorite</span> : null}</div>
+        <div className="flex flex-wrap items-center gap-2"><strong>{style.icon ? "✦ " : ""}{style.name}</strong><span className="text-xs text-muted">{style.category} · v{style.version} · {style.accent ?? "blue"}</span>{style.favorite ? <span className="text-xs text-muted">★ Favorite</span> : null}</div>
         <p className="mt-1 text-xs text-muted">{style.description || style.keywords || "No description."}</p>
         <div className="mt-2 flex flex-wrap gap-2">
           <button type="button" className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => setStylePreviewId(stylePreviewId === style.id ? null : style.id)}>{stylePreviewId === style.id ? "Hide preview" : "Preview"}</button>

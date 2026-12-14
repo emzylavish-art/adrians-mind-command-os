@@ -66,6 +66,7 @@ export function ChatPane({
   onDeleteSavedStyle,
   onToggleSavedStyleFavorite,
   onUpdateSavedStyle,
+  onImportSavedStyles,
   projectId,
   projectName,
   onClearProject,
@@ -205,6 +206,7 @@ export function ChatPane({
   onDeleteSavedStyle: (id: string) => void;
   onToggleSavedStyleFavorite: (id: string) => void;
   onUpdateSavedStyle: (id: string, draft: CustomStyleDraft) => void;
+  onImportSavedStyles: (payload: unknown) => void;
   projectId: string | null;
   projectName: string | null;
   onClearProject: () => void;
@@ -505,6 +507,7 @@ export function ChatPane({
              styleLibrary={styleLibrary} onSaveCustomStyle={onSaveCustomStyle} onApplySavedStyle={onApplySavedStyle}
              onDuplicateSavedStyle={onDuplicateSavedStyle} onDeleteSavedStyle={onDeleteSavedStyle}
              onToggleSavedStyleFavorite={onToggleSavedStyleFavorite} onUpdateSavedStyle={onUpdateSavedStyle}
+             onImportSavedStyles={onImportSavedStyles}
            />
           {active && (
             <div className="mt-3 max-w-md" data-testid="memory-chat-toggle-header">

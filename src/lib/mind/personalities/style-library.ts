@@ -141,6 +141,12 @@ export function createSavedStyleHandlers(input: {
       input.setWs(result.ws);
       input.setNotice("Updated the library version. Existing conversations keep their snapshots until you apply the updated style.");
     },
+    onImportSavedStyles(payload: unknown) {
+      const result = importSavedStyles(input.ws, payload);
+      if (!result.ok) { input.setNotice(result.error); return; }
+      input.setWs(result.ws);
+      input.setNotice("Imported " + result.imported + " reusable styles" + (result.skipped ? "; skipped " + result.skipped + " invalid or duplicate entries." : "."));
+    },
   };
 }
 
