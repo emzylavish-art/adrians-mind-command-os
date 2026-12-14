@@ -201,7 +201,7 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
       if (typeof control?.halted !== "boolean") throw new Error("The persistent worker could not confirm the account stop.");
       if (current.halted || stop === "on" || control.halted) {
         const stopped = haltFleet({ ...current, halted: true }, now);
-        return { workspace: stopped, result: { changed: false, skipped: 1, checkInsDue: 0, expired: 0 } };
+        return { workspace: stopped, result: { changed: true, skipped: 1, checkInsDue: 0, expired: 0, ran: 0, failed: 0 } };
       }
       const terminal = new Set(["completed", "failed", "canceled"]);
       let checkInsDue = 0, expired = 0;
