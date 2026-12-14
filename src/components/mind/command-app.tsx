@@ -9298,7 +9298,7 @@ ${message.content}`;
               {settingsPane === "keyboard" && <KeyboardSettings {...interfaceSettings}/>}
               {settingsPane === "bits" && <div ref={setBitsPanel}/>}
               {settingsPane === "sessions" && (account ? <SessionCenter key={account.id} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check sessions</Link>)}
-              {settingsPane === "usage" && (account ? <SpendingControls usage={ws.usage} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check usage</Link>)}
+              {settingsPane === "usage" && (account ? <SpendingControls ownerId={account.id} usage={ws.usage} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check usage</Link>)}
               {settingsPane === "archived" && <ArchiveSettings chats={ws.chats} ready={ready} onRestore={(id)=>runConversationAction("archive",[id])}/>}
               {settingsPane === "storage" && <StorageSettings ws={ws} ready={ready} onOpen={(kind)=>{setLibraryBand(kind);setLibraryProjectId(null);setView("files");}}/>}
               {settingsPane === "general" && <><AppearanceSettings {...interfaceSettings} light={theme==="light" || (theme==="system" && typeof window!=="undefined" && window.matchMedia("(prefers-color-scheme: light)").matches)}/><div className="settings-card rounded-panel p-4"><SendKey {...interfaceSettings}/></div></>}
@@ -9385,7 +9385,7 @@ ${message.content}`;
                   </fieldset>
                   <p className="text-sm text-muted">Add an OpenAI-compatible HTTPS endpoint below to use a phone model. Its model must appear in discovery or be set in the provider's settings.</p>
                 </section>
-                <SpendingControls usage={ws.usage} />
+                <SpendingControls ownerId={account?.id ?? ""} usage={ws.usage} />
                 <ProviderCapabilityInventory catalogs={environmentCatalogs} configured={{ ...liveProviders, grok: grokConfigured }} selected={effectiveProvider}
                   models={{ ...providerModels, grok: grokModel }} choices={providerOptions} custom={customAiProviders} usage={ws.usage} />
                 <ModelResponseSettings reasoningEnabled={supportsTierReasoning(grokModel || "")} />
