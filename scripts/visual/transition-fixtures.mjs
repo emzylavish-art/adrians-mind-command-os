@@ -1146,7 +1146,10 @@ try {
   });
   await check(handoffPage, "provider-capability-inventory", async () => {
     await handoffPage.setViewportSize({ width: 1440, height: 1000 });
-    await navigate(handoffPage, "/?section=settings&pane=connections", "settings");
+    // Start a fresh app route so settingsPane is initialized from the canonical URL
+    // before checking the asynchronously hydrated provider inventory.
+    await handoffPage.goto(origin + "/?section=settings&pane=connections", { waitUntil: "domcontentloaded" });
+    await handoffPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="settings"]').waitFor();
     // Wait for the settings pane itself to mount before querying its asynchronously
     // hydrated provider inventory. The workspace view becoming visible is not enough.
     await handoffPage.locator("#settings-connections").waitFor({ state: "visible" });
@@ -1172,7 +1175,10 @@ try {
     // This transition follows several embedded-workspace journeys. Return to the
     // canonical desktop home and reopen a collapsed rail before keyboard testing.
     await handoffPage.setViewportSize({ width: 1440, height: 1000 });
-    await navigate(handoffPage, "/?section=command", "command");
+    // Reinitialize the workspace shell after the settings journey; shortcuts live
+    // inside that shell and should be tested after hydration, not against stale route state.
+    await handoffPage.goto(origin + "/?section=command", { waitUntil: "domcontentloaded" });
+    await handoffPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="command"]').waitFor();
     const rail = handoffPage.getByRole("navigation", { name: "Workspace shortcuts" });
     const customize = rail.getByRole("button", { name: "Customize shortcuts" });
     await customize.waitFor({ state: "visible" });
