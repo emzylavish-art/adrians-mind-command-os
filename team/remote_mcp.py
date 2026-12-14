@@ -4,6 +4,7 @@
 Only named HTTPS endpoints from team/remote_mcp.json may be contacted.
 Bearer tokens are read from environment variables and never returned or logged.
 """
+import hashlib
 import json
 import os
 import re
@@ -16,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "team" / "remote_mcp.json"
 NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,80}$")
 MAX_RESPONSE = 2_000_000
+MAX_DESCRIPTOR_BYTES = 100_000
+FINGERPRINT_RE = re.compile(r"^[a-f0-9]{64}$")
 MIN_TIMEOUT = 1
 MAX_TIMEOUT = 120
 
@@ -34,6 +37,61 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 class RemoteMCPError(RuntimeError):
     pass
+
+
+def _tool_fingerprint(tool):
+    """Hash the complete reviewed descriptor so metadata/schema drift needs reapproval."""
+    if not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or not NAME_RE.fullmatch(tool["name"]):
+        raise RemoteMCPError("Remote MCP tools/list contains an invalid tool descriptor.")
+    if not isinstance(tool.get("inputSchema"), dict) or tool["inputSchema"].get("type") != "object":
+        raise RemoteMCPError("Remote MCP tool descriptor must contain an object inputSchema.")
+    if "description" in tool and (not isinstance(tool["description"], str) or len(tool["description"]) > 10_000):
+        raise RemoteMCPError("Remote MCP tool description is invalid or too large.")
+    if "title" in tool and (not isinstance(tool["title"], str) or len(tool["title"]) > 200):
+        raise RemoteMCPError("Remote MCP tool title is invalid or too large.")
+    if "annotations" in tool and not isinstance(tool["annotations"], dict):
+        raise RemoteMCPError("Remote MCP tool annotations must be an object.")
+    if "outputSchema" in tool and not isinstance(tool["outputSchema"], dict):
+        raise RemoteMCPError("Remote MCP tool outputSchema must be an object.")
+    try:
+        canonical = json.dumps(tool, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        encoded = canonical.encode("utf-8")
+    except (TypeError, ValueError, UnicodeError):
+        raise RemoteMCPError("Remote MCP tool descriptor is not valid JSON data.") from None
+    if len(encoded) > MAX_DESCRIPTOR_BYTES:
+        raise RemoteMCPError("Remote MCP tool descriptor exceeded the 100 KB limit.")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _approved_fingerprints(entry):
+    approved = entry.get("approved_tool_fingerprints", {})
+    if not isinstance(approved, dict):
+        raise RemoteMCPError("approved_tool_fingerprints must be an object keyed by tool name.")
+    for name, fingerprint in approved.items():
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name) or not isinstance(fingerprint, str) or not FINGERPRINT_RE.fullmatch(fingerprint):
+            raise RemoteMCPError("approved_tool_fingerprints contains an invalid tool name or SHA-256 fingerprint.")
+    return approved
+
+
+def _remote_tools(url, token, timeout):
+    _rpc(url, token, "initialize", {
+        "protocolVersion": "2025-03-26",
+        "capabilities": {},
+        "clientInfo": {"name": "mind-command-os-remote-bridge", "version": "0.1.0"},
+    }, timeout=timeout)
+    _post(url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout)
+    result = _rpc(url, token, "tools/list", timeout=timeout)
+    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+        raise RemoteMCPError("Remote MCP tools/list returned an invalid result.")
+    tools = result["tools"]
+    fingerprints = {}
+    for tool in tools:
+        fingerprint = _tool_fingerprint(tool)
+        name = tool["name"]
+        if name in fingerprints:
+            raise RemoteMCPError("Remote MCP tools/list contains duplicate tool names.")
+        fingerprints[name] = fingerprint
+    return tools, fingerprints
 
 
 def load_config():
@@ -135,25 +193,26 @@ def _rpc(url, token, method, params=None, request_id=1, timeout=30):
 
 
 def list_tools(server_name, timeout=30):
+    """Inspect live descriptors and show which exact versions are approved."""
     url, token, entry = _server(server_name)
-    _rpc(url, token, "initialize", {
-        "protocolVersion": "2025-03-26",
-        "capabilities": {},
-        "clientInfo": {"name": "mind-command-os-remote-bridge", "version": "0.1.0"},
-    }, timeout=timeout)
-    _post(url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout)
-    result = _rpc(url, token, "tools/list", timeout=timeout)
-    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
-        raise RemoteMCPError("Remote MCP tools/list returned an invalid result.")
-    tools = result["tools"]
-    if any(not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or not NAME_RE.fullmatch(tool["name"]) for tool in tools):
-        raise RemoteMCPError("Remote MCP tools/list contains an invalid tool descriptor.")
-    allowed = entry.get("allowed_tools")
-    if allowed is not None:
-        if not isinstance(allowed, list) or not all(isinstance(x, str) and NAME_RE.fullmatch(x) for x in allowed):
-            raise RemoteMCPError("allowed_tools must be a list of valid tool names.")
-        tools = [tool for tool in tools if tool["name"] in allowed]
-    return {"server": server_name, "tools": tools, "count": len(tools)}
+    tools, fingerprints = _remote_tools(url, token, timeout)
+    allowed = entry.get("allowed_tools", [])
+    if not isinstance(allowed, list) or not all(isinstance(x, str) and NAME_RE.fullmatch(x) for x in allowed):
+        raise RemoteMCPError("allowed_tools must be a list of valid tool names.")
+    approved = _approved_fingerprints(entry)
+    pending = [
+        name for name, fingerprint in fingerprints.items()
+        if name not in allowed or approved.get(name) != fingerprint
+    ]
+    return {
+        "server": server_name,
+        "tools": tools,
+        "count": len(tools),
+        "fingerprints": fingerprints,
+        "approved_tools": sorted(name for name, fingerprint in fingerprints.items()
+                                 if name in allowed and approved.get(name) == fingerprint),
+        "pending_approval": sorted(pending),
+    }
 
 
 def call_tool(server_name, tool_name, arguments, timeout=30):
@@ -165,18 +224,21 @@ def call_tool(server_name, tool_name, arguments, timeout=30):
     allowed = entry.get("allowed_tools")
     if not isinstance(allowed, list) or tool_name not in allowed:
         raise RemoteMCPError("Tool is not in this server's explicit allowed_tools list.")
-    _rpc(url, token, "initialize", {
-        "protocolVersion": "2025-03-26",
-        "capabilities": {},
-        "clientInfo": {"name": "mind-command-os-remote-bridge", "version": "0.1.0"},
-    }, timeout=timeout)
-    _post(url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout)
+    approved = _approved_fingerprints(entry)
+    tools, fingerprints = _remote_tools(url, token, timeout)
+    if tool_name not in fingerprints:
+        raise RemoteMCPError("Approved remote MCP tool is no longer advertised by the server.")
+    current = fingerprints[tool_name]
+    if approved.get(tool_name) != current:
+        raise RemoteMCPError(
+            "Remote MCP tool descriptor is unapproved or changed. Review list output and explicitly update approved_tool_fingerprints before calling it."
+        )
     result = _rpc(url, token, "tools/call", {
         "name": tool_name, "arguments": arguments
     }, timeout=timeout)
     if not isinstance(result, dict):
         raise RemoteMCPError("Remote MCP tools/call returned an invalid result.")
-    return {"server": server_name, "tool": tool_name, "result": result}
+    return {"server": server_name, "tool": tool_name, "descriptor_fingerprint": current, "result": result}
 
 
 def main():
