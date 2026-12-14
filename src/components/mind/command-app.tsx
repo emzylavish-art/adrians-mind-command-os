@@ -111,7 +111,6 @@ import {
   Folder,
   Home,
   Image,
-  Lock,
   LayoutDashboard,
   MessageSquare,
   Mic,
@@ -123,7 +122,6 @@ import {
   Search,
   Send,
   Settings,
-  Shield,
   Square,
   Video,
   CalendarClock,
@@ -1101,7 +1099,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       desktop.removeEventListener("change", closeAtDesktop);
       document.removeEventListener("keydown", onDrawerKeyDown, true);
     };
-  }, [navOpen]);
+  }, [navOpen, setNavOpen]);
   const openNav = (event: ReactMouseEvent<HTMLButtonElement>) => {
     navTriggerRef.current = event.currentTarget;
     closeMenus();
