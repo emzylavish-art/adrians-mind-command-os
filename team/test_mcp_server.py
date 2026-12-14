@@ -113,6 +113,25 @@ class MCPServerTests(unittest.TestCase):
             replay = json.loads(responses[2]["result"]["content"][0]["text"])
             self.assertEqual(first["result"]["id"], replay["result"]["id"])
 
+    def test_queue_cancel_contract_is_exposed_through_mcp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "queue.sqlite3")
+            responses = rpc([
+                {"jsonrpc": "2.0", "id": 40, "method": "tools/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 41, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "enqueue", "db": db, "task": "cancel via MCP", "payload": {}},
+                }},
+            ])
+            spec = next(t for t in responses[0]["result"]["tools"] if t["name"] == "team.queue")
+            self.assertIn("cancel", spec["inputSchema"]["properties"]["action"]["enum"])
+            self.assertIn("dead_letters", spec["inputSchema"]["properties"]["action"]["enum"])
+            queued = json.loads(responses[1]["result"]["content"][0]["text"])
+            cancelled = rpc([{"jsonrpc": "2.0", "id": 42, "method": "tools/call", "params": {
+                "name": "team.queue", "arguments": {"action": "cancel", "db": db, "id": queued["result"]["id"], "reason": "operator stop"},
+            }}])
+            result = json.loads(cancelled[0]["result"]["content"][0]["text"])
+            self.assertEqual(result["result"]["status"], "cancelled")
+
     def test_call_knowledge_search(self):
         responses = rpc([{
             "jsonrpc": "2.0", "id": 11, "method": "tools/call",
