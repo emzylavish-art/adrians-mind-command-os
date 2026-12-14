@@ -30,10 +30,19 @@ if (requestedFixtures.some((name) => !VISUAL_FIXTURES[name])) throw new Error("U
 if (requestedFixtures.length) fixtureRequestDecision(baseUrl, baseUrl, "GET");
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const dirty = Boolean(execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim());
-const viewports = [
+const allViewports = [
   { name: "desktop", width: 1440, height: 1000 },
+  { name: "tablet", width: 768, height: 1024, isMobile: true },
   { name: "mobile", width: 390, height: 844, isMobile: true },
+  { name: "narrow-mobile", width: 320, height: 720, isMobile: true },
 ];
+const requestedViewports = (process.env.VISUAL_VIEWPORTS || "").split(",").map((value) => value.trim()).filter(Boolean);
+if (requestedViewports.some((name) => !allViewports.some((viewport) => viewport.name === name))) {
+  throw new Error("VISUAL_VIEWPORTS contains an unknown viewport.");
+}
+const viewports = requestedViewports.length
+  ? allViewports.filter((viewport) => requestedViewports.includes(viewport.name))
+  : allViewports;
 const themes = ["dark", "light"];
 
 // These are navigation-only controls. Do not add controls with side effects.
