@@ -151,6 +151,9 @@ async function openView(page, label, needsMore = false) {
     await panel.waitFor({ state: "visible", timeout: 10_000 });
     const destinationButton = panel.getByRole("button", { name: `Open ${label}`, exact: true }).first();
     if (!(await destinationButton.count())) throw new Error(`More navigation destination not found: ${label}`);
+    await destinationButton.waitFor({ state: "visible", timeout: 10_000 });
+    const accessibleName = await destinationButton.getAttribute("aria-label");
+    if (accessibleName !== `Open ${label}`) throw new Error(`More navigation destination has an unexpected accessible name: ${accessibleName ?? "missing"}`);
     await destinationButton.click();
     return;
   }
