@@ -320,6 +320,26 @@ class DurableQueueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not an active dead letter"):
             agent_queue.replay_dead_letter(self.db, queued["id"])
 
+    def test_trace_id_and_structured_events_cover_job_lifecycle(self):
+        queued = agent_queue.enqueue(self.db, "traceable task", {}, trace_id="trace-abc-123")
+        self.assertEqual(queued["trace_id"], "trace-abc-123")
+        claimed = agent_queue.claim(self.db, "worker-a")
+        agent_queue.renew(self.db, queued["id"], "worker-a", claimed["claim_token"], 60)
+        agent_queue.finish(self.db, queued["id"], "worker-a", {"ok": True}, claimed["claim_token"])
+        events = agent_queue.list_events(self.db, trace_id="trace-abc-123")
+        self.assertEqual([event["event_type"] for event in events],
+                         ["enqueued", "claimed", "lease_renewed", "completed"])
+        self.assertTrue(all(event["trace_id"] == "trace-abc-123" for event in events))
+        self.assertEqual(events[0]["details"]["task"], "traceable task")
+
+    def test_trace_id_validation_and_legacy_migration(self):
+        for trace_id in ("", "bad\ntrace", "x" * 129):
+            with self.assertRaises(ValueError):
+                agent_queue.enqueue(self.db, "bad trace", {}, trace_id=trace_id)
+        legacy = agent_queue.enqueue(self.db, "legacy trace", {})
+        self.assertTrue(legacy["trace_id"])
+        self.assertEqual(agent_queue.list_events(self.db, job_id=legacy["id"])[0]["event_type"], "enqueued")
+
     def test_expired_final_lease_becomes_failed(self):
         queued = agent_queue.enqueue(self.db, "last attempt", {}, max_attempts=1)
         claimed = agent_queue.claim(self.db, "worker-a", lease_seconds=5)

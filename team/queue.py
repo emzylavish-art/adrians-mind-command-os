@@ -36,13 +36,18 @@ def connect(db_path):
             lease_until REAL,
             result_json TEXT,
             error TEXT,
-            idempotency_key TEXT
+            idempotency_key TEXT,
+            trace_id TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_jobs_claim
         ON jobs(status, created_at, lease_until);
         CREATE TABLE IF NOT EXISTS dead_letters (
             job_id TEXT PRIMARY KEY, dead_lettered_at REAL NOT NULL, reason TEXT NOT NULL,
             replay_count INTEGER NOT NULL DEFAULT 0, replayed_at REAL
+        );
+        CREATE TABLE IF NOT EXISTS job_events (
+            event_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, trace_id TEXT NOT NULL,
+            event_type TEXT NOT NULL, details_json TEXT NOT NULL, created_at REAL NOT NULL
         );
     """)
     # Serialize additive schema migration after sqlite3.executescript has run.
@@ -60,6 +65,12 @@ def connect(db_path):
             connection.execute("ALTER TABLE jobs ADD COLUMN cancelled_at REAL")
         if "cancel_reason" not in columns:
             connection.execute("ALTER TABLE jobs ADD COLUMN cancel_reason TEXT")
+        if "trace_id" not in columns:
+            connection.execute("ALTER TABLE jobs ADD COLUMN trace_id TEXT")
+        connection.execute("UPDATE jobs SET trace_id=id WHERE trace_id IS NULL")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_trace_id ON jobs(trace_id)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_job_events_job ON job_events(job_id,created_at)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_job_events_trace ON job_events(trace_id,created_at)")
         connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_idempotency ON jobs(idempotency_key) WHERE idempotency_key IS NOT NULL")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_due ON jobs(status, available_at, created_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_lease_expiry ON jobs(status, lease_until)")
@@ -71,7 +82,14 @@ def connect(db_path):
     return connection
 
 
-def enqueue(db_path, task, payload, max_attempts=3, idempotency_key=None):
+def record_event(conn, job_id, trace_id, event_type, details=None, created_at=None):
+    conn.execute(
+        "INSERT INTO job_events(event_id,job_id,trace_id,event_type,details_json,created_at) VALUES(?,?,?,?,?,?)",
+        (uuid.uuid4().hex, job_id, trace_id, event_type, json.dumps(details or {}, sort_keys=True), created_at or time.time()),
+    )
+
+
+def enqueue(db_path, task, payload, max_attempts=3, idempotency_key=None, trace_id=None):
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task must be a non-empty string")
     if not isinstance(payload, dict):
@@ -83,6 +101,12 @@ def enqueue(db_path, task, payload, max_attempts=3, idempotency_key=None):
         or len(idempotency_key) > 255 or any(ord(char) < 32 for char in idempotency_key)
     ):
         raise ValueError("idempotency_key must be 1..255 printable characters")
+    if trace_id is not None and (
+        not isinstance(trace_id, str) or not trace_id.strip()
+        or len(trace_id) > 128 or any(ord(char) < 32 for char in trace_id)
+    ):
+        raise ValueError("trace_id must be 1..128 printable characters")
+    trace_id = trace_id or uuid.uuid4().hex
     task = task.strip()
     payload_json = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     now = time.time()
@@ -101,11 +125,12 @@ def enqueue(db_path, task, payload, max_attempts=3, idempotency_key=None):
                     raise ValueError("idempotency_key was already used with a different task or payload")
                 return dict(existing)
         conn.execute(
-            """INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at,available_at,max_attempts,idempotency_key)
-               VALUES(?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at,available_at,max_attempts,idempotency_key,trace_id)
+               VALUES(?,?,?,?,?,?,?,?,?,?)""",
             # Zero means immediately eligible; retry failures set a future due time.
-            (job_id, task, payload_json, "queued", now, now, 0, max_attempts, idempotency_key),
+            (job_id, task, payload_json, "queued", now, now, 0, max_attempts, idempotency_key, trace_id),
         )
+        record_event(conn, job_id, trace_id, "enqueued", {"task": task, "max_attempts": max_attempts}, now)
     return get_job(db_path, job_id)
 
 
@@ -114,7 +139,7 @@ def get_job(db_path, job_id):
     with connect(db_path) as conn:
         row = conn.execute(
             """SELECT id,task,payload_json,status,created_at,updated_at,available_at,attempts,
-                      max_attempts,worker_id,lease_until,result_json,error,idempotency_key,
+                      max_attempts,worker_id,lease_until,result_json,error,idempotency_key,trace_id,
                       cancelled_at,cancel_reason
                FROM jobs WHERE id=?""",
             (job_id,),
@@ -161,6 +186,7 @@ def claim(db_path, worker_id, lease_seconds=120):
             (worker_id.strip(), claim_token, lease_until, now, row["id"]),
         )
         claimed = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone())
+        record_event(conn, row["id"], claimed["trace_id"], "claimed", {"worker_id": worker_id.strip(), "attempt": claimed["attempts"], "lease_until": lease_until}, now)
         conn.commit()
         return claimed
     except Exception:
@@ -190,10 +216,12 @@ def renew(db_path, job_id, worker_id, claim_token, lease_seconds=120):
             raise ValueError("job lease is no longer owned by this worker")
         row = conn.execute(
             """SELECT id,task,payload_json,status,created_at,updated_at,available_at,
-                      attempts,max_attempts,worker_id,lease_until,result_json,error
+                      attempts,max_attempts,worker_id,lease_until,result_json,error,trace_id
                FROM jobs WHERE id=?""", (job_id,)
         ).fetchone()
-        return dict(row)
+        result = dict(row)
+        record_event(conn, job_id, result["trace_id"], "lease_renewed", {"worker_id": worker_id, "lease_until": now + lease_seconds}, now)
+        return result
 
 
 def finish(db_path, job_id, worker_id, result, claim_token=None):
@@ -219,6 +247,7 @@ def finish(db_path, job_id, worker_id, result, claim_token=None):
         if cursor.rowcount != 1:
             raise ValueError("job is not claimed by this worker")
         completed = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+        record_event(conn, job_id, completed["trace_id"], "completed", {"worker_id": worker_id}, now)
     return completed
 
 
@@ -250,6 +279,7 @@ def fail(db_path, job_id, worker_id, error, claim_token=None):
                            VALUES(?,?,?,?,NULL) ON CONFLICT(job_id) DO UPDATE SET
                            dead_lettered_at=excluded.dead_lettered_at,reason=excluded.reason,replayed_at=NULL""",
                          (job_id, now, str(error)[:2000], 0))
+        record_event(conn, job_id, updated["trace_id"], "dead_lettered" if updated["status"] == "failed" else "retry_scheduled", {"error": str(error)[:2000], "status": updated["status"], "attempts": updated["attempts"]}, now)
     return updated
 
 
@@ -268,6 +298,7 @@ def cancel(db_path, job_id, reason="Cancelled by operator"):
             raise ValueError("only queued or claimed jobs can be cancelled")
         conn.execute("UPDATE jobs SET cancelled_at=?,cancel_reason=?,updated_at=?,worker_id=NULL,claim_token=NULL,lease_until=NULL WHERE id=? AND cancelled_at IS NULL AND status IN ('queued','claimed')", (now, str(reason)[:1000], now, job_id))
         result = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+        record_event(conn, job_id, result["trace_id"], "cancelled", {"reason": str(reason)[:1000]}, now)
         result["status"] = "cancelled"
         return result
 
@@ -298,7 +329,9 @@ def replay_dead_letter(db_path, job_id):
             raise ValueError("job is not an active dead letter")
         conn.execute("UPDATE jobs SET status='queued',attempts=0,available_at=?,error=NULL,updated_at=?,worker_id=NULL,claim_token=NULL,lease_until=NULL WHERE id=? AND status='failed'", (now, now, job_id))
         conn.execute("UPDATE dead_letters SET replayed_at=?,replay_count=replay_count+1 WHERE job_id=?", (now, job_id))
-        return dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+        replayed = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+        record_event(conn, job_id, replayed["trace_id"], "replayed", {"replay_count": conn.execute("SELECT replay_count FROM dead_letters WHERE job_id=?", (job_id,)).fetchone()[0]}, now)
+        return replayed
 
 
 def list_jobs(db_path, status=None, limit=100):
@@ -306,7 +339,7 @@ def list_jobs(db_path, status=None, limit=100):
         raise ValueError("invalid status")
     if not isinstance(limit, int) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
-    columns = "id,task,payload_json,status,created_at,updated_at,available_at,attempts,max_attempts,worker_id,lease_until,result_json,error,idempotency_key,cancelled_at,cancel_reason"
+    columns = "id,task,payload_json,status,created_at,updated_at,available_at,attempts,max_attempts,worker_id,lease_until,result_json,error,idempotency_key,trace_id,cancelled_at,cancel_reason"
     with connect(db_path) as conn:
         if status == "cancelled":
             rows = conn.execute(f"SELECT {columns} FROM jobs WHERE cancelled_at IS NOT NULL ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
@@ -317,6 +350,23 @@ def list_jobs(db_path, status=None, limit=100):
             rows = conn.execute(f"SELECT {columns} FROM jobs ORDER BY created_at DESC LIMIT ?",
                                 (limit,)).fetchall()
     return [dict(row) for row in rows]
+
+
+def list_events(db_path, job_id=None, trace_id=None, limit=100):
+    if job_id is not None and (not isinstance(job_id, str) or not job_id.strip()):
+        raise ValueError("job_id must be a non-empty string")
+    if trace_id is not None and (not isinstance(trace_id, str) or not trace_id.strip()):
+        raise ValueError("trace_id must be a non-empty string")
+    if not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise ValueError("limit must be between 1 and 1000")
+    if job_id is None and trace_id is None:
+        raise ValueError("events requires job_id or trace_id")
+    with connect(db_path) as conn:
+        if job_id is not None:
+            rows = conn.execute("SELECT * FROM job_events WHERE job_id=? ORDER BY created_at,event_id LIMIT ?", (job_id, limit)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM job_events WHERE trace_id=? ORDER BY created_at,event_id LIMIT ?", (trace_id, limit)).fetchall()
+    return [{**dict(row), "details": json.loads(row["details_json"])} for row in rows]
 
 
 def decode_job(job, *, include_claim_token=False):
@@ -343,6 +393,7 @@ def main():
     add.add_argument("--payload", default="{}")
     add.add_argument("--max-attempts", type=int, default=3)
     add.add_argument("--idempotency-key", help="Optional stable key to deduplicate enqueue retries.")
+    add.add_argument("--trace-id", help="Optional caller-supplied trace ID; generated when omitted.")
     take = sub.add_parser("claim")
     take.add_argument("--worker", required=True)
     take.add_argument("--lease-seconds", type=int, default=120)
@@ -373,10 +424,14 @@ def main():
     dead.add_argument("--limit", type=int, default=100)
     replay = sub.add_parser("replay")
     replay.add_argument("--id", required=True)
+    events = sub.add_parser("events")
+    events.add_argument("--job-id")
+    events.add_argument("--trace-id")
+    events.add_argument("--limit", type=int, default=100)
     args = parser.parse_args()
     try:
         if args.command == "enqueue":
-            item = enqueue(args.db, args.task, json.loads(args.payload), args.max_attempts, args.idempotency_key)
+            item = enqueue(args.db, args.task, json.loads(args.payload), args.max_attempts, args.idempotency_key, args.trace_id)
         elif args.command == "claim":
             item = claim(args.db, args.worker, args.lease_seconds)
         elif args.command == "renew":
@@ -393,6 +448,8 @@ def main():
             item = list_dead_letters(args.db, args.limit)
         elif args.command == "replay":
             item = replay_dead_letter(args.db, args.id)
+        elif args.command == "events":
+            item = list_events(args.db, args.job_id, args.trace_id, args.limit)
         else:
             item = list_jobs(args.db, args.status, args.limit)
         if isinstance(item, list):
