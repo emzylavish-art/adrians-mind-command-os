@@ -113,6 +113,12 @@ jobs:
           node-version: '24.24.0'
           cache: npm
       - run: npm ci
+      - name: Remove unavailable Microsoft apt feed from ephemeral runner
+        run: |
+          for source in /etc/apt/sources.list.d/*; do
+            [ -f "$source" ] || continue
+            if grep -q "packages.microsoft.com" "$source"; then sudo rm -f "$source"; fi
+          done
       - run: npx --no-install playwright install --with-deps webkit
       - name: Run isolated headless WebKit layouts
         run: node scripts/visual/run-c3-fixture.mjs
@@ -141,6 +147,12 @@ jobs:
           node-version: '24.24.0'
           cache: npm
       - run: npm ci
+      - name: Remove unavailable Microsoft apt feed from ephemeral runner
+        run: |
+          for source in /etc/apt/sources.list.d/*; do
+            [ -f "$source" ] || continue
+            if grep -q "packages.microsoft.com" "$source"; then sudo rm -f "$source"; fi
+          done
       - run: npx --no-install playwright install --with-deps --no-shell chromium
       - name: Verify 200 percent Chromium page zoom
         run: node scripts/visual/run-c3-fixture.mjs
