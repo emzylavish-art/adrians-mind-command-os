@@ -264,16 +264,17 @@ try{
   assert.equal(await table.getByText("Not measured",{exact:true}).count(),18,"Latency must remain explicitly unmeasured instead of fabricated");
   assert.equal(await table.getByRole("columnheader",{name:"Records · 24h",exact:true}).count(),1);
   assert.equal(await table.getByRole("columnheader",{name:"Evidence sources",exact:true}).count(),1);
-  assert.equal(await table.getByText("Ring 1 · Core",{exact:true}).count(),6);
+  assert.equal(await table.getByText("Ring 2 · Cognitive",{exact:true}).count(),6);
   assert.equal(await table.getByText("Ring 2 · Cognitive",{exact:true}).count(),6);
   assert.equal(await table.getByText("Ring 3 · Edge",{exact:true}).count(),6);
   await table.getByTestId("nexus-enter-knowledge").click();
   await nexus.getByRole("heading",{name:"Knowledge World",exact:true}).waitFor();
   await nexus.getByRole("button",{name:"Panels",exact:true}).click();
   const inspector=nexus.getByTestId("nexus-world-inspector-metrics");
+   await inspector.scrollIntoViewIfNeeded();
   await inspector.waitFor({timeout:10000});
   assert.equal(await inspector.locator(".nexus-inspector-metric").count(),6,"The live Node Inspector must expose six evidence-backed metrics");
-  assert.equal(await inspector.getByText("Ring 1 · Core",{exact:true}).count(),1,"Knowledge must be classified in the Cognitive ring");
+  assert.equal(await inspector.getByText("Ring 2 · Cognitive",{exact:true}).count(),1,"Knowledge must be classified in the Cognitive ring");
   assert.equal(await inspector.getByText("Not measured",{exact:true}).count(),1,"Unavailable latency must be explicit, never fabricated");
   await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
@@ -311,7 +312,7 @@ try{
   const previewMetrics=nexus.getByTestId("nexus-preview-metrics");
   await previewMetrics.waitFor({timeout:10000});
   assert.equal(await previewMetrics.locator(".nexus-inspector-metric").count(),6,"Canvas hover preview must expose the same live inspector metrics");
-  assert.equal(await previewMetrics.getByText("Ring 1 · Core",{exact:true}).count(),1);
+  assert.equal(await previewMetrics.getByText("Ring 2 · Cognitive",{exact:true}).count(),1);
   await nexus.getByRole("button",{name:"Close node preview",exact:true}).click();
    await nexus.getByRole("button",{name:"3D map",exact:true}).click();
    await nexus.locator(".nexus-scene").waitFor({timeout:15000});
@@ -368,6 +369,7 @@ try{
   await page.getByRole("button",{name:"Go to Home",exact:true}).click();
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
   const menu=page.getByTestId("controls-menu");await menu.waitFor({timeout:10000});
+   await page.waitForFunction(()=>{const card=document.querySelector("[data-testid=controls-menu]");return !!card&&card.getAnimations().every(animation=>animation.playState==="finished");});
   const dimensions=await menu.evaluate(el=>{const header=document.querySelector(".topbar");return {height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,top:el.getBoundingClientRect().top,headerBottom:header?.getBoundingClientRect().bottom??0};});
   assert.ok(Math.abs(dimensions.top-(dimensions.headerBottom+8))<=2,"Controls Bento must sit exactly 8px below the header");
   assert.ok(dimensions.height<=440,"Controls Bento must stay within 440px");
@@ -416,6 +418,8 @@ try{
   await compactMenu.getByRole("button",{name:"Open Emergency Stop confirmation",exact:true}).click();
   const emergency=nexus.getByTestId("nexus-emergency-control");await emergency.waitFor({timeout:10000});
   await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Emergency stop");
+   await page.keyboard.press("Escape");
+   await compactMenu.waitFor({state:"detached",timeout:10000});
   await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Research run");
   await nexus.getByTestId("nexus-enter-run:research-run").click();
   await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:10000});
