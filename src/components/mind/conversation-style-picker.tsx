@@ -76,6 +76,8 @@ export function ConversationStylePicker({ value, onChange, disabled = false }: {
           {state.categories.map(item => <option key={item} value={"custom:" + item}>My category: {item}</option>)}
         </select>
       </label>
+      <div className="flex items-center justify-between gap-2 text-xs text-muted"><span>{visible.length} styles found</span>{query && <button type="button" className="min-h-9 px-2 underline" onClick={() => setQuery("")}>Clear search</button>}</div>
+      <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" onClick={() => choose("custom")}>Use Custom style instructions</button>
       <div className="max-h-64 space-y-1 overflow-y-auto" role="listbox" aria-label="Available conversation styles">
         {visible.map(item => <div key={item.id} className="flex items-center gap-1">
           <button type="button" role="option" aria-selected={value === item.id} className="min-h-11 min-w-0 flex-1 rounded-panel px-2 text-left text-sm hover:bg-surface-2 aria-selected:bg-surface-2" onClick={() => choose(item.id)}>

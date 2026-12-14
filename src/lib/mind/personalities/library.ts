@@ -1194,4 +1194,17 @@ export const PERSONALITY_CATEGORIES = [
     "description": "Produce structured assessments that distinguish signal, uncertainty and competing explanations"
   }
 ] as const;
-export function searchPersonalities(query:string,category="all"):BuiltinPersonality[]{const needle=query.trim().toLocaleLowerCase();return BUILTIN_PERSONALITIES.filter(p=>(category==="all"||p.categoryId===category)&&(!needle||[p.label,p.description,p.categoryLabel,p.systemInstruction].join(" ").toLocaleLowerCase().includes(needle)));}
+const SEARCH_ALIASES: Record<string, string[]> = {
+  security: ["cybersecurity", "appsec", "cloudsec", "defender", "red-team"],
+  programming: ["engineering", "developer", "backend", "frontend", "debugger"],
+  unrestricted: ["uncensored", "candid", "direct"],
+  evil: ["evil-ai", "adversarial", "dark"],
+  argument: ["debate", "direct", "socratic", "negotiation"],
+  debate: ["argument", "direct", "socratic", "negotiation"],
+  reasoning: ["analytical", "intelligence", "skeptical", "deep-dive"],
+};
+export function searchPersonalities(query:string,category="all"):BuiltinPersonality[]{
+  const needle=query.trim().toLocaleLowerCase();
+  const terms=[needle,...(SEARCH_ALIASES[needle]??[])];
+  return BUILTIN_PERSONALITIES.filter(p=>(category==="all"||p.categoryId===category)&&(!needle||[p.id,p.label,p.description,p.categoryLabel,p.systemInstruction].join(" ").toLocaleLowerCase().includes(needle)||terms.some(term=>term!==needle&&[p.id,p.label,p.description,p.categoryLabel,p.systemInstruction].join(" ").toLocaleLowerCase().includes(term))));
+}
