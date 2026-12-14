@@ -140,6 +140,15 @@ def make_handler(token, manifest, oauth=None):
             if not authorized:
                 self._send(401, {"error": "Unauthorized."}, headers={"WWW-Authenticate": 'Bearer realm="mind-mcp"'})
                 return
+            content_lengths = self.headers.get_all("Content-Length", [])
+            if self.headers.get("Transfer-Encoding") is not None:
+                self.close_connection = True
+                self._send(400, {"error": "Transfer-Encoding is not supported."})
+                return
+            if len(content_lengths) > 1 or any("," in value for value in content_lengths):
+                self.close_connection = True
+                self._send(400, {"error": "Multiple Content-Length headers are not allowed."})
+                return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
