@@ -260,7 +260,7 @@ export type ScheduleSuggestionCandidate = {
   confidence: "low" | "medium" | "high"; dateKind: "explicit" | "inferred" | "suggested" | "unknown";
   timeKind: "explicit" | "suggested"; dueAt: string | null; timeZone: string; quote: string; terms: string[];
 };
-export type ScheduleSuggestionSource = { chatId: string; messageId: string; chatTitle: string; messageAt: string; quote: string };
+export type ScheduleSuggestionSource = { chatId: string; messageId: string; chatTitle: string; messageAt: string; quote: string; contentHash?: string };
 export type ScheduleIndexEntry = { chatId: string; messageId: string; projectId: string | null; messageAt: string; contentHash: string; indexedAt: string; candidate?: ScheduleSuggestionCandidate };
 export type ScheduleSuggestion = {
   id: string; dedupeKey: string; title: string; description: string; category: ScheduleSuggestionCategory;

@@ -5,7 +5,7 @@ import { routeSelectedModel } from "./provider-call.ts";
 import { normalizeScheduleDiscovery } from "./schedule-intelligence.ts";
 import type { ScheduleDiscoveryState, ScheduleSuggestion, ScheduleSuggestionCategory, ScheduleSuggestionSource, Workspace } from "./types.ts";
 
-type LocalMessage = { id: string; chatId: string; chatTitle: string; at: string; text: string; candidate: boolean };
+type LocalMessage = { id: string; chatId: string; chatTitle: string; at: string; text: string; candidate: boolean; contentHash: string };
 type ModelGroup = { sourceMessageIds: string[]; title: string; description?: string; category?: string };
 type ModelOutput = { suggestions: ModelGroup[] };
 
@@ -97,7 +97,7 @@ function buildSuggestions(
       ...existingSources,
       ...ids.map(id => {
         const message = messageMap.get(id)!;
-        return { chatId: message.chatId, messageId: message.id, chatTitle: message.chatTitle, messageAt: message.at, quote: message.text.slice(0, 240) };
+        return { chatId: message.chatId, messageId: message.id, chatTitle: message.chatTitle, messageAt: message.at, quote: message.text.slice(0, 500), contentHash: message.contentHash };
       }),
     ].map(source => [source.chatId + ":" + source.messageId, source])).values()].slice(0, 30);
     const existing = related[0];
@@ -139,7 +139,7 @@ function indexedMessages(workspace: Pick<Workspace, "chats" | "scheduleDiscovery
     if (!chat || !message || message.role !== "user") continue;
     const text = clean(message.content, 700);
     if (!text) continue;
-    messages.push({ id: message.id, chatId: chat.id, chatTitle: clean(chat.title, 100), at: message.at, text, candidate: !!entry.candidate });
+    messages.push({ id: message.id, chatId: chat.id, chatTitle: clean(chat.title, 100), at: message.at, text, candidate: !!entry.candidate, contentHash: entry.contentHash });
   }
   // Reserve review capacity for older messages referenced by conversation summaries
   // and deterministic candidates, then fill the remaining window with newest messages.

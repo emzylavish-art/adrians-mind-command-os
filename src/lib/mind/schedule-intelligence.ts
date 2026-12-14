@@ -67,6 +67,7 @@ function normalizeSource(value: unknown): ScheduleSuggestionSource | null {
     chatId: value.chatId.slice(0, 200), messageId: value.messageId.slice(0, 200),
     chatTitle: cleanText(value.chatTitle, 100), messageAt: boundedDate(value.messageAt) ?? new Date(0).toISOString(),
     quote: cleanText(value.quote, 500),
+    ...(typeof value.contentHash === "string" && /^[a-f0-9]{8,80}$/i.test(value.contentHash) ? { contentHash: value.contentHash.toLowerCase() } : {}),
   };
 }
 
@@ -413,8 +414,7 @@ function refreshScheduleDiscoveryInternal(
   const state = normalizeScheduleDiscovery(ws.scheduleDiscovery);
   if (state.settings.scope === "disabled") {
     const next: ScheduleDiscoveryState = {
-      ...state, index: [], summaries: [],
-      suggestions: state.suggestions.map(item => item.status === "pending" || item.status === "snoozed" ? { ...item, status: "stale", updatedAt: now } : item),
+      ...state, index: [], summaries: [], suggestions: [],
     };
     return JSON.stringify(next) === JSON.stringify(ws.scheduleDiscovery) ? ws : { ...ws, scheduleDiscovery: next };
   }
@@ -488,7 +488,7 @@ function refreshScheduleDiscoveryInternal(
     const chat = ws.chats.find(row => row.id === item.entry.chatId);
     const source: ScheduleSuggestionSource = {
       chatId: item.entry.chatId, messageId: item.entry.messageId, chatTitle: cleanText(chat?.title, 100),
-      messageAt: item.entry.messageAt, quote: item.candidate.quote,
+      messageAt: item.entry.messageAt, quote: item.candidate.quote, contentHash: item.entry.contentHash,
     };
     if (group) {
       group.sources.push(source);
@@ -497,13 +497,24 @@ function refreshScheduleDiscoveryInternal(
     } else groups.push({ candidate: item.candidate, sources: [source] });
   }
   const existing = state.suggestions;
-  const activeSourceIds = new Set(nextIndex.map(entry => entry.chatId + ":" + entry.messageId));
+  const activeSources = new Map(nextIndex.flatMap(entry => {
+    const chat = ws.chats.find(row => row.id === entry.chatId);
+    const message = chat?.messages.find(row => row.id === entry.messageId);
+    return message?.role === "user" ? [[entry.chatId + ":" + entry.messageId, { contentHash: entry.contentHash, message }] as const] : [];
+  }));
+  const isSourceCurrent = (source: ScheduleSuggestionSource) => {
+    const current = activeSources.get(source.chatId + ":" + source.messageId);
+    if (!current || current.message.at !== source.messageAt) return false;
+    if (source.contentHash) return source.contentHash === current.contentHash;
+    // Legacy suggestions without hashes survive only if their full bounded quote is unchanged.
+    return source.quote === cleanText(current.message.content, 500);
+  };
   const suggestions: ScheduleSuggestion[] = [];
   for (const group of groups) {
     const c = group.candidate;
     const key = suggestionKey(c.title, c.dueAt);
     const match = existing.find(item => item.dedupeKey === key || sameCandidate(item, c.dueAt, c.terms));
-    const sourceList = [...new Map([...(match?.sources ?? []).filter(source => activeSourceIds.has(source.chatId + ":" + source.messageId)), ...group.sources].map(source => [source.chatId + ":" + source.messageId, source])).values()].slice(0, 30);
+    const sourceList = [...new Map([...(match?.sources ?? []).filter(isSourceCurrent), ...group.sources].map(source => [source.chatId + ":" + source.messageId, source])).values()].slice(0, 30);
     const duplicateSchedule = ws.schedules.some(job => job.kind === "reminder" && normalise(job.name) === normalise(c.title) &&
       (!c.dueAt || Math.abs(Date.parse(job.nextRunAt) - Date.parse(c.dueAt)) < 10 * 60_000));
     if (duplicateSchedule && !match) continue;
@@ -520,10 +531,12 @@ function refreshScheduleDiscoveryInternal(
   }
   for (const item of existing) {
     if (suggestions.some(next => next.id === item.id)) continue;
-    const sources = item.sources.filter(source => activeSourceIds.has(source.chatId + ":" + source.messageId));
-    if (sources.length && (item.status === "approved" || item.status === "rejected")) suggestions.push({ ...item, sources });
-    else if (item.status === "approved" || item.status === "rejected") suggestions.push(item);
-    else suggestions.push({ ...item, status: "stale", updatedAt: now });
+    const sources = item.sources.filter(isSourceCurrent);
+    // A suggestion with no still-authorized, unchanged source is no longer grounded.
+    // Remove it instead of retaining stale private excerpts.
+    if (!sources.length) continue;
+    if (item.status === "approved" || item.status === "rejected") suggestions.push({ ...item, sources });
+    else suggestions.push({ ...item, sources, status: "stale", updatedAt: now });
   }
   const reviewed = forceReview || (!onlyChatIds && (!state.lastReviewedAt || Date.parse(now) - Date.parse(state.lastReviewedAt) >= state.settings.reviewIntervalMinutes * 60_000));
   const next: ScheduleDiscoveryState = {

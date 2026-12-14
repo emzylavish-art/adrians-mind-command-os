@@ -161,6 +161,24 @@ test("conversation summaries follow selected-project privacy scope and clear whe
   assert.equal(disabled.scheduleDiscovery?.summaries.length, 0);
 });
 
+
+
+test("edited or deleted source messages cannot leave stale private excerpts in suggestions", () => {
+  const base = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
+  const indexed = refreshScheduleDiscovery(base, "2026-12-11T10:01:00.000Z");
+  assert.equal(indexed.scheduleDiscovery?.suggestions.length, 1);
+  const editedChat = {
+    ...indexed.chats[0]!,
+    messages: indexed.chats[0]!.messages.map(message => message.id === "m1"
+      ? { ...message, content: "The dentist call is no longer needed; this obligation is cancelled." }
+      : message),
+  };
+  const edited = refreshScheduleDiscoveryForWorkspaceChanges(indexed, { ...indexed, chats: [editedChat] }, "2026-12-11T10:02:00.000Z");
+  assert.equal(edited.scheduleDiscovery?.suggestions.length, 0, "editing the source must invalidate the old suggestion excerpt");
+  const removed = refreshScheduleDiscoveryForWorkspaceChanges(indexed, { ...indexed, chats: [] }, "2026-12-11T10:03:00.000Z");
+  assert.equal(removed.scheduleDiscovery?.suggestions.length, 0, "deleting the source must remove the derived suggestion");
+});
+
 test("an explicit relative commitment becomes an approval-only suggestion", () => {
   const ws = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
   const next = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
@@ -185,13 +203,13 @@ test("archived conversations are excluded unless the owner explicitly selects al
   assert.equal(refreshScheduleDiscovery(all, "2026-12-11T10:01:00.000Z").scheduleDiscovery?.index.length, 1);
 });
 
-test("disabling discovery clears the index and marks unapproved suggestions stale", () => {
+test("disabling discovery clears the index and all derived suggestion content", () => {
   const ws = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
   const indexed = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
   const disabled = updateScheduleDiscoverySettings(indexed, { scope: "disabled" });
   const next = refreshScheduleDiscovery(disabled, "2026-12-11T10:02:00.000Z");
   assert.equal(next.scheduleDiscovery?.index.length, 0);
-  assert.equal(next.scheduleDiscovery?.suggestions[0]?.status, "stale");
+  assert.equal(next.scheduleDiscovery?.suggestions.length, 0, "disabling discovery must remove derived conversation excerpts");
 });
 
 test("a rejected suggestion is not reintroduced by a later review", () => {
