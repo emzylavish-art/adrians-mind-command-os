@@ -189,6 +189,10 @@ export function ConversationStylePicker({
       setSaveError("The library has reached its 500 custom-style limit. Delete an unused style before adding another.");
       return;
     }
+    if (!library.customCategories.includes(categoryName) && library.customCategories.length >= 50) {
+      setSaveError("The library has reached its 50-category limit. Reuse an existing category before saving.");
+      return;
+    }
     const existing = editingId ? library.customStyles.find((style) => style.id === editingId) : undefined;
     const now = new Date().toISOString();
     const nextStyle: SavedCustomStyle = {
@@ -206,6 +210,10 @@ export function ConversationStylePicker({
   };
 
   const duplicateStyle = (style: SavedCustomStyle) => {
+    if (library.customStyles.length >= 500) {
+      setSaveError("The library has reached its 500 custom-style limit. Delete an unused style before duplicating.");
+      return;
+    }
     const now = new Date().toISOString();
     persist(saveCustomStyle(library, {
       ...style, id: newStyleId(), name: (style.name + " copy").slice(0, 80),
