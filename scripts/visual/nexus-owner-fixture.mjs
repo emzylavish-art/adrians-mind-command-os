@@ -239,8 +239,8 @@ try{
  await runCheck(page,"nexus-owner-operations-row-full-width",async()=>{
   const nexus=page.getByTestId("command-nexus");
   const row=nexus.locator(".nexus-operations-row");
-  const geometry=await row.evaluate(el=>{const frame=el.closest(".nexus-frame"),chart=el.querySelector(".nexus-operations-chart"),visibility=el.querySelector(".nexus-operations-visibility");return {rowWidth:el.getBoundingClientRect().width,frameWidth:frame?.getBoundingClientRect().width??0,chartWidth:chart?.getBoundingClientRect().width??0,visibilityWidth:visibility?.getBoundingClientRect().width??0};});
-  assert.ok(geometry.rowWidth>=geometry.frameWidth-32,"Operations and visibility must span the full dashboard width");
+   const geometry=await row.evaluate(el=>{const chart=el.querySelector(".nexus-operations-chart"),visibility=el.querySelector(".nexus-operations-visibility");return {rowWidth:el.getBoundingClientRect().width,chartWidth:chart?.getBoundingClientRect().width??0,visibilityWidth:visibility?.getBoundingClientRect().width??0};});
+   assert.ok(geometry.rowWidth>=await contentWidth(nexus.locator(".nexus-frame"))-2,"Operations and visibility must span the dashboard content width, excluding the frame gutters.");
   assert.ok(geometry.chartWidth>geometry.visibilityWidth,"The 12-column operations row must allocate 7 columns to the chart and 5 to visibility");
   assert.ok(geometry.chartWidth/geometry.rowWidth>.52&&geometry.chartWidth/geometry.rowWidth<.65,"The chart must occupy approximately seven of twelve columns");
   const telemetry=nexus.locator(".nexus-bottom-telemetry");
@@ -257,7 +257,7 @@ try{
   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusList")==="worlds");
   const table=nexus.getByTestId("nexus-worlds-table");
   await table.waitFor({timeout:10000});
-  const frameWidth=await nexus.locator(".nexus-frame").evaluate(el=>el.getBoundingClientRect().width);
+
   assert.ok((await nexus.locator(".nexus-record-panel").boundingBox()).width>=await contentWidth(nexus.locator(".nexus-frame"))-2,"Explore Worlds must span the dashboard content width, excluding the frame's gutters.");
   assert.equal(await table.locator("tbody tr").count(),18,"Explore Worlds must list all 18 worlds");
   assert.equal(await table.locator("thead th").count(),9,"World telemetry table must expose all nine operational columns");
@@ -313,6 +313,8 @@ try{
   assert.equal(await previewMetrics.locator(".nexus-inspector-metric").count(),6,"Canvas hover preview must expose the same live inspector metrics");
   assert.equal(await previewMetrics.getByText("Ring 1 · Core",{exact:true}).count(),1);
   await nexus.getByRole("button",{name:"Close node preview",exact:true}).click();
+   await nexus.getByRole("button",{name:"3D map",exact:true}).click();
+   await nexus.locator(".nexus-scene").waitFor({timeout:15000});
   return {worldsListMode:true,all18WorldsVisible:true,worldRowsNavigate:true,liveNodeInspector:true,canvasHoverPreview:true};
  });
  await runCheck(page,"nexus-owner-live-standby-pauses-automatic-refresh",async()=>{
