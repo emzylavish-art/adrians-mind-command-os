@@ -121,7 +121,7 @@ try {
   const savedPhoto = await (await context.request.get(photoRead)).json();
   assert.equal(typeof savedPhoto.revision, "string");
   assert.match(savedPhoto.dataUrl, /^data:image\/png;base64,/);
-  const avatar = page.getByRole("button", { name: /.+ account menu$/ }).locator("img");
+  const avatar = page.getByRole("button", { name: "Guest", exact: true }).locator("img");
   assert.equal(await avatar.getAttribute("src"), savedPhoto.dataUrl);
   assert.equal((await unrelated.request.get(photoRead)).status(), 409);
   assert.equal((await unrelated.request.post(photoPath, {
