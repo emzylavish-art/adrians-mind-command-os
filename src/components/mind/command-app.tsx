@@ -5663,7 +5663,7 @@ ${message.content}`;
         }),
         synthesize: async (reply, voice) => {
           if (voiceOutput.current.muted || !voiceOutput.current.volume) { muted = true; return { ok: true, audio: "muted" }; }
-          if (outputProvider === "browser" || browserFallbackActive) { spokeProvider = "Browser speech"; browserReply = reply; return { ok: true, audio: "browser-speech" }; }
+          if (outputProvider === "browser") { spokeProvider = "Browser speech"; browserReply = reply; return { ok: true, audio: "browser-speech" }; }
           try {
             const spoken = await observedStage("output", async () => {
               noteSpokenText(reply);
@@ -5698,7 +5698,7 @@ ${message.content}`;
           if (captureBusy()) throw Error("Microphone in use. The reply is available as text.");
           const resumeMicrophone = voiceSession.current?.pauseForReadAloud();
           try {
-            if (outputProvider === "browser") {
+            if (outputProvider === "browser" || browserFallbackActive) {
               const playback = new AbortController();
               browserPlaybackAbort.current = playback;
               const stop = () => playback.abort();
