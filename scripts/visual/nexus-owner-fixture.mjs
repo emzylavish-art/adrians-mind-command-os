@@ -212,15 +212,32 @@ try{
  });
  await runCheck(page,"nexus-owner-kpi-row-precedes-topology",async()=>{
   const nexus=page.getByTestId("command-nexus");
-  const main=nexus.locator(".nexus-main");
-  assert.ok(await main.locator(":scope > .nexus-kpi-toolbar").count()===1,"Operational KPI controls must be the first dashboard row");
-  assert.ok(await main.locator(":scope > .nexus-stats").count()===1,"The four KPI cards must follow the KPI toolbar");
-  const cards=main.locator(":scope > .nexus-stats > .nexus-stat");
+  const frame=nexus.locator(".nexus-frame");
+  const kpi=frame.locator(":scope > .nexus-kpi-toolbar");
+  const stats=frame.locator(":scope > .nexus-stats");
+  const grid=frame.locator(":scope > .nexus-grid");
+  assert.equal(await kpi.count(),1,"Operational KPI controls must span the full dashboard width");
+  assert.equal(await stats.count(),1,"The four KPI cards must be a full-width dashboard row");
+  const order=await frame.evaluate(el=>{const k=el.querySelector(".nexus-kpi-toolbar"),s=el.querySelector(".nexus-stats"),g=el.querySelector(".nexus-grid");return {kpiOutsideGrid:!!k&&!k.closest(".nexus-grid"),statsOutsideGrid:!!s&&!s.closest(".nexus-grid"),kpiBeforeGrid:!!(k&&g&&(k.compareDocumentPosition(g)&Node.DOCUMENT_POSITION_FOLLOWING)),statsBeforeGrid:!!(s&&g&&(s.compareDocumentPosition(g)&Node.DOCUMENT_POSITION_FOLLOWING)),frameWidth:el.getBoundingClientRect().width,statsWidth:s?.getBoundingClientRect().width??0};});
+  assert.ok(order.kpiOutsideGrid&&order.statsOutsideGrid&&order.kpiBeforeGrid&&order.statsBeforeGrid,"KPI rows must precede and span beyond the topology/inspector grid");
+  assert.ok(order.statsWidth>=order.frameWidth-32,"KPI row must use the full dashboard width");
+  const cards=stats.locator(":scope > .nexus-stat");
   assert.equal(await cards.count(),4,"The dashboard must show four KPI cards");
   const metrics=await cards.evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return {width:r.width,height:r.height};}));
   assert.ok(metrics.every(item=>item.width>=215),"KPI cards must retain at least 215px width at desktop size");
   assert.ok(metrics.every(item=>Math.abs(item.height-metrics[0].height)<=1),"KPI cards must have a uniform height");
-  return {kpiCards:4,minimumWidth:215,uniformHeight:true,kpiRowBeforeTopology:true};
+  return {kpiCards:4,minimumWidth:215,uniformHeight:true,kpiRowFullWidth:true,kpiRowBeforeTopology:true};
+ });
+ await runCheck(page,"nexus-owner-operations-row-full-width",async()=>{
+  const nexus=page.getByTestId("command-nexus");
+  const row=nexus.locator(".nexus-operations-row");
+  const geometry=await row.evaluate(el=>{const frame=el.closest(".nexus-frame"),chart=el.querySelector(".nexus-operations-chart"),visibility=el.querySelector(".nexus-operations-visibility");return {rowWidth:el.getBoundingClientRect().width,frameWidth:frame?.getBoundingClientRect().width??0,chartWidth:chart?.getBoundingClientRect().width??0,visibilityWidth:visibility?.getBoundingClientRect().width??0};});
+  assert.ok(geometry.rowWidth>=geometry.frameWidth-32,"Operations and visibility must span the full dashboard width");
+  assert.ok(geometry.chartWidth>geometry.visibilityWidth,"The 12-column operations row must allocate 7 columns to the chart and 5 to visibility");
+  assert.ok(geometry.chartWidth/geometry.rowWidth>.52&&geometry.chartWidth/geometry.rowWidth<.65,"The chart must occupy approximately seven of twelve columns");
+  const telemetry=nexus.locator(".nexus-bottom-telemetry");
+  assert.ok((await telemetry.boundingBox()).width>=geometry.frameWidth-32,"Bottom telemetry cards must also span the full dashboard width");
+  return {operationsFullWidth:true,sevenFiveSplit:true,bottomTelemetryFullWidth:true};
  });
  await runCheck(page,"nexus-owner-worlds-list-table",async()=>{
   const nexus=page.getByTestId("command-nexus");
