@@ -11,7 +11,7 @@ export function nexusZoomPose(pose:NexusCameraPose,factor:number):NexusCameraPos
 export function nexusAutomaticOrbit(requested:boolean,enabled:boolean,pan:boolean,reduced:boolean,interacting:boolean,transitioning:boolean){return requested&&enabled&&!pan&&!reduced&&!interacting&&!transitioning;}
 const sectorOrder=["agents","connections","knowledge","memory","trading","voice","models","chat","intelligence","build","browser","automations","media","social","finance","infrastructure","activity","controls"];
 export const NEXUS_SECTORS=["Core operations","Intelligence & work","System services"] as const;
-export const NEXUS_STATE_COLORS:Record<NexusState,string>={observed:"#51e5b0",active:"#69ddff",attention:"#ffc66f",unavailable:"#ff7996",unknown:"#a2acc7",saved:"#8ca8ff"};
+export const NEXUS_STATE_COLORS:Record<NexusState,string>={observed:"#22D3EE",active:"#10B981",attention:"#F59E0B",unavailable:"#F43F5E",unknown:"#94A3B8",saved:"#22D3EE"};
 export function nexusPageSize(width:number,root:boolean){return width<570?6:root?width>=1150?18:12:8;}
 export function nexusNodeRadius(n:Pick<NexusNode,"kind">&Partial<Pick<NexusNode,"preview"|"world">>){return n.preview?6.2:n.kind==="core"?n.world==="nexus"?42:32:n.kind==="world"?16:14.5;}
 export function nexusPage(scene:NexusScene,root:boolean,width:number,page:number){
