@@ -268,7 +268,7 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
         && item.plan[item.step]?.tool === "model"
         && item.pendingApproval?.tool === "model" && item.pendingApproval.state === "granted");
       if (!run) break;
-      const result = await runFleetModelStepForUser(sql, owner.user_id, {
+      const result = await runFleetModelStepForUser(owner.user_id, {
         runId: run.id, expectedRevision: snapshotRevision(raw), freeOnly: true, allowPaid: false,
       });
       if (!result.ok) { summary.failed++; break; }
