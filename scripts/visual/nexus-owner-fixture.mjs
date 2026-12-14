@@ -269,8 +269,10 @@ try{
   assert.equal(await table.getByText("Ring 3 · Edge",{exact:true}).count(),6);
   await table.getByTestId("nexus-enter-knowledge").click();
   await nexus.getByRole("heading",{name:"Knowledge World",exact:true}).waitFor();
-  await nexus.getByRole("button",{name:"Panels",exact:true}).click();
-  const inspector=nexus.getByTestId("nexus-world-inspector-metrics");
+  await nexus.getByRole("button",{name:"Panels mode",exact:true}).click();
+   const supportToggle=nexus.locator(".nexus-support-toggle");
+   if(await supportToggle.getAttribute("aria-expanded")!=="true") await supportToggle.click();
+   const inspector=nexus.getByTestId("nexus-world-inspector-metrics");
    await inspector.scrollIntoViewIfNeeded();
   await inspector.waitFor({timeout:10000});
   assert.equal(await inspector.locator(".nexus-inspector-metric").count(),6,"The live Node Inspector must expose six evidence-backed metrics");
