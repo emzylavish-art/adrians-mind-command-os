@@ -64,7 +64,7 @@ class WorkerTests(unittest.TestCase):
             queued = worker.queue_call(db, "enqueue", [
                 "--task", "cancel active worker", "--payload", '{"tool_id":"team.health","input":{}}',
             ])
-            def cancel_during_execute(request, heartbeat=None, heartbeat_interval=30):
+            def cancel_during_execute(request, heartbeat=None, heartbeat_interval=30, timeout_seconds=900):
                 worker.queue_call(db, "cancel", ["--id", queued["id"], "--reason", "operator stop"])
                 if heartbeat:
                     heartbeat()
