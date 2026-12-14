@@ -255,8 +255,7 @@ import { explainRejectedImageFile } from "@/components/mind/media/accept-image-f
 import { imageDownloadName, listChatGalleryImages } from "@/lib/mind/media/chat-gallery";
 import { fileToDownscaledDataUrl } from "@/components/mind/media/downscale";
 import { historyTextForImages, parseImagineCommand, toImageAttachments, type ImageAttachment } from "@/lib/mind/media";
-import { haltFleet, enqueueRun, runDueSchedules, togglePin } from "@/lib/mind/fleet";
-import { tickFleet } from "@/lib/mind/fleet";
+import { haltFleet, enqueueRun, enqueuePersistentRun, runDueSchedules, tickFleet, togglePin } from "@/lib/mind/fleet";
 import { createBotFromSpeech, parseCreateBot } from "@/lib/mind/speak-bot";
 import { interpretCommand, type CommandMode } from "@/lib/mind/intent";
 import { notionSearchIssue, retainActivity } from "@/lib/mind/connection-attention";
@@ -390,7 +389,6 @@ import {
   updateChatCustomPersonality,
 } from "@/lib/mind/workspace";
 import { CONVERSATIONAL_PERSONALITIES, isPersonalityId, personalityStatus, resolvePersonalityId, type PersonalityId } from "@/lib/mind/personalities";
-import { enqueuePersistentRun } from "@/lib/mind/fleet";
 import { applyPersonaHandoff, clearPersonaSelection, readHandoff } from "@/lib/mind/personas/selection";
 
 type View =
