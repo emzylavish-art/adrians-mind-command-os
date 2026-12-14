@@ -184,7 +184,7 @@ export function importSavedStyles(
   if (envelope.styles.length > 500) return { ok: false, error: "The import contains more than 500 styles." };
   const incoming = normalizeSavedStyles(envelope.styles);
   if (!incoming.length) return { ok: false, error: "The file contains no valid reusable styles." };
-  let next = { ...ws, styleLibrary: normalizeSavedStyles(ws.styleLibrary) };
+  let next: Workspace = { ...ws, styleLibrary: normalizeSavedStyles(ws.styleLibrary) };
   let imported = 0;
   let skipped = 0;
   for (const style of incoming) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyWorkspace, workspaceForChat, updateChatCustomPersonality, updateChatPersonality } from "../workspace.ts";
 import {
-  applySavedStyle, createSavedStyle, deleteSavedStyle, duplicateSavedStyle, normalizeSavedStyles,
+  applySavedStyle, createSavedStyle, deleteSavedStyle, duplicateSavedStyle, exportSavedStyles, importSavedStyles, normalizeSavedStyles,
   toggleSavedStyleFavorite, updateSavedStyle,
 } from "./style-library.ts";
 import type { CustomStyleDraft } from "./custom-style.ts";
