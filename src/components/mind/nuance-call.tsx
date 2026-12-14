@@ -382,7 +382,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
           <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" data-testid="nuance-start" disabled={props.halted || !configured || !providerReady || savingKey || checking} onClick={() => void start()}>Start video call</button>
         )}
       </div>
-      {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm" disabled={savingKey || checking} onClick={() => void checkStatus()}>{checking ? "Checking call status…" : "Check key and call status"}</button>}
+      {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm text-muted disabled:opacity-100" disabled={savingKey || checking} onClick={() => void checkStatus()}>{checking ? "Checking call status…" : "Check key and call status"}</button>}
       <details className="mt-4 rounded-panel border border-line p-3">
         <summary className="min-h-11 cursor-pointer text-sm">Key</summary>
       <form className="mt-2" aria-label="Nuance key" onSubmit={(event) => { event.preventDefault(); void saveKey(); }}>
