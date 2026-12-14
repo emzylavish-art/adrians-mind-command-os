@@ -362,7 +362,7 @@ def main():
     error.add_argument("--claim-token", required=True)
     error.add_argument("--error", required=True)
     listing = sub.add_parser("list")
-    listing.add_argument("--status", choices=["queued", "claimed", "succeeded", "failed"])
+    listing.add_argument("--status", choices=["queued", "claimed", "succeeded", "failed", "cancelled"])
     listing.add_argument("--limit", type=int, default=100)
     cancel_parser = sub.add_parser("cancel")
     cancel_parser.add_argument("--id", required=True)
