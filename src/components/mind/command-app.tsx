@@ -390,6 +390,7 @@ import {
   updateChatCustomPersonality,
 } from "@/lib/mind/workspace";
 import { CONVERSATIONAL_PERSONALITIES, isPersonalityId, personalityStatus, resolvePersonalityId, type PersonalityId } from "@/lib/mind/personalities";
+import { enqueuePersistentRun } from "@/lib/mind/fleet";
 import { applyPersonaHandoff, clearPersonaSelection, readHandoff } from "@/lib/mind/personas/selection";
 
 type View =
@@ -4446,6 +4447,24 @@ ${message.content}`;
     }
     const attached = file ? `\n\nAttached file ${file.name}:\n${file.text}` : "";
     const full = `${text || (images.length ? "Describe the attached image." : "Read the attached file.")}${attached}`;
+    if (active.persistentMode?.enabled) {
+      if (!active.agentId || active.temporary || active.archived) { setError("Persistent Mode requires an active saved bot chat."); return; }
+      if (file || images.length) { setError("Persistent tasks currently accept text only. Turn Persistent Mode off to send attachments."); return; }
+      if (!full.trim()) return;
+      const policy = active.persistentMode;
+      const queued = enqueuePersistentRun(wsRef.current, active.agentId, full, {
+        durationHours: policy.durationHours, checkInMinutes: policy.checkInMinutes, maxModelCalls: policy.maxModelCalls,
+      }, active.id);
+      if (!queued.ok) { setError(queued.error); return; }
+      const at = new Date().toISOString();
+      const userMessage = { id: crypto.randomUUID(), at, role: "user" as const, content: full };
+      const receipt = { id: crypto.randomUUID(), at, role: "assistant" as const, content: `Persistent task queued (${queued.run.id}). It will advance when the hosted worker is online. Model steps require your exact approval and use free models only; external browser/mail actions and paid models are not run automatically.`, provider: "Persistent worker", model: "queued task" };
+      const next = { ...queued.ws, chats: queued.ws.chats.map(chat => chat.id === active.id ? { ...chat, messages: [...chat.messages, userMessage, receipt] } : chat) };
+      setWs(next);
+      setDraft(""); setStaged(null); setPendingImages([]);
+      setNotice(`Persistent task queued: ${queued.run.id}. Open Runs to monitor it.`);
+      return;
+    }
     if (full.length > 8000) {
       setError("The message and attached text exceed the 8,000-character limit. Shorten them before sending.");
       return;
@@ -8090,6 +8109,8 @@ ${message.content}`;
                 if (!open) chatSettingsTrigger.current?.focus({ preventScroll: true });
               }}
               active={active}
+              persistentMode={active?.persistentMode ?? { enabled: false, durationHours: 2, checkInMinutes: 30, maxModelCalls: 4 }}
+              onPersistentModeChange={(next) => { if (active) setWs(prev => ({ ...prev, chats: prev.chats.map(chat => chat.id === active.id ? { ...chat, persistentMode: next } : chat) })); }}
               chats={ws.chats}
               personalityId={active?.personalityId ?? "assistant"}
               onPersonalityChange={(personalityId) => { if (active) setWs((prev) => updateChatPersonality(prev, active.id, personalityId)); }}
