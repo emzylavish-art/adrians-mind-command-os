@@ -60,7 +60,7 @@ function fixture(options: {
   };
 }
 
-function request(body = { operation: "list" }) {
+function request(body: unknown = { operation: "list" }) {
   return new Request("https://fixture.test/api/mind/receipts", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -96,4 +96,38 @@ test("receipts route lists only the authenticated owner's receipts", async () =>
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true, receipts: [{ id: "receipt-1" }] });
   assert.deepEqual(f.counts(), { authCalls: 1, listCalls: 1, recordCalls: 0, listedOwner: "owner-a" });
+});
+
+test("receipts route rejects non-object payloads without recording anything", async () => {
+  const f = fixture();
+  const response = await f.route.server.handlers.POST({ request: request(null) });
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { ok: false, error: "A receipt needs a state and an action. Nothing was recorded." });
+  assert.deepEqual(f.counts(), { authCalls: 1, listCalls: 0, recordCalls: 0, listedOwner: "" });
+});
+
+test("receipts route rejects unknown operations and non-string action values without writes", async () => {
+  for (const body of [
+    { operation: "execute", state: "EXECUTED", action: "ignored" },
+    { operation: "record", state: "PROPOSED", action: { toString: "not a string" } },
+  ]) {
+    const f = fixture();
+    const response = await f.route.server.handlers.POST({ request: request(body) });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { ok: boolean }).ok, false);
+    assert.equal(f.counts().recordCalls, 0);
+  }
+});
+
+test("receipts route records validated string fields under the authenticated owner", async () => {
+  const f = fixture({ requireUserId: async () => "owner-a" });
+  const response = await f.route.server.handlers.POST({
+    request: request({ operation: "record", state: "PROPOSED", action: "review connection", detail: { ignored: true } }),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    receipt: { ownerId: "owner-a", receipt: { state: "PROPOSED", action: "review connection", detail: "" } },
+  });
+  assert.deepEqual(f.counts(), { authCalls: 1, listCalls: 0, recordCalls: 1, listedOwner: "" });
 });
