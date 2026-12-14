@@ -116,7 +116,7 @@ def enqueue(db_path, task, payload, max_attempts=3, idempotency_key=None, trace_
         if idempotency_key is not None:
             existing = conn.execute(
                 """SELECT id,task,payload_json,status,created_at,updated_at,available_at,attempts,
-                          max_attempts,worker_id,lease_until,result_json,error,idempotency_key
+                          max_attempts,worker_id,lease_until,result_json,error,idempotency_key,trace_id
                    FROM jobs WHERE idempotency_key=?""",
                 (idempotency_key,),
             ).fetchone()
@@ -453,7 +453,7 @@ def main():
         else:
             item = list_jobs(args.db, args.status, args.limit)
         if isinstance(item, list):
-            output = [decode_job(row) for row in item]
+            output = item if args.command == "events" else [decode_job(row) for row in item]
         else:
             # Only the claiming worker needs this single-use completion capability.
             output = decode_job(item, include_claim_token=args.command == "claim")
