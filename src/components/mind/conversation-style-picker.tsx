@@ -8,7 +8,7 @@ type ConversationStylePickerProps = {
   compact?: boolean;
 };
 
-function ConversationStylePicker({ personalityId, onChange, disabled = false, compact = false }: ConversationStylePickerProps) {
+export function ConversationStylePicker({ personalityId, onChange, disabled = false, compact = false }: ConversationStylePickerProps) {
   const [open, setOpen] = useState(false);
   const titleId = useId();
   const [query, setQuery] = useState("");
