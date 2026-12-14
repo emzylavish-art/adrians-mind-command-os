@@ -1145,8 +1145,12 @@ try {
     return { pairedSubmissions, pairedReads, exactJob: pairedRequest.jobKey, automaticRetry: false, fixture: true };
   });
   await check(handoffPage, "provider-capability-inventory", async () => {
+    await handoffPage.setViewportSize({ width: 1440, height: 1000 });
     await navigate(handoffPage, "/?section=settings&pane=connections", "settings");
-    const inventory = handoffPage.getByRole("region", { name: "Provider capabilities" });
+    // Wait for the settings pane itself to mount before querying its asynchronously
+    // hydrated provider inventory. The workspace view becoming visible is not enough.
+    await handoffPage.locator("#settings-connections").waitFor({ state: "visible" });
+    const inventory = handoffPage.getByRole("region", { name: "Provider capabilities", exact: true });
     const xai = inventory.locator("details").filter({ hasText: "xAI" }).first();
     const gemini = inventory.locator("details").filter({ hasText: "Gemini" }).first();
     const xaiSummary = xai.locator("summary");
@@ -1165,8 +1169,13 @@ try {
     return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0 };
   });
   await check(handoffPage, "workspace-tool-pins-and-keyboard-focus", async () => {
+    // This transition follows several embedded-workspace journeys. Return to the
+    // canonical desktop home and reopen a collapsed rail before keyboard testing.
+    await handoffPage.setViewportSize({ width: 1440, height: 1000 });
+    await navigate(handoffPage, "/?section=command", "command");
     const rail = handoffPage.getByRole("navigation", { name: "Workspace shortcuts" });
     const customize = rail.getByRole("button", { name: "Customize shortcuts" });
+    await customize.waitFor({ state: "visible" });
     const dialog = handoffPage.getByRole("dialog", { name: "Customize shortcuts" });
     await customize.focus();
     await handoffPage.keyboard.press("Enter");

@@ -10,7 +10,7 @@ export function ProviderCapabilityInventory(props: Partial<Parameters<typeof pro
     custom: Array.isArray(props.custom) ? props.custom : [],
     usage: Array.isArray(props.usage) ? props.usage : [],
   });
-  return <section className="settings-card space-y-3 rounded-panel p-4" aria-labelledby="provider-capability-title">
+  return <section role="region" className="settings-card space-y-3 rounded-panel p-4" aria-labelledby="provider-capability-title">
     <h3 id="provider-capability-title" className="font-semibold">Provider capabilities</h3>
     <p className="text-sm text-muted">Vision refers to the listed Chat model. Audio and image generation use separate adapters. Review MCP permissions separately for workspace tools.</p>
     <div className="divide-y divide-line">
