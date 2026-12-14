@@ -35,7 +35,7 @@ export function buildIntentCatalog(): CatalogIntent[] {
     rows.push({
       id: `route:${link.href}`,
       label: `Open ${link.label}`,
-      aliases: [link.label, link.href.replace(/^\//, ""), `go to ${link.label}`, `open ${link.label}`],
+      aliases: [link.label, ...(link.href === "/research" ? [] : [link.href.replace(/^\//, "")]), `go to ${link.label}`, `open ${link.label}`],
       action: { type: "route", href: link.href },
     });
   }
