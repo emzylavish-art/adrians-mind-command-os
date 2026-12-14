@@ -70,7 +70,8 @@ def enqueue(db_path, task, payload, max_attempts=3):
         conn.execute(
             """INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at,available_at,max_attempts)
                VALUES(?,?,?,?,?,?,?,?)""",
-            (job_id, task.strip(), json.dumps(payload), "queued", now, now, now, max_attempts),
+            # Zero means immediately eligible; retry failures set a future due time.
+            (job_id, task.strip(), json.dumps(payload), "queued", now, now, 0, max_attempts),
         )
     return get_job(db_path, job_id)
 
