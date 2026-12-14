@@ -46,3 +46,7 @@ Payloads must name an allowlisted tool such as `team.health`, `rea.scan`,
 `team.automations`, or `team.fleet`. The worker rejects arbitrary tool IDs
 and never executes shell/code from job data. A polling worker is an explicitly
 launched process; it is not automatically hosted as an OS service.
+
+## Idempotent enqueue
+
+Call `enqueue` with a caller-generated stable `--idempotency-key` when retrying the same submission after an uncertain response. The queue returns the original job for an identical task and JSON payload; reusing the key with a different task or payload is rejected. Keys are unique across the queue and limited to 255 printable characters. A missing key retains the legacy at-least-once enqueue behavior. This prevents duplicate queue rows; it does not make downstream side effects exactly-once. Tools still need their own idempotency keys or reconciliation.
