@@ -150,13 +150,13 @@ export function ConversationStylePicker({ value, onChange, customPersonality, on
         {visible.length + customVisible.length === 0 && <p className="p-3 text-sm text-muted">No styles match this search and category.</p>}
       </div>
       <div className="grid gap-2 border-t border-line pt-3 sm:grid-cols-2">
-        <form className="flex min-w-0 gap-1" onSubmit={event => { event.preventDefault(); addCategory(); }}>
+        <div className="flex min-w-0 gap-1">
           <input aria-label="New style category" value={newCategory} onChange={event => setNewCategory(event.target.value)} maxLength={40} placeholder="Create a category" className="min-h-10 min-w-0 flex-1 rounded-panel border border-line bg-bg px-2 text-xs" />
-          <button type="submit" className="min-h-10 rounded-panel border border-line px-2 text-xs" disabled={!newCategory.trim()}>Add category</button>
-        </form>
+          <button type="button" className="min-h-10 rounded-panel border border-line px-2 text-xs" disabled={!newCategory.trim()} onClick={addCategory}>Add category</button>
+        </div>
         <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" onClick={startCreate}>Create custom style</button>
       </div>
-      {editor && <form className="space-y-2 rounded-panel border border-line p-3" onSubmit={event => { event.preventDefault(); saveCustom(); }}>
+      {editor && <div className="space-y-2 rounded-panel border border-line p-3">
         <h3 className="text-sm font-semibold">{editingId ? "Edit custom style" : "Create custom style"}</h3>
         <label className="block text-xs">Name<input required maxLength={60} value={editor.name} onChange={event=>setEditor({...editor,name:event.target.value})} className="mt-1 min-h-10 w-full rounded-panel border border-line bg-bg px-2 text-sm"/></label>
         <label className="block text-xs">Description<input maxLength={240} value={editor.description} onChange={event=>setEditor({...editor,description:event.target.value})} className="mt-1 min-h-10 w-full rounded-panel border border-line bg-bg px-2 text-sm"/></label>
@@ -173,8 +173,8 @@ export function ConversationStylePicker({ value, onChange, customPersonality, on
         <label className="block text-xs">Keywords<input maxLength={200} value={editor.keywords} onChange={event=>setEditor({...editor,keywords:event.target.value})} className="mt-1 min-h-10 w-full rounded-panel border border-line bg-bg px-2 text-sm"/></label>
         <p className="text-xs text-muted">{customInstruction({...editor,id:editingId??"custom:preview"}).length}/{MAX_CUSTOM_PERSONALITY_CHARS} instruction characters</p>
         {editorError && <p role="alert" className="text-xs text-danger">{editorError}</p>}
-        <div className="flex flex-wrap gap-2"><button type="submit" className="min-h-10 rounded-panel bg-accent px-3 text-xs text-accent-ink">Save style</button><button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" onClick={()=>{setEditor(null);setEditingId(null);setEditorError("");}}>Cancel</button></div>
-      </form>}
+        <div className="flex flex-wrap gap-2"><button type="button" className="min-h-10 rounded-panel bg-accent px-3 text-xs text-accent-ink" onClick={saveCustom}>Save style</button><button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" onClick={()=>{setEditor(null);setEditingId(null);setEditorError("");}}>Cancel</button></div>
+      </div>}
       {preview && <section className="space-y-2 rounded-panel border border-line p-3"><h3 className="text-sm font-semibold">Preview: {preview.name}</h3><p className="text-xs text-muted">{preview.description}</p><p className="text-sm">{customInstruction(preview)}</p><div className="flex gap-2"><button type="button" className="min-h-10 rounded-panel bg-accent px-3 text-xs text-accent-ink" onClick={()=>activateCustom(preview)}>Use style</button><button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" onClick={()=>startEdit(preview)}>Edit / rename</button><button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" onClick={()=>duplicateCustom(preview)}>Duplicate</button><button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" onClick={()=>deleteCustom(preview)}>Delete</button></div></section>}
       {selected && <details className="text-xs"><summary className="cursor-pointer text-muted">Preview active style instructions</summary><p className="mt-2 text-muted">{selected.systemInstruction}</p></details>}
       <button type="button" className="min-h-10 rounded-panel border border-line px-3 text-xs" onClick={() => setOpen(false)}>Close library</button>
