@@ -88,7 +88,7 @@ export function normalizeStyleLibrary(value: unknown): StyleLibraryPreferences {
     favorites: strings(value.favorites, 600).filter((id) => validIds.has(id)),
     recent: strings(value.recent, 30).filter((id) => validIds.has(id)),
     customStyles,
-    customCategories: strings(value.customCategories, 50, 50),
+    customCategories: strings([...(Array.isArray(value.customCategories) ? value.customCategories : []), ...customStyles.map((style) => style.category)], 50, 50),
   };
 }
 
