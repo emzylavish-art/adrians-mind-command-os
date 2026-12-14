@@ -437,3 +437,8 @@
 .nexus-root :where(.nexus-node-label,.nexus-capabilities>div>span,.nexus-queue-counts>div,.nexus-chart-controls button,.nexus-knowledge-refresh,.nxa-dependencies button,.nxa-dependencies>div>span,.nxa-record-links button,.nxa-matrix-chips button,.nxa-matrix-scroll th,.nxa-matrix-scroll td,.nxa-matrix-scroll th button,.nxa-matrix-add,.nxa-dimensions button strong,.nxa-model-table button,.nxa-timeline>div:nth-child(2)>button) {
   font-size: 11px !important;
 }
+
+/* List mode keeps the inspector/support surface full-width while the table owns its own row. */
+.nexus-root .nexus-grid[data-list="true"] { grid-template-columns: minmax(0,1fr); }
+.nexus-root .nexus-grid[data-list="true"] .nexus-main { display: none; }
+.nexus-root .nexus-grid[data-list="true"] .nexus-side { width: 100%; max-width: none; }
