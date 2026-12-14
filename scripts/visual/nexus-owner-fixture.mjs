@@ -100,7 +100,14 @@ async function snapTop(page,name){await page.getByTestId("command-nexus").evalua
 async function runCheck(page,name,fn){try{const detail=await fn();report.checks.push({name,status:"passed",detail});console.log("PASS",name);}catch(error){report.failures.push({name,error:String(error)});await snap(page,name+"-failed").catch(()=>{});console.log("FAIL",name,String(error));}}
 try{
  const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});await attach(context);const page=await context.newPage();
- await page.goto(origin+"/dashboard",{waitUntil:"domcontentloaded"});
+ await page.goto(origin+"/",{waitUntil:"domcontentloaded"});
+ await page.getByTestId("workspace-nav").waitFor({timeout:40000});
+ await page.getByTestId("nav-route-dashboard").click();
+ await page.getByTestId("command-nexus").waitFor({timeout:40000});
+ const contentWidth = (locator) => locator.evaluate(element => {
+  const rect=element.getBoundingClientRect(),style=getComputedStyle(element);
+  return rect.width-parseFloat(style.borderLeftWidth||"0")-parseFloat(style.borderRightWidth||"0")-parseFloat(style.paddingLeft||"0")-parseFloat(style.paddingRight||"0");
+ });
  await runCheck(page,"workspace-sidebar-no-extra-rail-or-duplicate-sections",async()=>{
   const sidebar=page.locator("#workspace-sidebar");
   await sidebar.waitFor({timeout:40000});
@@ -220,7 +227,7 @@ try{
   assert.equal(await stats.count(),1,"The four KPI cards must be a full-width dashboard row");
   const order=await frame.evaluate(el=>{const k=el.querySelector(".nexus-kpi-toolbar"),s=el.querySelector(".nexus-stats"),g=el.querySelector(".nexus-grid");return {kpiOutsideGrid:!!k&&!k.closest(".nexus-grid"),statsOutsideGrid:!!s&&!s.closest(".nexus-grid"),kpiBeforeGrid:!!(k&&g&&(k.compareDocumentPosition(g)&Node.DOCUMENT_POSITION_FOLLOWING)),statsBeforeGrid:!!(s&&g&&(s.compareDocumentPosition(g)&Node.DOCUMENT_POSITION_FOLLOWING)),frameWidth:el.getBoundingClientRect().width,statsWidth:s?.getBoundingClientRect().width??0};});
   assert.ok(order.kpiOutsideGrid&&order.statsOutsideGrid&&order.kpiBeforeGrid&&order.statsBeforeGrid,"KPI rows must precede and span beyond the topology/inspector grid");
-  assert.ok(order.statsWidth>=order.frameWidth-32,"KPI row must use the full dashboard width");
+  assert.ok(order.statsWidth>=await contentWidth(frame)-2,"KPI row must fill the dashboard content width after the frame's 20px gutters.");
   const cards=stats.locator(":scope > .nexus-stat");
   assert.equal(await cards.count(),4,"The dashboard must show four KPI cards");
   const metrics=await cards.evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return {width:r.width,height:r.height,top:r.top};}));
@@ -237,7 +244,7 @@ try{
   assert.ok(geometry.chartWidth>geometry.visibilityWidth,"The 12-column operations row must allocate 7 columns to the chart and 5 to visibility");
   assert.ok(geometry.chartWidth/geometry.rowWidth>.52&&geometry.chartWidth/geometry.rowWidth<.65,"The chart must occupy approximately seven of twelve columns");
   const telemetry=nexus.locator(".nexus-bottom-telemetry");
-  assert.ok((await telemetry.boundingBox()).width>=geometry.frameWidth-32,"Bottom telemetry cards must also span the full dashboard width");
+  assert.ok((await telemetry.boundingBox()).width>=await contentWidth(nexus.locator(".nexus-frame"))-2,"Bottom telemetry cards must also span the dashboard content width.");
   return {operationsFullWidth:true,sevenFiveSplit:true,bottomTelemetryFullWidth:true};
  });
  await runCheck(page,"nexus-owner-worlds-list-table",async()=>{
@@ -251,7 +258,7 @@ try{
   const table=nexus.getByTestId("nexus-worlds-table");
   await table.waitFor({timeout:10000});
   const frameWidth=await nexus.locator(".nexus-frame").evaluate(el=>el.getBoundingClientRect().width);
-  assert.ok((await nexus.locator(".nexus-record-panel").boundingBox()).width>=frameWidth-32,"Explore Worlds must span the full dashboard width");
+  assert.ok((await nexus.locator(".nexus-record-panel").boundingBox()).width>=await contentWidth(nexus.locator(".nexus-frame"))-2,"Explore Worlds must span the dashboard content width, excluding the frame's gutters.");
   assert.equal(await table.locator("tbody tr").count(),18,"Explore Worlds must list all 18 worlds");
   assert.equal(await table.locator("thead th").count(),9,"World telemetry table must expose all nine operational columns");
   assert.equal(await table.getByText("Not measured",{exact:true}).count(),18,"Latency must remain explicitly unmeasured instead of fabricated");
