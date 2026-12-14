@@ -260,12 +260,12 @@ test("vague next-week language asks the owner to choose a date instead of invent
   assert.equal(next.scheduleDiscovery?.suggestions[0]?.dateKind, "suggested");
 });
 
-test("deleted source messages are removed from the active index and pending suggestion is stale", () => {
+test("deleted source messages are removed from both the active index and derived suggestions", () => {
   const ws = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
   const indexed = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
   const deleted = refreshScheduleDiscovery({ ...indexed, chats: [] }, "2026-12-11T10:02:00.000Z");
   assert.equal(deleted.scheduleDiscovery?.index.length, 0);
-  assert.equal(deleted.scheduleDiscovery?.suggestions[0]?.status, "stale");
+  assert.equal(deleted.scheduleDiscovery?.suggestions.length, 0, "deleted source excerpts must not remain in stale suggestions");
 });
 
 
