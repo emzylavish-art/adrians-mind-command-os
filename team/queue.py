@@ -106,7 +106,7 @@ def get_job(db_path, job_id):
     with connect(db_path) as conn:
         row = conn.execute(
             """SELECT id,task,payload_json,status,created_at,updated_at,available_at,attempts,
-                      max_attempts,worker_id,lease_until,result_json,error
+                      max_attempts,worker_id,lease_until,result_json,error,idempotency_key
                FROM jobs WHERE id=?""",
             (job_id,),
         ).fetchone()
