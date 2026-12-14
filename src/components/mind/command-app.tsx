@@ -5561,6 +5561,7 @@ ${message.content}`;
     const stages = loadVoiceStages(preferenceStorage);
     const inputProvider = replay?.inputProvider ?? stages.inputProvider;
     const outputProvider = replay?.outputProvider ?? (browserReadAloud ? "browser" : stages.outputProvider);
+    const outputFallbackProvider = outputProvider === "browser" ? null : replay && "outputFallbackProvider" in replay ? replay.outputFallbackProvider ?? null : stages.outputFallbackProvider;
     if (currentFreeOnly.current && (!(text || replay?.reply) || outputProvider !== "browser")) { setError("Free-only mode is on. Cloud voice requires a billable provider. Browser dictation is still available when supported."); return { ok: false as const, error: "Free-only mode is on. Cloud voice requires a billable provider. Browser dictation is still available when supported." }; }
     interruptSpeakPlayback();
     const generation = ++speakGenRef.current;
@@ -5576,6 +5577,7 @@ ${message.content}`;
     const stageRecovery: { retry: (() => void) | null } = { retry: null };
     let spokeProvider = "";
     let browserReply = outputProvider === "browser" ? replay?.reply ?? "" : "";
+    let browserFallbackActive = false;
     let muted = false;
     const current = () => generation === speakGenRef.current && !abort.signal.aborted && turnOwner.current === draftOwner && !wsRef.current.halted;
     if (!speakStageOpenRef.current) {
@@ -5590,7 +5592,7 @@ ${message.content}`;
     let replyTarget = originalTarget;
     const previousReceipt = originalTarget ? wsRef.current.chats.find((chat) => chat.id === originalTarget.chatId)?.messages.find((message) => message.id === originalTarget.messageId)?.voiceStages : undefined;
     const voiceProjectId = replay && "projectId" in replay ? replay.projectId : wsRef.current.chats.find((chat) => chat.id === (originalTarget?.chatId ?? activeId))?.projectId ?? null;
-    const attempt = replay ?? snapshotSpeakRetryParams({ projectId: voiceProjectId, text, messageId, voiceId, inputProvider, outputProvider, answerProvider, chatCommitted: text.length > 0, reply: text.length > 0 ? text : null });
+    const attempt = replay ?? snapshotSpeakRetryParams({ projectId: voiceProjectId, text, messageId, voiceId, inputProvider, outputProvider, outputFallbackProvider, answerProvider, chatCommitted: text.length > 0, reply: text.length > 0 ? text : null });
     const newVoiceReceipt = createVoiceStagesReceipt({ operationId: attempt.correlationId, inputProvider, answerProvider, outputProvider, readAloud: text.length > 0 });
     let voiceReceipt: VoiceStagesReceipt = replay?.voiceStages ?? (previousReceipt && text ? { ...newVoiceReceipt, input: previousReceipt.input, answer: previousReceipt.answer } : newVoiceReceipt);
     const persistVoiceEvidence = () => {
@@ -5606,7 +5608,7 @@ ${message.content}`;
       catch (cause) { voiceReceipt = recordVoiceStage(voiceReceipt, stage, { ok: false }); persistVoiceEvidence(); throw cause; }
     };
     const mounted = await runMountedSpeak({
-      inputProvider, outputProvider, answerProvider,
+      inputProvider, outputProvider, outputFallbackProvider, answerProvider,
       text,
       messageId,
       voiceId,
@@ -5659,19 +5661,32 @@ ${message.content}`;
           }
           return result;
         }),
-        synthesize: (reply, voice) => {
-          if (voiceOutput.current.muted || !voiceOutput.current.volume) { muted = true; return Promise.resolve({ ok: true, audio: "muted" }); }
-          if (outputProvider === "browser") { browserReply = reply; return Promise.resolve({ ok: true, audio: "browser-speech" }); }
-          return observedStage("output", async () => {
-          noteSpokenText(reply);
-          const spoken = await speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
-          if (spoken && typeof spoken === "object" && "ok" in spoken && spoken.ok) {
-            const audio = "audio" in spoken && typeof spoken.audio === "string" ? spoken.audio.trim() : "";
-            if (!audio) return { ok: false, error: "The provider returned no audio. Nothing was played." };
-            if ("provider" in spoken && typeof spoken.provider === "string" && spoken.provider) spokeProvider = spoken.provider;
+        synthesize: async (reply, voice) => {
+          if (voiceOutput.current.muted || !voiceOutput.current.volume) { muted = true; return { ok: true, audio: "muted" }; }
+          if (outputProvider === "browser" || browserFallbackActive) { browserReply = reply; return { ok: true, audio: "browser-speech" }; }
+          try {
+            const spoken = await observedStage("output", async () => {
+              noteSpokenText(reply);
+              const result = await speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
+              if (result && typeof result === "object" && "ok" in result && result.ok) {
+                const audio = "audio" in result && typeof result.audio === "string" ? result.audio.trim() : "";
+                if (!audio) return { ok: false, error: "The provider returned no audio. Nothing was played." };
+                if ("provider" in result && typeof result.provider === "string" && result.provider) spokeProvider = result.provider;
+              }
+              return result;
+            });
+            if (spoken && typeof spoken === "object" && "ok" in spoken && spoken.ok) return spoken;
+            const error = spoken && typeof spoken === "object" && "error" in spoken && typeof spoken.error === "string" ? spoken.error : "The selected speech provider did not return audio.";
+            throw new Error(error);
+          } catch (cause) {
+            if (!shouldUseBrowserSpeechFallback({ primaryProvider: outputProvider, fallbackProvider: outputFallbackProvider, freeOnly: currentFreeOnly.current, aborted: abort.signal.aborted }) || !current()) throw cause;
+            browserFallbackActive = true;
+            browserReply = reply;
+            voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
+            persistVoiceEvidence();
+            setNotice("The selected speech provider failed. Using your enabled browser speech fallback for this reply.");
+            return { ok: true, audio: "browser-speech-fallback" };
           }
-          return spoken;
-          });
         },
         play: async (audio) => {
           if (muted || voiceOutput.current.muted || !voiceOutput.current.volume) {
@@ -5692,7 +5707,7 @@ ${message.content}`;
                 if (current()) {
                   voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
                   voiceReceipt = recordVoicePlayback(voiceReceipt, "played");
-                  setNotice("Browser speech finished playing the reply.");
+                  setNotice(browserFallbackActive ? "Browser speech fallback finished playing the reply." : "Browser speech finished playing the reply.");
                 }
               } catch (cause) {
                 voiceReceipt = recordVoicePlayback(voiceReceipt, playback.signal.aborted ? "interrupted" : "failed");
