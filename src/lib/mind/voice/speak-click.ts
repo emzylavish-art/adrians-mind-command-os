@@ -188,6 +188,40 @@ export async function runSpeechOutputWithFallback<T>(input: {
   }
 }
 
+
+/** Run the selected speech provider and only use the explicitly enabled browser fallback. */
+export async function runSpeakOutputStage(input: {
+  primaryProvider: string;
+  fallbackProvider: "browser" | null | undefined;
+  freeOnly: () => boolean;
+  aborted: () => boolean;
+  primary: () => Promise<unknown>;
+  onPrimaryProvider: (provider: string) => void;
+  browserFallback: () => Promise<unknown>;
+}): Promise<unknown> {
+  const { result } = await runSpeechOutputWithFallback({
+    primaryProvider: input.primaryProvider,
+    fallbackProvider: input.fallbackProvider,
+    freeOnly: input.freeOnly,
+    aborted: input.aborted,
+    primary: async () => {
+      const response = await input.primary();
+      if (response && typeof response === "object" && "ok" in response && response.ok) {
+        const audio = "audio" in response && typeof response.audio === "string" ? response.audio.trim() : "";
+        if (!audio) return { ok: false, error: "The provider returned no audio. Nothing was played." };
+        if ("provider" in response && typeof response.provider === "string" && response.provider) input.onPrimaryProvider(response.provider);
+      }
+      return response;
+    },
+    browserFallback: input.browserFallback,
+  });
+  if (result && typeof result === "object" && "ok" in result && result.ok) return result;
+  const error = result && typeof result === "object" && "error" in result && typeof result.error === "string"
+    ? result.error
+    : "The selected speech provider did not return audio.";
+  throw new Error(error);
+}
+
 export type SpeakMountedInput = {
   inputProvider?: string;
   answerProvider?: string;
