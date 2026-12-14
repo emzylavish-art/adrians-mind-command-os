@@ -176,7 +176,7 @@ import { sanitizeAudioFilename } from "@/lib/mind/voice/voice-input";
 import { captureSpeakUtterance } from "@/lib/mind/voice/capture-utterance";
 import { snapshotSpeakRetryParams, speakRetryLabel, type SpeakRetryParams } from "@/lib/mind/voice/speak-action";
 import { createVoiceStagesReceipt, recordVoiceStage, recordVoicePlayback, storeVoiceReceipt, type VoiceStagesReceipt } from "@/lib/mind/voice/stage-receipts";
-import { runMountedSpeak, runSpeakOutputStage } from "@/lib/mind/voice/speak-click";
+import { runMountedSpeak, runSpeakOutputStage, persistSpeakVoiceEvidence } from "@/lib/mind/voice/speak-click";
 import { speakCanRetry } from "@/lib/mind/voice/speak-failures";
 import { interruptMessageSpeak } from "@/lib/mind/voice/speak-control";
 import { withSessionTimeout } from "@/lib/mind/voice/session-timeout";
@@ -5595,14 +5595,13 @@ ${message.content}`;
     const attempt = replay ?? snapshotSpeakRetryParams({ projectId: voiceProjectId, text, messageId, voiceId, inputProvider, outputProvider, outputFallbackProvider, answerProvider, chatCommitted: text.length > 0, reply: text.length > 0 ? text : null });
     const newVoiceReceipt = createVoiceStagesReceipt({ operationId: attempt.correlationId, inputProvider, answerProvider, outputProvider, readAloud: text.length > 0 });
     let voiceReceipt: VoiceStagesReceipt = replay?.voiceStages ?? (previousReceipt && text ? { ...newVoiceReceipt, input: previousReceipt.input, answer: previousReceipt.answer } : newVoiceReceipt);
-    const persistVoiceEvidence = () => {
-      if (turnOwner.current !== draftOwner) return;
-      try { storeVoiceReceipt(preferenceStorage, voiceReceipt); window.dispatchEvent(new Event("adrian-voice-receipts-change")); } catch { /* The saved message still carries its receipt when browser preferences are unavailable. */ }
-      const target = replyTarget;
-      if (!target) return;
-      const receipt = voiceReceipt;
-      setWs((current) => ({ ...current, chats: current.chats.map((chat) => chat.id === target.chatId ? { ...chat, messages: chat.messages.map((message) => message.id === target.messageId ? { ...message, voiceStages: receipt } : message) } : chat) }));
-    };
+    const persistVoiceEvidence = () => persistSpeakVoiceEvidence({
+      isOwnerCurrent: () => turnOwner.current === draftOwner,
+      persistReceipt: () => { storeVoiceReceipt(preferenceStorage, voiceReceipt); window.dispatchEvent(new Event("adrian-voice-receipts-change")); },
+      target: replyTarget,
+      receipt: voiceReceipt,
+      updateMessage: (target, receipt) => setWs((current) => ({ ...current, chats: current.chats.map((chat) => chat.id === target.chatId ? { ...chat, messages: chat.messages.map((message) => message.id === target.messageId ? { ...message, voiceStages: receipt } : message) } : chat) })),
+    });
     const observedStage = async <T extends { ok?: boolean; provider?: unknown; model?: unknown; requestId?: unknown }>(stage: "input" | "answer" | "output", action: () => Promise<T>): Promise<T> => {
       try { const result = await action(); voiceReceipt = recordVoiceStage(voiceReceipt, stage, { ...result, ok: result.ok === true }); persistVoiceEvidence(); return result; }
       catch (cause) { voiceReceipt = recordVoiceStage(voiceReceipt, stage, { ok: false }); persistVoiceEvidence(); throw cause; }
