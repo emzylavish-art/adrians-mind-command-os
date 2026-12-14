@@ -278,6 +278,7 @@ export function ModulePickerGroups({ items, selected, onChoose, consultation = f
 export function AnchoredCard({
   anchor,
   trigger,
+  positionAnchor,
   label,
   onClose,
   children,
@@ -291,6 +292,7 @@ export function AnchoredCard({
 }: {
   anchor: DOMRect | null;
   trigger?: RefObject<HTMLButtonElement | null>;
+  positionAnchor?: () => DOMRect | null;
   label: string;
   onClose: () => void;
   children: ReactNode;
@@ -311,7 +313,7 @@ export function AnchoredCard({
     if (!node) return;
     finishMenu(node, phase);
     const position = () => {
-      const target = trigger?.current?.getBoundingClientRect() ?? anchor;
+      const target = positionAnchor?.() ?? trigger?.current?.getBoundingClientRect() ?? anchor;
       const viewport = window.visualViewport;
       const fallback = new DOMRect((viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) / 2, (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) / 2, 0, 0);
       const allowScroll = scrollable || window.innerWidth < 600 || (window.visualViewport?.height ?? window.innerHeight) < maxHeight + 24;
@@ -330,7 +332,7 @@ export function AnchoredCard({
       window.visualViewport?.removeEventListener("resize", position);
       window.visualViewport?.removeEventListener("scroll", position);
     };
-  }, [anchor, align, width, trigger, phase, maxHeight, scrollable]);
+  }, [anchor, align, width, trigger, positionAnchor, phase, maxHeight, scrollable]);
 
   useEffect(() => {
     const node = panel.current;
