@@ -277,7 +277,7 @@ function resolveDate(text: string, at: string, timeZone: string): { dueAt: strin
 
 function classify(text: string): ScheduleSuggestionCandidate | null {
   // Do not turn an explicitly cancelled, completed, or withdrawn obligation into a fresh reminder.
-  if (/\\b(?:no longer needed|not needed anymore|cancel(?:led|ed|lation)?|withdrawn|already (?:done|completed|handled)|completed already)\\b/i.test(text)) return null;
+  if (/\\b(?:no longer needed|not needed anymore|(?:is|was|has been|got|been)?\\s*(?:cancelled|canceled|cancellation)|withdrawn|already (?:done|completed|handled)|completed already)\\b/i.test(text)) return null;
   const action = /\b(remind me|remember to|need to|have to|must|should|deadline|due|appointment|meeting|call|follow up|follow-up|submit|send|pay|renew|return|review|finish|complete|deliver|delivery|arrive|shipment|order|purchase|buy|subscription|warranty|milestone|application|apply|book|visit|schedule|waiting for (?:a )?(?:reply|response|approval)|pending approval|promised to|every (?:day|week|month|year)|daily|weekly|monthly|yearly)\b/i;
   if (!action.test(text)) return null;
   const datePattern = /\b(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:,?\s+20\d{2})?|today|tomorrow|next week|this week|next month|(?:in|after)\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ]?(?:one|two|three|four|five|six|seven|eight|nine))?|thirty)\s+(?:days?|weeks?)|(?:next|by|on|this)\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|end of (?:the )?month)\b/i;

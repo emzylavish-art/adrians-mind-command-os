@@ -179,6 +179,15 @@ test("edited or deleted source messages cannot leave stale private excerpts in s
   assert.equal(removed.scheduleDiscovery?.suggestions.length, 0, "deleting the source must remove the derived suggestion");
 });
 
+
+
+test("cancelled obligations are not reintroduced as reminder suggestions", () => {
+  const ws = withChats([{ id: "m1", content: "The dentist call is no longer needed; this obligation is cancelled.", at: "2026-12-11T10:00:00.000Z" }]);
+  const next = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
+  assert.equal(next.scheduleDiscovery?.suggestions.length, 0);
+  assert.equal(next.schedules.length, 0);
+});
+
 test("an explicit relative commitment becomes an approval-only suggestion", () => {
   const ws = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
   const next = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
