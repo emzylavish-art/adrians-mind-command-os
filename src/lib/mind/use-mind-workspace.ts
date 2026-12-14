@@ -66,7 +66,7 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
     // Initial owner-workspace hydration is the one full index pass; later changes
     // are reconciled incrementally by setWs above.
     setWs(current => refreshScheduleDiscovery(current));
-  }, [ready, activeChatId, ws.scheduleDiscovery?.settings.scope, ws.scheduleDiscovery?.settings.currentChatId, setWs]);
+  }, [ready, activeChatId, ws.scheduleDiscovery, ws.scheduleDiscovery?.settings.scope, ws.scheduleDiscovery?.settings.currentChatId, setWs]);
   const [syncNote, setSyncNote] = useState("Browser copy. Server copy has not been checked.");
   const [serverHeld, setServerHeld] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
