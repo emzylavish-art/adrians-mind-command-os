@@ -110,3 +110,5 @@ prompt content.
 See [CLIENTS.md](CLIENTS.md) for MCP client configuration examples and the distinction
 between stdio and hosted HTTP transports. See [REMOTE_MCP.md](REMOTE_MCP.md) for
 container setup, authentication requirements, and hosting limitations.
+
+Queue submissions can include a stable idempotency key to deduplicate client retries after uncertain responses. Replays with a different task or payload are rejected. This deduplicates enqueue records only; workers and external side effects remain at-least-once.
