@@ -1147,11 +1147,19 @@ try {
   await check(handoffPage, "provider-capability-inventory", async () => {
     await navigate(handoffPage, "/?section=settings&pane=connections", "settings");
     const inventory = handoffPage.getByRole("region", { name: "Provider capabilities" });
-    const xai = inventory.locator("details").filter({ hasText: /^xAI ·/ });
-    const gemini = inventory.locator("details").filter({ hasText: /^Gemini ·/ });
-    await xai.locator("summary").click();
+    const xai = inventory.locator("details").filter({ hasText: "xAI" }).first();
+    const gemini = inventory.locator("details").filter({ hasText: "Gemini" }).first();
+    const xaiSummary = xai.locator("summary");
+    await xaiSummary.waitFor({ state: "visible" });
+    await xaiSummary.scrollIntoViewIfNeeded();
+    await xaiSummary.focus();
+    await handoffPage.keyboard.press("Enter");
     await xai.getByText("Realtime audio", { exact: true }).waitFor();
-    await gemini.locator("summary").click();
+    const geminiSummary = gemini.locator("summary");
+    await geminiSummary.waitFor({ state: "visible" });
+    await geminiSummary.scrollIntoViewIfNeeded();
+    await geminiSummary.focus();
+    await handoffPage.keyboard.press("Enter");
     await gemini.getByText("No confirmed answer receipt for this model.", { exact: true }).waitFor();
     assert.match(await gemini.locator("summary").innerText(), /Unavailable for Chat/);
     return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0 };
@@ -1160,7 +1168,8 @@ try {
     const rail = handoffPage.getByRole("navigation", { name: "Workspace shortcuts" });
     const customize = rail.getByRole("button", { name: "Customize shortcuts" });
     const dialog = handoffPage.getByRole("dialog", { name: "Customize shortcuts" });
-    await customize.press("Enter");
+    await customize.focus();
+    await handoffPage.keyboard.press("Enter");
     await dialog.getByRole("checkbox", { name: "Tools", exact: true }).check();
     await handoffPage.keyboard.press("Escape");
     assert.equal(await rail.getByRole("button", { name: "Go to Tools" }).count(), 0);
