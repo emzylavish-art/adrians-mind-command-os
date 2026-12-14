@@ -2051,7 +2051,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   });
   const effectiveRoute = routeForBotChat(active, { provider: providerChoice, modelTier });
   const effectiveProvider = effectiveRoute.fromBot ? effectiveRoute.provider : logicRoute ?? effectiveRoute.provider;
-  const { selectedOrchestratorModule, researchFreeOnly, directControlsModelLabel, controlsModelLabel } = resolveActiveModelDisplay({
+  const { researchFreeOnly, directControlsModelLabel, controlsModelLabel } = resolveActiveModelDisplay({
     mode: composerEffort, consultModules, consultModel, effectiveProvider, grokModel,
     modelTier: effectiveRoute.modelTier, providerOptions, logicRoutes, providerModels,
   });
