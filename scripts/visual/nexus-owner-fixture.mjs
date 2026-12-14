@@ -210,6 +210,18 @@ try{
   await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:15000});
   return {raycastClick:true,ownerPrivate:true,stepReceipts:true,commandReview:true,acknowledgedPause:true};
  });
+ await runCheck(page,"nexus-owner-kpi-row-precedes-topology",async()=>{
+  const nexus=page.getByTestId("command-nexus");
+  const main=nexus.locator(".nexus-main");
+  assert.ok(await main.locator(":scope > .nexus-kpi-toolbar").count()===1,"Operational KPI controls must be the first dashboard row");
+  assert.ok(await main.locator(":scope > .nexus-stats").count()===1,"The four KPI cards must follow the KPI toolbar");
+  const cards=main.locator(":scope > .nexus-stats > .nexus-stat");
+  assert.equal(await cards.count(),4,"The dashboard must show four KPI cards");
+  const metrics=await cards.evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return {width:r.width,height:r.height};}));
+  assert.ok(metrics.every(item=>item.width>=215),"KPI cards must retain at least 215px width at desktop size");
+  assert.ok(metrics.every(item=>Math.abs(item.height-metrics[0].height)<=1),"KPI cards must have a uniform height");
+  return {kpiCards:4,minimumWidth:215,uniformHeight:true,kpiRowBeforeTopology:true};
+ });
  await runCheck(page,"nexus-owner-worlds-list-table",async()=>{
   const nexus=page.getByTestId("command-nexus");
   await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
