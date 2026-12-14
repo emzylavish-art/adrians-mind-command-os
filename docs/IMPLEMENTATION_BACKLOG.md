@@ -70,3 +70,12 @@ A capability is done only when implementation is present, a relevant automated t
 - Do not expose or commit secrets.
 - Do not delete database tests or weaken tests merely to obtain a green result.
 - Do not claim hosted workers, provider connections, or local installation unless verified.
+
+### P1 queue reliability — implemented in this branch
+
+- [x] Durable SQLite job storage, worker polling/claiming, renewable fenced leases, bounded retry/backoff, and restart recovery through expired-lease reclamation.
+- [x] Idempotent enqueue retries: a unique optional key returns the original job for the same task/payload and rejects key reuse with different content; additive migration preserves existing rows.
+- [ ] End-to-end cancellation and a distinct dead-letter workflow remain open. Terminal `failed` jobs are retained and queryable, but there is not yet a separate dead-letter queue or operator replay flow.
+- [ ] Typed task/approval/evidence schemas, trace IDs/structured per-step event logs, and enforceable delegation/concurrency budgets remain open.
+
+These checkboxes describe repository implementation only. Hosted worker availability and live provider connectivity require separate runtime receipts.
