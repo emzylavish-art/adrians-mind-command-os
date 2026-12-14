@@ -85,8 +85,11 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
     setPolicyBusy(true);
     setPolicyNotice("");
     try {
-      const saved = await requestDispatchPolicy("POST", { paused: !policy.paused, dailyLimit: policy.dailyLimit, expectedRevision: policy.revision });
-      if (saved) setPolicy(saved);
+      await requestDispatchPolicy("POST", { paused: !policy.paused, dailyLimit: policy.dailyLimit, expectedRevision: policy.revision });
+      // The POST endpoint returns an acknowledgement, not a policy snapshot.
+      // Its successful revision-checked update increments revision exactly once.
+      const saved: DispatchPolicy = { ...policy, paused: !policy.paused, revision: policy.revision + 1 };
+      setPolicy(saved);
       let refreshed: DispatchPolicy | undefined;
       try {
         refreshed = await requestDispatchPolicy("GET");
