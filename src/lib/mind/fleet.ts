@@ -1156,9 +1156,9 @@ export function pauseRun(ws: Workspace, runId: string): Workspace {
   return { ...ws, runs: ws.runs.map((run) => (run.id === runId && canTransition(run.state, "paused") ? { ...run, state: "paused", updatedAt: stamp() } : run)) };
 }
 
-export function resumeRun(ws: Workspace, runId: string): Workspace {
+export function resumeRun(ws: Workspace, runId: string, now = stamp()): Workspace {
   if (ws.halted) return ws;
-  const at = stamp();
+  const at = stamp(now);
   return { ...ws, runs: ws.runs.map((run) => (run.id === runId && (run.state === "paused" || run.state === "waiting_external") && !hasUnresolvedRunOutcome(run) && canTransition(run.state, "queued") ? {
     ...run, state: "queued", updatedAt: at,
     ...(run.persistent ? { persistent: { ...run.persistent, nextCheckInAt: new Date(Date.parse(at) + run.persistent.checkInMinutes * 60_000).toISOString(), lastCheckpointAt: at, pauseReason: undefined } } : {}),
