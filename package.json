@@ -34,7 +34,8 @@
     "dashboard:commits-snapshot": "node --experimental-strip-types scripts/dashboard/write-commits-snapshot.mjs",
     "check:release": "node scripts/release-evidence.mjs",
     "release:prepare": "node scripts/release-promotion.mjs",
-    "check:architecture": "node scripts/frontend-architecture.mjs"
+    "check:architecture": "node scripts/frontend-architecture.mjs",
+    "worker:persistent": "node --experimental-strip-types scripts/persistent-worker.mjs"
   },
   "dependencies": {
     "@better-auth/passkey": "1.7.18",
