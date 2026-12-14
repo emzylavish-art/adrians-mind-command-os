@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, enqueueRun } from "./fleet.ts";
+import { addAgentFromTemplate, approveRunAction, enqueueRun, tickFleet } from "./fleet.ts";
 import { executeFleetModelStep } from "./fleet-model.server.ts";
 import { addMemory, emptyWorkspace } from "./workspace.ts";
 import type { Workspace } from "./types.ts";
@@ -15,7 +15,12 @@ function fixture(provider = "gemini") {
   const noted = addMemory(made.ws, { scope: "global", text: "Synthetic private note", source: "fixture", projectId: null, chatId: null });
   const queued = enqueueRun(noted, made.agent.id, "Use my exact instruction");
   if (!queued.ok) throw Error(queued.error);
-  let snapshot = JSON.stringify(queued.ws);
+  const requested = tickFleet(queued.ws, { now: "2026-01-01T00:00:00.000Z", workerId: "approval-fixture" });
+  const pending = requested.runs.find(run => run.id === queued.run.id)?.pendingApproval;
+  if (!pending) throw Error("Model step approval was not requested.");
+  const approved = approveRunAction(requested, queued.run.id, pending.id, "2026-01-01T00:00:00.000Z");
+  const reviewed = { ...queued, ws: approved, run: approved.runs.find(run => run.id === queued.run.id)! };
+  let snapshot = JSON.stringify(reviewed.ws);
   const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join(" ");
     if (query.includes("select payload")) return [{ payload: JSON.parse(snapshot) }];
@@ -31,7 +36,7 @@ function fixture(provider = "gemini") {
     await prior;
     try { return await fn(sql); } finally { release(); }
   };
-  return { sql, queued, read: () => JSON.parse(snapshot) };
+  return { sql, queued: reviewed, read: () => JSON.parse(snapshot) };
 }
 
 const changes: [string, (ws: Workspace) => Workspace][] = [
