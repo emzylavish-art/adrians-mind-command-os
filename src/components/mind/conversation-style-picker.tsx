@@ -229,7 +229,7 @@ export function ConversationStylePicker({
     <div className="min-w-0">
       <button ref={triggerRef} type="button" aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
         onClick={() => setOpen(true)}
-        className={\`inline-flex min-h-10 max-w-full items-center gap-2 rounded-panel border border-line bg-surface px-3 text-sm text-fg hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50 \${compact ? "w-full justify-between" : ""}\`}>
+        className={`inline-flex min-h-10 max-w-full items-center gap-2 rounded-panel border border-line bg-surface px-3 text-sm text-fg hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50 ${compact ? "w-full justify-between" : ""}`}>
         <span className="truncate">{compact ? "Style" : "Conversation style"}: {selected.label}</span>
         <span aria-hidden="true" className="text-muted">⌄</span>
       </button>
@@ -253,7 +253,7 @@ export function ConversationStylePicker({
                 ] as const).map((item) => (
                   <button key={item.id} type="button" aria-pressed={view === item.id}
                     onClick={() => { setView(item.id); setFormOpen(false); }}
-                    className={\`min-h-9 rounded-full border px-3 text-xs \${view === item.id ? "border-accent bg-accent/15 text-fg" : "border-line text-muted"}\`}>{item.label}</button>
+                    className={`min-h-9 rounded-full border px-3 text-xs ${view === item.id ? "border-accent bg-accent/15 text-fg" : "border-line text-muted"}`}>{item.label}</button>
                 ))}
                 <button type="button" onClick={beginCreate} className="min-h-9 rounded-full border border-accent px-3 text-xs text-accent">Create style</button>
               </div>
@@ -266,7 +266,7 @@ export function ConversationStylePicker({
               <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Style categories">
                 {(["all", ...categoryOptions] as const).map((item) => (
                   <button key={item} type="button" aria-pressed={category === item} onClick={() => setCategory(item)}
-                    className={\`min-h-9 shrink-0 rounded-full border px-3 text-xs \${category === item ? "border-accent bg-accent/15 text-fg" : "border-line text-muted"}\`}>{categoryLabel(item)}</button>
+                    className={`min-h-9 shrink-0 rounded-full border px-3 text-xs ${category === item ? "border-accent bg-accent/15 text-fg" : "border-line text-muted"}`}>{categoryLabel(item)}</button>
                 ))}
               </div>
               <p className="text-xs text-muted" aria-live="polite">{results.length} matching styles · {selected.label} selected</p>
@@ -340,7 +340,7 @@ export function ConversationStylePicker({
                       ? personalityId === entry.id
                       : personalityId === "custom" && customPersonality === customStyleInstructions(entry.style);
                     return (
-                      <article key={entry.id} className={\`min-h-28 rounded-xl border p-3 transition-colors \${isSelected ? "border-accent bg-accent/10" : "border-line bg-bg"}\`}>
+                      <article key={entry.id} className={`min-h-28 rounded-xl border p-3 transition-colors ${isSelected ? "border-accent bg-accent/10" : "border-line bg-bg"}`}>
                         <div className="flex items-start justify-between gap-2">
                           <button type="button" aria-pressed={isSelected}
                             onClick={() => entry.kind === "builtin" ? chooseBuiltin(entry.id) : chooseCustom(entry.style)}
@@ -348,7 +348,7 @@ export function ConversationStylePicker({
                             <span className="block font-semibold">{entry.label}</span>
                             {isSelected && <span className="text-xs text-accent">Selected</span>}
                           </button>
-                          <button type="button" aria-label={library.favorites.includes(entry.id) ? \`Remove \${entry.label} from favourites\` : \`Add \${entry.label} to favourites\`}
+                          <button type="button" aria-label={library.favorites.includes(entry.id) ? `Remove ${entry.label} from favourites` : `Add ${entry.label} to favourites`}
                             aria-pressed={library.favorites.includes(entry.id)} onClick={() => toggleFavorite(entry.id)}
                             className="min-h-9 min-w-9 rounded-full border border-line text-lg" title="Toggle favourite">
                             {library.favorites.includes(entry.id) ? "★" : "☆"}
@@ -357,7 +357,7 @@ export function ConversationStylePicker({
                         <button type="button" onClick={() => entry.kind === "builtin" ? chooseBuiltin(entry.id) : chooseCustom(entry.style)}
                           className="mt-1 block w-full text-left">
                           <span className="block text-xs leading-relaxed text-muted">{entry.description}</span>
-                          <span className="mt-2 block text-[10px] uppercase tracking-wide text-muted">{categoryLabel(entry.category)}{entry.kind === "custom" ? \` · v\${entry.style.version}\` : ""}</span>
+                          <span className="mt-2 block text-[10px] uppercase tracking-wide text-muted">{categoryLabel(entry.category)}{entry.kind === "custom" ? ` · v${entry.style.version}` : ""}</span>
                         </button>
                         {entry.kind === "custom" && (
                           <div className="mt-2 flex flex-wrap gap-1">
