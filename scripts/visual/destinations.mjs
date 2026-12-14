@@ -6,7 +6,7 @@ export const VISUAL_DESTINATIONS = [
   { label: "Research", view: "research", heading: "Research" },
   { label: "Projects", view: "projects", heading: "Projects" },
   { label: "Library", view: "files", heading: "Library" },
-  { label: "Plugins", view: "connected", heading: "Connected" },
+  { label: "Plugins", view: "connected", heading: "Plugins & connections" },
   { label: "Scheduled", view: "scheduled", heading: "Scheduled" },
   { label: "Intelligence Layer", view: "intelligence", more: true, heading: "EVE" },
   { label: "Bots", view: "agents", more: true, heading: "Bots & agents" },
