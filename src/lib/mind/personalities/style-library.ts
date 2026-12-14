@@ -143,3 +143,56 @@ export function createSavedStyleHandlers(input: {
     },
   };
 }
+
+
+const STYLE_EXPORT_FORMAT = "adrians-mind-conversation-styles";
+const MAX_STYLE_IMPORT_BYTES = 500_000;
+
+/** Export only reusable style definitions; never export chats, messages or account identifiers. */
+export function exportSavedStyles(value: unknown, exportedAt = new Date().toISOString()): string {
+  return JSON.stringify({
+    format: STYLE_EXPORT_FORMAT,
+    schemaVersion: 1,
+    exportedAt,
+    styles: normalizeSavedStyles(value).map(({ id, name, description, category, tone, responseDepth, technicalLevel, keywords, instructions, icon, accent, version }) => ({
+      id, name, description, category, tone, responseDepth, technicalLevel, keywords, instructions, icon, accent, version,
+    })),
+  }, null, 2);
+}
+
+export function importSavedStyles(
+  ws: Workspace,
+  input: unknown,
+  now = new Date().toISOString(),
+): { ok: true; ws: Workspace; imported: number; skipped: number } | { ok: false; error: string } {
+  let payload = input;
+  if (typeof input === "string") {
+    if (new TextEncoder().encode(input).byteLength > MAX_STYLE_IMPORT_BYTES) return { ok: false, error: "The style file is larger than 500 KB." };
+    try { payload = JSON.parse(input) as unknown; } catch { return { ok: false, error: "The style file is not valid JSON." }; }
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return { ok: false, error: "Choose a supported Adrian's Mind style export." };
+  const envelope = payload as Record<string, unknown>;
+  if (envelope.format !== STYLE_EXPORT_FORMAT || envelope.schemaVersion !== 1 || !Array.isArray(envelope.styles)) {
+    return { ok: false, error: "This file is not a supported conversation-style export (schema version 1)." };
+  }
+  if (envelope.styles.length > 500) return { ok: false, error: "The import contains more than 500 styles." };
+  const incoming = normalizeSavedStyles(envelope.styles);
+  if (!incoming.length) return { ok: false, error: "The file contains no valid reusable styles." };
+  let next = { ...ws, styleLibrary: normalizeSavedStyles(ws.styleLibrary) };
+  let imported = 0;
+  let skipped = 0;
+  for (const style of incoming) {
+    const existingNames = new Set((next.styleLibrary ?? []).map(item => item.name.toLowerCase()));
+    let name = style.name;
+    let suffix = 2;
+    while (existingNames.has(name.toLowerCase())) {
+      const tail = " (imported " + suffix++ + ")";
+      name = style.name.slice(0, 48 - tail.length) + tail;
+    }
+    const result = createSavedStyle(next, { ...style, name }, now);
+    if (!result.ok) { skipped++; continue; }
+    next = result.ws;
+    imported++;
+  }
+  return { ok: true, ws: next, imported, skipped: skipped + Math.max(0, envelope.styles.length - incoming.length) };
+}

@@ -93,3 +93,33 @@ test("saved style normalisation rejects duplicate identifiers and caps the libra
   assert.equal(normalized.length, 500);
   assert.equal(new Set(normalized.map(style => style.id)).size, 500);
 });
+
+
+test("style export and import is bounded, versioned and excludes workspace content", () => {
+  const created = createSavedStyle(workspaceWithChat(), { ...draft, icon: "shield", accent: "violet" }, "2026-12-12T10:00:00.000Z", "style-export");
+  if (!created.ok) return;
+  const exported = exportSavedStyles(created.ws.styleLibrary, "2026-12-12T10:01:00.000Z");
+  const parsed = JSON.parse(exported) as { format: string; schemaVersion: number; styles: Array<Record<string, unknown>> };
+  assert.equal(parsed.format, "adrians-mind-conversation-styles");
+  assert.equal(parsed.schemaVersion, 1);
+  assert.equal("chats" in parsed, false);
+  assert.equal(parsed.styles[0]?.icon, "shield");
+  assert.equal(parsed.styles[0]?.accent, "violet");
+  const imported = importSavedStyles(emptyWorkspace(), exported, "2026-12-12T10:02:00.000Z");
+  assert.equal(imported.ok, true);
+  if (!imported.ok) return;
+  assert.equal(imported.imported, 1);
+  assert.equal(imported.ws.styleLibrary?.[0]?.name, draft.name);
+  assert.equal(imported.ws.styleLibrary?.[0]?.icon, "shield");
+  assert.equal(imported.ws.styleLibrary?.[0]?.accent, "violet");
+  const duplicate = importSavedStyles(imported.ws, exported, "2026-12-12T10:03:00.000Z");
+  assert.equal(duplicate.ok, true);
+  if (duplicate.ok) assert.equal(duplicate.ws.styleLibrary?.length, 2);
+});
+
+test("style import rejects malformed, unsupported and oversized payloads", () => {
+  const ws = workspaceWithChat();
+  assert.equal(importSavedStyles(ws, "{broken").ok, false);
+  assert.equal(importSavedStyles(ws, { format: "other", schemaVersion: 1, styles: [] }).ok, false);
+  assert.equal(importSavedStyles(ws, "x".repeat(500_001)).ok, false);
+});
