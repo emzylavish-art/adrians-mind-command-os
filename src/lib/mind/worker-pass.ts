@@ -6,6 +6,7 @@ import { scheduleOccurrences } from "./schedule-policy.ts";
 import { readSnapshot, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
 import { runFleetModelStepForUser } from "./fleet-model.server.ts";
 import type { AuditEntry } from "./types.ts";
+import { normalizeWorkspace } from "./workspace.ts";
 
 export type WorkerPass = {
   owners: number; ran: number; skipped: number; failed: number; recovered: number;
@@ -236,8 +237,9 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
         return { ...changed, workerId: null, leaseUntil: null,
           persistent: changed.persistent ? { ...changed.persistent, lastCheckpointAt: now } : undefined };
       });
-      const changed = runs.some((run, index) => run !== current.runs.find(old => old.id === run.id));
-      return { workspace: changed ? { ...current, runs: [...runs, ...current.runs.filter(run => !eligible.some(item => item.id === run.id))] } : undefined,
+      const changed = runs.some(run => JSON.stringify(run) !== JSON.stringify(current.runs.find(old => old.id === run.id)));
+      const mergedRuns = current.runs.map(run => runs.find(item => item.id === run.id) ?? run);
+      return { workspace: changed ? { ...current, runs: mergedRuns } : undefined,
         result: { changed, skipped: 0, checkInsDue, expired } };
     });
     if (!pass.changed) summary.skipped += pass.skipped;
