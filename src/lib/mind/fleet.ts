@@ -115,7 +115,7 @@ export type AgentRun = {
   scheduledAt?: string;
   execution?: { provider: string | null; tier: ModelTier | null; instructions: string; knowledge: string; projectId: string | null; memory: "on" | "off" };
   delegations?: { agentId: string; goal: string; allowedTools: FleetTool[]; maxSteps: number }[];
-  modelOperation?: { id: string; state: "claimed" | "uncertain" | "completed"; provider: string; model?: string; approvalId?: string };
+  modelOperation?: { id: string; state: "claimed" | "uncertain" | "completed"; provider: string; model?: string };
 };
 
 export type RunConfiguration = Pick<AgentDefinition, "version" | "instructions" | "tools" | "projectId" | "memory" | "approval" | "chatProvider" | "chatTier" | "knowledge" | "knowledgeDocumentIds">;
@@ -551,7 +551,7 @@ export function readFleet(input: unknown): FleetShape {
           memory: row.execution.memory === "on" ? "on" : "off",
         } : undefined,
         delegations: Array.isArray(row.delegations) ? row.delegations.filter(isRecord).filter((item) => typeof item.agentId === "string" && typeof item.goal === "string").slice(0, PLAN_MAX_CHILDREN).map((item) => ({ agentId: item.agentId as string, goal: (item.goal as string).slice(0, 2000), allowedTools: toolList(item.allowedTools), maxSteps: Math.min(20, Math.max(1, Number(item.maxSteps) || 1)) })) : undefined,
-        modelOperation: isRecord(row.modelOperation) && typeof row.modelOperation.id === "string" && typeof row.modelOperation.provider === "string" && ["claimed", "uncertain", "completed"].includes(String(row.modelOperation.state)) ? { id: row.modelOperation.id, provider: row.modelOperation.provider, state: row.modelOperation.state as "claimed" | "uncertain" | "completed", model: typeof row.modelOperation.model === "string" ? row.modelOperation.model : undefined, approvalId: typeof row.modelOperation.approvalId === "string" ? row.modelOperation.approvalId : undefined } : undefined,
+        modelOperation: isRecord(row.modelOperation) && typeof row.modelOperation.id === "string" && typeof row.modelOperation.provider === "string" && ["claimed", "uncertain", "completed"].includes(String(row.modelOperation.state)) ? { id: row.modelOperation.id, provider: row.modelOperation.provider, state: row.modelOperation.state as "claimed" | "uncertain" | "completed", model: typeof row.modelOperation.model === "string" ? row.modelOperation.model : undefined } : undefined,
         approvals: readApprovals(row.approvals),
         configuration: readConfiguration(row.configuration),
         stepResults: readStepResults(row.stepResults),
@@ -1647,7 +1647,6 @@ export type FleetModelRequest = {
   knowledge: string;
   notes: { id: string; text: string }[];
   maxCalls: 1;
-  approvalId: string;
 };
 
 /** A server must persist this claim before making the single permitted provider call. */
@@ -1655,18 +1654,12 @@ export function claimFleetModelStep(ws: Workspace, runId: string, operationId: s
   const run = ws.runs.find((item) => item.id === runId);
   const agent = run && ws.agents.find((item) => item.id === run.agentId && !item.archived);
   if (ws.halted || !run || !agent) return { ok: false, error: "The run is unavailable or stopped." };
-  const step = run.plan[run.step];
-  if (run.step >= run.maxSteps || !["queued", "waiting_external"].includes(run.state) || step?.tool !== "model" || !agent.tools.includes("model")) return { ok: false, error: "This run has no permitted model step." };
+  if (run.step >= run.maxSteps || !["queued", "waiting_external"].includes(run.state) || run.plan[run.step]?.tool !== "model" || !agent.tools.includes("model")) return { ok: false, error: "This run has no permitted model step." };
   if (run.configuration && JSON.stringify(run.configuration) !== JSON.stringify(configurationOf(agent))) return { ok: false, error: "The reviewed agent configuration changed before execution." };
   if (run.modelOperation) return { ok: false, error: "This model operation already started. Reconcile its outcome before creating new work." };
   if (!run.execution?.provider || !run.agentVersion || run.agentVersion !== agent.version) return { ok: false, error: "Review the agent provider and revision before starting its model step." };
-  const grant = run.pendingApproval;
-  if (!grant || grant.tool !== "model" || grant.stepId !== step.id || grant.state !== "granted" || !Number.isFinite(Date.parse(grant.expiresAt)) || Date.parse(grant.expiresAt) <= Date.parse(now) || grant.binding !== actionBinding(run, agent, step)) {
-    return { ok: false, error: "The exact model-step approval is missing, expired, or no longer matches this run. Review it again; nothing was sent." };
-  }
-  const request: FleetModelRequest = { operationId, runId, agentId: run.agentId, agentVersion: run.agentVersion, provider: run.execution.provider, tier: run.execution.tier, goal: run.goal, instructions: run.execution.instructions, knowledge: run.execution.knowledge, notes: agent.memory === "on" && run.execution.memory === "on" ? ws.memories.filter((note) => !note.archived && (note.scope === "global" || note.scope === "project" && !!run.execution?.projectId && note.projectId === run.execution.projectId)).slice(0, 12).map(({ id, text }) => ({ id, text })) : [], maxCalls: 1, approvalId: grant.id };
-  const consumed = consumeApproval(run, now);
-  return { ok: true, request, ws: { ...ws, runs: ws.runs.map((item) => item.id === runId ? { ...consumed, state: "waiting_external" as const, modelOperation: { id: operationId, state: "claimed" as const, provider: request.provider, approvalId: grant.id }, updatedAt: now, error: "Model operation accepted; awaiting its verified result." } : item) } };
+  const request: FleetModelRequest = { operationId, runId, agentId: run.agentId, agentVersion: run.agentVersion, provider: run.execution.provider, tier: run.execution.tier, goal: run.goal, instructions: run.execution.instructions, knowledge: run.execution.knowledge, notes: agent.memory === "on" && run.execution.memory === "on" ? ws.memories.filter((note) => !note.archived && (note.scope === "global" || note.scope === "project" && !!run.execution?.projectId && note.projectId === run.execution.projectId)).slice(0, 12).map(({ id, text }) => ({ id, text })) : [], maxCalls: 1 };
+  return { ok: true, request, ws: { ...ws, runs: ws.runs.map((item) => item.id === runId ? { ...item, state: "waiting_external" as const, modelOperation: { id: operationId, state: "claimed" as const, provider: request.provider }, updatedAt: now, error: "Model operation accepted; awaiting its verified result." } : item) } };
 }
 
 export function completeFleetModelStep(ws: Workspace, request: FleetModelRequest, outcome: { ok: boolean; text?: string; error?: string; provider: string; model?: string; dispatched?: boolean }, now: string): Workspace {
