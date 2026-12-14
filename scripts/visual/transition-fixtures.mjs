@@ -1147,8 +1147,8 @@ try {
   await check(handoffPage, "provider-capability-inventory", async () => {
     await navigate(handoffPage, "/?section=settings&pane=connections", "settings");
     const inventory = handoffPage.getByRole("region", { name: "Provider capabilities" });
-    const xai = inventory.locator("details").filter({ has: handoffPage.getByText("xAI", { exact: true }) });
-    const gemini = inventory.locator("details").filter({ has: handoffPage.getByText("Gemini", { exact: true }) });
+    const xai = inventory.locator("details").filter({ hasText: /^xAI ·/ });
+    const gemini = inventory.locator("details").filter({ hasText: /^Gemini ·/ });
     await xai.locator("summary").click();
     await xai.getByText("Realtime audio", { exact: true }).waitFor();
     await gemini.locator("summary").click();
