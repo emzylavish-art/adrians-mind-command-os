@@ -223,9 +223,10 @@ try{
   assert.ok(order.statsWidth>=order.frameWidth-32,"KPI row must use the full dashboard width");
   const cards=stats.locator(":scope > .nexus-stat");
   assert.equal(await cards.count(),4,"The dashboard must show four KPI cards");
-  const metrics=await cards.evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return {width:r.width,height:r.height};}));
+  const metrics=await cards.evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return {width:r.width,height:r.height,top:r.top};}));
   assert.ok(metrics.every(item=>item.width>=215),"KPI cards must retain at least 215px width at desktop size");
   assert.ok(metrics.every(item=>Math.abs(item.height-metrics[0].height)<=1),"KPI cards must have a uniform height");
+  assert.ok(metrics.every(item=>Math.abs(item.top-metrics[0].top)<=1),"All four KPI cards must share the same desktop row");
   return {kpiCards:4,minimumWidth:215,uniformHeight:true,kpiRowFullWidth:true,kpiRowBeforeTopology:true};
  });
  await runCheck(page,"nexus-owner-operations-row-full-width",async()=>{
@@ -249,6 +250,8 @@ try{
   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusList")==="worlds");
   const table=nexus.getByTestId("nexus-worlds-table");
   await table.waitFor({timeout:10000});
+  const frameWidth=await nexus.locator(".nexus-frame").evaluate(el=>el.getBoundingClientRect().width);
+  assert.ok((await nexus.locator(".nexus-record-panel").boundingBox()).width>=frameWidth-32,"Explore Worlds must span the full dashboard width");
   assert.equal(await table.locator("tbody tr").count(),18,"Explore Worlds must list all 18 worlds");
   assert.equal(await table.locator("thead th").count(),9,"World telemetry table must expose all nine operational columns");
   assert.equal(await table.getByText("Not measured",{exact:true}).count(),18,"Latency must remain explicitly unmeasured instead of fabricated");
