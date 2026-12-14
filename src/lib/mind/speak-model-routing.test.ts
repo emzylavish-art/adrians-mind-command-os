@@ -8,9 +8,11 @@ import {
   createBargeInState,
   type SpeakModelChoice,
 } from "./speak-model-routing.ts";
+import { MODEL_CATALOG_TTL_MS } from "./environment-model-catalog.ts";
 import type { EnvironmentModelCatalog } from "./environment-model-catalog.ts";
 
 const freeModel = "nvidia/nemotron-3.5-lightning:free";
+const catalogCheckedAt = Date.now() - 1_000;
 const catalog: EnvironmentModelCatalog = {
   provider: "openrouter",
   configured: true,
@@ -25,8 +27,8 @@ const catalog: EnvironmentModelCatalog = {
       supportsTools: true,
     },
   },
-  checkedAt: "2026-12-11T12:00:00.000Z",
-  expiresAt: "2026-12-12T12:00:00.000Z",
+  checkedAt: new Date(catalogCheckedAt).toISOString(),
+  expiresAt: new Date(catalogCheckedAt + MODEL_CATALOG_TTL_MS).toISOString(),
   error: null,
   inferenceVerified: false,
 };
