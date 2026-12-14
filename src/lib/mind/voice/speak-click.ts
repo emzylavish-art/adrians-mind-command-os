@@ -182,13 +182,14 @@ export type SpeakMountedInput = {
 
 /** What command-app speak() runs. Failures go through classifySpeakFailure and reportFailure. */
 export async function runMountedSpeak(input: SpeakMountedInput): Promise<{ ok: boolean; params: SpeakRetryParams }> {
+  const outputFallbackProvider = input.outputFallbackProvider !== undefined ? input.outputFallbackProvider : input.replay?.outputFallbackProvider ?? null;
   const params = input.replay
-    ? snapshotSpeakRetryParams(input.replay)
+    ? snapshotSpeakRetryParams({ ...input.replay, outputFallbackProvider })
     : snapshotSpeakRetryParams({
         text: input.text,
         messageId: input.messageId,
         voiceId: input.voiceId,
-        inputProvider: input.inputProvider, answerProvider: input.answerProvider, outputProvider: input.outputProvider, outputFallbackProvider: input.outputFallbackProvider,
+        inputProvider: input.inputProvider, answerProvider: input.answerProvider, outputProvider: input.outputProvider, outputFallbackProvider,
         chatCommitted: input.text.length > 0,
         reply: input.text.length > 0 ? input.text : null,
       });
