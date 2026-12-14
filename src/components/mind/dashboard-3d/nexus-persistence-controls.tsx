@@ -111,6 +111,6 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
     <p className="nexus-micro" role="status">{policy ? policy.usedToday + " / " + policy.dailyLimit + " requests reserved today" : "Account dispatch policy unverified."} {policyNotice ? (policy?.paused ? "Dispatch paused." : "Dispatch resumed.") : ""}</p>
     <p className="nexus-micro nexus-persistence-disclaimer">Cadence and duration are local preferences, not scheduler enforcement.</p>
   </section>;
-  const controls = <>{compact ? compactPanel : fullPanel}<FinancialControls compact={compact} /></>;
+  const controls = <>{compact ? compactPanel : fullPanel}<FinancialControls compact={compact} ownerId={ownerId} /></>;
   return compact ? <div className="nexus-root nexus-persistence-compact">{controls}</div> : controls;
 }
