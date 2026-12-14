@@ -295,7 +295,7 @@ export type ScheduleDiscoveryState = {
 
 export type SavedConversationStyle = {
   id: string; name: string; description: string; category: string; tone: string; responseDepth: string;
-  technicalLevel: string; keywords: string; instructions: string; createdAt: string; updatedAt: string;
+  technicalLevel: string; keywords: string; instructions: string; icon?: string; accent?: string; createdAt: string; updatedAt: string;
   version: number; favorite: boolean; lastUsedAt: string | null;
 };
 

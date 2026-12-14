@@ -11,7 +11,7 @@ function safeDraft(value: Partial<CustomStyleDraft>): CustomStyleDraft {
   return parseCustomStyle(formatCustomStyle({
     name: value.name ?? "", description: value.description ?? "", category: value.category ?? "",
     tone: value.tone ?? "", responseDepth: value.responseDepth ?? "", technicalLevel: value.technicalLevel ?? "",
-    keywords: value.keywords ?? "", instructions: value.instructions ?? "",
+    keywords: value.keywords ?? "", instructions: value.instructions ?? "", icon: value.icon ?? "sparkles", accent: value.accent ?? "blue",
   }));
 }
 function newId(now: string): string {
@@ -31,6 +31,7 @@ export function normalizeSavedStyles(value: unknown): SavedConversationStyle[] {
       name: clean(row.name, 48), description: clean(row.description, 72), category: clean(row.category, 24),
       tone: clean(row.tone, 24), responseDepth: clean(row.responseDepth, 24),
       technicalLevel: clean(row.technicalLevel, 24), keywords: clean(row.keywords, 72), instructions: clean(row.instructions, 430),
+      icon: clean(row.icon, 24) || "sparkles", accent: clean(row.accent, 24) || "blue",
     });
     const now = new Date(0).toISOString();
     output.push({

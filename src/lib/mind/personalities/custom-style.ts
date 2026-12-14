@@ -1,6 +1,6 @@
 export type CustomStyleField =
   | "name" | "description" | "category" | "tone" | "responseDepth"
-  | "technicalLevel" | "keywords" | "instructions";
+  | "technicalLevel" | "keywords" | "instructions" | "icon" | "accent";
 
 export type CustomStyleDraft = {
   name: string;
@@ -11,6 +11,8 @@ export type CustomStyleDraft = {
   technicalLevel: string;
   keywords: string;
   instructions: string;
+  icon?: string;
+  accent?: string;
 };
 
 const MARKER = "[[ADRIAN_CUSTOM_STYLE_V1]]";
@@ -23,6 +25,8 @@ export const DEFAULT_CUSTOM_STYLE: CustomStyleDraft = {
   technicalLevel: "advanced",
   keywords: "",
   instructions: "",
+  icon: "sparkles",
+  accent: "blue",
 };
 
 const LIMITS: Record<CustomStyleField, number> = {
@@ -57,6 +61,8 @@ export function parseCustomStyle(value: string): CustomStyleDraft {
     else if (key === "Response depth") fields.responseDepth = clean(content, LIMITS.responseDepth);
     else if (key === "Technical level") fields.technicalLevel = clean(content, LIMITS.technicalLevel);
     else if (key === "Keywords") fields.keywords = clean(content, LIMITS.keywords);
+    else if (key === "Icon") fields.icon = clean(content, LIMITS.icon);
+    else if (key === "Accent colour") fields.accent = clean(content, LIMITS.accent);
   }
   fields.instructions = clean(instructionLines.join("\n"), LIMITS.instructions);
   return fields;
@@ -72,6 +78,8 @@ export function formatCustomStyle(input: CustomStyleDraft): string {
     technicalLevel: clean(input.technicalLevel, LIMITS.technicalLevel) || DEFAULT_CUSTOM_STYLE.technicalLevel,
     keywords: clean(input.keywords, LIMITS.keywords),
     instructions: clean(input.instructions, LIMITS.instructions),
+    icon: clean(input.icon, LIMITS.icon) || DEFAULT_CUSTOM_STYLE.icon,
+    accent: clean(input.accent, LIMITS.accent) || DEFAULT_CUSTOM_STYLE.accent,
   };
   const formatted = [
     MARKER,
@@ -82,6 +90,8 @@ export function formatCustomStyle(input: CustomStyleDraft): string {
     "Response depth: " + value.responseDepth,
     "Technical level: " + value.technicalLevel,
     "Keywords: " + value.keywords,
+    "Icon: " + value.icon,
+    "Accent colour: " + value.accent,
     "Instructions:",
     value.instructions,
   ].join("\n");
