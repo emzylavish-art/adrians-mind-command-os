@@ -8,7 +8,7 @@ import type { Chat, Workspace } from "@/lib/mind/types";
 import { NexusPersistenceControls } from "./dashboard-3d/nexus-persistence-controls";
 
 export function WorkspacePersistenceControls({ ownerId, onOpenSafety }: { ownerId: string; onOpenSafety: () => void }) {
-  return <NexusPersistenceControls ownerId={ownerId} onOpenSafety={onOpenSafety} />;
+  return <NexusPersistenceControls compact ownerId={ownerId} onOpenSafety={onOpenSafety} />;
 }
 
 
