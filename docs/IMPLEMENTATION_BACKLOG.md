@@ -15,7 +15,8 @@ This backlog converts the intended system into verifiable engineering work. It i
 
 - [ ] Define typed task, agent, tool-call, approval, result, and evidence schemas.
 - [ ] Implement durable job storage and a worker that actually polls/claims jobs with leases.
-- [ ] Add retry/backoff, idempotency keys, timeouts, cancellation, dead-letter handling, and restart recovery.
+- [x] Add bounded retry/backoff, enqueue idempotency keys, and expired-lease restart recovery.
+- [ ] Add task execution timeouts, durable cancellation with child-process termination, and a distinct dead-letter operator/replay workflow.
 - [ ] Add task trace IDs and structured event logs.
 - [ ] Define agent registry: role, prompt/version, tool allowlist, permission tier, budget, concurrency, and delegation depth.
 - [ ] Enforce delegation depth and concurrency in code, not only prompts.
