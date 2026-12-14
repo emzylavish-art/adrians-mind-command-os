@@ -12,7 +12,7 @@ export type ComposedVoiceDeps = {
   onPhase?: (phase: "listening" | "answering" | "speaking") => void;
 };
 
-/** One utterance, one answer, one optional output. No inference or audio fallback here. */
+/** One utterance, one answer, one optional output. This helper does not substitute an answer model or try a second cloud TTS provider; the main Speak output path has a separate opt-in browser fallback in speak-click.ts. */
 export async function runComposedVoiceTurn(input: {
   route: VoiceRoutePreferences; signal: AbortSignal; text?: string; freeOnly?: boolean;
 }, deps: ComposedVoiceDeps): Promise<ComposedVoiceResult> {
