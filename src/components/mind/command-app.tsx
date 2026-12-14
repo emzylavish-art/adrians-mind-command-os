@@ -176,7 +176,7 @@ import { sanitizeAudioFilename } from "@/lib/mind/voice/voice-input";
 import { captureSpeakUtterance } from "@/lib/mind/voice/capture-utterance";
 import { snapshotSpeakRetryParams, speakRetryLabel, type SpeakRetryParams } from "@/lib/mind/voice/speak-action";
 import { createVoiceStagesReceipt, recordVoiceStage, recordVoicePlayback, storeVoiceReceipt, type VoiceStagesReceipt } from "@/lib/mind/voice/stage-receipts";
-import { runMountedSpeak, runSpeakOutputStage, isSpeakCaptureBusy } from "@/lib/mind/voice/speak-click";
+import { runMountedSpeak, runSpeakOutputStage } from "@/lib/mind/voice/speak-click";
 import { speakCanRetry } from "@/lib/mind/voice/speak-failures";
 import { interruptMessageSpeak } from "@/lib/mind/voice/speak-control";
 import { withSessionTimeout } from "@/lib/mind/voice/session-timeout";
@@ -5548,16 +5548,13 @@ ${message.content}`;
   }
 
   async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false, browserReadAloud = false) {
-    const captureBusy = () => isSpeakCaptureBusy({
-      taskStreamActive: Boolean(taskStream.current?.active),
-      serverDictationActive: Boolean(serverDictationRef.current),
-      dictationRecording: dictationRef.current.phase === "recording",
-      handySpeakActive: Boolean(document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]')),
-      sessionCapturing: Boolean(voiceSession.current?.isCapturing),
-      sessionMuted: Boolean(voiceSession.current?.isMuted),
-      activation: loadVoiceSettings(preferenceStorage).activation,
-      liveAnswer,
-    });
+    const captureBusy = () => {
+      const session = voiceSession.current;
+      const heldMic = session?.isCapturing && !session.isMuted && loadVoiceSettings(preferenceStorage).activation === "push_to_talk";
+      return taskStream.current?.active || serverDictationRef.current || dictationRef.current.phase === "recording"
+        || document.querySelector('[data-testid="handy-dictation"][data-phase="speak"]')
+        || (session?.isCapturing && (!liveAnswer || heldMic));
+    };
     if (text && captureBusy()) {
       return { ok: false as const, error: "Microphone in use. The reply is available as text." };
     }
