@@ -85,9 +85,20 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
     setPolicyBusy(true);
     setPolicyNotice("");
     try {
-      await requestDispatchPolicy("POST", { paused: !policy.paused, dailyLimit: policy.dailyLimit, expectedRevision: policy.revision });
-      const refreshed = await requestDispatchPolicy("GET");
-      if (!refreshed) throw new Error("The saved policy could not be re-read.");
+      const saved = await requestDispatchPolicy("POST", { paused: !policy.paused, dailyLimit: policy.dailyLimit, expectedRevision: policy.revision });
+      if (saved) setPolicy(saved);
+      let refreshed: DispatchPolicy | undefined;
+      try {
+        refreshed = await requestDispatchPolicy("GET");
+        if (!refreshed) throw new Error("The saved policy could not be re-read.");
+      } catch (refreshError) {
+        if (!saved) throw refreshError;
+        const notice = "The policy change was accepted by the server, but its confirmation refresh failed. The displayed state is the saved response; refresh before changing it again.";
+        setPolicy(saved);
+        setPolicyNotice(notice);
+        window.dispatchEvent(new CustomEvent("adrian:dispatch-policy-updated", { detail: { ownerId, policy: saved, notice } }));
+        return;
+      }
       const notice = refreshed.paused ? "New provider requests are paused for this account." : "Provider request dispatch is resumed for this account.";
       setPolicy(refreshed);
       setPolicyNotice(notice);
