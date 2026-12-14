@@ -5596,11 +5596,8 @@ ${message.content}`;
     const newVoiceReceipt = createVoiceStagesReceipt({ operationId: attempt.correlationId, inputProvider, answerProvider, outputProvider, readAloud: text.length > 0 });
     let voiceReceipt: VoiceStagesReceipt = replay?.voiceStages ?? (previousReceipt && text ? { ...newVoiceReceipt, input: previousReceipt.input, answer: previousReceipt.answer } : newVoiceReceipt);
     const persistVoiceEvidence = () => persistSpeakVoiceEvidence({
-      isOwnerCurrent: () => turnOwner.current === draftOwner,
-      persistReceipt: () => { storeVoiceReceipt(preferenceStorage, voiceReceipt); window.dispatchEvent(new Event("adrian-voice-receipts-change")); },
-      target: replyTarget,
-      receipt: voiceReceipt,
-      updateMessage: (target, receipt) => setWs((current) => ({ ...current, chats: current.chats.map((chat) => chat.id === target.chatId ? { ...chat, messages: chat.messages.map((message) => message.id === target.messageId ? { ...message, voiceStages: receipt } : message) } : chat) })),
+      isOwnerCurrent: () => turnOwner.current === draftOwner, persistReceipt: () => { storeVoiceReceipt(preferenceStorage, voiceReceipt); window.dispatchEvent(new Event("adrian-voice-receipts-change")); },
+      target: replyTarget, receipt: voiceReceipt, updateMessage: (target, receipt) => setWs((current) => ({ ...current, chats: current.chats.map((chat) => chat.id === target.chatId ? { ...chat, messages: chat.messages.map((message) => message.id === target.messageId ? { ...message, voiceStages: receipt } : message) } : chat) })),
     });
     const observedStage = async <T extends { ok?: boolean; provider?: unknown; model?: unknown; requestId?: unknown }>(stage: "input" | "answer" | "output", action: () => Promise<T>): Promise<T> => {
       try { const result = await action(); voiceReceipt = recordVoiceStage(voiceReceipt, stage, { ...result, ok: result.ok === true }); persistVoiceEvidence(); return result; }
