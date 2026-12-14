@@ -2,20 +2,17 @@ import { useEffect, useState } from "react";
 import { Clock3, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { getBearerToken } from "@/lib/auth/client";
 import { FinancialControls } from "@/components/mind/financial-controls";
+import { DEFAULT_NEXUS_PERSISTENCE_PREFERENCES, normalizeNexusPersistencePreferences, type NexusPersistencePreferences } from "@/lib/mind/dashboard/nexus-persistence-preferences";
 
-type Preferences = { cadence: "15m" | "30m" | "1h" | "milestone"; durationHours: 1 | 2 | 4 | 8 };
+type Preferences = NexusPersistencePreferences;
 type DispatchPolicy = { paused: boolean; dailyLimit: number; revision: number; usedToday: number };
-const defaults: Preferences = { cadence: "30m", durationHours: 4 };
+const defaults: Preferences = DEFAULT_NEXUS_PERSISTENCE_PREFERENCES;
 const keyFor = (ownerId: string) => "adrian:nexus:persistence-preferences:v1:" + ownerId;
 function readPreferences(ownerId: string): Preferences {
   try {
     const raw = localStorage.getItem(keyFor(ownerId));
     if (!raw) return defaults;
-    const value = JSON.parse(raw) as Partial<Preferences>;
-    return {
-      cadence: value.cadence === "15m" || value.cadence === "30m" || value.cadence === "1h" || value.cadence === "milestone" ? value.cadence : defaults.cadence,
-      durationHours: value.durationHours === 1 || value.durationHours === 2 || value.durationHours === 4 || value.durationHours === 8 ? value.durationHours : defaults.durationHours,
-    };
+    return normalizeNexusPersistencePreferences(JSON.parse(raw));
   } catch { return defaults; }
 }
 async function requestDispatchPolicy(method: "GET" | "POST", body?: { paused: boolean; dailyLimit: number; expectedRevision: number }) {
@@ -47,7 +44,7 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
   useEffect(() => {
     const handle = (event: Event) => {
       const detail = (event as CustomEvent<{ ownerId: string; preferences: Preferences }>).detail;
-      if (detail?.ownerId === ownerId) setPreferences(detail.preferences);
+      if (detail?.ownerId === ownerId) setPreferences(normalizeNexusPersistencePreferences(detail.preferences));
     };
     window.addEventListener("adrian:persistence-preferences-updated", handle);
     return () => window.removeEventListener("adrian:persistence-preferences-updated", handle);
