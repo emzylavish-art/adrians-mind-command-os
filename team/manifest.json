@@ -365,7 +365,8 @@
         "worker_id": "string",
         "db": "string",
         "lease_seconds": "integer",
-        "timeout_seconds": "integer"
+        "timeout_seconds": "integer",
+        "task_timeout_seconds": "integer (1..86400; default 900)"
       },
       "safety": "One-shot queue consumer; dispatches only allowlisted local tools; rejects arbitrary commands and code payloads."
     },

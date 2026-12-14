@@ -143,6 +143,7 @@ def tool_specs(manifest):
                     "db": {"type": "string"},
                     "lease_seconds": {"type": "integer", "minimum": 5, "maximum": 3600},
                     "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 180},
+                    "task_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400},
                 },
                 "required": ["worker_id"],
                 "additionalProperties": False,
