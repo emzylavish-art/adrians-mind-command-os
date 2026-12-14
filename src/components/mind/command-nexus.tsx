@@ -327,7 +327,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const current=missing?destination:nexusPath(records,destination).at(-1)??"nexus";
   const path=navigation;
   const scene=useMemo(()=>makeNexusScene(missingRecord?[...records,missingRecord]:records,current,totals,relationships),[records,current,totals,relationships,missingRecord]);
-  const root=scene.nodes[0];const isRoot=current==="nexus";
+  const root=scene.nodes.find(node=>node.id===current)??scene.nodes[0];const isRoot=current==="nexus";
   const scopedFilter=useMemo(()=>({...analysisFilter,state:filter}),[analysisFilter,filter]);
   const filteredRecords=useMemo(()=>analysisFilter.provider||analysisFilter.project||analysisFilter.agent?records.filter(r=>matchNexusAnalytics(r,{...scopedFilter,state:"all"})):records,[records,scopedFilter,analysisFilter.provider,analysisFilter.project,analysisFilter.agent]);
   const visualScene=useMemo(()=>{const visual=nexusFilter(scene,filter);if(filteredRecords===records)return visual;const ids=new Set(filteredRecords.map(r=>r.id)),worlds=new Set(filteredRecords.map(r=>r.world));const nodes=visual.nodes.filter(n=>n.kind==="core"||(n.kind==="world"?worlds.has(n.id):ids.has(n.id))).map(n=>n.kind==="world"?{...n,count:filteredRecords.filter(r=>r.world===n.id).length,state:nexusWorldState(filteredRecords.filter(r=>r.world===n.id))}:n);const visible=new Set(nodes.map(n=>n.id));return {nodes,links:visual.links.filter(l=>visible.has(l.source)&&visible.has(l.target))};},[scene,filter,filteredRecords,records]);
