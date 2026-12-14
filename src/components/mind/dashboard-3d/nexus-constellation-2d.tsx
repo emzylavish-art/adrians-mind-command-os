@@ -122,7 +122,7 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, 
         context.strokeStyle = "#e2e8f0";
         context.stroke();
         context.globalAlpha = 1;
-        context.font = "600 10px 'Plus Jakarta Sans', system-ui, sans-serif";
+        context.font = "600 11px 'Plus Jakarta Sans', system-ui, sans-serif";
         context.textAlign = "center";
         context.fillStyle = "#e2e8f0";
         context.fillText(node.name, x, y + 22);
@@ -138,7 +138,7 @@ export function NexusConstellation2D({ scene, records = [], onEnter, onPreview, 
         context.fill();
         context.strokeStyle = "#ddd6fe";
         context.stroke();
-        context.font = "600 10px 'Plus Jakarta Sans', system-ui, sans-serif";
+        context.font = "600 11px 'Plus Jakarta Sans', system-ui, sans-serif";
         context.fillStyle = "#f8fafc";
         context.textAlign = "center";
         context.fillText("NEXUS", 0, 34);
