@@ -50,7 +50,7 @@ class MCPHTTPTests(unittest.TestCase):
 
     def test_requires_bearer_token(self):
         status, body = self.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-                                    {"Content-Type": "application/json"})
+                                    {"Content-Type": "application/json", "Host": "localhost", "Origin": "https://attacker.example"})
         self.assertEqual(status, 401)
         self.assertEqual(body["error"], "Unauthorized.")
 
@@ -92,6 +92,20 @@ class MCPHTTPTests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
         self.assertEqual(body["error"]["code"], -32600)
+
+    def test_ephemeral_oauth_store_is_rejected_outside_development(self):
+        from unittest.mock import patch
+
+        with patch.dict("os.environ", {"MCP_OAUTH_ISSUER": "https://mcp.example.test", "MCP_ENV": "production"}):
+            with self.assertRaisesRegex(RuntimeError, "development-only"):
+                mcp_http.create_oauth_manager_from_env()
+
+    def test_ephemeral_oauth_store_is_available_in_development(self):
+        from unittest.mock import patch
+
+        with patch.dict("os.environ", {"MCP_OAUTH_ISSUER": "https://mcp.example.test", "MCP_ENV": "development"}):
+            manager = mcp_http.create_oauth_manager_from_env()
+        self.assertIsInstance(manager, OAuthManager)
 
     def test_oauth_discovery_and_bearer_token(self):
         manager = OAuthManager("https://mcp.example.test", audience="https://mcp.example.test/mcp", secret="test")

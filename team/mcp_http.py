@@ -163,19 +163,34 @@ def make_handler(token, manifest, oauth=None):
     return MCPHandler
 
 
+def create_oauth_manager_from_env():
+    """Build OAuth only for local development; production needs durable shared state."""
+    issuer = os.environ.get("MCP_OAUTH_ISSUER", "")
+    if not issuer:
+        return None
+    if os.environ.get("MCP_ENV") != "development":
+        raise RuntimeError(
+            "The bundled OAuthManager stores grants in process memory and is development-only. "
+            "Use the durable KV-backed OAuth Worker or configure MCP_AUTH_TOKEN."
+        )
+    manager = OAuthManager(
+        issuer,
+        audience=os.environ.get("MCP_OAUTH_AUDIENCE"),
+        secret=os.environ.get("MCP_OAUTH_SECRET"),
+    )
+    client_id = os.environ.get("MCP_OAUTH_CLIENT_ID", "")
+    redirect_uris = [uri for uri in os.environ.get("MCP_OAUTH_REDIRECT_URIS", "").split(",") if uri]
+    if client_id and redirect_uris:
+        manager.register_client(client_id, redirect_uris)
+    return manager
+
+
 def main():
     token = os.environ.get("MCP_AUTH_TOKEN", "")
     manifest = runner.load_manifest()
     host = os.environ.get("MCP_HOST", "0.0.0.0")
     port = int(os.environ.get("MCP_PORT", "8080"))
-    oauth = None
-    issuer = os.environ.get("MCP_OAUTH_ISSUER", "")
-    if issuer:
-        oauth = OAuthManager(issuer, audience=os.environ.get("MCP_OAUTH_AUDIENCE"), secret=os.environ.get("MCP_OAUTH_SECRET"))
-        client_id = os.environ.get("MCP_OAUTH_CLIENT_ID", "")
-        redirect_uris = [uri for uri in os.environ.get("MCP_OAUTH_REDIRECT_URIS", "").split(",") if uri]
-        if client_id and redirect_uris:
-            oauth.register_client(client_id, redirect_uris)
+    oauth = create_oauth_manager_from_env()
     handler = make_handler(token, manifest, oauth=oauth)
     server = ThreadingHTTPServer((host, port), handler)
     try:
