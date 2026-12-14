@@ -434,6 +434,6 @@
 .nexus-root :where(small,label,time,.nexus-kicker,.nexus-small,.nexus-micro,.nexus-scene-top,.nexus-scene-footer,.nexus-scene-hint,.nexus-sector-nav small,.nexus-chart-legend,.nexus-table-state,.nexus-visibility-list button>small,.nexus-bottom-telemetry button>small,.nexus-2d-head span,.nexus-2d-directory button>small,.nxa-eyebrow,.nxa-dimensions small,.nxa-dimensions em,.nxa-dim-id,.nxa-inspector dt,.nxa-inspector dd,.nxa-compare-header,.nxa-compare-row small,.nxa-history-chart small,.nxa-legend,.nxa-quick-grid small,.nxa-quick-grid span,.nxa-dependencies small,.nxa-dependencies p,.nxa-matrix-scroll small,.nxa-matrix-shell summary span) {
   font-size: 11px !important;
 }
-.nexus-root :where(.nexus-node-label,.nexus-capabilities>div>span,.nexus-queue-counts>div,.nxa-dependencies button,.nxa-record-links button,.nxa-matrix-chips button,.nxa-matrix-scroll th button,.nxa-model-table button,.nxa-timeline>div:nth-child(2)>button) {
+.nexus-root :where(.nexus-node-label,.nexus-capabilities>div>span,.nexus-queue-counts>div,.nexus-chart-controls button,.nexus-knowledge-refresh,.nxa-dependencies button,.nxa-dependencies>div>span,.nxa-record-links button,.nxa-matrix-chips button,.nxa-matrix-scroll th,.nxa-matrix-scroll td,.nxa-matrix-scroll th button,.nxa-matrix-add,.nxa-dimensions button strong,.nxa-model-table button,.nxa-timeline>div:nth-child(2)>button) {
   font-size: 11px !important;
 }
