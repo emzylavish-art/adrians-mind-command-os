@@ -5,6 +5,8 @@ import threading
 import unittest
 import hashlib
 import base64
+import io
+from email.message import Message
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 
@@ -106,6 +108,21 @@ class MCPHTTPTests(unittest.TestCase):
         with patch.dict("os.environ", {"MCP_OAUTH_ISSUER": "https://mcp.example.test", "MCP_ENV": "development"}):
             manager = mcp_http.create_oauth_manager_from_env()
         self.assertIsInstance(manager, OAuthManager)
+
+    def test_oauth_form_body_rejects_truncated_content_length(self):
+        handler_type = mcp_http.make_handler("test", runner.load_manifest(), oauth=OAuthManager("https://issuer.example"))
+        handler = handler_type.__new__(handler_type)
+        handler.headers = Message()
+        handler.headers["Content-Type"] = "application/x-www-form-urlencoded"
+        handler.headers["Content-Length"] = "10"
+        handler.rfile = io.BytesIO(b"short")
+        handler.close_connection = False
+        sent = []
+        handler._send = lambda status, payload=None, **kwargs: sent.append((status, payload))
+        self.assertIsNone(handler._form_body())
+        self.assertTrue(handler.close_connection)
+        self.assertEqual(sent[0][0], 400)
+        self.assertIn("Incomplete form body", sent[0][1]["error_description"])
 
     def test_oauth_discovery_and_bearer_token(self):
         manager = OAuthManager("https://mcp.example.test", audience="https://mcp.example.test/mcp", secret="test")
