@@ -45,7 +45,7 @@ function boundedDate(value: unknown): string | null {
   return new Date(value).toISOString();
 }
 function cleanText(value: unknown, max: number): string {
-  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
+  return typeof value === "string" ? value.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
 }
 function normalizeCandidate(value: unknown): ScheduleSuggestionCandidate | undefined {
   if (!record(value)) return undefined;
