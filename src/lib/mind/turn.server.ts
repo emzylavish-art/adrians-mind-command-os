@@ -33,7 +33,7 @@ import type { MonetaryDispatchContext } from "./financial-policy.ts";
 import { normalizeContextReceipt, type ContextReceipt } from "./conversation-context.ts";
 import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { DEV_USER_ID, isLoopbackPreview, requireUserId } from "../auth/verify.server";
-import { guardMindEnv } from "./isolation";
+import { guardMindEnv, resolveMindProjectConfig } from "./isolation";
 import { checkTurnSize, createChatTurnPreflight } from "./limits";
 import { consumeSharedMindRateLimit } from "./rate-limit.server.ts";
 import { assembleTurn } from "./prompt";
@@ -164,8 +164,7 @@ function directTurnContext(body: TurnBody, text: string, history: HistoryInputMe
 function envCheck() {
   return guardMindEnv({
     databaseUrl: resolveDatabaseUrl(process.env),
-    mindUrl: process.env.MIND_SUPABASE_URL,
-    mindRef: process.env.MIND_SUPABASE_PROJECT_REF,
+    ...resolveMindProjectConfig(process.env),
   });
 }
 

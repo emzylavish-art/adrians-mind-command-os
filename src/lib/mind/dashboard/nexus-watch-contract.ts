@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { resolveDatabaseUrl } from "../../env.server.ts";
-import { guardMindEnv } from "../isolation.ts";
+import { guardMindEnv, resolveMindProjectConfig } from "../isolation.ts";
 export function nexusChannel(owner:string){return "adrian_nexus_"+createHash("md5").update(owner,"utf8").digest("hex");}
 function projectRef(url:URL){
   const direct=/^db\.([a-z0-9]+)\.supabase\.(?:co|net)$/i.exec(url.hostname);
@@ -11,12 +11,13 @@ function projectRef(url:URL){
 /** Transaction poolers cannot preserve LISTEN. A direct override must identify the existing runtime database. */
 export function nexusWatchUrl(env:NodeJS.ProcessEnv=process.env):string|null {
   const runtime=resolveDatabaseUrl(env),raw=env.POSTGRES_URL_NON_POOLING?.trim()||runtime;
+  const mindProjectConfig=resolveMindProjectConfig(env);
   if(!raw||!runtime)return null;
   try{
     const url=new URL(raw),current=new URL(runtime);
-    const guard=(databaseUrl:string)=>guardMindEnv({databaseUrl,mindUrl:env.MIND_SUPABASE_URL,mindRef:env.MIND_SUPABASE_PROJECT_REF}).ok;
+    const guard=(databaseUrl:string)=>guardMindEnv({databaseUrl,...mindProjectConfig}).ok;
     if(!guard(raw)||!guard(runtime)||!/^postgres(?:ql)?:$/.test(url.protocol)||!/^postgres(?:ql)?:$/.test(current.protocol)||url.port==="6543"||url.searchParams.get("pgbouncer")==="true")return null;
-    const a=projectRef(url),b=projectRef(current),declared=env.MIND_SUPABASE_PROJECT_REF?.trim().toLowerCase();
+    const a=projectRef(url),b=projectRef(current),declared=mindProjectConfig.mindRef.toLowerCase();
     if(declared&&((a&&a!==declared)||(b&&b!==declared)))return null;
     if(url.pathname!==current.pathname)return null;
     if(a||b){if(!a||!b||a!==b)return null;}

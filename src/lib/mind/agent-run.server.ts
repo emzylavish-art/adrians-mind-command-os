@@ -9,7 +9,7 @@ import { createAgentAccountReadTools } from "./agent-account-read-tools.server.t
 import { refreshVerifiedFreePricing } from "./financial-policy.server.ts";
 import { resolveModelTier } from "./model-tiers";
 import { AGENT_TIMEOUT_REPLY, agentRunTimeoutMs, boundAbortSignal, isTimeoutAbort } from "./turn-timeouts";
-import { guardMindEnv } from "./isolation";
+import { guardMindEnv, resolveMindProjectConfig } from "./isolation";
 import { AGENT_RATE_LIMIT_REPLY, jsonRateLimited } from "./limits";
 import { consumeSharedMindRateLimit } from "./rate-limit.server.ts";
 import { decideFetchSite } from "./request-guard";
@@ -82,8 +82,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   if (!limited.ok) return jsonRateLimited(AGENT_RATE_LIMIT_REPLY, limited.retryAfterSec, { log: [] });
   const gate = guardMindEnv({
     databaseUrl: resolveDatabaseUrl(process.env),
-    mindUrl: process.env.MIND_SUPABASE_URL,
-    mindRef: process.env.MIND_SUPABASE_PROJECT_REF,
+    ...resolveMindProjectConfig(process.env),
   });
   if (!gate.ok) return json({ ok: false, error: gate.error, log: [] });
   const currentContext = await readAuthorizedAgentContext(userId, read.body);

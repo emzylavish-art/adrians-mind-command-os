@@ -2,7 +2,7 @@ import { performSearch, researchRetryAllowed, runDeepResearchPlan, shouldRunDeep
 import { authorizeExternalResource, externalResourceCall } from "./external-resource-call.server";
 import { createMiddleware, createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
-import { guardMindEnv } from "./isolation";
+import { guardMindEnv, resolveMindProjectConfig } from "./isolation";
 import { allowSharedMindRequest as allowMindRequest } from "./rate-limit.server.ts";
 import { describePersistence } from "./persistence";
 import { modelTierCatalog } from "./model-tiers";
@@ -19,8 +19,7 @@ const MODEL = "grok-4.5";
 function envCheck() {
   return guardMindEnv({
     databaseUrl: resolveDatabaseUrl(process.env),
-    mindUrl: process.env.MIND_SUPABASE_URL,
-    mindRef: process.env.MIND_SUPABASE_PROJECT_REF,
+    ...resolveMindProjectConfig(process.env),
   });
 }
 
@@ -81,7 +80,7 @@ export const mindStatus = createServerFn({ method: "GET" }).handler(async () => 
       evidenceKind: "configuration" as const,
     };
   }
-  const mindUrl = process.env.MIND_SUPABASE_URL;
+  const mindUrl = resolveMindProjectConfig(process.env).mindUrl;
   return {
     ok: true as const,
     grok: resolveXaiInferenceApiKey(process.env).ok ? ("configured" as const) : ("unconfigured" as const),
@@ -90,7 +89,7 @@ export const mindStatus = createServerFn({ method: "GET" }).handler(async () => 
     environmentCatalogs,
     database: mindUrl
       ? "A Mind project URL is set and is not a forbidden project."
-      : "No dedicated project yet. The free organization already holds two active projects.",
+      : "No Supabase project URL is configured for this deployment.",
     isolation: "clear" as const,
     executionHalted,
     executionHaltState,
