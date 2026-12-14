@@ -894,7 +894,7 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
     padding: 4px 8px !important;
   }
 
-  #mind-workspace .topbar :is(.header-speak-label, button[aria-label="Account menu for Adrian"] > span) {
+  #mind-workspace .topbar :is(.header-speak-label, button[aria-label$=" account menu"] > span) {
     display: none !important;
   }
 }
