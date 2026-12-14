@@ -101,9 +101,15 @@ def make_handler(token, manifest, oauth=None):
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 1 or length > MAX_BODY_BYTES:
                     raise ValueError("Invalid form body length.")
-                raw = self.rfile.read(length).decode("utf-8")
+                raw_body = self.rfile.read(length)
+                if len(raw_body) != length:
+                    self.close_connection = True
+                    self._send(400, {"error": "invalid_request", "error_description": "Incomplete form body."})
+                    return None
+                raw = raw_body.decode("utf-8")
                 return {key: values[-1] for key, values in parse_qs(raw, keep_blank_values=True).items()}
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, UnicodeDecodeError, TimeoutError, OSError):
+                self.close_connection = True
                 self._send(400, {"error": "invalid_request", "error_description": "Invalid form body."})
                 return None
 
