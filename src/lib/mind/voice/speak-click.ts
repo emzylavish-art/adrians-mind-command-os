@@ -5,6 +5,7 @@
 import { createElement } from "react";
 import { VOICE_SIGN_IN_REQUIRED } from "./errors.ts";
 import { speakCanRetry } from "./speak-failures.ts";
+import { shouldUseBrowserSpeechFallback } from "./provider-selection.ts";
 import {
   classifySpeakFailure,
   runSpeakAction,
@@ -162,6 +163,27 @@ export function dismissSpeak(gen: SpeakGeneration, ui: SpeakUiState): SpeakUiSta
     notice: null,
     dismissed: true,
   };
+}
+
+export async function runSpeechOutputWithFallback<T>(input: {
+  primaryProvider: string;
+  fallbackProvider: "browser" | null | undefined;
+  freeOnly: boolean;
+  aborted: boolean;
+  primary: () => Promise<T>;
+  browserFallback: () => Promise<T>;
+}): Promise<{ result: T; usedFallback: boolean }> {
+  try {
+    return { result: await input.primary(), usedFallback: false };
+  } catch (cause) {
+    if (!shouldUseBrowserSpeechFallback({
+      primaryProvider: input.primaryProvider,
+      fallbackProvider: input.fallbackProvider,
+      freeOnly: input.freeOnly,
+      aborted: input.aborted,
+    })) throw cause;
+    return { result: await input.browserFallback(), usedFallback: true };
+  }
 }
 
 export type SpeakMountedInput = {
