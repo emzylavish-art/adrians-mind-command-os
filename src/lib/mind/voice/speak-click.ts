@@ -47,6 +47,19 @@ export async function withSessionTimeout<T>(work: () => Promise<T>, ms = SPEAK_S
 }
 
 
+
+export function persistSpeakVoiceEvidence(input: {
+  isOwnerCurrent: () => boolean;
+  persistReceipt: () => void;
+  target?: { chatId: string; messageId: string };
+  receipt: import("./stage-receipts.ts").VoiceStagesReceipt;
+  updateMessage: (target: { chatId: string; messageId: string }, receipt: import("./stage-receipts.ts").VoiceStagesReceipt) => void;
+}): void {
+  if (!input.isOwnerCurrent()) return;
+  try { input.persistReceipt(); } catch { /* Keep the in-memory message receipt when browser storage is unavailable. */ }
+  if (input.target) input.updateMessage(input.target, input.receipt);
+}
+
 export type SpeakPhase = "off" | "getting_session" | "listening" | "processing" | "speaking" | "error";
 
 export type SpeakUiState = {
