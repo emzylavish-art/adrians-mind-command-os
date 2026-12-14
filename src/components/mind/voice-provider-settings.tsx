@@ -3,6 +3,7 @@ import { useAccountPreferences } from "./account-preferences-context";
 import { DEFAULT_VOICE_STAGES, loadVoiceStages, VOICE_STAGES_KEY, type VoiceStages } from "@/lib/mind/voice/provider-selection";
 import type { PublicAiProvider } from "@/lib/mind/ai-provider-config.server";
 import { VoiceReceiptHistory } from "./voice-stage-receipt";
+import { VOICE_MODEL_CANDIDATES } from "@/lib/mind/voice/model-catalog";
 
 export function VoiceProviderSettings({ providers = [], xaiAvailable, openaiAvailable }: { providers?: PublicAiProvider[]; xaiAvailable?: boolean; openaiAvailable?: boolean }) {
   const storage = useAccountPreferences();
@@ -22,7 +23,33 @@ export function VoiceProviderSettings({ providers = [], xaiAvailable, openaiAvai
     <label className="grid gap-1">Speech input<select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={stages.inputProvider} onChange={event => save({ ...stages, inputProvider: event.target.value as VoiceStages["inputProvider"] })}>{choices.map(choice => <option key={choice.id} value={choice.id} disabled={choice.disabled}>{choice.label}{choice.disabled ? " · unavailable" : ""}</option>)}<option value="handy">Local Handy · requires configured local service</option>{!choices.some(choice => choice.id === stages.inputProvider) && stages.inputProvider !== "handy" ? <option value={stages.inputProvider} disabled>Saved input connection unavailable</option> : null}</select></label>
     <p><strong>Answer model:</strong> the model selected in chat. A text-only connected model can answer while a separate speech engine speaks.</p>
     <label className="grid gap-1">Speech output<select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={stages.outputProvider} onChange={event => save({ ...stages, outputProvider: event.target.value as VoiceStages["outputProvider"] })}><option value="browser">Browser speech</option>{choices.map(choice => <option key={choice.id} value={choice.id} disabled={choice.disabled}>{choice.label}{choice.disabled ? " · unavailable" : ""}</option>)}{stages.outputProvider !== "browser" && !choices.some(choice => choice.id === stages.outputProvider) ? <option value={stages.outputProvider} disabled>Saved output connection unavailable</option> : null}</select></label>
-    <p className="text-xs text-muted">Selections are checked when used. xAI uses the selected xAI voice; OpenAI uses its implemented Alloy voice. Cloud speech can incur provider charges. There is no automatic provider fallback. Live realtime voice is a separate xAI capability.</p>
+    <p className="text-xs text-muted">Selections are checked when used. xAI uses the selected xAI voice; OpenAI uses its implemented Alloy voice. Cloud speech can incur provider charges. Automatic provider fallback is not enabled; do not assume a second provider will be called after a failure. Live realtime voice is a separate xAI capability.</p>
+    <section className="space-y-3 rounded-panel border border-line p-3" aria-label="Open-source TTS model evaluation" data-testid="voice-model-evaluation">
+      <div>
+        <h4 className="font-semibold">Open-source TTS research candidates</h4>
+        <p className="mt-1 text-xs text-muted">Read-only research catalogue. These models are not selectable here and no weights are downloaded. No default changes until listening tests, target-device resource measurements, adapter verification and license/consent review are complete.</p>
+      </div>
+      <ul className="grid gap-2 md:grid-cols-2">
+        {VOICE_MODEL_CANDIDATES.map(candidate => (
+          <li key={candidate.id} className="min-w-0 rounded-panel border border-line p-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <strong>{candidate.name}</strong>
+              <span className="rounded-full border border-line px-2 py-1 text-[10px] text-muted">{candidate.statusLabel}</span>
+            </div>
+            <dl className="mt-2 grid gap-2 text-xs">
+              <div><dt className="font-semibold">Model size</dt><dd className="text-muted">{candidate.modelSize}</dd></div>
+              <div><dt className="font-semibold">Languages</dt><dd className="text-muted">{candidate.languages}</dd></div>
+              <div><dt className="font-semibold">Streaming</dt><dd className="text-muted">{candidate.streaming}</dd></div>
+              <div><dt className="font-semibold">Runtime</dt><dd className="text-muted">{candidate.runtime}</dd></div>
+              <div><dt className="font-semibold">License status</dt><dd className="text-muted">{candidate.license}</dd></div>
+            </dl>
+            <p className="mt-2 text-xs text-muted">{candidate.integration}</p>
+            <a className="mt-2 inline-block text-xs underline underline-offset-2" href={candidate.sourceUrl} target="_blank" rel="noreferrer">Upstream model/repository</a>
+          </li>
+        ))}
+      </ul>
+      <p role="note" className="text-xs text-muted">Benchmark state: all six entries are unbenchmarked on Adrian's target hardware. Upstream latency, quality and resource claims are not project results. Kokoro remains an optional fallback candidate, not the primary model.</p>
+    </section>
     <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => save(DEFAULT_VOICE_STAGES)}>Use xAI speech with chat model</button>
     {notice ? <p role="status" className="text-xs text-muted">{notice}</p> : null}
     <VoiceReceiptHistory />
