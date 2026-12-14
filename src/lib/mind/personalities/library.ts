@@ -1,4 +1,5 @@
 import type { PreferenceStorage } from "../account-preferences.ts";
+import { CONVERSATIONAL_PERSONALITIES, MAX_CUSTOM_PERSONALITY_CHARS, normalizeCustomPersonality } from "./index.ts";
 
 export const STYLE_LIBRARY_KEY = "mind.style-library.v1";
 export const MAX_SAVED_CUSTOM_STYLES = 500;
@@ -56,25 +57,36 @@ function normalizeCustomStyle(value: unknown): SavedCustomStyle | null {
     ? value.responseDepth as SavedCustomStyle["responseDepth"] : "balanced";
   const technicalLevel = ["beginner", "intermediate", "advanced", "expert"].includes(String(value.technicalLevel))
     ? value.technicalLevel as SavedCustomStyle["technicalLevel"] : "intermediate";
-  const now = new Date(0).toISOString();
+  const now = new Date().toISOString();
+  const timestamp = (candidate: unknown, fallback: string) => {
+    const parsed = text(candidate, 40);
+    return parsed && Number.isFinite(Date.parse(parsed)) ? new Date(parsed).toISOString() : fallback;
+  };
   return {
     id, name, description: text(value.description, 240), category: text(value.category, 50, "Custom"),
-    personalityInstructions, behaviourInstructions: text(value.behaviourInstructions, 800),
+    personalityInstructions: normalizeCustomPersonality(personalityInstructions),
+    behaviourInstructions: normalizeCustomPersonality(text(value.behaviourInstructions, 800)),
     tone: text(value.tone, 40, "custom"), responseDepth, technicalLevel,
     keywords: strings(value.keywords, 30), version: Number.isInteger(value.version) && Number(value.version) > 0 ? Number(value.version) : 1,
-    createdAt: text(value.createdAt, 40, now), updatedAt: text(value.updatedAt, 40, now),
+    createdAt: timestamp(value.createdAt, now), updatedAt: timestamp(value.updatedAt, now),
   };
 }
 
 export function normalizeStyleLibrary(value: unknown): StyleLibraryPreferences {
   if (!record(value)) return { ...EMPTY_STYLE_LIBRARY };
-  const customStyles = (Array.isArray(value.customStyles) ? value.customStyles : [])
-    .map(normalizeCustomStyle).filter((style): style is SavedCustomStyle => Boolean(style))
-    .slice(0, MAX_SAVED_CUSTOM_STYLES);
-  const ids = new Set(customStyles.map((style) => style.id));
+  const customStyles: SavedCustomStyle[] = [];
+  const seenIds = new Set<string>();
+  for (const candidate of Array.isArray(value.customStyles) ? value.customStyles : []) {
+    const style = normalizeCustomStyle(candidate);
+    if (!style || seenIds.has(style.id)) continue;
+    seenIds.add(style.id);
+    customStyles.push(style);
+    if (customStyles.length >= MAX_SAVED_CUSTOM_STYLES) break;
+  }
+  const validIds = new Set([...CONVERSATIONAL_PERSONALITIES.map((profile) => profile.id), ...customStyles.map((style) => style.id)]);
   return {
-    favorites: strings(value.favorites, 600).filter((id) => ids.has(id) || id.length > 0),
-    recent: strings(value.recent, 30).filter((id) => ids.has(id) || id.length > 0),
+    favorites: strings(value.favorites, 600).filter((id) => validIds.has(id)),
+    recent: strings(value.recent, 30).filter((id) => validIds.has(id)),
     customStyles,
     customCategories: strings(value.customCategories, 50, 50),
   };
@@ -115,9 +127,10 @@ export function saveCustomStyle(state: StyleLibraryPreferences, input: SavedCust
   const normalized = normalizeCustomStyle(input);
   if (!normalized) return state;
   const exists = state.customStyles.some((style) => style.id === normalized.id);
+  const now = new Date().toISOString();
   const customStyles = exists
-    ? state.customStyles.map((style) => style.id === normalized.id ? { ...normalized, version: style.version + 1, createdAt: style.createdAt } : style)
-    : [normalized, ...state.customStyles].slice(0, MAX_SAVED_CUSTOM_STYLES);
+    ? state.customStyles.map((style) => style.id === normalized.id ? { ...normalized, version: style.version + 1, createdAt: style.createdAt, updatedAt: now } : style)
+    : [{ ...normalized, createdAt: normalized.createdAt || now, updatedAt: now }, ...state.customStyles].slice(0, MAX_SAVED_CUSTOM_STYLES);
   const customCategories = state.customCategories.includes(normalized.category) || !normalized.category
     ? state.customCategories
     : [...state.customCategories, normalized.category].slice(0, 50);
@@ -140,5 +153,5 @@ export function customStyleInstructions(style: SavedCustomStyle): string {
     style.behaviourInstructions ? `Task behaviour: ${style.behaviourInstructions}` : "",
     `Tone: ${style.tone}. Response depth: ${style.responseDepth}. Technical level: ${style.technicalLevel}.`,
     style.keywords.length ? `Style keywords: ${style.keywords.join(", ")}.` : "",
-  ].filter(Boolean).join(" ").slice(0, 2400);
+  ].filter(Boolean).join(" ").slice(0, MAX_CUSTOM_PERSONALITY_CHARS);
 }
