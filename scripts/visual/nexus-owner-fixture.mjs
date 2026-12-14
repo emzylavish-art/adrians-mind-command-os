@@ -276,7 +276,7 @@ try{
    await inspector.scrollIntoViewIfNeeded();
   await inspector.waitFor({timeout:10000});
   assert.equal(await inspector.locator(".nexus-inspector-metric").count(),6,"The live Node Inspector must expose six evidence-backed metrics");
-  assert.equal(await inspector.getByText("Ring 2 · Cognitive",{exact:true}).count(),1,"Knowledge must be classified in the Cognitive ring");
+  assert.equal(await inspector.getByText("Ring 1 · Core",{exact:true}).count(),1,"Knowledge must retain its Ring 1 · Core classification from the supplied 18-world topology");
   assert.equal(await inspector.getByText("Not measured",{exact:true}).count(),1,"Unavailable latency must be explicit, never fabricated");
   await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
