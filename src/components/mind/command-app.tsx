@@ -7251,7 +7251,6 @@ ${message.content}`;
                 {account && !account.isDevFallback && draftOwner ? (
                   <MenuCluster label="Persistence Mode" wide>
                     <WorkspacePersistenceControls
-                      compact
                       ownerId={draftOwner}
                       onOpenSafety={() => {
                         setControlsOpen(false);
