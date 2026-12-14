@@ -51,7 +51,7 @@ class DurableQueueTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
 
     def test_enqueue_idempotency_key_is_validated(self):
-        for key in ("", "  ", "x" * 256, "bad\\nkey", 42):
+        for key in ("", "  ", "x" * 256, "bad\nkey", 42):
             with self.subTest(key=key):
                 with self.assertRaises(ValueError):
                     agent_queue.enqueue(self.db, "task", {}, idempotency_key=key)
