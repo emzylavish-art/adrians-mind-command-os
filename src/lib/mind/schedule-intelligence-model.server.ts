@@ -10,7 +10,7 @@ type ModelGroup = { sourceMessageIds: string[]; title: string; description?: str
 type ModelOutput = { suggestions: ModelGroup[] };
 
 function clean(value: unknown, max: number): string {
-  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
+  return typeof value === "string" ? value.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
 }
 function parseOutput(value: string): ModelOutput | null {
   const fence = String.fromCharCode(96).repeat(3);
