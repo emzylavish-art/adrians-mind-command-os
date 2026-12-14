@@ -188,6 +188,21 @@ test("cancelled obligations are not reintroduced as reminder suggestions", () =>
   assert.equal(next.schedules.length, 0);
 });
 
+test("completion and withdrawal language cannot create new reminder suggestions", () => {
+  const messages = [
+    "The invoice is already completed; no reminder is needed.",
+    "The meeting was cancelled.",
+    "The application has been withdrawn.",
+    "The delivery is not needed anymore.",
+  ];
+  for (const [index, content] of messages.entries()) {
+    const ws = withChats([{ id: `m${index}`, content, at: "2026-12-11T10:00:00.000Z" }]);
+    const next = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
+    assert.equal(next.scheduleDiscovery?.suggestions.length, 0, content);
+    assert.equal(next.schedules.length, 0, content);
+  }
+});
+
 test("an explicit relative commitment becomes an approval-only suggestion", () => {
   const ws = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
   const next = refreshScheduleDiscovery(ws, "2026-12-11T10:01:00.000Z");
