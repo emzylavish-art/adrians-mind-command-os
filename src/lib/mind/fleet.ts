@@ -1049,6 +1049,7 @@ export type PersistentRunOptions = { durationHours: 1 | 2 | 4 | 8; checkInMinute
 
 export function enqueuePersistentRun(ws: Workspace, agentId: string, goal: string, options: PersistentRunOptions, chatId?: string, now = stamp()): ReturnType<typeof enqueueConfiguredRun> {
   if (ws.halted) return { ok: false, error: "Emergency stop is on. No persistent task was queued." };
+  if (![1, 2, 4, 8].includes(options.durationHours) || ![15, 30, 60].includes(options.checkInMinutes) || (options.maxModelCalls != null && (!Number.isInteger(options.maxModelCalls) || options.maxModelCalls < 1 || options.maxModelCalls > 8))) return { ok: false, error: "Choose a supported duration, check-in cadence and model-call limit." };
   const made = enqueueConfiguredRun(ws, agentId, goal, undefined, now);
   if (!made.ok) return made;
   const maxModelCalls = Number.isInteger(options.maxModelCalls) ? Math.max(1, Math.min(8, options.maxModelCalls!)) : 4;
