@@ -7250,7 +7250,7 @@ ${message.content}`;
                 
                 {account && !account.isDevFallback && draftOwner ? (
                   <MenuCluster label="Persistence Mode" wide>
-                    <NexusPersistenceControls
+                    <WorkspacePersistenceControls
                       compact
                       ownerId={draftOwner}
                       onOpenSafety={() => {
