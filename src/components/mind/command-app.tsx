@@ -2394,7 +2394,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [speakMinimized, busy, active]);
+  }, [speakMinimized, busy, active, closeMenus, setNavOpen]);
 
   useEffect(() => {
     const hold = createHoldToTalkController({
