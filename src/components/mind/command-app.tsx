@@ -7209,7 +7209,7 @@ ${message.content}`;
               </button>
             ) : null}
             {controlsOpen ? (
-              <AnchoredCard anchor={null} trigger={controlsTrigger} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start" maxHeight={440} scrollable={false}>
+              <AnchoredCard anchor={null} trigger={controlsTrigger} positionAnchor={() => { const trigger = controlsTrigger.current?.getBoundingClientRect(); const header = document.querySelector(".topbar")?.getBoundingClientRect(); return trigger && header ? new DOMRect(trigger.left, header.bottom, trigger.width, 0) : null; }} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start" maxHeight={440} scrollable={false}>
                 <div className="controls-shelf" data-testid="controls-shelf">
                 <MenuCluster label="Active model" wide>
                   <button
