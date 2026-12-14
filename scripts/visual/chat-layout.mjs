@@ -150,7 +150,7 @@ for (const [width, height, rootPercent] of viewports) {
         const settingsTrigger = page.getByRole("button", { name: "Chat settings", exact: true });
         await settingsTrigger.click();
         const settings = page.locator("#thread-chat-settings[open]");
-        const styleTrigger = settings.getByRole("button", { name: /^(?:Conversation )?Style:/ });
+        const styleTrigger = settings.getByRole("button", { name: /^(?:Conversation )?[Ss]tyle:/ });
         await styleTrigger.waitFor();
         await styleTrigger.click();
         const styleDialog = page.getByRole("dialog", { name: "Style Library", exact: true });
