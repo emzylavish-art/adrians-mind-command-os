@@ -168,19 +168,21 @@ export function dismissSpeak(gen: SpeakGeneration, ui: SpeakUiState): SpeakUiSta
 export async function runSpeechOutputWithFallback<T>(input: {
   primaryProvider: string;
   fallbackProvider: "browser" | null | undefined;
-  freeOnly: boolean;
-  aborted: boolean;
+  freeOnly: boolean | (() => boolean);
+  aborted: boolean | (() => boolean);
   primary: () => Promise<T>;
   browserFallback: () => Promise<T>;
 }): Promise<{ result: T; usedFallback: boolean }> {
   try {
     return { result: await input.primary(), usedFallback: false };
   } catch (cause) {
+    const freeOnly = typeof input.freeOnly === "function" ? input.freeOnly() : input.freeOnly;
+    const aborted = typeof input.aborted === "function" ? input.aborted() : input.aborted;
     if (!shouldUseBrowserSpeechFallback({
       primaryProvider: input.primaryProvider,
       fallbackProvider: input.fallbackProvider,
-      freeOnly: input.freeOnly,
-      aborted: input.aborted,
+      freeOnly,
+      aborted,
     })) throw cause;
     return { result: await input.browserFallback(), usedFallback: true };
   }
