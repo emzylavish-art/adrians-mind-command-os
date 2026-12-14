@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runSpeechOutputWithFallback } from "./speak-click.ts";
+import { runSpeakOutputStage, runSpeechOutputWithFallback } from "./speak-click.ts";
 
 test("uses the explicitly enabled browser fallback after a cloud TTS failure", async () => {
   const calls: string[] = [];
@@ -72,5 +72,35 @@ test("rechecks live free-only and abort state after the primary request fails", 
     browserFallback: async () => { fallbackCalls++; return "local speech"; },
   }).catch(error => ({ error: error.message }));
   assert.deepEqual(result, { error: "primary failed" });
+  assert.equal(fallbackCalls, 0);
+});
+
+
+test("Speak output stage validates audio and records the actual primary provider", async () => {
+  let selectedProvider = "";
+  const result = await runSpeakOutputStage({
+    primaryProvider: "openai",
+    fallbackProvider: null,
+    freeOnly: () => false,
+    aborted: () => false,
+    primary: async () => ({ ok: true, audio: "  audio-bytes  ", provider: "openai" }),
+    onPrimaryProvider: (provider) => { selectedProvider = provider; },
+    browserFallback: async () => ({ ok: true, audio: "browser" }),
+  });
+  assert.deepEqual(result, { ok: true, audio: "  audio-bytes  ", provider: "openai" });
+  assert.equal(selectedProvider, "openai");
+});
+
+test("Speak output stage rejects an empty successful provider response and does not silently fallback", async () => {
+  let fallbackCalls = 0;
+  await assert.rejects(() => runSpeakOutputStage({
+    primaryProvider: "openai",
+    fallbackProvider: null,
+    freeOnly: () => false,
+    aborted: () => false,
+    primary: async () => ({ ok: true, audio: "   " }),
+    onPrimaryProvider: () => {},
+    browserFallback: async () => { fallbackCalls++; return { ok: true, audio: "browser" }; },
+  }), /provider returned no audio/i);
   assert.equal(fallbackCalls, 0);
 });
