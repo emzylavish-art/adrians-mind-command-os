@@ -33,7 +33,7 @@ class WorkerTests(unittest.TestCase):
             calls.append("renew")
         with patch.object(worker.subprocess, "Popen") as popen:
             child = popen.return_value
-            child.poll.return_value = None
+            child.poll.return_value = 0
             child.communicate.side_effect = [
                 worker.subprocess.TimeoutExpired("runner", 1),
                 ('{"status":"ready","result":{}}', ""),
