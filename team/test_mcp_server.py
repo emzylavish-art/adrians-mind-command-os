@@ -92,6 +92,27 @@ class MCPServerTests(unittest.TestCase):
             self.assertEqual(result["result"]["status"], "queued")
             self.assertNotIn("claim_token", result["result"])
 
+    def test_queue_idempotency_is_declared_and_enforced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "queue.sqlite3")
+            messages = [
+                {"jsonrpc": "2.0", "id": 30, "method": "tools/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "enqueue", "db": db,
+                    "task": "stable", "payload": {"x": 1}, "idempotency_key": "mcp-stable"},
+                }},
+                {"jsonrpc": "2.0", "id": 32, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "enqueue", "db": db,
+                    "task": "stable", "payload": {"x": 1}, "idempotency_key": "mcp-stable"},
+                }},
+            ]
+            responses = rpc(messages)
+            tool = next(t for t in responses[0]["result"]["tools"] if t["name"] == "team.queue")
+            self.assertIn("idempotency_key", tool["inputSchema"]["properties"])
+            first = json.loads(responses[1]["result"]["content"][0]["text"])
+            replay = json.loads(responses[2]["result"]["content"][0]["text"])
+            self.assertEqual(first["result"]["id"], replay["result"]["id"])
+
     def test_call_knowledge_search(self):
         responses = rpc([{
             "jsonrpc": "2.0", "id": 11, "method": "tools/call",

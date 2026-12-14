@@ -94,6 +94,39 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(claimed["result"]["status"], "claimed")
             self.assertEqual(claimed["result"]["payload"], {"k": "v"})
 
+    def test_queue_idempotency_is_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            payload = {"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "stable job",
+                "payload": {"value": 1}, "idempotency_key": "runner-stable-key",
+            }}
+            code, first = call(payload)
+            self.assertEqual(code, 0)
+            code, replay = call(payload)
+            self.assertEqual(code, 0)
+            self.assertEqual(first["result"]["id"], replay["result"]["id"])
+            code, conflict = call({**payload, "input": {**payload["input"], "payload": {"value": 2}}})
+            self.assertEqual(code, 0)
+            self.assertEqual(conflict["status"], "blocked")
+
+    def test_queue_renew_is_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            _, queued = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "renewable", "payload": {},
+            }})
+            _, claimed = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "claim", "db": db, "worker": "renew-test", "lease_seconds": 30,
+            }})
+            _, renewed = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "renew", "db": db, "id": queued["result"]["id"],
+                "worker": "renew-test", "claim_token": claimed["result"]["claim_token"],
+                "lease_seconds": 60,
+            }})
+            self.assertEqual(renewed["status"], "ready", renewed)
+            self.assertGreaterEqual(renewed["result"]["lease_until"], claimed["result"]["lease_until"])
+
     def test_knowledge_search_executes(self):
         code, result = call({
             "operation": "invoke",

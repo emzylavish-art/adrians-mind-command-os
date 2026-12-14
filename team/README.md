@@ -112,3 +112,6 @@ between stdio and hosted HTTP transports. See [REMOTE_MCP.md](REMOTE_MCP.md) for
 container setup, authentication requirements, and hosting limitations.
 
 Queue submissions can include a stable idempotency key to deduplicate client retries after uncertain responses. Replays with a different task or payload are rejected. This deduplicates enqueue records only; workers and external side effects remain at-least-once.
+
+
+The `team.queue` runner and MCP adapter expose enqueue, claim, lease renewal, completion, failure, and listing. Enqueue accepts an optional `idempotency_key` for retry-safe queue-record creation.

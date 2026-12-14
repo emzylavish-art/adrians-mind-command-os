@@ -197,8 +197,8 @@ def invoke(tool_id, payload, manifest):
 
     if tool_id == "team.queue":
         operation = payload.get("action", payload.get("operation"))
-        if operation not in {"enqueue", "claim", "complete", "fail", "list"}:
-            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, complete, fail, or list."])
+        if operation not in {"enqueue", "claim", "renew", "complete", "fail", "list"}:
+            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, renew, complete, fail, or list."])
         db_path = str(payload.get("db", ROOT / "team" / "queue.sqlite3"))
         command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, operation]
         if operation == "enqueue":
@@ -209,6 +209,11 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--task", task, "--payload", json.dumps(data)])
             if "max_attempts" in payload:
                 command.extend(["--max-attempts", str(payload["max_attempts"])])
+            if "idempotency_key" in payload:
+                key = payload["idempotency_key"]
+                if not isinstance(key, str) or not key.strip() or len(key) > 255 or any(ord(char) < 32 for char in key):
+                    return envelope("blocked", limitations=["idempotency_key must be 1..255 printable characters."])
+                command.extend(["--idempotency-key", key])
         elif operation == "claim":
             worker = payload.get("worker", payload.get("worker_id"))
             if not isinstance(worker, str) or not worker.strip():
@@ -216,7 +221,7 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--worker", worker])
             if "lease_seconds" in payload:
                 command.extend(["--lease-seconds", str(payload["lease_seconds"])])
-        elif operation in {"complete", "fail"}:
+        elif operation in {"renew", "complete", "fail"}:
             job_id, worker = payload.get("id", payload.get("job_id")), payload.get("worker", payload.get("worker_id"))
             if not all(isinstance(value, str) and value.strip() for value in (job_id, worker)):
                 return envelope("blocked", limitations=[f"{operation} requires job_id and worker_id."])
@@ -224,7 +229,10 @@ def invoke(tool_id, payload, manifest):
             if not isinstance(claim_token, str) or not claim_token:
                 return envelope("blocked", limitations=[f"{operation} requires claim_token."])
             command.extend(["--id", job_id, "--worker", worker, "--claim-token", claim_token])
-            if operation == "complete":
+            if operation == "renew":
+                if "lease_seconds" in payload:
+                    command.extend(["--lease-seconds", str(payload["lease_seconds"])])
+            elif operation == "complete":
                 result_data = payload.get("result", {})
                 if not isinstance(result_data, dict):
                     return envelope("blocked", limitations=["complete result must be a JSON object."])
