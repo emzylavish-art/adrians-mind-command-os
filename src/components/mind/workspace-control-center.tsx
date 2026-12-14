@@ -5,6 +5,12 @@ import { buildDraftKey, parseBuildDraft } from "@/lib/mind/kimi/build-review";
 import { buildResultKey, parseBuildResult } from "@/lib/mind/kimi/build-result";
 import { applyNotionRecoveryCheck, visibleNotionCheck, type NotionRecoveryCheck } from "@/lib/mind/notion-recovery-check";
 import type { Chat, Workspace } from "@/lib/mind/types";
+import { NexusPersistenceControls } from "./dashboard-3d/nexus-persistence-controls";
+
+export function WorkspacePersistenceControls({ ownerId, onOpenSafety }: { ownerId: string; onOpenSafety: () => void }) {
+  return <NexusPersistenceControls ownerId={ownerId} onOpenSafety={onOpenSafety} />;
+}
+
 
 type Destination = "account" | "models" | "connections" | "permissions" | "runs" | "scheduled" | "activity" | "voice" | "profile" | "dashboard" | "build" | "conversation" | "tools" | "skills";
 
