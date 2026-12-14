@@ -12,7 +12,7 @@ class UnauthorizedError extends Error {
 }
 
 function fixture(options: {
-  requireUserId?: () => Promise<string>;
+  requireUserId?: (bearer?: string) => Promise<string>;
   origin?: { ok: boolean; error?: string };
 } = {}) {
   let authCalls = 0;
