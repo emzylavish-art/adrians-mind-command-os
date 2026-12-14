@@ -7405,9 +7405,9 @@ ${message.content}`;
           <button
             type="button"
             className="flex h-11 min-h-11 items-center gap-2 rounded-full border border-line px-2"
-            aria-label={`${accountLabel} account menu`}
             aria-expanded={accountOpen}
             aria-controls="account-panel"
+            aria-haspopup="dialog"
             onClick={(event) => {
               const next = !accountOpen;
               closeMenus("account");
