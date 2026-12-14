@@ -47,21 +47,6 @@ export async function withSessionTimeout<T>(work: () => Promise<T>, ms = SPEAK_S
 }
 
 
-export function isSpeakCaptureBusy(input: {
-  taskStreamActive: boolean;
-  serverDictationActive: boolean;
-  dictationRecording: boolean;
-  handySpeakActive: boolean;
-  sessionCapturing: boolean;
-  sessionMuted: boolean;
-  activation: string;
-  liveAnswer: boolean;
-}): boolean {
-  const heldMic = input.sessionCapturing && !input.sessionMuted && input.activation === "push_to_talk";
-  return input.taskStreamActive || input.serverDictationActive || input.dictationRecording || input.handySpeakActive
-    || (input.sessionCapturing && (!input.liveAnswer || heldMic));
-}
-
 export type SpeakPhase = "off" | "getting_session" | "listening" | "processing" | "speaking" | "error";
 
 export type SpeakUiState = {
