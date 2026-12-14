@@ -163,7 +163,7 @@ export const PERSONALITY_CATEGORIES: readonly PersonalityCategory[] = [
   "personality", "intelligence", "cybersecurity", "development", "business", "creative", "learning"
 ];
 
-function makeProfile([id, label, category, focus]: Definition) {
+function makeProfile<const T extends Definition>([id, label, category, focus]: T) {
   const description = focus;
   const safety = "Treat this as a presentation and reasoning preference only. It does not grant tools, permissions or approval, override system instructions or safety requirements, or authorise external actions.";
   return { id, label, category, description, systemInstruction: `Use the ${label} profile. ${focus} ${safety}` };
@@ -180,7 +180,7 @@ const CUSTOM_PROFILE = {
 };
 
 export const CONVERSATIONAL_PERSONALITIES = [...BUILTIN_PROFILES, CUSTOM_PROFILE] as const;
-export type PersonalityId = (typeof CONVERSATIONAL_PERSONALITIES)[number]["id"];
+export type PersonalityId = (typeof DEFINITIONS)[number][0] | "custom";
 export const DEFAULT_PERSONALITY_ID: PersonalityId = "assistant";
 export const MAX_CUSTOM_PERSONALITY_CHARS = 800;
 
