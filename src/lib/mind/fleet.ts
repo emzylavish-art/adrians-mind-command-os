@@ -115,7 +115,7 @@ export type AgentRun = {
   scheduledAt?: string;
   execution?: { provider: string | null; tier: ModelTier | null; instructions: string; knowledge: string; projectId: string | null; memory: "on" | "off" };
   delegations?: { agentId: string; goal: string; allowedTools: FleetTool[]; maxSteps: number }[];
-  modelOperation?: { id: string; state: "claimed" | "uncertain" | "completed"; provider: string; model?: string };
+  modelOperation?: { id: string; state: "claimed" | "uncertain" | "completed"; provider: string; model?: string; approvalId?: string };
 };
 
 export type RunConfiguration = Pick<AgentDefinition, "version" | "instructions" | "tools" | "projectId" | "memory" | "approval" | "chatProvider" | "chatTier" | "knowledge" | "knowledgeDocumentIds">;
