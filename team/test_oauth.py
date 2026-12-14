@@ -63,26 +63,27 @@ class OAuthTests(unittest.TestCase):
             self.oauth.validate(refreshed["access_token"], now=101)
 
     def test_refresh_rotation_is_single_use_under_concurrency(self):
-        from concurrent.futures import ThreadPoolExecutor
         import threading
 
         location = self.oauth.authorize(self.params, subject="owner", now=100)
         code = location.split("code=", 1)[1].split("&", 1)[0]
         token = self.oauth.exchange({"code": code, "client_id": "client", "redirect_uri": self.params["redirect_uri"], "code_verifier": self.verifier}, now=100)
         barrier = threading.Barrier(2)
+        outcomes = []
 
         def rotate():
             barrier.wait(timeout=2)
-            return self.oauth.exchange({"grant_type": "refresh_token", "refresh_token": token["refresh_token"], "client_id": "client"}, now=101)
+            try:
+                outcomes.append(self.oauth.exchange({"grant_type": "refresh_token", "refresh_token": token["refresh_token"], "client_id": "client"}, now=101))
+            except OAuthError:
+                outcomes.append(None)
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(rotate) for _ in range(2)]
-            outcomes = []
-            for future in futures:
-                try:
-                    outcomes.append(future.result(timeout=3))
-                except OAuthError:
-                    outcomes.append(None)
+        workers = [threading.Thread(target=rotate) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=3)
+            self.assertFalse(worker.is_alive(), "refresh test worker did not finish")
         self.assertEqual(sum(item is not None for item in outcomes), 1)
 
     def test_short_pkce_verifier_is_rejected(self):
