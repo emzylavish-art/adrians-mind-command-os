@@ -208,13 +208,15 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
       const eligible = current.runs.map(run => {
         const policy = run.persistent;
         if (!policy?.enabled || run.executionTarget !== "hosted-worker" || terminal.has(run.state)) return run;
-        if (Date.parse(policy.deadlineAt) <= Date.parse(now)) {
+        const deadline = Date.parse(policy.deadlineAt);
+        const checkIn = Date.parse(policy.nextCheckInAt);
+        if (!Number.isFinite(deadline) || deadline <= Date.parse(now)) {
           expired++;
           return { ...run, state: "paused" as const, workerId: null, leaseUntil: null,
             persistent: { ...policy, pauseReason: "duration_limit" as const, lastCheckpointAt: now },
             error: "Persistent duration limit reached. Resume only after reviewing the remaining work.", updatedAt: now };
         }
-        if (Date.parse(policy.nextCheckInAt) <= Date.parse(now)) {
+        if (!Number.isFinite(checkIn) || checkIn <= Date.parse(now)) {
           checkInsDue++;
           return { ...run, state: "paused" as const, workerId: null, leaseUntil: null,
             persistent: { ...policy, pauseReason: "owner_check_in" as const, lastCheckpointAt: now },
@@ -229,8 +231,14 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
         return { ...run, persistent: { ...policy, modelCallsUsed: modelCount } };
       });
       const active = eligible.filter(run => run.persistent?.enabled && run.executionTarget === "hosted-worker" && !terminal.has(run.state) && run.state !== "paused");
+      const beforeById = new Map(active.map(run => [run.id, run]));
       const stepped = tickFleet({ ...current, runs: active }, { workerId, now, runtime: "scheduled-local", environment: "hosted-worker" });
       const byId = new Map(stepped.runs.map(run => [run.id, run]));
+      const ran = stepped.runs.filter(run => {
+        const before = beforeById.get(run.id);
+        return !!before && (run.step > before.step || run.state === "completed" && before.state !== "completed");
+      }).length;
+      const failed = stepped.runs.filter(run => run.state === "failed" && beforeById.get(run.id)?.state !== "failed").length;
       const runs = eligible.map(run => {
         const changed = byId.get(run.id);
         if (!changed) return run;
@@ -240,11 +248,13 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
       const changed = runs.some(run => JSON.stringify(run) !== JSON.stringify(current.runs.find(old => old.id === run.id)));
       const mergedRuns = current.runs.map(run => runs.find(item => item.id === run.id) ?? run);
       return { workspace: changed ? { ...current, runs: mergedRuns } : undefined,
-        result: { changed, skipped: 0, checkInsDue, expired } };
+        result: { changed, skipped: 0, checkInsDue, expired, ran, failed } };
     });
     if (!pass.changed) summary.skipped += pass.skipped;
     summary.checkInsDue += pass.checkInsDue;
     summary.expired += pass.expired;
+    summary.ran += pass.ran ?? 0;
+    summary.failed += pass.failed ?? 0;
 
     // Model execution is a separate, bounded provider operation. It is allowed
     // only after the owner granted the exact pending model step; free-only is
@@ -264,6 +274,14 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
       if (!result.ok) { summary.failed++; break; }
       summary.modelsDispatched++;
       summary.ran++;
+      await updateOwnerWorkspace(sql, owner.user_id, current => ({
+        workspace: { ...current, runs: current.runs.map(item => item.id === run.id && item.persistent
+          ? { ...item, persistent: { ...item.persistent,
+              modelCallsUsed: item.stepResults?.filter(step => step.tool === "model" && step.status === "success").length ?? item.persistent.modelCallsUsed,
+              lastCheckpointAt: now } }
+          : item) },
+        result: undefined,
+      }));
     }
   }
   return summary;
