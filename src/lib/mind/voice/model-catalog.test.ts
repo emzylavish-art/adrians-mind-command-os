@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getVoiceModelCandidate, VOICE_MODEL_CANDIDATES } from "./model-catalog";
+import { getVoiceModelCandidate, VOICE_MODEL_CANDIDATES } from "./model-catalog.ts";
 
 describe("open-source voice model research catalogue", () => {
   it("keeps every entry read-only until integration and target-hardware evaluation are complete", () => {
