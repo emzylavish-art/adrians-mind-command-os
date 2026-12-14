@@ -83,13 +83,15 @@ def enqueue(db_path, task, payload, max_attempts=3, idempotency_key=None):
         conn.execute("BEGIN IMMEDIATE")
         if idempotency_key is not None:
             existing = conn.execute(
-                "SELECT id,task,payload_json FROM jobs WHERE idempotency_key=?",
+                """SELECT id,task,payload_json,status,created_at,updated_at,available_at,attempts,
+                          max_attempts,worker_id,lease_until,result_json,error,idempotency_key
+                   FROM jobs WHERE idempotency_key=?""",
                 (idempotency_key,),
             ).fetchone()
             if existing:
                 if existing["task"] != task or json.loads(existing["payload_json"]) != payload:
                     raise ValueError("idempotency_key was already used with a different task or payload")
-                return get_job(db_path, existing["id"])
+                return dict(existing)
         conn.execute(
             """INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at,available_at,max_attempts,idempotency_key)
                VALUES(?,?,?,?,?,?,?,?,?)""",
