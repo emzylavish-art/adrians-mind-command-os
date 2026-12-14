@@ -98,7 +98,7 @@ def tool_specs(manifest):
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["enqueue", "claim", "renew", "complete", "fail", "list"]},
-                    "operation": {"type": "string", "enum": ["enqueue", "claim", "complete", "fail", "list"]},
+                    "operation": {"type": "string", "enum": ["enqueue", "claim", "renew", "complete", "fail", "list"]},
                     "db": {"type": "string"},
                     "task": {"type": "string"},
                     "payload": {"type": "object"},
