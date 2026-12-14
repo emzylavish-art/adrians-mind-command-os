@@ -61,7 +61,7 @@ unverified against the user's external provider until a real endpoint is bound.
 
 ## OAuth state and PKCE safety
 
-The Python `OAuthManager` keeps grants in process memory and is suitable only for local development and isolated tests. Do not use it as production OAuth storage across restarts or multiple instances; production deployments must use the durable, shared KV-backed Worker flow described below. Authorization-code exchange and refresh-token rotation are serialized within one manager instance so concurrent refresh attempts cannot both redeem the same refresh token. PKCE S256 challenges and verifiers are format-checked; verifiers must be 43–128 unreserved ASCII characters.
+The Python `OAuthManager` keeps grants in process memory and is suitable only for local development and isolated tests. Do not use it as production OAuth storage across restarts or multiple instances; production deployments must use the durable, shared KV-backed Worker flow described below. The hosted Python HTTP entrypoint now refuses to enable this ephemeral store unless `MCP_ENV=development`; production must use the durable Worker or the static bearer-token mode. Authorization-code exchange and refresh-token rotation are serialized within one manager instance so concurrent refresh attempts cannot both redeem the same refresh token. PKCE S256 challenges and verifiers are format-checked; verifiers must be 43–128 unreserved ASCII characters.
 
 ## Cloudflare deployment boundary
 
