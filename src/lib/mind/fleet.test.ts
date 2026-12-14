@@ -328,7 +328,11 @@ describe("C5 pinned fleet contracts", () => {
     const queued = enqueueRun(ws, ws.agents[0].id, "A bounded answer", NOW);
     assert.equal(queued.ok, true);
     if (!queued.ok) return;
-    const claim = claimFleetModelStep(queued.ws, queued.run.id, "operation-1", NOW);
+    const requested = tickFleet(queued.ws, { now: NOW, workerId: "approval-fixture" });
+    const pending = requested.runs.find(run => run.id === queued.run.id)?.pendingApproval;
+    assert.ok(pending);
+    const approved = approveRunAction(requested, queued.run.id, pending!.id, NOW);
+    const claim = claimFleetModelStep(approved, queued.run.id, "operation-1", NOW);
     assert.equal(claim.ok, true);
     if (!claim.ok) return;
     assert.equal(claim.request.provider, "gemini");
