@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { requireUserId } from "../../../lib/auth/verify.server.ts";
+import { requireUserId, UnauthorizedError } from "../../../lib/auth/verify.server.ts";
 import { assertSameOrigin } from "../../../lib/mind/connectors/oauth-csrf.ts";
 import { listReceipts, recordReceipt } from "../../../lib/mind/receipts.server.ts";
 
@@ -17,8 +17,11 @@ export const Route = createFileRoute("/api/mind/receipts")({
         let userId: string;
         try {
           userId = await requireUserId(bearer);
-        } catch {
-          return json({ ok: false, error: "Sign in is required." }, 401);
+        } catch (error) {
+          if (error instanceof UnauthorizedError) {
+            return json({ ok: false, error: "Sign in is required." }, 401);
+          }
+          throw error;
         }
         const body = (await request.json().catch(() => ({}))) as { operation?: string; state?: string; action?: string; detail?: string };
         if (body.operation === "list") {
