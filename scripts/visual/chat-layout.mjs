@@ -315,10 +315,10 @@ for (const [width, height, rootPercent] of viewports) {
       if (page && !page.isClosed()) {
         const state = await page.evaluate(() => ({
           focus: document.activeElement?.outerHTML.slice(0, 500),
-          geometry: ["#chat-thread", "#chat-thread > section", ".thread-composer", ".thread-draft", ".thread-composer .composer-toolbar", ".thread-composer .composer-send", "main.main-stage", '[data-testid="failure-banner"]'].map((selector) => {
+          geometry: ["#chat-thread", "#chat-thread > section", "#chat-thread .chat-route-indicator", "#chat-thread .thread-chat-settings", "#chat-thread .transcript-pane", "#chat-thread .next-guesses", ".thread-composer", ".thread-draft", ".thread-composer .composer-toolbar", ".thread-composer .composer-send", "main.main-stage", '[data-testid="failure-banner"]'].map((selector) => {
             const element = document.querySelector(selector); if (!element) return { selector, missing: true };
             const box = element.getBoundingClientRect(); const style = getComputedStyle(element);
-            return { selector, x: box.x, y: box.y, width: box.width, height: box.height, scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, display: style.display, minHeight: style.minHeight, maxHeight: style.maxHeight, overflow: style.overflow, flex: style.flex, gridRows: style.gridTemplateRows };
+            return { selector, x: box.x, y: box.y, width: box.width, height: box.height, scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, display: style.display, position: style.position, minHeight: style.minHeight, maxHeight: style.maxHeight, marginTop: style.marginTop, marginBottom: style.marginBottom, overflow: style.overflow, flex: style.flex, order: style.order, transform: style.transform, zIndex: style.zIndex, gridRow: style.gridRow, gridRows: style.gridTemplateRows, lineHeight: style.lineHeight, parentDisplay: getComputedStyle(element.parentElement).display, parentFlex: getComputedStyle(element.parentElement).flex, parentGridRows: getComputedStyle(element.parentElement).gridTemplateRows };
           }),
           menus: [...document.querySelectorAll("details.composer-more")].map((node) => ({ open: node.open, childOpen: node.querySelector("[popover]")?.matches(":popover-open"), display: node.querySelector("[popover]") ? getComputedStyle(node.querySelector("[popover]")).display : null, html: node.outerHTML.slice(0, 600) })),
         })).catch(() => null);
