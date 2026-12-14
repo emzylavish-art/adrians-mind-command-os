@@ -4,7 +4,7 @@ import { WORKSPACE_ROUTE_LINKS } from "./workspace-nav.ts";
 import { buildIntentCatalog } from "../intent/catalog.ts";
 
 describe("workspace-nav", () => {
-  it("keeps Explore, Dashboard, Research, Social, and the GPT wrapper available from the Workspace navigation", () => {
+  it("keeps Explore, Dashboard, the Research website, Social, and the GPT wrapper available from the Workspace navigation", () => {
     const explore = WORKSPACE_ROUTE_LINKS.find((item) => item.id === "explore");
     const dashboard = WORKSPACE_ROUTE_LINKS.find((item) => item.id === "dashboard");
     const research = WORKSPACE_ROUTE_LINKS.find((item) => item.id === "research");
@@ -35,7 +35,7 @@ describe("workspace-nav", () => {
     assert.ok(internal);
     assert.ok(external);
     assert.ok(internal.aliases.includes("research"));
-    assert.ok(external.aliases.includes("research website"));
+    assert.ok(external.aliases.includes("Research website"));
     assert.ok(!external.aliases.includes("research"));
     assert.equal(external.label, "Open Research website");
   });
