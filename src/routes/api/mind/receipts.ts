@@ -23,15 +23,22 @@ export const Route = createFileRoute("/api/mind/receipts")({
           }
           throw error;
         }
-        const body = (await request.json().catch(() => ({}))) as { operation?: string; state?: string; action?: string; detail?: string };
+        const parsed = await request.json().catch(() => null);
+        const body = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? parsed as { operation?: unknown; state?: unknown; action?: unknown; detail?: unknown }
+          : {};
         if (body.operation === "list") {
           const receipts = await listReceipts(userId);
           return json({ ok: true, receipts });
         }
+        if (body.operation !== undefined && body.operation !== "record") {
+          return json({ ok: false, error: "Unknown receipt operation. Nothing was recorded." }, 400);
+        }
         const state = body.state === "EXECUTED" ? "EXECUTED" : body.state === "PROPOSED" ? "PROPOSED" : null;
-        const action = (body.action || "").trim();
+        const action = typeof body.action === "string" ? body.action.trim() : "";
         if (!state || !action) return json({ ok: false, error: "A receipt needs a state and an action. Nothing was recorded." }, 400);
-        const receipt = await recordReceipt(userId, { state, action, detail: body.detail || "" });
+        const detail = typeof body.detail === "string" ? body.detail : "";
+        const receipt = await recordReceipt(userId, { state, action, detail });
         return json({ ok: true, receipt });
       },
     },
