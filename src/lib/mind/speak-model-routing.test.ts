@@ -66,6 +66,12 @@ describe("Speak answer routing", () => {
     assert.match(modelChoice?.reason ?? "", /Tool-capable model listed/);
     assert.equal(routing.inputLabel, "Local Handy");
     assert.equal(routing.outputLabel, "Browser speech");
+    const fallbackRouting = buildSpeakModelRouting({
+      logicRoutes: [], providerOptions: [], catalogs: [], effectiveProvider: "openrouter", modelTier: "Auto",
+      grokModel: null, providerModels: {}, voiceStages: { inputProvider: "xai", outputProvider: "openai", outputFallbackProvider: "browser" },
+      grokConfigured: true, liveProviders: { openai: true }, customProviders: [], freeOnly: false,
+    });
+    assert.equal(fallbackRouting.outputLabel, "OpenAI · browser fallback");
   });
 
   it("routes a Speak logic selection to the active bot without changing the global route", () => {
