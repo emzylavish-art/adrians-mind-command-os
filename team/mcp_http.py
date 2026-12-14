@@ -86,6 +86,7 @@ def make_handler(token, manifest, oauth=None):
         def _form_body(self):
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/x-www-form-urlencoded":
+                self.close_connection = True
                 self._send(415, {"error": "Content-Type must be application/x-www-form-urlencoded."})
                 return None
             content_lengths = self.headers.get_all("Content-Length", [])
@@ -132,6 +133,7 @@ def make_handler(token, manifest, oauth=None):
                 self._send(200, {})
                 return
             if path != "/mcp":
+                self.close_connection = True
                 self._send(404, {"error": "Not found."})
                 return
             auth = self.headers.get("Authorization", "")
@@ -144,6 +146,7 @@ def make_handler(token, manifest, oauth=None):
                 except OAuthError:
                     authorized = False
             if not authorized:
+                self.close_connection = True
                 self._send(401, {"error": "Unauthorized."}, headers={"WWW-Authenticate": 'Bearer realm="mind-mcp"'})
                 return
             content_lengths = self.headers.get_all("Content-Length", [])
@@ -158,14 +161,17 @@ def make_handler(token, manifest, oauth=None):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
+                self.close_connection = True
                 self._send(400, {"error": "Invalid Content-Length."})
                 return
             if length < 1 or length > MAX_BODY_BYTES:
+                self.close_connection = True
                 self._send(413 if length > MAX_BODY_BYTES else 400,
                            {"error": "Request body must be 1..1000000 bytes."})
                 return
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json":
+                self.close_connection = True
                 self._send(415, {"error": "Content-Type must be application/json."})
                 return
             try:
