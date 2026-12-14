@@ -1,0 +1,35 @@
+name: Nexus Blender and REA asset evidence
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  asset-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run existing offline REA scanner on dashboard source
+        run: |
+          mkdir -p "$RUNNER_TEMP/nexus-assets"
+          python3 tools/rea/rea.py src/components/mind/dashboard-3d --json --out "$RUNNER_TEMP/nexus-assets/rea-dashboard.json"
+          python3 tools/rea/rea.py src/lib/mind/dashboard --json --out "$RUNNER_TEMP/nexus-assets/rea-model.json"
+          python3 -m unittest discover -s tools/rea -p 'test_*.py'
+      - name: Install free Blender from runner distribution
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends blender python3-numpy
+          blender --version
+      - name: Build original reusable low-poly mesh in headless Blender
+        run: |
+          blender -b -t 2 --python-exit-code 1 --python scripts/dashboard/nexus-blender.py -- "$RUNNER_TEMP/nexus-assets"
+          test -s "$RUNNER_TEMP/nexus-assets/nexus-station-collar.glb"
+          test -s "$RUNNER_TEMP/nexus-assets/nexus-station-collar.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-blender-rea-${{ github.sha }}
+          path: ${{ runner.temp }}/nexus-assets
+          if-no-files-found: error

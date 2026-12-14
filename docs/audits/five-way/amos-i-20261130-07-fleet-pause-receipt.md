@@ -1,0 +1,9 @@
+# AMOS-I-20261130-07 — FLEET-PAUSE-RECEIPT
+
+Existing correction under AMOS-ORCH-001, independently reproduced by AMOS-V-20261130-08. Base bff5299aa2a9b85cd532289b6d6a7cddbc292702, fleet.ts blob fb06d11756738a7d68b786e004bf63cd66077eab. Dedicated #93 branch only. Not a second root issue or observed production incident.
+
+A matching late model receipt previously overwrote the latest paused state on success, known-unsent failure and uncertain failure. Preserve paused state while settling; keep exactly-once result and matching operation, clear only proven-unsent claim, retain uncertain claim, keep original cancellation/stop precedence. No schema migration or external request. Explicit resume after known settlement remains possible.
+
+Executed isolated V8 fixture using the exact fetched completeFleetModelStep, recordStep, advanceWithResult and hasUnresolvedRunOutcome function bodies (TypeScript annotations stripped mechanically). Baseline 11/14; candidate 14/14; ten repeated candidate suites 140/140. Three failures were precisely paused success, paused uncertain, paused known-unsent. Positive controls covered matching receipt, unresolved outcome, ordinary queue/wait, cancellation, halt, wrong provider/operation, duplicate receipt and unrelated run. New repository full-module tests exercise pause, resume, tick, and serialized reload. Full-module tests not locally executed; exact-head CI and independent verification pending. No hosted database, mounted browser, physical device, live provider or production test.
+
+Rollback: revert this single commit on the integration candidate before release, not a data/schema change. FLEET-CLAIM-FENCE (pre-dispatch context freshness) remains separately open; no claim of atomic external dispatch or recall. V-003 durable history and MAR-004 Build remain open.

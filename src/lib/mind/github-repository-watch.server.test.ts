@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { inspectGithubRepository } from "./github-repository-watch.server.ts";
+
+function fakeResponse(body: unknown, status = 200) {
+  return Response.json(body, { status, headers: { "content-type": "application/json" } });
+}
+function fixtures() {
+  const repo = {
+    full_name: "acme/owned-project", html_url: "https://github.com/acme/owned-project",
+    description: "A public project", default_branch: "main", stargazers_count: 10,
+    forks_count: 2, open_issues_count: 3, archived: false,
+    pushed_at: "2026-12-01T12:00:00Z", topics: ["research", "tools"],
+  };
+  const commits = [{
+    sha: "a".repeat(40), html_url: "https://github.com/acme/owned-project/commit/" + "a".repeat(40),
+    commit: { message: "Improve research evidence\n\nDetails", author: { date: "2026-12-01T12:00:00Z" } },
+  }];
+  const pulls = [{
+    number: 12, title: "Read-only research watcher", html_url: "https://github.com/acme/owned-project/pull/12",
+    updated_at: "2026-12-02T12:00:00Z", user: { login: "reviewer" }, draft: true,
+  }];
+  const issues = [
+    { number: 7, title: "Add tests", html_url: "https://github.com/acme/owned-project/issues/7", updated_at: "2026-12-03T12:00:00Z", user: { login: "contributor" } },
+    { number: 12, title: "Pull request item is excluded", html_url: "https://github.com/acme/owned-project/issues/12", pull_request: { url: "https://api.github.com/repos/acme/owned-project/pulls/12" } },
+  ];
+  const calls: string[] = [];
+  const saved: Array<{ owner: string; input: Record<string, unknown> }> = [];
+  const fetchImpl = async (url: string) => {
+    calls.push(url);
+    if (url.endsWith("/commits?per_page=8")) return fakeResponse(commits);
+    if (url.endsWith("/pulls?state=open&per_page=8")) return fakeResponse(pulls);
+    if (url.endsWith("/issues?state=open&per_page=8")) return fakeResponse(issues);
+    if (url === "https://api.github.com/repos/acme/owned-project") return fakeResponse(repo);
+    throw new Error("Unexpected URL");
+  };
+  const save = async (owner: string, input: Record<string, unknown>) => {
+    saved.push({ owner, input });
+    return { reportId: "saved-report", revision: saved.length };
+  };
+  const list = async () => ({ items: [], nextCursor: null });
+  return { fetchImpl, calls, saved, save, list };
+}
+
+test("GitHub repository research is read-only, source-backed, and saved to the verified owner's Research Library", async () => {
+  const f = fixtures();
+  const result = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
+    fetchImpl: f.fetchImpl,
+    save: f.save as never,
+    list: f.list as never,
+    now: () => new Date("2026-12-10T12:00:00.000Z"),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.owner, "acme");
+  assert.equal(result.repo, "owned-project");
+  assert.equal(f.calls.length, 4);
+  assert.ok(f.calls.every(url => url.startsWith("https://api.github.com/repos/acme/owned-project")));
+  assert.equal(f.saved.length, 1);
+  assert.equal(f.saved[0].owner, "mind-account-1");
+  assert.equal(f.saved[0].input.question, "GitHub repository watch: acme/owned-project");
+  assert.deepEqual(f.saved[0].input.tags, ["github-watch", "source-audit", "awaiting-execute"]);
+  assert.equal((f.saved[0].input.result as { route: { provider: string } }).route.provider, "github-public-api");
+  assert.equal(result.report?.persistence?.saved, true);
+  assert.equal(result.report?.evidence?.length, 4); // repository metadata, one commit, one pull, and one issue
+  assert.match(result.report?.summary ?? "", /No code was edited, merged, deployed, or executed/);
+});
+
+test("invalid and non-public repository identifiers fail before any network request", async () => {
+  const f = fixtures();
+  const result = await inspectGithubRepository({ repository: "https://github.com/acme/owned-project", accountOwnerId: "mind-account-1" }, {
+    fetchImpl: f.fetchImpl, save: f.save as never, list: f.list as never,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.saved.length, 0);
+});
+
+test("GitHub public API authentication, 404 and rate-limit errors do not create empty research reports", async () => {
+  for (const status of [401, 403, 404, 429]) {
+    const f = fixtures();
+    const result = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
+      fetchImpl: async () => fakeResponse({ message: "not available" }, status),
+      save: f.save as never, list: f.list as never,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(f.saved.length, 0);
+    assert.match(result.error ?? "", status === 404 ? /private or does not exist/ : status === 403 || status === 429 ? /rate limit or access policy/ : /HTTP 401/);
+  }
+});
+
+test("local OpenClaw synthesis is saved separately from inspected GitHub facts and only same-repository source URLs are retained", async () => {
+  const f = fixtures();
+  const result = await inspectGithubRepository({
+    repository: "acme/owned-project",
+    accountOwnerId: "mind-account-1",
+    analysis: "The local agent found a potential orchestration gap. This is a model-generated hypothesis.",
+    analysisModel: "local/qwen-fixture",
+    analysisRequestId: "gateway-request-1",
+    analysisSources: [
+      "https://github.com/acme/owned-project/blob/main/AGENTS.md",
+      "https://github.com/acme/owned-project/blob/main/src/agent.ts",
+      "https://example.com/not-github",
+      "https://github.com/other/repo/blob/main/secret.md",
+      "javascript:alert(1)",
+    ],
+  }, {
+    fetchImpl: f.fetchImpl, save: f.save as never, list: f.list as never,
+    now: () => new Date("2026-12-10T12:00:00.000Z"),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.report?.route?.provider, "openclaw-local");
+  assert.equal(result.report?.providerAnswer, "The local agent found a potential orchestration gap. This is a model-generated hypothesis.");
+  assert.equal(result.report?.route?.reportedModel, "local/qwen-fixture");
+  assert.equal(result.report?.route?.requestId, "gateway-request-1");
+  const localReferences = result.report?.evidence?.filter(source => source.providerId === "openclaw-local-reference") ?? [];
+  assert.equal(localReferences.length, 2);
+  assert.ok(localReferences.every(source => source.status === "discovered" && source.fetchedAt === null && source.contentHash === null));
+  assert.equal(result.report?.report?.findings.some(finding => finding.status === "provider-synthesis"), true);
+  assert.equal(result.report?.report?.uncertainties.some(line => /provider synthesis/i.test(line)), true);
+  assert.deepEqual(f.saved[0].input.tags, ["github-watch", "source-audit", "awaiting-execute", "openclaw-analysis"]);
+  assert.equal(f.saved[0].owner, "mind-account-1");
+});

@@ -1,0 +1,241 @@
+/** Shared speaker path for Direct, Orchestrator, and message-level Speak. */
+
+export type PcmFormat = { sampleRate: number; channels?: number };
+
+function decodeBase64(b64: string): Uint8Array {
+  if (typeof atob === "function") {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  return Uint8Array.from(Buffer.from(b64, "base64"));
+}
+
+export class SharedAudioOutput {
+  private ctx: AudioContext | null = null;
+  private sources: AudioBufferSourceNode[] = [];
+  private stopped = false;
+  private outputGain: GainNode | null = null;
+  private outputVolume = 1;
+  private pcmRate = 1;
+  private nextChunkAt = 0;
+  private generation = 0;
+  private playing = false;
+  private onEnded: (() => void) | null = null;
+  private htmlAudio: HTMLAudioElement | null = null;
+  private htmlFinish: (() => void) | null = null;
+  private clockListeners = new Set<(clock: { playing: boolean; current: number; duration: number }) => void>();
+
+  onClock(listener: (clock: { playing: boolean; current: number; duration: number }) => void): () => void {
+    this.clockListeners.add(listener);
+    listener(this.clock());
+    return () => this.clockListeners.delete(listener);
+  }
+
+  private clock() {
+    const audio = this.htmlAudio;
+    const duration = audio && Number.isFinite(audio.duration) ? audio.duration : 0;
+    return { playing: this.playing, current: audio?.currentTime ?? 0, duration };
+  }
+
+  private emitClock() {
+    const clock = this.clock();
+    for (const listener of this.clockListeners) listener(clock);
+  }
+
+  get isPlaying() {
+    return this.playing;
+  }
+
+  setEndedListener(listener: (() => void) | null) {
+    this.onEnded = listener;
+  }
+
+  setPcmRate(rate: number) {
+    if (Number.isFinite(rate)) this.pcmRate = Math.max(0.7, Math.min(1.5, rate));
+  }
+
+  setOutputVolume(level: number) {
+    if (!Number.isFinite(level)) return;
+    this.outputVolume = Math.max(0, Math.min(1, level));
+    if (this.outputGain) this.outputGain.gain.value = this.outputVolume;
+    if (this.htmlAudio) this.htmlAudio.volume = this.outputVolume;
+  }
+
+  private ensureCtx(sampleRate: number) {
+    if (this.ctx && this.ctx.state !== "closed") return this.ctx;
+    const Ctx = (globalThis as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
+      ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) throw new Error("This browser has no audio output.");
+    this.ctx = new Ctx({ sampleRate });
+    this.outputGain = this.ctx.createGain();
+    this.outputGain.gain.value = this.outputVolume;
+    this.outputGain.connect(this.ctx.destination);
+    return this.ctx;
+  }
+
+  /** Called from the Start conversation gesture so mobile browsers can unlock playback. */
+  async preparePlayback() {
+    const ctx = this.ensureCtx(24000);
+    if (ctx.state !== "running") await ctx.resume();
+  }
+
+  /** Stop buffered PCM playback immediately. */
+  stop() {
+    this.stopped = true;
+    this.generation++;
+    this.nextChunkAt = 0;
+    this.playing = false;
+    for (const source of this.sources) {
+      try {
+        source.stop();
+      } catch {
+        /* already stopped */
+      }
+    }
+    this.sources = [];
+  }
+
+  async playPcm16Base64(b64: string, format: PcmFormat = { sampleRate: 24000 }) {
+    const bytes = decodeBase64(b64);
+    return this.playPcm16(bytes, format);
+  }
+
+  async playPcm16(bytes: Uint8Array, format: PcmFormat = { sampleRate: 24000 }) {
+    this.stopped = false;
+    const sampleRate = format.sampleRate || 24000;
+    const ctx = this.ensureCtx(sampleRate);
+    const generation = this.generation;
+    if (ctx.state === "suspended") await ctx.resume();
+    if (generation !== this.generation) return;
+    const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
+    const samples = new Int16Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / 2));
+    const buffer = ctx.createBuffer(1, samples.length, sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = this.pcmRate;
+    source.connect(this.outputGain!);
+    this.sources.push(source);
+    this.playing = true;
+    await new Promise<void>((resolve) => {
+      source.onended = () => {
+        this.sources = this.sources.filter((item) => item !== source);
+        if (generation === this.generation && this.sources.length === 0) {
+          this.playing = false;
+          this.onEnded?.();
+          this.emitClock();
+        }
+        resolve();
+      };
+      try {
+        if (this.stopped) {
+          resolve();
+          return;
+        }
+        const start = Math.max(this.nextChunkAt, ctx.currentTime);
+        source.start(start);
+        this.nextChunkAt = start + buffer.duration / this.pcmRate;
+        this.emitClock();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  async playMpegBase64(b64: string, options?: { rate?: number; volume?: number }) {
+    this.stopped = false;
+    if (typeof document !== "undefined") {
+      document.querySelectorAll("audio").forEach((element) => {
+        try {
+          element.pause();
+        } catch {
+          /* another player already stopped */
+        }
+      });
+    }
+    if (typeof window !== "undefined") window.speechSynthesis?.cancel();
+    const bytes = decodeBase64(b64);
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: "audio/mpeg" });
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    if (options?.rate && Number.isFinite(options.rate)) audio.playbackRate = Math.min(1.5, Math.max(0.7, options.rate));
+    audio.volume = options?.volume != null && Number.isFinite(options.volume) ? Math.min(this.outputVolume, Math.max(0, options.volume)) : this.outputVolume;
+    this.htmlAudio = audio;
+    this.playing = true;
+    this.emitClock();
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        this.playing = false;
+        if (this.htmlAudio === audio) this.htmlAudio = null;
+        this.htmlFinish = null;
+        URL.revokeObjectURL(url);
+        this.onEnded?.();
+        this.emitClock();
+        resolve();
+      };
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        this.playing = false;
+        if (this.htmlAudio === audio) this.htmlAudio = null;
+        this.htmlFinish = null;
+        URL.revokeObjectURL(url);
+        this.emitClock();
+        reject(err);
+      };
+      this.htmlFinish = finish;
+      if (this.stopped) {
+        finish();
+        return;
+      }
+      audio.onended = finish;
+      audio.ontimeupdate = () => this.emitClock();
+      audio.onerror = () => fail(new Error("The browser blocked playback."));
+      audio.onerror = () => fail(new Error("The browser blocked playback."));
+      const played = audio.play();
+      if (!played || typeof (played as Promise<void>).catch !== "function") {
+        fail(new Error("The browser blocked playback."));
+        return;
+      }
+      void (played as Promise<void>).catch((err) => fail(err instanceof Error ? err : new Error("The browser blocked playback.")));
+    });
+  }
+
+  stopHtmlAudio() {
+    const audio = this.htmlAudio;
+    const finish = this.htmlFinish;
+    if (audio) {
+      try {
+        audio.onended = null;
+        audio.onerror = null;
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      } catch {
+        /* ignore */
+      }
+      this.htmlAudio = null;
+    }
+    // Always resolve a pending playMpeg await so Speaking can clear.
+    finish?.();
+    this.htmlFinish = null;
+  }
+
+  /** Hard cut used for barge-in / mic stop / Speak cancel. */
+  interrupt() {
+    this.stop();
+    this.stopHtmlAudio();
+    this.playing = false;
+    this.emitClock();
+  }
+}
+
+export const sharedAudioOutput = new SharedAudioOutput();
