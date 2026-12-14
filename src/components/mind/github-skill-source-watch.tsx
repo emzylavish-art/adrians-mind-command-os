@@ -134,7 +134,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
     setNotice("");
     for (const controller of running.current.values()) controller.abort();
     running.current.clear();
-    if (!ownerKey || watches.length) return;
+    if (!ownerKey || watchesRef.current.length) return;
     // One-time migration from the old device-local watch list into the account workspace.
     try {
       const raw = storage.getItem(LEGACY_STORAGE_KEY);
@@ -170,11 +170,11 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
       return copy;
     });
     setNotice("Saved drafts confirmed. Their exact upstream commits are now recorded as imported.");
-  }, [savedDraftVersions.join("|"), watches, pending, persist]);
+  }, [savedDraftVersionsKey, watches, pending, persist]);
 
   const fingerprint = JSON.stringify(watches.map(watch => [sourceKey(watch), watch.importedCommit, watch.latestCommit, watch.autoCheck]));
   useEffect(() => {
-    if (!ownerKey || !watches.length) return;
+    if (!ownerKey || fingerprint === "[]") return;
     let disposed = false;
     const refresh = () => {
       if (disposed) return;
@@ -189,8 +189,8 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
     return () => {
       disposed = true;
       window.clearInterval(interval);
-      for (const controller of running.current.values()) controller.abort();
-      running.current.clear();
+      for (const controller of activeRuns.values()) controller.abort();
+      activeRuns.clear();
     };
   }, [ownerKey, fingerprint, check]);
 
