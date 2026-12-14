@@ -180,11 +180,26 @@ for (const [width, height, rootPercent] of viewports) {
         }
         const routeIndicator = page.locator("#chat-thread .chat-route-indicator");
         const nextGuesses = page.locator("#chat-thread .next-guesses");
+        const transcriptPane = page.locator("#chat-thread .transcript-pane");
         const threadSection = page.locator("#chat-thread > section");
         const sectionBounds = await threadSection.boundingBox();
+        const transcriptBounds = await transcriptPane.boundingBox();
+        if (await nextGuesses.count()) {
+          const insideTranscript = await nextGuesses.evaluate((node) => Boolean(node.closest(".transcript-pane")));
+          assert(!insideTranscript, "Follow-up suggestions must stay outside the scrollable transcript.");
+        }
         if (sectionBounds && sectionBounds.height <= 560) {
           assert(!(await nextGuesses.isVisible()),
             `Optional follow-up suggestions should hide when chat height is constrained (${sectionBounds.height}px) at ${width}x${height} with ${rootPercent}% text scale.`);
+        }
+        if (await routeIndicator.isVisible() && transcriptBounds) {
+          const routeBounds = await routeIndicator.boundingBox();
+          assert(routeBounds && routeBounds.y + routeBounds.height <= transcriptBounds.y + 1,
+            `Execution status must end before the transcript viewport at ${width}x${height} with ${rootPercent}% text scale.`);
+        }
+        if (width >= 768 && height >= 600 && rootPercent >= 200 && sectionBounds && sectionBounds.height <= 560) {
+          assert(transcriptBounds && transcriptBounds.height >= 120,
+            `Keep at least 120px of transcript viewport at enlarged text scale; got ${transcriptBounds?.height ?? "missing"}px.`);
         }
         if (await routeIndicator.isVisible() && await nextGuesses.isVisible()) {
           const [routeBounds, suggestionBounds] = await Promise.all([routeIndicator.boundingBox(), nextGuesses.boundingBox()]);
