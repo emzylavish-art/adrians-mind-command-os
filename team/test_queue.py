@@ -28,6 +28,34 @@ class DurableQueueTests(unittest.TestCase):
         self.assertEqual(completed["status"], "succeeded")
         self.assertEqual(agent_queue.decode_job(completed)["result"], {"files": 4})
 
+    def test_enqueue_idempotency_returns_existing_job_for_same_request(self):
+        first = agent_queue.enqueue(
+            self.db, "send notification", {"channel": "ops", "message": "ready"},
+            idempotency_key="notification-2026-01",
+        )
+        retry = agent_queue.enqueue(
+            self.db, "send notification", {"message": "ready", "channel": "ops"},
+            idempotency_key="notification-2026-01",
+        )
+        self.assertEqual(first["id"], retry["id"])
+        with agent_queue.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+
+    def test_enqueue_idempotency_rejects_key_reuse_with_different_payload(self):
+        agent_queue.enqueue(self.db, "send notification", {"message": "first"}, idempotency_key="same-key")
+        with self.assertRaisesRegex(ValueError, "different task or payload"):
+            agent_queue.enqueue(self.db, "send notification", {"message": "second"}, idempotency_key="same-key")
+        with self.assertRaisesRegex(ValueError, "different task or payload"):
+            agent_queue.enqueue(self.db, "delete record", {"message": "first"}, idempotency_key="same-key")
+        with agent_queue.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+
+    def test_enqueue_idempotency_key_is_validated(self):
+        for key in ("", "  ", "x" * 256, "bad\\nkey", 42):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    agent_queue.enqueue(self.db, "task", {}, idempotency_key=key)
+
     def test_failure_requeues_with_backoff_then_terminal_after_attempt_limit(self):
         queued = agent_queue.enqueue(self.db, "retry task", {}, max_attempts=2)
         with patch.object(agent_queue.time, "time", return_value=1000.0):
@@ -212,6 +240,7 @@ class DurableQueueTests(unittest.TestCase):
             columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
             self.assertIn("claim_token", columns)
             self.assertIn("available_at", columns)
+            self.assertIn("idempotency_key", columns)
             self.assertEqual(conn.execute("SELECT task FROM jobs WHERE id='legacy-1'").fetchone()[0], "preserve")
         with agent_queue.connect(self.db) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs WHERE id='legacy-1'").fetchone()[0], 1)
