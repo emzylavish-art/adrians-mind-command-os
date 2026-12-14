@@ -8,7 +8,7 @@ const limitLabels: Array<[LimitKey,string]> = [["dailyLimitMicros","Daily budget
 type ScopeRow = { name: string; dollars: string };
 type PriceRow = { provider: string; model: string; dollars: string; expiresAt: string; note: string };
 const field = "min-h-11 w-full rounded-panel border border-line bg-bg px-2";
-export function FinancialControls({ compact = false }: { compact?: boolean } = {}) {
+export function FinancialControls({ compact = false, ownerId }: { compact?: boolean; ownerId: string }) {
   const instanceId = useId();
   const titleId = `financial-controls-title-${instanceId}`;
   const dailyBudgetId = `financial-daily-budget-${instanceId}`;
