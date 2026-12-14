@@ -188,3 +188,22 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
     display: none !important;
   }
 }
+
+/* At 200% text size on a desktop/tablet-height viewport, protect a useful
+   transcript viewport by compacting the status chip and capping the draft. */
+@media (min-width: 768px) and (min-height: 600px) {
+  @container chat-pane (max-height: 560px) {
+    #mind-workspace #chat-thread .chat-route-indicator {
+      margin-top: 4px !important;
+      padding-block: 4px !important;
+    }
+    #mind-workspace #chat-thread form.thread-composer {
+      max-height: min(52%, 280px) !important;
+      padding: 8px !important;
+    }
+    #mind-workspace #chat-thread .transcript-pane {
+      min-height: 7.5rem !important;
+      flex: 1 1 7.5rem !important;
+    }
+  }
+}
