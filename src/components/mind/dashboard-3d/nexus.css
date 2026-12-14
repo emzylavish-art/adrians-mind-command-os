@@ -415,26 +415,25 @@
 .nexus-worlds-table th:last-child,.nexus-worlds-table td:last-child { text-align: right; white-space: nowrap; }
 
 /* Strict three-token geometry, border and readable telemetry system. */
-.nexus-root :where([class*="nexus-"],[class*="nxa-"],button,input,select,textarea,summary) {
-  border-color:var(--nexus-border-subtle);
-  border-radius:var(--nexus-radius-control);
+.nexus-root, .nexus-root * {
+  border-color: var(--nexus-border-subtle) !important;
+  border-radius: var(--nexus-radius-control) !important;
 }
-.nexus-root :where(.nexus-frame,.nexus-panel,.nexus-scene,.nexus-scene-message,.nexus-stat,.nexus-2d-fallback,.nexus-2d-stage,.nexus-weather-tile,.nexus-knowledge-tile,.nexus-bottom-telemetry>button,.nexus-freshness-drawer,.nexus-operations-chart,.nexus-operations-visibility,.nexus-telemetry-table-wrap,.nxa-hero,.nxa-card,.nxa-summary>div,.nxa-projection,.nxa-matrix-shell,.nxa-matrix-scroll,.nexus-emblem) {
-  border-radius:var(--nexus-radius-control);
+.nexus-root :where(.nexus-frame,.nexus-panel,.nexus-scene,.nexus-scene-message,.nexus-stat,.nexus-2d-fallback,.nexus-2d-stage,.nexus-weather-tile,.nexus-knowledge-tile,.nexus-bottom-telemetry>button,.nexus-freshness-drawer,.nexus-operations-chart,.nexus-operations-visibility,.nexus-telemetry-table-wrap,.nexus-inspector-metric,.nexus-persistence--compact,.nxa-hero,.nxa-card,.nxa-summary>div,.nxa-projection,.nxa-matrix-shell,.nxa-matrix-scroll,.nexus-emblem) {
+  border-radius: var(--nexus-radius-panel) !important;
 }
 .nexus-root :where(.nexus-tag,.nexus-status-pill,.nexus-world-badge,.nexus-live-dot,.nexus-indicator,.nexus-table-state i,.nexus-chart-legend i,.nexus-visibility-track,.nexus-favorites button span,.nexus-2d-directory button>i,.nexus-list-content-toggle,.nexus-list-content-toggle button) {
-  border-radius:var(--nexus-radius-control);
-}
-.nexus-root :where(.nexus-kicker,.nexus-small,.nexus-micro,.nexus-scene-hint,.nexus-sector-nav small,.nexus-chart-legend,.nexus-table-state,.nexus-visibility-list button>small,.nexus-bottom-telemetry button>small,.nxa-eyebrow,.nxa-dimensions small,.nxa-dim-id,.nxa-inspector dt,.nxa-inspector dd,.nxa-compare-header,.nxa-compare-row small,.nxa-history-chart small,.nxa-legend,.nxa-quick-grid small,.nxa-quick-grid span,.nxa-dependencies small,.nxa-matrix-scroll small) {
-  font-size: 11px !important;
+  border-radius: var(--nexus-radius-pill) !important;
 }
 .nexus-root button:hover,.nexus-root .nexus-action:hover {
-  border-color:var(--nexus-border-subtle);
+  border-color: var(--nexus-border-hover) !important;
 }
 .nexus-root :where(button[aria-pressed="true"],[aria-selected="true"]) {
-  border-color:var(--nexus-border-subtle);
+  border-color: var(--nexus-border-active) !important;
 }
-
-.nexus-root :where(small,label,time,.nxa-dimensions em,.nxa-matrix-shell summary span,.nxa-dependencies p) {
+.nexus-root :where(small,label,time,.nexus-kicker,.nexus-small,.nexus-micro,.nexus-scene-top,.nexus-scene-footer,.nexus-scene-hint,.nexus-sector-nav small,.nexus-chart-legend,.nexus-table-state,.nexus-visibility-list button>small,.nexus-bottom-telemetry button>small,.nexus-2d-head span,.nexus-2d-directory button>small,.nxa-eyebrow,.nxa-dimensions small,.nxa-dimensions em,.nxa-dim-id,.nxa-inspector dt,.nxa-inspector dd,.nxa-compare-header,.nxa-compare-row small,.nxa-history-chart small,.nxa-legend,.nxa-quick-grid small,.nxa-quick-grid span,.nxa-dependencies small,.nxa-dependencies p,.nxa-matrix-scroll small,.nxa-matrix-shell summary span) {
+  font-size: 11px !important;
+}
+.nexus-root :where(.nexus-node-label,.nexus-capabilities>div>span,.nexus-queue-counts>div,.nxa-dependencies button,.nxa-record-links button,.nxa-matrix-chips button,.nxa-matrix-scroll th button,.nxa-model-table button,.nxa-timeline>div:nth-child(2)>button) {
   font-size: 11px !important;
 }
