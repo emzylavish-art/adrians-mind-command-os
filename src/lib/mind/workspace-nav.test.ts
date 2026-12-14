@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { WORKSPACE_ROUTE_LINKS } from "./workspace-nav.ts";
+import { buildIntentCatalog } from "../intent/catalog.ts";
 
 describe("workspace-nav", () => {
   it("keeps Explore, Dashboard, Research, Social, and the GPT wrapper available from the Workspace navigation", () => {
@@ -16,7 +17,7 @@ describe("workspace-nav", () => {
     assert.equal(dashboard.label, "Dashboard");
     assert.equal(dashboard.href, "/dashboard");
     assert.ok(research, "Research workspace route link missing");
-    assert.equal(research.label, "Research");
+    assert.equal(research.label, "Research website");
     assert.equal(research.href, "/research");
     assert.ok(social, "Social workspace route link missing");
     assert.equal(social.label, "Social");
@@ -24,5 +25,18 @@ describe("workspace-nav", () => {
     assert.ok(wrapper, "GPT wrapper workspace route link missing");
     assert.equal(wrapper.label, "GPT wrapper");
     assert.equal(wrapper.href, "/gpt-wrapper");
+  });
+
+  it("routes the unqualified Research command internally and reserves Research website for the external route", () => {
+    const catalog = buildIntentCatalog();
+    const internal = catalog.find((item) => item.action.type === "view" && item.action.view === "research");
+    const external = catalog.find((item) => item.action.type === "route" && item.action.href === "/research");
+
+    assert.ok(internal);
+    assert.ok(external);
+    assert.ok(internal.aliases.includes("research"));
+    assert.ok(external.aliases.includes("research website"));
+    assert.ok(!external.aliases.includes("research"));
+    assert.equal(external.label, "Open Research website");
   });
 });
