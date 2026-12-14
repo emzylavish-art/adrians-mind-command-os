@@ -128,7 +128,7 @@ async function auditState(page, viewportName, theme, label, report, fixtureName)
         help: violation.help,
         nodes: violation.nodes.length,
         targets: violation.nodes.map((node) => node.target),
-        details: violation.nodes.map((node) => ({ target: node.target, failureSummary: node.failureSummary })),
+        details: violation.nodes.map((node) => ({ target: node.target, html: node.html.slice(0, 500), failureSummary: node.failureSummary, any: node.any.map((check) => ({ message: check.message, data: check.data })), all: node.all.map((check) => ({ message: check.message, data: check.data })) })),
       })),
     },
     ...(beforeAccessibility.length ? { diagnostics: { buildSaveStyle: { beforeAccessibility, afterAccessibility } } } : {}),
@@ -142,6 +142,17 @@ async function openView(page, label, needsMore = false) {
       const isOpen = await summary.evaluate((element) => element.parentElement?.hasAttribute("open") ?? false);
       if (!isOpen) await summary.click();
     }
+  }
+  if (needsMore) {
+    const more = page.locator("aside").getByRole("button", { name: "More", exact: true });
+    if (!(await more.count())) throw new Error("More navigation control not found.");
+    await more.click();
+    const panel = page.getByTestId("nav-more-panel");
+    await panel.waitFor({ state: "visible", timeout: 10_000 });
+    const destinationButton = panel.getByRole("button", { name: label, exact: true }).first();
+    if (!(await destinationButton.count())) throw new Error(`More navigation destination not found: ${label}`);
+    await destinationButton.click();
+    return;
   }
   const button = page.locator("aside").getByRole("button", { name: label, exact: true }).first();
   if (!(await button.count())) throw new Error(`Navigation control not found: ${label}`);
