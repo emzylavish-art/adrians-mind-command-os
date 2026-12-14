@@ -39,6 +39,10 @@ def connect(db_path):
         );
         CREATE INDEX IF NOT EXISTS idx_jobs_claim
         ON jobs(status, created_at, lease_until);
+        CREATE INDEX IF NOT EXISTS idx_jobs_due
+        ON jobs(status, available_at, created_at);
+        CREATE INDEX IF NOT EXISTS idx_jobs_lease_expiry
+        ON jobs(status, lease_until);
     """)
     # Serialize additive schema migration after sqlite3.executescript has run.
     try:
@@ -133,6 +137,31 @@ def claim(db_path, worker_id, lease_seconds=120):
         conn.close()
 
 
+def renew(db_path, job_id, worker_id, claim_token, lease_seconds=120):
+    """Extend only a live claim held by this worker and exact claim token."""
+    if not isinstance(claim_token, str) or not claim_token:
+        raise ValueError("claim_token is required")
+    if not isinstance(lease_seconds, int) or not 5 <= lease_seconds <= 3600:
+        raise ValueError("lease_seconds must be between 5 and 3600")
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        cursor = conn.execute(
+            """UPDATE jobs SET lease_until=?,updated_at=?
+               WHERE id=? AND status='claimed' AND worker_id=? AND claim_token=?
+                 AND lease_until >= ? AND attempts >= 1 AND attempts <= max_attempts""",
+            (now + lease_seconds, now, job_id, worker_id, claim_token, now),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("job lease is no longer owned by this worker")
+        row = conn.execute(
+            """SELECT id,task,payload_json,status,created_at,updated_at,available_at,
+                      attempts,max_attempts,worker_id,lease_until,result_json,error
+               FROM jobs WHERE id=?""", (job_id,)
+        ).fetchone()
+        return dict(row)
+
+
 def finish(db_path, job_id, worker_id, result, claim_token=None):
     """Finish only this exact claim incarnation while its lease is valid.
 
@@ -225,6 +254,11 @@ def main():
     take = sub.add_parser("claim")
     take.add_argument("--worker", required=True)
     take.add_argument("--lease-seconds", type=int, default=120)
+    heartbeat = sub.add_parser("renew")
+    heartbeat.add_argument("--id", required=True)
+    heartbeat.add_argument("--worker", required=True)
+    heartbeat.add_argument("--claim-token", required=True)
+    heartbeat.add_argument("--lease-seconds", type=int, default=120)
     done = sub.add_parser("complete")
     done.add_argument("--id", required=True)
     done.add_argument("--worker", required=True)
@@ -244,6 +278,8 @@ def main():
             item = enqueue(args.db, args.task, json.loads(args.payload), args.max_attempts)
         elif args.command == "claim":
             item = claim(args.db, args.worker, args.lease_seconds)
+        elif args.command == "renew":
+            item = renew(args.db, args.id, args.worker, args.claim_token, args.lease_seconds)
         elif args.command == "complete":
             item = finish(args.db, args.id, args.worker, json.loads(args.result), args.claim_token)
         elif args.command == "fail":
