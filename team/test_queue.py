@@ -292,6 +292,34 @@ class DurableQueueTests(unittest.TestCase):
         with agent_queue.connect(self.db) as conn:
             self.assertEqual(conn.execute("SELECT claim_token FROM jobs WHERE id=?", (queued["id"],)).fetchone()[0], claimed["claim_token"])
 
+    def test_durable_cancel_marks_queued_and_claimed_jobs_and_excludes_them(self):
+        queued = agent_queue.enqueue(self.db, "cancel before claim", {})
+        cancelled = agent_queue.cancel(self.db, queued["id"], "operator stop")
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertEqual(agent_queue.check_job(self.db, queued["id"])["status"], "cancelled")
+        self.assertIsNone(agent_queue.claim(self.db, "worker-a"))
+        claimed_job = agent_queue.enqueue(self.db, "cancel during run", {})
+        claimed = agent_queue.claim(self.db, "worker-a")
+        cancelled_claim = agent_queue.cancel(self.db, claimed_job["id"], "stop active task")
+        self.assertEqual(cancelled_claim["status"], "cancelled")
+        with self.assertRaisesRegex(ValueError, "not claimed"):
+            agent_queue.finish(self.db, claimed_job["id"], "worker-a", {}, claimed["claim_token"])
+        self.assertEqual(agent_queue.list_jobs(self.db, status="cancelled")[0]["id"], claimed_job["id"])
+
+    def test_final_failure_enters_dead_letter_and_can_be_replayed_once(self):
+        queued = agent_queue.enqueue(self.db, "poison job", {}, max_attempts=1)
+        claimed = agent_queue.claim(self.db, "worker-a")
+        failed = agent_queue.fail(self.db, queued["id"], "worker-a", "permanent failure", claimed["claim_token"])
+        self.assertEqual(failed["status"], "failed")
+        dead = agent_queue.list_dead_letters(self.db)
+        self.assertEqual([row["id"] for row in dead], [queued["id"]])
+        replayed = agent_queue.replay_dead_letter(self.db, queued["id"])
+        self.assertEqual(replayed["status"], "queued")
+        self.assertEqual(replayed["attempts"], 0)
+        self.assertEqual(agent_queue.list_dead_letters(self.db), [])
+        with self.assertRaisesRegex(ValueError, "not an active dead letter"):
+            agent_queue.replay_dead_letter(self.db, queued["id"])
+
     def test_expired_final_lease_becomes_failed(self):
         queued = agent_queue.enqueue(self.db, "last attempt", {}, max_attempts=1)
         claimed = agent_queue.claim(self.db, "worker-a", lease_seconds=5)

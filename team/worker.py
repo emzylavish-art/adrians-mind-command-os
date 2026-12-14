@@ -109,11 +109,17 @@ def process_one(db, worker_id, lease_seconds):
         request = normalize_request(payload)
         heartbeat_interval = max(1, lease_seconds // 3)
         def heartbeat():
+            current = queue_call(db, "check", ["--id", job["id"]])
+            if current is None or current.get("status") == "cancelled":
+                raise RuntimeError("Job cancellation requested; child process must stop.")
             return queue_call(db, "renew", [
                 "--id", job["id"], "--worker", worker_id,
                 "--claim-token", job["claim_token"],
                 "--lease-seconds", str(lease_seconds),
             ])
+        current = queue_call(db, "check", ["--id", job["id"]])
+        if current is None or current.get("status") == "cancelled":
+            return {"status": "cancelled", "job_id": job["id"]}
         result = execute(request, heartbeat=heartbeat, heartbeat_interval=heartbeat_interval)
         done = queue_call(db, "complete", [
             "--id", job["id"], "--worker", worker_id,
@@ -121,6 +127,12 @@ def process_one(db, worker_id, lease_seconds):
         ])
         return {"status": "succeeded", "job_id": job["id"], "result": done.get("result")}
     except Exception as exc:
+        try:
+            current = queue_call(db, "check", ["--id", job["id"]])
+            if current is not None and current.get("status") == "cancelled":
+                return {"status": "cancelled", "job_id": job["id"], "reason": current.get("cancel_reason")}
+        except Exception:
+            pass
         try:
             failed = queue_call(db, "fail", [
                 "--id", job["id"], "--worker", worker_id,

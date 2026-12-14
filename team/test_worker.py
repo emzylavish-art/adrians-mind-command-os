@@ -58,6 +58,22 @@ class WorkerTests(unittest.TestCase):
                 worker.execute({"operation": "invoke"}, heartbeat=lost_lease, heartbeat_interval=1)
             child.terminate.assert_called_once()
 
+    def test_worker_stops_and_records_cancelled_job_when_cancelled_during_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "jobs.sqlite3"
+            queued = worker.queue_call(db, "enqueue", [
+                "--task", "cancel active worker", "--payload", '{"tool_id":"team.health","input":{}}',
+            ])
+            def cancel_during_execute(request, heartbeat=None, heartbeat_interval=30):
+                worker.queue_call(db, "cancel", ["--id", queued["id"], "--reason", "operator stop"])
+                if heartbeat:
+                    heartbeat()
+                raise AssertionError("heartbeat should stop cancelled execution")
+            with patch.object(worker, "execute", side_effect=cancel_during_execute):
+                outcome = worker.process_one(db, "cancel-worker", 120)
+            self.assertEqual(outcome["status"], "cancelled")
+            self.assertEqual(worker.queue_call(db, "check", ["--id", queued["id"]])["status"], "cancelled")
+
     def test_idle_queue_returns_idle(self):
         with tempfile.TemporaryDirectory() as tmp:
             outcome = worker.process_one(Path(tmp) / "empty.sqlite3", "test-worker", 120)

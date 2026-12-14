@@ -40,6 +40,10 @@ def connect(db_path):
         );
         CREATE INDEX IF NOT EXISTS idx_jobs_claim
         ON jobs(status, created_at, lease_until);
+        CREATE TABLE IF NOT EXISTS dead_letters (
+            job_id TEXT PRIMARY KEY, dead_lettered_at REAL NOT NULL, reason TEXT NOT NULL,
+            replay_count INTEGER NOT NULL DEFAULT 0, replayed_at REAL
+        );
     """)
     # Serialize additive schema migration after sqlite3.executescript has run.
     try:
@@ -52,6 +56,10 @@ def connect(db_path):
             connection.execute("UPDATE jobs SET available_at=updated_at")
         if "idempotency_key" not in columns:
             connection.execute("ALTER TABLE jobs ADD COLUMN idempotency_key TEXT")
+        if "cancelled_at" not in columns:
+            connection.execute("ALTER TABLE jobs ADD COLUMN cancelled_at REAL")
+        if "cancel_reason" not in columns:
+            connection.execute("ALTER TABLE jobs ADD COLUMN cancel_reason TEXT")
         connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_idempotency ON jobs(idempotency_key) WHERE idempotency_key IS NOT NULL")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_due ON jobs(status, available_at, created_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_lease_expiry ON jobs(status, lease_until)")
@@ -128,12 +136,15 @@ def claim(db_path, worker_id, lease_seconds=120):
         conn.execute(
             """UPDATE jobs SET status='failed',worker_id=NULL,claim_token=NULL,lease_until=NULL,
                error=COALESCE(error,'Lease expired after final attempt'),updated_at=?
-               WHERE status='claimed' AND lease_until < ? AND attempts >= max_attempts""",
+               WHERE status='claimed' AND lease_until < ? AND attempts >= max_attempts AND cancelled_at IS NULL""",
             (now, now),
         )
+        conn.execute("""INSERT OR IGNORE INTO dead_letters(job_id,dead_lettered_at,reason)
+                       SELECT id,updated_at,COALESCE(error,'Lease expired after final attempt')
+                       FROM jobs WHERE status='failed' AND attempts >= max_attempts AND cancelled_at IS NULL""")
         row = conn.execute(
             """SELECT * FROM jobs
-               WHERE attempts < max_attempts AND
+               WHERE attempts < max_attempts AND cancelled_at IS NULL AND
                  ((status='queued' AND available_at <= ?) OR (status='claimed' AND lease_until < ?))
                ORDER BY available_at ASC, created_at ASC LIMIT 1""",
             (now, now),
@@ -170,7 +181,8 @@ def renew(db_path, job_id, worker_id, claim_token, lease_seconds=120):
         cursor = conn.execute(
             """UPDATE jobs SET lease_until=?,updated_at=?
                WHERE id=? AND status='claimed' AND worker_id=? AND claim_token=?
-                 AND lease_until >= ? AND attempts >= 1 AND attempts <= max_attempts""",
+                 AND lease_until >= ? AND attempts >= 1 AND attempts <= max_attempts
+                 AND cancelled_at IS NULL""",
             (now + lease_seconds, now, job_id, worker_id, claim_token, now),
         )
         if cursor.rowcount != 1:
@@ -200,7 +212,7 @@ def finish(db_path, job_id, worker_id, result, claim_token=None):
                worker_id=NULL,claim_token=NULL,lease_until=NULL,error=NULL
                WHERE id=? AND status='claimed' AND worker_id=? AND claim_token=?
                  AND lease_until >= ? AND attempts >= 1
-                 AND attempts <= max_attempts""",
+                 AND attempts <= max_attempts AND cancelled_at IS NULL""",
             (json.dumps(result), now, job_id, worker_id, claim_token, now),
         )
         if cursor.rowcount != 1:
@@ -226,24 +238,79 @@ def fail(db_path, job_id, worker_id, error, claim_token=None):
                    error=?,updated_at=?,worker_id=NULL,claim_token=NULL,lease_until=NULL
                WHERE id=? AND status='claimed' AND worker_id=? AND claim_token=?
                  AND lease_until >= ? AND attempts >= 1
-                 AND attempts <= max_attempts""",
+                 AND attempts <= max_attempts AND cancelled_at IS NULL""",
             (now, now, str(error)[:2000], now, job_id, worker_id, claim_token, now),
         )
         if cursor.rowcount != 1:
             raise ValueError("job is not claimed by this worker")
         updated = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+        if updated["status"] == "failed":
+            conn.execute("""INSERT INTO dead_letters(job_id,dead_lettered_at,reason,replay_count,replayed_at)
+                           VALUES(?,?,?,?,NULL) ON CONFLICT(job_id) DO UPDATE SET
+                           dead_lettered_at=excluded.dead_lettered_at,reason=excluded.reason,replayed_at=NULL""",
+                         (job_id, now, str(error)[:2000], 0))
     return updated
 
 
+def cancel(db_path, job_id, reason="Cancelled by operator"):
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            raise ValueError("job not found")
+        if row["cancelled_at"] is not None:
+            result = dict(row)
+            result["status"] = "cancelled"
+            return result
+        if row["status"] not in {"queued", "claimed"}:
+            raise ValueError("only queued or claimed jobs can be cancelled")
+        conn.execute("UPDATE jobs SET cancelled_at=?,cancel_reason=?,updated_at=?,worker_id=NULL,claim_token=NULL,lease_until=NULL WHERE id=? AND cancelled_at IS NULL AND status IN ('queued','claimed')", (now, str(reason)[:1000], now, job_id))
+        result = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+        result["status"] = "cancelled"
+        return result
+
+
+def check_job(db_path, job_id):
+    job = get_job(db_path, job_id)
+    if job and job.get("cancelled_at") is not None:
+        job["status"] = "cancelled"
+    return job
+
+
+def list_dead_letters(db_path, limit=100):
+    if not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise ValueError("limit must be between 1 and 1000")
+    with connect(db_path) as conn:
+        rows = conn.execute("""SELECT j.*,d.dead_lettered_at,d.reason AS dead_letter_reason,d.replay_count,d.replayed_at
+                              FROM dead_letters d JOIN jobs j ON j.id=d.job_id
+                              WHERE d.replayed_at IS NULL ORDER BY d.dead_lettered_at DESC LIMIT ?""", (limit,)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def replay_dead_letter(db_path, job_id):
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        row = conn.execute("SELECT j.status,d.replayed_at FROM jobs j JOIN dead_letters d ON d.job_id=j.id WHERE j.id=?", (job_id,)).fetchone()
+        if row is None or row["replayed_at"] is not None or row["status"] != "failed":
+            raise ValueError("job is not an active dead letter")
+        conn.execute("UPDATE jobs SET status='queued',attempts=0,available_at=?,error=NULL,updated_at=?,worker_id=NULL,claim_token=NULL,lease_until=NULL WHERE id=? AND status='failed'", (now, now, job_id))
+        conn.execute("UPDATE dead_letters SET replayed_at=?,replay_count=replay_count+1 WHERE job_id=?", (now, job_id))
+        return dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+
 def list_jobs(db_path, status=None, limit=100):
-    if status and status not in {"queued", "claimed", "succeeded", "failed"}:
+    if status and status not in {"queued", "claimed", "succeeded", "failed", "cancelled"}:
         raise ValueError("invalid status")
     if not isinstance(limit, int) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
     columns = "id,task,payload_json,status,created_at,updated_at,available_at,attempts,max_attempts,worker_id,lease_until,result_json,error,idempotency_key"
     with connect(db_path) as conn:
-        if status:
-            rows = conn.execute(f"SELECT {columns} FROM jobs WHERE status=? ORDER BY created_at DESC LIMIT ?",
+        if status == "cancelled":
+            rows = conn.execute(f"SELECT {columns} FROM jobs WHERE cancelled_at IS NOT NULL ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        elif status:
+            rows = conn.execute(f"SELECT {columns} FROM jobs WHERE status=? AND cancelled_at IS NULL ORDER BY created_at DESC LIMIT ?",
                                 (status, limit)).fetchall()
         else:
             rows = conn.execute(f"SELECT {columns} FROM jobs ORDER BY created_at DESC LIMIT ?",
@@ -254,6 +321,8 @@ def list_jobs(db_path, status=None, limit=100):
 def decode_job(job, *, include_claim_token=False):
     if job is None:
         return None
+    if job.get("cancelled_at") is not None:
+        job["status"] = "cancelled"
     if not include_claim_token:
         job.pop("claim_token", None)
     job["payload"] = json.loads(job.pop("payload_json"))
@@ -294,6 +363,15 @@ def main():
     listing = sub.add_parser("list")
     listing.add_argument("--status", choices=["queued", "claimed", "succeeded", "failed"])
     listing.add_argument("--limit", type=int, default=100)
+    cancel_parser = sub.add_parser("cancel")
+    cancel_parser.add_argument("--id", required=True)
+    cancel_parser.add_argument("--reason", default="Cancelled by operator")
+    check_parser = sub.add_parser("check")
+    check_parser.add_argument("--id", required=True)
+    dead = sub.add_parser("dead-letters")
+    dead.add_argument("--limit", type=int, default=100)
+    replay = sub.add_parser("replay")
+    replay.add_argument("--id", required=True)
     args = parser.parse_args()
     try:
         if args.command == "enqueue":
@@ -306,6 +384,14 @@ def main():
             item = finish(args.db, args.id, args.worker, json.loads(args.result), args.claim_token)
         elif args.command == "fail":
             item = fail(args.db, args.id, args.worker, args.error, args.claim_token)
+        elif args.command == "cancel":
+            item = cancel(args.db, args.id, args.reason)
+        elif args.command == "check":
+            item = check_job(args.db, args.id)
+        elif args.command == "dead-letters":
+            item = list_dead_letters(args.db, args.limit)
+        elif args.command == "replay":
+            item = replay_dead_letter(args.db, args.id)
         else:
             item = list_jobs(args.db, args.status, args.limit)
         if isinstance(item, list):
