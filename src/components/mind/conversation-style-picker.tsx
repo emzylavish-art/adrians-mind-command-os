@@ -25,7 +25,7 @@ export function ConversationStylePicker({ personalityId, onChange, disabled = fa
   const results = useMemo(() => {
     const matches = searchPersonalities(query, category);
     if (view === "favorites") return matches.filter((profile) => library.favorites.includes(profile.id));
-    if (view === "recent") return library.recent.map((id) => matches.find((profile) => profile.id === id)).filter((profile) => Boolean(profile));
+    if (view === "recent") return library.recent.map((id) => matches.find((profile) => profile.id === id)).filter((profile): profile is (typeof matches)[number] => profile !== undefined);
     return matches;
   }, [query, category, view, library]);
 
