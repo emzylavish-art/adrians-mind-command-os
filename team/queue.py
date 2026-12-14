@@ -114,7 +114,8 @@ def get_job(db_path, job_id):
     with connect(db_path) as conn:
         row = conn.execute(
             """SELECT id,task,payload_json,status,created_at,updated_at,available_at,attempts,
-                      max_attempts,worker_id,lease_until,result_json,error,idempotency_key
+                      max_attempts,worker_id,lease_until,result_json,error,idempotency_key,
+                      cancelled_at,cancel_reason
                FROM jobs WHERE id=?""",
             (job_id,),
         ).fetchone()
@@ -305,7 +306,7 @@ def list_jobs(db_path, status=None, limit=100):
         raise ValueError("invalid status")
     if not isinstance(limit, int) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
-    columns = "id,task,payload_json,status,created_at,updated_at,available_at,attempts,max_attempts,worker_id,lease_until,result_json,error,idempotency_key"
+    columns = "id,task,payload_json,status,created_at,updated_at,available_at,attempts,max_attempts,worker_id,lease_until,result_json,error,idempotency_key,cancelled_at,cancel_reason"
     with connect(db_path) as conn:
         if status == "cancelled":
             rows = conn.execute(f"SELECT {columns} FROM jobs WHERE cancelled_at IS NOT NULL ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
