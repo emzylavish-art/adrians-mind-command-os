@@ -70,9 +70,11 @@ it does not launch model agents or invent adapters for unresolved tools.
 
 ## Durable local task queue
 
-`team/queue.py` provides a SQLite-backed queue with atomic worker claims, leases,
-attempt counts, retry handling, and worker-identity checks. It stores task payloads
-as data; it never executes them.
+`team/queue.py` provides a SQLite-backed queue with atomic worker claims, renewable
+leases, bounded exponential retry backoff, attempt counts, and claim-token fencing.
+It stores task payloads as data; it never executes them. Delivery remains at-least-once:
+side-effecting tools must use idempotency keys or reconciliation because a crash can
+occur after an external action but before completion is persisted.
 
 ```bash
 python team/queue.py enqueue --task "inventory repository" --payload '{"path":"."}'

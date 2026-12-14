@@ -8,18 +8,23 @@ SQLite-backed persistent task queue for local Mind Command OS worker processes.
 python team/queue.py enqueue --task "inspect repository" --payload '{"capabilities":["source_inventory"]}'
 python team/queue.py claim --worker worker-01 --lease-seconds 120
 python team/queue.py list --status queued
-python team/queue.py complete --id JOB_ID --worker worker-01 --result '{"status":"done"}'
+python team/queue.py renew --id JOB_ID --worker worker-01 --claim-token CLAIM_TOKEN --lease-seconds 120
+python team/queue.py complete --id JOB_ID --worker worker-01 --claim-token CLAIM_TOKEN --result '{"status":"done"}'
 python team/queue.py fail --id JOB_ID --worker worker-01 --error "temporary failure"
 ```
 
 The queue persists job state, tracks attempts, and supports lease expiry/reclaim.
-A job's payload is data only: the queue never executes it. Worker code must validate
-the payload, select permitted tools, and honor approval requirements. Completion and
-failure require the worker ID currently holding the claim.
+Failed jobs use bounded exponential retry backoff (2 seconds, 4 seconds, 8 seconds,
+then capped at 300 seconds); ready new work is not blocked behind delayed retries.
+The worker renews active leases using the exact claim token and stops its runner child
+if ownership is lost. A job's payload is data only: the queue never executes it. Worker
+code must validate the payload, select permitted tools, and honor approval requirements.
+Completion, renewal, and failure require the worker ID and claim token currently holding
+the claim.
 
 The default database is `team/queue.sqlite3` and is ignored by Git. Use `--db` to
 select another local database. This provides durable local queue state, not a hosted
-multi-machine worker service or a guarantee that any worker is running.
+multi-machine worker service or a guarantee that any worker is running. Delivery is at-least-once: a process or machine can fail after an external side effect but before recording completion. Tools that perform writes, payments, messages, or other consequential actions must use an idempotency key (preferably the job ID) or an external reconciliation/outbox pattern; lease renewal is not an exactly-once guarantee.
 
 
 ## Allowlisted worker

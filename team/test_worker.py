@@ -44,6 +44,20 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(result["status"], "ready")
         self.assertEqual(calls, ["renew"])
 
+    def test_execute_stops_child_when_lease_renewal_fails(self):
+        with patch.object(worker.subprocess, "Popen") as popen:
+            child = popen.return_value
+            child.poll.return_value = 0
+            child.communicate.side_effect = [
+                worker.subprocess.TimeoutExpired("runner", 1),
+                ("", ""),
+            ]
+            def lost_lease():
+                raise RuntimeError("lease lost")
+            with self.assertRaisesRegex(RuntimeError, "lease lost"):
+                worker.execute({"operation": "invoke"}, heartbeat=lost_lease, heartbeat_interval=1)
+            child.terminate.assert_called_once()
+
     def test_idle_queue_returns_idle(self):
         with tempfile.TemporaryDirectory() as tmp:
             outcome = worker.process_one(Path(tmp) / "empty.sqlite3", "test-worker", 120)
