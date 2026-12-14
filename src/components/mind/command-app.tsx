@@ -255,7 +255,8 @@ import { explainRejectedImageFile } from "@/components/mind/media/accept-image-f
 import { imageDownloadName, listChatGalleryImages } from "@/lib/mind/media/chat-gallery";
 import { fileToDownscaledDataUrl } from "@/components/mind/media/downscale";
 import { historyTextForImages, parseImagineCommand, toImageAttachments, type ImageAttachment } from "@/lib/mind/media";
-import { haltFleet, enqueueRun, enqueuePersistentRun, runDueSchedules, tickFleet, togglePin } from "@/lib/mind/fleet";
+import { haltFleet, enqueueRun, runDueSchedules, tickFleet, togglePin } from "@/lib/mind/fleet";
+import { queuePersistentChatTask } from "@/lib/mind/persistent-chat";
 import { createBotFromSpeech, parseCreateBot } from "@/lib/mind/speak-bot";
 import { interpretCommand, type CommandMode } from "@/lib/mind/intent";
 import { notionSearchIssue, retainActivity } from "@/lib/mind/connection-attention";
@@ -4449,18 +4450,11 @@ ${message.content}`;
       if (!active.agentId || active.temporary || active.archived) { setError("Persistent Mode requires an active saved bot chat."); return; }
       if (file || images.length) { setError("Persistent tasks currently accept text only. Turn Persistent Mode off to send attachments."); return; }
       if (!full.trim()) return;
-      const policy = active.persistentMode;
-      const queued = enqueuePersistentRun(wsRef.current, active.agentId, full, {
-        durationHours: policy.durationHours, checkInMinutes: policy.checkInMinutes, maxModelCalls: policy.maxModelCalls,
-      }, active.id);
+      const queued = queuePersistentChatTask(wsRef.current, active, full);
       if (!queued.ok) { setError(queued.error); return; }
-      const at = new Date().toISOString();
-      const userMessage = { id: crypto.randomUUID(), at, role: "user" as const, content: full };
-      const receipt = { id: crypto.randomUUID(), at, role: "assistant" as const, content: `Persistent task queued (${queued.run.id}). It will advance when the hosted worker is online. Model steps require your exact approval and use free models only; external browser/mail actions and paid models are not run automatically.`, provider: "Persistent worker", model: "queued task" };
-      const next = { ...queued.ws, chats: queued.ws.chats.map(chat => chat.id === active.id ? { ...chat, messages: [...chat.messages, userMessage, receipt] } : chat) };
-      setWs(next);
+      setWs(queued.workspace);
       setDraft(""); setStaged(null); setPendingImages([]);
-      setNotice(`Persistent task queued: ${queued.run.id}. Open Runs to monitor it.`);
+      setNotice(`Persistent task queued: ${queued.runId}. Open Runs to monitor it.`);
       return;
     }
     if (full.length > 8000) {
