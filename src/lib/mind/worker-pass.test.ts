@@ -201,6 +201,25 @@ describe("hosted persistent agent pass", () => {
     assert.equal(saved.runs[0]?.step, 0);
   });
 
+
+  it("never dispatches a model step until the owner grants the exact approval", async () => {
+    const now = "2026-04-01T12:00:00.000Z";
+    const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", now);
+    if (!made.ok) throw Error(made.error);
+    made.ws.agents[0]!.tools = ["model"];
+    made.ws.agents[0]!.chatProvider = "gemini";
+    const persistent = enqueuePersistentRun(made.ws, made.agent.id, "Draft a bounded answer", { durationHours: 1, checkInMinutes: 15 }, undefined, now);
+    if (!persistent.ok) throw Error(persistent.error);
+    const { sql, snaps } = db([{ userId: "model-owner", ws: persistent.ws }]);
+    const result = await runPersistentAgentPass(sql, "2026-04-01T12:00:30.000Z", "hosted-worker", async () => "off");
+    assert.equal(result.modelsDispatched, 0);
+    const saved = JSON.parse(snaps.get("model-owner")!) as Workspace;
+    assert.equal(saved.runs[0]?.state, "waiting_approval");
+    assert.equal(saved.runs[0]?.pendingApproval?.tool, "model");
+    assert.equal(saved.runs[0]?.pendingApproval?.state, "requested");
+    assert.equal(saved.runs[0]?.stepResults?.length, 0);
+  });
+
   it("honors emergency stop and never starts persistent work while halted", async () => {
     const now = "2026-04-01T12:00:00.000Z";
     const made = addAgentFromTemplate(emptyWorkspace(), "Documents", now);
