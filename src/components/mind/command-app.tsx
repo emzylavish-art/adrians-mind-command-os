@@ -7090,7 +7090,7 @@ ${message.content}`;
         </div>
       </aside>
 
-      <WorkspaceDivider collapsed={railCollapsed} />
+      <div role="region" aria-label="Workspace layout controls" className="contents"><WorkspaceDivider collapsed={railCollapsed} /></div>
       <main ref={pinMainColumn} className="main-stage page-enter flex min-h-0 min-w-0 flex-1 flex-col" inert={navOpen}>
         <h1 className="sr-only">Adrian’s Mind OS</h1>
         <header className="topbar flex flex-nowrap items-center gap-2 px-3 py-3 md:gap-3 md:px-5" ref={(node) => { if (view !== "chat" && view !== "command") node?.style.setProperty("overflow", "visible", "important"); else node?.style.removeProperty("overflow"); }}>
@@ -7405,7 +7405,7 @@ ${message.content}`;
           <button
             type="button"
             className="flex h-11 min-h-11 items-center gap-2 rounded-full border border-line px-2"
-            aria-label={`Account menu for ${accountLabel}`}
+            aria-label={`${accountLabel} account menu`}
             aria-expanded={accountOpen}
             aria-controls="account-panel"
             onClick={(event) => {
