@@ -31,8 +31,8 @@ function KpiSparkline({values,label}:{values:number[]|null;label:string}){if(!va
 const colors:Record<NexusState,string>={observed:"#22d3ee",active:"#10b981",attention:"#f59e0b",unavailable:"#f43f5e",unknown:"#94a3b8",saved:"#22d3ee"};
 const NEXUS_RING_NAMES=["Core","Cognitive","Edge"] as const;
 function nexusRingLabel(worldId?:string|null){
-  const index=NEXUS_WORLDS.findIndex(world=>world.id===worldId);
-  return index<0?"Unmapped":`Ring ${Math.floor(index/6)+1} · ${NEXUS_RING_NAMES[Math.floor(index/6)]}`;
+  const world=NEXUS_WORLDS.find(item=>item.id===worldId);
+  return world?`Ring ${world.ring} · ${NEXUS_RING_NAMES[world.ring-1]}`:"Unmapped";
 }
 const stateNames:Record<NexusState,string>={observed:"Observed evidence",active:"Recorded active",attention:"Needs attention",unavailable:"Unavailable",unknown:"Unverified",saved:"Saved record"};
 const runtimeState:Record<string,NexusState>={observed:"observed",needs_attention:"attention",unavailable:"unavailable",unverified:"unknown"};
