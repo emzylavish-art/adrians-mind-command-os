@@ -35,7 +35,8 @@ def connect(db_path):
             claim_token TEXT,
             lease_until REAL,
             result_json TEXT,
-            error TEXT
+            error TEXT,
+            idempotency_key TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_jobs_claim
         ON jobs(status, created_at, lease_until);
@@ -49,6 +50,9 @@ def connect(db_path):
         if "available_at" not in columns:
             connection.execute("ALTER TABLE jobs ADD COLUMN available_at REAL NOT NULL DEFAULT 0")
             connection.execute("UPDATE jobs SET available_at=updated_at")
+        if "idempotency_key" not in columns:
+            connection.execute("ALTER TABLE jobs ADD COLUMN idempotency_key TEXT")
+        connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_idempotency ON jobs(idempotency_key) WHERE idempotency_key IS NOT NULL")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_due ON jobs(status, available_at, created_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_lease_expiry ON jobs(status, lease_until)")
         connection.commit()
@@ -59,21 +63,38 @@ def connect(db_path):
     return connection
 
 
-def enqueue(db_path, task, payload, max_attempts=3):
+def enqueue(db_path, task, payload, max_attempts=3, idempotency_key=None):
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task must be a non-empty string")
     if not isinstance(payload, dict):
         raise ValueError("payload must be a JSON object")
-    if not isinstance(max_attempts, int) or max_attempts < 1 or max_attempts > 20:
+    if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or max_attempts < 1 or max_attempts > 20:
         raise ValueError("max_attempts must be between 1 and 20")
+    if idempotency_key is not None and (
+        not isinstance(idempotency_key, str) or not idempotency_key.strip()
+        or len(idempotency_key) > 255 or any(ord(char) < 32 for char in idempotency_key)
+    ):
+        raise ValueError("idempotency_key must be 1..255 printable characters")
+    task = task.strip()
+    payload_json = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     now = time.time()
     job_id = str(uuid.uuid4())
     with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if idempotency_key is not None:
+            existing = conn.execute(
+                "SELECT id,task,payload_json FROM jobs WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if existing:
+                if existing["task"] != task or json.loads(existing["payload_json"]) != payload:
+                    raise ValueError("idempotency_key was already used with a different task or payload")
+                return get_job(db_path, existing["id"])
         conn.execute(
-            """INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at,available_at,max_attempts)
-               VALUES(?,?,?,?,?,?,?,?)""",
+            """INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at,available_at,max_attempts,idempotency_key)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
             # Zero means immediately eligible; retry failures set a future due time.
-            (job_id, task.strip(), json.dumps(payload), "queued", now, now, 0, max_attempts),
+            (job_id, task, payload_json, "queued", now, now, 0, max_attempts, idempotency_key),
         )
     return get_job(db_path, job_id)
 
@@ -217,7 +238,7 @@ def list_jobs(db_path, status=None, limit=100):
         raise ValueError("invalid status")
     if not isinstance(limit, int) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
-    columns = "id,task,payload_json,status,created_at,updated_at,available_at,attempts,max_attempts,worker_id,lease_until,result_json,error"
+    columns = "id,task,payload_json,status,created_at,updated_at,available_at,attempts,max_attempts,worker_id,lease_until,result_json,error,idempotency_key"
     with connect(db_path) as conn:
         if status:
             rows = conn.execute(f"SELECT {columns} FROM jobs WHERE status=? ORDER BY created_at DESC LIMIT ?",
@@ -249,6 +270,7 @@ def main():
     add.add_argument("--task", required=True)
     add.add_argument("--payload", default="{}")
     add.add_argument("--max-attempts", type=int, default=3)
+    add.add_argument("--idempotency-key", help="Optional stable key to deduplicate enqueue retries.")
     take = sub.add_parser("claim")
     take.add_argument("--worker", required=True)
     take.add_argument("--lease-seconds", type=int, default=120)
@@ -273,7 +295,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "enqueue":
-            item = enqueue(args.db, args.task, json.loads(args.payload), args.max_attempts)
+            item = enqueue(args.db, args.task, json.loads(args.payload), args.max_attempts, args.idempotency_key)
         elif args.command == "claim":
             item = claim(args.db, args.worker, args.lease_seconds)
         elif args.command == "renew":
