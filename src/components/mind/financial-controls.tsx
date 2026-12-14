@@ -51,7 +51,7 @@ export function FinancialControls({ compact = false, ownerId }: { compact?: bool
         setNotice(body.financial.incompleteHistory ? "Exported up to 1,000 reservations and 1,000 invoice corrections. Older history exists; this is a partial export." : "Exported the retained usage ledger with cost-evidence labels. Unknown amounts remain unknown.");
       } else if (body.financial) { apply(body.financial); if (action) window.dispatchEvent(new CustomEvent("adrian:financial-policy-updated", { detail: { ownerId, financial: body.financial } })); }
       else { setSnapshot(null); setNotice(body.count !== undefined ? `Verified ${body.count} eligible free text-model price records for 15 minutes. Refresh budgets to see them.` : "Saved. Refresh budgets to review current balances and policy before another change."); }
-    } catch (error) { if (mounted.current) setNotice(controller.signal.aborted ? "The financial request timed out or was canceled. Refresh before repeating a change; its save result may be unknown." : error instanceof Error ? error.message : "Financial controls are unavailable."); }
+    } catch (error) { if (mounted.current && flight.current === controller) setNotice(controller.signal.aborted ? "The financial request timed out or was canceled. Refresh before repeating a change; its save result may be unknown." : error instanceof Error ? error.message : "Financial controls are unavailable."); }
     finally { clearTimeout(timer); if (flight.current === controller) { flight.current = null; if (mounted.current) setBusy(false); } }
   }
   // Load the durable owner policy on mount so the dashboard and Controls Bento never show an invented default.
