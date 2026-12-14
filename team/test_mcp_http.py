@@ -134,33 +134,32 @@ class MCPHTTPTests(unittest.TestCase):
             server.shutdown(); server.server_close(); thread.join(timeout=3)
 
 
+    def _raw_request(self, headers, body):
+        import socket
+        request = "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer " + self.token + "\r\nContent-Type: application/json\r\n" + headers + "Connection: close\r\n\r\n"
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall(request.encode("ascii") + body)
+            chunks = []
+            while True:
+                try:
+                    chunk = sock.recv(4096)
+                except TimeoutError:
+                    break
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        return b"".join(chunks).decode("iso-8859-1")
+
     def test_rejects_transfer_encoding(self):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        conn.putrequest("POST", "/mcp")
-        conn.putheader("Authorization", f"Bearer {self.token}")
-        conn.putheader("Content-Type", "application/json")
-        conn.putheader("Content-Length", "2")
-        conn.putheader("Transfer-Encoding", "chunked")
-        conn.endheaders()
-        response = conn.getresponse()
-        body = json.loads(response.read())
-        conn.close()
-        self.assertEqual(response.status, 400)
-        self.assertIn("Transfer-Encoding", body["error"])
+        response = self._raw_request("Content-Length: 2\r\nTransfer-Encoding: chunked\r\n", b"0\r\n\r\n")
+        self.assertIn("400", response.split("\r\n", 1)[0])
+        self.assertIn("Transfer-Encoding is not supported", response)
 
     def test_rejects_duplicate_content_length(self):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        conn.putrequest("POST", "/mcp")
-        conn.putheader("Authorization", f"Bearer {self.token}")
-        conn.putheader("Content-Type", "application/json")
-        conn.putheader("Content-Length", "2")
-        conn.putheader("Content-Length", "2")
-        conn.endheaders(b"{}")
-        response = conn.getresponse()
-        body = json.loads(response.read())
-        conn.close()
-        self.assertEqual(response.status, 400)
-        self.assertIn("Multiple Content-Length", body["error"])
+        response = self._raw_request("Content-Length: 2\r\nContent-Length: 2\r\n", b"{}")
+        self.assertIn("400", response.split("\r\n", 1)[0])
+        self.assertIn("Multiple Content-Length", response)
+
 
 if __name__ == "__main__":
     unittest.main()

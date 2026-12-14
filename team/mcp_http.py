@@ -88,10 +88,13 @@ def make_handler(token, manifest, oauth=None):
             if content_type != "application/x-www-form-urlencoded":
                 self._send(415, {"error": "Content-Type must be application/x-www-form-urlencoded."})
                 return None
+            content_lengths = self.headers.get_all("Content-Length", [])
             if self.headers.get("Transfer-Encoding") is not None:
+                self.close_connection = True
                 self._send(400, {"error": "Transfer-Encoding is not supported."})
                 return
-            if len(self.headers.get_all("Content-Length", [])) > 1:
+            if len(content_lengths) > 1 or any("," in value for value in content_lengths):
+                self.close_connection = True
                 self._send(400, {"error": "Multiple Content-Length headers are not allowed."})
                 return
             try:
@@ -151,9 +154,13 @@ def make_handler(token, manifest, oauth=None):
                 self._send(415, {"error": "Content-Type must be application/json."})
                 return
             try:
-                raw_body = self.rfile.read(length)
+                try:
+                    raw_body = self.rfile.read(length)
+                except (TimeoutError, OSError):
+                    self.close_connection = True
+                    return
                 if len(raw_body) != length:
-                    self._send(400, {"error": "Request body ended before Content-Length bytes were received."})
+                    self.close_connection = True
                     return
                 message = json.loads(raw_body)
                 validate_jsonrpc(message)
