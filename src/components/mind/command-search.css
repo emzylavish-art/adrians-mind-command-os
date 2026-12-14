@@ -69,3 +69,14 @@ html[data-theme="light"] #command-palette .palette-option-active {
 .c2-modal-overlay::backdrop {
   background: rgb(0 0 0 / 0.48);
 }
+
+
+/* A topbar is a stacking context: its palette must clear the composer sibling. */
+#mind-workspace .topbar {
+  position: relative;
+  z-index: 100 !important;
+}
+#mind-workspace #command-palette,
+#mind-workspace .topbar #command-palette {
+  z-index: 1200 !important;
+}
