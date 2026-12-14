@@ -150,10 +150,16 @@ for (const [width, height, rootPercent] of viewports) {
         const settingsTrigger = page.getByRole("button", { name: "Chat settings", exact: true });
         await settingsTrigger.click();
         const settings = page.locator("#thread-chat-settings[open]");
-        await settings.getByLabel("Conversation style", { exact: true }).waitFor();
+        const styleTrigger = settings.getByRole("button", { name: /^Conversation style:/ });
+        await styleTrigger.waitFor();
+        await styleTrigger.click();
+        const styleDialog = page.getByRole("dialog", { name: "Style Library", exact: true });
+        await styleDialog.waitFor();
         await page.keyboard.press("Escape");
+        await styleDialog.waitFor({ state: "hidden" });
+        assert(await styleTrigger.evaluate((element) => document.activeElement === element), "Style Library trigger lost focus on Escape.");
+        await settingsTrigger.click();
         await settings.waitFor({ state: "hidden" });
-        assert(await settingsTrigger.evaluate((element) => document.activeElement === element), "Chat settings lost focus on Escape.");
         // Larger saved text may make the bounded header scroll. Every displayed
         // action must remain reachable in that region, not just the Send row.
         const headerActions = page.locator("header.topbar > button, header.topbar [data-testid='header-controls'] > button, header.topbar .surface-switch > button");
