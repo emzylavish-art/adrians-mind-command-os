@@ -46,6 +46,7 @@ type PaperclipView = {
 
 export function EveWorkbench({
   workspace,
+  ownerId,
   onOpenChat,
   onOpenCode,
   onOpenDashboard,
@@ -66,6 +67,7 @@ export function EveWorkbench({
   onStopRecording,
 }: {
   workspace: Workspace;
+  ownerId: string | null;
   onOpenChat: () => void;
   onOpenCode?: (text: string) => void;
   onOpenDashboard: () => void;
@@ -131,8 +133,20 @@ export function EveWorkbench({
 
   useEffect(() => {
     let canceled = false;
-    void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "list" }) })
-      .then((response) => response.json())
+    setReceipts([]);
+    if (!ownerId) return () => { canceled = true; };
+    void fetch("/api/mind/receipts", {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ operation: "list" }),
+    })
+      .then((response) => {
+        if (response.status === 401 || response.status === 403) return { receipts: [] };
+        if (!response.ok) throw new Error("Receipt history is unavailable.");
+        return response.json();
+      })
       .then((body: { receipts?: Array<{ id: string; state: string; action: string; detail: string }> }) => {
         if (!canceled && body.receipts) setReceipts(body.receipts);
       })
@@ -140,7 +154,7 @@ export function EveWorkbench({
     return () => {
       canceled = true;
     };
-  }, []);
+  }, [ownerId]);
 
   useEffect(() => {
     let canceled = false;
