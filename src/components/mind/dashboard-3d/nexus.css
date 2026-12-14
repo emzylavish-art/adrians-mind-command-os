@@ -428,7 +428,7 @@
 .nexus-root button:hover,.nexus-root .nexus-action:hover {
   border-color: var(--nexus-border-hover) !important;
 }
-.nexus-root :where(button[aria-pressed="true"],[aria-selected="true"]) {
+.nexus-root button[aria-pressed="true"], .nexus-root [aria-selected="true"] {
   border-color: var(--nexus-border-active) !important;
 }
 .nexus-root :where(small,label,time,.nexus-kicker,.nexus-small,.nexus-micro,.nexus-scene-top,.nexus-scene-footer,.nexus-scene-hint,.nexus-sector-nav small,.nexus-chart-legend,.nexus-table-state,.nexus-visibility-list button>small,.nexus-bottom-telemetry button>small,.nexus-2d-head span,.nexus-2d-directory button>small,.nxa-eyebrow,.nxa-dimensions small,.nxa-dimensions em,.nxa-dim-id,.nxa-inspector dt,.nxa-inspector dd,.nxa-compare-header,.nxa-compare-row small,.nxa-history-chart small,.nxa-legend,.nxa-quick-grid small,.nxa-quick-grid span,.nxa-dependencies small,.nxa-dependencies p,.nxa-matrix-scroll small,.nxa-matrix-shell summary span) {
