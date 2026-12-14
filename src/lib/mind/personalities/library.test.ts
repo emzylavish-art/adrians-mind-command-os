@@ -20,8 +20,8 @@ const custom: SavedCustomStyle = {
 
 describe("persistent conversation style library", () => {
   it("normalizes malformed and oversized library data", () => {
-    const value = normalizeStyleLibrary({ favorites: ["a", "a", 4], recent: "bad", customStyles: [custom, null], customCategories: ["Custom", "Custom"] });
-    assert.deepEqual(value.favorites, ["a"]);
+    const value = normalizeStyleLibrary({ favorites: ["assistant", "assistant", "unknown", 4], recent: "bad", customStyles: [custom, null, custom], customCategories: ["Custom", "Custom"] });
+    assert.deepEqual(value.favorites, ["assistant"]);
     assert.deepEqual(value.recent, []);
     assert.equal(value.customStyles.length, 1);
     assert.deepEqual(value.customCategories, ["Custom"]);
@@ -66,5 +66,6 @@ describe("persistent conversation style library", () => {
     assert.match(instructions, /Think in systems/);
     assert.match(instructions, /Present options/);
     assert.match(instructions, /Response depth: comprehensive/);
+    assert.ok(instructions.length <= 800, "Applied custom instructions must fit the per-conversation 800-character contract.");
   });
 });
