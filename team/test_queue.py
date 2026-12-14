@@ -28,15 +28,29 @@ class DurableQueueTests(unittest.TestCase):
         self.assertEqual(completed["status"], "succeeded")
         self.assertEqual(agent_queue.decode_job(completed)["result"], {"files": 4})
 
-    def test_failure_requeues_then_terminal_after_attempt_limit(self):
+    def test_failure_requeues_with_backoff_then_terminal_after_attempt_limit(self):
         queued = agent_queue.enqueue(self.db, "retry task", {}, max_attempts=2)
-        first = agent_queue.claim(self.db, "worker-a")
-        requeued = agent_queue.fail(self.db, queued["id"], "worker-a", "transient", first["claim_token"])
+        with patch.object(agent_queue.time, "time", return_value=1000.0):
+            first = agent_queue.claim(self.db, "worker-a")
+            requeued = agent_queue.fail(self.db, queued["id"], "worker-a", "transient", first["claim_token"])
         self.assertEqual(requeued["status"], "queued")
-        second = agent_queue.claim(self.db, "worker-b")
-        self.assertEqual(second["attempts"], 2)
-        failed = agent_queue.fail(self.db, queued["id"], "worker-b", "final error", second["claim_token"])
+        self.assertEqual(requeued["available_at"], 1002.0)
+        with patch.object(agent_queue.time, "time", return_value=1001.0):
+            self.assertIsNone(agent_queue.claim(self.db, "worker-b"))
+        with patch.object(agent_queue.time, "time", return_value=1002.0):
+            second = agent_queue.claim(self.db, "worker-b")
+            self.assertEqual(second["attempts"], 2)
+            failed = agent_queue.fail(self.db, queued["id"], "worker-b", "final error", second["claim_token"])
         self.assertEqual(failed["status"], "failed")
+
+    def test_retry_backoff_does_not_starve_newer_ready_jobs(self):
+        with patch.object(agent_queue.time, "time", return_value=1000.0):
+            old = agent_queue.enqueue(self.db, "poison task", {}, max_attempts=3)
+            first = agent_queue.claim(self.db, "worker-a")
+            agent_queue.fail(self.db, old["id"], "worker-a", "transient", first["claim_token"])
+            fresh = agent_queue.enqueue(self.db, "fresh task", {})
+            claimed = agent_queue.claim(self.db, "worker-b")
+        self.assertEqual(claimed["id"], fresh["id"])
 
     def test_worker_cannot_complete_another_workers_job(self):
         queued = agent_queue.enqueue(self.db, "secure task", {})
@@ -172,7 +186,9 @@ class DurableQueueTests(unittest.TestCase):
                 VALUES('legacy-1','preserve','{}','queued',10,10);
             """)
         with agent_queue.connect(self.db) as conn:
-            self.assertIn("claim_token", {row[1] for row in conn.execute("PRAGMA table_info(jobs)")})
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+            self.assertIn("claim_token", columns)
+            self.assertIn("available_at", columns)
             self.assertEqual(conn.execute("SELECT task FROM jobs WHERE id='legacy-1'").fetchone()[0], "preserve")
         with agent_queue.connect(self.db) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs WHERE id='legacy-1'").fetchone()[0], 1)

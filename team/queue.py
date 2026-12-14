@@ -28,6 +28,7 @@ def connect(db_path):
             status TEXT NOT NULL CHECK(status IN ('queued','claimed','succeeded','failed')),
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL,
+            available_at REAL NOT NULL DEFAULT 0,
             attempts INTEGER NOT NULL DEFAULT 0,
             max_attempts INTEGER NOT NULL DEFAULT 3,
             worker_id TEXT,
@@ -45,6 +46,9 @@ def connect(db_path):
         columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
         if "claim_token" not in columns:
             connection.execute("ALTER TABLE jobs ADD COLUMN claim_token TEXT")
+        if "available_at" not in columns:
+            connection.execute("ALTER TABLE jobs ADD COLUMN available_at REAL NOT NULL DEFAULT 0")
+            connection.execute("UPDATE jobs SET available_at=updated_at")
         connection.commit()
     except Exception:
         connection.rollback()
@@ -64,9 +68,9 @@ def enqueue(db_path, task, payload, max_attempts=3):
     job_id = str(uuid.uuid4())
     with connect(db_path) as conn:
         conn.execute(
-            """INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at,max_attempts)
-               VALUES(?,?,?,?,?,?,?)""",
-            (job_id, task.strip(), json.dumps(payload), "queued", now, now, max_attempts),
+            """INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at,available_at,max_attempts)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (job_id, task.strip(), json.dumps(payload), "queued", now, now, now, max_attempts),
         )
     return get_job(db_path, job_id)
 
@@ -75,7 +79,7 @@ def get_job(db_path, job_id):
     """Return job metadata without exposing a live claim capability."""
     with connect(db_path) as conn:
         row = conn.execute(
-            """SELECT id,task,payload_json,status,created_at,updated_at,attempts,
+            """SELECT id,task,payload_json,status,created_at,updated_at,available_at,attempts,
                       max_attempts,worker_id,lease_until,result_json,error
                FROM jobs WHERE id=?""",
             (job_id,),
@@ -104,9 +108,9 @@ def claim(db_path, worker_id, lease_seconds=120):
         row = conn.execute(
             """SELECT * FROM jobs
                WHERE attempts < max_attempts AND
-                 (status='queued' OR (status='claimed' AND lease_until < ?))
-               ORDER BY created_at ASC LIMIT 1""",
-            (now,),
+                 ((status='queued' AND available_at <= ?) OR (status='claimed' AND lease_until < ?))
+               ORDER BY available_at ASC, created_at ASC LIMIT 1""",
+            (now, now),
         ).fetchone()
         if row is None:
             conn.commit()
@@ -167,11 +171,12 @@ def fail(db_path, job_id, worker_id, error, claim_token=None):
                      WHEN attempts < max_attempts THEN 'queued'
                      ELSE 'failed'
                    END,
+                   available_at=CASE WHEN attempts < max_attempts THEN ? + MIN(300, (1 << MIN(attempts, 9))) ELSE ? END,
                    error=?,updated_at=?,worker_id=NULL,claim_token=NULL,lease_until=NULL
                WHERE id=? AND status='claimed' AND worker_id=? AND claim_token=?
                  AND lease_until >= ? AND attempts >= 1
                  AND attempts <= max_attempts""",
-            (str(error)[:2000], now, job_id, worker_id, claim_token, now),
+            (now, now, str(error)[:2000], now, job_id, worker_id, claim_token, now),
         )
         if cursor.rowcount != 1:
             raise ValueError("job is not claimed by this worker")
@@ -184,7 +189,7 @@ def list_jobs(db_path, status=None, limit=100):
         raise ValueError("invalid status")
     if not isinstance(limit, int) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
-    columns = "id,task,payload_json,status,created_at,updated_at,attempts,max_attempts,worker_id,lease_until,result_json,error"
+    columns = "id,task,payload_json,status,created_at,updated_at,available_at,attempts,max_attempts,worker_id,lease_until,result_json,error"
     with connect(db_path) as conn:
         if status:
             rows = conn.execute(f"SELECT {columns} FROM jobs WHERE status=? ORDER BY created_at DESC LIMIT ?",
