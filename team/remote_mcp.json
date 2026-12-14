@@ -7,6 +7,7 @@
       "url_env": "N8N_MCP_URL",
       "token_env": "N8N_MCP_TOKEN",
       "allowed_tools": [],
+      "approved_tool_fingerprints": {},
       "notes": "Enable only after setting an HTTPS MCP endpoint and a reviewed explicit tool allowlist."
     }
   }
