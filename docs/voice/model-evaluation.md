@@ -7,9 +7,13 @@
 
 - The local voice-clone server currently uses **Chatterbox** as its compatibility default and **Fun-CosyVoice3** as its secondary adapter.
 - Those are configuration facts, not evidence that either model is the best choice for Adrian's Mind.
-- The Speak settings already separate speech input from speech output. The open-source TTS candidates below are not yet wired into the general Speak output path.
+- The Speak settings already separate speech input from speech output. The main Speak output path now supports an explicit, opt-in browser-speech fallback when a selected cloud TTS provider fails; it does not try another cloud provider or resend the chat turn. The open-source TTS candidates below are not yet wired into the general Speak output path.
 - The Qwen text model used by the Ollama orchestrator is a separate model and workload from Qwen3-TTS. Do not treat one as proof that the other is installed or available.
 - The catalogue in `src/lib/mind/voice/model-catalog.ts` is read-only. It does not download weights, invoke providers, or make candidates selectable.
+
+## Fallback semantics
+
+The output fallback defaults to **off**. When the owner selects Browser speech as the fallback, a failed cloud speech-output request can speak the already-generated reply locally in the browser. It is not a second answer-model call, it does not retry the chat turn, and it never switches to another cloud provider. Aborted turns and free-only turns do not invoke this fallback. This setting does not make any open-source model in the research catalogue selectable.
 
 ## Candidate comparison
 
