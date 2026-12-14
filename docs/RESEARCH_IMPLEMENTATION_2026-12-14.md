@@ -44,3 +44,8 @@ Automated regression coverage was added for queued/claimed cancellation, claim e
 
  
 The worker also enforces a configurable hard execution deadline (default 900 seconds, bounded to 1–86,400 seconds). On expiry it terminates the runner child, waits briefly, then kills it if necessary. The shared runner passes the deadline explicitly and gives its own subprocess timeout a small supervisory margin.
+
+ 
+## Traceability implementation
+
+Every job now has a trace ID (caller-supplied or generated), including migrated legacy jobs. The queue appends structured lifecycle events for enqueue, claim, lease renewal, retry/dead-letter, completion, cancellation, and replay. Events can be queried by job ID or trace ID through the CLI, shared runner, and MCP adapter. Regression tests cover event order, event detail decoding, trace validation, and adapter exposure. Event records are diagnostic evidence, not proof of exactly-once downstream effects.

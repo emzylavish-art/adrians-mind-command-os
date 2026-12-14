@@ -55,6 +55,10 @@ Call `enqueue` with a caller-generated stable `--idempotency-key` when retrying 
 The shared runner and MCP `team.queue` adapter expose `enqueue`, `claim`, `renew`, `complete`, `fail`, `list`, `cancel`, `check`, `dead_letters`, and `replay`. The enqueue adapter accepts the optional `idempotency_key` field supported by the CLI.
 
  
+## Trace IDs and event history
+
+Each enqueue receives a generated trace ID unless the caller supplies a stable one. The queue appends structured events for enqueue, claim, lease renewal, retry/dead-letter, completion, cancellation, and replay. Inspect them with `python team/queue.py events --job-id JOB_ID` or `--trace-id TRACE_ID`. Event history is append-only and supports diagnosis; it does not establish exactly-once external side effects.
+
 ## Durable cancellation and dead letters
 
 Cancel queued or running work with `python team/queue.py cancel --id JOB_ID --reason "operator stop"`. Cancellation intent is persisted and excluded from future claims; a running worker checks it at startup and each lease heartbeat, then terminates its runner child. Completion/failure is fenced against a cancelled job. Inspect exhausted jobs with `python team/queue.py dead-letters`; replay one explicitly with `python team/queue.py replay --id JOB_ID`. Replay resets the attempt counter and is recorded in dead-letter history. Cancellation cannot undo an external side effect that already happened; reconcile such effects before replaying.
