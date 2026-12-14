@@ -449,8 +449,8 @@ export function ChatPane({
             </div>
           </details>
         </div>
-        <details id="thread-chat-settings" className="thread-chat-settings" open={chatSettingsOpen} onToggle={(event) => onChatSettingsToggle(event.currentTarget.open)}>
-           <summary>Chat settings</summary>
+        <details id="thread-chat-settings" className="thread-chat-settings" open={chatSettingsOpen}>
+           <summary onClick={(event) => { event.preventDefault(); onChatSettingsToggle(!chatSettingsOpen); }}>Chat settings</summary>
             <p className="text-sm text-muted">Only a configured provider can be selected. Another provider is not substituted.</p>
             <ConversationComparison chats={chats} activeId={active?.id} onOpen={onPick} />
            <div className="mt-2">
