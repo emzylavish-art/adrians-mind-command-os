@@ -149,7 +149,7 @@ export function nexusHealthRuns<T extends {id:string;chatId?:string}>(payload:un
 export type NexusNode = NexusRecord & { kind: "core" | "world" | "record"; color: string; count?: number; preview?: boolean };
 export type NexusRelationship = { source:string; target:string };
 export type NexusScene = { nodes: NexusNode[]; links: { source: string; target: string; kind: "contains" | "relationship" }[] };
-const colors: Record<NexusState,string> = { observed:"#34d399",active:"#67e8f9",attention:"#fbbf24",unavailable:"#fb7185",unknown:"#94a3b8",saved:"#78a9ff" };
+const colors: Record<NexusState,string> = { observed:"#22D3EE",active:"#10B981",attention:"#F59E0B",unavailable:"#F43F5E",unknown:"#94A3B8",saved:"#22D3EE" };
 const priority: Record<NexusState,number> = { unavailable:5,attention:4,active:3,observed:2,saved:1,unknown:0 };
 export function nexusWorldState(rows: readonly NexusRecord[]): NexusState {
   return rows.reduce<NexusState>((best,r)=>priority[r.state]>priority[best]?r.state:best,"unknown");
