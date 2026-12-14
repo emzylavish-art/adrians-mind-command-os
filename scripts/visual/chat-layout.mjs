@@ -178,6 +178,13 @@ for (const [width, height, rootPercent] of viewports) {
           assert(!(await skillDetails.evaluate((element) => element.open)), "Skills considered did not close.");
           await detailsToggle.click();
         }
+        const routeIndicator = page.locator("#chat-thread .chat-route-indicator");
+        const nextGuesses = page.locator("#chat-thread .next-guesses");
+        if (await routeIndicator.isVisible() && await nextGuesses.isVisible()) {
+          const [routeBounds, suggestionBounds] = await Promise.all([routeIndicator.boundingBox(), nextGuesses.boundingBox()]);
+          assert(routeBounds && suggestionBounds && routeBounds.y + routeBounds.height <= suggestionBounds.y + 1,
+            `Execution status overlaps follow-up suggestions at ${width}x${height} with ${rootPercent}% text scale.`);
+        }
         const composer = page.locator("form.thread-composer");
         const message = composer.getByRole("textbox", { name: "Message", exact: true });
         const interactionStart = performance.now();
