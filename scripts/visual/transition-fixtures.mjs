@@ -1267,6 +1267,7 @@ try {
       await phone.getByRole("button", { name: new RegExp(`^(?:✓ )?${theme === "light" ? "Light" : "Dark"}$`) }).click();
       await phone.waitForFunction((expected) => document.documentElement.dataset.theme === expected, theme);
       assert.equal(await phone.evaluate(() => localStorage.getItem("amcos.theme.v1")), theme);
+      await waitForVisualSettled(phone);
       await phone.screenshot({ path: resolve(output, `transition-mobile-${theme}.png`), fullPage: false });
     }
     return { themes: ["light", "dark"], savedLocally: true };
