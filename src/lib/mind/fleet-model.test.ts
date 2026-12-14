@@ -55,6 +55,27 @@ test("direct model dispatch refuses a run without an exact, current approval", a
   assert.equal(f.read().runs[0].modelOperation, undefined);
 });
 
+test("expired model approval is refused before provider dispatch", async () => {
+  const f = fixture();
+  const expired = {
+    ...f.queued.ws,
+    runs: f.queued.ws.runs.map(run => ({
+      ...run,
+      pendingApproval: run.pendingApproval ? { ...run.pendingApproval, expiresAt: "2025-12-31T23:59:59.000Z" } : undefined,
+    })),
+  };
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: expired, result: undefined }));
+  const current = f.read();
+  let calls = 0;
+  const result = await executeFleetModelStep(f.sql, "owner", { runId: f.queued.run.id, expectedRevision: snapshotRevision(current), freeOnly: false, allowPaid: true }, {
+    stop: async () => "off",
+    record: async () => {},
+    call: async () => { calls++; return { ok: true, text: "Should not be called" }; },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls, 0);
+});
+
 test("a stale or changed model approval cannot authorize a different plan", async () => {
   const f = fixture();
   const changed = { ...f.queued.ws, runs: f.queued.ws.runs.map(run => ({ ...run, goal: "Different goal" })) };
@@ -89,6 +110,9 @@ test("C5 two workers claim one model operation and record its actual provider us
   assert.equal(calls, 1);
   assert.equal(results.filter((result) => result.ok).length, 1);
   assert.equal(f.read().runs[0].result, "Fixture provider answered");
+  assert.equal(f.read().runs[0].pendingApproval, undefined);
+  assert.equal(f.read().runs[0].approvalHistory?.at(-1)?.state, "consumed");
+  assert.equal(f.read().runs[0].modelOperation?.approvalId, f.queued.run.pendingApproval?.id);
   assert.equal(records.at(-1)?.promptTokens, 12);
   assert.equal(records.at(-1)?.requestId, "fixture-request");
 });
