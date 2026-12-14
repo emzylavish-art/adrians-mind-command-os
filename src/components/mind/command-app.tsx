@@ -7406,6 +7406,7 @@ ${message.content}`;
             type="button"
             className="flex h-11 min-h-11 items-center gap-2 rounded-full border border-line px-2"
             aria-expanded={accountOpen}
+            aria-label={accountLabel}
             aria-controls="account-panel"
             aria-haspopup="dialog"
             onClick={(event) => {
