@@ -1147,9 +1147,9 @@ try {
   // Provider settings get an independent browser context. The Work handoff tests
   // intentionally mutate and reload workspace state; reusing that context here
   // allowed those unrelated transitions to poison the settings hydration path.
-  const providerContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
-  await installVisualFixture(providerContext, origin, "chat-interrupted", { preserveOnReload: true, workspace: base });
-  const providerPage = await providerContext.newPage();
+  const providerSettingsContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
+  await installVisualFixture(providerSettingsContext, origin, "chat-interrupted", { preserveOnReload: true, workspace: base });
+  const providerPage = await providerSettingsContext.newPage();
   const providerErrors = [];
   observations["provider-capability-inventory"] = { browserErrors: providerErrors };
   providerPage.on("pageerror", error => providerErrors.push(error.message));
@@ -1177,7 +1177,7 @@ try {
     assert.match(await gemini.locator("summary").innerText(), /Unavailable for Chat/);
     return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0, isolatedContext: true, browserErrors: providerErrors };
   });
-  await providerContext.close();
+  await providerSettingsContext.close();
   await check(handoffPage, "workspace-tool-pins-and-keyboard-focus", async () => {
     // This transition follows several embedded-workspace journeys. Return to the
     // canonical desktop home and reopen a collapsed rail before keyboard testing.
