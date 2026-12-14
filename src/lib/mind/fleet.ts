@@ -101,6 +101,19 @@ export type AgentRun = {
   definition?: RunDefinition;
   completion?: RunCompletion;
   executionRuntime?: "browser-local" | "scheduled-local" | "server-local";
+  executionTarget?: "browser" | "local-worker" | "hosted-worker";
+  persistent?: {
+    enabled: true;
+    startedAt: string;
+    deadlineAt: string;
+    checkInMinutes: 15 | 30 | 60;
+    nextCheckInAt: string;
+    maxModelCalls: number;
+    modelCallsUsed: number;
+    freeOnly: true;
+    lastCheckpointAt: string;
+    pauseReason?: "owner_check_in" | "duration_limit" | "model_call_limit";
+  };
   stopDispatchOutcome?: "not_dispatched" | "outcome_unknown" | "confirmed_result";
   cancellation?: { requestedAt: string; acknowledgedAt: string | null; scope: "local-worker" };
   result: string;
@@ -567,6 +580,15 @@ export function readFleet(input: unknown): FleetShape {
         definition: readRunDefinition(row.definition),
         completion: readCompletion(row.completion),
         executionRuntime: row.executionRuntime === "scheduled-local" || row.executionRuntime === "server-local" ? row.executionRuntime : "browser-local",
+        executionTarget: row.executionTarget === "hosted-worker" || row.executionTarget === "local-worker" ? row.executionTarget : "browser",
+        persistent: isRecord(row.persistent) && row.persistent.enabled === true && typeof row.persistent.startedAt === "string" && typeof row.persistent.deadlineAt === "string" && typeof row.persistent.nextCheckInAt === "string" && typeof row.persistent.lastCheckpointAt === "string"
+          ? { enabled: true, startedAt: row.persistent.startedAt, deadlineAt: row.persistent.deadlineAt,
+              checkInMinutes: row.persistent.checkInMinutes === 15 || row.persistent.checkInMinutes === 60 ? row.persistent.checkInMinutes : 30,
+              nextCheckInAt: row.persistent.nextCheckInAt, maxModelCalls: Number.isInteger(row.persistent.maxModelCalls) ? Math.max(1, Math.min(8, Number(row.persistent.maxModelCalls))) : 4,
+              modelCallsUsed: Number.isInteger(row.persistent.modelCallsUsed) ? Math.max(0, Math.min(8, Number(row.persistent.modelCallsUsed))) : 0,
+              freeOnly: true, lastCheckpointAt: row.persistent.lastCheckpointAt,
+              ...(row.persistent.pauseReason === "owner_check_in" || row.persistent.pauseReason === "duration_limit" || row.persistent.pauseReason === "model_call_limit" ? { pauseReason: row.persistent.pauseReason } : {}) }
+          : undefined,
         stopDispatchOutcome: row.stopDispatchOutcome === "confirmed_result" || row.stopDispatchOutcome === "outcome_unknown" || row.stopDispatchOutcome === "not_dispatched"
           ? row.stopDispatchOutcome : row.cancellation === "outcome_unknown" || row.cancellation === "not_dispatched" ? row.cancellation : undefined,
         cancellation: isRecord(row.cancellation) && typeof row.cancellation.requestedAt === "string" ? { requestedAt: row.cancellation.requestedAt, acknowledgedAt: typeof row.cancellation.acknowledgedAt === "string" ? row.cancellation.acknowledgedAt : null, scope: "local-worker" } : undefined,
@@ -1022,6 +1044,22 @@ export function enqueueConfiguredRun(ws: Workspace, agentId: string, goal: strin
   return { ...made, run, ws: { ...made.ws, runs: made.ws.runs.map(item => item.id === run.id ? run : item) } };
 }
 
+
+export type PersistentRunOptions = { durationHours: 1 | 2 | 4 | 8; checkInMinutes: 15 | 30 | 60; maxModelCalls?: number };
+
+export function enqueuePersistentRun(ws: Workspace, agentId: string, goal: string, options: PersistentRunOptions, chatId?: string, now = stamp()): ReturnType<typeof enqueueConfiguredRun> {
+  if (ws.halted) return { ok: false, error: "Emergency stop is on. No persistent task was queued." };
+  const made = enqueueConfiguredRun(ws, agentId, goal, undefined, now);
+  if (!made.ok) return made;
+  const maxModelCalls = Number.isInteger(options.maxModelCalls) ? Math.max(1, Math.min(8, options.maxModelCalls!)) : 4;
+  const deadlineAt = new Date(Date.parse(now) + options.durationHours * 3_600_000).toISOString();
+  const persistent = { enabled: true as const, startedAt: now, deadlineAt, checkInMinutes: options.checkInMinutes,
+    nextCheckInAt: new Date(Date.parse(now) + options.checkInMinutes * 60_000).toISOString(),
+    maxModelCalls, modelCallsUsed: 0, freeOnly: true as const, lastCheckpointAt: now };
+  const run: AgentRun = { ...made.run, chatId, executionTarget: "hosted-worker", executionRuntime: "scheduled-local", persistent };
+  return { ...made, run, ws: withFleet(made.ws, { ...readFleet(made.ws), runs: made.ws.runs.map(item => item.id === run.id ? run : item) }) };
+}
+
 export function approveRunAction(ws: Workspace, runId: string, actionId: string, now = stamp()): Workspace {
   if (ws.halted) return ws;
   const runs = ws.runs.map((run) => {
@@ -1126,7 +1164,11 @@ export function pauseRun(ws: Workspace, runId: string): Workspace {
 
 export function resumeRun(ws: Workspace, runId: string): Workspace {
   if (ws.halted) return ws;
-  return { ...ws, runs: ws.runs.map((run) => (run.id === runId && (run.state === "paused" || run.state === "waiting_external") && !hasUnresolvedRunOutcome(run) && canTransition(run.state, "queued") ? { ...run, state: "queued", updatedAt: stamp() } : run)) };
+  const at = stamp();
+  return { ...ws, runs: ws.runs.map((run) => (run.id === runId && (run.state === "paused" || run.state === "waiting_external") && !hasUnresolvedRunOutcome(run) && canTransition(run.state, "queued") ? {
+    ...run, state: "queued", updatedAt: at,
+    ...(run.persistent ? { persistent: { ...run.persistent, nextCheckInAt: new Date(Date.parse(at) + run.persistent.checkInMinutes * 60_000).toISOString(), lastCheckpointAt: at, pauseReason: undefined } } : {}),
+  } : run)) };
 }
 
 function stopDispatchOutcome(run: AgentRun): NonNullable<AgentRun["stopDispatchOutcome"]> {
@@ -1271,6 +1313,7 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
     // when its owner cannot be resolved, including conflicting legacy receipts.
     if (!scheduled && (ownerId || run.id.startsWith("scheduled:") || run.parentId?.startsWith("scheduled:") || fleet.schedules.some(job => scheduleClaimsReceipt(job, run)))) return run;
     if (scheduled && (scheduled.executionTarget ?? "browser") !== (env.environment ?? "browser")) return run;
+    if (!scheduled && run.executionTarget && run.executionTarget !== (env.environment ?? "browser")) return run;
     if (processed >= 4 || TERMINAL.has(run.state) || run.state === "paused" || run.state === "waiting_external") return run;
     if (run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown") return run;
     if (run.state === "waiting_approval" && !run.pendingApproval) return run;
