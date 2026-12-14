@@ -1144,33 +1144,40 @@ try {
     assert.ok(pairedReads >= 1);
     return { pairedSubmissions, pairedReads, exactJob: pairedRequest.jobKey, automaticRetry: false, fixture: true };
   });
-  await check(handoffPage, "provider-capability-inventory", async () => {
-    await handoffPage.setViewportSize({ width: 1440, height: 1000 });
-    // Start a fresh app route so settingsPane is initialized from the canonical URL
-    // before checking the asynchronously hydrated provider inventory.
-    await handoffPage.goto(origin + "/?section=settings&pane=connections", { waitUntil: "domcontentloaded" });
-    await handoffPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="settings"]').waitFor();
-    // Wait for the settings pane itself to mount before querying its asynchronously
-    // hydrated provider inventory. The workspace view becoming visible is not enough.
-    await handoffPage.locator("#settings-connections").waitFor({ state: "visible" });
-    const inventory = handoffPage.getByRole("region", { name: "Provider capabilities", exact: true });
+  // Provider settings get an independent browser context. The Work handoff tests
+  // intentionally mutate and reload workspace state; reusing that context here
+  // allowed those unrelated transitions to poison the settings hydration path.
+  const providerContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
+  await installVisualFixture(providerContext, origin, "chat-interrupted", { preserveOnReload: true, workspace: base });
+  const providerPage = await providerContext.newPage();
+  const providerErrors = [];
+  observations["provider-capability-inventory"] = { browserErrors: providerErrors };
+  providerPage.on("pageerror", error => providerErrors.push(error.message));
+  providerPage.on("console", message => { if (message.type() === "error") providerErrors.push(message.text().slice(0, 500)); });
+  startupPage = providerPage;
+  await check(providerPage, "provider-capability-inventory", async () => {
+    await providerPage.goto(origin + "/?section=settings&pane=connections", { waitUntil: "domcontentloaded" });
+    await providerPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="settings"]').waitFor();
+    await providerPage.locator("#settings-connections").waitFor({ state: "visible" });
+    const inventory = providerPage.getByRole("region", { name: "Provider capabilities", exact: true });
     const xai = inventory.locator("details").filter({ hasText: "xAI" }).first();
     const gemini = inventory.locator("details").filter({ hasText: "Gemini" }).first();
     const xaiSummary = xai.locator("summary");
     await xaiSummary.waitFor({ state: "visible" });
     await xaiSummary.scrollIntoViewIfNeeded();
     await xaiSummary.focus();
-    await handoffPage.keyboard.press("Enter");
+    await providerPage.keyboard.press("Enter");
     await xai.getByText("Realtime audio", { exact: true }).waitFor();
     const geminiSummary = gemini.locator("summary");
     await geminiSummary.waitFor({ state: "visible" });
     await geminiSummary.scrollIntoViewIfNeeded();
     await geminiSummary.focus();
-    await handoffPage.keyboard.press("Enter");
+    await providerPage.keyboard.press("Enter");
     await gemini.getByText("No confirmed answer receipt for this model.", { exact: true }).waitFor();
     assert.match(await gemini.locator("summary").innerText(), /Unavailable for Chat/);
-    return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0 };
+    return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0, isolatedContext: true, browserErrors: providerErrors };
   });
+  await providerContext.close();
   await check(handoffPage, "workspace-tool-pins-and-keyboard-focus", async () => {
     // This transition follows several embedded-workspace journeys. Return to the
     // canonical desktop home and reopen a collapsed rail before keyboard testing.
