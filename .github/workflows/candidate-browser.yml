@@ -152,6 +152,7 @@ jobs:
           VISUAL_AUDIT_MODE: report
           VISUAL_VIEWPORTS: desktop,tablet,narrow-mobile
           VISUAL_FIXTURE_STATES: plugins-connected,plugins-permission-denied,build-runtime-unavailable,build-revision-conflict,settings-save-failed,chat-interrupted,agent-blocked
+          FIXTURE_AUTH_ENABLED: "true"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
