@@ -69,6 +69,7 @@ function freshWatch(repository: string, path: string): Watch {
 
 export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions, watches, onWatchesChange }: Props) {
   const storage = useAccountPreferences();
+  const savedDraftVersionsKey = `|${savedDraftVersions.join("|")}|`;
   const [repository, setRepository] = useState("");
   const [path, setPath] = useState("skills/SKILL.md");
   const [results, setResults] = useState<Record<string, Result | { error: string }>>({});
@@ -150,13 +151,13 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
     } catch {
       setNotice("The old device-local source list could not be migrated. Add sources again; existing skill drafts are unchanged.");
     }
-  }, [storage, ownerKey]);
+  }, [storage, ownerKey, persist]);
 
   useEffect(() => {
     if (!savedDraftVersions.length) return;
     const confirmed = watches
       .map(watch => ({ id: sourceKey(watch), saved: pending[sourceKey(watch)] }))
-      .filter(item => item.saved && savedDraftVersions.includes(item.saved.draftId + ":" + item.saved.version));
+      .filter(item => item.saved && savedDraftVersionsKey.includes("|" + item.saved.draftId + ":" + item.saved.version + "|"));
     if (!confirmed.length) return;
     const byKey = new Map(confirmed.map(item => [item.id, item.saved!.commitSha]));
     const next = watches.map(watch => {
@@ -176,6 +177,7 @@ export function GitHubSkillSourceWatch({ ownerKey, onImport, savedDraftVersions,
   useEffect(() => {
     if (!ownerKey || fingerprint === "[]") return;
     let disposed = false;
+    const activeRuns = running.current;
     const refresh = () => {
       if (disposed) return;
       const now = Date.now();
