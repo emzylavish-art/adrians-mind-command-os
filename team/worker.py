@@ -54,19 +54,48 @@ def normalize_request(payload):
     return {"operation": "invoke", "tool_id": tool_id, "input": input_data}
 
 
-def execute(request):
-    completed = subprocess.run(
+def execute(request, heartbeat=None, heartbeat_interval=30):
+    """Run the isolated runner while renewing its queue lease at a safe cadence."""
+    process = subprocess.Popen(
         [sys.executable, str(RUNNER)],
-        input=json.dumps(request), capture_output=True, text=True,
-        cwd=ROOT, check=False,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, cwd=ROOT,
     )
+    sent_input = False
     try:
-        result = json.loads(completed.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(completed.stderr.strip() or "Runner returned invalid JSON") from exc
-    if completed.returncode or result.get("status") not in {"ready", "partial"}:
-        raise RuntimeError(json.dumps(result))
-    return result
+        while True:
+            try:
+                stdout, stderr = process.communicate(
+                    input=None if sent_input else json.dumps(request),
+                    timeout=max(1, heartbeat_interval),
+                )
+                sent_input = True
+                break
+            except subprocess.TimeoutExpired:
+                sent_input = True
+                if heartbeat is None:
+                    continue
+                try:
+                    heartbeat()
+                except Exception as exc:
+                    process.terminate()
+                    try:
+                        process.communicate(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.communicate()
+                    raise RuntimeError("Queue lease lost while runner was executing; child process terminated.") from exc
+        try:
+            result = json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(stderr.strip() or "Runner returned invalid JSON") from exc
+        if process.returncode or result.get("status") not in {"ready", "partial"}:
+            raise RuntimeError(json.dumps(result))
+        return result
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
 
 
 def process_one(db, worker_id, lease_seconds):
@@ -78,7 +107,14 @@ def process_one(db, worker_id, lease_seconds):
         if isinstance(payload, str):
             payload = json.loads(payload)
         request = normalize_request(payload)
-        result = execute(request)
+        heartbeat_interval = max(1, lease_seconds // 3)
+        def heartbeat():
+            return queue_call(db, "renew", [
+                "--id", job["id"], "--worker", worker_id,
+                "--claim-token", job["claim_token"],
+                "--lease-seconds", str(lease_seconds),
+            ])
+        result = execute(request, heartbeat=heartbeat, heartbeat_interval=heartbeat_interval)
         done = queue_call(db, "complete", [
             "--id", job["id"], "--worker", worker_id,
             "--claim-token", job["claim_token"], "--result", json.dumps(result)
