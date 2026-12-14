@@ -5663,7 +5663,7 @@ ${message.content}`;
         }),
         synthesize: async (reply, voice) => {
           if (voiceOutput.current.muted || !voiceOutput.current.volume) { muted = true; return { ok: true, audio: "muted" }; }
-          if (outputProvider === "browser" || browserFallbackActive) { browserReply = reply; return { ok: true, audio: "browser-speech" }; }
+          if (outputProvider === "browser" || browserFallbackActive) { spokeProvider = "Browser speech"; browserReply = reply; return { ok: true, audio: "browser-speech" }; }
           try {
             const spoken = await observedStage("output", async () => {
               noteSpokenText(reply);
@@ -5681,6 +5681,7 @@ ${message.content}`;
           } catch (cause) {
             if (!shouldUseBrowserSpeechFallback({ primaryProvider: outputProvider, fallbackProvider: outputFallbackProvider, freeOnly: currentFreeOnly.current, aborted: abort.signal.aborted }) || !current()) throw cause;
             browserFallbackActive = true;
+            spokeProvider = "Browser speech fallback";
             browserReply = reply;
             voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
             persistVoiceEvidence();
