@@ -1149,30 +1149,30 @@ try {
   // allowed those unrelated transitions to poison the settings hydration path.
   const providerSettingsContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
   await installVisualFixture(providerSettingsContext, origin, "chat-interrupted", { preserveOnReload: true, workspace: base });
-  const providerPage = await providerSettingsContext.newPage();
+  const providerSettingsPage = await providerSettingsContext.newPage();
   const providerErrors = [];
   observations["provider-capability-inventory"] = { browserErrors: providerErrors };
-  providerPage.on("pageerror", error => providerErrors.push(error.message));
-  providerPage.on("console", message => { if (message.type() === "error") providerErrors.push(message.text().slice(0, 500)); });
-  startupPage = providerPage;
-  await check(providerPage, "provider-capability-inventory", async () => {
-    await providerPage.goto(origin + "/?section=settings&pane=connections", { waitUntil: "domcontentloaded" });
-    await providerPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="settings"]').waitFor();
-    await providerPage.locator("#settings-connections").waitFor({ state: "visible" });
-    const inventory = providerPage.getByRole("region", { name: "Provider capabilities", exact: true });
+  providerSettingsPage.on("pageerror", error => providerErrors.push(error.message));
+  providerSettingsPage.on("console", message => { if (message.type() === "error") providerErrors.push(message.text().slice(0, 500)); });
+  startupPage = providerSettingsPage;
+  await check(providerSettingsPage, "provider-capability-inventory", async () => {
+    await providerSettingsPage.goto(origin + "/?section=settings&pane=connections", { waitUntil: "domcontentloaded" });
+    await providerSettingsPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="settings"]').waitFor();
+    await providerSettingsPage.locator("#settings-connections").waitFor({ state: "visible" });
+    const inventory = providerSettingsPage.getByRole("region", { name: "Provider capabilities", exact: true });
     const xai = inventory.locator("details").filter({ hasText: "xAI" }).first();
     const gemini = inventory.locator("details").filter({ hasText: "Gemini" }).first();
     const xaiSummary = xai.locator("summary");
     await xaiSummary.waitFor({ state: "visible" });
     await xaiSummary.scrollIntoViewIfNeeded();
     await xaiSummary.focus();
-    await providerPage.keyboard.press("Enter");
+    await providerSettingsPage.keyboard.press("Enter");
     await xai.getByText("Realtime audio", { exact: true }).waitFor();
     const geminiSummary = gemini.locator("summary");
     await geminiSummary.waitFor({ state: "visible" });
     await geminiSummary.scrollIntoViewIfNeeded();
     await geminiSummary.focus();
-    await providerPage.keyboard.press("Enter");
+    await providerSettingsPage.keyboard.press("Enter");
     await gemini.getByText("No confirmed answer receipt for this model.", { exact: true }).waitFor();
     assert.match(await gemini.locator("summary").innerText(), /Unavailable for Chat/);
     return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0, isolatedContext: true, browserErrors: providerErrors };
