@@ -132,6 +132,25 @@ class MCPServerTests(unittest.TestCase):
             result = json.loads(cancelled[0]["result"]["content"][0]["text"])
             self.assertEqual(result["result"]["status"], "cancelled")
 
+    def test_queue_trace_and_events_are_exposed_through_mcp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "queue.sqlite3")
+            responses = rpc([
+                {"jsonrpc": "2.0", "id": 50, "method": "tools/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 51, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "enqueue", "db": db, "task": "mcp trace", "payload": {}, "trace_id": "mcp-trace-1"},
+                }},
+                {"jsonrpc": "2.0", "id": 52, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "events", "db": db, "trace_id": "mcp-trace-1"},
+                }},
+            ])
+            spec = next(t for t in responses[0]["result"]["tools"] if t["name"] == "team.queue")
+            self.assertIn("events", spec["inputSchema"]["properties"]["action"]["enum"])
+            queued = json.loads(responses[1]["result"]["content"][0]["text"])
+            self.assertEqual(queued["result"]["trace_id"], "mcp-trace-1")
+            events = json.loads(responses[2]["result"]["content"][0]["text"])
+            self.assertEqual(events["result"][0]["event_type"], "enqueued")
+
     def test_call_knowledge_search(self):
         responses = rpc([{
             "jsonrpc": "2.0", "id": 11, "method": "tools/call",

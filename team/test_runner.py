@@ -147,6 +147,19 @@ class RunnerTests(unittest.TestCase):
             }})
             self.assertEqual(filtered["result"][0]["id"], queued["result"]["id"])
 
+    def test_queue_trace_id_and_event_history_are_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            _, queued = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "traced via runner", "payload": {}, "trace_id": "runner-trace-1",
+            }})
+            self.assertEqual(queued["result"]["trace_id"], "runner-trace-1")
+            _, events = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "events", "db": db, "trace_id": "runner-trace-1",
+            }})
+            self.assertEqual(events["status"], "ready", events)
+            self.assertEqual(events["result"][0]["event_type"], "enqueued")
+
     def test_knowledge_search_executes(self):
         code, result = call({
             "operation": "invoke",

@@ -197,8 +197,8 @@ def invoke(tool_id, payload, manifest):
 
     if tool_id == "team.queue":
         operation = payload.get("action", payload.get("operation"))
-        if operation not in {"enqueue", "claim", "renew", "complete", "fail", "list", "cancel", "check", "dead_letters", "replay"}:
-            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, renew, complete, fail, list, cancel, check, dead_letters, or replay."])
+        if operation not in {"enqueue", "claim", "renew", "complete", "fail", "list", "cancel", "check", "dead_letters", "replay", "events"}:
+            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, renew, complete, fail, list, cancel, check, dead_letters, replay, or events."])
         db_path = str(payload.get("db", ROOT / "team" / "queue.sqlite3"))
         command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, operation]
         if operation == "enqueue":
@@ -209,6 +209,11 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--task", task, "--payload", json.dumps(data)])
             if "max_attempts" in payload:
                 command.extend(["--max-attempts", str(payload["max_attempts"])])
+            if "trace_id" in payload:
+                trace_id = payload["trace_id"]
+                if not isinstance(trace_id, str) or not trace_id.strip() or len(trace_id) > 128 or any(ord(char) < 32 for char in trace_id):
+                    return envelope("blocked", limitations=["trace_id must be 1..128 printable characters."])
+                command.extend(["--trace-id", trace_id])
             if "idempotency_key" in payload:
                 key = payload["idempotency_key"]
                 if not isinstance(key, str) or not key.strip() or len(key) > 255 or any(ord(char) < 32 for char in key):
@@ -254,6 +259,15 @@ def invoke(tool_id, payload, manifest):
                 command.extend(["--reason", reason])
         elif operation == "dead_letters":
             command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, "dead-letters", "--limit", str(payload.get("limit", 100))]
+        elif operation == "events":
+            job_id, trace_id = payload.get("job_id", payload.get("id")), payload.get("trace_id")
+            if not job_id and not trace_id:
+                return envelope("blocked", limitations=["events requires job_id or trace_id."])
+            command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, "events", "--limit", str(payload.get("limit", 100))]
+            if job_id:
+                command.extend(["--job-id", str(job_id)])
+            if trace_id:
+                command.extend(["--trace-id", str(trace_id)])
         else:
             if payload.get("status"):
                 command.extend(["--status", str(payload["status"])])
