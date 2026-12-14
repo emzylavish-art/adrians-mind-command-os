@@ -8,14 +8,14 @@ describe("Mind Supabase environment isolation", () => {
     const config = resolveMindProjectConfig({
       MIND_SUPABASE_URL: "https://abcdefghijklmnopqrst.supabase.co",
       MIND_SUPABASE_PROJECT_REF: "abcdefghijklmnopqrst",
-      SUPABASE_URL: "https://uvwxyzabcdefghijkl.supabase.co",
+      SUPABASE_URL: "https://uvwxyzabcdefghijklmn.supabase.co",
     });
     assert.deepEqual(config, { mindUrl: "https://abcdefghijklmnopqrst.supabase.co", mindRef: "abcdefghijklmnopqrst" });
   });
 
   it("derives the project ref from the standard Vercel Supabase integration URL", () => {
-    const config = resolveMindProjectConfig({ SUPABASE_URL: "https://uvwxyzabcdefghijkl.supabase.co" });
-    assert.deepEqual(config, { mindUrl: "https://uvwxyzabcdefghijkl.supabase.co", mindRef: "uvwxyzabcdefghijkl" });
+    const config = resolveMindProjectConfig({ SUPABASE_URL: "https://uvwxyzabcdefghijklmn.supabase.co" });
+    assert.deepEqual(config, { mindUrl: "https://uvwxyzabcdefghijklmn.supabase.co", mindRef: "uvwxyzabcdefghijklmn" });
     assert.equal(guardMindEnv({ databaseUrl: "postgresql://db.example.invalid/mind", ...config }).ok, true);
   });
 
@@ -29,7 +29,7 @@ describe("Mind Supabase environment isolation", () => {
   it("rejects an explicit project ref that disagrees with the selected URL", () => {
     const config = resolveMindProjectConfig({
       MIND_SUPABASE_PROJECT_REF: "abcdefghijklmnopqrst",
-      SUPABASE_URL: "https://uvwxyzabcdefghijkl.supabase.co",
+      SUPABASE_URL: "https://uvwxyzabcdefghijklmn.supabase.co",
     });
     assert.equal(guardMindEnv({ databaseUrl: "postgresql://db.example.invalid/mind", ...config }).ok, false);
   });
