@@ -122,12 +122,12 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
   .topbar > button[aria-label="Alerts"] {
     display: grid !important;
   }
-  .topbar > button[aria-label="Account menu"] {
+  .topbar > button[aria-label$=" account menu"] {
     display: flex !important;
     margin-left: auto !important;
     padding-inline: 0.35rem !important;
   }
-  .topbar > button[aria-label="Account menu"] span {
+  .topbar > button[aria-label$=" account menu"] span {
     display: none !important;
   }
   nav[aria-label="Primary"] {
