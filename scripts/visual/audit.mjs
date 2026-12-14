@@ -149,7 +149,7 @@ async function openView(page, label, needsMore = false) {
     await more.click();
     const panel = page.getByTestId("nav-more-panel");
     await panel.waitFor({ state: "visible", timeout: 10_000 });
-    const destinationButton = panel.getByRole("button", { name: label, exact: true }).first();
+    const destinationButton = panel.getByRole("button", { name: `Open ${label}`, exact: true }).first();
     if (!(await destinationButton.count())) throw new Error(`More navigation destination not found: ${label}`);
     await destinationButton.click();
     return;
