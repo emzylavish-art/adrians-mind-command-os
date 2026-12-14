@@ -30,7 +30,7 @@ docker run --rm -p 8080:8080 \
 - Default port: `8080`
 - Authentication: `Authorization: Bearer <token>`
 
-The transport returns JSON-RPC JSON responses and HTTP 202 for notifications. It is
+The transport returns JSON-RPC JSON responses and HTTP 202 for notifications. The remote client rejects HTTP redirects rather than forwarding bearer credentials to a potentially different host; configure the final HTTPS MCP endpoint directly. It is
 stateless and does not implement the optional GET/SSE stream or server-initiated
 notifications. Connect only MCP clients that support the JSON POST transport. Use
 TLS at the hosting platform/reverse proxy. Set a strong secret and rotate it if exposed.

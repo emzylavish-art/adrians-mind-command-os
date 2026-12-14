@@ -2,6 +2,8 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,6 +51,22 @@ class RemoteMCPConfigTests(unittest.TestCase):
             self.assertEqual(result["tool"], "read")
             with self.assertRaises(remote_mcp.RemoteMCPError):
                 remote_mcp.call_tool("demo", "write", {})
+
+    def test_remote_post_rejects_redirects_without_following_them(self):
+        with patch.object(remote_mcp.urllib.request, "build_opener") as build_opener:
+            build_opener.return_value.open.side_effect = urllib.error.HTTPError(
+                "https://example.com/mcp", 302, "Found", {}, None
+            )
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "HTTP 302"):
+                remote_mcp._post("https://example.com/mcp", "sensitive-token", {"jsonrpc": "2.0"})
+            build_opener.assert_called_once()
+            handler = build_opener.call_args.args[0]
+            self.assertIsInstance(handler, remote_mcp._NoRedirect)
+
+    def test_redirect_handler_never_returns_a_follow_up_request(self):
+        handler = remote_mcp._NoRedirect()
+        request = urllib.request.Request("https://example.com/mcp")
+        self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "https://attacker.example/collect"))
 
 
 if __name__ == "__main__":

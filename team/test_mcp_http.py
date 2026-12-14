@@ -96,7 +96,7 @@ class MCPHTTPTests(unittest.TestCase):
     def test_oauth_discovery_and_bearer_token(self):
         manager = OAuthManager("https://mcp.example.test", audience="https://mcp.example.test/mcp", secret="test")
         manager.register_client("client", ["https://client.example.test/callback"])
-        verifier = "verifier"
+        verifier = "v" * 43
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         location = manager.authorize({"response_type": "code", "client_id": "client", "redirect_uri": "https://client.example.test/callback", "scope": "mind.tools", "code_challenge": challenge, "code_challenge_method": "S256"}, subject="owner")
         code = location.split("code=", 1)[1]

@@ -18,6 +18,12 @@ NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,80}$")
 MAX_RESPONSE = 2_000_000
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never forward an MCP bearer token to a redirect destination."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class RemoteMCPError(RuntimeError):
     pass
 
@@ -69,7 +75,10 @@ def _post(url, token, payload, timeout=30):
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        # Redirects are rejected: even HTTPS-to-HTTPS redirects can move a bearer
+        # credential to a different authority. Configure the final MCP URL instead.
+        opener = urllib.request.build_opener(_NoRedirect())
+        with opener.open(request, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE + 1)
             if len(raw) > MAX_RESPONSE:
                 raise RemoteMCPError("Remote MCP response exceeded the 2 MB limit.")
