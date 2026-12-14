@@ -327,7 +327,8 @@ try{
   await page.getByRole("button",{name:"Go to Home",exact:true}).click();
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
   const menu=page.getByTestId("controls-menu");await menu.waitFor({timeout:10000});
-  const dimensions=await menu.evaluate(el=>({height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight}));
+  const dimensions=await menu.evaluate(el=>{const header=document.querySelector(".topbar");return {height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,top:el.getBoundingClientRect().top,headerBottom:header?.getBoundingClientRect().bottom??0};});
+  assert.ok(Math.abs(dimensions.top-(dimensions.headerBottom+8))<=2,"Controls Bento must sit exactly 8px below the header");
   assert.ok(dimensions.height<=440,"Controls Bento must stay within 440px");
   assert.ok(dimensions.scrollHeight<=dimensions.clientHeight+1,"Desktop Controls Bento must not scroll");
   await menu.getByRole("button",{name:/Dashboard.*Fleet graph/}).click();
