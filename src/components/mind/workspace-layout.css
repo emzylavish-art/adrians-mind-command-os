@@ -7,6 +7,14 @@
   overflow: hidden !important;
 }
 
+/* Preserve the execution-status and follow-up rows at enlarged text scales.
+   The transcript must absorb constrained height; these siblings must not shrink
+   into one another and visually overlap. */
+#mind-workspace #chat-thread .chat-route-indicator,
+#mind-workspace #chat-thread .next-guesses {
+  flex: 0 0 auto !important;
+}
+
 #mind-workspace #chat-thread form.thread-composer {
   display: flex !important;
   flex-direction: column !important;
