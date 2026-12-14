@@ -39,6 +39,7 @@ class WorkerTests(unittest.TestCase):
                 ('{"status":"ready","result":{}}', ""),
             ]
             child.returncode = 0
+            child.communicate.return_value = ('{"status":"ready","result":{}}', "")
             result = worker.execute({"operation": "invoke"}, heartbeat=heartbeat, heartbeat_interval=1)
         self.assertEqual(result["status"], "ready")
         self.assertEqual(calls, ["renew"])
