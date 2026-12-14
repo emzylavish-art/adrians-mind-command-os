@@ -46,7 +46,7 @@ async function fleetClaimStillAuthorized(sql: Sql, owner: string, request: Fleet
         modelOperation: undefined,
       } : item),
     }, run.id, request.operationId, now);
-    return reviewed.ok && JSON.stringify(reviewed.request) === JSON.stringify(request);
+    return { result: reviewed.ok && JSON.stringify(reviewed.request) === JSON.stringify(request) };
   });
 }
 
