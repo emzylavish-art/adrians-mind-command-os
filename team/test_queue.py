@@ -52,6 +52,29 @@ class DurableQueueTests(unittest.TestCase):
             claimed = agent_queue.claim(self.db, "worker-b")
         self.assertEqual(claimed["id"], fresh["id"])
 
+    def test_renew_extends_only_current_live_claim(self):
+        queued = agent_queue.enqueue(self.db, "long running", {})
+        with patch.object(agent_queue.time, "time", return_value=1000.0):
+            claimed = agent_queue.claim(self.db, "worker-a", lease_seconds=5)
+        with patch.object(agent_queue.time, "time", return_value=1003.0):
+            renewed = agent_queue.renew(self.db, queued["id"], "worker-a", claimed["claim_token"], 10)
+        self.assertEqual(renewed["lease_until"], 1013.0)
+        with patch.object(agent_queue.time, "time", return_value=1013.001):
+            with self.assertRaisesRegex(ValueError, "no longer owned"):
+                agent_queue.renew(self.db, queued["id"], "worker-a", claimed["claim_token"], 10)
+
+    def test_stale_claim_cannot_renew_after_reclaim(self):
+        queued = agent_queue.enqueue(self.db, "stale heartbeat", {}, max_attempts=3)
+        with patch.object(agent_queue.time, "time", return_value=1000.0):
+            first = agent_queue.claim(self.db, "worker-a", lease_seconds=5)
+        with patch.object(agent_queue.time, "time", return_value=1006.0):
+            second = agent_queue.claim(self.db, "worker-b", lease_seconds=5)
+        with patch.object(agent_queue.time, "time", return_value=1007.0):
+            with self.assertRaises(ValueError):
+                agent_queue.renew(self.db, queued["id"], "worker-a", first["claim_token"], 30)
+            renewed = agent_queue.renew(self.db, queued["id"], "worker-b", second["claim_token"], 30)
+        self.assertEqual(renewed["worker_id"], "worker-b")
+
     def test_worker_cannot_complete_another_workers_job(self):
         queued = agent_queue.enqueue(self.db, "secure task", {})
         claimed = agent_queue.claim(self.db, "worker-a")

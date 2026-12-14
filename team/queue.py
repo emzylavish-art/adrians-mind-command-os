@@ -39,10 +39,6 @@ def connect(db_path):
         );
         CREATE INDEX IF NOT EXISTS idx_jobs_claim
         ON jobs(status, created_at, lease_until);
-        CREATE INDEX IF NOT EXISTS idx_jobs_due
-        ON jobs(status, available_at, created_at);
-        CREATE INDEX IF NOT EXISTS idx_jobs_lease_expiry
-        ON jobs(status, lease_until);
     """)
     # Serialize additive schema migration after sqlite3.executescript has run.
     try:
@@ -53,6 +49,8 @@ def connect(db_path):
         if "available_at" not in columns:
             connection.execute("ALTER TABLE jobs ADD COLUMN available_at REAL NOT NULL DEFAULT 0")
             connection.execute("UPDATE jobs SET available_at=updated_at")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_due ON jobs(status, available_at, created_at)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_jobs_lease_expiry ON jobs(status, lease_until)")
         connection.commit()
     except Exception:
         connection.rollback()
