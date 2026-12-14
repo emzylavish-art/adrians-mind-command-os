@@ -177,3 +177,14 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
     flex: 0 0 auto !important;
   }
 }
+
+/* Optional suggestions must not steal the transcript's only remaining space. */
+#mind-workspace #chat-thread > section {
+  container-name: chat-pane;
+  container-type: size;
+}
+@container chat-pane (max-height: 560px) {
+  #mind-workspace #chat-thread .next-guesses {
+    display: none !important;
+  }
+}
