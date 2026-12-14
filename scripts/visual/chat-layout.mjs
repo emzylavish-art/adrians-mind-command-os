@@ -147,8 +147,9 @@ for (const [width, height, rootPercent] of viewports) {
         const navigationMs = performance.now() - startedAt;
         assert.equal(await page.locator("article.turn").count(), Math.min(count, 100), "The initial transcript render must stay bounded.");
         await page.waitForFunction((percent) => Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize) - 16 * percent / 100) < 0.1, rootPercent);
-        const settingsTrigger = page.getByRole("button", { name: "Chat settings", exact: true });
+        const settingsTrigger = page.getByTestId("open-chat-settings");
         await settingsTrigger.click();
+        await page.waitForFunction(() => document.querySelector("[data-testid=open-chat-settings]")?.getAttribute("aria-expanded") === "true");
         const settings = page.locator("#thread-chat-settings[open]");
         const styleTrigger = settings.getByRole("button", { name: /^(?:Conversation )?[Ss]tyle:/ });
         await styleTrigger.waitFor();
@@ -179,6 +180,7 @@ for (const [width, height, rootPercent] of viewports) {
         await styleDialog.waitFor({ state: "hidden" });
         assert(await styleTrigger.evaluate((element) => document.activeElement === element), "Style Library trigger lost focus on Escape.");
         await settingsTrigger.click();
+        await page.waitForFunction(() => document.querySelector("[data-testid=open-chat-settings]")?.getAttribute("aria-expanded") === "false");
         await settings.waitFor({ state: "hidden" });
         // Larger saved text may make the bounded header scroll. Every displayed
         // action must remain reachable in that region, not just the Send row.
