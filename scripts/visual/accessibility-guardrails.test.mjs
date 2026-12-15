@@ -83,7 +83,8 @@ test("production read-only mode blocks API, auth, server functions, mutations an
   assert.match(audit, /blockedProductionApi/);
   assert.match(audit, /blockedMethod/);
   assert.match(audit, /route\.abort\("blockedbyclient"\)/);
-  assert.match(audit, /route\.routeWebSocket/);
+  assert.match(audit, /context\.routeWebSocket/);
+  assert.match(audit, /refusing to continue/);
   assert.match(audit, /production read-only websocket blocked/);
   assert.match(audit, /report\.blockedRequests\.push/);
 });
