@@ -83,3 +83,25 @@ test("Claude Code adapter blocks dispatch when its official CLI is not authentic
   assert.equal(probe.failureType, "auth-expired");
   assert.equal(probe.contractValid, false);
 });
+
+
+test("OpenAI-compatible adapters emit bounded function tool declarations and reject malformed tools before dispatch", async () => {
+  let sent: Record<string, unknown> | null = null;
+  let calls = 0;
+  const adapter = new OfficialProviderApiAdapter({
+    preset: PROVIDER_API_PRESETS.groq, credentials,
+    fetcher: async (_url, init = {}) => {
+      calls++;
+      if (init.body) sent = JSON.parse(String(init.body));
+      return response({ choices: [{ message: { tool_calls: [{ id: "call-1", type: "function", function: { name: "lookup", arguments: "{\\"q\\":\\"x\\"}" } }] } }] });
+    },
+  });
+  const task = { ownerId: "owner", id: "tools", providerId: "groq", taskType: "agent", prompt: "use lookup", riskTier: "low" as const, sessionId: "s", policyVersion: 1, metadata: { tools: [{ type: "function", function: { name: "lookup", description: "Search", parameters: { type: "object", properties: { q: { type: "string" } } } } }] } };
+  const result = await adapter.dispatch(task);
+  assert.equal(result.ok, true);
+  assert.equal((sent?.tool_choice), "auto");
+  assert.equal((sent?.tools as unknown[]).length, 1);
+  const invalid = await adapter.dispatch({ ...task, metadata: { tools: [{ function: { name: "bad name" } }] } });
+  assert.equal(invalid.dispatched, false);
+  assert.equal(calls, 1);
+});
