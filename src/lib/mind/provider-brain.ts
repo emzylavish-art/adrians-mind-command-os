@@ -824,9 +824,10 @@ export class ProviderRouter {
   #deadLetters: DeadLetterQueue;
   #approvals: ApprovalLedger;
   #audit: CompressedAuditLog;
+  #killSwitch?: KillSwitch;
   #queue: BrainTask[] = [];
   #paid = new Set<string>();
-  constructor(input: { ownerId: string; brains: BrainModule[]; fallbacks: Record<string, string[]>; costCircuitBreaker: CostCircuitBreaker; permissions?: PermissionPolicyEngine; deadLetters?: DeadLetterQueue; approvals?: ApprovalLedger; audit?: CompressedAuditLog; paidProviders?: string[] }) {
+  constructor(input: { ownerId: string; brains: BrainModule[]; fallbacks: Record<string, string[]>; costCircuitBreaker: CostCircuitBreaker; permissions?: PermissionPolicyEngine; deadLetters?: DeadLetterQueue; approvals?: ApprovalLedger; audit?: CompressedAuditLog; killSwitch?: KillSwitch; paidProviders?: string[] }) {
     if (!input.ownerId.trim()) throw new Error("ProviderRouter requires an authenticated owner context");
     this.#ownerId = input.ownerId;
     this.#brains = new Map(input.brains.map(brain => [brain.id, brain]));
@@ -836,6 +837,7 @@ export class ProviderRouter {
     this.#deadLetters = input.deadLetters ?? new DeadLetterQueue();
     this.#approvals = input.approvals ?? new ApprovalLedger();
     this.#audit = input.audit ?? new CompressedAuditLog();
+    this.#killSwitch = input.killSwitch;
     this.#paid = new Set(input.paidProviders ?? []);
   }
   get deadLetters(): DeadLetterQueue { return this.#deadLetters; }
@@ -850,6 +852,7 @@ export class ProviderRouter {
   }
   estimatedQueueTimeMs(providerId: string, averageTaskDurationMs: number): number { return this.#mutex.estimateWaitMs(providerId, averageTaskDurationMs); }
   async drainQueue(limit = 20): Promise<Array<{ taskId: string; result: RouterDispatchResult }>> {
+    if (this.#killSwitch?.active) return [];
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("Queue drain limit must be between 1 and 100");
     const batch = this.#queue.splice(0, limit);
     const results: Array<{ taskId: string; result: RouterDispatchResult }> = [];
@@ -861,6 +864,10 @@ export class ProviderRouter {
     return results;
   }
   async dispatch(task: BrainTask, options: { skipProviders?: string[]; approvalId?: string; enqueueOnUnavailable?: boolean } = {}): Promise<RouterDispatchResult> {
+    if (this.#killSwitch?.active) {
+      this.#audit.append({ taskId: task.id, providerId: task.providerId, kind: "task-dispatch-blocked", payload: { reason: "kill-switch-active" } });
+      return { status: "blocked", reason: "Emergency kill switch is active; dispatch is frozen pending owner review." };
+    }
     const auditBase = { taskId: task.id, providerId: task.providerId, kind: "task-dispatch-request", payload: { taskType: task.taskType, riskTier: task.riskTier, policyVersion: task.policyVersion, promptHash: promptHash(task.prompt) } };
     this.#audit.append(auditBase);
     if (task.ownerId !== this.#ownerId) {
@@ -1405,8 +1412,8 @@ export class ProviderBrainRuntime {
     this.deadLetters = new DeadLetterQueue(input.now);
     this.permissions = new PermissionPolicyEngine(input.permissionPolicy ?? structuredClone(DEFAULT_PERMISSION_POLICY));
     this.cost = new CostCircuitBreaker({ currency: input.currency, dailyCeiling: input.dailyCeiling, now: input.now, timeZone: input.timeZone });
-    this.router = new ProviderRouter({ ownerId: input.ownerId, brains: this.brains, fallbacks: input.fallbacks, costCircuitBreaker: this.cost, permissions: this.permissions, deadLetters: this.deadLetters, audit: this.audit, paidProviders: input.paidProviders });
     this.killSwitch = new KillSwitch(this.audit, this.deadLetters);
+    this.router = new ProviderRouter({ ownerId: input.ownerId, brains: this.brains, fallbacks: input.fallbacks, costCircuitBreaker: this.cost, permissions: this.permissions, deadLetters: this.deadLetters, audit: this.audit, killSwitch: this.killSwitch, paidProviders: input.paidProviders });
     this.scheduler = new BrainScheduler(this.router);
     this.executor = new ProviderExecutor(this.router, this.killSwitch, undefined, { now: input.now, initialSequence: input.sharedSequence, vaultDeltaHandler: input.vaultDeltaHandler });
     this.provisionalReviews = new ProvisionalReviewLedger();
