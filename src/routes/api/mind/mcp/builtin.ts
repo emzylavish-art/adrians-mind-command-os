@@ -17,7 +17,7 @@ async function handle({ request }: { request: Request }) {
     if (!originCheck.ok) {
       return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: originCheck.error }, id: null }), {
         status: 403,
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
       });
     }
   }
