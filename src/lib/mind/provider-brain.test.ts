@@ -21,6 +21,7 @@ import {
   ProviderBrain,
   ProviderExecutor,
   ProviderRouter,
+  ProvisionalReviewLedger,
   BrainScheduler,
   PROVIDER_ADDITION_CHECKLIST,
   ReplayBuffer,
@@ -393,6 +394,24 @@ test("shadow verifier marks structural checks, fails broken imports, and leaves 
   assert.equal(applied.status, "provisional-complete");
   assert.deepEqual(workspaceEvents, ["apply-working-copy"]);
   assert.deepEqual(applied.permittedTargets, ["local", "staging"]);
+});
+
+test("shadow-verifier provisional work appears in daily digests and blocks after seven unreviewed days", () => {
+  const ledger = new ProvisionalReviewLedger();
+  const now = Date.parse("2026-12-15T12:00:00.000Z");
+  ledger.register("provisional-1", "provisional-complete", now);
+  ledger.register("unverified-1", "unverified-complete", now);
+  assert.equal(ledger.dailyDigest(now).length, 2);
+  assert.equal(ledger.overdue(now + 6 * 24 * 60 * 60_000).length, 0);
+  assert.equal(ledger.overdue(now + 7 * 24 * 60 * 60_000).length, 2);
+  assert.equal(ledger.releaseDecision("provisional-1").allowed, false);
+  ledger.markReviewed("provisional-1", "passed-real-verifier", now + 60_000);
+  assert.equal(ledger.releaseDecision("provisional-1").allowed, true);
+  ledger.markReviewed("unverified-1", "passed-real-verifier", now + 60_000);
+  assert.equal(ledger.releaseDecision("unverified-1").allowed, false);
+  const restored = new ProvisionalReviewLedger();
+  restored.restoreState(ledger.exportState());
+  assert.equal(restored.dailyDigest(now + 60_000).length, 2);
 });
 
 test("kill switch aborts registered work and preserves task state for manual recovery", () => {
