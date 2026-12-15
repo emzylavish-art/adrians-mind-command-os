@@ -45,7 +45,8 @@ test("runtime persistence rejects cross-owner and tampered state", async () => {
 
 test("runtime persistence serializes concurrent writes and validates owner and sequence", async () => {
   const root = await mkdtemp(join(tmpdir(), "mind-runtime-store-"));
-  const store = new EncryptedProviderRuntimeStore({ rootDirectory: root, keyProvider: { getKey: async () => randomBytes(32) } });
+  const key = randomBytes(32);
+  const store = new EncryptedProviderRuntimeStore({ rootDirectory: root, keyProvider: { getKey: async () => key } });
   try {
     await Promise.all([
       store.save("owner-a", { ...snapshot, lastTransportSequence: 1 }),
