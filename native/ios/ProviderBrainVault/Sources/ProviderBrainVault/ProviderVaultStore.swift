@@ -217,16 +217,24 @@ public final class ProviderVaultStore {
 @available(iOS 14.0, *)
 public final class ProviderVaultMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
     private let store: ProviderVaultStore
+    private let allowedHost: String
 
-    public init(store: ProviderVaultStore) { self.store = store }
+    public init(store: ProviderVaultStore, allowedHost: String) {
+        self.store = store
+        self.allowedHost = allowedHost
+    }
 
-    public static func install(on webView: WKWebView, store: ProviderVaultStore) {
-        let handler = ProviderVaultMessageHandler(store: store)
+    public static func install(on webView: WKWebView, store: ProviderVaultStore, allowedHost: String) {
+        precondition(!allowedHost.isEmpty && !allowedHost.contains("/"), "A trusted hostname is required")
+        let handler = ProviderVaultMessageHandler(store: store, allowedHost: allowedHost)
         webView.configuration.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "providerVault")
     }
 
     public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
-        guard let body = message.body as? [String: Any],
+        guard message.frameInfo.isMainFrame,
+              message.frameInfo.securityOrigin.protocol == "https",
+              message.frameInfo.securityOrigin.host == allowedHost,
+              let body = message.body as? [String: Any],
               let operation = body["operation"] as? String,
               let providerID = body["providerId"] as? String else {
             replyHandler(nil, "Invalid provider vault request.")
