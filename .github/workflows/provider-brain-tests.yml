@@ -15,6 +15,7 @@ on:
       - "src/lib/mind/provider-brain-native-vault.ts"
       - "src/lib/mind/provider-brain-native-vault.test.ts"
       - "native/ios/ProviderBrainVault/**"
+      - "native/ios/AdriansMindOSApp/**"
       - "native/android/ProviderBrainVault/**"
       - "native/desktop/ProviderBrainVault/**"
       - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
@@ -103,7 +104,7 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Compile Android native vault library
-        run: gradle -p native/android/ProviderBrainVault :provider-vault:assembleDebug
+        run: gradle -p native/android/ProviderBrainVault :app:assembleDebug
 
   desktop-native-vault:
     strategy:
@@ -121,3 +122,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Test native desktop vault and OS-keyring adapter
         run: cargo test --manifest-path native/desktop/ProviderBrainVault/Cargo.toml --all-targets
+
+  ios-app-build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate iOS app project
+        working-directory: native/ios/AdriansMindOSApp
+        run: xcodegen generate
+      - name: Build iOS app for simulator
+        working-directory: native/ios/AdriansMindOSApp
+        run: xcodebuild -project AdrianMindOS.xcodeproj -scheme AdrianMindOS -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
