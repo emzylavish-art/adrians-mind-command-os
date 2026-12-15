@@ -207,3 +207,8 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #105 support-panel fixture hardening follow-up
 - Commit `ec14b3ff268792dd30d3afc67654c4b114fac3aa` replaces the ambiguous dashboard `Panels` click with an explicit `.nexus-support-toggle` state check. It opens support panels only when `aria-expanded` is not `true`, preserving spatial/list mode and ensuring Persistence Mode controls are visible before assertions.
 - Exact-head verification is pending.
+
+### PR #123 security hardening: recursive JSON depth
+- Latest code head `37d4b1aea6d37661e4915f3d7af96429259edada` normalizes Python `RecursionError` across bounded queue payload/result/event serialization, worker request serialization, and remote MCP request/argument/descriptor/response parsing.
+- Regression tests verify deeply nested payloads/arguments fail closed and do not persist queue jobs, spawn worker subprocesses or start remote discovery/network dispatch.
+- Exact-head CI is pending; prior green checks apply to the previous PR #123 head only.
