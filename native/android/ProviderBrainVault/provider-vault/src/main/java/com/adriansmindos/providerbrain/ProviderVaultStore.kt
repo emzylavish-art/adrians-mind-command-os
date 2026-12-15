@@ -39,8 +39,10 @@ class ProviderVaultStore(
     suspend fun write(providerId: String, plaintextJson: ByteArray) {
         require(validProviderId(providerId)) { "Invalid provider id" }
         require(plaintextJson.size <= MAX_PAYLOAD_BYTES) { "Provider vault exceeds size limit" }
+        val target = file(providerId)
+        val key = if (target.exists()) getExistingKey(providerId) else getOrCreateKey(providerId)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(providerId))
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         cipher.updateAAD(aad(providerId))
         val authenticated = authenticate(cipher, "Unlock Adrian's Mind OS to save the $providerId vault") ?: throw IllegalStateException("Vault encryption was not authorized")
         val encrypted = authenticated.doFinal(plaintextJson)
@@ -50,7 +52,6 @@ class ProviderVaultStore(
             .put("providerId", providerId)
             .put("iv", authenticated.iv.toBase64())
             .put("ciphertext", encrypted.toBase64())
-        val target = file(providerId)
         val temporary = File(directory, "${target.name}.${SecureRandom().nextLong().toString(16)}.tmp")
         try {
             temporary.writeText(document.toString(), Charsets.UTF_8)
