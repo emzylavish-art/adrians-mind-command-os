@@ -13,6 +13,21 @@ test("AA100 deterministic states refuse external hosts, RPC writes and unrecogni
   assert.equal(fixtureResponse("build-revision-conflict", "POST", "/api/mind/build/files", { operation: "write" }).status, 409);
   assert.equal(fixtureResponse("settings-save-failed", "PUT", "/api/mind/resources").status, 503);
 });
+test("AA100 known server-function reads are fulfilled for POST RPC transport", () => {
+  const rpcPath = "/_serverFn/" + Buffer.from(JSON.stringify({ export: "listNotionWorkspaces" })).toString("base64url");
+  const connected = fixtureResponse("plugins-connected", "POST", rpcPath);
+  assert.equal(connected.status, 200);
+  const payload = JSON.parse(connected.body);
+  assert.equal(payload.result[0].name, "Synthetic workspace");
+
+  const denied = fixtureResponse("plugins-permission-denied", "POST", rpcPath);
+  assert.equal(denied.status, 200);
+  assert.equal(JSON.parse(denied.body).result[0].name, "Synthetic workspace");
+
+  const unknownPath = "/_serverFn/" + Buffer.from(JSON.stringify({ export: "unrecognizedExternalAction" })).toString("base64url");
+  assert.equal(fixtureResponse("plugins-connected", "POST", unknownPath).status, 503);
+});
+
 test("AA100 actual fixture installer routes rather than forwards every API request", async () => {
   await assert.rejects(installVisualFixture({}, "http://localhost:8080", "plugins-connected"), /cannot isolate WebSockets/);
   let handler; let seed; let socketsBlocked = false;
