@@ -4,7 +4,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { EncryptedProviderRuntimeStore } from "./provider-brain-persistence.ts";
+import { EncryptedProviderRuntimeStore, captureProviderRuntimeSnapshot, restoreProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
+import { BrainScheduler, CompressedAuditLog, CostCircuitBreaker, DeadLetterQueue, DryRunBrainAdapter, KillSwitch, ProviderBrain, ProviderRouter } from "./provider-brain.ts";
 
 const snapshot = {
   schedules: [], queuedTasks: [], deadLetters: [], pendingApprovals: [], auditArchiveBase64: "",
@@ -58,5 +59,44 @@ test("runtime persistence serializes concurrent writes and validates owner and s
     await assert.rejects(store.save("owner-a", { ...snapshot, lastTransportSequence: -1 }));
     assert.equal(await store.delete("owner-a"), true);
     assert.equal(await store.delete("owner-a"), false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("runtime snapshot captures and restores owner-scoped queue, dead letters, schedules, approvals, audit and kill state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mind-runtime-coordinator-"));
+  const key = randomBytes(32);
+  const store = new EncryptedProviderRuntimeStore({ rootDirectory: root, keyProvider: { getKey: async () => key } });
+  const makeRuntime = () => {
+    const brain = new ProviderBrain("mock", new DryRunBrainAdapter({}));
+    const router = new ProviderRouter({ ownerId: "owner", brains: [brain], fallbacks: { read: ["mock"] }, costCircuitBreaker: new CostCircuitBreaker({ currency: "USD", dailyCeiling: 10 }), deadLetters: new DeadLetterQueue() });
+    const audit = new CompressedAuditLog();
+    const killSwitch = new KillSwitch(audit, router.deadLetters);
+    const scheduler = new BrainScheduler(router, () => 0.5);
+    return { router, audit, killSwitch, scheduler };
+  };
+  try {
+    const first = makeRuntime();
+    const task = { ownerId: "owner", id: "queued-1", taskType: "read", prompt: "fixture", riskTier: "low" as const, sessionId: "s", policyVersion: 1 };
+    assert.equal((await first.router.dispatch(task)).status, "queued");
+    first.router.deadLetters.enqueue({ task, providerUsed: "mock", capabilityMapSnapshot: { providerId: "mock", snapshotId: "cap", probedAt: new Date().toISOString(), models: [], agenticSurfaces: {}, usage: {}, currency: "USD" }, failureType: "outage", policyVersion: 1, rawResponse: { reason: "fixture" } });
+    first.router.approvals.create(task);
+    first.scheduler.register({ ownerId: "owner", id: "daily", enabled: true, localTime: "03:00", timeZone: "Africa/Lagos", taskType: "read", prompt: "daily", riskTier: "low", sessionId: "s", policyVersion: 1 }, Date.parse("2026-12-15T00:00:00Z"));
+    first.audit.append({ kind: "fixture", payload: { ok: true } });
+    first.killSwitch.activate("fixture-recovery");
+    const snapshot = captureProviderRuntimeSnapshot({ ownerId: "owner", ...first, lastTransportSequence: 7, idempotencyKeys: ["idempotency-1"] });
+    await store.save("owner", snapshot);
+    const loaded = await store.load("owner");
+    assert.ok(loaded);
+    const second = makeRuntime();
+    const restored = restoreProviderRuntimeSnapshot(loaded!, { ownerId: "owner", ...second });
+    assert.equal(restored.lastTransportSequence, 7);
+    assert.deepEqual(restored.idempotencyKeys, ["idempotency-1"]);
+    assert.equal(second.router.queuedTasks.length, 1);
+    assert.equal(second.router.deadLetters.list().length, 1);
+    assert.equal(second.router.approvals.exportState().length, 1);
+    assert.equal(second.scheduler.list().length, 1);
+    assert.equal(second.audit.replay(undefined as unknown as string).length, 0);
+    assert.equal(second.killSwitch.active, true);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
