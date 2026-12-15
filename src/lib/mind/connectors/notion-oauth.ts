@@ -100,7 +100,7 @@ export async function resolveNotionTokenPersistent(
 }
 
 /** Resolve only the specified owner’s local OAuth grant. */
-export function resolveNotionToken(ownerId: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function resolveNotionToken(ownerId: string | undefined, _env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (ownerId) {
     const oauth = getAccessToken(ownerId, "notion");
     if (oauth) return oauth;

@@ -1,4 +1,3 @@
-import { MAX_HISTORY_MESSAGES } from "./context-budget.ts";
 export type LimitState = Map<string, number[]>;
 
 export const CHAT_RATE_LIMIT_REPLY = "Too many messages. Wait a minute and try again.";

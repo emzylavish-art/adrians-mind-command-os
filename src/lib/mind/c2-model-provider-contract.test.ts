@@ -19,7 +19,7 @@ import { consumeMindTurn } from "./live-turn.ts";
 import { createChatTurnPreflight } from "./limits.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { chatTurnBody } from "./logic-routes.ts";
-import { builtinModules, collectConsultReport, isLocalConsultRunner, orchestratorInstruction, planModelConsult } from "./model-consult.ts";
+import { builtinModules, isLocalConsultRunner, orchestratorInstruction, planModelConsult } from "./model-consult.ts";
 import { validatePrimaryConfiguration } from "./turn-primary-selection.ts";
 import { resolveModelTier } from "./model-tiers.ts";
 import { collectConsultHelp } from "./model-consult.ts";

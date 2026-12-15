@@ -1,4 +1,4 @@
-import {describeConnectedTools,selectSavedHttpRead,type SavedReadIntent,type ConnectedCandidate} from "./operator-tools.ts";
+import {describeConnectedTools,selectSavedHttpRead,type SavedReadIntent} from "./operator-tools.ts";
 import type {PublicConnection} from "./custom-connection.ts";
 export type SavedReadResult={ok:boolean;text:string;label:string};
 type Deps={list:()=>Promise<PublicConnection[]>;run:(input:{id:string;operation:string;args:Record<string,unknown>;expectedRevision:string;signal?:AbortSignal;onDispatch?:()=>void})=>Promise<{ok:boolean;text:string}>;allowed:()=>Promise<boolean>};

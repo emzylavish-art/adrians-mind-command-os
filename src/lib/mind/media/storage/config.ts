@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   DEFAULT_CAPS,
   DEFAULT_SWITCH_THRESHOLD,

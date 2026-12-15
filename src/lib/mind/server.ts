@@ -1,5 +1,4 @@
 import { performSearch, researchRetryAllowed, runDeepResearchPlan, shouldRunDeepResearch, withResearchProvenance } from "./research";
-import { authorizeExternalResource, externalResourceCall } from "./external-resource-call.server";
 import { createMiddleware, createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { guardMindEnv } from "./isolation";

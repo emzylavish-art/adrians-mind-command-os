@@ -83,7 +83,6 @@ export function buildFleetPlan(bots: BotNode[], env: NodeJS.ProcessEnv = process
   const fleetStars: FleetStarStatus[] = FLEET.map((f) => {
     const bot = bots.find((b) => b.id === f.botId);
     const paths: string[] = [];
-    const rawPaths = bot?.lock?.raw?.paths || bot?.lock?.raw?.paths_claimed || "";
     // paths often parsed out — use notes + lock file list from notes
     const workingOn = (bot?.notes || bot?.lock?.notes || "Idle — no active claim.").trim().slice(0, 220);
     const latestCommit = latestCommitOnBranch(tipRepo, `dashboard-3d-visual-${f.lane}`);

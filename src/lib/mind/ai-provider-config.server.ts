@@ -4,7 +4,6 @@
  * Network requests are DNS-validated and pinned, with no redirect following.
  */
 import { randomUUID } from "node:crypto";
-import { discoveryFailureState } from "./provider-health.ts";
 import { implementedProviderCapabilities, preserveProviderModel, providerRestriction, providerRetryAt, type ProviderCapabilities } from "./provider-lifecycle.ts";
 import { providerWireProtocol, modelDiscoveryHeaders, buildProviderChatRequest, parseProviderText, type AiWireProtocol, type ParsedAnswer, type ProviderChatOptions, type TextTurn } from "./ai-provider-native.ts";
 import { consumeProviderStream } from "./ai-provider-stream.ts";
@@ -16,8 +15,6 @@ import type { Sql } from "../db.ts";
 import { connectorTokenSecretStatus, encryptSecret, decryptSecret } from "./connectors/crypto.ts";
 import { isLocalHostname, isPrivateAddressLiteral, pinnedHttpFetch, resolveAndPinMcpHostname } from "./mcp/http-dns-pin.ts";
 import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, rankCatalogModels, normalizeCatalogModels, modelCompatibility, textModelBlockReason, type CatalogModelProfile, type ModelExecution, validCatalogModelId } from "./provider-catalog.ts";
-import { normalizeProviderReceipt } from "./provider-receipt.ts";
-import { reportedModel } from "./stream.ts";
 import { readAgentMessage, toProviderMessages, type AgentMessage, type AgentToolCall } from "./agent.ts";
 import { OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
 

@@ -1,5 +1,4 @@
 export { loadModeInstructions } from "./mode-instructions.ts";
-import { selectContextHistory, type ContextMessage } from "./context-budget.ts";
 import { MIND_MAX_BODY_BYTES } from "./request-body.ts";
 /**
  * Chat model-picker selections for Astra, Sol, and Luna.
@@ -9,7 +8,7 @@ import { MIND_MAX_BODY_BYTES } from "./request-body.ts";
 
 import { isValidModelId, type ModelTier, type ModelControls } from "./model-tiers.ts";
 import { normalizeBotKnowledge, normalizeBotModel } from "./bot-model.ts";
-import { referencedHistoryImages, MAX_HISTORY_IMAGES, MAX_HISTORY_IMAGE_CHARS } from "./media/history.ts";
+import { referencedHistoryImages, MAX_HISTORY_IMAGES } from "./media/history.ts";
 import type { ConversationCheckpoint } from "./conversation-context.ts";
 
 export type { ModelTier };

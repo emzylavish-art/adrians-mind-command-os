@@ -203,7 +203,7 @@ describe("adversarial: imagine download SSRF", () => {
       {
         skipSpendControls: true,
         apiKey: "test-key",
-        fetchImpl: async (input, init) => {
+        fetchImpl: async (input, _init) => {
           if (String(input).includes("/images/generations")) {
             return new Response(JSON.stringify({ data: [{ url: "https://127.0.0.1/secret.png" }] }), {
               status: 200,

@@ -5,7 +5,6 @@ import {
   readOperationSchema,
   listCustomConnections,
   saveCustomConnection,
-  connectionCapabilityRevision,
   type PublicConnection,
 } from "./custom-connection.ts";
 import { connectorTokenSecretStatus } from "./connectors/crypto.ts";

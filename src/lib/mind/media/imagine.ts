@@ -8,7 +8,6 @@ import { fetchPinnedUrl, resolveAndPinUrl, type LookupFn } from "./ssrf.ts";
 import { resolveImageApiKey } from "./xai-key.ts";
 import { MAX_DATA_URL_CHARS, MAX_IMAGES_PER_TURN } from "./types.ts";
 import {
-  GROK_IMAGINE_MODEL,
   GROK_IMAGINE_QUALITY_MODEL,
   normalizeImaginePrompt,
   resolveImagineModel,

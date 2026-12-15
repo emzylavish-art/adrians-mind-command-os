@@ -79,7 +79,7 @@ export function activeAccountSkills(storage: StorageReader, enabled: Record<stri
 }
 
 /** Use for search/palette discovery. Active account instructions are not executable tools. */
-export function accountSkillCatalog(storage: StorageReader, enabled: Record<string, boolean> = {}): Skill[] {
+export function accountSkillCatalog(storage: StorageReader, _enabled: Record<string, boolean> = {}): Skill[] {
   return [...SKILLS, ...activeAccountSkills(storage)];
 }
 

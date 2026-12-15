@@ -138,7 +138,6 @@ export function inspectFleetLanding(
 
   const tipFull = tipSha ? (revParse(repo, tipSha) ? runGit(repo, ["rev-parse", tipSha]) : tipSha) : null;
   // Use branch names for ancestry when possible
-  const tipRef = tipSha ? (`refs/remotes/origin/${branch}`) : "";
   const tryAncestor = (desc: string) => {
     if (!tipSha) return false;
     // Prefer named refs

@@ -31,7 +31,6 @@ import {
   createFlightGate,
   createTranscriptDedupe,
   endFlight,
-  isCurrentFlight,
   MAX_RECONNECT_ATTEMPTS,
   nextReconnectDelayMs,
   shouldAcceptTranscript,

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { pickSessionUser, localPreviewIdentityAllowed, SessionConflictError } from "./session-user.ts";
+import { pickSessionUser, localPreviewIdentityAllowed } from "./session-user.ts";
 
 describe("pickSessionUser", () => {
   it("rejects conflicting verified sessions instead of selecting another owner", () => {

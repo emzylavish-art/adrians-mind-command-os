@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, linkSync, renameSync, statSync, unlinkSync, utimesSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, linkSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { localDataPath } from "../../local-data.ts";
 import { completionBuildArtifact } from "../kimi/build-artifact.server.ts";

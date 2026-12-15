@@ -6,16 +6,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setManagementKeyForTests } from "./management-key.ts";
 import { setPairingStoreDirectory, resetPairingStoreForTests } from "./store.ts";
-import { mintPairingCode, exchangePairingCode, findDeviceByToken } from "./handshake.ts";
+import { mintPairingCode, exchangePairingCode } from "./handshake.ts";
 import { signDeviceAction, verifyAndAuthorizeAction, deviceBindingHelpers } from "./actions.ts";
-import { fingerprintPublicKey, makeBindingChallenge, hmacBindingProof } from "./binding.ts";
+import { fingerprintPublicKey, hmacBindingProof } from "./binding.ts";
 import { isPathInScope, isCommandInScope } from "./scope.ts";
 import { assertPinnedOrigin, agentMustUseTls } from "./transport.ts";
 import { redactSecretsFromOutput } from "./redact.ts";
 import { verifyAgentFiles, localControlAuth, hashContent, signAgentManifest } from "./integrity.ts";
 import { handshakeRateLimited, recordHandshakeAttempt, HANDSHAKE_MAX_FAILURES } from "./rate-limit.ts";
 import { engageDeviceEmergencyStop, clearDeviceEmergencyStop, localStopCheck } from "./emergency-stop.ts";
-import { approvalTokenFor } from "../policy.ts";
 
 const ROOT = "C:\\Users\\Public\\MindWorkspace";
 

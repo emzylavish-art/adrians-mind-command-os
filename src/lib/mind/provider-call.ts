@@ -6,7 +6,7 @@ import { reportedModel, type ModelUsage } from "./stream.ts";
 import { isOpenRouterFreeModel, NEMOTRON_FREE_MODEL, OPENROUTER_FREE_MODEL_REQUIRED, OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
 import { normalizeProviderReceipt as executionReceipt } from "./provider-receipt.ts";
 import { parseModelControls, type ModelControls } from "./model-tiers.ts";
-import { readProviderReceipt, type ProviderReceipt as UsageReceipt, normalizeProviderUsage, providerRequestId } from "./provider-usage.ts";
+import { readProviderReceipt, type ProviderReceipt as UsageReceipt } from "./provider-usage.ts";
 
 export type ProviderName = "grok" | "openai" | "anthropic" | "gemini" | "openrouter";
 

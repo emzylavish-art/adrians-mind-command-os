@@ -92,7 +92,6 @@ describe("oauth security H3 TTL single-use cross-provider", () => {
     });
     assert.equal(takePendingOAuth(state), null);
 
-    const fresh = newOAuthState();
     const env = {
       clientId: "c",
       clientSecret: "s",

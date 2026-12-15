@@ -54,7 +54,7 @@ export function hasCloudConnectionRecord(ownerId: string, source: CloudSource): 
 export async function resolveCloudAccessToken(
   ownerId: string,
   source: CloudSource,
-  env: Record<string, string | undefined> = process.env,
+  _env: Record<string, string | undefined> = process.env,
 ): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
   if (source === "onedrive") {
     return {
@@ -95,7 +95,7 @@ export async function resolveCloudAccessToken(
 export function cloudConnectionStatus(
   ownerId: string,
   source: CloudSource,
-  env: Record<string, string | undefined> = process.env,
+  _env: Record<string, string | undefined> = process.env,
 ): CloudConnectionPublic {
   if (source === "onedrive") {
     return {

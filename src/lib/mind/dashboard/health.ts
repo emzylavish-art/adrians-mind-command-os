@@ -15,7 +15,7 @@ export function visibleHealthLabel(health: string): string {
   return health;
 }
 
-export function parseTimeMs(value: string | null | undefined, now = Date.now()): number | null {
+export function parseTimeMs(value: string | null | undefined, _now = Date.now()): number | null {
   if (!value) return null;
   const cleaned = value.replace(/\s*\(Africa\/Lagos\)\s*$/i, "").trim();
   const ms = Date.parse(cleaned);

@@ -72,7 +72,7 @@ describe("local provider health / attacker responses", () => {
   it("rejects huge TTS bodies", async () => {
     const provider = createLocalHttpVoiceProvider({
       baseUrl: "http://127.0.0.1:7860",
-      fetchImpl: async (url, init) => {
+      fetchImpl: async (url, _init) => {
         const u = String(url);
         if (u.endsWith("/health")) {
           return new Response(JSON.stringify({ ok: true, status: "ok", backend: "mock-tone", watermark: { enabled: false, name: null, note: "mock" } }), {

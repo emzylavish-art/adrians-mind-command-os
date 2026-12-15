@@ -15,7 +15,6 @@ import {
   publicNuanceError,
   publicPersonaRefusal,
   type MintResult,
-  type NuancePersonaId,
 } from "./nuance-live.ts";
 
 export const NUANCE_SECRETS_PATH = process.env.NUANCE_SECRETS_PATH || "/home/ubuntu/.secrets/nuance_live.env";

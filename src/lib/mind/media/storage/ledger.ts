@@ -8,7 +8,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import type { StorageService } from "./types.ts";
 import { localDataPath } from "../../../local-data.ts";
 

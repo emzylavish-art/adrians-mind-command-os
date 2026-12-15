@@ -4,9 +4,6 @@
  */
 import type { ProviderStatusReport } from "./types.ts";
 import type {
-  CreateCustomVoiceResult,
-  DeleteCustomVoiceResult,
-  TtsResult,
   VoiceCloneProvider,
 } from "./provider-interface.ts";
 import {

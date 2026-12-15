@@ -71,14 +71,6 @@ export type WhisperSession = {
   segments: string[];
 };
 
-function defaultSpeechCtor(): BrowserSpeechCtor | null {
-  const w = globalThis as unknown as {
-    SpeechRecognition?: BrowserSpeechCtor;
-    webkitSpeechRecognition?: BrowserSpeechCtor;
-  };
-  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
-}
-
 function applyCommandsAndRefine(
   raw: string,
   opts: { addPunctuation?: boolean },
