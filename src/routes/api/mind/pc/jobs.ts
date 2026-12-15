@@ -8,7 +8,7 @@ import { acceptJob, claimNextJob, findAgentByToken, offerNextJob, readJob, recor
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 async function authenticate(request: Request) {

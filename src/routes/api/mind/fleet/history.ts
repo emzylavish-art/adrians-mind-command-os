@@ -8,7 +8,7 @@ import { clearFinishedRuns } from "@/lib/mind/fleet";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 import { updateOwnerWorkspace } from "@/lib/mind/store";
 
-function reply(data: unknown, status = 200) { return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } }); }
+function reply(data: unknown, status = 200) { return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } }); }
 
 export const Route = createFileRoute("/api/mind/fleet/history")({ server: { handlers: { POST: async ({ request }) => {
   const origin = assertSameOrigin(request);

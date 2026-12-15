@@ -11,7 +11,7 @@ import { createHostedTerminalApproval, runHostedTerminal } from "@/lib/mind/kimi
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 export const Route = createFileRoute("/api/mind/kimi/terminal")({
