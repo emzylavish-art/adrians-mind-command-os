@@ -19,6 +19,8 @@ export const PRODUCT_LOGO: Record<string, string> = {
   docs: "/brand/logos/docs.svg",
 };
 
+export { LONG_TEXT_PASTE_THRESHOLD } from "@/lib/mind/long-text-capture";
+
 export function stamp(iso: string) {
   if (!iso) return "";
   const date = new Date(iso);
