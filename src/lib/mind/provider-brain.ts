@@ -1052,11 +1052,15 @@ export interface ShadowVerification { status: "pass" | "fail" | "unverified"; ch
 
 function resolveRepositoryImport(fromPath: string, importPath: string, repositoryFiles: Set<string>, packages: Set<string>): boolean {
   if (!importPath.startsWith(".")) { const segments = importPath.split("/"); const packageName = importPath.startsWith("@") ? segments.slice(0, 2).join("/") : segments[0]; return packages.has(packageName); }
+  if (importPath.startsWith("/") || importPath.includes("\\") || /^[A-Za-z]:/.test(importPath)) return false;
   const parts = fromPath.split("/");
   parts.pop();
   for (const part of importPath.split("/")) {
     if (!part || part === ".") continue;
-    if (part === "..") parts.pop(); else parts.push(part);
+    if (part === "..") {
+      if (parts.length === 0) return false;
+      parts.pop();
+    } else parts.push(part);
   }
   const target = parts.join("/");
   return [target, ...[".ts", ".tsx", ".js", ".mjs", ".json"].map(ext => target + ext), `${target}/index.ts`, `${target}/index.js`].some(path => repositoryFiles.has(path));
@@ -1319,9 +1323,8 @@ export class ProvisionalReviewLedger {
     ).map(record => structuredClone(record));
   }
   pendingDailyDigest(now = Date.now()): ProvisionalReviewRecord[] {
-    const since = now - 24 * 60 * 60_000;
     return [...this.#records.values()].filter(record =>
-      record.status !== "green-verified" && record.digestDeliveredAt == null && record.createdAt >= since && record.createdAt <= now
+      record.status !== "green-verified" && record.digestDeliveredAt == null && record.createdAt <= now
     ).map(record => structuredClone(record));
   }
   markDigestDelivered(taskIds: string[], now = Date.now()): void {
@@ -1366,6 +1369,7 @@ export class ProvisionalReviewLedger {
       const record = { ...input, digestDeliveredAt: input.digestDeliveredAt ?? null, escalatedAt: input.escalatedAt ?? null };
       if (!record.taskId || !["green-verified", "provisional-complete", "unverified-complete"].includes(record.status) ||
         !Number.isFinite(record.createdAt) ||
+        (record.status === "green-verified" && (record.outcome !== "passed-real-verifier" || record.reviewedAt === null)) ||
         (record.reviewedAt !== null && (!Number.isFinite(record.reviewedAt) || record.reviewedAt < record.createdAt)) ||
         ![null, "passed-real-verifier", "needs-real-verifier", "rejected"].includes(record.outcome) ||
         (record.digestDeliveredAt !== null && (!Number.isFinite(record.digestDeliveredAt) || record.digestDeliveredAt < record.createdAt)) ||
