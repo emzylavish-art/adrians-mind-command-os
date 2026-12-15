@@ -86,3 +86,10 @@ No merge, production deployment, live provider call, production database mutatio
 - Agent team/REA workflow #1081 and Tool Registry Validation #675 passed.
 - Candidate isolated browser workflow #1791: browser zoom and desktop relay passed; Chromium browser fixtures, transitions and WebKit layout remained in progress at this checkpoint.
 - Therefore source/build/unit/script verification is green at the exact head; full browser verification is still pending. No merge/deployment.
+
+### Verified batch: APEX V3 autonomous execution and anti-loop contracts
+- PR: #106 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/106
+- Exact head: `9d6677493f915a7b3f15616afbfe681e98e63405`.
+- Exact-head checks all passed: APEX engineering gate #70, Tool Registry Validation #621, Agent team/REA #891, production verification #1710 and candidate browser fixtures #1376.
+- Includes portable APEX skill discovery, mandatory root/host instructions, V3 autonomous execution/anti-loop protocol injection into engineering agent prompts, and regression/CI validation.
+- Boundary: this makes repository-aware agents discover and receive the skill; it cannot force unrelated hosted chatbots or direct runtimes to load it globally. No merge/deployment.
