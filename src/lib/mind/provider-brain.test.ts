@@ -146,6 +146,7 @@ test("permission policy honors explicit high-risk auto-allow, keeps session over
   assert.equal(highSessionPolicy.decide({ ...sessionHigh, sessionId: "different-session" }).needsApproval, true);
   highSessionPolicy.promoteToStandingRule(highRequest, "auto-allow");
   assert.equal(highSessionPolicy.decide({ ...highRequest, policyVersion: highSessionPolicy.policyVersion }).allowed, true);
+  assert.throws(() => highSessionPolicy.recordSessionDecision(highRequest, "deny"), /stale policy version/);
 });
 
 test("policy decisions reject stale policy versions and router execution is owner-scoped", async () => {
