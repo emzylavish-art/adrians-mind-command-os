@@ -212,3 +212,7 @@ No merge, production deployment, live provider call, production database mutatio
 - Latest code head `37d4b1aea6d37661e4915f3d7af96429259edada` normalizes Python `RecursionError` across bounded queue payload/result/event serialization, worker request serialization, and remote MCP request/argument/descriptor/response parsing.
 - Regression tests verify deeply nested payloads/arguments fail closed and do not persist queue jobs, spawn worker subprocesses or start remote discovery/network dispatch.
 - Exact-head CI is pending; prior green checks apply to the previous PR #123 head only.
+
+### PR #123 recursion regression suite extended
+- Latest code head `f045b1a1084c1528abe9910deb9389d4a0213eb1` adds tests for deeply nested queue result serialization (rejection preserves the live claim) and deeply nested remote MCP response JSON parsing, in addition to payload/input/argument/descriptor cases.
+- Exact-head verification is pending.
