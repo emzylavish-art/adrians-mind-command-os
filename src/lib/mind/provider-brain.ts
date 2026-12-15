@@ -1048,7 +1048,7 @@ export interface StaticLanguageTool {
   lint(source: string, path: string): { errors: number; diagnostics?: string[] };
 }
 export interface ShadowFile { path: string; language: string; contents: string }
-export interface ShadowVerification { status: "pass" | "fail" | "unverified"; checks: Record<string, "pass" | "fail" | "unverified">; reason: string; diagnostics: string[]; releaseClass: "provisional" | "blocked" }
+export interface ShadowVerification { status: "pass" | "fail" | "unverified"; checks: Record<string, "pass" | "fail" | "unverified">; reason: string; diagnostics: string[]; releaseClass: "green-verified" | "provisional" | "blocked" }
 
 function resolveRepositoryImport(fromPath: string, importPath: string, repositoryFiles: Set<string>, packages: Set<string>): boolean {
   if (!importPath.startsWith(".")) { const segments = importPath.split("/"); const packageName = importPath.startsWith("@") ? segments.slice(0, 2).join("/") : segments[0]; return packages.has(packageName); }
@@ -1100,33 +1100,206 @@ export class ShadowVerifier {
   }
 }
 
-export interface DiffWorkspace { applyToWorkingCopy(files: ShadowFile[]): Promise<void>; runTests(command: string): Promise<{ ok: boolean; output: string }> }
-export async function verifyAndApplyDiff(input: { files: ShadowFile[]; repositoryFiles: string[]; testCommand: string; shadow: ShadowVerifier; realVerifierAvailable: boolean; workspace: DiffWorkspace }): Promise<{ status: "green-verified" | "provisional-complete" | "unverified-complete" | "failed"; verification: ShadowVerification; testOutput?: string; permittedTargets: Array<"local" | "staging"> }> {
-  const verification = input.shadow.verify({ files: input.files, repositoryFiles: input.repositoryFiles });
-  if (verification.status === "fail") return { status: "failed", verification, permittedTargets: [] };
-  await input.workspace.applyToWorkingCopy(input.files);
-  if (verification.status === "unverified") return { status: "unverified-complete", verification, permittedTargets: ["local", "staging"] };
-  if (!input.realVerifierAvailable) return { status: "provisional-complete", verification, permittedTargets: ["local", "staging"] };
-  const tested = await input.workspace.runTests(input.testCommand);
-  return tested.ok ? { status: "green-verified", verification, testOutput: tested.output, permittedTargets: ["local", "staging"] } : { status: "failed", verification: { ...verification, status: "fail", reason: "Runtime tests failed after the static checks.", diagnostics: [...verification.diagnostics, tested.output], releaseClass: "blocked" }, testOutput: tested.output, permittedTargets: [] };
+export interface DiffWorkspace {
+  applyToWorkingCopy(files: ShadowFile[]): Promise<void>;
+  runTests(command: string): Promise<{ ok: boolean; output: string }>;
+  discardWorkingCopy(): Promise<void>;
 }
+export interface DiffVerifierInput {
+  files: ShadowFile[];
+  repositoryFiles: string[];
+  testCommand: string;
+  workspace: DiffWorkspace;
+}
+export interface DiffVerifier { verify(input: DiffVerifierInput): Promise<ShadowVerification> }
+
+/** Adapts the static-only shadow to the same contract as the real verifier. */
+export class StaticShadowDiffVerifier implements DiffVerifier {
+  #shadow: ShadowVerifier;
+  constructor(shadow: ShadowVerifier) { this.#shadow = shadow; }
+  async verify(input: DiffVerifierInput): Promise<ShadowVerification> {
+    const repositoryFiles = [...new Set([...input.repositoryFiles, ...input.files.map(file => file.path)])];
+    return this.#shadow.verify({ files: input.files, repositoryFiles });
+  }
+}
+
+/** Host implementation for a real local runner (for example the future 5090 executor). */
+export class TestRunnerDiffVerifier implements DiffVerifier {
+  async verify(input: DiffVerifierInput): Promise<ShadowVerification> {
+    const result = await input.workspace.runTests(input.testCommand);
+    return {
+      status: result.ok ? "pass" : "fail",
+      checks: { syntax: "unverified", references: "unverified", imports: "unverified", lint: "unverified", runtime: result.ok ? "pass" : "fail" },
+      reason: result.ok ? "The real test runner passed." : "The real test runner failed.",
+      diagnostics: result.output ? [result.output] : [],
+      releaseClass: result.ok ? "green-verified" : "blocked",
+    };
+  }
+}
+
+export interface VerifierTransitionState {
+  startedAt: number | null;
+  samples: number;
+  agreements: number;
+  disagreements: Array<{ at: number; shadow: "pass" | "fail" | "unverified"; real: "pass" | "fail" | "unverified" }>;
+}
+
+/** Tracks the one-week shadow/real comparison and the >95% demotion gate. */
+export class VerifierTransitionTracker {
+  #state: VerifierTransitionState = { startedAt: null, samples: 0, agreements: 0, disagreements: [] };
+  recordComparison(shadow: ShadowVerification, real: ShadowVerification, now = Date.now()): { agreement: boolean; shadowMiss: boolean; agreementRate: number } {
+    if (!Number.isFinite(now)) throw new Error("Invalid verifier comparison timestamp");
+    if (this.#state.startedAt === null) this.#state.startedAt = now;
+    const agreement = shadow.status === real.status;
+    this.#state.samples += 1;
+    if (agreement) this.#state.agreements += 1;
+    else {
+      this.#state.disagreements.push({ at: now, shadow: shadow.status, real: real.status });
+      if (this.#state.disagreements.length > 1_000) this.#state.disagreements.shift();
+    }
+    return { agreement, shadowMiss: !agreement, agreementRate: this.agreementRate };
+  }
+  get agreementRate(): number { return this.#state.samples === 0 ? 0 : this.#state.agreements / this.#state.samples; }
+  readyToDemote(now = Date.now()): boolean {
+    return this.#state.startedAt !== null && Number.isFinite(now) &&
+      now - this.#state.startedAt >= 7 * 24 * 60 * 60_000 && this.agreementRate > 0.95;
+  }
+  get mode(): "parallel" | "prefilter" { return this.readyToDemote() ? "prefilter" : "parallel"; }
+  exportState(): VerifierTransitionState { return structuredClone(this.#state); }
+  restoreState(state: VerifierTransitionState): void {
+    if (!state || (state.startedAt !== null && !Number.isFinite(state.startedAt)) ||
+      !Number.isSafeInteger(state.samples) || state.samples < 0 ||
+      !Number.isSafeInteger(state.agreements) || state.agreements < 0 || state.agreements > state.samples ||
+      !Array.isArray(state.disagreements) || state.disagreements.length > 1_000 ||
+      state.disagreements.some(item => !Number.isFinite(item.at) || !["pass", "fail", "unverified"].includes(item.shadow) || !["pass", "fail", "unverified"].includes(item.real))) {
+      throw new Error("Invalid verifier transition state");
+    }
+    this.#state = structuredClone(state);
+  }
+}
+
+export async function verifyAndApplyDiff(input: {
+  files: ShadowFile[];
+  repositoryFiles: string[];
+  testCommand: string;
+  shadow: DiffVerifier;
+  realVerifier?: DiffVerifier;
+  workspace: DiffWorkspace;
+  task: BrainTask;
+  providerId: string;
+  capabilityMap: CapabilityMap;
+  reviewLedger: ProvisionalReviewLedger;
+  deadLetters: DeadLetterQueue;
+  audit: CompressedAuditLog;
+  transitionTracker: VerifierTransitionTracker;
+  now?: number;
+}): Promise<{ status: "green-verified" | "provisional-complete" | "unverified-complete" | "failed"; verification: ShadowVerification; shadowVerification?: ShadowVerification; realVerification?: ShadowVerification; testOutput?: string; permittedTargets: Array<"local" | "staging"> }> {
+  const now = input.now ?? Date.now();
+  const context: DiffVerifierInput = { files: input.files, repositoryFiles: input.repositoryFiles, testCommand: input.testCommand, workspace: input.workspace };
+  const deadLetter = (verification: ShadowVerification, rawResponse: Record<string, unknown>) => input.deadLetters.enqueue({
+    task: input.task,
+    providerUsed: input.providerId,
+    capabilityMapSnapshot: input.capabilityMap,
+    failureType: "unknown",
+    policyVersion: input.task.policyVersion,
+    rawResponse: { diff: input.files, verification, ...rawResponse },
+    lastSuccessfulProbe: input.capabilityMap,
+  });
+  const apply = async (): Promise<void> => input.workspace.applyToWorkingCopy(input.files);
+
+  if (!input.realVerifier) {
+    const shadow = await input.shadow.verify(context);
+    if (shadow.status === "fail") {
+      deadLetter(shadow, { verifier: "shadow" });
+      return { status: "failed", verification: shadow, shadowVerification: shadow, permittedTargets: [] };
+    }
+    try { await apply(); }
+    catch (error) {
+      const failed: ShadowVerification = { status: "fail", checks: { workspace: "fail" }, reason: "Working-copy application failed.", diagnostics: [error instanceof Error ? error.message : "Unknown working-copy error"], releaseClass: "blocked" };
+      deadLetter(failed, { verifier: "workspace-apply" });
+      return { status: "failed", verification: failed, shadowVerification: shadow, permittedTargets: [] };
+    }
+    if (shadow.status === "unverified") {
+      input.reviewLedger.register(input.task.id, "unverified-complete", now);
+      return { status: "unverified-complete", verification: shadow, shadowVerification: shadow, permittedTargets: ["local", "staging"] };
+    }
+    input.reviewLedger.register(input.task.id, "provisional-complete", now);
+    return { status: "provisional-complete", verification: shadow, shadowVerification: shadow, permittedTargets: ["local", "staging"] };
+  }
+
+  try { await apply(); }
+  catch (error) {
+    const failed: ShadowVerification = { status: "fail", checks: { workspace: "fail" }, reason: "Working-copy application failed.", diagnostics: [error instanceof Error ? error.message : "Unknown working-copy error"], releaseClass: "blocked" };
+    deadLetter(failed, { verifier: "workspace-apply" });
+    return { status: "failed", verification: failed, permittedTargets: [] };
+  }
+
+  let shadow: ShadowVerification;
+  let real: ShadowVerification;
+  if (input.transitionTracker.readyToDemote(now)) {
+    shadow = await input.shadow.verify(context);
+    if (shadow.status === "fail") {
+      await input.workspace.discardWorkingCopy();
+      deadLetter(shadow, { verifier: "shadow-prefilter" });
+      return { status: "failed", verification: shadow, shadowVerification: shadow, permittedTargets: [] };
+    }
+    real = await input.realVerifier.verify(context);
+  } else {
+    [shadow, real] = await Promise.all([input.shadow.verify(context), input.realVerifier.verify(context)]);
+    const comparison = input.transitionTracker.recordComparison(shadow, real, now);
+    if (comparison.shadowMiss) input.audit.append({
+      taskId: input.task.id,
+      providerId: input.providerId,
+      kind: "shadow-miss",
+      payload: { shadowStatus: shadow.status, realStatus: real.status, agreementRate: comparison.agreementRate, timestamp: now },
+      pinned: true,
+    });
+  }
+
+  if (real.status === "fail") {
+    await input.workspace.discardWorkingCopy();
+    deadLetter(real, { verifier: "real", shadowVerification: shadow });
+    return { status: "failed", verification: real, shadowVerification: shadow, realVerification: real, testOutput: real.diagnostics.join("\n"), permittedTargets: [] };
+  }
+  if (real.status === "unverified") {
+    input.reviewLedger.register(input.task.id, "unverified-complete", now);
+    return { status: "unverified-complete", verification: real, shadowVerification: shadow, realVerification: real, permittedTargets: ["local", "staging"] };
+  }
+  input.reviewLedger.register(input.task.id, "green-verified", now);
+  return { status: "green-verified", verification: real, shadowVerification: shadow, realVerification: real, testOutput: real.diagnostics.join("\n"), permittedTargets: ["local", "staging"] };
+}
+
 
 export interface ProvisionalReviewRecord {
   taskId: string;
-  status: "provisional-complete" | "unverified-complete";
+  status: "green-verified" | "provisional-complete" | "unverified-complete";
   createdAt: number;
   reviewedAt: number | null;
   outcome: "passed-real-verifier" | "needs-real-verifier" | "rejected" | null;
+  digestDeliveredAt?: number | null;
+  escalatedAt?: number | null;
 }
 
-/** Tracks Section 29.5 provisional work so daily digests and seven-day escalations are deterministic. */
+/** Tracks Section 29.5 outcomes and makes daily digests/seven-day escalation idempotent. */
 export class ProvisionalReviewLedger {
   #records = new Map<string, ProvisionalReviewRecord>();
-  register(taskId: string, status: "provisional-complete" | "unverified-complete", now = Date.now()): ProvisionalReviewRecord {
+  register(taskId: string, status: ProvisionalReviewRecord["status"], now = Date.now()): ProvisionalReviewRecord {
     if (!taskId.trim() || taskId.length > 128 || !Number.isFinite(now)) throw new Error("Invalid provisional review record");
     const existing = this.#records.get(taskId);
-    if (existing) return structuredClone(existing);
-    const record: ProvisionalReviewRecord = { taskId, status, createdAt: now, reviewedAt: null, outcome: null };
+    if (existing) {
+      if (status === "green-verified") {
+        existing.status = "green-verified";
+        existing.reviewedAt = now;
+        existing.outcome = "passed-real-verifier";
+      }
+      return structuredClone(existing);
+    }
+    const verified = status === "green-verified";
+    const record: ProvisionalReviewRecord = {
+      taskId, status, createdAt: now, reviewedAt: verified ? now : null,
+      outcome: verified ? "passed-real-verifier" : null,
+      digestDeliveredAt: null, escalatedAt: null,
+    };
     this.#records.set(taskId, record);
     return structuredClone(record);
   }
@@ -1136,20 +1309,52 @@ export class ProvisionalReviewLedger {
     if (!Number.isFinite(now) || now < record.createdAt) throw new Error("Invalid provisional review timestamp");
     record.reviewedAt = now;
     record.outcome = outcome;
+    if (outcome === "passed-real-verifier") record.status = "green-verified";
     return structuredClone(record);
   }
   dailyDigest(now = Date.now()): ProvisionalReviewRecord[] {
     const since = now - 24 * 60 * 60_000;
-    return [...this.#records.values()].filter(record => record.createdAt >= since && record.createdAt <= now).map(record => structuredClone(record));
+    return [...this.#records.values()].filter(record =>
+      record.status !== "green-verified" && record.createdAt >= since && record.createdAt <= now
+    ).map(record => structuredClone(record));
+  }
+  pendingDailyDigest(now = Date.now()): ProvisionalReviewRecord[] {
+    const since = now - 24 * 60 * 60_000;
+    return [...this.#records.values()].filter(record =>
+      record.status !== "green-verified" && record.digestDeliveredAt == null && record.createdAt >= since && record.createdAt <= now
+    ).map(record => structuredClone(record));
+  }
+  markDigestDelivered(taskIds: string[], now = Date.now()): void {
+    if (!Number.isFinite(now)) throw new Error("Invalid digest delivery timestamp");
+    for (const taskId of taskIds) {
+      const record = this.#records.get(taskId);
+      if (record && record.status !== "green-verified") record.digestDeliveredAt = now;
+    }
   }
   overdue(now = Date.now()): ProvisionalReviewRecord[] {
     const cutoff = now - 7 * 24 * 60 * 60_000;
-    return [...this.#records.values()].filter(record => record.reviewedAt === null && record.createdAt <= cutoff).map(record => structuredClone(record));
+    return [...this.#records.values()].filter(record =>
+      record.status !== "green-verified" && record.reviewedAt === null && record.createdAt <= cutoff
+    ).map(record => structuredClone(record));
+  }
+  pendingEscalations(now = Date.now()): ProvisionalReviewRecord[] {
+    const cutoff = now - 7 * 24 * 60 * 60_000;
+    return [...this.#records.values()].filter(record =>
+      record.status !== "green-verified" && record.reviewedAt === null && record.escalatedAt == null && record.createdAt <= cutoff
+    ).map(record => structuredClone(record));
+  }
+  markEscalated(taskId: string, now = Date.now()): ProvisionalReviewRecord {
+    const record = this.#records.get(taskId);
+    if (!record) throw new Error("Provisional task was not found");
+    if (!Number.isFinite(now) || now < record.createdAt) throw new Error("Invalid escalation timestamp");
+    record.escalatedAt = now;
+    return structuredClone(record);
   }
   releaseDecision(taskId: string): { allowed: false; reason: string } | { allowed: true; reason: string } {
     const record = this.#records.get(taskId);
-    if (!record) return { allowed: true, reason: "No provisional verification record exists." };
-    if (record.status === "unverified-complete") return { allowed: false, reason: "Unverified work is restricted to local or staging." };
+    if (!record) return { allowed: false, reason: "No verifier outcome is recorded; production promotion is denied by default." };
+    if (record.status === "green-verified" && record.outcome === "passed-real-verifier") return { allowed: true, reason: "The real verifier passed." };
+    if (record.status === "unverified-complete") return { allowed: false, reason: "Unverified work cannot be promoted." };
     if (record.outcome !== "passed-real-verifier") return { allowed: false, reason: "Provisional work cannot be promoted without a passing real verifier." };
     return { allowed: true, reason: "A real verifier pass is recorded." };
   }
@@ -1157,16 +1362,63 @@ export class ProvisionalReviewLedger {
   restoreState(records: ProvisionalReviewRecord[]): void {
     if (!Array.isArray(records) || records.length > 10_000) throw new Error("Invalid provisional review restore payload");
     const restored = new Map<string, ProvisionalReviewRecord>();
-    for (const record of records) {
-      if (!record.taskId || !["provisional-complete", "unverified-complete"].includes(record.status) || !Number.isFinite(record.createdAt) ||
+    for (const input of records) {
+      const record = { ...input, digestDeliveredAt: input.digestDeliveredAt ?? null, escalatedAt: input.escalatedAt ?? null };
+      if (!record.taskId || !["green-verified", "provisional-complete", "unverified-complete"].includes(record.status) ||
+        !Number.isFinite(record.createdAt) ||
         (record.reviewedAt !== null && (!Number.isFinite(record.reviewedAt) || record.reviewedAt < record.createdAt)) ||
-        ![null, "passed-real-verifier", "needs-real-verifier", "rejected"].includes(record.outcome)) throw new Error("Invalid provisional review record");
+        ![null, "passed-real-verifier", "needs-real-verifier", "rejected"].includes(record.outcome) ||
+        (record.digestDeliveredAt !== null && (!Number.isFinite(record.digestDeliveredAt) || record.digestDeliveredAt < record.createdAt)) ||
+        (record.escalatedAt !== null && (!Number.isFinite(record.escalatedAt) || record.escalatedAt < record.createdAt))) {
+        throw new Error("Invalid provisional review record");
+      }
       if (restored.has(record.taskId)) throw new Error("Duplicate provisional review task id");
       restored.set(record.taskId, structuredClone(record));
     }
     this.#records = restored;
   }
 }
+
+export interface ProvisionalReviewNotificationDelivery {
+  deliver(input: {
+    idempotencyKey: string;
+    priority: "normal" | "escalated";
+    kind: "daily-digest" | "seven-day-escalation";
+    records: ProvisionalReviewRecord[];
+  }): Promise<void>;
+}
+
+/** Delivery is injected by the host; ledger state changes only after a confirmed delivery. */
+export class ProvisionalReviewNotificationService {
+  #ledger: ProvisionalReviewLedger;
+  constructor(ledger: ProvisionalReviewLedger) { this.#ledger = ledger; }
+  async tick(delivery: ProvisionalReviewNotificationDelivery, now = Date.now()): Promise<{ digestsSent: number; escalationsSent: number; failures: string[] }> {
+    if (!Number.isFinite(now)) throw new Error("Invalid review notification tick timestamp");
+    let digestsSent = 0;
+    let escalationsSent = 0;
+    const failures: string[] = [];
+    const digest = this.#ledger.pendingDailyDigest(now);
+    if (digest.length) {
+      const ids = digest.map(record => record.taskId).sort();
+      const digestHash = createHash("sha256").update(ids.join("\n")).digest("hex").slice(0, 16);
+      const day = new Date(now).toISOString().slice(0, 10);
+      try {
+        await delivery.deliver({ idempotencyKey: `provider-brain-digest:${day}:${digestHash}`, priority: "normal", kind: "daily-digest", records: digest });
+        this.#ledger.markDigestDelivered(ids, now);
+        digestsSent = 1;
+      } catch (error) { failures.push(error instanceof Error ? error.message : "Daily digest delivery failed."); }
+    }
+    for (const record of this.#ledger.pendingEscalations(now)) {
+      try {
+        await delivery.deliver({ idempotencyKey: `provider-brain-escalation:${record.taskId}`, priority: "escalated", kind: "seven-day-escalation", records: [record] });
+        this.#ledger.markEscalated(record.taskId, now);
+        escalationsSent += 1;
+      } catch (error) { failures.push(error instanceof Error ? error.message : `Escalation delivery failed for ${record.taskId}.`); }
+    }
+    return { digestsSent, escalationsSent, failures };
+  }
+}
+
 
 export class KillSwitch {
   #active = false;
@@ -1376,6 +1628,8 @@ export class ProviderBrainRuntime {
   readonly killSwitch: KillSwitch;
   readonly executor: ProviderExecutor;
   readonly provisionalReviews: ProvisionalReviewLedger;
+  readonly reviewNotifications: ProvisionalReviewNotificationService;
+  readonly verifierTransition: VerifierTransitionTracker;
   constructor(input: {
     ownerId: string;
     adapters: Array<{ id: string; adapter: ProviderBrainAdapter }>;
@@ -1403,6 +1657,11 @@ export class ProviderBrainRuntime {
     this.scheduler = new BrainScheduler(this.router);
     this.executor = new ProviderExecutor(this.router, this.killSwitch, undefined, { now: input.now, initialSequence: input.sharedSequence, vaultDeltaHandler: input.vaultDeltaHandler });
     this.provisionalReviews = new ProvisionalReviewLedger();
+    this.reviewNotifications = new ProvisionalReviewNotificationService(this.provisionalReviews);
+    this.verifierTransition = new VerifierTransitionTracker();
+  }
+  async tickReviewNotifications(delivery: ProvisionalReviewNotificationDelivery, now = Date.now()) {
+    return this.reviewNotifications.tick(delivery, now);
   }
   async wakeAll(): Promise<Array<{ providerId: string; state: BrainSessionState; failureType: BrainFailureType }>> {
     return Promise.all(this.brains.map(async brain => {
