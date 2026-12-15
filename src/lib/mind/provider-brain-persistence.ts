@@ -140,7 +140,7 @@ export function captureProviderRuntimeSnapshot(input: {
   idempotencyKeys?: string[];
   idempotencyResults?: Array<{ taskId: string; result: RouterDispatchResult; expiresAt: number }>;
   provisionalReviewLedger?: ProvisionalReviewLedger;
-  verifierTransitionTracker?: VerifierTransitionTracker;
+  verifierTransition?: VerifierTransitionTracker;
 }): Omit<ProviderRuntimeSnapshot, "schemaVersion" | "capturedAt"> {
   if (input.router.ownerId !== input.ownerId) throw new Error("Runtime snapshot owner does not match the router owner");
   if (!Number.isSafeInteger(input.lastTransportSequence) || input.lastTransportSequence < 0) throw new Error("Invalid transport sequence");
@@ -158,7 +158,7 @@ export function captureProviderRuntimeSnapshot(input: {
     idempotencyKeys,
     idempotencyResults: structuredClone(input.idempotencyResults ?? []),
     provisionalReviews: input.provisionalReviewLedger?.exportState() ?? [],
-    verifierTransition: input.verifierTransitionTracker?.exportState() ?? { startedAt: null, samples: 0, agreements: 0, disagreements: [] },
+    verifierTransition: input.verifierTransition?.exportState() ?? { startedAt: null, samples: 0, agreements: 0, disagreements: [] },
   };
 }
 
@@ -169,7 +169,7 @@ export function restoreProviderRuntimeSnapshot(snapshot: ProviderRuntimeSnapshot
   audit: CompressedAuditLog;
   killSwitch: KillSwitch;
   provisionalReviewLedger?: ProvisionalReviewLedger;
-  verifierTransitionTracker?: VerifierTransitionTracker;
+  verifierTransition?: VerifierTransitionTracker;
   now?: () => number;
 }): { lastTransportSequence: number; idempotencyKeys: string[]; idempotencyResults: Array<{ taskId: string; result: RouterDispatchResult; expiresAt: number }> } {
   if (snapshot.ownerId !== input.ownerId || input.router.ownerId !== input.ownerId) throw new Error("Runtime snapshot belongs to a different owner");
@@ -184,6 +184,6 @@ export function restoreProviderRuntimeSnapshot(snapshot: ProviderRuntimeSnapshot
   input.audit.importCompressed(Buffer.from(snapshot.auditArchiveBase64, "base64"));
   input.killSwitch.restoreActive(snapshot.killSwitchActive);
   input.provisionalReviewLedger?.restoreState(snapshot.provisionalReviews);
-  if (input.verifierTransitionTracker) input.verifierTransitionTracker.restoreState(snapshot.verifierTransition ?? { startedAt: null, samples: 0, agreements: 0, disagreements: [] });
+  if (input.verifierTransition) input.verifierTransition.restoreState(snapshot.verifierTransition ?? { startedAt: null, samples: 0, agreements: 0, disagreements: [] });
   return { lastTransportSequence: snapshot.lastTransportSequence, idempotencyKeys: [...snapshot.idempotencyKeys], idempotencyResults: structuredClone(snapshot.idempotencyResults) };
 }
