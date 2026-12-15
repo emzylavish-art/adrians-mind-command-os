@@ -5,8 +5,10 @@ import { getSql } from "@/lib/db";
 import { allowMindRequest } from "@/lib/mind/limits";
 import { readFleet } from "@/lib/mind/fleet";
 import { interpretWorkerHealth, type WorkerFile } from "@/lib/mind/worker-health";
+import { readWorkerStatusFile } from "@/lib/mind/worker-heartbeat.server";
 import { buildOperationalHealth } from "@/lib/mind/dashboard/operational-health";
-import { readFileSync } from "node:fs";
+// @deprecated 2026-12-15: direct local-only status read superseded by readWorkerStatusFile().
+// import { readFileSync } from "node:fs";
 import { projectNexusWorkspace,nexusHealthRuns } from "@/lib/mind/dashboard/nexus-data";
 import { readHaltSnapshot } from "@/lib/mind/halt.server";
 import { snapshotRevision } from "@/lib/mind/store";
@@ -38,8 +40,11 @@ export const Route = createFileRoute("/api/mind/dashboard/health")({
       snapshotUpdatedAt = rows[0]?.updated_at ? new Date(rows[0].updated_at).toISOString() : null;
       storageReadable = true;
     } catch { /* Read failure remains distinct from a valid empty workspace. */ }
-    let worker: WorkerFile | null = null;
-    try { worker = JSON.parse(readFileSync(".data/worker-status.json", "utf8")) as WorkerFile; } catch { /* No heartbeat is not proof of a hosted worker. */ }
+    // @deprecated 2026-12-15: direct local-only status read superseded by readWorkerStatusFile(),
+    // which checks mind_worker_heartbeat on Neon and falls back to .data/worker-status.json.
+    // let worker: WorkerFile | null = null;
+    // try { worker = JSON.parse(readFileSync(".data/worker-status.json", "utf8")) as WorkerFile; } catch { /* No heartbeat is not proof of a hosted worker. */ }
+    const worker: WorkerFile | null = await readWorkerStatusFile();
     const health = buildOperationalHealth({ now, runs: nexusHealthRuns(payload,readFleet(payload).runs), storageReadable, snapshotUpdatedAt, worker: { ...interpretWorkerHealth(worker, now, 90_000), heartbeatAt: worker?.heartbeatAt ?? null }, revision: process.env.VERCEL_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || null });
     const inventory = projectNexusWorkspace(payload, storageReadable);
     const [control,supplement] = await Promise.all([readHaltSnapshot(owner),getSql().then(sql=>readNexusSupplement(sql,owner,now,payload,storageReadable)).catch(()=>({records:[],unavailable:["Durable auxiliary sources"],partial:[]}))]);
