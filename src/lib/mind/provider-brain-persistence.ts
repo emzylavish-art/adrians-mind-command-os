@@ -2,8 +2,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type {
-  ApprovalLedger, BrainSchedule, BrainScheduler, BrainTask, CompressedAuditLog,
-  DeadLetterQueue, DeadLetterRecord, KillSwitch, ProviderRouter,
+  BrainSchedule, BrainScheduler, BrainTask, CompressedAuditLog,
+  DeadLetterRecord, KillSwitch, ProviderRouter,
 } from "./provider-brain.ts";
 
 export interface RuntimeStateKeyProvider {
@@ -132,7 +132,6 @@ export function captureProviderRuntimeSnapshot(input: {
   killSwitch: KillSwitch;
   lastTransportSequence: number;
   idempotencyKeys?: string[];
-  now?: () => number;
 }): Omit<ProviderRuntimeSnapshot, "schemaVersion" | "capturedAt"> {
   if (input.router.ownerId !== input.ownerId) throw new Error("Runtime snapshot owner does not match the router owner");
   if (!Number.isSafeInteger(input.lastTransportSequence) || input.lastTransportSequence < 0) throw new Error("Invalid transport sequence");
