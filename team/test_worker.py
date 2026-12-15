@@ -59,6 +59,16 @@ class WorkerTests(unittest.TestCase):
                 with self.assertRaisesRegex(TimeoutError, "execution deadline"):
                     worker.execute({"operation": "invoke"}, heartbeat_interval=1, timeout_seconds=1)
 
+    def test_execute_deadline_applies_while_child_does_not_read_stdin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = self._runner(tmp, "import time\\ntime.sleep(5)\\n")
+            payload = {"operation": "invoke", "input": {"data": "x" * 900_000}}
+            started = worker.time.monotonic()
+            with patch.object(worker, "RUNNER", runner_path):
+                with self.assertRaisesRegex(TimeoutError, "execution deadline"):
+                    worker.execute(payload, heartbeat_interval=1, timeout_seconds=1)
+            self.assertLess(worker.time.monotonic() - started, 4)
+
     def test_execute_rejects_unbounded_stdout_and_terminates_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             runner_path = self._runner(tmp, "import sys\nsys.stdin.read()\nsys.stdout.write('x' * 200000)\nsys.stdout.flush()\n")
