@@ -79,3 +79,10 @@ No merge, production deployment, live provider call, production database mutatio
 - Repair: replace a stale source-text assertion that expected inline `new URL(route.request().url()).origin` with assertions for the actual implementation: parse `request.url()` once and compare `url.origin` with the audit origin. The actual route interceptor continues to abort cross-origin requests.
 - Exact-head CI: pending at checkpoint.
 - Separate production audit blocker: the strict read-only audit intentionally blocks `/api/auth/get-session` and `/api/mind/session`; no authenticated read-only test session was supplied. Its artifact reports zero verified states and a workspace-selector timeout. This is recorded as unverified/blocked, not passed. Do not weaken read-only protections or use live credentials without authorization.
+
+### Exact-head verification update: long-text capture/export + chat remove action
+- Commit `de6dd8fd82704d43924dd1857f6b3a12859570a6`.
+- Production verification workflow #2087: all 11 jobs passed (build, typecheck, script tests, four unit-test shards, migration rehearsal, dependency diagnostic, interface inventory and lint report job).
+- Agent team/REA workflow #1081 and Tool Registry Validation #675 passed.
+- Candidate isolated browser workflow #1791: browser zoom and desktop relay passed; Chromium browser fixtures, transitions and WebKit layout remained in progress at this checkpoint.
+- Therefore source/build/unit/script verification is green at the exact head; full browser verification is still pending. No merge/deployment.
