@@ -10,6 +10,7 @@ import {
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
+import { productionArgon2idEngine } from "./provider-brain-argon2id.ts";
 
 export const BRAIN_STATES = ["alive", "degraded", "dead"] as const;
 export type BrainSessionState = typeof BRAIN_STATES[number];
