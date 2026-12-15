@@ -549,6 +549,10 @@ test("vault migration is re-encrypted at the current schema after a successful u
     assert.equal(migrated.planBadge, "migrated-v2");
     const saved = JSON.parse(await readFile(vault.path("legacy"), "utf8"));
     assert.equal(saved.version, 2);
+    const backupKdf = { deriveKey: async (passphrase: string, salt: Uint8Array) => createHash("sha256").update(passphrase).update(salt).digest() };
+    const backup = await vault.exportBackup("legacy", "fixture-passphrase-long", backupKdf);
+    const restored = await vault.importBackup(backup, "fixture-passphrase-long", backupKdf);
+    assert.equal(restored.schemaVersion, 2);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
