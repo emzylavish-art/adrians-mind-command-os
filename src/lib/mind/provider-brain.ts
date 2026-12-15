@@ -1352,6 +1352,62 @@ export class BrainScheduler {
   setEnabled(id: string, enabled: boolean): void { const schedule = this.#schedules.get(id); if (schedule) schedule.enabled = enabled; }
 }
 
+export class ProviderBrainRuntime {
+  readonly ownerId: string;
+  readonly brains: ProviderBrain[];
+  readonly audit: CompressedAuditLog;
+  readonly deadLetters: DeadLetterQueue;
+  readonly permissions: PermissionPolicyEngine;
+  readonly cost: CostCircuitBreaker;
+  readonly router: ProviderRouter;
+  readonly scheduler: BrainScheduler;
+  readonly killSwitch: KillSwitch;
+  readonly executor: ProviderExecutor;
+  readonly provisionalReviews: ProvisionalReviewLedger;
+  constructor(input: {
+    ownerId: string;
+    adapters: Array<{ id: string; adapter: ProviderBrainAdapter }>;
+    fallbacks: Record<string, string[]>;
+    currency: string;
+    dailyCeiling: number;
+    paidProviders?: string[];
+    permissionPolicy?: PermissionPolicy;
+    timeZone?: string;
+    now?: () => number;
+    sharedSequence?: number;
+    vaultDeltaHandler?: (providerId: string, delta: Record<string, unknown>, sequence: number) => Promise<boolean>;
+  }) {
+    if (!input.ownerId.trim()) throw new Error("Provider Brain runtime requires an authenticated owner");
+    const ids = input.adapters.map(item => item.id);
+    if (new Set(ids).size !== ids.length) throw new Error("Provider Brain runtime cannot register duplicate adapter ids");
+    this.ownerId = input.ownerId;
+    this.brains = input.adapters.map(item => new ProviderBrain(item.id, item.adapter, input.currency));
+    this.audit = new CompressedAuditLog({ now: input.now });
+    this.deadLetters = new DeadLetterQueue(input.now);
+    this.permissions = new PermissionPolicyEngine(input.permissionPolicy ?? structuredClone(DEFAULT_PERMISSION_POLICY));
+    this.cost = new CostCircuitBreaker({ currency: input.currency, dailyCeiling: input.dailyCeiling, now: input.now, timeZone: input.timeZone });
+    this.router = new ProviderRouter({ ownerId: input.ownerId, brains: this.brains, fallbacks: input.fallbacks, costCircuitBreaker: this.cost, permissions: this.permissions, deadLetters: this.deadLetters, paidProviders: input.paidProviders });
+    this.killSwitch = new KillSwitch(this.audit, this.deadLetters);
+    this.scheduler = new BrainScheduler(this.router);
+    this.executor = new ProviderExecutor(this.router, this.killSwitch, undefined, { now: input.now, initialSequence: input.sharedSequence, vaultDeltaHandler: input.vaultDeltaHandler });
+    this.provisionalReviews = new ProvisionalReviewLedger();
+  }
+  async wakeAll(): Promise<Array<{ providerId: string; state: BrainSessionState; failureType: BrainFailureType }>> {
+    return Promise.all(this.brains.map(async brain => {
+      await brain.wake();
+      const health = await brain.healthCheck();
+      this.audit.append({ providerId: brain.id, kind: "provider-wake", payload: { state: health.state, failureType: health.failureType } });
+      return { providerId: brain.id, state: health.state, failureType: health.failureType };
+    }));
+  }
+  async sleepAll(): Promise<void> {
+    await Promise.all(this.brains.map(async brain => { await brain.sleep(); this.audit.append({ providerId: brain.id, kind: "provider-sleep", payload: { state: brain.sessionState } }); }));
+  }
+  async destroyAll(): Promise<void> {
+    await Promise.all(this.brains.map(async brain => { await brain.destroy(); this.audit.append({ providerId: brain.id, kind: "provider-destroy", payload: { vaultPreserved: true } }); }));
+  }
+}
+
 export function capAwareProvider(capabilities: CapabilityMap, threshold = 20): boolean {
   return capabilities.usage.remainingPercent === undefined || capabilities.usage.remainingPercent >= threshold;
 }
