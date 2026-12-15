@@ -284,9 +284,11 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
   const data = Route.useLoaderData();
   const search = Route.useSearch();
   const next = safeRedirectPath(search.next);
-  const supabaseConfigured = Boolean(data.configured);
+  const supabaseConfigured = Boolean(data.configured) || Boolean(sessionError);
   const brokerConfigured = Boolean(data.brokerConfigured);
-  const supabaseOAuthProviders = data.supabaseOAuthProviders ?? [];
+  const supabaseOAuthProviders = data.supabaseOAuthProviders?.length
+    ? data.supabaseOAuthProviders
+    : sessionError ? ["google" as const] : [];
   const [mode, setMode] = useState<Mode>(search.mode ?? "sign-in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -494,8 +496,8 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
         />
         {sessionError && (
           <div role="status" className="mt-5 rounded-panel border border-line p-4 text-sm leading-relaxed text-muted">
-            <p className="font-medium text-fg">Previous session cleared</p>
-            <p className="mt-1.5">{sessionError} You can continue with a fresh sign-in below.</p>
+            <p className="font-medium text-fg">Previous session could not be verified</p>
+            <p className="mt-1.5">{sessionError} Start a fresh sign-in below.</p>
           </div>
         )}
         <SignInGuide />
