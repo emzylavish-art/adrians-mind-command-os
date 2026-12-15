@@ -433,6 +433,83 @@ test("shadow-verifier provisional work appears in daily digests and blocks after
   assert.equal(restored.dailyDigest(now + 60_000).length, 0, "real-verifier-passed tasks are no longer provisional");
 });
 
+test("real verifier is ground truth, records shadow misses and dead-letters failing diffs", async () => {
+  const tool = { parse: () => ({ ok: true, definedSymbols: [], referencedSymbols: [], imports: [] }), lint: () => ({ errors: 0 }) };
+  const shadow = new StaticShadowDiffVerifier(new ShadowVerifier({ ts: tool }));
+  const brain = makeBrain("mock"); await brain.wake();
+  const audit = new CompressedAuditLog();
+  const deadLetters = new DeadLetterQueue();
+  const reviewLedger = new ProvisionalReviewLedger();
+  const transitionTracker = new VerifierTransitionTracker();
+  const events: string[] = [];
+  const workspace = {
+    applyToWorkingCopy: async () => { events.push("apply"); },
+    runTests: async () => { events.push("tests"); return { ok: false, output: "unit test failed: expected 1 got 2" }; },
+    discardWorkingCopy: async () => { events.push("discard"); },
+  };
+  const result = await verifyAndApplyDiff({
+    files: [{ path: "src/change.ts", language: "ts", contents: "export const value = 1;" }],
+    repositoryFiles: ["src/change.ts"], testCommand: "npm test", shadow,
+    realVerifier: new TestRunnerDiffVerifier(), workspace,
+    task: task({ id: "shadow-miss-task" }), providerId: "mock", capabilityMap: brain.capabilityMap,
+    reviewLedger, deadLetters, audit, transitionTracker, now: 1_800_000_000_000,
+  });
+  assert.equal(result.status, "failed");
+  assert.deepEqual(events, ["apply", "tests", "discard"]);
+  assert.equal(deadLetters.list().length, 1);
+  assert.ok(audit.replay("shadow-miss-task").some(record => record.kind === "shadow-miss"));
+  assert.equal(transitionTracker.exportState().disagreements.length, 1);
+  assert.equal(reviewLedger.releaseDecision("shadow-miss-task").allowed, false);
+});
+
+test("verifier transition requires a full seven days and strictly more than 95 percent agreement", () => {
+  const pass = { status: "pass", checks: { runtime: "pass" }, reason: "pass", diagnostics: [], releaseClass: "green-verified" } as const;
+  const fail = { ...pass, status: "fail" as const, checks: { runtime: "fail" }, reason: "fail", releaseClass: "blocked" as const };
+  const tracker = new VerifierTransitionTracker();
+  const start = 1_800_000_000_000;
+  for (let i = 0; i < 19; i++) tracker.recordComparison(pass, pass, start + i);
+  tracker.recordComparison(pass, fail, start + 20);
+  assert.equal(tracker.agreementRate, 0.95);
+  assert.equal(tracker.readyToDemote(start + 7 * 24 * 60 * 60_000), false);
+  tracker.recordComparison(pass, pass, start + 21);
+  assert.ok(tracker.agreementRate > 0.95);
+  assert.equal(tracker.readyToDemote(start + 7 * 24 * 60 * 60_000), true);
+  const restored = new VerifierTransitionTracker();
+  restored.restoreState(tracker.exportState());
+  assert.equal(restored.readyToDemote(start + 7 * 24 * 60 * 60_000), true);
+});
+
+test("Section 29.5 notifications deliver once, retry failures and keep overdue work blocked until reviewed", async () => {
+  const ledger = new ProvisionalReviewLedger();
+  const now = Date.parse("2026-12-15T12:00:00.000Z");
+  ledger.register("recent-provisional", "provisional-complete", now - 1_000);
+  ledger.register("week-old-unverified", "unverified-complete", now - 7 * 24 * 60 * 60_000);
+  const service = new ProvisionalReviewNotificationService(ledger);
+  const delivered: string[] = [];
+  const delivery = { deliver: async (input: { idempotencyKey: string; kind: string }) => { delivered.push(input.kind + ":" + input.idempotencyKey); } };
+  const first = await service.tick(delivery, now);
+  assert.equal(first.digestsSent, 1);
+  assert.equal(first.escalationsSent, 1);
+  assert.equal(ledger.pendingDailyDigest(now).length, 0);
+  assert.equal(ledger.pendingEscalations(now).length, 0);
+  assert.equal(ledger.overdue(now).length, 1, "the blocking escalation remains until the owner acts");
+  const second = await service.tick(delivery, now + 1);
+  assert.equal(second.digestsSent, 0);
+  assert.equal(second.escalationsSent, 0);
+  ledger.markReviewed("week-old-unverified", "passed-real-verifier", now + 2);
+  assert.equal(ledger.releaseDecision("week-old-unverified").allowed, true);
+  assert.equal(delivered.length, 2);
+
+  const retryLedger = new ProvisionalReviewLedger();
+  retryLedger.register("retry-me", "provisional-complete", now);
+  const retryService = new ProvisionalReviewNotificationService(retryLedger);
+  let attempts = 0;
+  const flaky = { deliver: async () => { attempts++; if (attempts === 1) throw new Error("notification offline"); } };
+  assert.equal((await retryService.tick(flaky, now)).failures.length, 1);
+  assert.equal((await retryService.tick(flaky, now + 1)).digestsSent, 1);
+  assert.equal(attempts, 2);
+});
+
 test("kill switch aborts registered work and preserves task state for manual recovery", () => {
   const audit = new CompressedAuditLog();
   const kill = new KillSwitch(audit);
