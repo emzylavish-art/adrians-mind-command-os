@@ -41,16 +41,16 @@ class ProviderVaultStore(
         require(plaintextJson.size <= MAX_PAYLOAD_BYTES) { "Provider vault exceeds size limit" }
         val target = file(providerId)
         val key = if (target.exists()) getExistingKey(providerId) else getOrCreateKey(providerId)
+        authenticate("Unlock Adrian's Mind OS to save the $providerId vault")
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
         cipher.updateAAD(aad(providerId))
-        val authenticated = authenticate(cipher, "Unlock Adrian's Mind OS to save the $providerId vault") ?: throw IllegalStateException("Vault encryption was not authorized")
-        val encrypted = authenticated.doFinal(plaintextJson)
+        val encrypted = cipher.doFinal(plaintextJson)
         val document = JSONObject()
             .put("format", "adrian-mindos-provider-vault")
             .put("version", 1)
             .put("providerId", providerId)
-            .put("iv", authenticated.iv.toBase64())
+            .put("iv", cipher.iv.toBase64())
             .put("ciphertext", encrypted.toBase64())
         val temporary = File(directory, "${target.name}.${SecureRandom().nextLong().toString(16)}.tmp")
         try {
@@ -76,35 +76,41 @@ class ProviderVaultStore(
         val iv = document.optString("iv").fromBase64()
         val ciphertext = document.optString("ciphertext").fromBase64()
         if (iv.size != 12 || ciphertext.isEmpty()) throw IllegalStateException("Provider vault is corrupt; it was not deleted")
+        authenticate("Unlock Adrian's Mind OS to open the $providerId vault")
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, getExistingKey(providerId), GCMParameterSpec(128, iv))
         cipher.updateAAD(aad(providerId))
-        return (authenticate(cipher, "Unlock Adrian's Mind OS to open the $providerId vault") ?: throw IllegalStateException("Vault decryption was not authorized")).doFinal(ciphertext)
+        val plaintext = cipher.doFinal(ciphertext)
+        require(plaintext.size <= MAX_PAYLOAD_BYTES) { "Provider vault exceeds size limit" }
+        return plaintext
     }
 
     suspend fun remove(providerId: String) {
         require(validProviderId(providerId)) { "Invalid provider id" }
-        authenticate(null, "Authenticate to remove the $providerId provider vault")
+        authenticate("Authenticate to remove the $providerId provider vault")
         file(providerId).takeIf { it.exists() }?.delete()
         val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
         store.deleteEntry("adrians-mindos.provider.$providerId")
     }
 
-    private suspend fun authenticate(cipher: Cipher?, reason: String): Cipher? {
+    private suspend fun authenticate(reason: String) {
         val lockedUntil = preferences.getLong(LOCK_KEY, 0L)
         if (nowMillis() < lockedUntil) throw IllegalStateException("Provider vault locked until $lockedUntil")
-        val requireDeviceCredential = lockedUntil > 0L
+        val biometricAvailable = androidx.biometric.BiometricManager.from(activity)
+            .canAuthenticate(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+            androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
+        val requireDeviceCredential = lockedUntil > 0L || !biometricAvailable
         val authenticators = if (requireDeviceCredential) {
             androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
         } else {
-            androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
         }
-        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+        val promptBuilder = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Adrian's Mind OS")
             .setSubtitle(reason)
             .setAllowedAuthenticators(authenticators)
-            .build()
+        if (!requireDeviceCredential) promptBuilder.setNegativeButtonText("Cancel")
+        val promptInfo = promptBuilder.build()
 
         return suspendCancellableCoroutine { continuation ->
             val executor = activity.mainExecutor
@@ -112,7 +118,7 @@ class ProviderVaultStore(
             val callback = object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     preferences.edit().putInt(FAILURE_KEY, 0).remove(LOCK_KEY).apply()
-                    if (continuation.isActive) continuation.resume(result.cryptoObject?.cipher)
+                    if (continuation.isActive) continuation.resume(Unit)
                 }
 
                 override fun onAuthenticationFailed() {
@@ -130,8 +136,7 @@ class ProviderVaultStore(
                 }
             }
             prompt = BiometricPrompt(activity, executor, callback)
-            if (cipher == null) prompt.authenticate(promptInfo)
-            else prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+            prompt.authenticate(promptInfo)
             continuation.invokeOnCancellation { prompt.cancelAuthentication() }
         }
     }
@@ -155,7 +160,7 @@ class ProviderVaultStore(
                 .setKeySize(256)
                 .setRandomizedEncryptionRequired(true)
                 .setUserAuthenticationRequired(true)
-                .setUserAuthenticationParameters(0, authenticators)
+                .setUserAuthenticationParameters(5, authenticators)
                 .setInvalidatedByBiometricEnrollment(true)
                 .build()
         )
