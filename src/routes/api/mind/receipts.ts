@@ -9,7 +9,7 @@ import { readJsonObjectBody } from "../../../lib/mind/request-body.ts";
 const RECEIPTS_MAX_BODY_BYTES = 16_384;
 
 function json(body: unknown, status = 200) {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  return Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 export const Route = createFileRoute("/api/mind/receipts")({

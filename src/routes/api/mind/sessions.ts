@@ -10,7 +10,7 @@ import { freshPasskeySession, passkeyConfiguration } from "@/lib/auth/passkey-po
 import { accountMailConfiguration } from "@/lib/auth/account-mail";
 import { getSql } from "@/lib/db";
 import { accountPinEnabled, authorizeAccountPin, reservePinManagement, saveAccountPin, validAccountPin } from "@/lib/auth/account-pin.server";
-const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 async function current(request: Request) {
   const owner = await requireUserId(readBearerToken(request));
   const session = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
