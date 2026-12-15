@@ -60,7 +60,7 @@ Status vocabulary:
 ## Closeout acceptance
 
 - [x] Current feature-branch CI passed full application typecheck, targeted lint, all 53 provider-brain regression tests, full repository tests (3,674 passed, 0 failed, 6 skipped) and production build in run `49531031905` at commit `7c1c477494855f03ba3d15cb7da4b73ee9b44497`.
-- [ ] Build and verify iOS/Android native app targets in CI; physical-device/emulator authentication, signing and distribution remain unverified. Package the Rust desktop host binary into the desktop installer and connect the local server route. Verify Windows Credential Manager, macOS Keychain and Linux Secret Service on each OS. Implement production Argon2id and native backup/import.
+- [ ] Build and verify iOS/Android native app targets in CI; physical-device/emulator authentication, signing and distribution remain unverified. Package the Rust desktop host binary into the desktop installer and verify each OS keyring on a real Windows/macOS/Linux user session. Connect native vault snapshot/restore to ProviderBrainRuntime and finish native backup/import UX.
 - [ ] Production WebSocket server, token rotation, cloud executor container and restart-safe host lifecycle are supplied and tested during the integration phase.
 - [ ] Real 5090 verifier, language parsers/linters, Argus corpus and daily/weekly operational notification channels are supplied and tested during the integration phase.
 - [ ] Owner explicitly authorizes provider credentials, automation connector registration, live smoke tests, app integration and any production release.
