@@ -1544,6 +1544,11 @@ export class ProviderExecutor {
     this.#pruneResults();
     return [...this.#results.entries()].map(([taskId, value]) => ({ taskId, ...structuredClone(value) }));
   }
+  restoreState(state: { lastSequence: number; idempotencyResults: Array<{ taskId: string; result: RouterDispatchResult; expiresAt: number }> }): void {
+    if (!Number.isSafeInteger(state.lastSequence) || state.lastSequence < this.#sequence) throw new Error("Invalid or regressive executor sequence restore");
+    this.restoreIdempotencyResults(state.idempotencyResults);
+    this.#sequence = state.lastSequence;
+  }
   restoreIdempotencyResults(entries: Array<{ taskId: string; result: RouterDispatchResult; expiresAt: number }>): void {
     if (!Array.isArray(entries) || entries.length > 10_000) throw new Error("Invalid executor idempotency restore payload");
     this.#results.clear();
