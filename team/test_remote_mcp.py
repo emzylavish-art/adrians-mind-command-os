@@ -250,7 +250,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
             def read(self, _limit):
-                return b"\\xff\\xfe"
+                return bytes((0xFF, 0xFE))
 
         opener = Mock()
         opener.open.return_value = Response()
