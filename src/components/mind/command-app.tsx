@@ -6886,6 +6886,15 @@ ${message.content}`;
             <img className="service-mark size-5 rounded-md object-cover" src="/brand/marks/research.png" alt="" width={22} height={22} />
             {!compactRail && "Research"}
           </Link>
+          <Link
+            to="/frontier"
+            data-testid="nav-route-frontier"
+            className={`nav-item flex min-h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium text-muted ${compactRail ? "justify-center" : ""}`}
+            onClick={() => setNavOpen(false)}
+          >
+            <Zap className="size-5 shrink-0 text-sky-300" aria-hidden="true" />
+            {!compactRail && "Frontier"}
+          </Link>
           <button
             type="button"
             data-testid="nav-route-social"

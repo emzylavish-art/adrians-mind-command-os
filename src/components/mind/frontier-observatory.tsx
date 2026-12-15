@@ -12,6 +12,12 @@ import {
 import type { Workspace } from "@/lib/mind/types";
 import { FrontierGraphSvg } from "./frontier-graph-svg";
 import { FrontierKpi as Kpi, FrontierTwinCard as TwinCard } from "./frontier-panels";
+import {
+  DecisionMemoryCopyButton,
+  FrontierBlueprintPanel,
+  FrontierBriefBanner,
+  FrontierShortestPathTool,
+} from "./frontier-phase2-panels";
 
 function badgeTone(sev: "info" | "warn" | "critical" | "support" | "caution" | "block"): string {
   if (sev === "critical" || sev === "block") return "border-red-500/40 bg-red-500/10 text-red-300";
@@ -20,11 +26,12 @@ function badgeTone(sev: "info" | "warn" | "critical" | "support" | "caution" | "
   return "border-sky-500/30 bg-sky-500/10 text-sky-200";
 }
 
-type TabId = "signals" | "graph" | "twin" | "council" | "timeline";
+type TabId = "signals" | "graph" | "twin" | "blueprint" | "council" | "timeline";
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "signals", label: "Signals & Goals" },
   { id: "graph", label: "Knowledge Graph" },
   { id: "twin", label: "Digital Twin" },
+  { id: "blueprint", label: "Blueprints" },
   { id: "council", label: "Decision Council" },
   { id: "timeline", label: "Timeline" },
 ];
@@ -133,6 +140,8 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
         <Kpi label="Timeline" value={`${snapshot.timeline.totalMatched}`} sub={`${snapshot.timeline.causalGroups.length} causal chains`} />
       </section>
 
+      <FrontierBriefBanner snapshot={snapshot} />
+
       <div role="tablist" aria-label="Frontier views" className="flex flex-wrap gap-1 border-b border-line pb-2">
         {TABS.map((t) => (
           <button
@@ -209,6 +218,7 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
             </select>
           </div>
           <FrontierGraphSvg nodes={neighborhood.nodes} edges={neighborhood.edges} focusId={effectiveFocusId} onSelect={setFocusId} />
+          <FrontierShortestPathTool graph={snapshot.graph} focusId={effectiveFocusId} />
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded-panel border border-line p-4">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Cross-Project Concept Bridges ({snapshot.graph.bridges.length})</h2>
@@ -240,6 +250,8 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
           </div>
         </section>
       )}
+
+      {tab === "blueprint" && <FrontierBlueprintPanel ws={ws} capturedNow={capturedNow} />}
 
       {tab === "twin" && (
         <section role="tabpanel" aria-label="Digital twin simulator" className="space-y-4">
@@ -309,6 +321,7 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
               <span className="tabular-nums text-muted">Overall {council.overallScore}/100</span>
             </div>
             <p className="text-muted">{council.nextStep}</p>
+            <DecisionMemoryCopyButton decision={council} capturedNow={capturedNow} />
             <div className="space-y-2">
               {council.lenses.map((l) => (
                 <div key={l.lens} className="rounded border border-line/70 p-2.5">
