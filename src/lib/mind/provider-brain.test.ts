@@ -175,7 +175,7 @@ test("encrypted provider vault round-trips and rejects tampering without exposin
     const opened = await vault.read("openai");
     assert.equal(opened.credentials?.apiKey, "synthetic-secret-only");
     const document = JSON.parse(file);
-    document.ciphertext = document.ciphertext.slice(0, -2) + "AA";
+    document.tag = `${document.tag[0] === "A" ? "B" : "A"}${document.tag.slice(1)}`;
     await writeFile(vault.path("openai"), JSON.stringify(document));
     await assert.rejects(vault.read("openai"));
     assert.throws(() => vault.path("../outside"), /Invalid provider id/);
