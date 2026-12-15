@@ -21,6 +21,11 @@ function iso(value: string | Date | null): string | null {
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
 }
 
+function clampCounter(value: number | undefined): number {
+  const n = Math.floor(Number(value ?? 0));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export async function writeWorkerHeartbeat(sql: Sql, input: {
   workerId: string;
   startedAt: string;
@@ -52,12 +57,20 @@ export async function writeWorkerHeartbeat(sql: Sql, input: {
       input.heartbeatAt,
       input.running,
       input.lastPassAt ?? null,
-      Math.max(0, Math.floor(input.owners ?? 0)),
-      Math.max(0, Math.floor(input.ran ?? 0)),
-      Math.max(0, Math.floor(input.skipped ?? 0)),
-      Math.max(0, Math.floor(input.failed ?? 0)),
-      Math.max(0, Math.floor(input.recovered ?? 0)),
-      Math.max(0, Math.floor(input.passCount ?? 0)),
+      // @deprecated 2026-12-15: Math.max(0, Math.floor(v ?? 0)) passed NaN through unchanged;
+      // superseded by clampCounter(), which normalizes NaN/Infinity/negative inputs to 0.
+      // Math.max(0, Math.floor(input.owners ?? 0)),
+      // Math.max(0, Math.floor(input.ran ?? 0)),
+      // Math.max(0, Math.floor(input.skipped ?? 0)),
+      // Math.max(0, Math.floor(input.failed ?? 0)),
+      // Math.max(0, Math.floor(input.recovered ?? 0)),
+      // Math.max(0, Math.floor(input.passCount ?? 0)),
+      clampCounter(input.owners),
+      clampCounter(input.ran),
+      clampCounter(input.skipped),
+      clampCounter(input.failed),
+      clampCounter(input.recovered),
+      clampCounter(input.passCount),
       (input.lastError ?? "").slice(0, 240),
     ],
   );

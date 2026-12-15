@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Sql } from "../db.ts";
+import { interpretWorkerHealth } from "./worker-health.ts";
 import {
   readLatestWorkerHeartbeat,
   readWorkerStatusFile,
@@ -34,8 +35,8 @@ test("writeWorkerHeartbeat upserts clamped counters and truncates lastError", as
     owners: -3,
     ran: 2.9,
     skipped: Number.NaN,
-    failed: 1,
-    recovered: -1,
+    failed: Number.POSITIVE_INFINITY,
+    recovered: Number.NEGATIVE_INFINITY,
     passCount: 4.7,
     lastError: "x".repeat(300),
   });
@@ -45,8 +46,8 @@ test("writeWorkerHeartbeat upserts clamped counters and truncates lastError", as
   assert.equal(calls[0].params[4], null);
   assert.equal(calls[0].params[5], 0);
   assert.equal(calls[0].params[6], 2);
-  assert.ok(Number.isNaN(calls[0].params[7]));
-  assert.equal(calls[0].params[8], 1);
+  assert.equal(calls[0].params[7], 0);
+  assert.equal(calls[0].params[8], 0);
   assert.equal(calls[0].params[9], 0);
   assert.equal(calls[0].params[10], 4);
   assert.equal((calls[0].params[11] as string).length, 240);
@@ -119,6 +120,12 @@ test("readWorkerStatusFile reads local status file and returns null when missing
     assert.equal(local?.running, true);
     assert.equal(local?.localOnly, true);
     assert.equal(local?.heartbeatAt, "2026-12-15T12:05:00.000Z");
+
+    const now = Date.parse("2026-12-15T12:05:30.000Z");
+    assert.equal(interpretWorkerHealth(local, now, 90_000).state, "local");
+    assert.equal(interpretWorkerHealth(local, now + 120_000, 90_000).state, "offline");
+    assert.equal(interpretWorkerHealth(local, now - 60_000, 90_000).state, "offline");
+    assert.equal(interpretWorkerHealth(null, now, 90_000).state, "offline");
   } finally {
     process.chdir(prevCwd);
     rmSync(dir, { recursive: true, force: true });
