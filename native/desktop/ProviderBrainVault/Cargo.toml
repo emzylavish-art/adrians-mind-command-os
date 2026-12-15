@@ -1,0 +1,21 @@
+[package]
+name = "provider-brain-vault"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+
+[lib]
+name = "provider_brain_vault"
+path = "src/lib.rs"
+
+[dependencies]
+aes-gcm = "0.10.3"
+base64 = "0.22.1"
+getrandom = "0.2.15"
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "linux-native-sync-persistent", "crypto-rust"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3.14"
