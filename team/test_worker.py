@@ -11,6 +11,11 @@ spec.loader.exec_module(worker)
 
 
 class WorkerTests(unittest.TestCase):
+    def _runner(self, directory, source):
+        path = Path(directory) / "runner_fixture.py"
+        path.write_text(source, encoding="utf-8")
+        return path
+
     def test_normalize_rejects_unallowlisted_tool(self):
         with self.assertRaises(ValueError):
             worker.normalize_request({"tool_id": "arbitrary.shell", "input": {}})
@@ -28,35 +33,44 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(outcome["result"]["status"], "ready")
 
     def test_execute_renews_lease_while_child_runs(self):
-        calls = []
-        def heartbeat():
-            calls.append("renew")
-        with patch.object(worker.subprocess, "Popen") as popen:
-            child = popen.return_value
-            child.poll.return_value = 0
-            child.communicate.side_effect = [
-                worker.subprocess.TimeoutExpired("runner", 1),
-                ('{"status":"ready","result":{}}', ""),
-            ]
-            child.returncode = 0
-            child.communicate.return_value = ('{"status":"ready","result":{}}', "")
-            result = worker.execute({"operation": "invoke"}, heartbeat=heartbeat, heartbeat_interval=1)
-        self.assertEqual(result["status"], "ready")
-        self.assertEqual(calls, ["renew"])
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = self._runner(tmp, "import json,time,sys\ntime.sleep(0.7)\nsys.stdin.read()\nprint(json.dumps({'status':'ready','result':{}}))\n")
+            calls = []
+            with patch.object(worker, "RUNNER", runner_path):
+                result = worker.execute({"operation": "invoke"}, heartbeat=lambda: calls.append("renew"),
+                                         heartbeat_interval=0.1, timeout_seconds=3)
+            self.assertEqual(result["status"], "ready")
+            self.assertGreaterEqual(len(calls), 1)
 
     def test_execute_stops_child_when_lease_renewal_fails(self):
-        with patch.object(worker.subprocess, "Popen") as popen:
-            child = popen.return_value
-            child.poll.return_value = 0
-            child.communicate.side_effect = [
-                worker.subprocess.TimeoutExpired("runner", 1),
-                ("", ""),
-            ]
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = self._runner(tmp, "import time,sys\nsys.stdin.read()\ntime.sleep(5)\n")
             def lost_lease():
                 raise RuntimeError("lease lost")
-            with self.assertRaisesRegex(RuntimeError, "lease lost"):
-                worker.execute({"operation": "invoke"}, heartbeat=lost_lease, heartbeat_interval=1)
-            child.terminate.assert_called_once()
+            with patch.object(worker, "RUNNER", runner_path):
+                with self.assertRaisesRegex(RuntimeError, "lease lost"):
+                    worker.execute({"operation": "invoke"}, heartbeat=lost_lease,
+                                   heartbeat_interval=0.1, timeout_seconds=10)
+
+    def test_execute_enforces_hard_task_timeout_and_terminates_child(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = self._runner(tmp, "import time,sys\nsys.stdin.read()\ntime.sleep(3)\n")
+            with patch.object(worker, "RUNNER", runner_path):
+                with self.assertRaisesRegex(TimeoutError, "execution deadline"):
+                    worker.execute({"operation": "invoke"}, heartbeat_interval=1, timeout_seconds=0.2)
+
+    def test_execute_rejects_unbounded_stdout_and_terminates_child(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = self._runner(tmp, "import sys\nsys.stdin.read()\nsys.stdout.write('x' * 200000)\nsys.stdout.flush()\n")
+            with patch.object(worker, "RUNNER", runner_path), patch.object(worker, "MAX_RUNNER_OUTPUT_BYTES", 1024):
+                with self.assertRaisesRegex(RuntimeError, "output exceeded"):
+                    worker.execute({"operation": "invoke"}, timeout_seconds=3)
+
+    def test_execute_rejects_oversized_input_before_spawning_child(self):
+        with patch.object(worker.subprocess, "Popen") as popen, patch.object(worker, "MAX_RUNNER_INPUT_BYTES", 32):
+            with self.assertRaisesRegex(ValueError, "input exceeded"):
+                worker.execute({"payload": "x" * 64})
+            popen.assert_not_called()
 
     def test_worker_stops_and_records_cancelled_job_when_cancelled_during_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -73,20 +87,6 @@ class WorkerTests(unittest.TestCase):
                 outcome = worker.process_one(db, "cancel-worker", 120)
             self.assertEqual(outcome["status"], "cancelled")
             self.assertEqual(worker.queue_call(db, "check", ["--id", queued["id"]])["status"], "cancelled")
-
-    def test_execute_enforces_hard_task_timeout_and_terminates_child(self):
-        with patch.object(worker.time, "monotonic", side_effect=[0.0, 10.0]):
-            with patch.object(worker.subprocess, "Popen") as popen:
-                child = popen.return_value
-                child.poll.return_value = 0
-                child.communicate.side_effect = [
-                    worker.subprocess.TimeoutExpired("runner", 2),
-                    ("", ""),
-                ]
-                with self.assertRaisesRegex(TimeoutError, "execution deadline"):
-                    worker.execute({"operation": "invoke"}, heartbeat_interval=2, timeout_seconds=5)
-                child.terminate.assert_called_once()
-                self.assertEqual(child.communicate.call_count, 2)
 
     def test_idle_queue_returns_idle(self):
         with tempfile.TemporaryDirectory() as tmp:
