@@ -162,3 +162,11 @@ No merge, production deployment, live provider call, production database mutatio
 ### Still running at checkpoint
 - PR #105: rerun of previously cancelled browser-transitions job `152503142671`.
 - PR #124: documentation-only ledger branch candidate browser workflow #1805 (not a production verification gate).
+
+### Batch: Command Nexus spotlight width regression
+- PR #105 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/105
+- Commit `06475268c149067d58081ef4d2abd0b42e93e46b`.
+- File `src/components/mind/command-search.css`.
+- Root cause: the palette had been widened to the full header, while the existing owner-fixture acceptance check requires a centered 560px spotlight. This first failure left the palette open and caused later dashboard checks to cascade-fail.
+- Repair: preserve the full-width search input row but center the open palette at a 560px maximum with 16px minimum viewport gutters.
+- Exact-head production verification #2090 and candidate browser fixtures #1807 are running; no pass claimed yet.
