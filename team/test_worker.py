@@ -57,7 +57,7 @@ class WorkerTests(unittest.TestCase):
             runner_path = self._runner(tmp, "import time,sys\nsys.stdin.read()\ntime.sleep(3)\n")
             with patch.object(worker, "RUNNER", runner_path):
                 with self.assertRaisesRegex(TimeoutError, "execution deadline"):
-                    worker.execute({"operation": "invoke"}, heartbeat_interval=1, timeout_seconds=0.2)
+                    worker.execute({"operation": "invoke"}, heartbeat_interval=1, timeout_seconds=1)
 
     def test_execute_rejects_unbounded_stdout_and_terminates_child(self):
         with tempfile.TemporaryDirectory() as tmp:
