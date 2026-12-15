@@ -1,5 +1,6 @@
 import XCTest
 import CryptoKit
+import LocalAuthentication
 @testable import ProviderBrainVault
 
 private final class TestAuthorizer: VaultAuthorizing {
