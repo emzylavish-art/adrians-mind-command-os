@@ -264,7 +264,10 @@ try {
       }
       return route.fallback();
     });
-    if (readOnlyAudit && typeof context.routeWebSocket === "function") {
+    if (readOnlyAudit) {
+      if (typeof context.routeWebSocket !== "function") {
+        throw new Error("Production read-only audit requires WebSocket interception support; refusing to continue.");
+      }
       await context.routeWebSocket("**/*", (socket) => {
         report.blockedRequests.push({ method: "WEBSOCKET", reason: "production read-only websocket blocked" });
         socket.close();
