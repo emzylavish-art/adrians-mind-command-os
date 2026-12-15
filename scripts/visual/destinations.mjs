@@ -1,5 +1,9 @@
 export const VISUAL_DESTINATIONS = [
   { label: "Chat home", view: "command", ready: "#command-home" },
+  { label: "Dashboard", view: "dashboard", heading: "Command Nexus" },
+  { label: "Trading", view: "trading", heading: "Adrian Trading" },
+  { label: "Adrian Social", view: "social", ready: '[data-testid="adrian-social-workspace"]' },
+  { label: "Alerts", view: "command", ready: '[data-testid="alerts-panel"]', special: true },
   { label: "Chat fixture", view: "chat", ready: "article.turn-assistant" },
   { label: "Build", view: "build", ready: '[aria-label="Build sections"]' },
   { label: "Intelligence", view: "code", heading: "Intelligence" },
@@ -15,7 +19,7 @@ export const VISUAL_DESTINATIONS = [
   { label: "Runs", view: "runs", more: true, heading: "Agent runs" },
   { label: "Memory", view: "memory", more: true, heading: "Memory" },
   { label: "Activity", view: "activity", more: true, heading: "Activity" },
-  { label: "Help", view: "help", more: true, heading: "Help" },
+  { label: "Help", view: "help", more: true, heading: "Help center" },
   { label: "Settings", view: "settings", heading: "Settings" },
 ];
 /** A click never counts as proof. Both independent screen identity and ready content must appear. */
