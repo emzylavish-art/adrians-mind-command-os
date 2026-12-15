@@ -380,6 +380,8 @@ describe("adrians-mind-mcp-test oauth edge", () => {
     const listed = await mcp(token, "tools/list", {}, runtime);
     const names = (await listed.json()).result.tools.map((tool) => tool.name);
     assert.deepEqual(names, ["provider.status", "model.generate", "visual.analyze"]);
+    const generateTool = (await listed.clone().json()).result.tools.find((tool) => tool.name === "model.generate");
+    assert.match(generateTool.description, /Owner override MIND_COMMAND_BUDGET_OWNER_OVERRIDE=1 bypasses the app cap/);
     const status = await mcp(token, "tools/call", { name: "provider.status", arguments: {} }, runtime, {
       fetchImpl: async () => { called += 1; return new Response("no"); },
     });
