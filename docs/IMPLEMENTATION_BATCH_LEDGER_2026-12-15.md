@@ -203,3 +203,7 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #122 browser harness correction
 - Commit `57d69fceb07a0220fbc616b436058025c1103bb8` fixes the long-text home-composer browser test setup: prior queue tests leave the synthetic page in Build view, so the test now navigates explicitly to the Home/command route and waits for the composer to become visible before pasting.
 - The prior candidate run #1811 showed exactly one failure (`home-long-text-capture-export-and-remove`) at the hidden composer locator; all other transition checks passed. Exact-head CI for the corrected test is pending.
+
+### PR #105 support-panel fixture hardening follow-up
+- Commit `ec14b3ff268792dd30d3afc67654c4b114fac3aa` replaces the ambiguous dashboard `Panels` click with an explicit `.nexus-support-toggle` state check. It opens support panels only when `aria-expanded` is not `true`, preserving spatial/list mode and ensuring Persistence Mode controls are visible before assertions.
+- Exact-head verification is pending.
