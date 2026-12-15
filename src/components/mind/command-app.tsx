@@ -7760,14 +7760,7 @@ ${message.content}`;
                   {notice ? (
                     <p className="composer-notice attachment-feedback mt-2 text-sm text-muted" role="status" data-testid="composer-notice">{presentVoiceCopy(notice)}</p>
                   ) : null}
-                  {staged && (
-                    <StagedTextActions
-                      name={staged.name}
-                      label="Attached:"
-                      onExport={(format) => void exportStagedLongText(staged, format, setError, setNotice)}
-                      onRemove={() => { setStaged(null); setNotice(null); }}
-                    />
-                  )}
+                  {staged && <StagedTextActions name={staged.name} label="Attached:" onExport={(format) => void exportStagedLongText(staged, format, setError, setNotice)} onRemove={() => { setStaged(null); setNotice(null); }} />}
                   <div className="composer-toolbar mt-2 flex flex-wrap items-center gap-2">
                     <ComposerMore testId="home-composer-more-menu" onOpen={() => { setContextOpen(false); setToolsOpen(false); }}>
                         <MenuCluster label="Files">
