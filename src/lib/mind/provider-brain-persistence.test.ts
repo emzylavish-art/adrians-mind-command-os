@@ -4,8 +4,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { EncryptedProviderRuntimeStore, captureProviderRuntimeSnapshot, restoreProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
-import { BrainScheduler, CompressedAuditLog, CostCircuitBreaker, DeadLetterQueue, DryRunBrainAdapter, KillSwitch, ProviderBrain, ProviderRouter, ProvisionalReviewLedger, VerifierTransitionTracker } from "./provider-brain.ts";
+import { EncryptedProviderRuntimeStore, ProviderBrainRuntimePersistenceCoordinator, captureProviderRuntimeSnapshot, restoreProviderRuntimeSnapshot, type ProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
+import { BrainScheduler, CompressedAuditLog, CostCircuitBreaker, DeadLetterQueue, DryRunBrainAdapter, KillSwitch, ProviderBrain, ProviderBrainRuntime, ProviderRouter, ProvisionalReviewLedger, VerifierTransitionTracker } from "./provider-brain.ts";
 
 const snapshot = {
   schedules: [], queuedTasks: [], deadLetters: [], pendingApprovals: [], auditArchiveBase64: "",
@@ -69,13 +69,14 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
   const store = new EncryptedProviderRuntimeStore({ rootDirectory: root, keyProvider: { getKey: async () => key } });
   const makeRuntime = () => {
     const brain = new ProviderBrain("mock", new DryRunBrainAdapter({}));
-    const router = new ProviderRouter({ ownerId: "owner", brains: [brain], fallbacks: { read: ["mock"] }, costCircuitBreaker: new CostCircuitBreaker({ currency: "USD", dailyCeiling: 10 }), deadLetters: new DeadLetterQueue() });
+    const cost = new CostCircuitBreaker({ currency: "USD", dailyCeiling: 10, now: () => Date.parse("2026-12-15T12:00:00.000Z"), timeZone: "UTC" });
+    const router = new ProviderRouter({ ownerId: "owner", brains: [brain], fallbacks: { read: ["mock"] }, costCircuitBreaker: cost, deadLetters: new DeadLetterQueue() });
     const audit = new CompressedAuditLog();
     const killSwitch = new KillSwitch(audit, router.deadLetters);
     const scheduler = new BrainScheduler(router, () => 0.5);
     const provisionalReviewLedger = new ProvisionalReviewLedger();
     const verifierTransition = new VerifierTransitionTracker();
-    return { router, audit, killSwitch, scheduler, provisionalReviewLedger, verifierTransition };
+    return { router, audit, killSwitch, scheduler, provisionalReviewLedger, verifierTransition, cost };
   };
   try {
     const first = makeRuntime();
@@ -85,7 +86,8 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     first.router.approvals.create(task);
     first.scheduler.register({ ownerId: "owner", id: "daily", enabled: true, localTime: "03:00", timeZone: "Africa/Lagos", taskType: "read", prompt: "daily", riskTier: "low", sessionId: "s", policyVersion: 1 }, Date.parse("2026-12-15T00:00:00Z"));
     first.audit.append({ kind: "fixture", payload: { ok: true } });
-    first.provisionalReviewLedger.register("provisional-1", "provisional-complete", Date.now());
+    first.provisionalReviewLedger.register("provisional-1", "provisional-complete", Date.parse("2026-12-15T12:00:00.000Z"));
+    first.cost.record({ amount: 3, currency: "USD", executorAmount: 0.2, executorCurrency: "USD" });
     const pass = { status: "pass", checks: { runtime: "pass" }, reason: "passed", diagnostics: [], releaseClass: "green-verified" } as const;
     first.verifierTransition.recordComparison(pass, pass, Date.now());
     first.killSwitch.activate("fixture-recovery");
@@ -104,7 +106,49 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     assert.equal(second.scheduler.list().length, 1);
     assert.equal(second.provisionalReviewLedger.dailyDigest().length, 1);
     assert.deepEqual(second.verifierTransition.exportState(), first.verifierTransition.exportState());
+    assert.equal(second.cost.snapshot.spent, 3);
+    assert.equal(second.cost.snapshot.executorSpent, 0.2);
     assert.ok(second.audit.exportCompressed().byteLength > 0);
     assert.equal(second.killSwitch.active, true);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("runtime persistence coordinator saves and restores cost, executor sequence and all runtime state as one snapshot", async () => {
+  let saved: ProviderRuntimeSnapshot | null = null;
+  const repository = {
+    save: async (snapshot: ProviderRuntimeSnapshot) => { saved = structuredClone(snapshot); },
+    load: async () => saved ? structuredClone(saved) : null,
+    remove: async () => { saved = null; return true; },
+  };
+  const now = () => Date.parse("2026-12-15T12:00:00.000Z");
+  const createRuntime = () => new ProviderBrainRuntime({
+    ownerId: "owner-coordinator",
+    adapters: [],
+    fallbacks: {},
+    currency: "USD",
+    dailyCeiling: 10,
+    timeZone: "UTC",
+    now,
+  });
+  const first = createRuntime();
+  first.cost.record({ amount: 4, currency: "USD", executorAmount: 0.25, executorCurrency: "USD" });
+  first.executor.restoreState({ lastSequence: 12, idempotencyResults: [] });
+  first.provisionalReviews.register("task-provisional", "provisional-complete", now());
+  first.killSwitch.activate("persist-test");
+  const coordinator = new ProviderBrainRuntimePersistenceCoordinator({ ownerId: "owner-coordinator", runtime: first, repository, now });
+  const snapshot = await coordinator.save();
+  assert.equal(snapshot.lastTransportSequence, 12);
+  assert.equal(snapshot.costCircuit?.spent, 4);
+
+  const second = createRuntime();
+  const restored = new ProviderBrainRuntimePersistenceCoordinator({ ownerId: "owner-coordinator", runtime: second, repository, now });
+  assert.equal(await restored.restore(), true);
+  assert.equal(second.executor.lastSequence, 12);
+  assert.equal(second.cost.snapshot.spent, 4);
+  assert.equal(second.cost.snapshot.executorSpent, 0.25);
+  assert.equal(second.killSwitch.active, true);
+  assert.equal(second.provisionalReviews.exportState().length, 1);
+  assert.equal(await restored.remove(), true);
+  assert.equal(await restored.restore(), false);
 });
