@@ -242,5 +242,22 @@ class RemoteMCPConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid JSON"):
                 remote_mcp._post("https://example.com/mcp", None, {})
 
+    def test_post_rejects_invalid_utf8_response(self):
+        class Response:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit):
+                return b"\\xff\\xfe"
+
+        opener = Mock()
+        opener.open.return_value = Response()
+        with patch.object(remote_mcp.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid JSON"):
+                remote_mcp._post("https://example.com/mcp", None, {})
+
+
 if __name__ == "__main__":
     unittest.main()
