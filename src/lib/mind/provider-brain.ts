@@ -372,21 +372,7 @@ export interface Argon2idEngine {
   deriveKey(passphrase: string, salt: Uint8Array, options: { algorithm: "argon2id"; iterations: 21; memoryKiB: 65_536; parallelism: 1; keyLength: 32 }): Promise<Uint8Array>;
 }
 
-/** Native iOS bridge contract: the host supplies a Keychain implementation; JavaScript never handles cookies or biometric secrets. */
-export interface NativeKeychainBridge {
-  getOrCreateKey(input: { tag: string; accessible: "WhenUnlockedThisDeviceOnly"; accessControl: "biometryCurrentSet|userPresence" }): Promise<Uint8Array>;
-}
-export class KeychainVaultKeyProvider implements VaultKeyProvider {
-  #bridge: NativeKeychainBridge;
-  constructor(bridge: NativeKeychainBridge) { this.#bridge = bridge; }
-  async getKey(providerId: string): Promise<Uint8Array> {
-    validProviderId(providerId);
-    const key = await this.#bridge.getOrCreateKey({ tag: `adrians-mindos.provider.${providerId}`, accessible: "WhenUnlockedThisDeviceOnly", accessControl: "biometryCurrentSet|userPresence" });
-    if (key.byteLength !== 32) throw new Error("Native Keychain must return a 256-bit provider vault key");
-    return key;
-  }
-}
-
+/** Testable lockout policy; native hosts enforce authentication before key use. */
 export class BiometricFailureGuard {
   #failures = 0;
   #lockedUntil = 0;
