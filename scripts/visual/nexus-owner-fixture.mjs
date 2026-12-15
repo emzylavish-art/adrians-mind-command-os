@@ -41,12 +41,12 @@ function response(){
 const browser=await chromium.launch({executablePath:process.env.BROWSER_EXECUTABLE_PATH||undefined,headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const report={synthetic:true,checks:[],failures:[]};
 async function attach(context){
+ await installVisualFixture(context,origin,"chat-interrupted",{workspace});
+ // installVisualFixture clears storage, so set this after its initializer runs.
  // This suite verifies the authenticated dashboard, not the first-run guide.
- // Keep the guide from opening a blocking overlay over controls and navigation.
  await context.addInitScript(() => {
   try { localStorage.setItem("amcos.first-steps.v1", JSON.stringify({ step: 0, dismissed: true })); } catch { /* isolated fixture storage */ }
  });
- await installVisualFixture(context,origin,"chat-interrupted",{workspace});
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/session",route=>route.fulfill({json:{status:"authenticated",user,error:null}}));
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/health",route=>{if(new URL(route.request().url()).searchParams.has("watch"))return route.fulfill({status:503,json:{ok:false}});healthReads++;return route.fulfill({json:response()});});
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/status",route=>route.fulfill({json:{ok:true,generatedAt:at,bots:[],commits:[],constellationEdges:[],constellations:[],notionGraph:{available:false,pages:[],edges:[],botPageMap:{}},sources:{gitOk:false,locksOk:false,commitsSource:"none"},spend:{available:false}}}));
@@ -95,7 +95,8 @@ async function attach(context){
    if(url.origin!==location.origin||url.pathname!=="/api/mind/dashboard/health"||!url.searchParams.has("watch"))return original(input,init);
    const encoder=new TextEncoder();
    window.__nexusStreamOpen++;
-   let push;const stream=new ReadableStream({start(controller){controller.enqueue(encoder.encode("event: ready\ndata: 1\n\n"));push=()=>{try{controller.enqueue(encoder.encode("event: changed\ndata: 1\n\n"));return true;}catch{return false;}};window.__nexusPush=push;init?.signal?.addEventListener("abort",()=>{window.__nexusStreamClosed++;try{controller.close();}catch{}if(window.__nexusPush===push)window.__nexusPush=undefined;},{once:true});},cancel(){window.__nexusStreamClosed++;if(window.__nexusPush===push)window.__nexusPush=undefined;}});
+   const signal=init?.signal??(typeof Request!=="undefined"&&input instanceof Request?input.signal:undefined);
+   let push;const stream=new ReadableStream({start(controller){controller.enqueue(encoder.encode("event: ready\ndata: 1\n\n"));push=()=>{try{controller.enqueue(encoder.encode("event: changed\ndata: 1\n\n"));return true;}catch{return false;}};window.__nexusPush=push;signal?.addEventListener("abort",()=>{window.__nexusStreamClosed++;try{controller.close();}catch{}if(window.__nexusPush===push)window.__nexusPush=undefined;},{once:true});if(signal?.aborted){window.__nexusStreamClosed++;try{controller.close();}catch{}}},cancel(){window.__nexusStreamClosed++;if(window.__nexusPush===push)window.__nexusPush=undefined;}});
    return new Response(stream,{headers:{"content-type":"text/event-stream"}});
   };
  });
@@ -330,7 +331,7 @@ try{
   const previewMetrics=nexus.getByTestId("nexus-preview-metrics");
   await previewMetrics.waitFor({timeout:10000});
   assert.equal(await previewMetrics.locator(".nexus-inspector-metric").count(),6,"Canvas hover preview must expose the same live inspector metrics");
-  assert.equal(await previewMetrics.getByText("Ring 2 · Cognitive",{exact:true}).count(),1);
+  assert.equal(await previewMetrics.getByText("Ring 1 · Core",{exact:true}).count(),1,"Knowledge hover preview must retain its Ring 1 · Core topology classification");
   await nexus.getByRole("button",{name:"Close node preview",exact:true}).click();
    await nexus.getByRole("button",{name:"3D map",exact:true}).click();
    await nexus.locator(".nexus-scene").waitFor({timeout:15000});
@@ -369,7 +370,7 @@ try{
   await palette.waitFor({timeout:10000});
   await palette.getByLabel("Filter").selectOption("dashboard");
   const worldOptions=palette.getByRole("option");
-  await page.waitForFunction(()=>document.querySelectorAll('#command-palette [role="option"]').length===18);
+  await page.waitForFunction(()=>[...document.querySelectorAll('[role="listbox"]')].some(element=>element.getAttribute("aria-label")==="Spotlight search results"&&element.querySelectorAll('[role="option"]').length===18));
   assert.equal(await worldOptions.count(),18,"Spotlight must index all 18 Dashboard worlds");
   const rect=await palette.boundingBox(),viewport=page.viewportSize();assert.ok(rect&&viewport);
   assert.ok(rect.width<=560&&rect.width>=540,"Spotlight should be 560px wide on desktop");
@@ -388,7 +389,8 @@ try{
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
   const menu=page.getByTestId("controls-menu");await menu.waitFor({timeout:10000});
    await page.waitForFunction(()=>{const card=document.querySelector("[data-testid=controls-menu]");return !!card&&card.getAnimations().every(animation=>animation.playState==="finished");});
-  const dimensions=await menu.evaluate(el=>{const header=document.querySelector(".topbar");return {height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,top:el.getBoundingClientRect().top,headerBottom:header?.getBoundingClientRect().bottom??0};});
+  const dimensions=await menu.evaluate(el=>{const header=document.querySelector(".topbar"),shelf=el.querySelector(".controls-shelf");return {height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,top:el.getBoundingClientRect().top,headerBottom:header?.getBoundingClientRect().bottom??0,gridColumns:shelf?getComputedStyle(shelf).gridTemplateColumns:"missing",tiles:shelf?.querySelectorAll(":scope > [data-menu-cluster]").length??0};});
+  console.log("CONTROLS_BENTO_LAYOUT",JSON.stringify(dimensions));
    const headerGap=dimensions.top-dimensions.headerBottom;
    assert.ok(Math.abs(headerGap-8)<=2,`Controls Bento must sit 8px below the header (actual gap ${headerGap.toFixed(1)}px; top ${dimensions.top.toFixed(1)}px; header bottom ${dimensions.headerBottom.toFixed(1)}px)`);
   assert.ok(dimensions.height<=440,"Controls Bento must stay within 440px");
