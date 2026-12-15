@@ -67,14 +67,11 @@ class ProviderVaultJavascriptBridge(
     fun close() { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
 
     companion object {
-        fun install(webView: WebView, store: ProviderVaultStore, allowedHost: String) {
+        fun install(webView: WebView, store: ProviderVaultStore, allowedHost: String): ProviderVaultJavascriptBridge {
             require(allowedHost.isNotBlank() && !allowedHost.contains("/")) { "A hostname is required" }
-            WebViewCompat.addWebMessageListener(
-                webView,
-                "MindOSProviderVault",
-                setOf("https://$allowedHost"),
-                ProviderVaultJavascriptBridge(store, allowedHost)
-            )
+            val bridge = ProviderVaultJavascriptBridge(store, allowedHost)
+            WebViewCompat.addWebMessageListener(webView, "MindOSProviderVault", setOf("https://$allowedHost"), bridge)
+            return bridge
         }
     }
 }
