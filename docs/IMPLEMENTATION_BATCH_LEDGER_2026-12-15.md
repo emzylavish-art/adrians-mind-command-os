@@ -143,3 +143,22 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #110 exact-head production verification completed
 - For `d730427c8201e140de235e14cfa446fa748936dc`, production verification #2089 completed with all 11 jobs successful: build, typecheck, script tests, four unit shards, migration rehearsal, dependency diagnostic, interface inventory and lint report.
 - Candidate browser run #1799: zoom passed; Chromium fixtures, accessibility, transitions and WebKit were still running. Strict production-readonly audit failed because the workspace requires session/auth endpoints that the audit intentionally blocks and no test identity is supplied. This remains the only known blocker in that workflow; no production pass is claimed.
+
+## Final checkpoint refresh — 2026-12-15
+
+### PR #122 long-text capture/export — exact-head fully verified
+- Head `de6dd8fd82704d43924dd1857f6b3a12859570a6`.
+- Production verification #2087: all 11 jobs passed.
+- Agent team/REA #1081 and Tool Registry Validation #675 passed.
+- Candidate browser #1791: Chromium fixtures, browser transitions, WebKit layout, 200% zoom and desktop relay all passed.
+- This covers the new chat-composer Remove action as well as the existing TXT/PDF/Copy/Code capture/export paths at the repository build/test level. It is not a live production or physical-device verification.
+
+### PR #110 accessibility/production-surface audit — code gates green, live workspace blocked
+- Head `d730427c8201e140de235e14cfa446fa748936dc`.
+- Production verification #2089: all 11 jobs passed, including the corrected visual guardrail script test.
+- Candidate browser #1799: 200% zoom passed; Chromium/accessibility/transitions/WebKit were still running at this checkpoint.
+- Strict production-readonly audit failed because the auth/session endpoints are intentionally blocked and no authenticated test identity/session was supplied. Its report had zero verified states. Keep this as an explicit live-production evidence blocker; do not bypass the read-only controls.
+
+### Still running at checkpoint
+- PR #105: rerun of previously cancelled browser-transitions job `152503142671`.
+- PR #124: documentation-only ledger branch candidate browser workflow #1805 (not a production verification gate).
