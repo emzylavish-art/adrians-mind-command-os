@@ -6,7 +6,7 @@ struct ProviderBrainWebView: UIViewRepresentable {
     private let appURL = URL(string: "https://adrians-mind.vercel.app")!
     private let allowedHost = "adrians-mind.vercel.app"
 
-    func makeCoordinator() -> Coordinator { Coordinator(allowedHost: allowedHost) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -35,9 +35,7 @@ struct ProviderBrainWebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        private let allowedHost: String
-
-        init(allowedHost: String) { self.allowedHost = allowedHost }
+        override init() { super.init() }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = navigationAction.request.url, url.scheme == "https" else {
