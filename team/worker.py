@@ -184,6 +184,9 @@ def execute(request, heartbeat=None, heartbeat_interval=30, timeout_seconds=900)
                 stream.close()
             except (OSError, ValueError):
                 pass
+        input_writer.join(timeout=2)
+        for reader in readers:
+            reader.join(timeout=2)
 
 
 def process_one(db, worker_id, lease_seconds, task_timeout_seconds=900):
