@@ -1,0 +1,47 @@
+# Adrian's Mind OS — Implementation Batch Ledger (2026-12-15)
+
+This ledger is a durable checkpoint for the active implementation session. It is intentionally committed in a separate branch so stopping or losing a chat session does not erase the work record.
+
+## Operating rules
+
+- Work in bounded batches; every completed batch must be committed and pushed before starting the next.
+- Never report a feature as complete from a PR description alone. Verify the exact head SHA and the relevant CI runs.
+- Do not merge or deploy as part of this workflow. Production promotion remains an explicit owner decision.
+- Do not change production credentials, provider accounts, databases, spending policy, or live trading state.
+- Distinguish source implementation, automated verification, browser verification, live-production verification, and infrastructure configuration.
+
+## Active batch queue
+
+| Priority | PR | Workstream | Required completion evidence |
+|---|---:|---|---|
+| P0 | #122 | Long-prompt capture/export, Supabase key compatibility, workflow pinning, MCP budget wording | Exact-head build, typecheck, script/unit tests, migration rehearsal, dependency checks, interface inventory, browser fixtures; verify TXT preservation, oversize rejection, attachment non-overwrite, print-to-PDF, plain-text and fenced-code copy paths. |
+| P0 | #123 | MCP and durable queue resource ceilings; worker child-process I/O lifecycle | Exact-head Python/unit and worker tests; prove non-reading child cannot block heartbeat/deadline; prove bounded stdout/stderr, cancellation, lease-loss and cleanup behavior. |
+| P0 | #107 | Receipts API auth/error handling | Recheck exact head, auth regression tests, owner-scope behavior and current production error evidence after authorized deployment. |
+| P1 | #121 | Queue reliability and remote MCP approval security | Reconcile stacked commits with #123; verify allowlists, descriptor approval, OAuth audience/PKCE and queue lifecycle without enabling endpoints. |
+| P1 | #110 | Accessibility and production surfaces | Complete route inventory, responsive/light-dark states, keyboard and screen-reader checks, and distinguish local fixture evidence from live production evidence. |
+| P1 | #105 | Command Nexus dashboard and financial controls | Resolve overlap with #102 before integration; verify owner scope, evidence-backed KPI history, cap/approval semantics and no accidental provider execution. |
+| P1 | #113 | 140-profile Style Library | Exact-head tests, browser behavior, custom style persistence, search/favorites/recent use, and proof that styles do not grant permissions. |
+| P1 | #115 | Voice model catalogue and opt-in fallback | Exact-head tests; fallback disabled by default; no provider activation/model download without explicit authorization. |
+| P2 | #106 | APEX engineering identity and anti-loop contracts | Verify portable skill discovery, role boundaries, bounded execution, checkpoint commits, and truthful stop/resume state. |
+| P2 | #102 | Hyperbrowser hosted MCP/provider routing | Verify authentication, session lifecycle, tenant boundaries, explicit endpoint allowlists, and failure handling; no live activation without credentials/approval. |
+
+## Cross-PR integration hazards
+
+- #105 and #102 have documented dashboard overlap and must not be stacked or merged blindly.
+- #123 is a follow-on to #121; verify the current base/head relationship and retest the combined result before integration.
+- Candidate browser fixture workflows are not proof of live production behavior.
+- A green run on a prior commit does not verify a later head. Always record the exact tested SHA.
+
+## Stop/resume checkpoint format
+
+For each batch, append:
+1. PR and branch.
+2. Exact pushed commit SHA.
+3. Files changed and behavioral outcome.
+4. Exact-head CI run links and job outcomes.
+5. Browser/live verification status.
+6. Remaining blockers with owner/action required.
+
+## Current known release boundaries
+
+No merge, production deployment, live provider call, production database mutation, credential change, financial action, or trading action is authorized by this ledger. These boundaries remain in force until explicitly changed by the project owner.
