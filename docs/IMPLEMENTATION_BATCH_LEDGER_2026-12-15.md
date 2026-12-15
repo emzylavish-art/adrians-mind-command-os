@@ -130,3 +130,7 @@ No merge, production deployment, live provider call, production database mutatio
 - Exact-head production verification #1909, candidate browser fixtures #1596, Agent team/REA #957, Tool Registry Validation #651 and voice-clone-server contract #527 all passed. Production verification included repo-gates, all four unit shards, script tests, typecheck, build, migration rehearsal, lint report, interface inventory and dependency diagnostic. Chromium owner/browser fixtures, transitions, WebKit and zoom passed.
 - Remaining genuine dependencies: Persistence Mode lacks authoritative spend ledger/cap and enforcement APIs; external credentials, OpenClaw install, migrations 0038–0041 application, production auth/notification secrets, verified Vercel cron, physical-device tests, voice host/weights and IPv6 egress remain unverified. Synthetic browser fixtures are not production-provider evidence.
 - This 249-file, 841-commit branch is a large integration unit and must not be merged blindly. No merge/deployment.
+
+### Dashboard browser retry
+- PR #105 exact head remains `731100dff6cefb370b9102a4208d41aab2b829ee`.
+- Re-ran the previously cancelled Chromium transitions job `152451467130` from workflow #1755; rerun result is pending. Other candidate browser jobs had passed; production verification #2055 passed.
