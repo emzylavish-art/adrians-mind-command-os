@@ -17,6 +17,10 @@ on:
     paths:
       - "src/lib/mind/provider-brain.ts"
       - "src/lib/mind/provider-brain.test.ts"
+      - "src/lib/mind/provider-brain-persistence.ts"
+      - "src/lib/mind/provider-brain-persistence.test.ts"
+      - "src/lib/mind/provider-brain-adapters.ts"
+      - "src/lib/mind/provider-brain-adapters.test.ts"
       - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
       - ".github/workflows/provider-brain-tests.yml"
   workflow_dispatch:
