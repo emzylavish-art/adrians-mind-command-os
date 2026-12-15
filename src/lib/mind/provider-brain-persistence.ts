@@ -34,7 +34,7 @@ interface EncryptedDocument {
 }
 const MAX_STATE_BYTES = 50 * 1024 * 1024;
 function assertOwner(ownerId: string): void {
-  if (!ownerId.trim() || ownerId.length > 256 || [...ownerId].some(character => {
+  if (!ownerId.trim() || ownerId.length > 256 || ownerId.includes("/") || ownerId.includes("\\") || [...ownerId].some(character => {
     const code = character.charCodeAt(0);
     return code <= 31 || code === 127;
   })) throw new Error("Invalid runtime state owner");
