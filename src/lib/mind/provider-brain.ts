@@ -952,7 +952,7 @@ export class ApprovalLedger {
   #pending = new Map<string, { fingerprint: string; createdAt: number; timeoutMs: number; state: "pending" | "approved" }>();
   #byFingerprint = new Map<string, string>();
   #fingerprint(task: BrainTask): string {
-    return createHash("sha256").update(canonicalJson({ ownerId: task.ownerId, id: task.id, providerId: task.providerId ?? null, taskType: task.taskType, promptHash: promptHash(task.prompt), riskTier: task.riskTier, sessionId: task.sessionId, policyVersion: task.policyVersion, estimatedCost: task.estimatedCost ?? null, currency: task.currency ?? null })).digest("hex");
+    return createHash("sha256").update(canonicalJson({ ownerId: task.ownerId, id: task.id, providerId: task.providerId ?? null, taskType: task.taskType, promptHash: promptHash(task.prompt), riskTier: task.riskTier, sessionId: task.sessionId, policyVersion: task.policyVersion, estimatedCost: task.estimatedCost ?? null, currency: task.currency ?? null, metadata: redactSensitive(task.metadata ?? {}) })).digest("hex");
   }
   create(task: BrainTask, now = Date.now(), timeoutMs = 5 * 60_000): { id: string; expiresAt: number } {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 5 * 60_000) throw new Error("Approval timeout must be between one second and five minutes");
