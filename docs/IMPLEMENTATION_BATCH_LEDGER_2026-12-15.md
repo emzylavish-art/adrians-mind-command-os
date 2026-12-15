@@ -220,3 +220,8 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #123 malformed remote response hardening
 - Latest code head `98f4c40d3657d7c2291cbd2c7e616e159814763a` also normalizes invalid UTF-8 response decoding as `RemoteMCPError` rather than leaking `UnicodeDecodeError` from untrusted remote MCP bytes; a regression test covers the malformed response.
 - Exact-head Agent/REA verification is pending.
+
+### PR #123 explicit JSON depth limit and corrected regression suite
+- Latest code head `4a479c46eeb6d93d1c1c020f67cb699e8ba15088` adds `team/json_bounds.py`, an iterative 64-level nesting validator shared by queue, worker and remote MCP request/response paths. It prevents pathological nested containers before JSON serialization or after bounded response parsing, independent of Python's recursion limit.
+- Initial exact-head Agent/REA run #1093 failed and exposed invalid assumptions in the first regression tests: 1,500 levels were accepted by this runtime, a mocked network opener was incomplete, and the worker child was accidentally launched by the inadequate depth test. Those tests were corrected; heartbeat test timing was widened.
+- Exact-head CI must pass before this batch is considered verified.
