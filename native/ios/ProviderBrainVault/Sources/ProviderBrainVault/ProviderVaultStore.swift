@@ -27,7 +27,7 @@ public enum ProviderVaultError: Error, LocalizedError {
 }
 
 public protocol VaultAuthorizing {
-    func authorize(reason: String) async throws
+    func authorize(reason: String) async throws -> LAContext
 }
 
 public protocol VaultKeyStoring {
@@ -45,7 +45,7 @@ public final class DeviceOwnerAuthorizer: VaultAuthorizing {
         self.now = now
     }
 
-    public func authorize(reason: String) async throws {
+    public func authorize(reason: String) async throws -> LAContext {
         let lockedUntil = defaults.object(forKey: lockKey) as? Date
         if let lockedUntil, now() < lockedUntil {
             throw ProviderVaultError.biometricLockout(until: lockedUntil)
@@ -53,13 +53,17 @@ public final class DeviceOwnerAuthorizer: VaultAuthorizing {
 
         let context = LAContext()
         context.localizedCancelTitle = "Cancel"
+        let useDeviceOwnerAuthentication = lockedUntil != nil
         let biometricsAvailable = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        let policy: LAPolicy = biometricsAvailable ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
+        let policy: LAPolicy = useDeviceOwnerAuthentication || !biometricsAvailable
+            ? .deviceOwnerAuthentication
+            : .deviceOwnerAuthenticationWithBiometrics
 
         do {
             try await context.evaluatePolicy(policy, localizedReason: reason)
             defaults.set(0, forKey: failureKey)
             defaults.removeObject(forKey: lockKey)
+            return context
         } catch {
             let failures = defaults.integer(forKey: failureKey) + 1
             defaults.set(failures, forKey: failureKey)
@@ -71,22 +75,6 @@ public final class DeviceOwnerAuthorizer: VaultAuthorizing {
             throw ProviderVaultError.authenticationFailed
         }
     }
-
-    /// Used after the thirty-minute lockout. iOS exposes device-owner authentication,
-    /// which presents the system's passcode fallback when biometrics are unavailable/locked.
-    public func authorizeWithDevicePasscode(reason: String) async throws {
-        let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
-            throw ProviderVaultError.authenticationFailed
-        }
-        do {
-            try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-            defaults.set(0, forKey: failureKey)
-            defaults.removeObject(forKey: lockKey)
-        } catch {
-            throw ProviderVaultError.authenticationFailed
-        }
-    }
 }
 
 public final class KeychainVaultKeyStore: VaultKeyStoring {
@@ -94,12 +82,10 @@ public final class KeychainVaultKeyStore: VaultKeyStoring {
 
     public func key(for providerID: String, context: LAContext) throws -> SymmetricKey {
         guard Self.valid(providerID) else { throw ProviderVaultError.invalidProvider }
-        let tag = Data("adrians-mindos.provider.\(providerID)".utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "com.adriansmindos.provider-vault",
             kSecAttrAccount as String: providerID,
-            kSecAttrApplicationTag as String: tag,
             kSecReturnData as String: true,
             kSecUseAuthenticationContext as String: context,
             kSecUseOperationPrompt as String: "Unlock Adrian's Mind OS provider vault"
@@ -124,13 +110,13 @@ public final class KeychainVaultKeyStore: VaultKeyStoring {
             [.biometryCurrentSet, .or, .devicePasscode],
             &accessError
         ) else {
-            throw accessError?.takeRetainedValue() ?? ProviderVaultError.authenticationFailed
+            if let error = accessError?.takeRetainedValue() { throw error }
+            throw ProviderVaultError.authenticationFailed
         }
         let add: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "com.adriansmindos.provider-vault",
             kSecAttrAccount as String: providerID,
-            kSecAttrApplicationTag as String: tag,
             kSecAttrAccessControl as String: access,
             kSecValueData as String: random,
             kSecUseAuthenticationContext as String: context
@@ -177,21 +163,18 @@ public final class ProviderVaultStore {
 
     public func write(providerID: String, plaintextJSON: Data) async throws {
         guard Self.valid(providerID), plaintextJSON.count <= 10 * 1024 * 1024 else { throw ProviderVaultError.invalidProvider }
-        try await authorizer.authorize(reason: "Authenticate to save the \(providerID) provider vault.")
-        let context = LAContext()
+        let context = try await authorizer.authorize(reason: "Authenticate to save the \(providerID) provider vault.")
         let key = try keyStore.key(for: providerID, context: context)
         let aad = Data("adrian-mindos-provider-vault:\(providerID):1".utf8)
         let box = try AES.GCM.seal(plaintextJSON, using: key, authenticating: aad)
-        let combined = box.combined ?? Data()
-        let document = EncryptedVaultDocument(format: "adrian-mindos-provider-vault", version: 1, providerID: providerID, sealedBox: combined)
+        let document = EncryptedVaultDocument(format: "adrian-mindos-provider-vault", version: 1, providerID: providerID, sealedBox: box.combined ?? Data())
         let encoded = try JSONEncoder().encode(document)
-        let target = fileURL(providerID)
-        try encoded.write(to: target, options: [.atomic, .completeFileProtectionUnlessOpen])
+        try encoded.write(to: fileURL(providerID), options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
     public func read(providerID: String) async throws -> Data {
         guard Self.valid(providerID) else { throw ProviderVaultError.invalidProvider }
-        try await authorizer.authorize(reason: "Authenticate to open the \(providerID) provider vault.")
+        let context = try await authorizer.authorize(reason: "Authenticate to open the \(providerID) provider vault.")
         let target = fileURL(providerID)
         guard fileManager.fileExists(atPath: target.path) else { throw ProviderVaultError.fileMissing }
         let encoded = try Data(contentsOf: target)
@@ -203,7 +186,6 @@ public final class ProviderVaultStore {
               let box = try? AES.GCM.SealedBox(combined: document.sealedBox) else {
             throw ProviderVaultError.corruptVault
         }
-        let context = LAContext()
         let key = try keyStore.key(for: providerID, context: context)
         let aad = Data("adrian-mindos-provider-vault:\(providerID):1".utf8)
         do { return try AES.GCM.open(box, using: key, authenticating: aad) }
@@ -212,7 +194,7 @@ public final class ProviderVaultStore {
 
     public func remove(providerID: String) async throws {
         guard Self.valid(providerID) else { throw ProviderVaultError.invalidProvider }
-        try await authorizer.authorize(reason: "Authenticate to remove the \(providerID) provider vault.")
+        _ = try await authorizer.authorize(reason: "Authenticate to remove the \(providerID) provider vault.")
         let target = fileURL(providerID)
         guard fileManager.fileExists(atPath: target.path) else { return }
         try fileManager.removeItem(at: target)
@@ -237,7 +219,6 @@ public final class ProviderVaultMessageHandler: NSObject, WKScriptMessageHandler
     public static func install(on webView: WKWebView, store: ProviderVaultStore) {
         let handler = ProviderVaultMessageHandler(store: store)
         webView.configuration.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "providerVault")
-        objc_setAssociatedObject(webView, "ProviderVaultMessageHandler", handler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
