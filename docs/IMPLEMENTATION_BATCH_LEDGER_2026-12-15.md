@@ -112,3 +112,8 @@ No merge, production deployment, live provider call, production database mutatio
 - Exact head: `731100dff6cefb370b9102a4208d41aab2b829ee`.
 - Exact-head production verification #2055: all 11 jobs passed.
 - Candidate browser run #1755 was cancelled for transitions; other jobs completed (Chromium, WebKit and zoom passed). Full browser verification is incomplete. Keep separate from PR #102 because dashboard overlap and conflict risk are documented; do not merge/stack blindly.
+
+### Visual guardrail follow-up correction
+- PR #110 now advances to `d730427c8201e140de235e14cfa446fa748936dc`.
+- The first repair commit used over-escaped regular-expression literals and the exact-head script test correctly caught that. The follow-up corrects the regex escaping. This is a second repair, not yet verified; exact-head CI has not appeared in the Actions API at this checkpoint.
+- Production read-only audit remains blocked without an authorized authenticated test session; do not relax its API/auth/WebSocket blocking rules.
