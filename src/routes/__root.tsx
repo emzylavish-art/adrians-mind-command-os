@@ -2,6 +2,7 @@ import { createRootRoute, HeadContent, Link, Outlet, Scripts } from "@tanstack/r
 import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { AppleMotionHost } from "@/components/mind/apple-motion-host";
+import { OsCommandPalette } from "@/components/mind/os-command-palette";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -64,6 +65,7 @@ export const Route = createRootRoute({
         <PreviewHostBridge />
         <AppleMotionHost />
         <AuthProvider>
+          <OsCommandPalette />
           <Outlet />
         </AuthProvider>
         <Scripts />

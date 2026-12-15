@@ -1,4 +1,5 @@
 import { AccountPreferencesProvider } from "@/components/mind/account-preferences-context";
+import { OsShellRail } from "@/components/mind/os-shell-rail";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { PersonaDirectoryView } from "@/components/mind/persona-directory";
@@ -41,7 +42,10 @@ function ExplorePage() {
 
   return (
     <main className="min-h-screen bg-bg text-fg">
-      <div className="mx-auto max-w-6xl px-4 py-6 md:px-6">
+      <div className="mx-auto max-w-6xl px-4 py-4 md:px-6">
+        <div className="mb-5">
+          <OsShellRail active="explore" />
+        </div>
         <div className="mb-4 flex items-center gap-3">
           <img src="/brand/logo-mark.jpg" alt="" width={32} height={32} className="size-8 rounded-lg" />
           <div>

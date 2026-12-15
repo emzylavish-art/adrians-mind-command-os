@@ -10,6 +10,7 @@ import type { AgentExtraTool } from "./agent.ts";
 import { runLocalPlan, type LocalTool } from "./local-tools.ts";
 import type { Workspace } from "./types.ts";
 import { createModuleCapabilityRegistry } from "./module-capabilities.ts";
+import { getOwnerConnectorTrust, getOwnerLiveShield } from "./frontier/live-runtime.ts";
 
 type ReadOnlyToolDeps = {
   list?: typeof listCustomConnections;
@@ -135,6 +136,20 @@ export async function createAgentReadOnlyTools(
             const { readHaltState } = await import("./halt.server.ts");
             return (await readHaltState(id)) !== "off";
           });
+          // Live LTL3 shadow/enforce guard (MIND_LTL3_ENFORCE=1 opts into blocking).
+          const shield = getOwnerLiveShield(ownerId);
+          const preCheck = shield.evaluateToolCall(name, { readOnly: true });
+          const trust = getOwnerConnectorTrust(ownerId);
+          if (!preCheck.allowExecution) {
+            trust.recordReceipt({
+              entityId: `mcp/${latest.id}`,
+              ok: false,
+              shieldBlocked: true,
+              serverReceiptVerified: true,
+            });
+            return { ok: false, text: `Blocked by temporal safety shield (${preCheck.entry.blockingContractIds.join(", ") || preCheck.entry.decision}). Nothing was called.` };
+          }
+          const startedAt = Date.now();
           const result = await call({
             userId: ownerId,
             db,
@@ -146,6 +161,18 @@ export async function createAgentReadOnlyTools(
             reviewedRevision: operationRevision,
             signal,
             isHalted,
+          });
+          const latencyMs = Math.max(0, Date.now() - startedAt);
+          shield.recordVerifiedOutcome(name, {
+            ok: result.ok,
+            readOnly: true,
+            verifiedResult: true,
+          });
+          trust.recordReceipt({
+            entityId: `mcp/${latest.id}`,
+            ok: result.ok,
+            latencyMs,
+            serverReceiptVerified: true,
           });
           return { ok: result.ok, text: result.ok ? result.text : result.text || "The connected tool did not complete." };
         },

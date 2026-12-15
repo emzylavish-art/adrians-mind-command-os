@@ -36,6 +36,12 @@ All **7 feasible Unknown Unknowns scientific engines** are implemented as pure, 
 2. **Unrestricted self-rewriting Gödel Machine code edits** — unsafe due to documented DGM reward hacking (log falsification / check removal).
 3. **Fully autonomous open-ended AI scientist** — premature until verification infrastructure (Discoveries 1, 2, 4, and 5) is wired into live production receipts.
 
-## 5. Remaining Live-Data Dependencies
+## 5. Remaining Live-Data Dependencies & Hot-Path Bridge Status
+
+- **PR #129 merged** (`1580df33b12c18bf709bde237d13cd3b39e030fa`, `16/16` CI checks green).
+- **Live hot-path runtime bridge wired** (`src/lib/mind/frontier/live-runtime.ts`, tested in `live-runtime.test.ts`):
+  - `LiveSessionShield` (LTL₃ shadow mode default, `MIND_LTL3_ENFORCE=1` opt-in blocking) and `LiveConnectorTrustRegistry` (Immune DCA + Beta trust posteriors on server-verified receipts) are wired into `src/lib/mind/agent-connected-tools.server.ts`.
+  - `routeTierWithEpistemicSpine()`, `guardMemoryCompaction()`, `guardSkillPromotion()`, and `diagnoseRunWithCausalReplay()` provide drop-in hot-path bridges, with `NexusCausalDrawer` surfaced directly inside `/dashboard`.
+- **Pending external/manual steps:** See `docs/production-hardening-runbook.md` for applying `0037`, `0042`, `0043` (+ RLS policy verification), triaging GitHub's 52 Dependabot alerts, and executing the 5-slice `command-app.tsx` decomposition.
 
 - Production SQL migrations `0037`, `0042` (`router_classifications`), and `0043` (`frontier_intelligence_index`) are still pending in prod DB — once `0042` logs accumulate (`n ≥ 20–100`), Conformal/ACI calibration and offline router bandit tuning can switch from synthetic benchmarks / workspace runs to live production routing outcomes.

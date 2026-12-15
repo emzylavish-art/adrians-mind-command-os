@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { OsShellRail } from "@/components/mind/os-shell-rail";
 
 const RESEARCH_SITE = "https://tikref-h96wuqtt.manus.space/";
 const RESEARCH_REPO = "https://github.com/emzylavish-art/adrian-research";
@@ -20,7 +21,10 @@ export const Route = createFileRoute("/research")({
 function ResearchSectionPage() {
   return (
     <main className="min-h-screen bg-bg text-fg">
-      <div className="mx-auto max-w-3xl px-4 py-6 md:px-6">
+      <div className="mx-auto max-w-4xl px-4 py-4 md:px-6">
+        <div className="mb-5">
+          <OsShellRail active="research" />
+        </div>
         <div className="mb-6 flex items-center gap-3">
           <img src="/brand/marks/explore.png" alt="" width={32} height={32} className="size-8 rounded-lg" />
           <div>
