@@ -281,6 +281,7 @@ public final class ProviderVaultMessageHandler: NSObject, WKScriptMessageHandler
                 switch operation {
                 case "write":
                     guard let encoded = body["plaintextBase64"] as? String,
+                          encoded.count <= 14_000_000,
                           let data = Data(base64Encoded: encoded) else { throw ProviderVaultError.corruptVault }
                     try await store.write(providerID: providerID, plaintextJSON: data)
                     replyHandler(["ok": true], nil)
