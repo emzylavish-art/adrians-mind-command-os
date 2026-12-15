@@ -179,10 +179,12 @@ export function verifyAndAuthorizeAction(input: {
   if (!input.action?.signature || !input.action.nonce || !input.action.actionId) {
     return { ok: false, error: "Action is unsigned or incomplete.", outcome: "rejected" };
   }
-  if (Date.parse(input.action.expiresAt) <= now) {
+  const expiresMs = Date.parse(input.action.expiresAt);
+  if (!Number.isFinite(expiresMs) || expiresMs <= now) {
     return { ok: false, error: "Action expired.", outcome: "rejected" };
   }
-  if (Date.parse(input.action.issuedAt) > now + 5_000) {
+  const issuedMs = Date.parse(input.action.issuedAt);
+  if (!Number.isFinite(issuedMs) || issuedMs > now + 5_000) {
     return { ok: false, error: "Action issuedAt is in the future.", outcome: "rejected" };
   }
 
