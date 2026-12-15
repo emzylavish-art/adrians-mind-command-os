@@ -250,3 +250,7 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #122 latest exact-head code gates
 - Head `f7f7f349902874ce53e6f40ff26f8dc8a61ded6d` production verification #2096 passed all 11 jobs; Agent team/REA #1113 and Tool Registry Validation #679 passed.
 - Candidate browser #1838 is running the corrected Home command-route fixture and the long-text export/remove browser coverage. Exact-head browser completion remains pending.
+
+### PR #123 exact-head Agent/REA verification completed
+- Latest head `f0bde8768e128fac51bba66437a31962a2b7c51c` passed Agent team/REA workflow #1119, including the corrected nested runner-output fixture and iterative JSON depth validation.
+- Candidate browser workflow #1845 remains in progress; Python worker/queue/MCP changes are verified by the exact-head Agent/REA suite. No merge/deployment.
