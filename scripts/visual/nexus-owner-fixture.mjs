@@ -102,9 +102,9 @@ async function attach(context){
 }
 async function snap(page,name){await page.screenshot({path:resolve(output,name+".png"),fullPage:false});}
 async function ensurePanelsMode(nexus){
- const toTelemetry=nexus.locator('button[title="Switch to telemetry table"]');
- if(await toTelemetry.count()) await toTelemetry.click();
- await nexus.locator('button[title="Switch to world panels"]').waitFor({timeout:10000});
+ const toPanels=nexus.locator('button[title="Switch to world panels"]');
+ if(await toPanels.count()) await toPanels.click();
+ await nexus.locator('button[title="Switch to telemetry table"]').waitFor({timeout:10000});
 }
 async function snapTop(page,name){await page.getByTestId("command-nexus").evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));await page.waitForTimeout(120);await snap(page,name);}
 async function runCheck(page,name,fn){try{const detail=await fn();report.checks.push({name,status:"passed",detail});console.log("PASS",name);}catch(error){report.failures.push({name,error:String(error)});await snap(page,name+"-failed").catch(()=>{});console.log("FAIL",name,String(error));}}
