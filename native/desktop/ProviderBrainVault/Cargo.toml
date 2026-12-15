@@ -8,8 +8,13 @@ rust-version = "1.75"
 name = "provider_brain_vault"
 path = "src/lib.rs"
 
+[[bin]]
+name = "provider-brain-vault-host"
+path = "src/main.rs"
+
 [dependencies]
 aes-gcm = "0.10.3"
+dirs = "5.0"
 base64 = "0.22.1"
 getrandom = "0.2.15"
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
