@@ -31,6 +31,7 @@ import { Route as ApiMindManagedBrowserRouteImport } from './routes/api/mind/man
 import { Route as ApiMindMemoryPolicyRouteImport } from './routes/api/mind/memory-policy'
 import { Route as ApiMindNotificationsRouteImport } from './routes/api/mind/notifications'
 import { Route as ApiMindProvidersRouteImport } from './routes/api/mind/providers'
+import { Route as ApiMindProviderBrainVaultRouteImport } from './routes/api/mind/provider-brain-vault'
 import { Route as ApiMindQueueTransferRouteImport } from './routes/api/mind/queue-transfer'
 import { Route as ApiMindReceiptsRouteImport } from './routes/api/mind/receipts'
 import { Route as ApiMindResearchReportsRouteImport } from './routes/api/mind/research-reports'
@@ -218,6 +219,11 @@ const ApiMindNotificationsRoute = ApiMindNotificationsRouteImport.update({
 const ApiMindProvidersRoute = ApiMindProvidersRouteImport.update({
   id: '/api/mind/providers',
   path: '/api/mind/providers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindProviderBrainVaultRoute = ApiMindProviderBrainVaultRouteImport.update({
+  id: '/api/mind/provider-brain-vault',
+  path: '/api/mind/provider-brain-vault',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindQueueTransferRoute = ApiMindQueueTransferRouteImport.update({
@@ -645,6 +651,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/providers': typeof ApiMindProvidersRoute
+  '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
   '/api/mind/receipts': typeof ApiMindReceiptsRoute
   '/api/mind/research-reports': typeof ApiMindResearchReportsRoute
@@ -747,6 +754,7 @@ export interface FileRoutesByTo {
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/providers': typeof ApiMindProvidersRoute
+  '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
   '/api/mind/receipts': typeof ApiMindReceiptsRoute
   '/api/mind/research-reports': typeof ApiMindResearchReportsRoute
@@ -848,6 +856,7 @@ export interface FileRoutesByTo {
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/providers': typeof ApiMindProvidersRoute
+  '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
   '/api/mind/receipts': typeof ApiMindReceiptsRoute
   '/api/mind/research-reports': typeof ApiMindResearchReportsRoute
@@ -951,6 +960,7 @@ export interface FileRoutesById {
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
   '/api/mind/providers': typeof ApiMindProvidersRoute
+  '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
   '/api/mind/receipts': typeof ApiMindReceiptsRoute
   '/api/mind/research-reports': typeof ApiMindResearchReportsRoute
@@ -1362,6 +1372,7 @@ export interface RootRouteChildren {
   ApiMindMemoryPolicyRoute: typeof ApiMindMemoryPolicyRoute
   ApiMindNotificationsRoute: typeof ApiMindNotificationsRouteWithChildren
   ApiMindProvidersRoute: typeof ApiMindProvidersRoute
+  ApiMindProviderBrainVaultRoute: typeof ApiMindProviderBrainVaultRoute
   ApiMindQueueTransferRoute: typeof ApiMindQueueTransferRoute
   ApiMindReceiptsRoute: typeof ApiMindReceiptsRoute
   ApiMindResearchReportsRoute: typeof ApiMindResearchReportsRoute
@@ -1595,6 +1606,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mind/providers'
       fullPath: '/api/mind/providers'
       preLoaderRoute: typeof ApiMindProvidersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mind/provider-brain-vault': {
+      id: '/api/mind/provider-brain-vault'
+      path: '/api/mind/provider-brain-vault'
+      fullPath: '/api/mind/provider-brain-vault'
+      preLoaderRoute: typeof ApiMindProviderBrainVaultRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mind/queue-transfer': {
@@ -2180,6 +2198,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindMemoryPolicyRoute: ApiMindMemoryPolicyRoute,
   ApiMindNotificationsRoute: ApiMindNotificationsRouteWithChildren,
   ApiMindProvidersRoute: ApiMindProvidersRoute,
+  ApiMindProviderBrainVaultRoute: ApiMindProviderBrainVaultRoute,
   ApiMindQueueTransferRoute: ApiMindQueueTransferRoute,
   ApiMindReceiptsRoute: ApiMindReceiptsRoute,
   ApiMindResearchReportsRoute: ApiMindResearchReportsRoute,
