@@ -117,7 +117,7 @@ def execute(request, heartbeat=None, heartbeat_interval=30, timeout_seconds=900)
         try:
             process.stdin.write(input_bytes)
             process.stdin.flush()
-        except (BrokenPipeError, OSError) as exc:
+        except (BrokenPipeError, OSError, ValueError) as exc:
             input_errors.append(exc)
         finally:
             try:
