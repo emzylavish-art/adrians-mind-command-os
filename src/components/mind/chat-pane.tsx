@@ -38,11 +38,10 @@ import { VoiceWaveform } from "@/components/mind/voice-waveform";
 import { voiceMicAriaLabel, VOICE_TOGGLE_SHORTCUT } from "@/lib/mind/voice/shortcut";
 import { conversationSection } from "@/lib/mind/conversation-sections";
 import { skillReceiptSummary } from "@/lib/mind/skill-activation";
-import { LONG_TEXT_PASTE_THRESHOLD, type LongTextExportFormat } from "@/lib/mind/long-text-capture";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, type LongTextExportFormat } from "./chat-presentation";
 import { ConversationComparison } from "./conversation-comparison";
 
 /** Conversation surface isolated from account, persistence and service orchestration. */
