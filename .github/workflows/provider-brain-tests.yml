@@ -10,6 +10,8 @@ on:
       - "src/lib/mind/provider-brain-persistence.ts"
       - "src/lib/mind/provider-brain-adapters.test.ts"
       - "src/lib/mind/provider-brain-adapters.ts"
+      - "src/lib/mind/provider-brain-transport.test.ts"
+      - "src/lib/mind/provider-brain-transport.ts"
       - "src/lib/mind/speak-model-routing.test.ts"
       - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
       - ".github/workflows/provider-brain-tests.yml"
@@ -50,9 +52,9 @@ jobs:
       - name: Typecheck the complete application
         run: npm run typecheck
       - name: Lint the provider-brain runtime and tests
-        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.ts src/lib/mind/provider-brain-persistence.test.ts
+        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.ts src/lib/mind/provider-brain-transport.test.ts
       - name: Run provider-brain dry-run regression suite
-        run: node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.test.ts
+        run: node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.test.ts
       - name: Run the complete repository test suite
         run: npm test
       - name: Build the application without deployment
