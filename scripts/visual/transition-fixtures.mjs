@@ -582,6 +582,55 @@ try {
       uncertainReceiptCheckedWithoutReplay: true, lateBackgroundDraftHeld: true, confirmedProject: attempt.projectId, buildSubmissions,
     };
   });
+  await check(queuePage, "home-long-text-capture-export-and-remove", async () => {
+    await queueContext.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    const homeComposer = queuePage.getByTestId("home-command");
+    await homeComposer.fill("");
+    const source = "<script>fixture must stay text-only</script>\nPrompt 🚀\n" + "Preserve whitespace, Unicode 🧠, and fenced-code markers ``` exactly.\n".repeat(260);
+    assert.ok(source.length > 8_000);
+    const prevented = await homeComposer.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, source);
+    assert.equal(prevented, true, "A long paste must be captured before it enters the composer");
+    assert.equal(await homeComposer.inputValue(), "", "The large paste must not remain duplicated in the composer");
+    const actions = queuePage.getByTestId("staged-long-text-actions");
+    await actions.waitFor({ state: "visible" });
+    await actions.getByText(/Send includes the full text/).waitFor();
+
+    const downloadPromise = queuePage.waitForEvent("download");
+    await actions.getByRole("button", { name: "TXT", exact: true }).click();
+    const download = await downloadPromise;
+    assert.match(download.suggestedFilename(), /^pasted-prompt-.*\.txt$/);
+    const stream = await download.createReadStream();
+    assert.ok(stream);
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    assert.equal(Buffer.concat(chunks).toString("utf8"), source, "TXT export must preserve every source character");
+
+    await actions.getByRole("button", { name: "Copy", exact: true }).click();
+    assert.equal(await queuePage.evaluate(() => navigator.clipboard.readText()), source, "Copy must preserve the plain text exactly");
+    await actions.getByRole("button", { name: "Code", exact: true }).click();
+    const code = await queuePage.evaluate(() => navigator.clipboard.readText());
+    assert.ok(code.startsWith("````text\n") && code.endsWith("\n````"), "Code export must use a safe fence longer than embedded triple backticks");
+    assert.ok(code.includes(source));
+
+    const popupPromise = queuePage.waitForEvent("popup");
+    await actions.getByRole("button", { name: "PDF", exact: true }).click();
+    const printPreview = await popupPromise;
+    await printPreview.waitForLoadState("domcontentloaded");
+    assert.equal(await printPreview.locator("pre").textContent(), source, "PDF print view must contain the complete original text");
+    assert.equal(await printPreview.locator("script").count(), 0, "Pasted markup must not become executable HTML in the print view");
+    await printPreview.close();
+
+    await actions.getByRole("button", { name: "Remove", exact: true }).click();
+    await actions.waitFor({ state: "detached" });
+    assert.equal(await homeComposer.inputValue(), "", "Removing the staged file must not inject its contents back into the draft");
+    return { threshold: 8_000, losslessUnicodeAndWhitespace: true, txtDownload: true, plainCopy: true, fencedCodeCopy: true, safePdfPrintView: true, removeWithoutDraftDuplication: true, externalCalls: 0 };
+  });
   report.queueTransport = queueTransport.summary(); await queueContext.close();
 
   const providerContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
