@@ -110,40 +110,100 @@ export class AndroidWebViewProviderVaultBridge {
 }
 
 
+import type { ProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
+
 export interface ProviderBrainNativeVaultStore {
   read(providerId: string): Promise<string>;
   write(providerId: string, json: string): Promise<void>;
   remove(providerId: string): Promise<void>;
 }
 
+/** Stores complete runtime snapshots without exporting the native OS key into JavaScript. */
+export class NativeProviderRuntimeStore {
+  #bridge: ProviderBrainNativeVaultStore;
+  #ownerId: string;
+  #providerId = "";
+
+  constructor(bridge: ProviderBrainNativeVaultStore, ownerId: string) {
+    if (!ownerId.trim()) throw new Error("An authenticated owner is required for the native provider vault.");
+    this.#bridge = bridge;
+    this.#ownerId = ownerId;
+  }
+
+  async providerId(): Promise<string> {
+    if (this.#providerId) return this.#providerId;
+    if (!globalThis.crypto?.subtle) throw new Error("Secure owner-scoped vault identifiers require WebCrypto.");
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(this.#ownerId));
+    const ownerTag = Array.from(new Uint8Array(digest).slice(0, 12), byte => byte.toString(16).padStart(2, "0")).join("");
+    this.#providerId = "owner-" + ownerTag + "-runtime";
+    return this.#providerId;
+  }
+
+  async save(snapshot: ProviderRuntimeSnapshot): Promise<void> {
+    if (snapshot.ownerId !== this.#ownerId || snapshot.schemaVersion !== 1) throw new Error("Native runtime snapshot owner or schema mismatch.");
+    const json = JSON.stringify(snapshot);
+    if (new TextEncoder().encode(json).byteLength > 10 * 1024 * 1024) throw new Error("Native provider runtime snapshot exceeds the 10 MiB limit.");
+    await this.#bridge.write(await this.providerId(), json);
+  }
+
+  async load(): Promise<ProviderRuntimeSnapshot | null> {
+    let json: string;
+    try { json = await this.#bridge.read(await this.providerId()); }
+    catch (error) {
+      const message = error instanceof Error ? error.message.toLowerCase() : "";
+      if (message.includes("does not exist")) return null;
+      throw error;
+    }
+    let snapshot: unknown;
+    try { snapshot = JSON.parse(json); }
+    catch { throw new Error("Native provider runtime snapshot is corrupt; it was preserved."); }
+    if (!snapshot || typeof snapshot !== "object") throw new Error("Native provider runtime snapshot is invalid; it was preserved.");
+    const value = snapshot as Partial<ProviderRuntimeSnapshot>;
+    if (
+      value.schemaVersion !== 1 || value.ownerId !== this.#ownerId ||
+      typeof value.capturedAt !== "string" || !Number.isFinite(Date.parse(value.capturedAt)) ||
+      !Array.isArray(value.schedules) || !Array.isArray(value.queuedTasks) ||
+      !Array.isArray(value.deadLetters) || !Array.isArray(value.pendingApprovals) ||
+      typeof value.auditArchiveBase64 !== "string" || typeof value.killSwitchActive !== "boolean" ||
+      !Number.isSafeInteger(value.lastTransportSequence) || (value.lastTransportSequence ?? -1) < 0 ||
+      !Array.isArray(value.idempotencyKeys) || !Array.isArray(value.idempotencyResults) ||
+      !Array.isArray(value.provisionalReviews)
+    ) throw new Error("Native provider runtime snapshot failed validation; it was preserved.");
+    return value as ProviderRuntimeSnapshot;
+  }
+
+  async remove(): Promise<void> { await this.#bridge.remove(await this.providerId()); }
+}
+
 export async function initializeOrUnlockProviderBrainVault(
-  store: ProviderBrainNativeVaultStore,
+  bridge: ProviderBrainNativeVaultStore,
   ownerId: string,
   now: () => number = Date.now,
 ): Promise<{ providerId: string; created: boolean }> {
-  if (!ownerId.trim()) throw new Error("An authenticated owner is required for the native provider vault.");
-  if (!globalThis.crypto?.subtle) throw new Error("Secure owner-scoped vault identifiers require WebCrypto.");
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(ownerId));
-  const ownerTag = Array.from(new Uint8Array(digest).slice(0, 12), byte => byte.toString(16).padStart(2, "0")).join("");
-  const providerId = `owner-${ownerTag}-runtime`;
-  try {
-    const existing = JSON.parse(await store.read(providerId)) as { schemaVersion?: unknown; purpose?: unknown };
-    if (existing.schemaVersion !== 1 || existing.purpose !== "provider-brain-runtime") {
-      throw new Error("An existing provider vault has an unsupported payload. It was preserved without modification.");
-    }
-    return { providerId, created: false };
-  } catch (error) {
-    const message = error instanceof Error ? error.message.toLowerCase() : "";
-    if (!message.includes("does not exist")) throw error;
-  }
-  await store.write(providerId, JSON.stringify({
+  const store = new NativeProviderRuntimeStore(bridge, ownerId);
+  const existing = await store.load();
+  const providerId = await store.providerId();
+  if (existing) return { providerId, created: false };
+  const timestamp = now();
+  if (!Number.isFinite(timestamp)) throw new Error("Invalid native vault initialization timestamp");
+  await store.save({
     schemaVersion: 1,
-    purpose: "provider-brain-runtime",
-    createdAt: new Date(now()).toISOString(),
-  }));
+    ownerId,
+    capturedAt: new Date(timestamp).toISOString(),
+    schedules: [],
+    queuedTasks: [],
+    deadLetters: [],
+    pendingApprovals: [],
+    auditArchiveBase64: "",
+    killSwitchActive: false,
+    lastTransportSequence: 0,
+    idempotencyKeys: [],
+    idempotencyResults: [],
+    provisionalReviews: [],
+    verifierTransition: { startedAt: null, samples: 0, agreements: 0, disagreements: [] },
+  });
   return { providerId, created: true };
 }
-
 
 export class DesktopApiProviderVaultBridge implements ProviderBrainNativeVaultStore {
   #ownerId: string;
