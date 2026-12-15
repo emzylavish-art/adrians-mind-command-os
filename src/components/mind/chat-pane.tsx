@@ -2,7 +2,7 @@ import type { Chat } from "@/lib/mind/types";
 import { CONVERSATIONAL_PERSONALITIES, type PersonalityId } from "@/lib/mind/personalities";
 import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
-import { type CuedMessage } from "@/lib/mind/message-cue";
+import { CUE_TEXT_LIMIT, type CuedMessage } from "@/lib/mind/message-cue";
 import { ComposerQueue } from "./composer-queue";
 export { ComposerQueue };
 import { type ConversationAction } from "@/lib/mind/conversation-actions";
@@ -41,8 +41,31 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, type LongTextExportFormat } from "./chat-presentation";
+import { stamp } from "./chat-presentation";
 import { ConversationComparison } from "./conversation-comparison";
+
+export function StagedTextActions({
+  name,
+  label = "Staged:",
+  onExport,
+  onRemove,
+}: {
+  name: string;
+  label?: string;
+  onExport: (format: "txt" | "pdf" | "copy" | "code") => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="staged-long-text-actions">
+      <span>{label} {name}. Send includes the full text.</span>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("txt")}>TXT</button>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("pdf")}>PDF</button>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("copy")}>Copy</button>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("code")}>Code</button>
+      {onRemove ? <button type="button" className="min-h-9 text-accent" onClick={onRemove}>Remove</button> : null}
+    </div>
+  );
+}
 
 /** Conversation surface isolated from account, persistence and service orchestration. */
 
@@ -224,7 +247,7 @@ export function ChatPane({
   onRegenerate: () => void;
   onRetry: () => void;
   onExport: (textOnly?: boolean) => void;
-  onExportStaged: (format: LongTextExportFormat) => void;
+  onExportStaged: (format: "txt" | "pdf" | "copy" | "code") => void;
   onCaptureLongTextPaste: (text: string) => boolean;
   onDelete: () => void;
   onDeleteChat?: (id: string, title: string) => void;
@@ -777,7 +800,7 @@ export function ChatPane({
                 return;
               }
               const pasted = event.clipboardData?.getData("text/plain") ?? "";
-              if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && onCaptureLongTextPaste(pasted)) event.preventDefault();
+              if (pasted.length > CUE_TEXT_LIMIT && onCaptureLongTextPaste(pasted)) event.preventDefault();
             }}
             placeholder={`Message (${active?.botTier ?? modelTier})...`}
             aria-label="Message"
@@ -787,15 +810,7 @@ export function ChatPane({
           {active?.botKnowledge ? <p className="mt-1 text-xs text-muted">This chat sends its copied bot note. Saved memory stays off.</p> : null}
           {active?.botProvider || active?.botTier ? <p className="mt-1 text-xs text-muted">This chat uses {active.botProvider ?? "Chat’s provider"} · {active.botTier ?? "Chat’s tier"}. The picker above is not changed.</p> : null}
           <AttachmentChips images={pendingImages} onRemove={onRemoveImage} onEditImagine={(image) => onEditImagine(image.dataUrl)} />
-          {stagedName && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="staged-long-text-actions">
-              <span>Staged: {stagedName}. Send includes the full text.</span>
-              <button type="button" className="min-h-9 text-accent" onClick={() => onExportStaged("txt")}>TXT</button>
-              <button type="button" className="min-h-9 text-accent" onClick={() => onExportStaged("pdf")}>PDF</button>
-              <button type="button" className="min-h-9 text-accent" onClick={() => onExportStaged("copy")}>Copy</button>
-              <button type="button" className="min-h-9 text-accent" onClick={() => onExportStaged("code")}>Code</button>
-            </div>
-          )}
+          {stagedName && <StagedTextActions name={stagedName} label="Staged:" onExport={onExportStaged} />}
           {context && active?.memory === "on" && !active.temporary && !active.agentId && onConversationRecallChange && (
             <label className="flex items-center gap-2 px-2 py-1 text-sm">
               <input type="checkbox" disabled={busy || halted || active.contextPolicy?.history === false}
