@@ -9,7 +9,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.util.UUID
 
 /**
  * Async JavaScript bridge. Only the configured HTTPS origin can call it.
