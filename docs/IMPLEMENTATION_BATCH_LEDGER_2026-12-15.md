@@ -229,3 +229,8 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #122 home-route browser fixture correction
 - Commit `f7f7f349902874ce53e6f40ff26f8dc8a61ded6d` corrects the route assertion in the long-text home-composer test: `/?section=command` renders `data-view="command"`, not `data-view="chat"`. The previous rerun timed out in the helper before reaching the feature test.
 - The chat-composer long-text capture/removal test passed in that same browser run. Home-composer export coverage is rerunning against the corrected view selector.
+
+### PR #123 exact-head Python verification completed
+- Latest head `4a479c46eeb6d93d1c1c020f67cb699e8ba15088` passed Agent team/REA workflow #1112 after adding `team/json_bounds.py` and the explicit 64-level iterative JSON depth limit.
+- The prior #1093 run exposed the need for an explicit depth limit and corrected mock setup; it was a real failed test run and is not counted as passing. The new exact-head suite passes.
+- Candidate browser workflow #1836 is still separate/running; no merge/deployment.
