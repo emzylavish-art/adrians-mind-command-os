@@ -7470,7 +7470,7 @@ html[data-theme="light"] .shell[data-view="help"] .page-shell button.text-left.m
 
 @media (min-width: 600px) {
   .controls-shelf {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .controls-shelf > :is([data-menu-cluster="Active model"], [data-menu-cluster="Use a module"], [data-menu-cluster="Install"]) {
