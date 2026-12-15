@@ -16,6 +16,10 @@ private final class TestKeyStore: VaultKeyStoring {
         keys[providerID] = key
         return key
     }
+    func existingKey(for providerID: String, context: LAContext) throws -> SymmetricKey {
+        guard let key = keys[providerID] else { throw ProviderVaultError.keyMissing }
+        return key
+    }
     func deleteKey(for providerID: String, context: LAContext) throws { keys.removeValue(forKey: providerID) }
 }
 
