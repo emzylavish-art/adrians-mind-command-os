@@ -115,6 +115,7 @@ export function ChatPane({
   onRetry,
   onExport,
   onExportStaged,
+  onRemoveStaged,
   onCaptureLongTextPaste,
   onDelete,
   onDeleteChat,
@@ -248,6 +249,7 @@ export function ChatPane({
   onRetry: () => void;
   onExport: (textOnly?: boolean) => void;
   onExportStaged: (format: "txt" | "pdf" | "copy" | "code") => void;
+  onRemoveStaged?: () => void;
   onCaptureLongTextPaste: (text: string) => boolean;
   onDelete: () => void;
   onDeleteChat?: (id: string, title: string) => void;
@@ -810,7 +812,7 @@ export function ChatPane({
           {active?.botKnowledge ? <p className="mt-1 text-xs text-muted">This chat sends its copied bot note. Saved memory stays off.</p> : null}
           {active?.botProvider || active?.botTier ? <p className="mt-1 text-xs text-muted">This chat uses {active.botProvider ?? "Chat’s provider"} · {active.botTier ?? "Chat’s tier"}. The picker above is not changed.</p> : null}
           <AttachmentChips images={pendingImages} onRemove={onRemoveImage} onEditImagine={(image) => onEditImagine(image.dataUrl)} />
-          {stagedName && <StagedTextActions name={stagedName} label="Staged:" onExport={onExportStaged} />}
+          {stagedName && <StagedTextActions name={stagedName} label="Staged:" onExport={onExportStaged} onRemove={onRemoveStaged} />}
           {context && active?.memory === "on" && !active.temporary && !active.agentId && onConversationRecallChange && (
             <label className="flex items-center gap-2 px-2 py-1 text-sm">
               <input type="checkbox" disabled={busy || halted || active.contextPolicy?.history === false}
