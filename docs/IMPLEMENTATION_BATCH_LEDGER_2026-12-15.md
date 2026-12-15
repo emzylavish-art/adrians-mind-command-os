@@ -260,3 +260,7 @@ No merge, production deployment, live provider call, production database mutatio
 
 ### PR #110 accessibility retry initiated
 - Re-ran cancelled candidate accessibility job `152502478361` from workflow #1799. Result pending; it remains unverified until the rerun completes. PR #110 stays draft because the authenticated production-readonly audit is still blocked.
+
+### PR #122 PDF popup fixture isolation
+- Commit `5ad33feef03f360d5b14aef604f954c558279a4b` restores the native `window.open` in a `finally` block after the browser-handoff fixture. The prior run's home long-text test failed at the PDF popup because the earlier fixture left `window.open` mocked; chat-composer capture/removal passed.
+- Exact-head production and browser verification is pending.
