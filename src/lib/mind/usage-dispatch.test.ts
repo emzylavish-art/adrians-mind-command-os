@@ -1,3 +1,4 @@
+import { readBearerToken } from "../auth/bearer.ts";
 import * as githubTurn from "./github-turn.ts";
 import { withExecutionReceipts } from "./execution-response.ts";
 import { providerResponse, consultationResponse } from "./provider-response.ts";
@@ -70,7 +71,7 @@ function fixture(options: FixtureOptions) {
       assert.equal(specifier, "../db", "Only the SQL boundary can be imported by this fixture");
       return { getSql: async () => sql };
     },
-    decideFetchSite, readJsonObjectBody, turnOperationExpiry, trackUsageResponse, turnErrorCode, readTurnRecovery, recoverableTurnResponse,
+    decideFetchSite, readBearerToken, readJsonObjectBody, turnOperationExpiry, trackUsageResponse, turnErrorCode, readTurnRecovery, recoverableTurnResponse,
     requireUserId: async () => "fixture-owner",
     envCheck: () => ({ ok: true }),
     claimTurn: async (database: unknown, owner: string, id: string) => {

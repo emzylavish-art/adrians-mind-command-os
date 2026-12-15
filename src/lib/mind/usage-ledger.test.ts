@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { PGlite } from "@electric-sql/pglite";
+import { readBearerToken } from "../auth/bearer.ts";
+import { sessionErrorStatus, SessionResolutionError } from "../auth/session-resolution.ts";
 import type { Sql } from "../db.ts";
 import { callConfiguredProvider, routeSelectedModel } from "./provider-call.ts";
 import { normalizeProviderUsage } from "./provider-usage.ts";
@@ -157,7 +159,7 @@ test("C5 actual usage HTTP handler requires exact owner confirmation and blocks 
   const exported: { usageHistory?: (request: Request) => Promise<Response> } = {};
   let deletes = 0, reads = 0;
   runInNewContext(executable, {
-    exports: exported, Response, URL, Number, Date, decideRequestIsolation, readJsonObjectBody, usageRetentionCutoff,
+    exports: exported, Response, URL, Number, Date, decideRequestIsolation, readBearerToken, sessionErrorStatus, SessionResolutionError, readJsonObjectBody, usageRetentionCutoff,
     requireUserId: async () => "owner-A", getSql: async () => ({}),
     previewUsageRetention: async () => ({ matching: 3 }),
     readUsageLedger: async () => { reads++; return { entries: [] }; },
