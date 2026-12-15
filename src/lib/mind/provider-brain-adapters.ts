@@ -21,6 +21,7 @@ export const PROVIDER_API_PRESETS: Readonly<Record<string, ProviderApiPreset>> =
   openai: { id: "openai", label: "OpenAI API", protocol: "openai-compatible", baseUrl: "https://api.openai.com/v1", currency: "USD", defaultModel: "gpt-4.1-mini", supportsTools: true },
   groq: { id: "groq", label: "Groq API", protocol: "openai-compatible", baseUrl: "https://api.groq.com/openai/v1", currency: "USD", defaultModel: "llama-3.3-70b-versatile", supportsTools: true },
   openrouter: { id: "openrouter", label: "OpenRouter API", protocol: "openai-compatible", baseUrl: "https://openrouter.ai/api/v1", currency: "USD", defaultModel: "openai/gpt-4.1-mini", supportsTools: true },
+  kimi: { id: "kimi", label: "Moonshot Kimi API", protocol: "openai-compatible", baseUrl: "https://api.moonshot.ai/v1", currency: "USD", defaultModel: "kimi-k2.5", supportsTools: true },
   gemini: { id: "gemini", label: "Google Gemini API", protocol: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", currency: "USD", defaultModel: "gemini-2.5-flash", supportsTools: true },
   anthropic: { id: "anthropic", label: "Anthropic API", protocol: "anthropic", baseUrl: "https://api.anthropic.com/v1", currency: "USD", defaultModel: "claude-sonnet-4-5", supportsTools: true },
   ollama: { id: "ollama", label: "Ollama local API", protocol: "ollama", baseUrl: "http://127.0.0.1:11434", currency: "USD", defaultModel: "llama3.2", supportsTools: false },
@@ -195,4 +196,51 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
     const amount = inputTokens * this.#rate.inputPerMillion / 1_000_000;
     return { amount, currency: this.#preset.currency };
   }
+}
+
+
+export interface ClaudeCodeRunnerResult { exitCode: number; stdout: string; stderr?: string }
+export interface ClaudeCodeRunner {
+  /** Host adapter must invoke the official CLI without a shell and must not export or copy OAuth tokens. */
+  run(args: string[], signal?: AbortSignal): Promise<ClaudeCodeRunnerResult>;
+  authenticationStatus(): Promise<"authenticated" | "unauthenticated" | "unknown">;
+}
+
+/** Off-device Claude Code adapter. Authentication remains inside the user's official CLI installation. */
+export class ClaudeCodeCliAdapter implements ProviderBrainAdapter {
+  #runner: ClaudeCodeRunner;
+  #model: string;
+  #now: () => number;
+  constructor(input: { runner: ClaudeCodeRunner; model?: string; now?: () => number }) {
+    this.#runner = input.runner;
+    this.#model = input.model ?? "default";
+    this.#now = input.now ?? Date.now;
+  }
+  async probe(): Promise<AdapterProbe> {
+    try {
+      const [version, auth] = await Promise.all([this.#runner.run(["--version"]), this.#runner.authenticationStatus()]);
+      if (version.exitCode !== 0) return { reachable: false, contractValid: false, failureType: "outage", capabilities: { models: [], agenticSurfaces: {}, usage: {}, currency: "USD" } };
+      if (auth !== "authenticated") return { reachable: true, contractValid: false, failureType: "auth-expired", capabilities: { models: [], agenticSurfaces: {}, usage: {}, currency: "USD" }, raw: { authentication: auth } };
+      return { reachable: true, contractValid: true, capabilities: { models: [this.#model], selectedModel: this.#model, agenticSurfaces: { "code-execution": true, "file-write": true, "browser-agent": false, "web-search": false }, usage: {}, currency: "USD", metadata: { transport: "official-claude-code-cli", probedAt: this.#now() } } };
+    } catch (error) {
+      return { reachable: false, contractValid: false, failureType: "outage", capabilities: { models: [], agenticSurfaces: {}, usage: {}, currency: "USD" }, raw: { error: error instanceof Error ? error.message : "Claude Code CLI probe failed" } };
+    }
+  }
+  async healthCheck() {
+    const auth = await this.#runner.authenticationStatus();
+    return { reachable: auth !== "unknown", contractValid: auth === "authenticated", challengeDetected: auth === "unauthenticated", detail: auth === "authenticated" ? "Official Claude Code CLI authentication is available." : "Claude Code CLI requires local owner re-authentication." };
+  }
+  async dispatch(task: BrainTask): Promise<AdapterDispatchResult> {
+    if (task.signal?.aborted) return { ok: false, dispatched: false, failureType: "outage", rawResponse: { canceled: true } };
+    try {
+      const result = await this.#runner.run(["-p", task.prompt, "--output-format", "json", "--model", this.#model], task.signal);
+      if (result.exitCode !== 0) return { ok: false, dispatched: true, failureType: "outage", rawResponse: { exitCode: result.exitCode, stderr: (result.stderr ?? "").slice(0, 4000) } };
+      let rawResponse: unknown = result.stdout.slice(0, 1_000_000);
+      try { rawResponse = JSON.parse(result.stdout); } catch { /* Keep bounded plain-text output for CLI versions without JSON mode. */ }
+      return { ok: true, dispatched: true, rawResponse, cost: 0, currency: "USD", executorCost: 0, executorCurrency: "USD" };
+    } catch (error) {
+      return { ok: false, dispatched: true, failureType: "outage", rawResponse: { error: error instanceof Error ? error.message : "Claude Code CLI execution failed" } };
+    }
+  }
+  async estimateCost(): Promise<CostEstimate> { return { amount: 0, currency: "USD", executorAmount: 0, executorCurrency: "USD" }; }
 }
