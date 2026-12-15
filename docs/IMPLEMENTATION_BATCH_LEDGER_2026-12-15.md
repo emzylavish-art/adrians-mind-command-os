@@ -216,3 +216,7 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #123 recursion regression suite extended
 - Latest code head `f045b1a1084c1528abe9910deb9389d4a0213eb1` adds tests for deeply nested queue result serialization (rejection preserves the live claim) and deeply nested remote MCP response JSON parsing, in addition to payload/input/argument/descriptor cases.
 - Exact-head verification is pending.
+
+### PR #123 malformed remote response hardening
+- Latest code head `98f4c40d3657d7c2291cbd2c7e616e159814763a` also normalizes invalid UTF-8 response decoding as `RemoteMCPError` rather than leaking `UnicodeDecodeError` from untrusted remote MCP bytes; a regression test covers the malformed response.
+- Exact-head Agent/REA verification is pending.
