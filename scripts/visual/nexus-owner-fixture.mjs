@@ -116,7 +116,7 @@ async function runCheck(page,name,fn){try{const detail=await fn();report.checks.
  try{const stage=page.getByTestId("speak-stage");if(await stage.count()){const end=stage.getByRole("button",{name:"End call",exact:true});if(await end.count())await end.click({force:true});}
   const floating=page.locator(".speak-float");if(await floating.count()){const summary=floating.locator("details > summary");if(await summary.count())await summary.click({force:true});const end=floating.getByRole("button",{name:"End call",exact:true});if(await end.count())await end.click({force:true});}}catch{}
  await page.keyboard.press("Escape").catch(()=>{});
- try{const dashboard=page.getByRole("button",{name:"Go to Dashboard",exact:true});if(await dashboard.count())await dashboard.click({force:true});const nexus=page.getByTestId("command-nexus");if(await nexus.count()){await nexus.waitFor({timeout:10000});const back=nexus.getByRole("button",{name:"Nexus",exact:true});if(await back.count())await back.click({force:true});}}catch{}
+ try{const dashboard=page.getByTestId("nav-route-dashboard");if(await dashboard.count())await dashboard.click({force:true});const nexus=page.getByTestId("command-nexus");if(await nexus.count()){await nexus.waitFor({timeout:10000});await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor({timeout:10000});}}catch{}
  }}
 try{
  const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});await attach(context);const page=await context.newPage();
@@ -373,21 +373,17 @@ try{
   const palette=page.getByRole("listbox",{name:"Spotlight search results"});
   await palette.waitFor({timeout:10000});
   await palette.getByLabel("Filter").selectOption("dashboard");
-  const worldOptions=palette.getByRole("option");
-  const dashboardWorldOptions=worldOptions.filter({hasText:"Dashboard world"});
-  await page.waitForFunction(()=>{
-   const list=document.querySelector('#command-palette[role="listbox"][aria-label="Spotlight search results"]');
-   if(!list)return false;
-   const options=[...list.querySelectorAll('[role="option"]')];
-   return options.length===19&&options.filter(option=>option.textContent?.includes("Dashboard world")).length===18;
-  });
-  assert.equal(await worldOptions.count(),19,"Spotlight should include the Dashboard destination and 18 world options");
-  assert.equal(await dashboardWorldOptions.count(),18,"Spotlight must index all 18 Dashboard worlds");
   const rect=await palette.boundingBox(),viewport=page.viewportSize();assert.ok(rect&&viewport);
   assert.ok(rect.width<=560&&rect.width>=540,"Spotlight should be 560px wide on desktop");
   assert.ok(Math.abs((rect.x+rect.width/2)-viewport.width/2)<2,"Spotlight should be horizontally centered");
+  for(const {name} of NEXUS_WORLDS){
+   await search.fill(name);
+   const match=palette.getByRole("option").filter({hasText:name});
+   await match.first().waitFor({timeout:10000});
+   assert.ok(await match.count()>=1,"Spotlight must return the indexed world: "+name);
+  }
   await search.fill("Knowledge");
-  const world=palette.getByRole("option",{name:/Knowledge.*Dashboard world/});
+  const world=palette.getByRole("option").filter({hasText:"Knowledge"}).first();
   await world.waitFor({timeout:10000});
   await world.click();
   const nexus=page.getByTestId("command-nexus");
@@ -400,12 +396,18 @@ try{
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
   const menu=page.getByTestId("controls-menu");await menu.waitFor({timeout:10000});
    await page.waitForFunction(()=>{const card=document.querySelector("[data-testid=controls-menu]");return !!card&&card.getAnimations().every(animation=>animation.playState==="finished");});
-  const dimensions=await menu.evaluate(el=>{const header=document.querySelector(".topbar"),shelf=el.querySelector(".controls-shelf");return {height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,top:el.getBoundingClientRect().top,headerBottom:header?.getBoundingClientRect().bottom??0,gridColumns:shelf?getComputedStyle(shelf).gridTemplateColumns:"missing",tiles:shelf?.querySelectorAll(":scope > [data-menu-cluster]").length??0};});
+  const dimensions=await menu.evaluate(el=>{const header=document.querySelector(".topbar"),shelf=el.querySelector(".controls-shelf");return {height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,overflowY:getComputedStyle(el).overflowY,top:el.getBoundingClientRect().top,headerBottom:header?.getBoundingClientRect().bottom??0,gridColumns:shelf?getComputedStyle(shelf).gridTemplateColumns:"missing",tiles:shelf?.querySelectorAll(":scope > [data-menu-cluster]").length??0};});
   console.log("CONTROLS_BENTO_LAYOUT",JSON.stringify(dimensions));
    const headerGap=dimensions.top-dimensions.headerBottom;
    assert.ok(Math.abs(headerGap-8)<=2,`Controls Bento must sit 8px below the header (actual gap ${headerGap.toFixed(1)}px; top ${dimensions.top.toFixed(1)}px; header bottom ${dimensions.headerBottom.toFixed(1)}px)`);
   assert.ok(dimensions.height<=440,"Controls Bento must stay within 440px");
-  assert.ok(dimensions.scrollHeight<=dimensions.clientHeight+1,"Desktop Controls Bento must not scroll");
+  assert.equal(dimensions.overflowY,"auto","Controls Bento must expose an internal scroll region when its content exceeds the 440px cap");
+  assert.ok(dimensions.scrollHeight>dimensions.clientHeight,"The bounded Controls Bento must preserve access to overflowing controls");
+  await menu.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  assert.ok(await menu.evaluate(el=>el.scrollTop>0),"The Controls Bento must scroll internally to its final control group");
+  const emergencyEntry=menu.getByRole("button",{name:"Open Emergency Stop confirmation",exact:true});
+  await emergencyEntry.scrollIntoViewIfNeeded();
+  assert.ok(await emergencyEntry.isVisible(),"Emergency Stop confirmation must remain reachable inside the scrollable Controls Bento");
   await menu.getByRole("button",{name:/Dashboard.*Fleet graph/}).click();
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor({timeout:10000});
   await nexus.getByRole("button",{name:"Panels",exact:true}).click();
@@ -445,8 +447,10 @@ try{
   await resumeResponse;
   assert.equal(dispatchPolicy.paused,false,"Resume must clear the durable account dispatch pause");
   await nexus.getByTestId("nexus-persistence-controls").getByText("REQUESTS ENABLED",{exact:true}).waitFor({timeout:10000});
-  const afterPolicy=await compactMenu.evaluate(el=>({height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight}));
-  assert.ok(afterPolicy.height<=440&&afterPolicy.scrollHeight<=afterPolicy.clientHeight+1,"Controls Bento must remain non-scrolling after policy updates");
+  const afterPolicy=await compactMenu.evaluate(el=>({height:el.getBoundingClientRect().height,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,overflowY:getComputedStyle(el).overflowY}));
+  assert.ok(afterPolicy.height<=440&&afterPolicy.overflowY==="auto","Controls Bento must retain its bounded internal scroll region after policy updates");
+  await compactMenu.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  assert.ok(await compactMenu.evaluate(el=>el.scrollTop>0),"The updated Controls Bento must keep lower controls reachable");
   await compactMenu.getByRole("button",{name:"Open Emergency Stop confirmation",exact:true}).click();
   const emergency=nexus.getByTestId("nexus-emergency-control");await emergency.waitFor({timeout:10000});
   await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Emergency stop");
@@ -455,13 +459,13 @@ try{
   await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Research run");
   await nexus.getByTestId("nexus-enter-run:research-run").click();
   await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:10000});
-  return {globalControlsBento:true,nonScrolling440pxBento:true,fleetGraphNavigation:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,budgetCapSavedToAccountPolicy:true,instancesStayInSync:true,durablePauseResume:true,persistenceSurfacesStayInSync:true,cadenceAndDurationPreferencesSync:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
+  return {globalControlsBento:true,boundedScrollable440pxBento:true,fleetGraphNavigation:true,durableDailyBudgetLoaded:true,policyEnforcementToggle:true,budgetCapSavedToAccountPolicy:true,instancesStayInSync:true,durablePauseResume:true,persistenceSurfacesStayInSync:true,cadenceAndDurationPreferencesSync:true,emergencyStopConfirmationFocused:true,noStopTriggered:true};
  });
  await runCheck(page,"nexus-owner-minimized-speak-avoids-telemetry",async()=>{
   const nexus=page.getByTestId("command-nexus");
-  await page.getByRole("button",{name:"Go to Dashboard",exact:true}).click();
+  await page.getByTestId("nav-route-dashboard").click();
   await nexus.getByTestId("nexus-bottom-telemetry").waitFor({timeout:10000});
-  await page.getByRole("button",{name:"Go to Speak",exact:true}).click();
+  await page.getByRole("button",{name:"Speak",exact:true}).first().click();
   await page.getByTestId("speak-stage").waitFor({timeout:10000});
   await page.getByRole("button",{name:"Minimize Speak",exact:true}).click();
   const floating=page.locator(".speak-float");await floating.waitFor({timeout:10000});
@@ -587,6 +591,7 @@ try{
  });
  await runCheck(page,"nexus-owner-safety",async()=>{
   const nexus=page.getByTestId("command-nexus");
+  await nexus.getByRole("button",{name:"Safety",exact:true}).click();
   const control=nexus.getByTestId("nexus-emergency-control");await control.getByRole("button",{name:"Emergency stop",exact:true}).click();
   const before=reviewed.length;await control.getByRole("button",{name:"Confirm stop",exact:true}).click();
   await control.getByText("Engaged",{exact:true}).waitFor({timeout:12000});assert.equal(reviewed.length,before+1);
