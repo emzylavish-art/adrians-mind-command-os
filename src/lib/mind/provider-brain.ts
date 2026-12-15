@@ -1136,18 +1136,61 @@ export class ProviderExecutor {
   #router: ProviderRouter;
   #kill: KillSwitch;
   #buffer: ReplayBuffer<unknown>;
-  #sequence = 0;
+  #sequence: number;
   #clockSkewMs: number;
   #now: () => number;
-  constructor(router: ProviderRouter, kill: KillSwitch, buffer = new ReplayBuffer<unknown>(60_000), options: { now?: () => number; clockSkewMs?: number } = {}) {
+  #results = new Map<string, { result: RouterDispatchResult; expiresAt: number }>();
+  #resultTtlMs: number;
+  #vaultDeltaHandler?: (providerId: string, delta: Record<string, unknown>, sequence: number) => Promise<boolean>;
+  constructor(router: ProviderRouter, kill: KillSwitch, buffer = new ReplayBuffer<unknown>(60_000), options: { now?: () => number; clockSkewMs?: number; initialSequence?: number; resultTtlMs?: number; vaultDeltaHandler?: (providerId: string, delta: Record<string, unknown>, sequence: number) => Promise<boolean> } = {}) {
     this.#router = router; this.#kill = kill; this.#kill.useDeadLetterQueue(router.deadLetters); this.#buffer = buffer; this.#now = options.now ?? Date.now; this.#clockSkewMs = options.clockSkewMs ?? 5 * 60_000;
+    this.#sequence = options.initialSequence ?? 0; this.#resultTtlMs = options.resultTtlMs ?? 24 * 60 * 60_000; this.#vaultDeltaHandler = options.vaultDeltaHandler;
+    if (!Number.isSafeInteger(this.#sequence) || this.#sequence < 0 || !Number.isSafeInteger(this.#resultTtlMs) || this.#resultTtlMs < 60_000) throw new Error("Invalid provider executor recovery settings");
   }
-  async receive(envelope: SignedTaskEnvelope, sharedSecret: Uint8Array): Promise<RouterDispatchResult | { status: "killed" | "rejected" }> {
+  get lastSequence(): number { return this.#sequence; }
+  get idempotencyKeys(): string[] { this.#pruneResults(); return [...this.#results.keys()]; }
+  exportIdempotencyResults(): Array<{ taskId: string; result: RouterDispatchResult; expiresAt: number }> {
+    this.#pruneResults();
+    return [...this.#results.entries()].map(([taskId, value]) => ({ taskId, ...structuredClone(value) }));
+  }
+  restoreIdempotencyResults(entries: Array<{ taskId: string; result: RouterDispatchResult; expiresAt: number }>): void {
+    if (!Array.isArray(entries) || entries.length > 10_000) throw new Error("Invalid executor idempotency restore payload");
+    this.#results.clear();
+    for (const entry of entries) {
+      if (!entry.taskId || !Number.isFinite(entry.expiresAt) || !entry.result || !["completed", "queued", "blocked", "failed", "approval_required"].includes(entry.result.status)) throw new Error("Invalid executor idempotency record");
+      if (entry.expiresAt > this.#now()) this.#results.set(entry.taskId, { result: structuredClone(entry.result), expiresAt: entry.expiresAt });
+    }
+  }
+  #pruneResults(): void {
+    const now = this.#now();
+    for (const [id, item] of this.#results) if (item.expiresAt <= now) this.#results.delete(id);
+    while (this.#results.size > 10_000) this.#results.delete(this.#results.keys().next().value as string);
+  }
+  async receive(envelope: SignedTaskEnvelope, sharedSecret: Uint8Array): Promise<RouterDispatchResult | { status: "killed" | "rejected" | "vault-delta-applied" }> {
     if (!verifyEnvelope(envelope, sharedSecret)) return { status: "rejected" };
-    // A kill envelope bypasses normal task ordering/queue admission but still requires a valid HMAC.
-    if (envelope.kind === "kill") { this.#kill.activate("signed-remote-kill"); return { status: "killed" }; }
-    if (this.#kill.active || envelope.kind !== "task" || envelope.sequence <= this.#sequence) return { status: "rejected" };
-    if (Math.abs(this.#now() - envelope.timestamp) > this.#clockSkewMs) return { status: "rejected" };
+    // Kill signals have priority over normal task ordering and admission.
+    if (envelope.kind === "kill") {
+      if (Math.abs(this.#now() - envelope.timestamp) > this.#clockSkewMs) return { status: "rejected" };
+      this.#sequence = Math.max(this.#sequence, envelope.sequence);
+      this.#kill.activate("signed-remote-kill");
+      return { status: "killed" };
+    }
+    if (this.#kill.active || envelope.sequence <= this.#sequence || Math.abs(this.#now() - envelope.timestamp) > this.#clockSkewMs) return { status: "rejected" };
+    if (envelope.kind === "vault-delta") {
+      const delta = envelope.payload;
+      if (!this.#vaultDeltaHandler || !delta || typeof delta !== "object" || Array.isArray(delta)) return { status: "rejected" };
+      const value = delta as Record<string, unknown>;
+      if (value.algorithm !== "aes-256-gcm" || value.version !== 1 || value.sequence !== envelope.sequence || typeof value.iv !== "string" || typeof value.ciphertext !== "string" || typeof value.tag !== "string") return { status: "rejected" };
+      const applied = await this.#vaultDeltaHandler(envelope.providerId, value, envelope.sequence);
+      if (!applied) return { status: "rejected" };
+      this.#sequence = envelope.sequence;
+      this.#buffer.push(envelope.sequence, envelope);
+      return { status: "vault-delta-applied" };
+    }
+    if (envelope.kind !== "task") return { status: "rejected" };
+    this.#pruneResults();
+    const cached = this.#results.get(envelope.taskId);
+    if (cached) return structuredClone(cached.result);
     if (!envelope.payload || typeof envelope.payload !== "object") return { status: "rejected" };
     const payload = envelope.payload as BrainTask;
     if (payload.id !== envelope.taskId || payload.policyVersion !== envelope.policyVersion || payload.providerId !== envelope.providerId || promptHash(payload.prompt) !== envelope.promptHash) return { status: "rejected" };
@@ -1156,8 +1199,12 @@ export class ProviderExecutor {
     this.#sequence = envelope.sequence;
     this.#buffer.push(envelope.sequence, envelope);
     const signal = this.#kill.register(envelope.taskId, envelope.providerId, { task: payload, capabilityMap: brain.capabilityMap });
-    try { return await this.#router.dispatch({ ...payload, signal }); }
-    finally { this.#kill.complete(envelope.taskId); }
+    try {
+      const result = await this.#router.dispatch({ ...payload, signal });
+      this.#results.set(envelope.taskId, { result: structuredClone(result), expiresAt: this.#now() + this.#resultTtlMs });
+      this.#pruneResults();
+      return result;
+    } finally { this.#kill.complete(envelope.taskId); }
   }
   replayAfter(sequence: number): { expired: boolean; items: unknown[] } { return this.#buffer.replayAfter(sequence); }
 }
