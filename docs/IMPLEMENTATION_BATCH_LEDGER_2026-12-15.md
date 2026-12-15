@@ -70,3 +70,12 @@ No merge, production deployment, live provider call, production database mutatio
 - Production verification run #1865: all 11 jobs succeeded, including build, typecheck, all four unit-test shards, script tests, migration rehearsal, dependency diagnostic and interface inventory.
 - Candidate browser run #1531: Chromium, Chromium transitions, WebKit layout and 200% zoom all succeeded.
 - Scope: authenticated owner-scoped receipts, structured unauthenticated 401 handling, same-origin and payload validation. The reported production runtime error cluster remains unresolved in live production until an authorized merge/deployment; this session did not deploy.
+
+### Batch: visual guardrail regression repair
+- PR: #110 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/110
+- Branch: `test/visual-accessibility-axe-ci-2026-12-14`
+- Commit: `cc7169573b1d6b8734f5d9e82d983aec42642ded`.
+- File: `scripts/visual/accessibility-guardrails.test.mjs`.
+- Repair: replace a stale source-text assertion that expected inline `new URL(route.request().url()).origin` with assertions for the actual implementation: parse `request.url()` once and compare `url.origin` with the audit origin. The actual route interceptor continues to abort cross-origin requests.
+- Exact-head CI: pending at checkpoint.
+- Separate production audit blocker: the strict read-only audit intentionally blocks `/api/auth/get-session` and `/api/mind/session`; no authenticated read-only test session was supplied. Its artifact reports zero verified states and a workspace-selector timeout. This is recorded as unverified/blocked, not passed. Do not weaken read-only protections or use live credentials without authorization.
