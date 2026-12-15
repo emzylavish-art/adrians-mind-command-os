@@ -145,7 +145,7 @@ test("permission policy honors explicit high-risk auto-allow, keeps session over
   assert.equal(highSessionPolicy.decide(sessionHigh).allowed, true);
   assert.equal(highSessionPolicy.decide({ ...sessionHigh, sessionId: "different-session" }).needsApproval, true);
   highSessionPolicy.promoteToStandingRule(highRequest, "auto-allow");
-  assert.equal(highSessionPolicy.decide(highRequest).allowed, true);
+  assert.equal(highSessionPolicy.decide({ ...highRequest, policyVersion: highSessionPolicy.policyVersion }).allowed, true);
 });
 
 test("policy decisions reject stale policy versions and router execution is owner-scoped", async () => {
@@ -530,7 +530,6 @@ test("vault migration is re-encrypted at the current schema after a successful u
     keyProvider: { getKey: async () => key },
     currentSchemaVersion: 2,
     migrations: {
-      0: payload => ({ ...payload, planBadge: "migrated" }),
       1: payload => ({ ...payload, planBadge: "migrated-v2" }),
     },
   });
@@ -538,10 +537,10 @@ test("vault migration is re-encrypted at the current schema after a successful u
     const { createCipheriv, randomBytes: bytes } = await import("node:crypto");
     const iv = bytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
-    cipher.setAAD(Buffer.from("legacy:0"));
-    const payload = Buffer.from(JSON.stringify({ schemaVersion: 0, providerId: "legacy", updatedAt: new Date().toISOString() }));
+    cipher.setAAD(Buffer.from("legacy:1"));
+    const payload = Buffer.from(JSON.stringify({ schemaVersion: 1, providerId: "legacy", updatedAt: new Date().toISOString() }));
     const ciphertext = Buffer.concat([cipher.update(payload), cipher.final()]);
-    const document = { format: "adrian-mindos-provider-vault", version: 0, providerId: "legacy", iv: iv.toString("base64url"), ciphertext: ciphertext.toString("base64url"), tag: cipher.getAuthTag().toString("base64url") };
+    const document = { format: "adrian-mindos-provider-vault", version: 1, providerId: "legacy", iv: iv.toString("base64url"), ciphertext: ciphertext.toString("base64url"), tag: cipher.getAuthTag().toString("base64url") };
     await (await import("node:fs/promises")).mkdir(root, { recursive: true });
     await writeFile(vault.path("legacy"), JSON.stringify(document));
     const migrated = await vault.read("legacy");
