@@ -8,6 +8,9 @@ const nuance = read("../../src/components/mind/nuance-call.tsx");
 const styles = read("../../src/components/mind/visual-system.css");
 const destinations = read("./destinations.mjs");
 const audit = read("./audit.mjs");
+const workspaceNav = read("../../src/lib/mind/workspace-nav.ts");
+const intentCatalog = read("../../src/lib/intent/catalog.ts");
+const transitions = read("./transition-fixtures.mjs");
 
 function luminance(hex) {
   const values = hex.match(/[a-f0-9]{2}/gi).map((value) => parseInt(value, 16) / 255).map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
@@ -72,6 +75,19 @@ test("visual audit records console, page, request and HTTP response failures", (
   assert.match(audit, /page\.on\("console"/);
   assert.match(audit, /page\.on\("requestfailed"/);
   assert.match(audit, /page\.on\("response"/);
+});
+
+
+test("Research workspace and Research website remain distinct destinations", () => {
+  assert.ok(command.includes('id: "research-website", label: "Research website"'));
+  assert.ok(workspaceNav.includes('label: "Research website"'));
+  assert.ok(intentCatalog.includes('link.href === "/research" ? []'));
+});
+
+test("visual transition screenshots wait for settled animations and paint", () => {
+  assert.match(transitions, /async function waitForVisualSettled\(page\)/);
+  assert.match(transitions, /document\.getAnimations\(\)/);
+  assert.match(transitions, /visualSettled: true/);
 });
 
 test("Help destination matches the rendered Help center heading", () => {
