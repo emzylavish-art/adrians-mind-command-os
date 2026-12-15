@@ -85,6 +85,8 @@ class ProviderVaultStore(
         require(validProviderId(providerId)) { "Invalid provider id" }
         authenticate(null, "Authenticate to remove the $providerId provider vault")
         file(providerId).takeIf { it.exists() }?.delete()
+        val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+        store.deleteEntry("adrians-mindos.provider.$providerId")
     }
 
     private suspend fun authenticate(cipher: Cipher?, reason: String): Cipher? {
