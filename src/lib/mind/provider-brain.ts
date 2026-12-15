@@ -1404,6 +1404,7 @@ export class ProviderBrainRuntime {
     await Promise.all(this.brains.map(async brain => { await brain.sleep(); this.audit.append({ providerId: brain.id, kind: "provider-sleep", payload: { state: brain.sessionState } }); }));
   }
   async destroyAll(): Promise<void> {
+    if (!this.killSwitch.active) this.killSwitch.activate("runtime-destroy");
     await Promise.all(this.brains.map(async brain => { await brain.destroy(); this.audit.append({ providerId: brain.id, kind: "provider-destroy", payload: { vaultPreserved: true } }); }));
   }
 }
