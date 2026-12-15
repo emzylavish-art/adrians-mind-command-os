@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import {
   analyzeWorkspaceFrontier,
   applySignalFeedback,
@@ -27,6 +27,10 @@ import {
 } from "./frontier-phase2-panels";
 import { FrontierPhase3Lab } from "./frontier-phase3-panels";
 import { FrontierScienceSpine } from "./frontier-science-panels";
+import { FrontierWorkflowDag } from "./frontier-workflow-dag";
+import { FrontierArenaPanel } from "./frontier-arena-panel";
+import { FrontierSovereigntyPanel } from "./frontier-sovereignty-panel";
+import { FRONTIER_TAB_EVENT } from "./os-shell-events";
 import { OsShellRail } from "./os-shell-rail";
 
 function badgeTone(sev: "info" | "warn" | "critical" | "support" | "caution" | "block"): string {
@@ -36,16 +40,19 @@ function badgeTone(sev: "info" | "warn" | "critical" | "support" | "caution" | "
   return "border-sky-500/30 bg-sky-500/10 text-sky-200";
 }
 
-type TabId = "signals" | "graph" | "twin" | "blueprint" | "council" | "timeline" | "lab" | "science";
+type TabId = "signals" | "graph" | "twin" | "blueprint" | "council" | "timeline" | "lab" | "science" | "workflows" | "arena" | "sovereignty";
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "signals", label: "Signals & Goals" },
   { id: "graph", label: "Knowledge Graph" },
   { id: "twin", label: "Digital Twin" },
   { id: "blueprint", label: "Blueprints" },
+  { id: "workflows", label: "Workflows DAG" },
   { id: "council", label: "Decision Council" },
+  { id: "arena", label: "Model Arena" },
   { id: "timeline", label: "Timeline" },
   { id: "lab", label: "Intelligence Lab" },
   { id: "science", label: "Scientific Spine" },
+  { id: "sovereignty", label: "Sovereignty & Brief" },
 ];
 
 export function FrontierObservatory({
@@ -58,6 +65,24 @@ export function FrontierObservatory({
   ownerId?: string | null;
 }) {
   const [tab, setTab] = useState<TabId>("signals");
+  useEffect(() => {
+    const valid = new Set<string>(TABS.map((t) => t.id));
+    try {
+      const queued = sessionStorage.getItem("adrian:frontier-jump-tab");
+      if (queued && valid.has(queued)) {
+        sessionStorage.removeItem("adrian:frontier-jump-tab");
+        setTab(queued as TabId);
+      }
+    } catch {
+      // storage unavailable
+    }
+    const onTab = (e: Event) => {
+      const next = (e as CustomEvent<{ tab?: string }>).detail?.tab;
+      if (next && valid.has(next)) setTab(next as TabId);
+    };
+    window.addEventListener(FRONTIER_TAB_EVENT, onTab);
+    return () => window.removeEventListener(FRONTIER_TAB_EVENT, onTab);
+  }, []);
   const [capturedNow] = useState(() => new Date().toISOString());
   const [focusId, setFocusId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState(() => loadSignalFeedback(ownerId));
@@ -442,6 +467,9 @@ export function FrontierObservatory({
 
       {tab === "lab" && <FrontierPhase3Lab ws={ws} />}
       {tab === "science" && <FrontierScienceSpine ws={ws} />}
+      {tab === "workflows" && <FrontierWorkflowDag />}
+      {tab === "arena" && <FrontierArenaPanel />}
+      {tab === "sovereignty" && <FrontierSovereigntyPanel ws={ws} ownerId={ownerId} />}
     </div>
   );
 }

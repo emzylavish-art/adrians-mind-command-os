@@ -1,4 +1,4 @@
-import { Contrast, GitCompareArrows, Layers3, Microscope, Search } from "lucide-react";
+import { Contrast, Download, GitCompareArrows, Layers3, Microscope, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { NexusState } from "@/lib/mind/dashboard/nexus-data";
 import { openOsCommandPalette } from "../os-shell-events";
@@ -15,6 +15,7 @@ type Props = {
   onToggleContrast: () => void;
   onToggleDense: () => void;
   onOpenCausalDiag: () => void;
+  onExportBrief?: () => void;
 };
 
 const STATE_ORDER: Array<{ key: NexusState; label: string; color: string }> = [
@@ -36,6 +37,7 @@ export function NexusPulseRibbon({
   onToggleContrast,
   onToggleDense,
   onOpenCausalDiag,
+  onExportBrief,
 }: Props) {
   const [delta, setDelta] = useState<{ total: number; attention: number; observed: number } | null>(null);
   const [showDiff, setShowDiff] = useState(true);
@@ -127,6 +129,18 @@ export function NexusPulseRibbon({
           <Microscope size={13} aria-hidden="true" />
           <span>Diagnose</span>
         </button>
+        {onExportBrief && (
+          <button
+            type="button"
+            className="nexus-pulse-btn"
+            onClick={onExportBrief}
+            title="Download vector brief snapshot of current evidence counts (SVG)"
+            data-testid="nexus-export-brief"
+          >
+            <Download size={13} aria-hidden="true" />
+            <span>Export</span>
+          </button>
+        )}
         <button
           type="button"
           className="nexus-pulse-btn"

@@ -1185,3 +1185,153 @@
     box-shadow: none;
   }
 }
+
+/* === Command Nexus 4.0: Polar Radar Minimap, 24h Scrubber, Split Deck & Daylight Theme === */
+.nexus-minimap {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  z-index: 6;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 14px;
+  border: 1px solid rgba(125, 211, 252, 0.25);
+  background: rgba(4, 8, 20, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.nexus-minimap-blip {
+  cursor: pointer;
+  outline: none;
+}
+
+.nexus-minimap-blip:focus-visible circle {
+  stroke: #ffffff;
+  stroke-width: 1.8;
+}
+
+.nexus-minimap-label {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: #93c5fd;
+}
+
+.nexus-scrubber {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 255, 0.2);
+  background: linear-gradient(120deg, rgba(12, 18, 40, 0.86), rgba(8, 12, 26, 0.94));
+}
+
+.nexus-scrubber-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.nexus-root .nexus-scrubber-btn,
+.nexus-root .nexus-scrubber-speed {
+  min-height: 28px;
+  min-width: 28px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  font-size: 10px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.nexus-scrubber-track {
+  flex: 1;
+  min-width: 80px;
+  display: flex;
+  align-items: center;
+}
+
+.nexus-scrubber-track input[type="range"] {
+  width: 100%;
+  accent-color: #67e8f9;
+  cursor: pointer;
+}
+
+.nexus-scrubber-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 10px;
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nexus-split-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.nexus-split-analytics {
+  max-height: 640px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+html[data-adrian-theme="daylight"] .nexus-root {
+  background: linear-gradient(180deg, #e8edf5 0%, #f1f5f9 100%);
+  color: #0f172a;
+  --nx-panel: #ffffff;
+  --nx-border: rgba(15, 23, 42, 0.14);
+  --nx-text: #0f172a;
+  --nx-muted: #475569;
+}
+
+html[data-adrian-theme="daylight"] .nexus-panel,
+html[data-adrian-theme="daylight"] .nexus-header,
+html[data-adrian-theme="daylight"] .nexus-pulse-ribbon,
+html[data-adrian-theme="daylight"] .nexus-toolbar,
+html[data-adrian-theme="daylight"] .nexus-scrubber,
+html[data-adrian-theme="daylight"] .nexus-stat {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+html[data-adrian-theme="daylight"] .nexus-stat strong {
+  background: none;
+  color: #0f172a;
+}
+
+html[data-adrian-theme="daylight"] .nexus-root .nexus-heading h1,
+html[data-adrian-theme="daylight"] .nexus-root .nexus-panel h2,
+html[data-adrian-theme="daylight"] .nexus-root .nexus-panel h3,
+html[data-adrian-theme="daylight"] .nexus-record-title {
+  color: #0f172a !important;
+}
+
+html[data-adrian-theme="daylight"] .nexus-root button,
+html[data-adrian-theme="daylight"] .nexus-select select {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #0f172a;
+}
+
+@container nexus (max-width: 1100px) {
+  .nexus-split-deck {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container nexus (max-width: 700px) {
+  .nexus-minimap {
+    display: none;
+  }
+}

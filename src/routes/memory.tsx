@@ -13,14 +13,16 @@ function MemoryPage() {
   if (error) return <main role="alert" className="p-6">{error} <button onClick={() => window.location.reload()}>Retry verification</button></main>;
   if (isPending || !ready) {
     return (
-      <main className="min-h-screen bg-bg p-6 text-fg">
-        <a
-          href="/"
-          className="inline-flex min-h-11 items-center justify-center rounded-panel border border-line px-4 text-sm"
-        >
-          Back to Chat
-        </a>
-        <p className="mt-4 text-sm text-muted">Loading local workspace…</p>
+      <main className="min-h-screen bg-bg text-fg">
+        <div className="mx-auto max-w-5xl px-4 py-4 md:px-6 space-y-4" role="status" aria-label="Loading memory workspace">
+          <OsShellRail active="memory" />
+          <div className="os-skeleton h-28 w-full" />
+          <div className="os-skeleton h-36 w-full" />
+          <div className="grid gap-2 md:grid-cols-2">
+            <div className="os-skeleton h-24 w-full" />
+            <div className="os-skeleton h-24 w-full" />
+          </div>
+        </div>
       </main>
     );
   }

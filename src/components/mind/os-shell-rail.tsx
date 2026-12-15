@@ -1,8 +1,15 @@
 import { Link } from "@tanstack/react-router";
-import { Compass, Cpu, LayoutDashboard, MessageSquare, Search, Users, Zap } from "lucide-react";
+import { Compass, Cpu, LayoutDashboard, MessageSquare, Palette, Search, Users, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
-import { openOsCommandPalette } from "./os-shell-events";
+import { applyOsTheme, openOsCommandPalette, readOsTheme, type OsThemeMode } from "./os-shell-events";
 import "./os-shell-rail.css";
+
+const THEME_ORDER: OsThemeMode[] = ["obsidian", "graphite", "daylight"];
+const THEME_LABELS: Record<OsThemeMode, string> = {
+  obsidian: "Obsidian Deep",
+  graphite: "Graphite Studio",
+  daylight: "Titanium Daylight",
+};
 
 export type OsRouteKey = "chat" | "dashboard" | "frontier" | "memory" | "research" | "personas" | "explore";
 
@@ -23,7 +30,11 @@ const ITEMS: Array<{
 
 export function OsShellRail({ active }: { active: OsRouteKey }) {
   const [clock, setClock] = useState("");
+  const [theme, setTheme] = useState<OsThemeMode>("obsidian");
   useEffect(() => {
+    const saved = readOsTheme();
+    setTheme(saved);
+    applyOsTheme(saved);
     const format = () => {
       const now = new Date();
       setClock(now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) + " UTC");
@@ -32,6 +43,12 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
     const id = window.setInterval(format, 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  const cycleTheme = () => {
+    const next = THEME_ORDER[(THEME_ORDER.indexOf(theme) + 1) % THEME_ORDER.length];
+    setTheme(next);
+    applyOsTheme(next);
+  };
 
   return (
     <nav className="os-shell-rail" aria-label="Adrian's Mind OS navigation" data-testid="os-shell-rail">
@@ -60,6 +77,17 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
         })}
       </div>
       <div className="os-shell-meta">
+        <button
+          type="button"
+          className="os-shell-cmdk"
+          onClick={cycleTheme}
+          title={`Theme: ${THEME_LABELS[theme]} (click to cycle)`}
+          aria-label={`Switch theme, current ${THEME_LABELS[theme]}`}
+          data-testid="os-rail-theme"
+        >
+          <Palette size={11} aria-hidden="true" />
+          <span className="os-shell-theme-label">{theme}</span>
+        </button>
         <button
           type="button"
           className="os-shell-cmdk"
