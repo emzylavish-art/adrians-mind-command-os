@@ -108,3 +108,38 @@ export class AndroidWebViewProviderVaultBridge {
     await this.#call("remove", providerId);
   }
 }
+
+
+export interface ProviderBrainNativeVaultStore {
+  read(providerId: string): Promise<string>;
+  write(providerId: string, json: string): Promise<void>;
+  remove(providerId: string): Promise<void>;
+}
+
+export async function initializeOrUnlockProviderBrainVault(
+  store: ProviderBrainNativeVaultStore,
+  ownerId: string,
+  now: () => number = Date.now,
+): Promise<{ providerId: string; created: boolean }> {
+  if (!ownerId.trim()) throw new Error("An authenticated owner is required for the native provider vault.");
+  if (!globalThis.crypto?.subtle) throw new Error("Secure owner-scoped vault identifiers require WebCrypto.");
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(ownerId));
+  const ownerTag = Array.from(new Uint8Array(digest).slice(0, 12), byte => byte.toString(16).padStart(2, "0")).join("");
+  const providerId = `owner-${ownerTag}-runtime`;
+  try {
+    const existing = JSON.parse(await store.read(providerId)) as { schemaVersion?: unknown; purpose?: unknown };
+    if (existing.schemaVersion !== 1 || existing.purpose !== "provider-brain-runtime") {
+      throw new Error("An existing provider vault has an unsupported payload. It was preserved without modification.");
+    }
+    return { providerId, created: false };
+  } catch (error) {
+    const message = error instanceof Error ? error.message.toLowerCase() : "";
+    if (!message.includes("does not exist")) throw error;
+  }
+  await store.write(providerId, JSON.stringify({
+    schemaVersion: 1,
+    purpose: "provider-brain-runtime",
+    createdAt: new Date(now()).toISOString(),
+  }));
+  return { providerId, created: true };
+}
