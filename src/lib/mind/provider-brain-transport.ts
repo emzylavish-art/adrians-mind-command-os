@@ -1,4 +1,4 @@
-import { ReplayBuffer, signEnvelope, type SignedTaskEnvelope, type BrainTask } from "./provider-brain.ts";
+import { promptHash, ReplayBuffer, signEnvelope, type SignedTaskEnvelope, type BrainTask } from "./provider-brain.ts";
 
 export interface ProviderSocketEvent { type: "open" | "message" | "close" | "error"; data?: unknown }
 export interface ProviderSocket {
@@ -109,16 +109,16 @@ export class ProviderWebSocketTransport {
   }
 
   sendTask(task: BrainTask, capabilityMapSnapshotId: string): SignedTaskEnvelope {
-    return this.#send("task", { taskId: task.id, providerId: task.providerId ?? "", promptHash: createPromptHash(task.prompt), capabilityMapSnapshotId, policyVersion: task.policyVersion, payload: task });
+    return this.#send("task", { taskId: task.id, providerId: task.providerId ?? "", promptHash: promptHash(task.prompt), capabilityMapSnapshotId, policyVersion: task.policyVersion, payload: task });
   }
 
   sendKill(taskId: string, providerId: string, policyVersion: number, capabilityMapSnapshotId: string): SignedTaskEnvelope {
-    return this.#send("kill", { taskId, providerId, promptHash: createPromptHash("KILL"), capabilityMapSnapshotId, policyVersion, payload: { reason: "owner-emergency-stop" } });
+    return this.#send("kill", { taskId, providerId, promptHash: promptHash("KILL"), capabilityMapSnapshotId, policyVersion, payload: { reason: "owner-emergency-stop" } });
   }
 
   sendVaultDelta(input: { taskId: string; providerId: string; policyVersion: number; capabilityMapSnapshotId: string; delta: EncryptedVaultDelta }): SignedTaskEnvelope {
     if (input.delta.algorithm !== "aes-256-gcm" || input.delta.version !== 1 || input.delta.sequence !== this.#sequence + 1) throw new Error("Vault delta must be encrypted and use the next transport sequence");
-    return this.#send("vault-delta", { taskId: input.taskId, providerId: input.providerId, promptHash: createPromptHash("VAULT-DELTA"), capabilityMapSnapshotId: input.capabilityMapSnapshotId, policyVersion: input.policyVersion, payload: input.delta });
+    return this.#send("vault-delta", { taskId: input.taskId, providerId: input.providerId, promptHash: promptHash("VAULT-DELTA"), capabilityMapSnapshotId: input.capabilityMapSnapshotId, policyVersion: input.policyVersion, payload: input.delta });
   }
 
   close(): void {
@@ -130,13 +130,3 @@ export class ProviderWebSocketTransport {
   }
 }
 
-function createPromptHash(prompt: string): string {
-  // The envelope signer receives a deterministic SHA-256 digest without exposing prompt text in metadata.
-  return createHashValue(prompt);
-}
-function createHashValue(value: string): string {
-  // Web Crypto is not required by the host adapter; this helper is replaced at build time by the shared hash contract.
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
-  return (hash >>> 0).toString(16).padStart(8, "0").repeat(8);
-}
