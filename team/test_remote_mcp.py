@@ -192,5 +192,37 @@ class RemoteMCPConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "aggregate limit"):
                 remote_mcp._remote_tools("https://example.com/mcp", None, 5)
 
+    def test_post_rejects_deeply_nested_request_before_network_dispatch(self):
+        payload = {}
+        cursor = payload
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with patch.object(remote_mcp.urllib.request, "build_opener") as opener:
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "not valid JSON data"):
+                remote_mcp._post("https://example.com/mcp", None, payload)
+            opener.assert_not_called()
+
+    def test_call_rejects_deeply_nested_arguments_before_remote_discovery(self):
+        arguments = {}
+        cursor = arguments
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with patch.object(remote_mcp, "_server") as server:
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "valid JSON data"):
+                remote_mcp.call_tool("demo", "read", arguments)
+            server.assert_not_called()
+
+    def test_tool_descriptor_rejects_deeply_nested_schema(self):
+        schema = {"type": "object", "properties": {}}
+        cursor = schema["properties"]
+        for _ in range(1_500):
+            cursor["nested"] = {"type": "object", "properties": {}}
+            cursor = cursor["nested"]["properties"]
+        with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "not valid JSON data"):
+            remote_mcp._tool_fingerprint(self._descriptor(schema=schema))
+
+
 if __name__ == "__main__":
     unittest.main()
