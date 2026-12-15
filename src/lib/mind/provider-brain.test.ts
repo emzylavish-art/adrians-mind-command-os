@@ -22,6 +22,10 @@ import {
   ProviderRouter,
   ProviderBrainRuntime,
   ProvisionalReviewLedger,
+  ProvisionalReviewNotificationService,
+  StaticShadowDiffVerifier,
+  TestRunnerDiffVerifier,
+  VerifierTransitionTracker,
   BrainScheduler,
   PROVIDER_ADDITION_CHECKLIST,
   ReplayBuffer,
@@ -387,10 +391,28 @@ test("shadow verifier marks structural checks, fails broken imports, and leaves 
   const unverified = verifier.verify({ files: [{ path: "new.rs", language: "rust", contents: "fn main() {}" }], repositoryFiles: ["new.rs"] });
   assert.equal(unverified.status, "unverified");
   const workspaceEvents: string[] = [];
-  const applied = await verifyAndApplyDiff({ files: [{ path: "src/new.ts", language: "ts", contents: "import-ok" }], repositoryFiles: ["src/new.ts", "src/known.ts"], testCommand: "npm test", shadow: verifier, realVerifierAvailable: false, workspace: { applyToWorkingCopy: async () => { workspaceEvents.push("apply-working-copy"); }, runTests: async () => { workspaceEvents.push("tests"); return { ok: true, output: "pass" }; } } });
+  const reviewLedger = new ProvisionalReviewLedger();
+  const deadLetters = new DeadLetterQueue();
+  const audit = new CompressedAuditLog();
+  const transitionTracker = new VerifierTransitionTracker();
+  const brain = makeBrain("mock");
+  await brain.wake();
+  const workspace = {
+    applyToWorkingCopy: async () => { workspaceEvents.push("apply-working-copy"); },
+    runTests: async () => { workspaceEvents.push("tests"); return { ok: true, output: "pass" }; },
+    discardWorkingCopy: async () => { workspaceEvents.push("discard-working-copy"); },
+  };
+  const applied = await verifyAndApplyDiff({
+    files: [{ path: "src/new.ts", language: "ts", contents: "import-ok" }],
+    repositoryFiles: ["src/new.ts", "src/known.ts"], testCommand: "npm test",
+    shadow: new StaticShadowDiffVerifier(verifier), workspace, task: task(), providerId: "mock",
+    capabilityMap: brain.capabilityMap, reviewLedger, deadLetters, audit, transitionTracker, now: Date.parse("2026-12-15T12:00:00.000Z"),
+  });
   assert.equal(applied.status, "provisional-complete");
   assert.deepEqual(workspaceEvents, ["apply-working-copy"]);
   assert.deepEqual(applied.permittedTargets, ["local", "staging"]);
+  assert.equal(reviewLedger.dailyDigest(Date.parse("2026-12-15T12:00:00.000Z")).length, 1);
+  assert.equal(deadLetters.list().length, 0);
 });
 
 test("shadow-verifier provisional work appears in daily digests and blocks after seven unreviewed days", () => {
@@ -405,10 +427,10 @@ test("shadow-verifier provisional work appears in daily digests and blocks after
   ledger.markReviewed("provisional-1", "passed-real-verifier", now + 60_000);
   assert.equal(ledger.releaseDecision("provisional-1").allowed, true);
   ledger.markReviewed("unverified-1", "passed-real-verifier", now + 60_000);
-  assert.equal(ledger.releaseDecision("unverified-1").allowed, false);
+  assert.equal(ledger.releaseDecision("unverified-1").allowed, true);
   const restored = new ProvisionalReviewLedger();
   restored.restoreState(ledger.exportState());
-  assert.equal(restored.dailyDigest(now + 60_000).length, 2);
+  assert.equal(restored.dailyDigest(now + 60_000).length, 0, "real-verifier-passed tasks are no longer provisional");
 });
 
 test("kill switch aborts registered work and preserves task state for manual recovery", () => {
