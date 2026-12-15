@@ -111,7 +111,7 @@ class ProviderVaultStore(
             val callback = object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     preferences.edit().putInt(FAILURE_KEY, 0).remove(LOCK_KEY).apply()
-                    continuation.resume(result.cryptoObject?.cipher)
+                    if (continuation.isActive) continuation.resume(result.cryptoObject?.cipher)
                 }
 
                 override fun onAuthenticationFailed() {
