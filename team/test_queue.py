@@ -375,5 +375,16 @@ class DurableQueueTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "event details exceeded"):
                 agent_queue.record_event(conn, queued["id"], queued["trace_id"], "oversized", {"data": "x" * agent_queue.MAX_EVENT_DETAILS_BYTES})
 
+    def test_enqueue_rejects_deeply_nested_payload_without_persisting_job(self):
+        payload = {}
+        cursor = payload
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with self.assertRaisesRegex(ValueError, "valid JSON data"):
+            agent_queue.enqueue(self.db, "deeply nested", payload)
+        self.assertEqual(agent_queue.list_jobs(self.db), [])
+
+
 if __name__ == "__main__":
     unittest.main()
