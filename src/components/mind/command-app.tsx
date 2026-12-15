@@ -7405,7 +7405,7 @@ ${message.content}`;
           <button
             type="button"
             className="flex h-11 min-h-11 items-center gap-2 rounded-full border border-line px-2"
-            aria-label={`Account menu for ${accountLabel}`}
+            aria-label={accountLabel}
             aria-expanded={accountOpen}
             aria-controls="account-panel"
             onClick={(event) => {
