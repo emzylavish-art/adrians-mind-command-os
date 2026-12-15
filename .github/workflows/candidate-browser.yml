@@ -153,3 +153,20 @@ jobs:
           name: browser-zoom-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/browser-zoom
           if-no-files-found: error
+
+  desktop-relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Run desktop relay failover and Supabase key compatibility tests
+        run: node --test desktop/engines/adrian-agents/relay.test.mjs
