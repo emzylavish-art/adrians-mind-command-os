@@ -5,7 +5,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import remote_mcp
 
@@ -236,7 +236,7 @@ class RemoteMCPConfigTests(unittest.TestCase):
             def read(self, _limit):
                 return raw
 
-        opener = unittest.mock.Mock()
+        opener = Mock()
         opener.open.return_value = Response()
         with patch.object(remote_mcp.urllib.request, "build_opener", return_value=opener):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid JSON"):
