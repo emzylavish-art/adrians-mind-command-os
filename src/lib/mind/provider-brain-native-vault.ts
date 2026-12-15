@@ -70,7 +70,7 @@ export class AndroidWebViewProviderVaultBridge {
   constructor(native?: AndroidProviderVaultJavascriptInterface, target?: AndroidVaultWindow) {
     const browserTarget = target ?? (typeof window !== "undefined" ? window as AndroidVaultWindow : undefined);
     const bridge = native ?? browserTarget?.MindOSProviderVault;
-    if (!browserTarget || !bridge) throw new Error("Native Android provider vault is unavailable; refusing insecure browser storage fallback.");
+    if (!bridge) throw new Error("Native Android provider vault is unavailable; refusing insecure browser storage fallback.");
     this.#target = browserTarget;
     this.#native = bridge;
     this.#previous = browserTarget.__mindOSNativeVaultComplete;
