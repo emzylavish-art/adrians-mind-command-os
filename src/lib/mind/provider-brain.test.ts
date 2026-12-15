@@ -644,3 +644,36 @@ test("scheduled daily ticks do not dispatch the same schedule twice concurrently
   assert.equal(first.length + second.length, 1);
   assert.equal(adapter.calls, 1);
 });
+
+
+test("executor returns cached idempotent results after duplicate delivery and runtime restore", async () => {
+  const adapter = new DryRunBrainAdapter({});
+  const brain = makeBrain("mock", adapter); await brain.wake();
+  const router = new ProviderRouter({ ownerId: "owner-1", brains: [brain], fallbacks: { read: ["mock"] }, costCircuitBreaker: new CostCircuitBreaker({ currency: "USD", dailyCeiling: 10 }) });
+  const kill = new KillSwitch(new CompressedAuditLog());
+  const secret = randomBytes(32);
+  const payload = task({ id: "idempotent-task", providerId: "mock" });
+  const envelope = signEnvelope({ taskId: payload.id, providerId: "mock", promptHash: promptHash(payload.prompt), capabilityMapSnapshotId: brain.capabilityMap.snapshotId, policyVersion: payload.policyVersion, timestamp: Date.now(), sequence: 1, kind: "task", payload }, secret);
+  const executor = new ProviderExecutor(router, kill);
+  assert.equal((await executor.receive(envelope, secret)).status, "completed");
+  assert.equal(adapter.calls, 1);
+  const cached = executor.exportIdempotencyResults();
+  const restored = new ProviderExecutor(router, kill, undefined, { initialSequence: executor.lastSequence });
+  restored.restoreIdempotencyResults(cached);
+  assert.equal((await restored.receive(envelope, secret)).status, "completed");
+  assert.equal(adapter.calls, 1, "duplicate delivery returns the encrypted-state-restored result without re-dispatch");
+  assert.deepEqual(restored.idempotencyKeys, ["idempotent-task"]);
+});
+
+test("executor applies only encrypted, sequence-bound vault deltas through the host handler", async () => {
+  const router = new ProviderRouter({ ownerId: "owner-1", brains: [], fallbacks: {}, costCircuitBreaker: new CostCircuitBreaker({ currency: "USD", dailyCeiling: 10 }) });
+  const kill = new KillSwitch(new CompressedAuditLog());
+  let applied = 0;
+  const executor = new ProviderExecutor(router, kill, undefined, { vaultDeltaHandler: async (_provider, delta, sequence) => { applied++; return delta.sequence === sequence; } });
+  const secret = randomBytes(32);
+  const payload = { algorithm: "aes-256-gcm", version: 1, iv: "iv", ciphertext: "ciphertext", tag: "tag", sequence: 1 };
+  const envelope = signEnvelope({ taskId: "vault-delta", providerId: "openai", promptHash: promptHash("VAULT-DELTA"), capabilityMapSnapshotId: "cap", policyVersion: 1, timestamp: Date.now(), sequence: 1, kind: "vault-delta", payload }, secret);
+  assert.deepEqual(await executor.receive(envelope, secret), { status: "vault-delta-applied" });
+  assert.equal(applied, 1);
+  assert.equal(executor.lastSequence, 1);
+});
