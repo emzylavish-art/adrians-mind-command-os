@@ -718,7 +718,7 @@ test("ProviderBrainRuntime composes owner-scoped brains, router, scheduler, exec
   const result = await runtime.router.dispatch(task({ ownerId: "owner-runtime", id: "runtime-task", providerId: "mock" }));
   assert.equal(result.status, "completed");
   assert.equal(runtime.executor.lastSequence, 0);
-  assert.deepEqual(runtime.audit.replay("runtime-task").map(record => record.kind), ["task-dispatch-request", "provider-dispatch", "task-dispatch-completed"]);
+  assert.deepEqual(runtime.audit.replay("runtime-task").map(record => record.kind), ["task-dispatch-request", "permission-decision", "provider-dispatch", "task-dispatch-completed"]);
   await runtime.sleepAll();
   assert.equal(runtime.brains[0].sessionState, "degraded");
   await runtime.destroyAll();
