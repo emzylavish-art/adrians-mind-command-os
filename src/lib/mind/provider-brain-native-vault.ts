@@ -1,3 +1,5 @@
+import type { ProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
+
 export interface NativeProviderVaultBridge {
   postMessage(message: {
     operation: "read" | "write" | "remove";
@@ -109,8 +111,6 @@ export class AndroidWebViewProviderVaultBridge {
   }
 }
 
-
-import type { ProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
 
 export interface ProviderBrainNativeVaultStore {
   read(providerId: string): Promise<string>;
