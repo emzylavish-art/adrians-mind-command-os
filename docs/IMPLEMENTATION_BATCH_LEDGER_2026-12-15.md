@@ -117,3 +117,9 @@ No merge, production deployment, live provider call, production database mutatio
 - PR #110 now advances to `d730427c8201e140de235e14cfa446fa748936dc`.
 - The first repair commit used over-escaped regular-expression literals and the exact-head script test correctly caught that. The follow-up corrects the regex escaping. This is a second repair, not yet verified; exact-head CI has not appeared in the Actions API at this checkpoint.
 - Production read-only audit remains blocked without an authorized authenticated test session; do not relax its API/auth/WebSocket blocking rules.
+
+### Verified batch: consolidated durable queue and remote MCP approval security
+- PR: #121 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/121
+- Exact head: `cf3cb42c0da7a36b3df906b9cd680ef9bce65034`.
+- Exact-head Agent team/REA #1047, production verification #2045 and candidate browser fixtures #1737 all completed successfully.
+- PR #123 is explicitly stacked on this branch and adds resource ceilings/worker I/O follow-up. Verify combined ancestry and exact-head tests before any integration. No merge/deployment.
