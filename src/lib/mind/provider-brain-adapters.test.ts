@@ -56,3 +56,30 @@ test("adapter rejects non-TLS remote endpoints and never puts credentials in URL
   const adapter = new OfficialProviderApiAdapter({ preset: PROVIDER_API_PRESETS.openai, credentials, fetcher: async url => { assert.equal(new URL(String(url)).search, ""); return response({ data: [{ id: "gpt" }] }); } });
   await adapter.probe();
 });
+
+
+test("Kimi is represented as an official API adapter and Claude Code keeps auth inside its CLI", async () => {
+  assert.equal(PROVIDER_API_PRESETS.kimi.protocol, "openai-compatible");
+  const calls: string[][] = [];
+  const adapter = new (await import("./provider-brain-adapters.ts")).ClaudeCodeCliAdapter({
+    runner: {
+      run: async args => { calls.push(args); return args[0] === "--version" ? { exitCode: 0, stdout: "2.0.0" } : { exitCode: 0, stdout: JSON.stringify({ result: "done" }) }; },
+      authenticationStatus: async () => "authenticated",
+    },
+  });
+  assert.equal((await adapter.probe()).contractValid, true);
+  const result = await adapter.dispatch({ ownerId: "owner", id: "claude-task", providerId: "claude-code", taskType: "code", prompt: "inspect repository", riskTier: "low", sessionId: "s", policyVersion: 1 });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.rawResponse, { result: "done" });
+  assert.ok(calls.some(args => args.includes("-p")));
+  assert.ok(calls.every(args => !args.some(arg => /token|cookie|authorization/i.test(arg))));
+});
+
+test("Claude Code adapter blocks dispatch when its official CLI is not authenticated", async () => {
+  const adapter = new (await import("./provider-brain-adapters.ts")).ClaudeCodeCliAdapter({
+    runner: { run: async () => ({ exitCode: 0, stdout: "2.0.0" }), authenticationStatus: async () => "unauthenticated" },
+  });
+  const probe = await adapter.probe();
+  assert.equal(probe.failureType, "auth-expired");
+  assert.equal(probe.contractValid, false);
+});
