@@ -118,7 +118,9 @@ export class EncryptedProviderRuntimeStore {
         !Array.isArray(snapshot.schedules) || !Array.isArray(snapshot.queuedTasks) || !Array.isArray(snapshot.deadLetters) ||
         !Array.isArray(snapshot.pendingApprovals) || typeof snapshot.auditArchiveBase64 !== "string" ||
         typeof snapshot.killSwitchActive !== "boolean" || !Number.isSafeInteger(snapshot.lastTransportSequence) ||
-        !Array.isArray(snapshot.idempotencyKeys) || !Array.isArray(snapshot.idempotencyResults) || !Array.isArray(snapshot.provisionalReviews)) throw new Error("Invalid provider runtime snapshot payload");
+        !Array.isArray(snapshot.idempotencyKeys) || !Array.isArray(snapshot.idempotencyResults) || !Array.isArray(snapshot.provisionalReviews) ||
+        (snapshot.costCircuit !== undefined && (!snapshot.costCircuit || typeof snapshot.costCircuit !== "object" || !Array.isArray(snapshot.costCircuit.reserved))) ||
+        (snapshot.verifierTransition !== undefined && (!snapshot.verifierTransition || typeof snapshot.verifierTransition !== "object" || !Array.isArray(snapshot.verifierTransition.disagreements)))) throw new Error("Invalid provider runtime snapshot payload");
       return snapshot;
     });
   }
