@@ -823,9 +823,10 @@ export class ProviderRouter {
   #permissions: PermissionPolicyEngine;
   #deadLetters: DeadLetterQueue;
   #approvals: ApprovalLedger;
+  #audit: CompressedAuditLog;
   #queue: BrainTask[] = [];
   #paid = new Set<string>();
-  constructor(input: { ownerId: string; brains: BrainModule[]; fallbacks: Record<string, string[]>; costCircuitBreaker: CostCircuitBreaker; permissions?: PermissionPolicyEngine; deadLetters?: DeadLetterQueue; approvals?: ApprovalLedger; paidProviders?: string[] }) {
+  constructor(input: { ownerId: string; brains: BrainModule[]; fallbacks: Record<string, string[]>; costCircuitBreaker: CostCircuitBreaker; permissions?: PermissionPolicyEngine; deadLetters?: DeadLetterQueue; approvals?: ApprovalLedger; audit?: CompressedAuditLog; paidProviders?: string[] }) {
     if (!input.ownerId.trim()) throw new Error("ProviderRouter requires an authenticated owner context");
     this.#ownerId = input.ownerId;
     this.#brains = new Map(input.brains.map(brain => [brain.id, brain]));
@@ -834,6 +835,7 @@ export class ProviderRouter {
     this.#permissions = input.permissions ?? new PermissionPolicyEngine();
     this.#deadLetters = input.deadLetters ?? new DeadLetterQueue();
     this.#approvals = input.approvals ?? new ApprovalLedger();
+    this.#audit = input.audit ?? new CompressedAuditLog();
     this.#paid = new Set(input.paidProviders ?? []);
   }
   get deadLetters(): DeadLetterQueue { return this.#deadLetters; }
@@ -859,7 +861,12 @@ export class ProviderRouter {
     return results;
   }
   async dispatch(task: BrainTask, options: { skipProviders?: string[]; approvalId?: string; enqueueOnUnavailable?: boolean } = {}): Promise<RouterDispatchResult> {
-    if (task.ownerId !== this.#ownerId) return { status: "blocked", reason: "Task owner does not match the authenticated router owner." };
+    const auditBase = { taskId: task.id, providerId: task.providerId, kind: "task-dispatch-request", payload: { taskType: task.taskType, riskTier: task.riskTier, policyVersion: task.policyVersion, promptHash: promptHash(task.prompt) } };
+    this.#audit.append(auditBase);
+    if (task.ownerId !== this.#ownerId) {
+      this.#audit.append({ taskId: task.id, providerId: task.providerId, kind: "task-dispatch-blocked", payload: { reason: "owner-mismatch" } });
+      return { status: "blocked", reason: "Task owner does not match the authenticated router owner." };
+    }
     const contentCheck = inspectUntrustedText(task.prompt);
     if (contentCheck.detected) return { status: "blocked", reason: "Prompt-injection filter blocked the request." };
     const permission = this.#permissions.decide({ providerId: task.providerId ?? "router", action: task.taskType, tier: task.riskTier, sessionId: task.sessionId, policyVersion: task.policyVersion });
@@ -887,6 +894,7 @@ export class ProviderRouter {
       if (!reservation.allowed) { blockReason = reservation.reason; continue; }
       let settled = false;
       try {
+        this.#audit.append({ taskId: task.id, providerId, kind: "provider-dispatch", payload: { taskType: task.taskType, estimatedCost: estimate.amount, currency: estimate.currency, capabilityMapSnapshotId: map.snapshotId } });
         const result = await this.#mutex.runExclusive(providerId, () => brain.execute({ ...task, providerId, estimatedCost: estimate.amount, currency: estimate.currency }));
         const wasDispatched = !result.rawResponse || typeof result.rawResponse !== "object" || (result.rawResponse as { dispatched?: unknown }).dispatched !== false;
         if (wasDispatched) {
@@ -908,6 +916,7 @@ export class ProviderRouter {
           settled = true;
         }
         if (result.failureType === "unknown" && result.sessionState === "alive") {
+          this.#audit.append({ taskId: task.id, providerId, kind: "task-dispatch-completed", payload: { cost: result.costEstimate, sessionState: result.sessionState } });
           return { status: "completed", providerId, result, ...(reservation.warning ? { warning: reservation.reason } : {}) };
         }
         lastFailure = { provider: providerId, result };
@@ -917,14 +926,19 @@ export class ProviderRouter {
       }
     }
     if (!lastFailure) {
-      if (blockReason) return { status: "blocked", reason: blockReason };
+      if (blockReason) {
+        this.#audit.append({ taskId: task.id, kind: "task-dispatch-blocked", payload: { reason: blockReason } });
+        return { status: "blocked", reason: blockReason };
+      }
       if (options.enqueueOnUnavailable === false) return { status: "queued", reason: "No provider currently has healthy session state and sufficient quota/budget." };
       if (this.#queue.length >= 1000) return { status: "blocked", reason: "Provider task queue is full; the task was not accepted." };
       const { signal: _signal, ...queuedTask } = task;
       this.#queue.push(structuredClone(queuedTask));
+      this.#audit.append({ taskId: task.id, kind: "task-dispatch-queued", payload: { queueDepth: this.#queue.length } });
       return { status: "queued", reason: "No provider currently has healthy session state and sufficient quota/budget." };
     }
     const record = this.#deadLetters.list().at(-1);
+    this.#audit.append({ taskId: task.id, providerId: lastFailure.provider, kind: "task-dispatch-failed", payload: { failureType: lastFailure.result.failureType, deadLetterId: record?.id } });
     return { status: "failed", providerId: lastFailure.provider, result: lastFailure.result, reason: "Every eligible provider failed or was unavailable.", deadLetterId: record?.id };
   }
 }
@@ -1386,7 +1400,7 @@ export class ProviderBrainRuntime {
     this.deadLetters = new DeadLetterQueue(input.now);
     this.permissions = new PermissionPolicyEngine(input.permissionPolicy ?? structuredClone(DEFAULT_PERMISSION_POLICY));
     this.cost = new CostCircuitBreaker({ currency: input.currency, dailyCeiling: input.dailyCeiling, now: input.now, timeZone: input.timeZone });
-    this.router = new ProviderRouter({ ownerId: input.ownerId, brains: this.brains, fallbacks: input.fallbacks, costCircuitBreaker: this.cost, permissions: this.permissions, deadLetters: this.deadLetters, paidProviders: input.paidProviders });
+    this.router = new ProviderRouter({ ownerId: input.ownerId, brains: this.brains, fallbacks: input.fallbacks, costCircuitBreaker: this.cost, permissions: this.permissions, deadLetters: this.deadLetters, audit: this.audit, paidProviders: input.paidProviders });
     this.killSwitch = new KillSwitch(this.audit, this.deadLetters);
     this.scheduler = new BrainScheduler(this.router);
     this.executor = new ProviderExecutor(this.router, this.killSwitch, undefined, { now: input.now, initialSequence: input.sharedSequence, vaultDeltaHandler: input.vaultDeltaHandler });
