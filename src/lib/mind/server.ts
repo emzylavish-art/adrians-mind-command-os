@@ -150,13 +150,17 @@ export const runFleetModelStep = createServerFn({ method: "POST" })
   });
 
 export const workerHealth = createServerFn({ method: "GET" }).handler(async () => {
-  const { readFileSync } = await import("node:fs");
-  let file = null;
-  try {
-    file = JSON.parse(readFileSync(".data/worker-status.json", "utf8")) as { running?: boolean; heartbeatAt?: string };
-  } catch {
-    file = null;
-  }
+  // @deprecated 2026-12-15: direct local-only status read superseded by readWorkerStatusFile(),
+  // which checks mind_worker_heartbeat on Neon and falls back to .data/worker-status.json.
+  // const { readFileSync } = await import("node:fs");
+  // let file = null;
+  // try {
+  //   file = JSON.parse(readFileSync(".data/worker-status.json", "utf8")) as { running?: boolean; heartbeatAt?: string };
+  // } catch {
+  //   file = null;
+  // }
+  const { readWorkerStatusFile } = await import("./worker-heartbeat.server");
+  const file = await readWorkerStatusFile();
   return interpretWorkerHealth(file, Date.now(), 90_000);
 });
 
