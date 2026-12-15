@@ -264,3 +264,6 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #122 PDF popup fixture isolation
 - Commit `5ad33feef03f360d5b14aef604f954c558279a4b` restores the native `window.open` in a `finally` block after the browser-handoff fixture. The prior run's home long-text test failed at the PDF popup because the earlier fixture left `window.open` mocked; chat-composer capture/removal passed.
 - Exact-head production and browser verification is pending.
+
+### PR #105 cancelled browser transition retry
+- Candidate workflow #1821's browser-transition job was cancelled; Chromium fixtures, WebKit and 200% zoom had passed. Re-ran the cancelled job `152524908505` against exact head `ec14b3ff268792dd30d3afc67654c4b114fac3aa`; outcome pending. PR remains draft until transition verification completes.
