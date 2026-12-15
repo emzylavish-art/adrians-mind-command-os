@@ -38,17 +38,17 @@ describe("long text capture", () => {
 
   it("updates composer state only after a successful lossless capture", () => {
     const source = "large prompt ".repeat(900);
-    let file: { name: string; text: string } | null = null;
+    const state: { file: { name: string; text: string } | null } = { file: null };
     let error: string | null = null;
     let notice: string | null = null;
-    const captured = captureAndStageLongTextPaste(source, null, value => { file = value; }, value => { error = value; }, value => { notice = value; });
+    const captured = captureAndStageLongTextPaste(source, null, value => { state.file = value; }, value => { error = value; }, value => { notice = value; });
     assert.equal(captured, true);
-    assert.equal(file?.text, source);
+    assert.equal(state.file?.text, source);
     assert.equal(error, null);
     assert.match(notice ?? "", /characters as pasted-prompt/);
-    const second = captureAndStageLongTextPaste(source, file, value => { file = value; }, value => { error = value; }, value => { notice = value; });
+    const second = captureAndStageLongTextPaste(source, state.file, value => { state.file = value; }, value => { error = value; }, value => { notice = value; });
     assert.equal(second, false);
-    assert.equal(file?.text, source);
+    assert.equal(state.file?.text, source);
     assert.match(error ?? "", /new paste remains in the composer/);
   });
 
