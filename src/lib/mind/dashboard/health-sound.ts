@@ -6,7 +6,6 @@
  * Caps voices, sanitizes freqs, pauses on document.hidden, respects reduced-motion
  * (no new voices; existing fade out). Mute remembered in localStorage.
  */
-import type { Health } from "./types.ts";
 
 export const SOUND_STORAGE_KEY = "dash3d-sound-muted";
 export const MAX_VOICES = 8;

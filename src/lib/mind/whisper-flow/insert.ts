@@ -37,13 +37,10 @@ export function captureInsertTarget(doc: Document = document): InsertTarget {
 function joinWithSpace(before: string, insert: string, after: string): { value: string; caret: number } {
   const text = insert.trim();
   if (!text) return { value: before + after, caret: before.length };
-  let prefix = before;
+  const prefix = before;
   let chunk = text;
   if (prefix && !/\s$/.test(prefix) && !/^[.,!?;:]/.test(chunk)) {
     chunk = ` ${chunk}`;
-  }
-  if (after && !/^\s/.test(after) && !/\s$/.test(chunk)) {
-    // leave space decision to after side — do not force trailing space into insert
   }
   const value = `${prefix}${chunk}${after}`;
   return { value, caret: prefix.length + chunk.length };

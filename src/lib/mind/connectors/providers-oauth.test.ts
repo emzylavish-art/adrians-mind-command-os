@@ -119,7 +119,7 @@ describe("oauth providers beyond notion", () => {
         }
 
         let revokeHits = 0;
-        const revokeFetch = async (url: string, init?: RequestInit) => {
+        const revokeFetch = async (url: string, _init?: RequestInit) => {
           revokeHits += 1;
           assert.match(url, /revoke|token|auth\.revoke/i);
           return {

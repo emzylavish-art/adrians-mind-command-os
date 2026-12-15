@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, readdirSync } from "node:fs";
-import { join, resolve, relative, sep, isAbsolute } from "node:path";
+import { resolve, relative, sep, isAbsolute } from "node:path";
 import { localDataPath } from "../../local-data.ts";
 
 export const PC_APPROVAL_TTL_MS = 3 * 60 * 1000;

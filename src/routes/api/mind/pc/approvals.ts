@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { listPendingApprovals } from "@/lib/mind/pc-pairing/approvals";
 
@@ -11,9 +12,7 @@ export const Route = createFileRoute("/api/mind/pc/approvals")({
     handlers: {
       GET: async ({ request }) => {
         try {
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
+          const userId = await requireUserId(readBearerToken(request));
           const approvals = listPendingApprovals(userId);
           return json({
             ok: true,

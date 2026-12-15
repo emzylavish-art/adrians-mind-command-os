@@ -101,7 +101,7 @@ function makeChallenge(devId, tokId, now = Date.now()) {
   return sha256(`bind|${devId}|${tokId}|${Math.floor(now / 30_000)}`);
 }
 const challenge = makeChallenge(deviceId, tokenId);
-const hmacProof = hmacHex(token, `device-bind|${fingerprint}|${challenge}`);
+void hmacHex(token, `device-bind|${fingerprint}|${challenge}`);
 
 // Sign in-scope action via owner session (dev user) — use action API
 const signOk = await http("POST", "/api/mind/pairing/action?op=sign", {
@@ -114,7 +114,6 @@ const signOk = await http("POST", "/api/mind/pairing/action?op=sign", {
 // If auth required and fails, fall back to note — server may need session.
 evidence.steps.push({ step: "sign_in_scope", status: signOk.status, ok: signOk.json.ok, error: signOk.json.error || null });
 
-let inScopeReport = null;
 if (signOk.json.ok && signOk.json.action) {
   const action = signOk.json.action;
   const verify = await http("POST", "/api/mind/pairing/action?op=verify", {
@@ -132,7 +131,6 @@ if (signOk.json.ok && signOk.json.action) {
     outcome: verify.json.ok ? "success" : "rejected",
     detail: verify.json.ok ? "simulated read ok" : verify.json.error,
   });
-  inScopeReport = report.json;
   evidence.steps.push({ step: "report_in_scope", status: report.status, ok: report.json.ok, report: report.json.report || null });
 }
 

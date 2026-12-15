@@ -9,6 +9,16 @@ import { packageChatContent, sanitizeAttachments, type ChatContent, type ImageAt
 import { buildHistoryWithReceipt, type HistoryInputMessage, imagePayloadChars, MAX_HISTORY_IMAGE_CHARS } from "./media/history.ts";
 import { projectEvidenceInstruction } from "./knowledge.ts";
 import { allocateConversationContext, contextBudget, estimateTextTokens, extractRelevantPassages, type ContextOptions, type ContextReceipt, type ConversationCheckpoint } from "./conversation-context.ts";
+import { assertFlagWarningsPresent, buildRoutedPersonaSection, classifyMessageLocal, type BuildRoutedPersonaOptions, type PersonaRouteDecision, type PersonaRouteLabel, type PersonaRouteReceipt } from "./persona-router.ts";
+
+export interface TurnPersonaRoutingInput {
+  /** Pre-computed async decision from classifyPersonaRoute(), or omit to classify locally. */
+  decision?: PersonaRouteDecision;
+  priorLabels?: readonly PersonaRouteLabel[];
+  openThreadsMemory?: string;
+  resolveModuleBody?: BuildRoutedPersonaOptions["resolveModuleBody"];
+  memoryTokenCap?: number;
+}
 
 export function assembleTurn(input: {
   memory: "off" | "on";
@@ -28,6 +38,7 @@ export function assembleTurn(input: {
   consultHelp?: string;
   contextOptions?: ContextOptions;
   checkpoints?: ConversationCheckpoint[];
+  personaRouting?: TurnPersonaRoutingInput;
 }):
   | { ok: false; error: string }
   | {
@@ -35,6 +46,7 @@ export function assembleTurn(input: {
       usedIds: string[];
       contextReceipt: ContextReceipt;
       skillReceipts: SkillApplicationReceipt[];
+      personaRoute?: PersonaRouteReceipt;
       messages: { role: "system" | "user" | "assistant"; content: ChatContent }[];
     } {
   if (input.memory === "off" && input.memoryContext.length > 0) {
@@ -75,7 +87,27 @@ export function assembleTurn(input: {
   const preference = parseModeInstruction(input.modeInstruction);
   if (!preference.ok) return preference;
   const modeLine = scopedInstruction(preference.text);
-  const system = `${ADRIAN_MIND_IDENTITY}\n${skills.text ? `${skills.text}\n` : ""}${selectedKnowledge.text ? `${selectedKnowledge.text}\n` : ""}${projectEvidence ? projectEvidence + "\n" : ""}${memoryLine}${knowledgeLine ? ` ${knowledgeLine}` : ""}${projectLine ? ` ${projectLine}` : ""}${modeLine ? `\n${modeLine}\n` : ""} ${personalityInstruction(input.personalityId, input.customPersonality)} ${input.consultHelp?.trim() ? input.consultHelp.trim() : "Do not claim tools, agents, or other models ran."}`;
+  const routedPersona = input.personaRouting
+    ? buildRoutedPersonaSection(
+        input.personaRouting.decision ??
+          classifyMessageLocal(input.text, {
+            priorLabels: input.personaRouting.priorLabels,
+          }),
+        {
+          // Respect owner memory-off boundary: never inject open-thread memory when memory is off.
+          openThreadsMemory:
+            input.memory === "on"
+              ? input.personaRouting.openThreadsMemory
+              : undefined,
+          resolveModuleBody: input.personaRouting.resolveModuleBody,
+          memoryTokenCap: input.personaRouting.memoryTokenCap,
+        },
+      )
+    : null;
+  const system = `${ADRIAN_MIND_IDENTITY}\n${routedPersona ? `${routedPersona.text}\n` : ""}${skills.text ? `${skills.text}\n` : ""}${selectedKnowledge.text ? `${selectedKnowledge.text}\n` : ""}${projectEvidence ? projectEvidence + "\n" : ""}${memoryLine}${knowledgeLine ? ` ${knowledgeLine}` : ""}${projectLine ? ` ${projectLine}` : ""}${modeLine ? `\n${modeLine}\n` : ""} ${personalityInstruction(input.personalityId, input.customPersonality)} ${input.consultHelp?.trim() ? input.consultHelp.trim() : "Do not claim tools, agents, or other models ran."}`;
+  if (routedPersona) {
+    assertFlagWarningsPresent(system, routedPersona.receipt.flags);
+  }
   const reservedTokens = estimateTextTokens(system) + estimateTextTokens(input.text) + 128;
   if (reservedTokens > contextBudget(input.contextOptions).inputTokenBudget) return { ok: false, error: "The current message, instructions, and saved context exceed this model's text budget. Reduce attached context or choose a larger declared context budget. Nothing was truncated in storage." };
   const allocation = allocateConversationContext(input.history, input.text, { ...input.contextOptions, reservedTokens, checkpoints: input.checkpoints });
@@ -86,6 +118,7 @@ export function assembleTurn(input: {
     usedIds: notes.map((note) => note.id),
     contextReceipt,
     skillReceipts: skills.receipts,
+    ...(routedPersona ? { personaRoute: routedPersona.receipt } : {}),
     messages: [
       {
       role: "system",

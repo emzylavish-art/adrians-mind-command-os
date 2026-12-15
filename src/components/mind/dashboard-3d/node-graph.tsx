@@ -221,11 +221,9 @@ export function NodeGraph({ bots, reducedMotion, onSelect, onUnavailable }: Grap
     };
     renderer.domElement.addEventListener("pointerdown", onPointer);
 
-    let frame = 0;
     let raf = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      frame += 1;
       controls.update();
       if (!reducedMotion) {
         const t = performance.now() * 0.001;
@@ -273,7 +271,6 @@ export function NodeGraph({ bots, reducedMotion, onSelect, onUnavailable }: Grap
       if (renderer.domElement.parentElement === mount) mount.removeChild(renderer.domElement);
       if (labelRenderer.domElement.parentElement === mount) mount.removeChild(labelRenderer.domElement);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reducedMotion, onUnavailable]);
 
   // health/color updates happen via interval rebuild inside effect

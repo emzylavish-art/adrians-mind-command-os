@@ -1,3 +1,5 @@
+import { readBearerToken } from "../auth/bearer.ts";
+import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { requireUserId } from "../auth/verify.server.ts";
 import { decideFetchSite } from "./request-guard.ts";
 import { assertSameOrigin } from "./connectors/oauth-csrf.ts";
@@ -10,9 +12,11 @@ export async function handleResourcePolicy(request: Request): Promise<Response> 
   if (decideFetchSite({ site: request.headers.get("sec-fetch-site"), mode: request.headers.get("sec-fetch-mode"), dest: request.headers.get("sec-fetch-dest"), method: request.method }) === "block") return respond({ ok: false, error: "Cross-site request blocked." }, 403);
   let owner: string;
   try {
-    const authorization = request.headers.get("authorization");
-    owner = await requireUserId(authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7) : undefined);
-  } catch { return respond({ ok: false, error: "Sign in is required." }, 401); }
+    owner = await requireUserId(readBearerToken(request));
+  } catch (error) {
+    const status = sessionErrorStatus(error);
+    return respond({ ok: false, error: status === 401 ? "Sign in is required." : "Resource policy could not verify your session." }, status);
+  }
   try {
     if (request.method === "GET") return respond({ ok: true, ...await getResourcePolicy(owner), operations: await resourceLedger(owner), monetaryEvidence: "Provider token accounting and versioned estimates; not a verified billing statement." });
     if (request.method !== "PUT") return respond({ ok: false, error: "Method not allowed." }, 405);

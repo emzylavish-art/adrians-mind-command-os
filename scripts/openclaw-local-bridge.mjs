@@ -158,7 +158,7 @@ function safeRepositoryUrl(value, owner, repository, suffix) {
     return url.href;
   } catch { return fallback; }
 }
-function safeTreePath(value) {
+function _safeTreePath(value) {
   if (typeof value !== "string" || value.length > 500 || value.startsWith("/") || value.includes("\\") ) return false;
   const parts = value.split("/");
   return parts.length > 0 && parts.every(part => part && part !== "." && part !== ".." && !/\p{Cc}/u.test(part));
@@ -289,7 +289,7 @@ const server = createServer(async (req, res) => {
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
     return json(res, 400, { ok: false, error: "Use a GitHub repository in owner/repository form." }, origin);
   }
-  if (!task || task.length > 3000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(task)) {
+  if (!task || task.length > 3000 || [...task].some((ch) => { const c = ch.charCodeAt(0); return c <= 0x08 || c === 0x0b || c === 0x0c || (c >= 0x0e && c <= 0x1f); })) {
     return json(res, 400, { ok: false, error: "Enter a research task of 1 to 3,000 printable characters." }, origin);
   }
   try {
@@ -342,7 +342,6 @@ const server = createServer(async (req, res) => {
       repository,
       agent: "adrian-research",
       modelTarget: typeof payload.model === "string" ? payload.model : "openclaw/adrian-research",
-      agent: "adrian-research",
       requestId: typeof payload.id === "string" ? payload.id : null,
       analysis: analysis.slice(0, 40_000),
       sources: evidence.sourceUrls,
@@ -357,10 +356,10 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  process.stdout.write(`Adrian Mind OS OpenClaw bridge listening on http://${HOST}:${PORT}\\n`);
-  process.stdout.write("Gateway credentials stay in this local process. Allowed origins: " + [...ORIGINS].join(", ") + "\\n");
+  process.stdout.write(`Adrian Mind OS OpenClaw bridge listening on http://${HOST}:${PORT}\n`);
+  process.stdout.write("Gateway credentials stay in this local process. Allowed origins: " + [...ORIGINS].join(", ") + "\n");
 });
 server.on("error", error => {
-  process.stderr.write("OpenClaw bridge failed: " + error.message + "\\n");
+  process.stderr.write("OpenClaw bridge failed: " + error.message + "\n");
   process.exitCode = 1;
 });

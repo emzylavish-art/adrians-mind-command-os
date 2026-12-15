@@ -1,3 +1,5 @@
+import { readBearerToken } from "../../../auth/bearer.ts";
+import { sessionErrorStatus } from "../../../auth/session-resolution.ts";
 import { machineRequired } from "../account-workspace.ts";
 import { requireUserId } from "../../../auth/verify.server";
 import { assertSameOrigin } from "../../connectors/oauth-csrf";
@@ -13,12 +15,14 @@ export async function handleKimiRuntime(request: Request): Promise<Response> {
     const origin = assertSameOrigin(request);
     if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
   }
+  let ownerId: string;
   try {
-    const ownerId = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, ""));
-    if (ownerId !== "dev-user") return json({ ok: false, status: "BLOCKED", error: machineRequired }, 409);
-  } catch {
-    return json({ ok: false, error: "Sign in is required." }, 401);
+    ownerId = await requireUserId(readBearerToken(request));
+  } catch (error) {
+    const status = sessionErrorStatus(error);
+    return json({ ok: false, error: status === 401 ? "Sign in is required." : "Build runtime could not verify your session." }, status);
   }
+  if (ownerId !== "dev-user") return json({ ok: false, status: "BLOCKED", error: machineRequired }, 409);
   const probe = await probeKimiAcp(process.env.KIMI_BIN || undefined);
   const created = probe.status === "session_created";
   return json({

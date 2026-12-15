@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import { connectedMcpPublic, listConnectedMcp, removeConnectedMcp, runConnectedMcpTurn, saveConnectedMcp } from "./connected-mcp.server.ts";
-import { listCustomConnections, type PublicConnection, refreshMcp } from "./custom-connection.ts";
+import { listCustomConnections, type PublicConnection } from "./custom-connection.ts";
 import { discoveredCapabilities } from "./provider-catalog.ts";
 import { decryptSecret } from "./connectors/crypto.ts";
-import { callRegistryTool, listRegistryServers, listRegistryTools } from "./mcp/registry.ts";
+import { callRegistryTool, listRegistryServers } from "./mcp/registry.ts";
 import { loadRegistry, resetRegistryStoreForTests, saveRegistry, setConnectedLegacyDirectory, type RegistryDb } from "./mcp/registry-store.ts";
 
 const SECRET = "test-connector-secret";

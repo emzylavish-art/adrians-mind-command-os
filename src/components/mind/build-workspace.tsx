@@ -1,7 +1,4 @@
 import { knownCodeFilesFor, reviewedRelatedNavigation, type CodeBufferSource } from "@/lib/mind/kimi/code-navigation";
-import type { BuilderInstructionReceipt } from "@/lib/mind/kimi/hosted/builder-instructions";
-import type { FileReconciliation } from "@/lib/mind/kimi/file-reconciliation";
-import { checkpointListOutcome, type BuildRuntime } from "@/lib/mind/kimi/runtime-capabilities";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Activity, Code2, FileDiff, FolderOpen, RefreshCw, Send, ShieldCheck, Square, Terminal, WifiOff } from "lucide-react";
 import { KimiPhase4Panel } from "@/components/mind/kimi-phase4-panel";

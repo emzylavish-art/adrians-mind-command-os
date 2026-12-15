@@ -11,6 +11,7 @@ import {
 import type { EnvironmentModelCatalog } from "./environment-model-catalog.ts";
 
 const freeModel = "nvidia/nemotron-3.5-lightning:free";
+const nowMs = Date.now();
 const catalog: EnvironmentModelCatalog = {
   provider: "openrouter",
   configured: true,
@@ -25,8 +26,8 @@ const catalog: EnvironmentModelCatalog = {
       supportsTools: true,
     },
   },
-  checkedAt: "2026-12-11T12:00:00.000Z",
-  expiresAt: "2026-12-12T12:00:00.000Z",
+  checkedAt: new Date(nowMs - 60_000).toISOString(),
+  expiresAt: new Date(nowMs + 23 * 60 * 60 * 1000).toISOString(),
   error: null,
   inferenceVerified: false,
 };
@@ -66,6 +67,30 @@ describe("Speak answer routing", () => {
     assert.match(modelChoice?.reason ?? "", /Tool-capable model listed/);
     assert.equal(routing.inputLabel, "Local Handy");
     assert.equal(routing.outputLabel, "Browser speech");
+  });
+
+  it("reports stale provider catalogues instead of routing from expired entries", () => {
+    const staleCatalog: EnvironmentModelCatalog = {
+      ...catalog,
+      checkedAt: "2026-12-11T12:00:00.000Z",
+      expiresAt: "2026-12-12T12:00:00.000Z",
+    };
+    const routing = buildSpeakModelRouting({
+      logicRoutes: [],
+      providerOptions: [{ id: "openrouter", label: "OpenRouter", enabled: true }],
+      catalogs: [staleCatalog],
+      effectiveProvider: "openrouter",
+      modelTier: "Auto",
+      grokModel: null,
+      providerModels: { openrouter: freeModel },
+      voiceStages: { inputProvider: "handy", outputProvider: "browser" },
+      grokConfigured: false,
+      liveProviders: { openai: false },
+      customProviders: [],
+      freeOnly: false,
+    });
+    const modelChoice = routing.modelChoices.find((choice) => choice.id === routing.selectedModel);
+    assert.match(modelChoice?.reason ?? "", /stale/i);
   });
 
   it("routes a Speak logic selection to the active bot without changing the global route", () => {

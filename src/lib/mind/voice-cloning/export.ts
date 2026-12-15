@@ -11,7 +11,7 @@ export function sanitizeFilenamePart(raw: string): string {
     .replace(/\\/g, "_")
     .replace(/\//g, "_")
     .replace(/\.\./g, "_")
-    .replace(/[^\w.\-]+/g, "_")
+    .replace(/[^\w.-]+/g, "_")
     .replace(/_+/g, "_")
     .replace(/^[._]+/, "")
     .replace(/[._]+$/, "")
@@ -110,7 +110,7 @@ export function assertConsentExportHasNoSecrets(payload: Record<string, unknown>
     }
   }
   // Token-shaped values (not provider enum names like xai-custom-voices).
-  if (/sk-[a-z0-9]{8,}/i.test(json) || /bearer\s+[a-z0-9._\-]{12,}/i.test(json)) {
+  if (/sk-[a-z0-9]{8,}/i.test(json) || /bearer\s+[a-z0-9._-]{12,}/i.test(json)) {
     throw new Error("Consent export leaked token-shaped value.");
   }
   const consent = payload.consent as Record<string, unknown> | undefined;

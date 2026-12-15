@@ -1,7 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { denyPcApproval } from "@/lib/mind/pc-pairing/approvals";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -11,30 +14,27 @@ export const Route = createFileRoute("/api/mind/pc/deny")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const originCheck = assertSameOrigin(request);
+        if (!originCheck.ok) return json({ ok: false, error: originCheck.error }, 403);
+        let userId: string;
         try {
-          const originCheck = assertSameOrigin(request);
-          if (!originCheck.ok) return json({ ok: false, error: originCheck.error }, 403);
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
-          const body = (await request.json().catch(() => ({}))) as { approvalId?: string; token?: string };
-          const approvalId = typeof body.approvalId === "string" ? body.approvalId : "";
-          const token = typeof body.token === "string" ? body.token : "";
-          if (!approvalId || !token) {
-            return json({ ok: false, error: "approvalId and token are required." }, 400);
-          }
-          const denied = denyPcApproval({ ownerId: userId, approvalId, token });
-          if (!denied.ok) {
-            return json({ ok: false, error: denied.error }, 403);
-          }
-          return json({ ok: true, status: "denied", approvalId });
+          userId = await requireUserId(readBearerToken(request));
         } catch (error) {
-          const message = error instanceof Error ? error.message : "Unauthorized";
-          return json(
-            { ok: false, error: message === "Unauthorized" ? "Sign in is required." : message },
-            message === "Unauthorized" ? 401 : 403,
-          );
+          const status = sessionErrorStatus(error);
+          return json({ ok: false, error: status === 401 ? "Sign in is required." : "Denial could not verify your session." }, status);
         }
+        const parsed = await readJsonObjectBody(request, 4_096);
+        if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+        const approvalId = typeof parsed.body.approvalId === "string" ? parsed.body.approvalId.trim() : "";
+        const token = typeof parsed.body.token === "string" ? parsed.body.token.trim() : "";
+        if (!approvalId || !token) {
+          return json({ ok: false, error: "approvalId and token are required." }, 400);
+        }
+        const denied = denyPcApproval({ ownerId: userId, approvalId, token });
+        if (!denied.ok) {
+          return json({ ok: false, error: denied.error }, 403);
+        }
+        return json({ ok: true, status: "denied", approvalId });
       },
     },
   },

@@ -1,6 +1,5 @@
 import { runLocalPlan, type LocalTool } from "./local-tools.ts";
 import { clockZone, nextClock, zoneIsValid } from "./schedule-clock.ts";
-import { scheduleRecovery } from "./schedule-recovery.ts";
 import { scheduleOccurrences, type ScheduleTiming, type MissedSchedulePolicy } from "./schedule-policy.ts";
 import { normalizeBotModel } from "./bot-model.ts";
 import { normalizeBotKnowledge } from "./bot-model.ts";
@@ -1493,13 +1492,6 @@ export function scheduleExecutionStatus(job: ScheduleJob, now = new Date().toISO
   if (target === "browser") return "Enabled · requires this app open and synchronized";
   const heartbeat = Date.parse(job.workerHeartbeatAt || "");
   return Number.isFinite(heartbeat) && Date.parse(now) - heartbeat < 120_000 ? `Enabled · worker ${job.workerId || target} recently checked` : `Enabled · no recent ${target} heartbeat; execution availability is unverified`;
-}
-
-function nextOccurrence(job: ScheduleJob, after: string): string {
-  if (job.clockHour == null) return new Date(Date.parse(after) + job.intervalMinutes * 60_000).toISOString();
-  const zone = clockZone(job.timeZone);
-  if (!zone.ok) return job.nextRunAt;
-  return nextClock(after, zone.zone, job.clockHour, job.clockMinute ?? 0, after).at;
 }
 
 export function setSchedulePolicy(ws: Workspace, id: string, policy: {

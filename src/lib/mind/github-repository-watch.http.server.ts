@@ -1,3 +1,5 @@
+import { readBearerToken } from "../auth/bearer.ts";
+import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { requireUserId } from "../auth/verify.server.ts";
 import { assertSameOrigin } from "./connectors/oauth-csrf.ts";
 import { readJsonObjectBody } from "./request-body.ts";
@@ -17,10 +19,10 @@ export async function handleGithubRepositoryWatch(request: Request): Promise<Res
   if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
   let owner: string;
   try {
-    const bearer = request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
-    owner = await requireUserId(bearer);
-  } catch {
-    return json({ ok: false, error: "Sign in is required. No repository was inspected." }, 401);
+    owner = await requireUserId(readBearerToken(request));
+  } catch (error) {
+    const status = sessionErrorStatus(error);
+    return json({ ok: false, error: status === 401 ? "Sign in is required. No repository was inspected." : "Session verification is unavailable. No repository was inspected." }, status);
   }
   if (request.headers.get("x-mind-expected-owner") !== owner) {
     return json({ ok: false, error: "The account changed or could not be confirmed. No repository was inspected." }, 403);

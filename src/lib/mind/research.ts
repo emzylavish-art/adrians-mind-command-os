@@ -203,20 +203,6 @@ export function researchSnippets(hits: unknown, query: string, citations: Resear
   });
 }
 
-function dedupeCitations(items: ResearchCitation[], limit = 8): ResearchCitation[] {
-  const seen = new Set<string>();
-  const out: ResearchCitation[] = [];
-  for (const item of items) {
-    const safe = parseSafeHttpUrl(item.url);
-    const key = safe?.key ?? item.url.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(safe ? { ...item, url: safe.href } : item);
-    if (out.length === limit) break;
-  }
-  return out;
-}
-
 /** No search provider is configured. This never fetches a page or invents a citation. */
 export function runResearch(query: string): ResearchResult {
   const text = typeof query === "string" ? query.trim() : "";

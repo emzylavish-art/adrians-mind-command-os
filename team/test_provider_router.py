@@ -167,6 +167,20 @@ class ProviderRouterTests(unittest.TestCase):
         self.assertEqual(receipt["usage"], {"prompt_tokens": 4})
         self.assertNotIn("private upstream", str(caught.exception) + json.dumps(receipt))
 
+    def test_failed_http_error_with_empty_fp_does_not_crash(self):
+        env = {"OPENAI_API_KEY": "fixture", "OPENAI_MODEL": "requested-model", "OPENAI_API_BASE_URL": "https://fixture.invalid/chat/completions",
+               "MIND_COMMAND_BUDGET_LIMIT_USD": "10", "MIND_COMMAND_BUDGET_SPENT_USD": "0"}
+        error = provider_router.urllib.error.HTTPError("https://fixture.invalid", 502, "bad gateway", {}, None)
+        with patch.dict(os.environ, env, clear=True), patch.object(provider_router.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaises(provider_router.ProviderError) as caught:
+                provider_router.generate("openai", [{"role": "user", "content": "hi"}])
+        receipt = caught.exception.receipt
+        self.assertTrue(receipt["dispatched"])
+        self.assertEqual(receipt["provider"], "openai")
+        self.assertEqual(receipt["requested_model"], "requested-model")
+        self.assertEqual(receipt["model"], "model unknown")
+        self.assertIsNone(receipt["usage"])
+
     def test_preflight_receipt_does_not_claim_provider_dispatch(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(provider_router.ProviderError) as caught:

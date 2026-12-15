@@ -4,9 +4,6 @@
  */
 import type { ProviderStatusReport } from "./types.ts";
 import type {
-  CreateCustomVoiceResult,
-  DeleteCustomVoiceResult,
-  TtsResult,
   VoiceCloneProvider,
 } from "./provider-interface.ts";
 import {
@@ -236,7 +233,7 @@ export function createLocalHttpVoiceProvider(deps: {
     async deleteVoice(voiceId) {
       const resolved = resolveBase();
       if (!resolved.ok) return { ok: true, deleted: false };
-      if (!voiceId || !/^[a-zA-Z0-9_\-]{2,128}$/.test(voiceId)) {
+      if (!voiceId || !/^[a-zA-Z0-9_-]{2,128}$/.test(voiceId)) {
         return { ok: false, error: "Invalid provider voice id." };
       }
       try {

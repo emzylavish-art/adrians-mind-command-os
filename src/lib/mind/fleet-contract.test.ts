@@ -5,7 +5,6 @@ import { emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 
 const NOW = "2026-11-25T12:00:00.000Z";
-const LATER = "2026-11-25T12:01:00.000Z";
 function queued(tools: FleetTool[], goal = tools.includes("browser") ? "Read https://example.test/a" : "Fixture task", extra = {}) {
   const agent = addCustomAgent(emptyWorkspace(), { name: "Fixture", instructions: "Only use approved resources.", tools, ...extra }, NOW);
   assert.ok(agent.ok);

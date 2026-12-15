@@ -180,8 +180,14 @@ def generate(provider, messages, *, model=None, timeout=60, stream=False):
         error_data = None
         try:
             error_body = exc.read(2_000_001)
-            if len(error_body) <= 2_000_000:
-                error_data = json.loads(error_body.decode("utf-8"))
+            if isinstance(error_body, str):
+                error_bytes = error_body.encode("utf-8")
+            elif isinstance(error_body, (bytes, bytearray)):
+                error_bytes = error_body
+            else:
+                error_bytes = b""
+            if error_bytes and len(error_bytes) <= 2_000_000:
+                error_data = json.loads(error_bytes.decode("utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError):
             pass
         request_id = exc.headers.get("x-request-id") or exc.headers.get("request-id") if exc.headers else None

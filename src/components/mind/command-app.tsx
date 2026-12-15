@@ -3,10 +3,9 @@ import { HelpResources } from "./help-resources";
 import { captureWorkflow, learningEnabled, replyWorkflow, workflowKind, type WorkflowKind } from "@/lib/mind/workflow-skills";
 import { failureEnvelopeFromAction, type FailureDetails } from "@/lib/mind/failure-envelope";
 import { memorySendRevision, checkMemorySendRevision } from "@/lib/mind/memory-send-policy";
-import type { StoredSelection } from "@/lib/mind/logic-routes";
-import { archiveReview, packMemoryOnly, unpackMemoryOnly, quarantineImportedMemory, resolveImportedMemory, unreviewedMemoryScopeIds } from "@/lib/mind/archive-review";
+import { archiveReview, packMemoryOnly, unpackMemoryOnly, quarantineImportedMemory, unreviewedMemoryScopeIds } from "@/lib/mind/archive-review";
 import { applyExecutionUsage } from "@/lib/mind/execution-usage";
-import { readVoicePipeline, writeVoicePipeline, speakWithBrowser, type VoicePipelinePreferences } from "@/lib/mind/voice/stage-routing";
+import { speakWithBrowser } from "@/lib/mind/voice/stage-routing";
 import { currentMemoryContext } from "@/lib/mind/context-permission";
 import { checkpointReply, completedHistory } from "@/lib/mind/partial-reply";
 import { ResearchEvidence, ResearchLibrary } from "@/components/mind/research-evidence";
@@ -29,8 +28,8 @@ import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
-import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES } from "@/lib/mind/knowledge";
-import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
+import { retrieveProjectPassages } from "@/lib/mind/knowledge";
+import { effectiveContextPolicy } from "@/lib/mind/memory/context-policy";
 import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
 import { loadMindCopy, readExecutionControl } from "@/lib/mind/server";
@@ -48,7 +47,7 @@ import { AccessibilitySettings } from "@/components/mind/accessibility-settings"
 import { ACCESSIBILITY_KEY, readAccessibility, type AccessibilityPreferences } from "@/lib/mind/accessibility-preferences";
 import { MemoryPrivacyControl } from "@/components/mind/memory-privacy-control";
 import { MemoryMaintenance } from "@/components/mind/memory-maintenance";
-import { MemorySelectionDetails, ContextReceiptDetails } from "@/components/mind/context-receipt";
+import { MemorySelectionDetails } from "@/components/mind/context-receipt";
 import { updateMemoryMetadata } from "@/lib/mind/memory/maintenance";
 import { selectMemoryContext } from "@/lib/mind/memory/relevant";
 import { SpendingControls } from "@/components/mind/spending-controls";
@@ -69,7 +68,7 @@ import type { ResearchResult } from "@/lib/mind/research";
 import { useAccountPhoto, WorkspaceProfile } from "./workspace-profile";
 import { InboxNotificationSettings, NotificationInbox, useWorkspaceInbox } from "./notification-inbox";
 import { BackgroundNotifications } from "./background-notifications";
-import { ARCHIVE_CATEGORIES, selectArchiveCategories, type ArchiveCategory, deleteLocalFile, deleteProject, refreshBotChat } from "@/lib/mind/workspace";
+import { ARCHIVE_CATEGORIES, selectArchiveCategories, type ArchiveCategory } from "@/lib/mind/workspace";
 import { WorkspaceDialog as Overlay } from "./workspace-dialog";
 import type { NotionPage } from "@/lib/mind/notion";
 import { AccountPreferencesProvider, useAccountPreferences } from "./account-preferences-context";
@@ -96,7 +95,7 @@ import { PUBLIC_INSTALLER } from "@/lib/mind/desktop-update";
 import { DesktopUpdateNote } from "@/components/mind/desktop-update-note";
 import { ActionOverlay, ActionsButton } from "@/components/mind/conversation-menu";
 import { applyArchive, applyFavorite, applyProject, applyRename, conversationSharePath, quoteIntoNewChat, scheduleConversation, type ConversationAction } from "@/lib/mind/conversation-actions";
-import { conversationSection, HIDDEN_SETTINGS_SECTIONS_KEY, hideSection, readHiddenSections, removeConversations, restoreSection } from "@/lib/mind/conversation-sections";
+import { HIDDEN_SETTINGS_SECTIONS_KEY, hideSection, readHiddenSections, removeConversations, restoreSection } from "@/lib/mind/conversation-sections";
 import { buildRunPath, embeddedWorkspaceSearch, settingsPaneFromSearch, resolveShare, sameShareLocation, shareMissLabel, shareWriteDropsMissing, shareWriteForView, socialLegacyReturn, workLocation, writeShareSearch } from "@/lib/mind/app-location";
 import { routeForBotChat } from "@/lib/mind/bot-model";
 import { UserButton } from "@/lib/auth/gates";
@@ -113,7 +112,6 @@ import {
   LayoutDashboard,
   MessageSquare,
   Mic,
-  MicOff,
   Paperclip,
   Camera,
   ChevronDown,
@@ -126,10 +124,6 @@ import {
   Video,
   CalendarClock,
   CircleHelp,
-  Compass,
-  Link2,
-  Network,
-  ListTree,
   Menu,
   PanelLeft,
   Pin,
@@ -140,7 +134,7 @@ import {
 } from "lucide-react";
 import { approvalTokenFor, decide, type Autonomy } from "@/lib/mind/policy";
 import { reaDoctor, reaInspect } from "@/lib/mind/rea";
-import { isVerifiedCapability, CAPABILITIES, type CapabilityStatus } from "@/lib/mind/registry";
+import { CAPABILITIES } from "@/lib/mind/registry";
 import { REQUIREMENTS, requirementCounts } from "@/lib/mind/requirements";
 import { consumeMindTurn, prepareTurn, shouldStoreReply, STOPPED_REPLY, checkTurnReceipt } from "@/lib/mind/live-turn";
 import { boundAbortSignal } from "@/lib/mind/turn-timeouts";
@@ -164,7 +158,7 @@ import { SharedFleet } from "@/components/mind/shared-fleet";
 const DashboardApp = lazy(() => import("@/components/mind/agent-command-center").then((mod) => ({ default: mod.AgentCommandCenter })));
 import { isLiveVoiceOccupied, LIVE_VOICE_BUSY_MESSAGE, showGlobalMicrophoneBanner } from "@/lib/mind/voice-live/occupancy";
 import { formatVoiceClientError } from "@/lib/mind/voice/errors";
-import { commitVoiceMode, toggleVoiceMode, type VoiceRoutingMode } from "@/lib/mind/voice/mode";
+import { commitVoiceMode, type VoiceRoutingMode } from "@/lib/mind/voice/mode";
 import {
   getServerVoiceMode,
   getVoiceMode,
@@ -180,7 +174,7 @@ import { runMountedSpeak } from "@/lib/mind/voice/speak-click";
 import { speakCanRetry } from "@/lib/mind/voice/speak-failures";
 import { interruptMessageSpeak } from "@/lib/mind/voice/speak-control";
 import { withSessionTimeout } from "@/lib/mind/voice/session-timeout";
-import { clampSpeakText, sanitizeVoiceTranscript } from "@/lib/mind/voice/limits";
+import { sanitizeVoiceTranscript } from "@/lib/mind/voice/limits";
 import { createListenGuard, resolveListenAction } from "@/lib/mind/voice/listen-guard";
 import { formatMicCaptureError, VOICE_CONNECTION_DROPPED } from "@/lib/mind/voice/errors";
 import {
@@ -238,7 +232,7 @@ import {
   toggleMute,
 } from "@/lib/mind/voice/spam-guard";
 import { createCallHistory, type CallHistory } from "@/lib/mind/voice/voice-chat-turn";
-import type { Chat, Msg, Workspace, MemoryScope } from "@/lib/mind/types";
+import type { Chat, Msg, Workspace } from "@/lib/mind/types";
 import { buildHandoffKey, chatBuildFiles, chatBuildImages, prepareChatBuildHandoff, workImageKey, type BuildSelection, type WorkImageRef, type WorkOriginalRef } from "@/lib/mind/kimi/build-handoff";
 import { appendBuildResultToChat, type BuildStoredResult } from "@/lib/mind/kimi/build-result";
 import { ChatBuildPicker } from "@/components/mind/chat-build-picker";
@@ -252,7 +246,7 @@ import { CameraCapture } from "@/components/mind/media/camera-capture";
 import { CloudPicker, type CloudPickerAttach } from "@/components/mind/media/cloud-picker";
 import { InlineImage } from "@/components/mind/media/inline-image";
 import { explainRejectedImageFile } from "@/components/mind/media/accept-image-files";
-import { imageDownloadName, listChatGalleryImages } from "@/lib/mind/media/chat-gallery";
+import { imageDownloadName } from "@/lib/mind/media/chat-gallery";
 import { fileToDownscaledDataUrl } from "@/components/mind/media/downscale";
 import { historyTextForImages, parseImagineCommand, toImageAttachments, type ImageAttachment } from "@/lib/mind/media";
 import { haltFleet, enqueueRun, runDueSchedules, togglePin } from "@/lib/mind/fleet";
@@ -260,7 +254,7 @@ import { tickFleet } from "@/lib/mind/fleet";
 import { createBotFromSpeech, parseCreateBot } from "@/lib/mind/speak-bot";
 import { interpretCommand, type CommandMode } from "@/lib/mind/intent";
 import { notionSearchIssue, retainActivity } from "@/lib/mind/connection-attention";
-import { createPaletteIndexBuilder, queryPaletteIndex, paletteShortcut, paletteHits } from "@/lib/mind/palette";
+import { createPaletteIndexBuilder, queryPaletteIndex, paletteHits } from "@/lib/mind/palette";
 import { paletteKeyAction } from "@/lib/mind/palette-keys";
 import { runLocalPlan } from "@/lib/mind/local-tools";
 import { greeting } from "@/lib/mind/greeting";
@@ -272,8 +266,6 @@ import {
   applyToolEvent,
   attachAuditIds,
   connectedServicesRail,
-  elapsedMs,
-  formatElapsed,
   recentTasksFromAudit,
   systemStatusRail,
   timelineCounts,
@@ -282,7 +274,7 @@ import {
 import { describeFile } from "@/lib/mind/files-read";
 import { extractPdfText, selectPdfChunks } from "@/lib/mind/pdf-text";
 import { ModelTierChip } from "@/components/mind/model-tier-chip";
-import { AnchoredCard, MenuCluster, MenuGroup, MenuMotion, MenuShelf, ComposerMore, ModulePickerGroups, finishMenu, menuChip, pinShelf } from "@/components/mind/menu-material";
+import { AnchoredCard, MenuCluster, MenuGroup, MenuMotion, MenuShelf, ComposerMore, finishMenu, menuChip } from "@/components/mind/menu-material";
 import { MODEL_TIERS, type ConcreteModelTier, type ModelTier, type modelTierCatalog } from "@/lib/mind/model-tiers";
 import { catalogForProvider, environmentModelReadiness, type EnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog";
 import {
@@ -292,24 +284,21 @@ import {
   createBargeInTransition,
   createBargeInState,
 } from "@/lib/mind/speak-model-routing";
-import type { BargeInAction } from "@/lib/mind/speak-model-routing";
 import { chosenProvider, failover, providerChoicesWithKeys } from "@/lib/mind/providers";
 import { discoveredCapabilities, mcpToolCallText, parseCustomProviderChoice } from "@/lib/mind/provider-catalog";
 import { emitFailure, mountFailure, surfaceForReport } from "@/lib/mind/failure-mount";
 import { useMcpFailureMount, type McpReportedOutcome } from "./use-mcp-failure-mount";
 import { routeFailureAction, type RouteFailureAction } from "@/lib/mind/route-failure";
 import {
-  LOGIC_ROUTES,
   chatTurnBody, loadModeInstructions,
   isLogicRouteId,
-  logicMenuState,
   readSelection,
   respondedRouteLabel,
   writeSelection,
   type LogicRouteId,
   type LogicRoutePublic,
 } from "@/lib/mind/logic-routes";
-import { runSkill, runRequestedSkill, skillReadiness, SKILLS, type SkillReceipt, runLocalSkill } from "@/lib/mind/skills";
+import { runSkill, runRequestedSkill, skillReadiness, type SkillReceipt } from "@/lib/mind/skills";
 import LocalSkillsTools from "@/components/mind/local-skills-tools";
 import { HandyDictation } from "@/components/mind/handy-dictation";
 import { detectWithHandy } from "@/lib/mind/handy-dictation";
@@ -320,9 +309,9 @@ import { exportChat, prepareRegenerate, prepareRetry, renameChat, createEditedBr
 import { useComposerDraft } from "@/lib/mind/use-composer-draft";
 import { useMindWorkspace } from "@/lib/mind/use-mind-workspace";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
-import { COMPOSER_MODES, effortForModelTier, effortModelTier, loadComposerEffort, resolveSendPath, saveComposerEffort, type ComposerModeId } from "@/lib/mind/composer-modes";
+import { effortForModelTier, effortModelTier, loadComposerEffort, resolveSendPath, saveComposerEffort, type ComposerModeId } from "@/lib/mind/composer-modes";
 import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
-import { planRouting, readRatings, readRoutingMode, readRoutingPanel, ROUTING_MODE_LABEL, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
+import { planRouting, readRatings, readRoutingMode, readRoutingPanel, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
 import { canSend } from "@/lib/mind/send-gate";
 import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedFile, type CuedMessage } from "@/lib/mind/message-cue";
 import { saveFailureMessage } from "@/lib/mind/save-error";
@@ -345,7 +334,6 @@ import {
   honestFailureAuditAction,
   HONEST_FAILURE_MESSAGES,
   imageGenerationFailure,
-  imagineRetryParams,
   imageRetryPlan,
   mcpToolFailure,
   normalizeClientFailureMessage,
@@ -362,7 +350,7 @@ import {
   shouldBlockForEmergencyStop,
   snapshotImages,
 } from "@/lib/mind/retry-fidelity";
-import { McpListStatusRows, loadMcpList, onceListRetry, type McpListServer, type McpListState } from "@/lib/mind/mcp-list-state";
+import { McpListStatusRows, loadMcpList, onceListRetry, type McpListState } from "@/lib/mind/mcp-list-state";
 import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import {
   PROJECT_NAME_MAX,
@@ -376,7 +364,6 @@ import {
   clearedBrowserCopy,
   createChat,
   openBotChat,
-  loadWorkspace,
   memoriesForChat, changeChatMemory,
   mergeWorkspace,
   replaceFromArchive,
@@ -389,7 +376,7 @@ import {
   updateChatPersonality,
   updateChatCustomPersonality,
 } from "@/lib/mind/workspace";
-import { CONVERSATIONAL_PERSONALITIES, isPersonalityId, personalityStatus, resolvePersonalityId, type PersonalityId } from "@/lib/mind/personalities";
+import { CONVERSATIONAL_PERSONALITIES, resolvePersonalityId, type PersonalityId } from "@/lib/mind/personalities";
 import { applyPersonaHandoff, clearPersonaSelection, readHandoff } from "@/lib/mind/personas/selection";
 
 type View =
@@ -786,17 +773,6 @@ function shownChatTitle(chat: { title?: string; messages?: { role: string; conte
   return first ? humanThreadTitle(first) : "Intelligence";
 }
 
-function statusWord(status: CapabilityStatus) {
-  if (status === "live_verified") return "Live verified";
-  if (status === "ready") return "Ready";
-  if (status === "configured") return "Configured";
-  if (status === "blocked") return "Blocked";
-  if (status === "unconfigured") return "Not configured";
-  if (status === "local_required") return "Local only";
- if (status === "paid_required") return "Paid, not called";
- return "Not implemented";
-}
-
 function isBackgroundConnectionCheck(target: string) {
   return target === "notion:status" || target === "mcp:registry" || target === "mcp:list";
 }
@@ -1054,7 +1030,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     navWasOpenRef.current = true;
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const drawer = navDrawerRef.current;
     navCloseRef.current?.focus();
     const onDrawerKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -1174,7 +1149,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [voiceLevel, setVoiceLevel] = useState(0);
   const [voiceLiveTranscript, setVoiceLiveTranscript] = useState("");
-  const [voiceChoice, setVoiceChoice] = useState<XaiBuiltinVoice>(DEFAULT_XAI_VOICE);
+  const [, setVoiceChoice] = useState<XaiBuiltinVoice>(DEFAULT_XAI_VOICE);
   const voiceChoiceRef = useRef<XaiBuiltinVoice>(DEFAULT_XAI_VOICE);
   const listenMintAbortRef = useRef<AbortController | null>(null);
   const speakAbortRef = useRef<AbortController | null>(null);
@@ -4645,7 +4620,6 @@ ${message.content}`;
     } catch (caught) {
       if (turnOwner.current !== draftOwner) return;
       const normalized = normalizeClientFailureMessage(caught);
-      const kind = classifyHonestFailure(normalized);
       rememberImagineFailure(
         imageGenerationFailure({
           mode: "generate",
@@ -5167,11 +5141,6 @@ ${message.content}`;
       }
     }
   }
-  function explain(text: string) {
-    setNotice(text);
-    setError(null);
-  }
-
   async function searchConnectedNotion(query: string) {
     if (!query || wsRef.current.halted || turnOwner.current !== draftOwner) return;
     const request = ++notionSearchRequest.current.settings;
@@ -5883,7 +5852,7 @@ ${message.content}`;
     }
   }
 
-  const { armStageTimeout, publishConnectStage, noteConnectFailure } = createVoiceStageTransitions({
+  const { publishConnectStage, noteConnectFailure } = createVoiceStageTransitions({
     stageGenRef,
     stageTimerRef,
     overlayOpenRef,
@@ -6696,19 +6665,6 @@ ${message.content}`;
     setWs((prev) => pushAudit(prev, "rea_inspect", file.name, result.evidenceId ?? "no evidence id"));
   }
 
-  const headerState = ws.halted ? "Stopped" : grok === "Configured" ? "Configured" : grok;
-  const headerDetail = ws.halted
-    ? "Emergency stop is on. New actions are blocked. Open Settings to review it."
-    : grok === "Configured"
-      ? "Grok is configured on the server. This does not verify a live reply."
-      : grok === "Setup required"
-        ? "No Grok server key is configured. Open Connected to review provider setup."
-        : grok === "Refused"
-          ? "The server refused the current Grok configuration. Open Connected for the recorded status."
-          : grok === "Checking"
-            ? "Checking the service configuration."
-            : "The status check did not finish. Open Connected to see what is known.";
-  const headerTone = ws.halted || grok === "Refused" || grok === "Status unavailable" ? "text-danger border-danger/40" : grok === "Setup required" ? "text-warn border-warn/40" : "text-muted border-line";
   const memories = ws.memories.filter((item) => {
     if (!showArchived && item.archived) return false;
     if (memoryTab === "chat" && item.scope !== "chat") return false;
@@ -6756,7 +6712,7 @@ ${message.content}`;
       const at = new Date().toISOString();
       const branch: Chat = { ...active, id: branchId, title: (active.title.slice(0, 66) + " (branch)"), updatedAt: at,
         archived: false, favorite: false, checkpoints: [], retrievalLog: [], forkedFrom: { chatId: active.id, messageId: active.messages.at(-1)!.id, at },
-        messages: active.messages.map(({ deliveryOperationId, deliveryRoute, delivery, partialReply, memorySaved, savedMemoryId, ...message }) => ({ ...message, id: crypto.randomUUID(), inheritedFrom: { chatId: active.id, messageId: message.id } })) };
+        messages: active.messages.map(({ deliveryOperationId: _deliveryOperationId, deliveryRoute: _deliveryRoute, delivery: _delivery, partialReply: _partialReply, memorySaved: _memorySaved, savedMemoryId: _savedMemoryId, ...message }) => ({ ...message, id: crypto.randomUUID(), inheritedFrom: { chatId: active.id, messageId: message.id } })) };
       setWs((current) => pushAudit({ ...current, chats: [branch, ...current.chats] }, "branch_chat", branchId, active.id));
       setActiveId(branchId); setView("chat"); return true;
     }
@@ -6887,7 +6843,7 @@ ${message.content}`;
             <div key={group.label} className="mb-4">
               {!compactRail && <p ref={showRailLabel} className="meta-label px-3 pb-2">{group.label}</p>}
               <div className="space-y-1">
-                {group.items.map((item, itemIndex) => {
+                {group.items.map((item) => {
                   const on = view === item.id;
                   const button = (
                     <button
@@ -9992,21 +9948,6 @@ function presentVoiceCopy(text: string): string {
 
 
 
-function Quick({ label, icon: Icon, tone, onClick, comingSoon, title }: { label: string; icon: typeof Folder; tone: string; onClick: () => void; comingSoon?: boolean; title?: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={title || (comingSoon ? "Coming soon — not wired yet" : undefined)}
-      aria-disabled={comingSoon ? true : undefined}
-      className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-panel border border-line/80 bg-surface/80 px-3 text-sm shadow-[0_8px_24px_rgb(0_0_0/0.25)] backdrop-blur${comingSoon ? " is-coming-soon" : ""}`}
-    >
-      <Icon className={`size-4 ${tone}`} />
-      {label}
-    </button>
-  );
-}
-
 function Panel({ title, action, onAction, children }: { title: string; action: string; onAction: () => void; children: ReactNode }) {
   return (
     <section className="glow-card rounded-panel border border-line/80 p-4">
@@ -10090,45 +10031,6 @@ function ReaPanel({
 }
 
 
-
-function RoutingModeControl({
-  mode,
-  panel,
-  onMode,
-  onToggle,
-}: {
-  mode: RoutingMode;
-  panel: LogicRouteId[];
-  onMode: (mode: RoutingMode) => void;
-  onToggle: (id: LogicRouteId) => void;
-}) {
-  const modes: RoutingMode[] = ["A", "B", "C", "D"];
-  return (
-    <details className="mb-2" data-testid="routing-mode">
-      <summary className="min-h-11 cursor-pointer text-sm">Routing · {ROUTING_MODE_LABEL[mode]}</summary>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span className="text-xs text-muted">Routing</span>
-        {modes.map((item) => (
-          <button
-            key={item}
-            type="button"
-            aria-pressed={mode === item}
-            className={`min-h-11 rounded-full px-3 text-sm ${mode === item ? "bg-accent text-accent-ink tile-active" : "border border-line/80 bg-white/5 text-muted"}`}
-            onClick={() => onMode(item)}
-          >
-            {item} {ROUTING_MODE_LABEL[item]}
-          </button>
-        ))}
-      </div>
-      <p className="mt-1 text-xs text-muted">
-        {mode === "A" && "One model answers. Nothing else is called."}
-        {mode === "B" && "Two ready routes answer. Both replies stay. Nothing is merged."}
-        {mode === "C" && "Each selected ready route answers on its own. Nothing is merged."}
-        {mode === "D" && "Selected ready routes stay side by side. Nothing is merged."}
-      </p>
-    </details>
-  );
-}
 
 
 
@@ -10237,18 +10139,3 @@ function VoiceSettingsBlock({ onReset }: { onReset: () => void }) {
 
 
 
-function chatStamp(chat: Chat) {
-  const iso = chat.messages.at(-1)?.at ?? chat.messages[0]?.at;
-  if (!iso) return "New";
-  return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
-
-function ToolElapsed({ row }: { row: Parameters<typeof elapsedMs>[0] }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (row.endedAtMs != null) return;
-    const id = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, [row.endedAtMs]);
-  return <span className="text-xs text-muted tabular-nums">{formatElapsed(elapsedMs(row, now))}</span>;
-}

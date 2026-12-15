@@ -9,7 +9,6 @@ import {
 } from "./call-contract.ts";
 import { acceptResult, dismissResult, startAttempt } from "../../../components/mind/custom-connection-result.ts";
 
-const SECRET = "sekret-value";
 
 describe("five acceptance answers", () => {
   it("1 safeReason ignores innocuous private text, and a success still shows the tool result", () => {

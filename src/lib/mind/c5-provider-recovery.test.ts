@@ -1,3 +1,6 @@
+import { readBearerToken } from "../auth/bearer.ts";
+import { sessionErrorStatus } from "../auth/session-resolution.ts";
+import { readJsonObjectBody } from "./request-body.ts";
 import * as provider_lifecycle from "./provider-lifecycle.ts";
 import * as ai_provider_stream from "./ai-provider-stream.ts";
 import * as provider_call_stream from "./provider-call-stream.ts";
@@ -119,7 +122,10 @@ test("C5 AA013 actual provider route rejects a stale form owner before any mutat
   let mutations = 0;
   const route = compile(new URL("../../routes/api/mind/providers.ts", import.meta.url), {
     "@tanstack/react-router": { createFileRoute: () => (definition: unknown) => definition },
+    "@/lib/auth/bearer": { readBearerToken },
+    "@/lib/auth/session-resolution": { sessionErrorStatus },
     "@/lib/auth/verify.server": { requireUserId: async () => "owner-b", UnauthorizedError: class extends Error {} },
+    "@/lib/mind/request-body": { readJsonObjectBody },
     "@/lib/mind/connectors/oauth-csrf": { assertSameOrigin: () => ({ ok: true }) },
     "@/lib/mind/rate-limit.server": { allowSharedMindRequest: () => true },
     "@/lib/mind/environment-model-catalog.server": { listEnvironmentModelCatalogs: async () => [] },

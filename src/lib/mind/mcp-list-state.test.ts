@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HONEST_FAILURE_MESSAGES, MCP_AUTH_REQUIRED_NOTICE } from "./failure-states.ts";
+import { HONEST_FAILURE_MESSAGES } from "./failure-states.ts";
 import {
   LIST_AUTH_NOTICE_COPY,
   MCP_LIST_EMPTY_COPY,

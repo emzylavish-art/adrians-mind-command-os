@@ -1,3 +1,5 @@
+import { hasControlChar } from "./control-chars.ts";
+
 /** Preserve the reviewed connection configuration; never silently discard credentials or required fields. */
 export function reviewCustomConnectionInput(input: {kind:unknown;auth?:unknown;token?:unknown;fields?:unknown}):
   | {ok:true;auth:"none"|"bearer";token:string;fields:string[]}
@@ -5,7 +7,7 @@ export function reviewCustomConnectionInput(input: {kind:unknown;auth?:unknown;t
   if(input.kind!=="http"&&input.kind!=="mcp")return {ok:false,error:"Choose a supported connection type. Nothing was saved."};
   if(input.auth!==undefined&&input.auth!=="none"&&input.auth!=="bearer")return {ok:false,error:"Choose a supported authentication method. Nothing was saved."};
   const auth=input.auth??"none";
-  if(input.token!==undefined&&(typeof input.token!=="string"||input.token.length>500||/[\u0000-\u001f\u007f]/.test(input.token)))return {ok:false,error:"The credential format is unsupported. Nothing was saved."};
+  if(input.token!==undefined&&(typeof input.token!=="string"||input.token.length>500||hasControlChar(input.token)))return {ok:false,error:"The credential format is unsupported. Nothing was saved."};
   const token=input.token??"";
   if(auth==="none"&&token)return {ok:false,error:"No auth cannot include a credential. Review authentication and try again. Nothing was saved."};
   if(auth==="bearer"&&!token.trim())return {ok:false,code:"missing_config",error:"Bearer auth needs a token stored on the server. Nothing was saved."};

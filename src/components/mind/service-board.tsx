@@ -112,7 +112,7 @@ export function ServiceBoard({
   savedMcp = [],
   onSetup,
   mcp,
-  localComputer,
+  localComputer: _localComputer,
   onDisconnect,
   onFailure,
   onOpenConnect,

@@ -1,4 +1,8 @@
+import { readBearerToken } from "../../auth/bearer.ts";
+import { sessionErrorStatus } from "../../auth/session-resolution.ts";
 import { haltIsOn } from "../halt.server.ts";
+import { allowMindRequest } from "../limits.ts";
+import { readJsonObjectBody } from "../request-body.ts";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +13,7 @@ import { assertSameOrigin } from "../connectors/oauth-csrf.ts";
 import { resolveXaiInferenceApiKey } from "../media/xai-key.ts";
 import { resolveVoiceApiKey } from "./keys.ts";
 import { recordReceipt } from "../receipts.server.ts";
+import { dispatchContext, reserveDispatchAttempt, runSettledDispatch } from "../dispatch-attempt.ts";
 import { directChatWithFallback, speakWithFallback, transcribeWithFallback } from "./provider-fallback.ts";
 import { createVoiceUsageTracker } from "./usage.server.ts";
 
@@ -34,49 +39,81 @@ async function wavFromMpeg(bytes: Uint8Array): Promise<Uint8Array> {
 export async function handleVoiceCall(request: Request): Promise<Response> {
   let userId = "";
   try {
-    userId = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || undefined);
-  } catch {
-    return json({ ok: false, error: "Sign in is required. Nothing was spoken." }, 401);
+    userId = await requireUserId(readBearerToken(request));
+  } catch (error) {
+    const status = sessionErrorStatus(error);
+    return json({ ok: false, error: status === 401 ? "Sign in is required. Nothing was spoken." : "Voice call could not verify your session." }, status);
   }
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
   const origin = assertSameOrigin(request);
   if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
+  if (!allowMindRequest("speak_call", userId, 4)) return json({ ok: false, error: "Too many voice call checks. Wait a minute before trying again." }, 429);
+  if (request.headers.get("content-type")?.includes("application/json")) {
+    const parsed = await readJsonObjectBody(request, 4_096);
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+    if (parsed.body.freeOnly === true) return json({ ok: false, error: "Free-only mode keeps cloud voice calls off." }, 403);
+  }
   const stopped = () => json({ ok: false, error: "Emergency stop is on or unavailable. Voice call stopped." }, 403);
   if (await haltIsOn(userId)) return stopped();
   const key = resolveVoiceApiKey();
   if (!key) return json({ ok: false, error: "No voice key is configured. Nothing was spoken." }, 400);
-  const usage = createVoiceUsageTracker(userId);
-  const caller = await speakWithFallback({ text: "Say only the word cedarline.", voiceId: "eve", xaiKey: key, fetchImpl: usage.fetch("speech") });
-  if (!caller.ok) return json({ ok: false, error: usage.error || caller.error }, usage.error ? 503 : 502);
-  let audio: Uint8Array = Buffer.from(caller.audio, "base64");
-  let mime = "audio/mpeg";
-  let filename = "caller.mp3";
-  try {
-    audio = await wavFromMpeg(audio);
-    mime = "audio/wav";
-    filename = "caller.wav";
-  } catch {
-    // The speech file can still be transcribed as mpeg when conversion is unavailable.
+  const reserved = await reserveDispatchAttempt(
+    userId,
+    dispatchContext({
+      operationId: request.headers.get("x-mind-operation-id"),
+      provider: "xai",
+      model: "grok-4.20-0309-non-reasoning",
+      stage: "speak_call",
+      args: { voiceId: "eve", phrase: "cedarline" },
+      textOnly: false,
+    }),
+  );
+  if (!reserved.ok) {
+    return json({ ok: false, error: reserved.error, approvalId: reserved.approvalId, dispatched: false }, reserved.status);
   }
-  if (await haltIsOn(userId)) return stopped();
-  const heard = await transcribeWithFallback({ bytes: audio, xaiKey: key, filename, mime, fetchImpl: usage.fetch("transcription") });
-  if (!heard.ok) return json({ ok: false, error: usage.error || heard.error }, usage.error ? 503 : 502);
-  const chatKey = resolveXaiInferenceApiKey() || key;
-  if (await haltIsOn(userId)) return stopped();
-  const chat = await directChatWithFallback({
-    xaiKey: chatKey,
-    fetchImpl: usage.fetch("answer"),
-    xaiModel: "grok-4.20-0309-non-reasoning",
-    messages: [
-      { role: "system", content: "Reply with only the single word the caller asked you to say. No punctuation." },
-      { role: "user", content: heard.text },
-    ],
+  const outcome = await runSettledDispatch(userId, reserved.reservationId, async () => {
+    const usage = createVoiceUsageTracker(userId);
+    let dispatched = false;
+    const trackedFetch = (stage: "speech" | "transcription" | "answer") => {
+      const inner = usage.fetch(stage);
+      return (...args: Parameters<typeof fetch>) => {
+        dispatched = true;
+        return inner(...args);
+      };
+    };
+    const caller = await speakWithFallback({ text: "Say only the word cedarline.", voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
+    if (!caller.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || caller.error }, usage.error ? 503 : 502) };
+    let audio: Uint8Array = Buffer.from(caller.audio, "base64");
+    let mime = "audio/mpeg";
+    let filename = "caller.mp3";
+    try {
+      audio = await wavFromMpeg(audio);
+      mime = "audio/wav";
+      filename = "caller.wav";
+    } catch {
+      // The speech file can still be transcribed as mpeg when conversion is unavailable.
+    }
+    if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
+    const heard = await transcribeWithFallback({ bytes: audio, xaiKey: key, filename, mime, fetchImpl: trackedFetch("transcription") });
+    if (!heard.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || heard.error }, usage.error ? 503 : 502) };
+    const chatKey = resolveXaiInferenceApiKey() || key;
+    if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
+    const chat = await directChatWithFallback({
+      xaiKey: chatKey,
+      fetchImpl: trackedFetch("answer"),
+      xaiModel: "grok-4.20-0309-non-reasoning",
+      messages: [
+        { role: "system", content: "Reply with only the single word the caller asked you to say. No punctuation." },
+        { role: "user", content: heard.text },
+      ],
+    });
+    if (!chat.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || chat.error, heard: heard.text }, usage.error ? 503 : 502) };
+    const reply = chat.text.replace(/[^A-Za-z0-9-]/g, "").slice(0, 40) || chat.text.slice(0, 40);
+    if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
+    const spoken = await speakWithFallback({ text: reply, voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
+    if (!spoken.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || spoken.error, heard: heard.text, reply }, usage.error ? 503 : 502) };
+    await recordReceipt(userId, { state: "EXECUTED", action: "speak-call", detail: `Heard and spoke a reply. Provider ${spoken.provider}.` });
+    return { ok: true, dispatched, response: json({ ok: true, heard: heard.text, reply, audio: spoken.audio, mime: spoken.mime, provider: spoken.provider }) };
   });
-  if (!chat.ok) return json({ ok: false, error: usage.error || chat.error, heard: heard.text }, usage.error ? 503 : 502);
-  const reply = chat.text.replace(/[^A-Za-z0-9-]/g, "").slice(0, 40) || chat.text.slice(0, 40);
-  if (await haltIsOn(userId)) return stopped();
-  const spoken = await speakWithFallback({ text: reply, voiceId: "eve", xaiKey: key, fetchImpl: usage.fetch("speech") });
-  if (!spoken.ok) return json({ ok: false, error: usage.error || spoken.error, heard: heard.text, reply }, usage.error ? 503 : 502);
-  await recordReceipt(userId, { state: "EXECUTED", action: "speak-call", detail: `Heard and spoke a reply. Provider ${spoken.provider}.` });
-  return json({ ok: true, heard: heard.text, reply, audio: spoken.audio, mime: spoken.mime, provider: spoken.provider });
+  return outcome.response;
 }

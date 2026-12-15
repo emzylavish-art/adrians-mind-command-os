@@ -834,11 +834,6 @@ export function replaceFromArchive(current: Workspace, source: Workspace, restor
   };
 }
 
-function restoredRun<T extends Workspace["runs"][number]>(run: T): T {
-  return ["queued", "running", "waiting_approval", "waiting_external"].includes(run.state)
-    ? { ...run, state: "paused", workerId: null, leaseUntil: null, approvedActions: [], approvals: [] } : run;
-}
-
 function newerRecord<T extends { id: string; updatedAt?: string; version?: number }>(current: T, incoming: T): T {
   if (incoming.updatedAt && current.updatedAt && incoming.updatedAt > current.updatedAt) return incoming;
   if (incoming.updatedAt === current.updatedAt && (incoming.version ?? 0) > (current.version ?? 0)) return incoming;

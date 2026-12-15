@@ -7,7 +7,6 @@ import { markdown } from "@codemirror/lang-markdown";
 import { css } from "@codemirror/lang-css";
 import { html } from "@codemirror/lang-html";
 import { python } from "@codemirror/lang-python";
-import { canApplyEditorResult, editorRequestKey } from "@/lib/mind/kimi/editor-request";
 import { canDebugFile } from "@/lib/mind/kimi/ide-capabilities";
 import { codeEditorTheme, observeCodeEditorTheme } from "@/lib/mind/kimi/editor-theme";
 import { inspectCodeBuffer, resolveKnownDependency, type CodeBufferSource } from "@/lib/mind/kimi/code-navigation";

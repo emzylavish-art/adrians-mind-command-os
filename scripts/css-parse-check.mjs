@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-const require = createRequire("/workspace/mind-command-os-loop2/package.json");
-const path = "/workspace/mind-command-os-loop2/src/styles.css";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+// @deprecated 2026-12-15: hardcoded /workspace/mind-command-os-loop2 paths broke outside that checkout.
+// const require = createRequire("/workspace/mind-command-os-loop2/package.json");
+// const path = "/workspace/mind-command-os-loop2/src/styles.css";
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(join(root, "package.json"));
+const path = join(root, "src/styles.css");
 const css = readFileSync(path, "utf8");
 
 // 1) Brace balance (catches the 4171bfc class of bugs)

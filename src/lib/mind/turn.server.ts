@@ -1,16 +1,12 @@
+import { readBearerToken } from "../auth/bearer.ts";
 import { readHaltState } from "./halt.server.ts";
 import { nativeConnectorLabels, nativeReadRequest } from "./native-connector-read.ts";
 import { savedReadIntent } from "./operator-tools.ts";
 import { writeUsageReceipt, trackUsageResponse } from "./usage-ledger.server.ts";
 import type { UsageReceipt } from "./usage-ledger.ts";
-import { providerRequestId } from "./provider-usage.ts";
 import { withExecutionReceipts } from "./execution-response.ts";
 import type { ConsultExecutionReceipt } from "./model-consult.ts";
 import { readModelExecutions, saveModelExecution } from "./model-execution.server.ts";
-import type { ProviderReceipt } from "./provider-receipt.ts";
-import { selectContextHistory } from "./context-budget.ts";
-import { modelExecutionPlan, type ModelExecutionPlan } from "./execution-plan.ts";
-import { withFailureEnvelope } from "./failure-envelope.ts";
 import { toNativeProviderTurns } from "./ai-provider-native.ts";
 import type { ModelCapabilities } from "./model-capabilities.ts";
 import type { SkillApplicationReceipt } from "./skill-activation.ts";
@@ -30,24 +26,23 @@ import { reserveOwnerDispatch } from "./dispatch-controls.server.ts";
 import { randomUUID } from "node:crypto";
 import { dispatchContext, financialProviderId, runSettledDispatch, settleDispatchResult, type DispatchOutcome } from "./dispatch-attempt.ts";
 import type { MonetaryDispatchContext } from "./financial-policy.ts";
-import { normalizeContextReceipt, type ContextReceipt } from "./conversation-context.ts";
+import type { ContextReceipt } from "./conversation-context.ts";
 import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { DEV_USER_ID, isLoopbackPreview, requireUserId } from "../auth/verify.server";
 import { guardMindEnv } from "./isolation";
 import { checkTurnSize, createChatTurnPreflight } from "./limits";
 import { consumeSharedMindRateLimit } from "./rate-limit.server.ts";
 import { assembleTurn } from "./prompt";
+import { derivePriorPersonaLabels, recordRouterClassification } from "./persona-router.server.ts";
 import { sanitizeAttachments, type ImageAttachment } from "./media";
-import type { ChatContent } from "./media/types";
 import { resolveXaiInferenceApiKey } from "./xai-adapter";
 import type { HistoryInputMessage } from "./media/history";
 import { isAvailableGrokSelection, parseModelControls, reconcileTierParams, resolveModelTier } from "./model-tiers";
 import { assertLiveProvider } from "./providers";
 import { callConfiguredProvider, httpStatusForProviderSelection, routeSelectedModel, selectProvider } from "./provider-call";
 import { configuredProviders } from "./provider-call";
-import { collectConsultHelp, ADRIAN_MIND_IDENTITY, builtinModules, customModules, orchestratorInstruction, planModelConsult, type ConsultReply, executeConsultPlan, type HelperReceipt, type HelperReply, collectConsultReport, isLocalConsultRunner, type ConsultAttempt, type ConsultHelperReply } from "./model-consult.ts";
+import { collectConsultHelp, ADRIAN_MIND_IDENTITY, builtinModules, customModules, orchestratorInstruction, planModelConsult, type ConsultReply, isLocalConsultRunner } from "./model-consult.ts";
 import { adrianPcEnabled, runAdrianPc } from "./adrian-pc.server.ts";
-import { ownerScreenshotReader } from "./pc-vision.server.ts";
 import { consequentialSpeechRefusal } from "./frontier-2031.ts";
 import { destructiveSpeechRefusal } from "./reversibility.ts";
 import { ensureLocalCapabilityFile, runLocalCommand } from "./local-capabilities.ts";
@@ -64,9 +59,7 @@ import { inspectLogicRoutes, runLogicRoute } from "./logic-route-adapter.server.
 import { parseCustomProviderChoice, executeCustomChat, validateCustomProviderSelection, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
 import { finishTurnReceipt, claimTurn, pruneTurnReceipts, turnOperationExpiry, readTurnReceipt } from "./turn-receipt.ts";
 import { readTurnRecovery, recoverableTurnResponse } from "./turn-recovery.ts";
-import { governedModelCall, reserveResourceOperation, settleResourceOperation, settleResourceStream } from "./resource-governor.server.ts";
 import { assertCurrentMemoryContext } from "./memory/dispatch-policy.server.ts";
-import { resolveTurnInstructions, instructionContext, recordLoadedInstructions, type LoadedInstruction } from "./skill-instructions.server.ts";
 import type { Sql } from "../db";
 
 /** Default Expert model id — kept for status/docs; live turns use resolveModelTier. */
@@ -97,6 +90,7 @@ export type TurnBody = {
   personalityId?: unknown;
   customPersonality?: unknown;
   modeInstruction?: unknown;
+  priorPersonaLabels?: unknown;
   /** UI picker: Auto | Fast | Expert | Heavy | Build */
   modelTier?: unknown;
   /** A live xAI model id. Used only when it is in the connected Grok list. */
@@ -151,12 +145,12 @@ function directTurnContext(body: TurnBody, text: string, history: HistoryInputMe
   const sized = checkTurnSize({ text, history, memoryContext, images });
   if (!sized.ok) return sized;
   const assembled = assembleTurn({ text, history, images, memory: body.memory === "on" ? "on" : "off", memoryContext,
-    personalityId: body.personalityId, customPersonality: body.customPersonality, modeInstruction: body.modeInstruction, botKnowledge: body.botKnowledge, skillApplications: body.skillApplications, projectContext: body.projectContext, knowledgePassages: body.knowledgePassages, projectInstructions: body.projectInstructions, contextOptions: { model: selected.model ?? (typeof body.requestedModel === "string" ? body.requestedModel : undefined), contextWindowTokens: selected.capabilities?.contextWindowTokens, maxInputTokens: selected.capabilities?.maxInputTokens, outputTokens: loadParsedControls(body.modelControls).answerTokens, supportsImages: selected.supportsImages === true, selectedImageMessageIds: Array.isArray(body.selectedImageMessageIds) ? body.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [] }, checkpoints: readCheckpoints(body.checkpoints), consultHelp });
+    personalityId: body.personalityId, customPersonality: body.customPersonality, modeInstruction: body.modeInstruction, botKnowledge: body.botKnowledge, skillApplications: body.skillApplications, projectContext: body.projectContext, knowledgePassages: body.knowledgePassages, projectInstructions: body.projectInstructions, personaRouting: { priorLabels: derivePriorPersonaLabels(history, body.priorPersonaLabels) }, contextOptions: { model: selected.model ?? (typeof body.requestedModel === "string" ? body.requestedModel : undefined), contextWindowTokens: selected.capabilities?.contextWindowTokens, maxInputTokens: selected.capabilities?.maxInputTokens, outputTokens: loadParsedControls(body.modelControls).answerTokens, supportsImages: selected.supportsImages === true, selectedImageMessageIds: Array.isArray(body.selectedImageMessageIds) ? body.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [] }, checkpoints: readCheckpoints(body.checkpoints), consultHelp });
   if (!assembled.ok) return assembled;
   const selectedHistory = assembled.messages.slice(1, -1).flatMap((message) => message.role === "user" || message.role === "assistant"
     ? [{ role: message.role, content: typeof message.content === "string" ? message.content : "[Historical image omitted: this route is text only.]" }]
     : []);
-  return { ok: true as const, systemPrompt: String(assembled.messages[0].content), usedIds: assembled.usedIds, contextReceipt: assembled.contextReceipt, skillReceipts: assembled.skillReceipts, history: selectedHistory, messages: assembled.messages };
+  return { ok: true as const, systemPrompt: String(assembled.messages[0].content), usedIds: assembled.usedIds, contextReceipt: assembled.contextReceipt, skillReceipts: assembled.skillReceipts, personaRoute: assembled.personaRoute, history: selectedHistory, messages: assembled.messages };
 }
 
 function envCheck() {
@@ -231,10 +225,12 @@ export async function prepareMindTurnWithHelp(userId: string, data: TurnBody, co
     projectContext: data.projectContext, knowledgePassages: data.knowledgePassages,
     projectInstructions: data.projectInstructions,
     checkpoints: readCheckpoints(data.checkpoints),
+    personaRouting: { priorLabels: derivePriorPersonaLabels(history, data.priorPersonaLabels) },
     contextOptions: { model: tier.model, contextWindowTokens: capabilities?.contextWindowTokens, maxInputTokens: capabilities?.maxInputTokens, outputTokens: tier.params.max_tokens, selectedImageMessageIds: Array.isArray(data.selectedImageMessageIds) ? data.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [], supportsImages: readiness.availability === "catalogued" ? capabilities?.imageInput === "supported" : true },
     consultHelp,
   });
   if (!assembled.ok) return { ok: false as const, error: assembled.error };
+  void recordRouterClassification(userId, text || "Describe the attached image.", assembled.personaRoute);
   const saveMemoryText = typeof data.saveMemory === "string" ? data.saveMemory.trim() : "";
   const chatId = typeof data.chatId === "string" ? data.chatId.trim() : "";
   if (memory === "on" && saveMemoryText && !chatId) return { ok: false as const, error: "Select a conversation before saving chat memory." };
@@ -268,11 +264,6 @@ function json(body: unknown, status = 200, retryAfter?: string) {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store", "x-mind-primary-dispatched": "0", ...(retryAfter ? { "retry-after": retryAfter } : {}) },
   });
-}
-
-function failureReceipt(result: Partial<ProviderReceipt> & { model?: string; requestedModel?: string | null; dispatched?: boolean }) {
-  return { usage: result.usage ?? null, requestId: result.requestId ?? null, model: result.model,
-    requestedModel: result.requestedModel, executionLocation: result.executionLocation, dispatched: result.dispatched };
 }
 
 function logicSse(input: {
@@ -329,8 +320,9 @@ async function handleLogicTurn(userId: string, data: TurnBody, route: LogicRoute
   if (!memory) return json({ ok: false, error: "Memory setting is invalid." }, 400);
   const gate = envCheck();
   if (!gate.ok) return json({ ok: false, error: gate.error });
-  const assembled = assembleTurn({ memory, history, text, memoryContext, images: [], personalityId: data.personalityId, customPersonality: data.customPersonality, modeInstruction: data.modeInstruction, botKnowledge: data.botKnowledge, skillApplications: data.skillApplications, projectContext: data.projectContext, knowledgePassages: data.knowledgePassages, projectInstructions: data.projectInstructions, checkpoints: readCheckpoints(data.checkpoints), contextOptions: { supportsImages: false, outputTokens: loadParsedControls(data.modelControls).answerTokens } });
+  const assembled = assembleTurn({ memory, history, text, memoryContext, images: [], personalityId: data.personalityId, customPersonality: data.customPersonality, modeInstruction: data.modeInstruction, botKnowledge: data.botKnowledge, skillApplications: data.skillApplications, projectContext: data.projectContext, knowledgePassages: data.knowledgePassages, projectInstructions: data.projectInstructions, personaRouting: { priorLabels: derivePriorPersonaLabels(history, data.priorPersonaLabels) }, checkpoints: readCheckpoints(data.checkpoints), contextOptions: { supportsImages: false, outputTokens: loadParsedControls(data.modelControls).answerTokens } });
   if (!assembled.ok) return json({ ok: false, error: assembled.error }, 400);
+  void recordRouterClassification(userId, text, assembled.personaRoute);
   const flat = toAdapterMessages(assembled.messages);
   if (!flat.ok) return json({ ok: false, error: flat.error }, 400);
   const inspected = await inspectLogicRoutes(process.env);
@@ -377,11 +369,9 @@ export async function handleMindTurn(request: Request): Promise<Response> {
   ) {
     return json({ ok: false, error: "Forbidden: cross-site request blocked", code: "forbidden_cross_site" }, 403);
   }
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
   let userId: string;
   try {
-    userId = await requireUserId(bearer);
+    userId = await requireUserId(readBearerToken(request));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
     return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : sessionErrorStatus(error));
@@ -741,8 +731,9 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       if (!sized.ok) return json(sized, 400);
       const gate = envCheck();
       if (!gate.ok) return json({ ok: false, error: gate.error }, 503);
-      const assembled = assembleTurn({ memory, history, text, memoryContext, images, personalityId: body.personalityId, customPersonality: body.customPersonality, modeInstruction: body.modeInstruction, botKnowledge: body.botKnowledge, skillApplications: body.skillApplications, projectContext: body.projectContext, knowledgePassages: body.knowledgePassages, projectInstructions: body.projectInstructions, contextOptions: { model: chosen.model, contextWindowTokens: selectedCapabilities?.contextWindowTokens, maxInputTokens: selectedCapabilities?.maxInputTokens, outputTokens: controls.controls.answerTokens, supportsImages: selectedCapabilities?.imageInput === "supported", selectedImageMessageIds: Array.isArray(body.selectedImageMessageIds) ? body.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [] }, checkpoints: readCheckpoints(body.checkpoints), consultHelp });
+      const assembled = assembleTurn({ memory, history, text, memoryContext, images, personalityId: body.personalityId, customPersonality: body.customPersonality, modeInstruction: body.modeInstruction, botKnowledge: body.botKnowledge, skillApplications: body.skillApplications, projectContext: body.projectContext, knowledgePassages: body.knowledgePassages, projectInstructions: body.projectInstructions, personaRouting: { priorLabels: derivePriorPersonaLabels(history, body.priorPersonaLabels) }, contextOptions: { model: chosen.model, contextWindowTokens: selectedCapabilities?.contextWindowTokens, maxInputTokens: selectedCapabilities?.maxInputTokens, outputTokens: controls.controls.answerTokens, supportsImages: selectedCapabilities?.imageInput === "supported", selectedImageMessageIds: Array.isArray(body.selectedImageMessageIds) ? body.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [] }, checkpoints: readCheckpoints(body.checkpoints), consultHelp });
       if (!assembled.ok) return json({ ok: false, error: assembled.error }, 400);
+      void recordRouterClassification(userId, text, assembled.personaRoute);
       const formatted = toNativeProviderTurns(assembled.messages);
       if (!formatted.ok) return json({ ok: false, error: formatted.error }, 400);
       setPrimaryContext(assembled.messages, chosen.model);

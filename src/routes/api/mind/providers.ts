@@ -1,9 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { requireUserId, UnauthorizedError } from "@/lib/auth/verify.server";
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
+import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { allowSharedMindRequest as allowMindRequest } from "@/lib/mind/rate-limit.server";
 import { readHaltState } from "@/lib/mind/halt.server";
 import { listEnvironmentModelCatalogs, refreshEnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog.server";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
 import {
   listAiProviders, saveAiProvider, deleteAiProvider, discoverAiModels, setAiProviderModel, rotateAiProviderKey, listAiProviderDependencies,
 } from "@/lib/mind/ai-provider-config.server";
@@ -15,22 +18,23 @@ function reply(data: unknown, status = 200): Response {
 }
 
 async function owner(request: Request): Promise<string> {
-  const header = request.headers.get("authorization");
-  const bearer = header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : undefined;
-  return requireUserId(bearer);
+  return requireUserId(readBearerToken(request));
 }
 
 export const Route = createFileRoute("/api/mind/providers")({
   server: {
     handlers: {
       GET: async ({ request }) => {
+        let userId: string;
         try {
-          const userId = await owner(request);
-          return reply({ ok: true, ownerId: userId, providers: await listAiProviders(userId), environmentCatalogs: await listEnvironmentModelCatalogs(userId) });
+          userId = await owner(request);
         } catch (error) {
-          if (error instanceof UnauthorizedError) {
-            return reply({ ok: false, error: "Sign in is required." }, 401);
-          }
+          const status = sessionErrorStatus(error);
+          return reply({ ok: false, error: status === 401 ? "Sign in is required." : "Provider settings are unavailable. Try again shortly." }, status);
+        }
+        try {
+          return reply({ ok: true, ownerId: userId, providers: await listAiProviders(userId), environmentCatalogs: await listEnvironmentModelCatalogs(userId) });
+        } catch {
           return reply({ ok: false, error: "Provider settings are unavailable. Try again shortly." }, 503);
         }
       },
@@ -39,18 +43,16 @@ export const Route = createFileRoute("/api/mind/providers")({
         if (!origin.ok) return reply({ ok: false, error: origin.error }, 403);
         let userId: string;
         try { userId = await owner(request); }
-        catch { return reply({ ok: false, error: "Sign in is required." }, 401); }
+        catch (error) {
+          const status = sessionErrorStatus(error);
+          return reply({ ok: false, error: status === 401 ? "Sign in is required." : "Provider settings could not verify your session." }, status);
+        }
         if (!await allowMindRequest("provider_config", userId, 15)) {
           return reply({ ok: false, error: "Too many provider changes. Please wait." }, 429);
         }
-        let data: Record<string, unknown>;
-        try {
-          const raw = await request.text();
-          if (raw.length > 6000) return reply({ ok: false, error: "The provider configuration is too large." }, 413);
-          const parsed: unknown = JSON.parse(raw);
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return reply({ ok: false, error: "Invalid input." }, 400);
-          data = parsed as Record<string, unknown>;
-        } catch { return reply({ ok: false, error: "Invalid JSON input." }, 400); }
+        const parsed = await readJsonObjectBody(request, 6000);
+        if (!parsed.ok) return reply({ ok: false, error: parsed.status === 413 ? "The provider configuration is too large." : "Invalid JSON input." }, parsed.status);
+        const data = parsed.body;
         if (data.expectedOwnerId !== userId) return reply({ ok: false, error: "The signed-in account changed. Reload provider settings before making changes." }, 409);
         try {
           if (data.action === "save" || data.action === "discover" || data.action === "discover-environment") {

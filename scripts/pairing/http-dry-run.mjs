@@ -5,7 +5,7 @@
  * record that 401). Device protocol goes over HTTP. Cleans pairing store after.
  * Never prints the management key or full device token.
  */
-import { createHash, generateKeyPairSync, createHmac } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,7 +20,6 @@ const {
   mintPairingCode,
   setManagementKeyForTests,
   signDeviceAction,
-  deviceBindingHelpers,
   pairingCardState,
 } = await import("../../src/lib/mind/pairing/index.ts");
 const { setPairingStoreDirectory, resetPairingStoreForTests } = await import("../../src/lib/mind/pairing/store.ts");
@@ -91,7 +90,6 @@ if (!hs.json.ok) {
   process.exit(1);
 }
 const token = hs.json.token;
-const deviceId = hs.json.deviceId;
 
 const hb = await http("POST", "/api/mind/pairing/heartbeat", {
   token,

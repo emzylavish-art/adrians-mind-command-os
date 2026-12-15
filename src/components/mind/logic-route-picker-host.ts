@@ -18,7 +18,7 @@ import {
 export function LogicRoutePickerHost(props: { routes: LogicRoutePublic[]; text?: string }): ReactNode {
   const stored = readSelection(typeof localStorage === "undefined" ? null : localStorage);
   const [provider, setProvider] = useState(stored.provider);
-  const [modelTier, setModelTier] = useState<ModelTier>(stored.modelTier);
+  const [modelTier] = useState<ModelTier>(stored.modelTier);
   const [logicRoute, setLogicRoute] = useState(stored.logicRoute);
   useEffect(() => {
     writeSelection(typeof localStorage === "undefined" ? null : localStorage, { provider, modelTier, logicRoute });

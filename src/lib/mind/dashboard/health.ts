@@ -1,3 +1,4 @@
+import { replaceControlChars } from "../control-chars.ts";
 import type { Health, LockRecord } from "./types.ts";
 
 const DONE_RE = /\b(done|released|complete|completed)\b/i;
@@ -14,7 +15,7 @@ export function visibleHealthLabel(health: string): string {
   return health;
 }
 
-export function parseTimeMs(value: string | null | undefined, now = Date.now()): number | null {
+export function parseTimeMs(value: string | null | undefined, _now = Date.now()): number | null {
   if (!value) return null;
   const cleaned = value.replace(/\s*\(Africa\/Lagos\)\s*$/i, "").trim();
   const ms = Date.parse(cleaned);
@@ -108,5 +109,5 @@ export function classifyHealth(input: HealthInput): HealthResult {
 
 /** Strip control chars for CSS2D / DOM labels (textContent-safe extra hardening). */
 export function sanitizeLabelText(raw: string, max = 80): string {
-  return raw.replace(/[\u0000-\u001F\u007F<>]/g, "").replace(/\s+/g, " ").trim().slice(0, max);
+  return replaceControlChars(raw, "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, max);
 }

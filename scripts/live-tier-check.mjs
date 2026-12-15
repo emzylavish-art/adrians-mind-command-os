@@ -105,7 +105,6 @@ async function main() {
       error: result.error,
       textPreview: result.ok ? result.text.replace(/\s+/g, " ").trim() : "",
     });
-    // eslint-disable-next-line no-console
     console.log(JSON.stringify({ tier, requestedModel: resolved.model, ok: result.ok, returnedModel: result.returnedModel, status: result.status, error: result.error }));
   }
   mkdirSync(dirname(outPath), { recursive: true });
@@ -130,13 +129,11 @@ async function main() {
     ``,
   ].join("\n");
   writeFileSync(outPath, md);
-  // eslint-disable-next-line no-console
   console.log(`wrote ${outPath}`);
   process.exit(allOk ? 0 : 1);
 }
 
 main().catch((err) => {
-  // eslint-disable-next-line no-console
   console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

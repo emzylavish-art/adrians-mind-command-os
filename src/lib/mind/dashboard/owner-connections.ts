@@ -1,3 +1,4 @@
+import { hasControlChar } from "../control-chars.ts";
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 
@@ -111,7 +112,7 @@ export const searchNexusMetadata = createServerFn({ method: "POST" })
     if(!row||row.ownerId!==context.userId||context.userId==="dev-user")return fail("Verify the current account before searching.");
     const query=typeof row.query==="string"?row.query.trim():"",exactId=typeof row.exactId==="string"?row.exactId:undefined;
     const offset=typeof row.offset==="number"&&Number.isSafeInteger(row.offset)?row.offset:0;
-    if(query.length>120||(!exactId&&query.length<2)||exactId&&(exactId.length>200||/[\u0000-\u001f\u007f]/.test(exactId))||offset<0||offset>10000)return fail("Search at least two characters of saved metadata.");
+    if(query.length>120||(!exactId&&query.length<2)||exactId&&(exactId.length>200||hasControlChar(exactId))||offset<0||offset>10000)return fail("Search at least two characters of saved metadata.");
     const {allowMindRequest}=await import("../limits");if(!allowMindRequest("nexus_metadata_search",context.userId,20))return fail("Wait before searching again.");
     try{
       const {getSql}=await import("@/lib/db");const {readSnapshot,snapshotRevision}=await import("../store");const {projectNexusWorkspace}=await import("./nexus-data");

@@ -149,12 +149,6 @@ export type BuildSkyFeedInput = {
   maxPerKind?: number;
 };
 
-function sourceOrNone(src: string | null | undefined, hasItems: boolean): string {
-  if (!src || src === "unavailable" || src === "none") return NO_SOURCE;
-  if (!hasItems && (src === "unavailable" || !src)) return NO_SOURCE;
-  return src;
-}
-
 /**
  * Build the sky feed from real inputs only. Never invents rows for missing sources.
  */

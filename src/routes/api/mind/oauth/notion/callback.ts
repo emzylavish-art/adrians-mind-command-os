@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { exchangeNotionCode } from "@/lib/mind/connectors/notion-oauth";
 import { oauthCallbackHtml, oauthProviderErrorMessage } from "@/lib/mind/connectors/oauth-callback-html";
@@ -27,9 +28,7 @@ export const Route = createFileRoute("/api/mind/oauth/notion/callback")({
         }
         let expectedOwnerId: string | undefined;
         try {
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          expectedOwnerId = await requireUserId(bearer);
+          expectedOwnerId = await requireUserId(readBearerToken(request));
         } catch {
           return oauthCallbackHtml({
             connector: "notion",

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { sessionErrorStatus, SessionResolutionError } from "@/lib/auth/session-resolution";
 import { getSql } from "@/lib/db";
@@ -12,9 +13,7 @@ export async function usageHistory(request: Request): Promise<Response> {
   if (request.method !== "GET" && request.method !== "DELETE") return reply({ ok: false, error: "Method not allowed." }, 405);
   if (decideRequestIsolation(request) === "block") return reply({ ok: false, error: "Cross-site usage requests are blocked." }, 403);
   try {
-    const authorization = request.headers.get("authorization");
-    const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-    const owner = await requireUserId(bearer);
+    const owner = await requireUserId(readBearerToken(request));
     const url = new URL(request.url);
     if (request.method === "DELETE") {
       const body = await readJsonObjectBody(request, 2_000);

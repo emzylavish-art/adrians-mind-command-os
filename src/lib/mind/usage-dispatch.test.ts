@@ -1,3 +1,4 @@
+import { readBearerToken } from "../auth/bearer.ts";
 import * as githubTurn from "./github-turn.ts";
 import { withExecutionReceipts } from "./execution-response.ts";
 import { providerResponse, consultationResponse } from "./provider-response.ts";
@@ -18,6 +19,7 @@ import { trackUsageResponse } from "./usage-ledger.server.ts";
 import type { UsageReceipt } from "./usage-ledger.ts";
 import { usageTotals } from "./usage-ledger.ts";
 import { collectConsultHelp, orchestratorInstruction, planModelConsult } from "./model-consult.ts";
+import { derivePriorPersonaLabels } from "./persona-router.server.ts";
 
 // Execute the checked-in HTTP handler with isolated account/storage/provider
 // boundaries. The response-accounting wrapper and request parsing remain real.
@@ -70,7 +72,7 @@ function fixture(options: FixtureOptions) {
       assert.equal(specifier, "../db", "Only the SQL boundary can be imported by this fixture");
       return { getSql: async () => sql };
     },
-    decideFetchSite, readJsonObjectBody, turnOperationExpiry, trackUsageResponse, turnErrorCode, readTurnRecovery, recoverableTurnResponse,
+    decideFetchSite, readBearerToken, readJsonObjectBody, turnOperationExpiry, trackUsageResponse, turnErrorCode, readTurnRecovery, recoverableTurnResponse,
     requireUserId: async () => "fixture-owner",
     envCheck: () => ({ ok: true }),
     claimTurn: async (database: unknown, owner: string, id: string) => {
@@ -227,6 +229,7 @@ test("C5 actual orchestration records two helpers and one primary without losing
       sanitizeAttachments: () => [], parseModeInstruction, parseModelTierField: () => ({ ok: true }), resolveRequestedRoute: () => ({ ok: true, route: null }),
       parseCustomProviderChoice: () => ({ ok: true, model: "primary" }), isHistory: () => true, isNote: () => true,
       checkTurnSize: () => ({ ok: true }), envCheck: () => ({ ok: true }),
+      derivePriorPersonaLabels, recordRouterClassification: async () => ({ logged: false }),
       assembleTurn: (body: { consultHelp: string; text: string }) => ({ ok: true, messages: [
         { role: "system", content: body.consultHelp },
         { role: "user", content: body.text },

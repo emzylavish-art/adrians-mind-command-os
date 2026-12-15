@@ -1,3 +1,4 @@
+import { replaceControlChars } from "../control-chars.ts";
 /** Owner-scoped, bounded, content-free projection for Command Nexus. */
 import type { NexusAction } from "./nexus-actions.ts";
 export type NexusState = "observed" | "active" | "attention" | "unavailable" | "unknown" | "saved";
@@ -32,7 +33,7 @@ export const NEXUS_LIMIT = 80;
 export const NEXUS_REFRESH_MS = 20_000;
 export const NEXUS_INVALIDATE = "adrian:nexus-invalidate";
 const object = (input: unknown): Record<string, unknown> | null => input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : null;
-const string = (value: unknown, max = 120) => typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max) : "";
+const string = (value: unknown, max = 120) => typeof value === "string" ? replaceControlChars(value, " ").slice(0, max) : "";
 const date = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
 const stateFor = (value: unknown): NexusState => {
   if (typeof value !== "string"||/^(unknown|unconfirmed|unverified|uncertain|rejected_before_dispatch|not_sent)$/.test(value)) return "unknown";

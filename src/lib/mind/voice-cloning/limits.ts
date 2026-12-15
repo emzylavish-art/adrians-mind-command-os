@@ -1,3 +1,5 @@
+import { replaceControlChars } from "../control-chars.ts";
+
 /** Limits for Voice Cloning Studio (independent of Whisper Flow limits). */
 
 export const VCS_MAX_NAME_CHARS = 64;
@@ -27,7 +29,7 @@ export const VCS_ALLOWED_AUDIO_MIME_BASES = [
 ] as const;
 
 export function stripControlChars(raw: string): string {
-  return raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  return replaceControlChars(raw, "", { keepWhitespace: true });
 }
 
 export function audioMimeBase(mime: string): string {

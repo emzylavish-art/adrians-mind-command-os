@@ -1,3 +1,6 @@
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { decideFetchSite } from "@/lib/mind/request-guard";
 import { storeMedia, storageStatusForOwner } from "./rotation.ts";
@@ -43,9 +46,7 @@ function guardSite(request: Request): Response | null {
 }
 
 async function userIdFrom(request: Request): Promise<string> {
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-  return requireUserId(bearer);
+  return requireUserId(readBearerToken(request));
 }
 
 function stripSecrets(message: string): string {
@@ -69,10 +70,10 @@ export async function handleStorageUpload(request: Request): Promise<Response> {
   try {
     userId = await userIdFrom(request);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unauthorized";
+    const status = sessionErrorStatus(error);
     return json(
-      { ok: false, error: message === "Unauthorized" ? "Sign in is required." : stripSecrets(message) },
-      message === "Unauthorized" ? 401 : 403,
+      { ok: false, error: status === 401 ? "Sign in is required." : stripSecrets(error instanceof Error ? error.message : "Session verification is unavailable.") },
+      status,
     );
   }
 
@@ -80,25 +81,9 @@ export async function handleStorageUpload(request: Request): Promise<Response> {
     return json({ ok: false, error: "Too many storage uploads. Wait a minute and try again." }, 429);
   }
 
-  const contentLength = Number(request.headers.get("content-length") || "0");
-  // base64 expands ~4/3; allow envelope overhead
-  if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_BYTES * 2 + 4096) {
-    return json({ ok: false, error: "Upload body is too large." }, 413);
-  }
-
-  let body: {
-    fileName?: unknown;
-    mimeType?: unknown;
-    base64?: unknown;
-    folderSegments?: unknown;
-    /** Rejected: never accept remote URLs to fetch (SSRF). */
-    url?: unknown;
-  };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return json({ ok: false, error: "Request body must be JSON." }, 400);
-  }
+  const parsed = await readJsonObjectBody(request, MAX_UPLOAD_BYTES * 2 + 4096);
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+  const body = parsed.body;
 
   if (body.url != null) {
     return json({ ok: false, error: "Remote upload URLs are not allowed." }, 400);

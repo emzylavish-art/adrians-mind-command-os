@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { allowSharedMindRequest as allowMindRequest } from "@/lib/mind/rate-limit.server";
@@ -19,7 +20,7 @@ export const Route = createFileRoute("/api/mind/nuance/key")({
         if (!origin.ok) return reply({ ok: false, error: origin.error }, 403);
         let user: string;
         try {
-          user = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || undefined);
+          user = await requireUserId(readBearerToken(request));
         } catch {
           return reply({ ok: false, error: "Sign in is required." }, 401);
         }

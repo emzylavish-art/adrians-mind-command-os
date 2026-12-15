@@ -1,3 +1,6 @@
+import { readBearerToken } from "../../auth/bearer.ts";
+import { sessionErrorStatus } from "../../auth/session-resolution.ts";
+import { readJsonObjectBody } from "../request-body.ts";
 import { buildRuntimeCapabilities } from "./runtime-capabilities.ts";
 import { isManagedBuildAgent, managedBuildBinding, managedBuildCwd, managedBuildReady } from "./managed-build-authority.ts";
 import { accountProjectAvailable, machineRequired, validAccountProject } from "./account-workspace.ts";
@@ -39,9 +42,7 @@ function fileChange(workspace: string, prompt: string) {
 }
 
 async function ownerIdFromRequest(request: Request): Promise<string> {
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-  return requireUserId(bearer);
+  return requireUserId(readBearerToken(request));
 }
 
 function observePairedJob(ownerId: string, job: NonNullable<Awaited<ReturnType<typeof readJob>>>, record: UsageRecorder) {
@@ -54,9 +55,17 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
   if (request.method === "POST") {
     const origin = assertSameOrigin(request);
     if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
+    let ownerId: string;
     try {
-      const ownerId = await ownerIdFromRequest(request);
-      const body = (await request.json().catch(() => ({}))) as { prompt?: unknown; modeInstruction?: unknown; skillApplications?: unknown; cwd?: unknown; mode?: unknown; resumeSessionId?: unknown; fork?: unknown; action?: unknown; agentId?: unknown; jobKey?: unknown; operationId?: unknown; taskId?: unknown; projectId?: unknown; sourceChatId?: unknown; sourceReceipt?: unknown; expectedBranch?: unknown; artifactName?: unknown; expectedOwnerId?: unknown };
+      ownerId = await ownerIdFromRequest(request);
+    } catch (error) {
+      const status = sessionErrorStatus(error);
+      return json({ ok: false, error: status === 401 ? "Sign in is required." : "Build session could not verify your session." }, status);
+    }
+    const parsed = await readJsonObjectBody(request, 262_144);
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+    try {
+      const body = parsed.body as { prompt?: unknown; modeInstruction?: unknown; skillApplications?: unknown; cwd?: unknown; mode?: unknown; resumeSessionId?: unknown; fork?: unknown; action?: unknown; agentId?: unknown; jobKey?: unknown; operationId?: unknown; taskId?: unknown; projectId?: unknown; sourceChatId?: unknown; sourceReceipt?: unknown; expectedBranch?: unknown; artifactName?: unknown; expectedOwnerId?: unknown };
       if (body.expectedOwnerId !== undefined && body.expectedOwnerId !== ownerId) return json({ ok: false, error: "The account changed. Review the Build task again." }, 409);
       if ((body as { action?: unknown }).action === "close") {
         if (ownerId !== "dev-user") return json({ ok: false, error: machineRequired }, 409);

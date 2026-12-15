@@ -43,7 +43,7 @@ async function attach(context){
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/health",route=>{if(new URL(route.request().url()).searchParams.has("watch"))return route.fulfill({status:503,json:{ok:false}});healthReads++;return route.fulfill({json:response()});});
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/status",route=>route.fulfill({json:{ok:true,generatedAt:at,bots:[],commits:[],constellationEdges:[],constellations:[],notionGraph:{available:false,pages:[],edges:[],botPageMap:{}},sources:{gitOk:false,locksOk:false,commitsSource:"none"},spend:{available:false}}}));
  await context.route(url=>url.origin===origin&&url.pathname.startsWith("/_serverFn/"),async route=>{
-  let name="";try{name=JSON.parse(Buffer.from(new URL(route.request().url()).pathname.split("/").at(-1),"base64url").toString("utf8")).export||"";}catch{}
+  let name="";try{name=JSON.parse(Buffer.from(new URL(route.request().url()).pathname.split("/").at(-1),"base64url").toString("utf8")).export||"";}catch{/* unparseable serverFn path */}
   const body=route.request().postData()||"";
   if(/^ownerConnections(?:_|$)/.test(name))return rpc(route,{ownerId:owner,connections:[{id:"provider/fixture-a",section:"connected",name:"Model provider · fixture",detail:"Saved synthetic key metadata",status:"Key saved"},{id:"notion/workspace",section:"connected",name:"Notion · fixture",detail:"Synthetic grant",status:"Selected workspace"},{id:"mcp/tool",section:"tools",name:"MCP registry · fixture",detail:"Synthetic registry",status:"Authorization saved"}],unavailable:[]});
   if(/^ownerNotionGraph(?:_|$)/.test(name))return rpc(route,{ownerId:owner,summary:"Synthetic granted workspace",graph:{available:true,mode:"live",generatedAt:at,pages:[{id:"p1",title:"Research knowledge · fixture",url:"https://example.invalid",kind:"page",parentId:null,lastEdited:at,excerpt:""},{id:"p2",title:"Project notes · fixture",url:"https://example.invalid",kind:"page",parentId:"p1",lastEdited:at,excerpt:""}],edges:[{from:"p1",to:"p2",kind:"parent"}],botPageMap:{},stats:{pages:2,edges:1,botsMapped:0}}});
@@ -67,7 +67,7 @@ async function attach(context){
    const url=new URL(typeof input==="string"?input:input instanceof URL?input.href:input.url,location.href);
    if(url.origin!==location.origin||url.pathname!=="/api/mind/dashboard/health"||!url.searchParams.has("watch"))return original(input,init);
    const encoder=new TextEncoder();
-   let push;const stream=new ReadableStream({start(controller){controller.enqueue(encoder.encode("event: ready\ndata: 1\n\n"));push=()=>{try{controller.enqueue(encoder.encode("event: changed\ndata: 1\n\n"));return true;}catch{return false;}};window.__nexusPush=push;init?.signal?.addEventListener("abort",()=>{try{controller.close();}catch{}if(window.__nexusPush===push)window.__nexusPush=undefined;},{once:true});},cancel(){if(window.__nexusPush===push)window.__nexusPush=undefined;}});
+   let push;const stream=new ReadableStream({start(controller){controller.enqueue(encoder.encode("event: ready\ndata: 1\n\n"));push=()=>{try{controller.enqueue(encoder.encode("event: changed\ndata: 1\n\n"));return true;}catch{return false;}};window.__nexusPush=push;init?.signal?.addEventListener("abort",()=>{try{controller.close();}catch{/* stream already closed */}if(window.__nexusPush===push)window.__nexusPush=undefined;},{once:true});},cancel(){if(window.__nexusPush===push)window.__nexusPush=undefined;}});
    return new Response(stream,{headers:{"content-type":"text/event-stream"}});
   };
  });

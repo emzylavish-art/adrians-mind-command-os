@@ -184,7 +184,7 @@ export async function inspectGithubRepository(
     const fingerprint = sha256(JSON.stringify([providerId, label]));
     const evidence: ResearchSource[] = [
       source("GitHub repository metadata — " + fullName, `${htmlRepo}`, question, JSON.stringify(stats, null, 2), at, providerId),
-      ...recentCommits.map((item, index) => source(
+      ...recentCommits.map((item, _index) => source(
         "Recent commit " + item.sha,
         item.url,
         question,

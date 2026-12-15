@@ -1,3 +1,4 @@
+import { replaceControlChars } from "./control-chars.ts";
 import { nativeConnectorLabels, selectNativeNotionWorkspace, type NativeRead } from "./native-connector-read.ts";
 import type { StoredConnection } from "./connectors/store.ts";
 import { identityFromGoogleUserinfo } from "./connectors/google-account.server.ts";
@@ -10,7 +11,7 @@ const allowedScopes: Record<Exclude<NativeRead["connector"], "notion">, string[]
   google_calendar: ["https://www.googleapis.com/auth/calendar", "https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.events.readonly"],
   youtube: ["https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/youtube.force-ssl", "https://www.googleapis.com/auth/youtube"],
 };
-const safeText = (value: unknown, limit = 220) => typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, limit) : "";
+const safeText = (value: unknown, limit = 220) => typeof value === "string" ? replaceControlChars(value, " ").slice(0, limit) : "";
 const object = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const rows = (value: unknown) => Array.isArray(value) ? value.slice(0, 10).map(object) : [];
 const fail = (text: string): NativeReadResult => ({ ok: false, text });

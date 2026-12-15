@@ -1,3 +1,5 @@
+import { readBearerToken } from "../auth/bearer.ts";
+import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { requireUserId } from "../auth/verify.server";
 import { runBoundedAgent } from "./agent";
 import { agentProviderForConnection, createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
@@ -17,8 +19,6 @@ import { sanitizeAttachments } from "./media/index.ts";
 import { resolveXaiInferenceApiKey } from "./xai-adapter";
 import { parseModelTierField, readJsonObjectBody } from "./request-body";
 import { resolveDatabaseUrl } from "../env.server.ts";
-import { governedModelCall } from "./resource-governor.server.ts";
-import { normalizeProviderReceipt } from "./provider-call.ts";
 import { readAuthorizedAgentContext } from "./memory/dispatch-policy.server.ts";
 import { nativeReadRequest } from "./native-connector-read.ts";
 import { savedReadIntent } from "./operator-tools.ts";
@@ -44,14 +44,13 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   ) {
     return json({ ok: false, error: "Forbidden: cross-site request blocked", log: [] }, 403);
   }
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
   let userId: string;
   try {
-    userId = await requireUserId(bearer);
+    userId = await requireUserId(readBearerToken(request));
   } catch (error) {
+    const status = sessionErrorStatus(error);
     const message = error instanceof Error ? error.message : "Unauthorized";
-    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message, log: [] }, message === "Unauthorized" ? 401 : 403);
+    return json({ ok: false, error: status === 401 ? "Sign in is required." : message, log: [] }, status);
   }
   const read = await readJsonObjectBody(request, MAX_BODY);
   if (!read.ok) return json({ ok: false, error: read.error, log: [] }, read.status);

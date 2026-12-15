@@ -17,7 +17,7 @@ function focusedSocialNode() {
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function stored(storage,key,fallback="") {try{return storage.getItem(key)||fallback;}catch{return fallback;}}
 function remember(storage,key,value) {try{storage.setItem(key,value);}catch{setNote("Browser storage is unavailable. Keep this tab open for this session.");}}
-function forget(storage,key) {try{storage.removeItem(key);}catch{}}
+function forget(storage,key) {try{storage.removeItem(key);}catch{/* storage may be disabled */}}
 const legacySecret=stored(localStorage,"adrian-secret");
 if(legacySecret){remember(sessionStorage,"adrian-secret",legacySecret);forget(localStorage,"adrian-secret");}
 const secretMeta = $('meta[name="adrian-secret"]');
@@ -209,7 +209,7 @@ async function call(path, options={}, destination=null) {
     if (response.status === 401) throw new Error("Your connection needs authorization. Update it in Connections.");
     let detail = "Request failed ("+response.status+"). Your work is preserved.";
     let payload;
-    try {payload = await response.json();} catch {}
+    try {payload = await response.json();} catch { /* non-JSON error body; keep fallback detail */ }
     if (typeof payload?.detail === "string") detail = payload.detail;
     else if (typeof payload?.detail?.message === "string") detail = payload.detail.message;
     const error = new Error(detail);
@@ -709,7 +709,7 @@ async function onSocialActivate(event){
     if (el.dataset.resolve) return;
     try {
       const result=await call("/api/leads/"+encodeURIComponent(el.dataset.lead));
-      if(!data.campaigns.length){try{data.campaigns=(await call("/api/campaigns")).items;}catch{}}
+      if(!data.campaigns.length){try{data.campaigns=(await call("/api/campaigns")).items;}catch{/* keep empty campaign list */}}
       const repairChoices=(data.campaigns||[]).map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join("");
       const repairRows=(result.inbounds||[]).map(row=>'<button class="secondary" type="button" data-repair="'+esc(row.id)+'">Move this inquiry</button>').join("");
       const repair=repairRows&&repairChoices?'<div class="pipeline-editor"><label>Local campaign<select id="repair-campaign">'+repairChoices+'</select></label>'+repairRows+'<p>This moves a stored inquiry. It does not send.</p></div>':'';
@@ -722,7 +722,10 @@ async function onSocialActivate(event){
       const current = pipeline.find(item => item.id === result.contact.id);
       if(current){$("#stage-value").value=current.stage;$("#stage-notes").value=current.notes;}
       const dialog = $("#lead-detail");
-      if (dialog && !dialog.open) embeddedSocial ? dialog.show() : dialog.showModal();
+      if (dialog && !dialog.open) {
+        if (embeddedSocial) dialog.show();
+        else dialog.showModal();
+      }
     } catch(error) {setNote(explain(error));}
   }
   if(el.dataset.save) {
@@ -894,8 +897,10 @@ queryRoot.querySelector("#account-form").onsubmit = async (event) => {
 };
 
 queryRoot.querySelector("#save-panel").onclick = async () => {
-  const text = queryRoot.querySelector("#panel-title").textContent + " " + (linkState ? linkState.textContent : "");
-  await act("/api/captures", { name: queryRoot.querySelector("#panel-title").textContent, text });
+  const panelTitle = queryRoot.querySelector("#panel-title")?.textContent ?? "";
+  const linkStateEl = queryRoot.querySelector("#link-state");
+  const text = panelTitle + " " + (linkStateEl ? linkStateEl.textContent : "");
+  await act("/api/captures", { name: panelTitle, text });
 };
 
 queryRoot.querySelector("#screen-capture").onclick = () => act("/api/captures/screen", {});

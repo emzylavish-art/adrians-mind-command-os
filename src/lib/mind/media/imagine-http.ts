@@ -1,7 +1,7 @@
-import { externalResourceCall } from "../external-resource-call.server.ts";
 import { withFailureEnvelope } from "../failure-envelope.ts";
-import { durableMediaOperations, mediaPayloadHash, runMediaOnce, validMediaOperationId, type MediaOperationStore } from "./operations.server.ts";
 import { haltIsOn } from "../halt.server.ts";
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { decideFetchSite } from "@/lib/mind/request-guard";
 import {
@@ -15,7 +15,6 @@ import { editImagineImage, generateImagineImages, normalizeImaginePrompt, resolv
 import { readOwnerVideo, startOwnerVideo } from "./video.ts";
 import { normalizeImageDataUrl } from "./data-url.ts";
 import { MAX_DATA_URL_CHARS } from "./types.ts";
-import { validateCreativeParameters } from "./asset-lifecycle.ts";
 import { randomUUID } from "node:crypto";
 import { durableVideoJobs } from "./video-job-store.server.ts";
 import { pollVideoJob, startVideoJob } from "./video-jobs.ts";
@@ -65,14 +64,12 @@ export async function handleImagineGenerate(request: Request): Promise<Response>
 
   let userId: string;
   try {
-    const authorization = request.headers.get("authorization");
-    const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-    userId = await requireUserId(bearer);
+    userId = await requireUserId(readBearerToken(request));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unauthorized";
+    const status = sessionErrorStatus(error);
     return json(
-      { ok: false, error: message === "Unauthorized" ? "Sign in is required." : message },
-      message === "Unauthorized" ? 401 : 403,
+      { ok: false, error: status === 401 ? "Sign in is required." : "Session verification is unavailable." },
+      status,
     );
   }
 
@@ -217,14 +214,12 @@ export async function handleImagineStatus(request: Request): Promise<Response> {
 
   let userId: string;
   try {
-    const authorization = request.headers.get("authorization");
-    const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-    userId = await requireUserId(bearer);
+    userId = await requireUserId(readBearerToken(request));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unauthorized";
+    const status = sessionErrorStatus(error);
     return json(
-      { ok: false, error: message === "Unauthorized" ? "Sign in is required." : message },
-      message === "Unauthorized" ? 401 : 403,
+      { ok: false, error: status === 401 ? "Sign in is required." : "Session verification is unavailable." },
+      status,
     );
   }
 

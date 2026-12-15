@@ -1,3 +1,5 @@
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { machineRequired } from "../account-workspace.ts";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
@@ -10,11 +12,12 @@ export async function handleCodingBrowser(request: Request): Promise<Response> {
     const origin = assertSameOrigin(request);
     if (!origin.ok) return Response.json({ ok: false, error: origin.error }, { status: 403, headers });
   }
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
   let owner: string;
-  try { owner = await requireUserId(bearer); }
-  catch { return Response.json({ ok: false, error: "Sign in is required." }, { status: 401, headers }); }
+  try { owner = await requireUserId(readBearerToken(request)); }
+  catch (error) {
+    const status = sessionErrorStatus(error);
+    return Response.json({ ok: false, error: status === 401 ? "Sign in is required." : "Coding browser could not verify your session." }, { status, headers });
+  }
 
   if (request.method === "GET" && url.searchParams.get("view") !== "frame") {
     return Response.json({ ok: true, ...codingBrowserStatus(owner), loginRequired: false }, { headers });

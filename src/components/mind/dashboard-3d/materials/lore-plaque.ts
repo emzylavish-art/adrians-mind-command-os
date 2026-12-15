@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { replaceControlChars } from "../../../../lib/mind/control-chars.ts";
 import { LorePlaqueShader } from "../shaders/lore-plaque.ts";
 import {
   sanitizeFinite,
@@ -107,7 +108,7 @@ export function sanitizeLoreNotes(
       continue;
     }
     let s = typeof raw === "string" ? raw : raw == null ? "" : String(raw);
-    s = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ").replace(/\s+/g, " ").trim();
+    s = replaceControlChars(s, " ", { keepWhitespace: true, includeDel: false }).replace(/\s+/g, " ").trim();
     if (!s) continue;
     let truncated = false;
     if (s.length > capC) {

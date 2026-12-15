@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { exchangeConnectorCode, isDynamicOauthConnector } from "@/lib/mind/connectors/connector-oauth";
 import { CONNECTOR_DISPLAY_NAMES } from "@/lib/mind/connectors/store";
@@ -37,9 +38,7 @@ export const Route = createFileRoute("/api/mind/oauth/$connector/callback")({
         }
         let expectedOwnerId: string | undefined;
         try {
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          expectedOwnerId = await requireUserId(bearer);
+          expectedOwnerId = await requireUserId(readBearerToken(request));
         } catch {
           return oauthCallbackHtml({
             connector,

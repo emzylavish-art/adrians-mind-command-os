@@ -125,8 +125,8 @@ export function ModelTierPicker({
   tier,
   onChoose,
   logicRoute = null,
-  logicRoutes = [],
-  onChooseLogic,
+  logicRoutes: _logicRoutes = [],
+  onChooseLogic: _onChooseLogic,
   tierCatalog = [],
 }: {
   name: string;

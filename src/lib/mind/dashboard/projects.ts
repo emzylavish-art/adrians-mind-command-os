@@ -1,4 +1,4 @@
-import type { BotNode, DashboardStatus, GitCommit, Health, LockRecord } from "./types.ts";
+import type { BotNode, DashboardStatus, Health } from "./types.ts";
 
 export type ProjectTask = {
   id: string;

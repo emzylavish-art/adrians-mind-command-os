@@ -13,7 +13,9 @@
   isolation: isolate;
   min-height: 100vh;
   width: 100%;
+  max-width: 100%;
   overflow: hidden;
+  overflow-x: hidden;
   background: var(--dash3d-bg);
   color: var(--dash3d-fg);
   font-family: "Plus Jakarta Sans", system-ui, sans-serif;
@@ -267,18 +269,33 @@
 
 .dash3d-side .dash3d-glass {
   height: 100%;
-  max-height: none;
+  max-height: min(92vh, 920px);
+  overflow: auto;
 }
 
 .dash3d-side-close {
   float: right;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--dash3d-line);
   background: rgb(255 255 255 / 0.04);
   color: var(--dash3d-fg);
   border-radius: 0.6rem;
-  min-height: 2.25rem;
-  min-width: 2.25rem;
+  min-height: 44px;
+  min-width: 44px;
   cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.dash3d-side-close:hover {
+  background: rgb(255 255 255 / 0.1);
+  border-color: var(--dash3d-accent);
+}
+
+.dash3d-side-close:focus-visible {
+  outline: 2px solid var(--dash3d-accent);
+  outline-offset: 2px;
 }
 
 .dash3d-label {
@@ -414,10 +431,6 @@
   box-shadow: 0 0 18px rgba(120,166,216,0.22);
   margin: 0 0 0.5rem;
   background: rgba(8,12,28,0.8);
-}
-.dash3d-side .dash3d-glass {
-  max-height: min(92vh, 920px);
-  overflow: auto;
 }
 
 
@@ -617,11 +630,6 @@
   z-index: 6;
   pointer-events: auto;
   padding: 0.55rem 0.7rem 0.65rem;
-}
-.dash3d-charts-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
 }
 .dash3d-chart-card h3 {
   margin: 0 0 0.2rem;
@@ -1006,12 +1014,10 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.dash3d-root { overflow-x: hidden; max-width: 100%; }
 .dash3d-mobile-card-toggle,
 .dash3d-pill,
 .dash3d-zoomout,
-.dash3d-mobile-nav-link,
-.dash3d-side-close {
+.dash3d-mobile-nav-link {
   min-height: 44px;
 }
 

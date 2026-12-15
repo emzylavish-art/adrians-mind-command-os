@@ -132,9 +132,9 @@ export function EveWorkbench({
   useEffect(() => {
     let canceled = false;
     void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "list" }) })
-      .then((response) => response.json())
-      .then((body: { receipts?: Array<{ id: string; state: string; action: string; detail: string }> }) => {
-        if (!canceled && body.receipts) setReceipts(body.receipts);
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { ok?: boolean; receipts?: Array<{ id: string; state: string; action: string; detail: string }> } | null) => {
+        if (!canceled && body?.ok !== false && Array.isArray(body?.receipts)) setReceipts(body.receipts);
       })
       .catch(() => undefined);
     return () => {
@@ -199,8 +199,8 @@ export function EveWorkbench({
     const decision = decideComputerAction({ text, halted: workspace.halted, paired: pairedComputer, actor: "eve" });
     if (decision.kind !== "none") {
       setAskReply(decision.message);
-      const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => response.json()).catch(() => null);
-      if (recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
+      const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+      if (recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
       return;
     }
     setAskBusy(true);
@@ -214,8 +214,8 @@ export function EveWorkbench({
       }
       setAskReply(result.playbackError ? `${result.text}\n\nAudio: ${result.playbackError}` : result.text);
       setAsk("");
-      const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "EXECUTED", action: "ask-eve", detail: "EVE returned a written answer." }) }).then((response) => response.json()).catch(() => null);
-      if (recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
+      const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "EXECUTED", action: "ask-eve", detail: "EVE returned a written answer." }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+      if (recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
     } catch {
       setAskReply("EVE did not finish that reply. Nothing was marked complete.");
     } finally {

@@ -1,7 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { findAgentByToken, registerAgent, unregisterAgent } from "@/lib/mind/pc-pairing/coordination.server";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -13,30 +16,42 @@ export const Route = createFileRoute("/api/mind/pc/register")({
       DELETE: async ({ request }) => {
         const origin = assertSameOrigin(request);
         if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
+        const bearer = readBearerToken(request);
+        const query = new URL(request.url).searchParams;
+        if (query.get("self") === "1") {
+          const agent = bearer ? await findAgentByToken(bearer) : null;
+          if (!agent) return json({ ok: false, error: "Valid agent token required." }, 401);
+          return json({ ok: await unregisterAgent(agent.ownerId, agent.id) });
+        }
+        let ownerId: string;
         try {
-          const bearer = /^Bearer (.+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-          const query = new URL(request.url).searchParams;
-          if (query.get("self") === "1") {
-            const agent = bearer && await findAgentByToken(bearer);
-            if (!agent) return json({ ok: false, error: "Valid agent token required." }, 401);
-            return json({ ok: await unregisterAgent(agent.ownerId, agent.id) });
-          }
-          const ownerId = await requireUserId(bearer);
+          ownerId = await requireUserId(bearer);
+        } catch (error) {
+          const status = sessionErrorStatus(error);
+          return json({ ok: false, error: status === 401 ? "Sign in is required." : "Registration could not verify your session." }, status);
+        }
+        try {
           const id = query.get("agentId") ?? "";
           if (!await unregisterAgent(ownerId, id)) return json({ ok: false, error: "Agent not found." }, 404);
           return json({ ok: true });
         } catch {
-          return json({ ok: false, error: "Sign in is required." }, 401);
+          return json({ ok: false, error: "Agent removal is temporarily unavailable." }, 503);
         }
       },
       POST: async ({ request }) => {
         const origin = assertSameOrigin(request);
         if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
+        let userId: string;
         try {
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
-          const body = (await request.json().catch(() => ({}))) as { label?: string; pairingSecret?: string };
+          userId = await requireUserId(readBearerToken(request));
+        } catch (error) {
+          const status = sessionErrorStatus(error);
+          return json({ ok: false, error: status === 401 ? "Sign in is required." : "Registration could not verify your session." }, status);
+        }
+        const parsed = await readJsonObjectBody(request, 8_192);
+        if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+        const body = parsed.body;
+        try {
           const result = await registerAgent({
             ownerId: userId,
             label: typeof body.label === "string" ? body.label : undefined,
@@ -53,9 +68,8 @@ export const Route = createFileRoute("/api/mind/pc/register")({
             resultUrl: "/api/mind/pc/result",
             note: "Store agentToken on the PC agent only. It is shown once.",
           });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "Unauthorized";
-          return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+        } catch {
+          return json({ ok: false, error: "Agent registration is temporarily unavailable." }, 503);
         }
       },
     },

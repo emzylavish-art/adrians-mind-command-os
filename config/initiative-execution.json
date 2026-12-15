@@ -1,0 +1,87 @@
+{
+  "module": "initiative-execution",
+  "version": "1.0.0",
+  "load_order": 2,
+  "position": "after_base_persona",
+  "activation": {
+    "router_signals": [
+      "idea",
+      "brainstorm",
+      "plan",
+      "architecture",
+      "strategy",
+      "hybrid",
+      "meta_eval"
+    ],
+    "semantic_patterns": [
+      "what if",
+      "should i",
+      "how would",
+      "design",
+      "think through",
+      "map out",
+      "figure out",
+      "i want to",
+      "compare models",
+      "evaluate prompt"
+    ],
+    "silent_on": [
+      "execution",
+      "silent",
+      "greeting",
+      "status_check",
+      "factual_lookup",
+      "formatting"
+    ]
+  },
+  "manual_overrides": {
+    "/init": "initiative",
+    "/exec": "execution",
+    "/hybrid": "hybrid",
+    "/silent": "silent"
+  },
+  "prior_labels_window": 2,
+  "confidence_thresholds": {
+    "auto_load": 0.8,
+    "uncertain_min": 0.5
+  },
+  "circuit_breaker": {
+    "timeout_ms": 2500,
+    "fail_mode": "silent_base_only",
+    "degraded_flag": "router degraded"
+  },
+  "flag_patterns": {
+    "security": ["auth", "token", "tokens", "key", "keys", "password", "passwords", "encryption", "cors", "rls", "vulnerability", "vulnerabilities", "hack", "exploit"],
+    "compliance": ["kyc", "terms", "legal", "regulatory", "privacy", "gdpr"],
+    "payment": ["stripe", "crypto", "deposit", "deposits", "withdrawal", "withdrawals", "billing", "naira", "dollar conversion", "payment", "payments"],
+    "trading": ["alpaca", "coinbase", "order", "orders", "position", "positions", "market data", "trading", "watchlist", "watchlists"]
+  },
+  "mode_selection": {
+    "idea_only": "Mode A",
+    "execution_only": "Mode B",
+    "hybrid": "Mode A then Mode B, sequential"
+  },
+  "output_contracts": {
+    "read_line": "required_when:mode_A",
+    "hidden_surface": "conditional_bold",
+    "next_moves": "required_when:mode_A, min:2, max:4",
+    "handoff_tag": "optional_suffix"
+  },
+  "memory_injection": {
+    "source": "notion_open_threads",
+    "cap_tokens": 2000,
+    "include": ["open_threads", "last_3_decisions", "active_risks"]
+  },
+  "logging": {
+    "target_table": "router_classifications",
+    "hash_algorithm": "sha256",
+    "hash_prefix_chars": 16,
+    "store_raw_message": false
+  },
+  "eval": {
+    "baseline_version": "1.0.0",
+    "test_prompts": 5,
+    "promotion_rule": "all_3_sharper_than_baseline",
+    "log_to": "notion/mind-os/eval-results"
+  }
+}
