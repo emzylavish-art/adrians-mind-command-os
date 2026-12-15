@@ -54,7 +54,6 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
   #rate: ProviderRate;
   #timeoutMs: number;
   #maxResponseBytes: number;
-  #lastCredentialPresent = false;
 
   constructor(options: OfficialApiAdapterOptions) {
     this.#preset = options.preset;
@@ -75,8 +74,7 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
 
   async #credential(): Promise<string | null> {
     const value = await this.#credentials.getCredential(this.id);
-    this.#lastCredentialPresent = Boolean(value && value.trim());
-    return this.#lastCredentialPresent ? value!.trim() : null;
+    return value && value.trim() ? value.trim() : null;
   }
 
   #headers(credential: string | null, json = true): Headers {
