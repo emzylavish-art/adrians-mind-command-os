@@ -15,7 +15,7 @@ import org.json.JSONObject
  * The Keystore key remains inside Android Keystore and never enters JavaScript.
  */
 class ProviderVaultJavascriptBridge(
-    private val activity: FragmentActivity,
+    activity: FragmentActivity,
     private val webView: WebView,
     private val store: ProviderVaultStore,
     private val allowedHost: String
@@ -25,6 +25,7 @@ class ProviderVaultJavascriptBridge(
     @JavascriptInterface
     fun write(providerId: String, plaintextBase64: String, callbackId: String) {
         dispatch(callbackId) {
+            require(plaintextBase64.length <= 14_000_000) { "Provider vault payload exceeds size limit" }
             val bytes = android.util.Base64.decode(plaintextBase64, android.util.Base64.NO_WRAP)
             store.write(providerId, bytes)
             JSONObject().put("ok", true)
@@ -48,8 +49,9 @@ class ProviderVaultJavascriptBridge(
     }
 
     private fun dispatch(callbackId: String, operation: suspend () -> JSONObject) {
-        if (!callbackId.matches(Regex("^[A-Za-z0-9_-]{1,64}$")) || !isTrustedOrigin()) return
+        if (!callbackId.matches(Regex("^[A-Za-z0-9_-]{1,64}$"))) return
         scope.launch {
+            if (!isTrustedOrigin()) return@launch
             val response = try {
                 JSONObject().put("callbackId", callbackId).put("result", operation()).put("error", JSONObject.NULL)
             } catch (error: Throwable) {
