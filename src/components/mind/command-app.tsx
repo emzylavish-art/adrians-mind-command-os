@@ -7416,7 +7416,7 @@ ${message.content}`;
               setAccountOpen(next);
             }}
           >
-            {accountPhotoUrl ? <img src={accountPhotoUrl} alt="" width={32} height={32} className="size-8 rounded-full object-cover" /> : <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-surface-2 font-semibold">{accountLabel.slice(0, 1).toUpperCase()}</span>}
+            {accountPhotoUrl ? <img src={accountPhotoUrl} alt="" width={32} height={32} className="size-8 rounded-full object-cover" /> : <span aria-hidden="true" data-account-initial={accountLabel.slice(0, 1).toUpperCase()} className="grid size-8 place-items-center rounded-full bg-surface-2 font-semibold"></span>}
             <span className="hidden max-w-32 truncate text-sm md:inline">{accountLabel}</span>
           </button>
         </header>
