@@ -143,3 +143,30 @@ export async function initializeOrUnlockProviderBrainVault(
   }));
   return { providerId, created: true };
 }
+
+
+export class DesktopApiProviderVaultBridge implements ProviderBrainNativeVaultStore {
+  #ownerId: string;
+  #fetch: typeof fetch;
+  constructor(ownerId: string, fetchImpl: typeof fetch = fetch) {
+    if (!ownerId.trim()) throw new Error("An authenticated owner is required for the desktop provider vault.");
+    this.#ownerId = ownerId;
+    this.#fetch = fetchImpl;
+  }
+  async #request(operation: "read" | "write" | "remove", payload?: string): Promise<string | undefined> {
+    const response = await this.#fetch("/api/mind/provider-brain-vault", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ operation, payload, expectedOwnerId: this.#ownerId }),
+    });
+    const result = await response.json() as { ok?: unknown; payload?: unknown; error?: unknown };
+    if (!response.ok || result.ok !== true) throw new Error(typeof result.error === "string" ? result.error : "Desktop native provider vault operation failed.");
+    if (operation === "read" && typeof result.payload !== "string") throw new Error("Desktop native provider vault returned no payload.");
+    return typeof result.payload === "string" ? result.payload : undefined;
+  }
+  async write(_providerId: string, json: string): Promise<void> { await this.#request("write", json); }
+  async read(_providerId: string): Promise<string> { return (await this.#request("read"))!; }
+  async remove(_providerId: string): Promise<void> { await this.#request("remove"); }
+}
