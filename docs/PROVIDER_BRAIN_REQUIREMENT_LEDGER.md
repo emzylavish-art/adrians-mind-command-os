@@ -60,9 +60,18 @@ Status vocabulary:
 ## Closeout acceptance
 
 - [x] Current feature-branch CI passed full application typecheck, targeted lint, all 53 provider-brain regression tests, full repository tests (3,674 passed, 0 failed, 6 skipped) and production build in run `49531031905` at commit `7c1c477494855f03ba3d15cb7da4b73ee9b44497`.
-- [ ] Native Keychain/biometric bridge and production Argon2id implementation are supplied and independently tested during the integration phase.
+- [ ] iOS and Android native vault modules compile and pass their host CI jobs; install them into native app shells and verify on physical devices before claiming mobile activation. Windows Credential Manager/DPAPI, macOS Keychain host wiring, Linux Secret Service host wiring, and production Argon2id remain outstanding.
 - [ ] Production WebSocket server, token rotation, cloud executor container and restart-safe host lifecycle are supplied and tested during the integration phase.
 - [ ] Real 5090 verifier, language parsers/linters, Argus corpus and daily/weekly operational notification channels are supplied and tested during the integration phase.
 - [ ] Owner explicitly authorizes provider credentials, automation connector registration, live smoke tests, app integration and any production release.
 
 **No merge or deployment is authorized by this implementation branch.**
+
+
+## Native platform follow-up (not yet app-activated)
+
+- iOS: Swift package source and WKWebView bridge added under `native/ios/ProviderBrainVault`; requires an iOS app target to install the message handler and physical-device validation.
+- Android: Android Keystore library and origin-restricted JavaScript bridge added under `native/android/ProviderBrainVault`; requires an Android app target to install the bridge and device/emulator validation.
+- Desktop: Windows Credential Manager/DPAPI, macOS host integration, and Linux Secret Service remain open. The macOS Swift package build is not a desktop app integration.
+- Browser/PWA: no hardware-backed OS keychain claim; no insecure localStorage fallback is permitted.
+- Backup: real Argon2id and native import/export integration remain open.
