@@ -21,6 +21,7 @@ import {
   ProviderBrain,
   ProviderExecutor,
   ProviderRouter,
+  ProviderBrainRuntime,
   ProvisionalReviewLedger,
   BrainScheduler,
   PROVIDER_ADDITION_CHECKLIST,
@@ -700,4 +701,26 @@ test("executor applies only encrypted, sequence-bound vault deltas through the h
   assert.deepEqual(await executor.receive(envelope, secret), { status: "vault-delta-applied" });
   assert.equal(applied, 1);
   assert.equal(executor.lastSequence, 1);
+});
+
+
+test("ProviderBrainRuntime composes owner-scoped brains, router, scheduler, executor and lifecycle", async () => {
+  const runtime = new ProviderBrainRuntime({
+    ownerId: "owner-runtime",
+    adapters: [{ id: "mock", adapter: new DryRunBrainAdapter({}) }],
+    fallbacks: { read: ["mock"] },
+    currency: "USD",
+    dailyCeiling: 5,
+    now: () => Date.parse("2026-12-15T12:00:00.000Z"),
+  });
+  const states = await runtime.wakeAll();
+  assert.deepEqual(states, [{ providerId: "mock", state: "alive", failureType: "unknown" }]);
+  const result = await runtime.router.dispatch(task({ ownerId: "owner-runtime", providerId: "mock" }));
+  assert.equal(result.status, "completed");
+  assert.equal(runtime.executor.lastSequence, 0);
+  await runtime.sleepAll();
+  assert.equal(runtime.brains[0].sessionState, "degraded");
+  await runtime.destroyAll();
+  assert.equal(runtime.brains[0].sessionState, "dead");
+  assert.equal(runtime.killSwitch.active, true);
 });
