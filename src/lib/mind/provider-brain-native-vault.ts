@@ -148,17 +148,19 @@ export async function initializeOrUnlockProviderBrainVault(
 export class DesktopApiProviderVaultBridge implements ProviderBrainNativeVaultStore {
   #ownerId: string;
   #fetch: typeof fetch;
-  constructor(ownerId: string, fetchImpl: typeof fetch = fetch) {
+  #token: string | undefined;
+  constructor(ownerId: string, token?: string, fetchImpl: typeof fetch = fetch) {
     if (!ownerId.trim()) throw new Error("An authenticated owner is required for the desktop provider vault.");
     this.#ownerId = ownerId;
     this.#fetch = fetchImpl;
+    this.#token = token;
   }
   async #request(operation: "read" | "write" | "remove", payload?: string): Promise<string | undefined> {
     const response = await this.#fetch("/api/mind/provider-brain-vault", {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(this.#token ? { authorization: `Bearer ${this.#token}` } : {}) },
       body: JSON.stringify({ operation, payload, expectedOwnerId: this.#ownerId }),
     });
     const result = await response.json() as { ok?: unknown; payload?: unknown; error?: unknown };
