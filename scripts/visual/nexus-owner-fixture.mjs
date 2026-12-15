@@ -416,7 +416,8 @@ try{
   await menu.getByRole("button",{name:/Dashboard.*Fleet graph/}).click();
   await page.waitForFunction(()=>new URL(location.href).searchParams.get("section")==="dashboard",undefined,{timeout:10000});
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor({timeout:10000});
-  await nexus.getByRole("button",{name:"Panels mode",exact:true}).click();
+  const supportToggle=nexus.locator(".nexus-support-toggle");
+  if(await supportToggle.getAttribute("aria-expanded")!=="true") await supportToggle.click();
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
   const compactMenu=page.getByTestId("controls-menu");await compactMenu.waitFor({timeout:10000});
   const panel=compactMenu.getByTestId("nexus-persistence-controls");
