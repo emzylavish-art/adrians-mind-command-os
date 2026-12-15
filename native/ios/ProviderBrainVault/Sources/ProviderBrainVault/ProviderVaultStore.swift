@@ -12,6 +12,7 @@ public enum ProviderVaultError: Error, LocalizedError {
     case keyMissing
     case fileMissing
     case corruptVault
+    case tooLarge
     case unsupportedOperation
 
     public var errorDescription: String? {
@@ -23,6 +24,7 @@ public enum ProviderVaultError: Error, LocalizedError {
         case .keyMissing: return "The provider vault key is missing; encrypted data was preserved."
         case .fileMissing: return "Provider vault does not exist."
         case .corruptVault: return "Provider vault is corrupt or unsupported; it was not deleted."
+        case .tooLarge: return "Provider vault exceeds the configured size limit."
         case .unsupportedOperation: return "Unsupported vault operation."
         }
     }
