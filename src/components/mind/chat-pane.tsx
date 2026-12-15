@@ -2,7 +2,7 @@ import type { Chat } from "@/lib/mind/types";
 import { CONVERSATIONAL_PERSONALITIES, type PersonalityId } from "@/lib/mind/personalities";
 import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
-import { CUE_TEXT_LIMIT, type CuedMessage } from "@/lib/mind/message-cue";
+import { type CuedMessage } from "@/lib/mind/message-cue";
 import { ComposerQueue } from "./composer-queue";
 export { ComposerQueue };
 import { type ConversationAction } from "@/lib/mind/conversation-actions";
@@ -41,7 +41,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD } from "./chat-presentation";
 import { ConversationComparison } from "./conversation-comparison";
 
 export function StagedTextActions({
@@ -800,7 +800,7 @@ export function ChatPane({
                 return;
               }
               const pasted = event.clipboardData?.getData("text/plain") ?? "";
-              if (pasted.length > CUE_TEXT_LIMIT && onCaptureLongTextPaste(pasted)) event.preventDefault();
+              if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && onCaptureLongTextPaste(pasted)) event.preventDefault();
             }}
             placeholder={`Message (${active?.botTier ?? modelTier})...`}
             aria-label="Message"
