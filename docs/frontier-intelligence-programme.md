@@ -93,3 +93,51 @@ Everything built across Phase 1 and Phase 2 is **deterministic, local, pure, bro
 - **`C2-06`:** `99` pre-existing repo-wide ESLint warnings (zero in Frontier or modified Phase A files).
 - **`C2-07`:** `src/routes/api/mind/build/providers.ts` and `src/routes/api/mind/kimi/providers.ts` are byte-identical except for their route path string (intentional dual-endpoint alias kept for backward compatibility).
 - **Sandbox limitation:** Chromium/Playwright/WebKit are absent locally; CI provides browser-matrix checks on the PR.
+
+## 6. Phase 3 — Dashboard Visual Evolution & Full 30-Item Execution Ledger
+
+**Commits (on top of merged PR #126 `eeeea82`):** `365a412`, `36c2530`, `5a4dc1e`
+
+| Item | Status | Exact Deliverable / Honest External Dependency |
+| --- | --- | --- |
+| #1 Blueprint → Paused Fleet Draft | `TESTED` | `FrontierBlueprintPanel` saves generated DAGs into `ws.schedules` via `addSchedule` + `setScheduleEnabled(..., false)` |
+| #2 Decision Memory Commit | `TESTED` | `DecisionMemoryCopyButton` writes owner-approved institutional memory notes via `addMemory` |
+| #3 One-Click Speak Brief | `TESTED` | `FrontierBriefBanner` uses browser `window.speechSynthesis` (honestly labeled `"Browser Speech"`, cleans up on unmount) |
+| #4 Persistent SQL Intelligence Index | `SCHEMA_READY` | Added idempotent `migrations/0043_frontier_intelligence_index.sql` (`frontier_graph_edges`, `frontier_signal_feedback`, `frontier_eval_runs` with RLS); runtime DB writes follow prod migration |
+| #5 Live Prod Migration `0042` / `0037` | `BLOCKED` | Requires production DB access / credentials |
+| #6 Hybrid Retrieval & Duplicates | `TESTED` | `hybrid-retrieval.ts` (`rankHybridDocuments` BM25 + char-trigram + optional vector fusion, `findNearDuplicateMemories`); honestly reports `embeddingActive: false` when no embeddings are supplied |
+| #7 Multi-Model LLM Decision Council | `PLANNED` | Needs live owner API keys & budget authorization; deterministic 5-lens council + constitutional veto remain active |
+| #8 Golden-Prompt Eval Harness | `TESTED` | `eval-harness.ts` (`runGoldenEvalSuite`) + interactive Intelligence Lab runner |
+| #9 Closed-Loop Signal Feedback | `TESTED` | `signal-feedback.ts` + owner-scoped `Accept / Snooze 7d / Dismiss / Reset` controls in Signals & Goals |
+| #10 Scheduled Background Digests | `PLANNED` | Next step: invoke `predictive-intelligence.ts` + `voice-brief.ts` inside `schedule-worker.mjs` |
+| #11 Spec → Twin → Diff → PR | `PLANNED` | Next step: wire `build-workspace.tsx` through `simulateWorkspaceTwin` before PR creation |
+| #12 Contradiction Detector | `TESTED` | `contradiction-detector.ts` scans active `memories` & `LocalFile.text` for opposite-polarity conflicts |
+| #13 Velocity Milestone Forecasting | `TESTED` | `goal-forecast.ts` projects 14-day ETA ranges only when `>= 2` tasks completed in window |
+| #14 Dashboard & Frontier Visual Evolution | `TESTED` | Evolved `nexus.css` (atmospheric nebula gradient, glassmorphic panels, animated beacon pulse, `prefers-reduced-motion`, lifted KPI & record cards), `frontier-panels.tsx`, and shared `OsShellRail` (`os-shell-rail.tsx` / `os-shell-rail.css`) on `/dashboard` & `/frontier` |
+| #15 Cross-Modal Memory Indexing | `PLANNED` | Requires media caption/transcript ingestion pipeline |
+| #16 Decompose `command-app.tsx` | `DEFERRED` | `10,150`-line refactor preserved untouched for safe incremental PRs |
+| #17 `C2-03` `.server.ts` Split | `DEFERRED` | Root-caused to `createServerFn` dynamic imports; scheduled as focused refactor |
+| #18 Full Offline-First PWA & Sync Outbox | `PLANNED` | Separate service-worker app-shell & IndexedDB queue PR |
+| #19 Universal `Cmd+K` Entity Launcher | `PLANNED` | Extend existing `cmdk` palette across Frontier Graph nodes |
+| #20 Unified Cross-Route OS Shell | `PARTIAL_SHIPPED` | Shared `OsShellRail` mounted across `/dashboard` & `/frontier`; ready to adopt on remaining routes |
+| #21 `52` Dependabot Vulns (`package-lock.json` / `pnpm-lock.yaml`) | `BLOCKED` | Sandbox installed `--no-package-lock` (`npm audit` reports `0` against transient tree); triage advisories directly in GitHub Dependabot PRs |
+| #22 Regex Escaping Hardening | `TESTED` | Escaped dynamic env-var names in `src/lib/mind/media/xai-key.ts` and `src/lib/mind/owner-keys.server.ts` |
+| #23 Structured End-to-End Observability | `PLANNED` | External OTel/Sentry collector + correlation header propagation |
+| #24 Encrypted Full-Brain Backup & Restore Drill | `TESTED` | `brain-export.ts` (Web-Crypto AES-GCM-256 + PBKDF2 210k + SHA-256, excludes temporary chats) + UI export & verify drill in Intelligence Lab |
+| #25 Live Scoped Capability Leases | `PLANNED` | Upgrade `frontier-2031.ts` primitives into live runtime leases |
+| #26 Two-Way External Connectors (Slack/Calendar/Linear) | `BLOCKED` | Requires external OAuth apps & credentials |
+| #27 Native Desktop Tray Companion | `BLOCKED` | Requires Tauri/Electron packaging outside web repo |
+| #28 Hands-Free Voice Over `/frontier` | `PLANNED` | Couple `voice/*` realtime sessions to Frontier read queries |
+| #29 Signed Read-Only Project Portals | `PLANNED` | Extend `shared-chat.tsx` with revocable expiry tokens |
+| #30 Repo Hygiene (`99` warnings, dual lockfiles, stale PRs) | `DOCUMENTED` | Zero errors repo-wide; legacy migrations `0017`–`0021`, `build/providers.ts` alias, and open PRs `#2`–`#124` tracked cleanly |
+
+**Phase 3 Verification Evidence:**
+- `src/lib/mind/frontier/*.test.ts`: **`17/17` pass** (`1.67s`)
+- `src/components/mind/dashboard-live-graph-contract.test.ts`: **`2/2` pass**
+- ESLint on all Frontier / OS-rail / regex-hardened files: **`0` errors, `0` warnings** (`command-nexus.tsx`: `0` errors, `2` pre-existing warnings)
+- `npm run typecheck`: exit **`0`**
+- `npm run build`: exit **`0`** (`frontier-BiNXho0z.js` `89.19 kB` / `26.73 kB` gz; `routes-D1l_Hgtj.js` `1,460.16 kB` / `414.24 kB` gz, **`-7.51 kB`** vs pre-Frontier)
+- `npm run check:auth`: sign-in invariant agrees (`on`)
+- `scripts/security/endpoint-inventory.test.mjs`: **`4/4` pass**
+- Live dev server: `/dashboard` `HTTP 200`, `/frontier` `HTTP 200`, `/` `HTTP 200`
+
