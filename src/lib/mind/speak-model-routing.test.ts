@@ -11,6 +11,7 @@ import {
 import type { EnvironmentModelCatalog } from "./environment-model-catalog.ts";
 
 const freeModel = "nvidia/nemotron-3.5-lightning:free";
+const catalogCheckedAt = Date.now();
 const catalog: EnvironmentModelCatalog = {
   provider: "openrouter",
   configured: true,
@@ -25,8 +26,8 @@ const catalog: EnvironmentModelCatalog = {
       supportsTools: true,
     },
   },
-  checkedAt: "2026-12-11T12:00:00.000Z",
-  expiresAt: "2026-12-12T12:00:00.000Z",
+  checkedAt: new Date(catalogCheckedAt).toISOString(),
+  expiresAt: new Date(catalogCheckedAt + 24 * 60 * 60_000).toISOString(),
   error: null,
   inferenceVerified: false,
 };
