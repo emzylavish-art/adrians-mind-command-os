@@ -246,3 +246,7 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #123 runner response fixture correction
 - Commit `f0bde8768e128fac51bba66437a31962a2b7c51c` fixes a newline-escaping defect in the new nested-runner-response test fixture. The previous generated script contained literal backslash-n text and failed with SyntaxError before reaching the response-depth assertion. The corrected fixture writes a valid deeply nested JSON response.
 - Exact-head Agent/REA verification is pending.
+
+### PR #122 latest exact-head code gates
+- Head `f7f7f349902874ce53e6f40ff26f8dc8a61ded6d` production verification #2096 passed all 11 jobs; Agent team/REA #1113 and Tool Registry Validation #679 passed.
+- Candidate browser #1838 is running the corrected Home command-route fixture and the long-text export/remove browser coverage. Exact-head browser completion remains pending.
