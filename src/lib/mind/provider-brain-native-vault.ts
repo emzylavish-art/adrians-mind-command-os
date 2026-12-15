@@ -156,6 +156,7 @@ export class NativeProviderRuntimeStore {
       if (message.includes("does not exist")) { this.#loaded = true; return null; }
       throw error;
     }
+    if (new TextEncoder().encode(json).byteLength > 10 * 1024 * 1024) throw new Error("Native provider runtime snapshot exceeds the 10 MiB limit; it was preserved.");
     let snapshot: unknown;
     try { snapshot = JSON.parse(json); }
     catch { throw new Error("Native provider runtime snapshot is corrupt; it was preserved."); }
