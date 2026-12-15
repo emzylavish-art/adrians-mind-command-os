@@ -251,7 +251,8 @@ try{
   const nexus=page.getByTestId("command-nexus");
   await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
-  await nexus.getByRole("button",{name:"List mode"}).click();
+  const modeToggle=nexus.getByRole("button",{name:/^(List mode|Panels mode)$/});
+  if(await modeToggle.getAttribute("aria-pressed")!=="true") await nexus.getByRole("button",{name:"List mode"}).click();
   const listTabs=nexus.getByRole("group",{name:"List content"});
   await listTabs.getByRole("button",{name:"Worlds",exact:true}).click();
   await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusList")==="worlds");
