@@ -224,5 +224,23 @@ class RemoteMCPConfigTests(unittest.TestCase):
             remote_mcp._tool_fingerprint(self._descriptor(schema=schema))
 
 
+    def test_post_rejects_deeply_nested_response_json(self):
+        raw = b'{"nested":' * 1_500 + b'0' + b'}' * 1_500
+
+        class Response:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit):
+                return raw
+
+        opener = unittest.mock.Mock()
+        opener.open.return_value = Response()
+        with patch.object(remote_mcp.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid JSON"):
+                remote_mcp._post("https://example.com/mcp", None, {})
+
 if __name__ == "__main__":
     unittest.main()
