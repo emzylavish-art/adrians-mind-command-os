@@ -1,0 +1,121 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import type { BrainSchedule, BrainTask, DeadLetterRecord } from "./provider-brain.ts";
+
+export interface RuntimeStateKeyProvider {
+  getKey(ownerId: string): Promise<Uint8Array>;
+}
+export interface ProviderRuntimeSnapshot {
+  schemaVersion: 1;
+  ownerId: string;
+  capturedAt: string;
+  schedules: BrainSchedule[];
+  queuedTasks: BrainTask[];
+  deadLetters: DeadLetterRecord[];
+  pendingApprovals: Array<{ id: string; fingerprint: string; createdAt: number; timeoutMs: number; state: "pending" | "approved" }>;
+  auditArchiveBase64: string;
+  killSwitchActive: boolean;
+  lastTransportSequence: number;
+  idempotencyKeys: string[];
+}
+interface EncryptedDocument {
+  format: "adrian-mindos-provider-runtime";
+  version: 1;
+  ownerHash: string;
+  iv: string;
+  ciphertext: string;
+  tag: string;
+}
+const MAX_STATE_BYTES = 50 * 1024 * 1024;
+function assertOwner(ownerId: string): void {
+  if (!ownerId.trim() || ownerId.length > 256 || /[\u0000-\u001f\u007f]/u.test(ownerId)) throw new Error("Invalid runtime state owner");
+}
+function encrypt(key: Uint8Array, ownerHash: string, plain: Buffer): EncryptedDocument {
+  if (key.byteLength !== 32) throw new Error("Runtime state key must be 256 bits");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(`adrian-mindos-runtime:${ownerHash}:1`));
+  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
+  return { format: "adrian-mindos-provider-runtime", version: 1, ownerHash, iv: iv.toString("base64url"), ciphertext: ciphertext.toString("base64url"), tag: cipher.getAuthTag().toString("base64url") };
+}
+function decrypt(key: Uint8Array, document: EncryptedDocument): Buffer {
+  if (key.byteLength !== 32) throw new Error("Runtime state key must be 256 bits");
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(document.iv, "base64url"));
+  decipher.setAAD(Buffer.from(`adrian-mindos-runtime:${document.ownerHash}:1`));
+  decipher.setAuthTag(Buffer.from(document.tag, "base64url"));
+  return Buffer.concat([decipher.update(Buffer.from(document.ciphertext, "base64url")), decipher.final()]);
+}
+
+/** Owner-scoped encrypted persistence for scheduler, queue, approvals, audit and recovery snapshots. */
+export class EncryptedProviderRuntimeStore {
+  #root: string;
+  #keys: RuntimeStateKeyProvider;
+  #now: () => number;
+  #tails = new Map<string, Promise<void>>();
+  constructor(input: { rootDirectory: string; keyProvider: RuntimeStateKeyProvider; now?: () => number }) {
+    this.#root = resolve(input.rootDirectory);
+    this.#keys = input.keyProvider;
+    this.#now = input.now ?? Date.now;
+  }
+  #ownerHash(ownerId: string): string { assertOwner(ownerId); return createHash("sha256").update(ownerId).digest("hex"); }
+  path(ownerId: string): string { return resolve(this.#root, `${this.#ownerHash(ownerId)}.runtime.enc`); }
+  async #locked<T>(ownerId: string, operation: () => Promise<T>): Promise<T> {
+    const key = this.#ownerHash(ownerId);
+    const previous = this.#tails.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>(resolveGate => { release = resolveGate; });
+    const tail = previous.catch(() => undefined).then(() => gate);
+    this.#tails.set(key, tail);
+    await previous.catch(() => undefined);
+    try { return await operation(); }
+    finally { release(); if (this.#tails.get(key) === tail) this.#tails.delete(key); }
+  }
+  async save(ownerId: string, snapshot: Omit<ProviderRuntimeSnapshot, "schemaVersion" | "ownerId" | "capturedAt"> & Partial<Pick<ProviderRuntimeSnapshot, "capturedAt">>): Promise<void> {
+    return this.#locked(ownerId, async () => {
+      const ownerHash = this.#ownerHash(ownerId);
+      const complete: ProviderRuntimeSnapshot = { ...snapshot, schemaVersion: 1, ownerId, capturedAt: snapshot.capturedAt ?? new Date(this.#now()).toISOString() };
+      if (!Number.isSafeInteger(complete.lastTransportSequence) || complete.lastTransportSequence < 0) throw new Error("Invalid persisted transport sequence");
+      const plain = Buffer.from(JSON.stringify(complete));
+      if (plain.byteLength > MAX_STATE_BYTES) throw new Error("Provider runtime snapshot exceeds the 50 MiB limit");
+      const key = await this.#keys.getKey(ownerId);
+      const document = encrypt(key, ownerHash, plain);
+      const target = this.path(ownerId);
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      const temporary = `${target}.${randomBytes(8).toString("hex")}.tmp`;
+      try {
+        await writeFile(temporary, JSON.stringify(document), { mode: 0o600, flag: "wx" });
+        await rename(temporary, target);
+      } catch (error) {
+        await unlink(temporary).catch(() => undefined);
+        throw error;
+      }
+    });
+  }
+  async load(ownerId: string): Promise<ProviderRuntimeSnapshot | null> {
+    return this.#locked(ownerId, async () => {
+      const target = this.path(ownerId);
+      let raw: string;
+      try { raw = await readFile(target, "utf8"); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+      if (Buffer.byteLength(raw) > MAX_STATE_BYTES * 2) throw new Error("Encrypted provider runtime snapshot exceeds the import limit");
+      const document = JSON.parse(raw) as EncryptedDocument;
+      const ownerHash = this.#ownerHash(ownerId);
+      if (document.format !== "adrian-mindos-provider-runtime" || document.version !== 1 || document.ownerHash !== ownerHash) throw new Error("Invalid or cross-owner runtime state document");
+      const key = await this.#keys.getKey(ownerId);
+      const snapshot = JSON.parse(decrypt(key, document).toString("utf8")) as ProviderRuntimeSnapshot;
+      if (snapshot.schemaVersion !== 1 || snapshot.ownerId !== ownerId || !Number.isFinite(Date.parse(snapshot.capturedAt)) ||
+        !Array.isArray(snapshot.schedules) || !Array.isArray(snapshot.queuedTasks) || !Array.isArray(snapshot.deadLetters) ||
+        !Array.isArray(snapshot.pendingApprovals) || typeof snapshot.auditArchiveBase64 !== "string" ||
+        typeof snapshot.killSwitchActive !== "boolean" || !Number.isSafeInteger(snapshot.lastTransportSequence) ||
+        !Array.isArray(snapshot.idempotencyKeys)) throw new Error("Invalid provider runtime snapshot payload");
+      return snapshot;
+    });
+  }
+  async delete(ownerId: string): Promise<boolean> {
+    return this.#locked(ownerId, async () => {
+      try { await unlink(this.path(ownerId)); return true; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+    });
+  }
+}
