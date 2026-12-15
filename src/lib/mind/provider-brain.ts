@@ -514,9 +514,16 @@ export class FileProviderVault {
     if (salt.byteLength !== 16 || passphrase.length < 12) throw new Error("Invalid backup salt or passphrase");
     const key = await argon2id.deriveKey(passphrase, salt, { algorithm: "argon2id", iterations: 21, memoryKiB: 65_536, parallelism: 1, keyLength: 32 });
     const payload = JSON.parse(aesDecrypt(key, document, `adrian-mindos-backup:${document.providerId}:1`).toString("utf8")) as VaultPayload;
-    if (payload.providerId !== document.providerId || payload.schemaVersion !== 1) throw new Error("Backup payload identity mismatch");
+    if (payload.providerId !== document.providerId || !Number.isSafeInteger(payload.schemaVersion) || payload.schemaVersion < 1 || payload.schemaVersion > this.#currentSchemaVersion) throw new Error("Backup payload identity or schema mismatch");
+    while (payload.schemaVersion < this.#currentSchemaVersion) {
+      const migrate = this.#migrations.get(payload.schemaVersion);
+      if (!migrate) throw new Error(`Missing provider vault migration from schema ${payload.schemaVersion}`);
+      const migrated = migrate(payload as unknown as Record<string, unknown>);
+      if (!migrated || typeof migrated !== "object" || Array.isArray(migrated)) throw new Error(`Provider vault migration from schema ${payload.schemaVersion} returned an invalid payload`);
+      payload = { ...migrated, schemaVersion: payload.schemaVersion + 1, providerId: document.providerId } as VaultPayload;
+    }
     await this.save(document.providerId, payload);
-    return payload;
+    return { ...payload, schemaVersion: this.#currentSchemaVersion };
   }
 }
 
