@@ -195,3 +195,7 @@ No merge, production deployment, live provider call, production database mutatio
 
 ### PR #105 latest candidate browser progress
 - Exact head `06475268c149067d58081ef4d2abd0b42e93e46b`: candidate workflow #1807 Chromium browser fixtures, WebKit layout and 200% zoom passed; Chromium transition suite remains in progress. Do not mark the PR ready until it completes.
+
+### PR #105 dashboard fixture follow-up
+- Commit `c483ef2effe43bfba74966ebc23a9459390459c4` corrects an ambiguous Playwright selector: `Panels` targeted the support-panels toggle, while the actual dashboard layout-mode button is labelled `Panels mode`. The test had been collapsing the support panel before checking its Persistence Mode controls, creating cascading false failures.
+- Exact-head verification is pending. The previous run's 200% zoom, Chromium browser and WebKit checks passed; the transition/owner-fixture suite is being rerun against the corrected selector.
