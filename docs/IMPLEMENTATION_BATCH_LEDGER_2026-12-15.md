@@ -170,3 +170,8 @@ No merge, production deployment, live provider call, production database mutatio
 - Root cause: the palette had been widened to the full header, while the existing owner-fixture acceptance check requires a centered 560px spotlight. This first failure left the palette open and caused later dashboard checks to cascade-fail.
 - Repair: preserve the full-width search input row but center the open palette at a 560px maximum with 16px minimum viewport gutters.
 - Exact-head production verification #2090 and candidate browser fixtures #1807 are running; no pass claimed yet.
+
+### Batch: long-text export end-to-end browser acceptance
+- PR #122 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/122
+- Commit `234780c2a07c55f1122732f7493a0006e39e6da5` adds a synthetic browser transition test for home-composer long-paste capture, exact TXT bytes, exact plain clipboard copy, safe fenced-code copy, PDF print-view completeness/HTML escaping, and removal without duplicating the source into the draft.
+- Workflow runs triggered: production verification #2091, Tool Registry Validation #676, Agent team/REA #1082. Browser verification is pending at this checkpoint; do not claim the new test passes until the exact-head candidate browser workflow completes.
