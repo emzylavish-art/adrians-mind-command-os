@@ -1,11 +1,9 @@
 import { MAX_HISTORY_MESSAGES } from "./context-budget.ts";
-import { MAX_DOCUMENT_TEXT_CHARS } from "./knowledge-limits.ts";
+import { MAX_CHAT_MESSAGE_TEXT_CHARS } from "./knowledge-limits.ts";
 export type LimitState = Map<string, number[]>;
 
 export const CHAT_RATE_LIMIT_REPLY = "Too many messages. Wait a minute and try again.";
 export const AGENT_RATE_LIMIT_REPLY = "Too many agent runs. Wait a minute and try again.";
-/** A chat message may contain one bounded staged text document plus a short instruction. */
-export const MAX_CHAT_MESSAGE_TEXT_CHARS = MAX_DOCUMENT_TEXT_CHARS + 8_000;
 
 export type RateLimitOk = { ok: true };
 export type RateLimitBlocked = { ok: false; retryAfterSec: number };
