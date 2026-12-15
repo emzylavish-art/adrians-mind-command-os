@@ -88,3 +88,38 @@ export async function exportLongTextFile(file: LongTextFile, format: LongTextExp
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return { ok: true, notice: "The complete staged text was downloaded as TXT." };
 }
+
+/** Apply the pure capture result to the active composer without losing its draft. */
+export function captureAndStageLongTextPaste(
+  text: string,
+  currentFile: LongTextFile | null,
+  setFile: (file: LongTextFile) => void,
+  setError: (value: string | null) => void,
+  setNotice: (value: string | null) => void,
+): boolean {
+  const result = stageLongTextPaste(text, Boolean(currentFile));
+  if (!result.ok) {
+    setError(result.error);
+    return false;
+  }
+  setFile(result.file);
+  setError(null);
+  setNotice(result.notice);
+  return true;
+}
+
+export async function exportStagedLongText(
+  file: LongTextFile | null,
+  format: LongTextExportFormat,
+  setError: (value: string | null) => void,
+  setNotice: (value: string | null) => void,
+): Promise<void> {
+  if (!file) return;
+  const result = await exportLongTextFile(file, format);
+  if (!result.ok) {
+    setError(result.error);
+    return;
+  }
+  setError(null);
+  setNotice(result.notice);
+}
