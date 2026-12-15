@@ -257,3 +257,6 @@ No merge, production deployment, live provider call, production database mutatio
 
 ### PR #110 candidate accessibility job status correction
 - Candidate workflow #1799's Chromium fixtures, transitions, WebKit and zoom completed successfully; the accessibility job was **cancelled**, not passed. The strict production-readonly job still failed for lack of an authenticated read-only test session. PR #110 remains draft; authenticated live states and accessibility audit are unverified.
+
+### PR #110 accessibility retry initiated
+- Re-ran cancelled candidate accessibility job `152502478361` from workflow #1799. Result pending; it remains unverified until the rerun completes. PR #110 stays draft because the authenticated production-readonly audit is still blocked.
