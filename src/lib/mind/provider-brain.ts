@@ -515,7 +515,7 @@ export class FileProviderVault {
     const salt = Buffer.from(document.salt, "base64url");
     if (salt.byteLength !== 16 || passphrase.length < 12) throw new Error("Invalid backup salt or passphrase");
     const key = await argon2id.deriveKey(passphrase, salt, { algorithm: "argon2id", iterations: 21, memoryKiB: 65_536, parallelism: 1, keyLength: 32 });
-    const payload = JSON.parse(aesDecrypt(key, document, `adrian-mindos-backup:${document.providerId}:1`).toString("utf8")) as VaultPayload;
+    let payload = JSON.parse(aesDecrypt(key, document, `adrian-mindos-backup:${document.providerId}:1`).toString("utf8")) as VaultPayload;
     if (payload.providerId !== document.providerId || !Number.isSafeInteger(payload.schemaVersion) || payload.schemaVersion < 1 || payload.schemaVersion > this.#currentSchemaVersion) throw new Error("Backup payload identity or schema mismatch");
     while (payload.schemaVersion < this.#currentSchemaVersion) {
       const migrate = this.#migrations.get(payload.schemaVersion);
