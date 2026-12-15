@@ -97,15 +97,15 @@ For an approval-required action, `dispatch` returns an `approvalId` and expiry. 
 
 ## Verification run for this change
 
-- `node --experimental-strip-types --test` over the provider-brain runtime, adapters, persistence, and transport suites — pending final CI result for this expanded implementation.
-- Strict TypeScript check of the standalone runtime and test file — passed locally.
-- Earlier baseline GitHub Actions run `49517448282` on commit `d7157101a6a10a54aa772957271ab3940859b157` passed the pre-expansion runtime checks. The expanded implementation is being revalidated on the current feature-branch head:
-  - `npm ci` — installed the lockfile dependencies; npm reported zero known vulnerabilities.
-  - `npm run typecheck` — full application TypeScript check passed.
-  - Targeted ESLint covers the runtime, API adapters, encrypted persistence, and transport modules.
-  - The expanded provider-brain regression suite runs as a dedicated step.
-  - The full repository `npm test`, full application typecheck, and production build are included in the branch workflow. No deployment is performed.
-- Full-repository `npm run lint` is not part of this branch workflow. No live provider, native-device, production WebSocket server, or automation integration is exercised.
+- Provider-brain runtime, API adapter, encrypted persistence, and transport regression suites — **53/53 passed** in GitHub Actions.
+- GitHub Actions run `49531031905`, commit `7c1c477494855f03ba3d15cb7da4b73ee9b44497` — **success**:
+  - `npm ci` — passed; npm reported zero known vulnerabilities.
+  - `npm run typecheck` — full application typecheck passed.
+  - Targeted ESLint for all eight Provider Brain runtime/adapter/persistence/transport source and test files — passed.
+  - `npm test` — **3,680 tests discovered, 3,674 passed, 0 failed, 6 skipped**.
+  - `npm run build` — passed; no deployment performed.
+- Full-repository `npm run lint` is not part of this branch workflow. No live provider, native-device, production WebSocket server, or automation integration was exercised.
+- Final verified branch head at the time of this run: `feat/provider-brain-blueprint@7c1c477494855f03ba3d15cb7da4b73ee9b44497`.
 
 ## Release boundary
 
