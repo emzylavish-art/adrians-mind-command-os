@@ -14,6 +14,7 @@ on:
       - "src/lib/mind/provider-brain-transport.ts"
       - "src/lib/mind/speak-model-routing.test.ts"
       - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
+      - "docs/PROVIDER_BRAIN_REQUIREMENT_LEDGER.md"
       - ".github/workflows/provider-brain-tests.yml"
   pull_request:
     paths:
