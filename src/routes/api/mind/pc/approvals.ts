@@ -4,7 +4,7 @@ import { requireUserId } from "@/lib/auth/verify.server";
 import { listPendingApprovals } from "@/lib/mind/pc-pairing/approvals";
 
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 export const Route = createFileRoute("/api/mind/pc/approvals")({

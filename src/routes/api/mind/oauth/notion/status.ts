@@ -5,7 +5,7 @@ import { oauthStatusFailure } from "@/lib/mind/connectors/status-http";
 import { notionConnectionStatusPersistent } from "@/lib/mind/connectors/notion-oauth";
 
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 export const Route = createFileRoute("/api/mind/oauth/notion/status")({

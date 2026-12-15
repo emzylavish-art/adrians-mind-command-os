@@ -5,7 +5,7 @@ import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { disconnectConnector, isDynamicOauthConnector } from "@/lib/mind/connectors/connector-oauth";
 
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 export const Route = createFileRoute("/api/mind/oauth/$connector/disconnect")({
