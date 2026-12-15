@@ -169,7 +169,11 @@ public final class ProviderVaultStore {
         let box = try AES.GCM.seal(plaintextJSON, using: key, authenticating: aad)
         let document = EncryptedVaultDocument(format: "adrian-mindos-provider-vault", version: 1, providerID: providerID, sealedBox: box.combined ?? Data())
         let encoded = try JSONEncoder().encode(document)
+        #if os(iOS)
         try encoded.write(to: fileURL(providerID), options: [.atomic, .completeFileProtectionUnlessOpen])
+        #else
+        try encoded.write(to: fileURL(providerID), options: [.atomic])
+        #endif
     }
 
     public func read(providerID: String) async throws -> Data {
