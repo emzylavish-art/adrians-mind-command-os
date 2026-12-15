@@ -88,7 +88,7 @@ def connect(db_path):
 def _bounded_json(value, limit, label):
     try:
         encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    except (TypeError, ValueError, UnicodeError):
+    except (TypeError, ValueError, UnicodeError, RecursionError):
         raise ValueError(f"{label} must contain valid JSON data") from None
     if len(encoded.encode("utf-8")) > limit:
         raise ValueError(f"{label} exceeded the {limit}-byte limit")
