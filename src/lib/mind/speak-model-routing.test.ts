@@ -25,8 +25,8 @@ const catalog: EnvironmentModelCatalog = {
       supportsTools: true,
     },
   },
-  checkedAt: "2026-12-15T00:00:00.000Z",
-  expiresAt: "2026-12-16T00:00:00.000Z",
+  checkedAt: new Date(Date.now() - 60_000).toISOString(),
+  expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
   error: null,
   inferenceVerified: false,
 };
