@@ -3746,10 +3746,13 @@ html[data-theme="light"] .plugin-catalog .plugin-link:hover {
    use the full second row instead of forcing the whole popover into a scroll area. */
 [data-testid="controls-menu"] .controls-shelf {
   display: grid !important;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: start !important;
   align-content: start !important;
   gap: 8px !important;
+}
+[data-testid="controls-menu"] .controls-shelf > [data-menu-cluster="Active model"] {
+  grid-column: auto !important;
 }
 [data-testid="controls-menu"] .controls-shelf > [data-menu-cluster] {
   width: 100%;
