@@ -76,7 +76,7 @@ class ProviderVaultStore(
         val ciphertext = document.optString("ciphertext").fromBase64()
         if (iv.size != 12 || ciphertext.isEmpty()) throw IllegalStateException("Provider vault is corrupt; it was not deleted")
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(providerId), GCMParameterSpec(128, iv))
+        cipher.init(Cipher.DECRYPT_MODE, getExistingKey(providerId), GCMParameterSpec(128, iv))
         cipher.updateAAD(aad(providerId))
         return (authenticate(cipher, "Unlock Adrian's Mind OS to open the $providerId vault") ?: throw IllegalStateException("Vault decryption was not authorized")).doFinal(ciphertext)
     }
@@ -133,6 +133,12 @@ class ProviderVaultStore(
             else prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
             continuation.invokeOnCancellation { prompt.cancelAuthentication() }
         }
+    }
+
+    private fun getExistingKey(providerId: String): SecretKey {
+        val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+        return store.getKey("adrians-mindos.provider.$providerId", null) as? SecretKey
+            ?: throw IllegalStateException("The provider vault key is missing; encrypted data was preserved")
     }
 
     private fun getOrCreateKey(providerId: String): SecretKey {
