@@ -1099,6 +1099,63 @@ export async function verifyAndApplyDiff(input: { files: ShadowFile[]; repositor
   return tested.ok ? { status: "green-verified", verification, testOutput: tested.output, permittedTargets: ["local", "staging"] } : { status: "failed", verification: { ...verification, status: "fail", reason: "Runtime tests failed after the static checks.", diagnostics: [...verification.diagnostics, tested.output], releaseClass: "blocked" }, testOutput: tested.output, permittedTargets: [] };
 }
 
+export interface ProvisionalReviewRecord {
+  taskId: string;
+  status: "provisional-complete" | "unverified-complete";
+  createdAt: number;
+  reviewedAt: number | null;
+  outcome: "passed-real-verifier" | "needs-real-verifier" | "rejected" | null;
+}
+
+/** Tracks Section 29.5 provisional work so daily digests and seven-day escalations are deterministic. */
+export class ProvisionalReviewLedger {
+  #records = new Map<string, ProvisionalReviewRecord>();
+  register(taskId: string, status: "provisional-complete" | "unverified-complete", now = Date.now()): ProvisionalReviewRecord {
+    if (!taskId.trim() || taskId.length > 128 || !Number.isFinite(now)) throw new Error("Invalid provisional review record");
+    const existing = this.#records.get(taskId);
+    if (existing) return structuredClone(existing);
+    const record: ProvisionalReviewRecord = { taskId, status, createdAt: now, reviewedAt: null, outcome: null };
+    this.#records.set(taskId, record);
+    return structuredClone(record);
+  }
+  markReviewed(taskId: string, outcome: "passed-real-verifier" | "needs-real-verifier" | "rejected", now = Date.now()): ProvisionalReviewRecord {
+    const record = this.#records.get(taskId);
+    if (!record) throw new Error("Provisional task was not found");
+    if (!Number.isFinite(now) || now < record.createdAt) throw new Error("Invalid provisional review timestamp");
+    record.reviewedAt = now;
+    record.outcome = outcome;
+    return structuredClone(record);
+  }
+  dailyDigest(now = Date.now()): ProvisionalReviewRecord[] {
+    const since = now - 24 * 60 * 60_000;
+    return [...this.#records.values()].filter(record => record.createdAt >= since && record.createdAt <= now).map(record => structuredClone(record));
+  }
+  overdue(now = Date.now()): ProvisionalReviewRecord[] {
+    const cutoff = now - 7 * 24 * 60 * 60_000;
+    return [...this.#records.values()].filter(record => record.reviewedAt === null && record.createdAt <= cutoff).map(record => structuredClone(record));
+  }
+  releaseDecision(taskId: string): { allowed: false; reason: string } | { allowed: true; reason: string } {
+    const record = this.#records.get(taskId);
+    if (!record) return { allowed: true, reason: "No provisional verification record exists." };
+    if (record.status === "unverified-complete") return { allowed: false, reason: "Unverified work is restricted to local or staging." };
+    if (record.outcome !== "passed-real-verifier") return { allowed: false, reason: "Provisional work cannot be promoted without a passing real verifier." };
+    return { allowed: true, reason: "A real verifier pass is recorded." };
+  }
+  exportState(): ProvisionalReviewRecord[] { return [...this.#records.values()].map(record => structuredClone(record)); }
+  restoreState(records: ProvisionalReviewRecord[]): void {
+    if (!Array.isArray(records) || records.length > 10_000) throw new Error("Invalid provisional review restore payload");
+    const restored = new Map<string, ProvisionalReviewRecord>();
+    for (const record of records) {
+      if (!record.taskId || !["provisional-complete", "unverified-complete"].includes(record.status) || !Number.isFinite(record.createdAt) ||
+        (record.reviewedAt !== null && (!Number.isFinite(record.reviewedAt) || record.reviewedAt < record.createdAt)) ||
+        ![null, "passed-real-verifier", "needs-real-verifier", "rejected"].includes(record.outcome)) throw new Error("Invalid provisional review record");
+      if (restored.has(record.taskId)) throw new Error("Duplicate provisional review task id");
+      restored.set(record.taskId, structuredClone(record));
+    }
+    this.#records = restored;
+  }
+}
+
 export class KillSwitch {
   #active = false;
   #tasks = new Map<string, { providerId: string; state: "running" | "parked"; controller: AbortController; task?: BrainTask; capabilityMap?: CapabilityMap }>();
