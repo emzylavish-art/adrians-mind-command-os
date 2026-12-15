@@ -26,7 +26,7 @@ concurrency:
 jobs:
   runtime:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,3 +44,7 @@ jobs:
         run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain.test.ts
       - name: Run provider-brain dry-run regression suite
         run: node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts
+      - name: Run the complete repository test suite
+        run: npm test
+      - name: Build the application without deployment
+        run: npm run build
