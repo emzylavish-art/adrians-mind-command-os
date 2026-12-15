@@ -229,7 +229,7 @@ export function ConversationStylePicker({
 
   return (
     <div className="min-w-0">
-      <button ref={triggerRef} type="button" aria-label="Conversation style" aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
+      <button ref={triggerRef} type="button" aria-label={`Conversation style: ${selected.label}`} aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
         onClick={() => setOpen(true)}
         className={`inline-flex min-h-10 max-w-full items-center gap-2 rounded-panel border border-line bg-surface px-3 text-sm text-fg hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50 ${compact ? "w-full justify-between" : ""}`}>
         <span className="truncate">{compact ? "Style" : "Conversation style"}: {selected.label}</span>
