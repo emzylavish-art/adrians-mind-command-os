@@ -13,6 +13,7 @@ import java.io.File
 
 class MainActivity : FragmentActivity() {
     private lateinit var webView: WebView
+    private var vaultBridge: ProviderVaultJavascriptBridge? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,7 +31,7 @@ class MainActivity : FragmentActivity() {
 
         val vaultDirectory = File(filesDir, "provider-vault")
         val vaultStore = ProviderVaultStore(this, vaultDirectory)
-        ProviderVaultJavascriptBridge.install(
+        vaultBridge = ProviderVaultJavascriptBridge.install(
             webView = webView,
             store = vaultStore,
             allowedHost = "adrians-mind.vercel.app"
@@ -56,7 +57,8 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
-        webView.removeJavascriptInterface("MindOSProviderVault")
+        vaultBridge?.close()
+        vaultBridge = null
         webView.destroy()
         super.onDestroy()
     }
