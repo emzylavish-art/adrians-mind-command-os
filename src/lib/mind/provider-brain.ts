@@ -870,14 +870,20 @@ export class ProviderRouter {
     const contentCheck = inspectUntrustedText(task.prompt);
     if (contentCheck.detected) return { status: "blocked", reason: "Prompt-injection filter blocked the request." };
     const permission = this.#permissions.decide({ providerId: task.providerId ?? "router", action: task.taskType, tier: task.riskTier, sessionId: task.sessionId, policyVersion: task.policyVersion });
-    if (permission.mode === "deny") return { status: "blocked", reason: permission.reason };
+    this.#audit.append({ taskId: task.id, providerId: task.providerId, kind: "permission-decision", payload: { mode: permission.mode, allowed: permission.allowed, needsApproval: permission.needsApproval, policyVersion: task.policyVersion } });
+    if (permission.mode === "deny") {
+      this.#audit.append({ taskId: task.id, kind: "task-dispatch-blocked", payload: { reason: "permission-denied" } });
+      return { status: "blocked", reason: permission.reason };
+    }
     if (permission.needsApproval && !this.#approvals.consume(options.approvalId, task)) {
       const request = this.#approvals.create(task);
+      this.#audit.append({ taskId: task.id, kind: "approval-required", payload: { approvalId: request.id, expiresAt: request.expiresAt } });
       return { status: "approval_required", reason: permission.reason, approvalId: request.id, expiresAt: request.expiresAt };
     }
     const candidates = task.providerId ? [task.providerId, ...(this.#fallbacks[task.taskType] ?? []).filter(id => id !== task.providerId)] : [...(this.#fallbacks[task.taskType] ?? [])];
     if (!candidates.length) return { status: "failed", reason: "No provider fallback chain is configured." };
     let lastFailure: { provider: string; result: BrainCallResult } | null = null;
+    let lastDeadLetterId: string | undefined;
     let blockReason: string | undefined;
     for (const providerId of candidates) {
       if (options.skipProviders?.includes(providerId)) continue;
@@ -907,7 +913,7 @@ export class ProviderRouter {
             settled = true;
             const accountingFailure = { ...result, failureType: "unknown" as const, rawResponse: { original: result.rawResponse, accountingError: "Provider returned an invalid or mismatched cost receipt; preflight estimate was charged." } };
             lastFailure = { provider: providerId, result: accountingFailure };
-            this.#deadLetters.enqueue({ task, providerUsed: providerId, capabilityMapSnapshot: map, failureType: "unknown", policyVersion: task.policyVersion, rawResponse: accountingFailure.rawResponse, lastSuccessfulProbe: map });
+            lastDeadLetterId = this.#deadLetters.enqueue({ task, providerUsed: providerId, capabilityMapSnapshot: map, failureType: "unknown", policyVersion: task.policyVersion, rawResponse: accountingFailure.rawResponse, lastSuccessfulProbe: map }).id;
             continue;
           }
           settled = true;
@@ -920,7 +926,7 @@ export class ProviderRouter {
           return { status: "completed", providerId, result, ...(reservation.warning ? { warning: reservation.reason } : {}) };
         }
         lastFailure = { provider: providerId, result };
-        if (!task.signal?.aborted) this.#deadLetters.enqueue({ task, providerUsed: providerId, capabilityMapSnapshot: map, failureType: result.failureType, policyVersion: task.policyVersion, rawResponse: result.rawResponse, lastSuccessfulProbe: map });
+        if (!task.signal?.aborted) lastDeadLetterId = this.#deadLetters.enqueue({ task, providerUsed: providerId, capabilityMapSnapshot: map, failureType: result.failureType, policyVersion: task.policyVersion, rawResponse: result.rawResponse, lastSuccessfulProbe: map }).id;
       } finally {
         if (!settled) this.#cost.release(reservation.reservationId);
       }
@@ -937,9 +943,8 @@ export class ProviderRouter {
       this.#audit.append({ taskId: task.id, kind: "task-dispatch-queued", payload: { queueDepth: this.#queue.length } });
       return { status: "queued", reason: "No provider currently has healthy session state and sufficient quota/budget." };
     }
-    const record = this.#deadLetters.list().at(-1);
-    this.#audit.append({ taskId: task.id, providerId: lastFailure.provider, kind: "task-dispatch-failed", payload: { failureType: lastFailure.result.failureType, deadLetterId: record?.id } });
-    return { status: "failed", providerId: lastFailure.provider, result: lastFailure.result, reason: "Every eligible provider failed or was unavailable.", deadLetterId: record?.id };
+    this.#audit.append({ taskId: task.id, providerId: lastFailure.provider, kind: "task-dispatch-failed", payload: { failureType: lastFailure.result.failureType, deadLetterId: lastDeadLetterId } });
+    return { status: "failed", providerId: lastFailure.provider, result: lastFailure.result, reason: "Every eligible provider failed or was unavailable.", deadLetterId: lastDeadLetterId };
   }
 }
 
