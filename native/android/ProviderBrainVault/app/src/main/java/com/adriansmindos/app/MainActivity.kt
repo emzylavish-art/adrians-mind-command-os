@@ -31,7 +31,6 @@ class MainActivity : FragmentActivity() {
         val vaultDirectory = File(filesDir, "provider-vault")
         val vaultStore = ProviderVaultStore(this, vaultDirectory)
         ProviderVaultJavascriptBridge.install(
-            activity = this,
             webView = webView,
             store = vaultStore,
             allowedHost = "adrians-mind.vercel.app"
