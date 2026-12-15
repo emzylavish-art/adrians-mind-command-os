@@ -64,7 +64,7 @@ test("prepareHistoryContext does not bypass image budget when options are NaN", 
     id: `m-${idx}`,
     role: "user" as const,
     content: `Image ${idx}`,
-    images: [{ name: `pic-${idx}.png`, dataUrl: png, origin: "upload" as const }],
+    images: [{ name: `pic-${idx}.png`, dataUrl: png, origin: "attached" as const }],
   }));
   const res = prepareHistoryContext(history, "check", {
     maxImages: Number.NaN,
