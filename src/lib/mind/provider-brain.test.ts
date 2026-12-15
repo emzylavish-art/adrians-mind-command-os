@@ -316,7 +316,7 @@ test("router requires one-use owner-bound approval and records provider failures
 });
 
 test("dead-letter records redact secrets, retain context, and enforce same-provider backoff", async () => {
-  let now = 1000;
+  const now = 1000;
   const queue = new DeadLetterQueue(() => now);
   const record = queue.enqueue({ task: task(), providerUsed: "mock", capabilityMapSnapshot: { providerId: "mock", snapshotId: "s", probedAt: new Date().toISOString(), models: [], agenticSurfaces: {}, usage: {}, currency: "USD" }, failureType: "cap-hit", policyVersion: 1, rawResponse: { api_key: "must-not-persist", detail: { refresh_token: "also-secret" }, message: "rate limited" }, lastSuccessfulProbe: { ok: true } });
   assert.equal(record.attempts, 0);
@@ -610,8 +610,7 @@ test("provider authentication and contract failures require a new wake probe", a
   assert.equal(brain.sessionState, "alive");
 });
 
-test("shadow verifier rejects absolute, traversal and duplicate diff paths before applying anything", () => {
-  let applied = 0;
+test("shadow verifier rejects absolute, traversal and duplicate diff paths", () => {
   const tool = { parse: () => ({ ok: true, definedSymbols: [], referencedSymbols: [], imports: [] }), lint: () => ({ errors: 0 }) };
   const shadow = new ShadowVerifier({ ts: tool });
   for (const path of ["/etc/passwd", "../../main.ts", "src\\\\main.ts"]) {
@@ -620,7 +619,6 @@ test("shadow verifier rejects absolute, traversal and duplicate diff paths befor
   }
   const duplicate = shadow.verify({ files: [{ path: "src/a.ts", language: "ts", contents: "" }, { path: "src/a.ts", language: "ts", contents: "" }], repositoryFiles: [] });
   assert.equal(duplicate.status, "fail");
-  assert.equal(applied, 0);
 });
 
 test("scheduled daily ticks do not dispatch the same schedule twice concurrently", async () => {
