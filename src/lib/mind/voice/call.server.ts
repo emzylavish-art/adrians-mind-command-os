@@ -1,3 +1,5 @@
+import { readBearerToken } from "../../auth/bearer.ts";
+import { sessionErrorStatus } from "../../auth/session-resolution.ts";
 import { haltIsOn } from "../halt.server.ts";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -34,9 +36,10 @@ async function wavFromMpeg(bytes: Uint8Array): Promise<Uint8Array> {
 export async function handleVoiceCall(request: Request): Promise<Response> {
   let userId = "";
   try {
-    userId = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || undefined);
-  } catch {
-    return json({ ok: false, error: "Sign in is required. Nothing was spoken." }, 401);
+    userId = await requireUserId(readBearerToken(request));
+  } catch (error) {
+    const status = sessionErrorStatus(error);
+    return json({ ok: false, error: status === 401 ? "Sign in is required. Nothing was spoken." : "Voice call could not verify your session." }, status);
   }
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
   const origin = assertSameOrigin(request);

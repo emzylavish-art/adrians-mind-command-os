@@ -53,10 +53,9 @@ function coded(code: SpeakCode, status = 200, dispatched?: false) {
 }
 
 async function defaultRequireUser(request: Request): Promise<string> {
+  const { readBearerToken } = await import("../../auth/bearer.ts");
   const { requireUserId } = await import("../../auth/verify.server.ts");
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-  return requireUserId(bearer);
+  return requireUserId(readBearerToken(request));
 }
 
 async function gate(request: Request, deps: VoiceHttpDeps): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {

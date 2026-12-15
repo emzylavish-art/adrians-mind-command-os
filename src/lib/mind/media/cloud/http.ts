@@ -1,5 +1,8 @@
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { decideFetchSite } from "@/lib/mind/request-guard";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
 import {
   allCloudConnectionStatusesPersistent,
   cloudConnectionStatusPersistent,
@@ -20,9 +23,7 @@ function json(body: unknown, status = 200) {
 }
 
 async function userIdFrom(request: Request): Promise<string> {
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-  return requireUserId(bearer);
+  return requireUserId(readBearerToken(request));
 }
 
 function guardSite(request: Request): Response | null {
@@ -109,15 +110,12 @@ export async function handleCloudFetch(request: Request): Promise<Response> {
   try {
     userId = await userIdFrom(request);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unauthorized";
-    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+    const status = sessionErrorStatus(error);
+    return json({ ok: false, error: status === 401 ? "Sign in is required." : "Session verification is unavailable." }, status);
   }
-  let body: { source?: unknown; fileId?: unknown; name?: unknown; mimeType?: unknown };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return json({ ok: false, error: "That request could not be read." }, 400);
-  }
+  const parsed = await readJsonObjectBody(request, 16_384);
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+  const body = parsed.body;
   const source = parseSource(body.source ?? "google_drive");
   if (!source) return json({ ok: false, error: "Unknown cloud source." }, 400);
   const fileId = typeof body.fileId === "string" ? body.fileId.trim() : "";

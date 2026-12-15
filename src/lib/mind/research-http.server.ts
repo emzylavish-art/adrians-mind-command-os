@@ -1,3 +1,5 @@
+import { readBearerToken } from "../auth/bearer.ts";
+import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { requireUserId } from "../auth/verify.server.ts";
 import { assertSameOrigin } from "./connectors/oauth-csrf.ts";
 import { readJsonObjectBody } from "./request-body.ts";
@@ -7,8 +9,11 @@ import { withFailureEnvelope } from "./failure-envelope.ts";
 export async function handleResearchLibrary(request: Request): Promise<Response> {
   const json = (value: unknown, status = 200) => Response.json(withFailureEnvelope(value, { subsystem: "research", status, operationKind: request.method === "GET" ? "read" : "write" }), { status, headers: { "cache-control": "no-store" } });
   let owner: string;
-  try { owner = await requireUserId(request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1]); }
-  catch { return json({ ok: false, error: "Sign in is required." }, 401); }
+  try { owner = await requireUserId(readBearerToken(request)); }
+  catch (error) {
+    const status = sessionErrorStatus(error);
+    return json({ ok: false, error: status === 401 ? "Sign in is required." : "Research library could not verify your session." }, status);
+  }
   if (request.headers.get("x-mind-expected-owner") !== owner) return json({ ok: false, error: "The account changed or could not be confirmed. Reopen the research library." }, 403);
   try {
     if (request.method === "GET") {

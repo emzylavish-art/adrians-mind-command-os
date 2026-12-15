@@ -1,3 +1,4 @@
+import { readBearerToken } from "./bearer.ts";
 import { SessionIdentityConflictError, type SessionIdentity } from "./session-user.ts";
 import { SessionResolutionError } from "./session-resolution.ts";
 
@@ -11,8 +12,7 @@ export async function handleSessionIdentity(
   const headers = { "content-type": "application/json", "cache-control": "no-store" };
   if (request.method !== "GET") return new Response(JSON.stringify({ status: "unavailable", error: "Method not allowed." }), { status: 405, headers });
   try {
-    const bearer = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-    const user = await resolve(bearer);
+    const user = await resolve(readBearerToken(request));
     return new Response(JSON.stringify({ status: user ? "authenticated" : "signed-out", user }), { headers });
   } catch (error) {
     const resolutionError = error instanceof SessionResolutionError ? error : null;

@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { readBearerToken } from "../auth/bearer.ts";
 import type { WorkerPass } from "./worker-pass.ts";
 
 export async function handleScheduleTick(request: Request, deps: {
@@ -11,7 +12,7 @@ export async function handleScheduleTick(request: Request, deps: {
   // Manual/hosted POST calls retain their independent worker token.
   const expected = deps.token ?? (request.method === "GET" ? process.env.CRON_SECRET : process.env.MIND_SCHEDULE_WORKER_TOKEN);
   if (!expected || expected.length < 32) return json({ ok: false, error: "The hosted schedule worker is not configured." }, 503);
-  const provided = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || "";
+  const provided = readBearerToken(request) ?? "";
   const left = Buffer.from(expected), right = Buffer.from(provided);
   if (left.length !== right.length || !timingSafeEqual(left, right)) return json({ ok: false, error: "Worker authorization is required." }, 401);
   try {
