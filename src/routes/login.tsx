@@ -217,18 +217,15 @@ function LoginEntry() {
     setRecoveryToken("");
     setPasswordRecovery(false);
   }} />;
-  if (session.isPending || authenticated || session.error) {
+  if (session.isPending || authenticated) {
     return <main className="grid min-h-screen place-items-center bg-bg p-4"><AuthCard>
-      {session.error ? <><p role="alert">{session.error}</p>
-        <button className="min-h-11 underline" type="button" onClick={session.retry}>Retry account check</button>
-        <a href="/dashboard" className="block min-h-11 underline">Open account recovery</a></> :
-        authenticated ? <><AuthBrand title="Signed in" subtitle={search.error ? loginErrorBannerFromSearch(search.error) ?? "Your existing session is active." : "Opening your workspace…"} />
-          <a className="mt-3 block min-h-11 underline" href={next}>Continue to workspace</a></> :
-          <p role="status">Checking your account…</p>}
+      {authenticated ? <><AuthBrand title="Signed in" subtitle={search.error ? loginErrorBannerFromSearch(search.error) ?? "Your existing session is active." : "Opening your workspace…"} />
+        <a className="mt-3 block min-h-11 underline" href={next}>Continue to workspace</a></> :
+        <p role="status">Checking your account…</p>}
     </AuthCard></main>;
   }
   return <Login authenticatorChallenge={authenticatorChallenge} setAuthenticatorChallenge={setAuthenticatorChallenge}
-    openRecovery={recoveryConfigured ? () => setPasswordRecovery(true) : undefined} />;
+    openRecovery={recoveryConfigured ? () => setPasswordRecovery(true) : undefined} sessionError={session.error} />;
 }
 
 function PasswordRecovery({ token, back }: { token: string; back: () => void }) {
@@ -278,10 +275,11 @@ function PasswordRecovery({ token, back }: { token: string; back: () => void }) 
   </AuthCard></main>;
 }
 
-function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery }: {
+function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery, sessionError }: {
   authenticatorChallenge: boolean;
   setAuthenticatorChallenge: (pending: boolean) => void;
   openRecovery?: () => void;
+  sessionError?: string | null;
 }) {
   const data = Route.useLoaderData();
   const search = Route.useSearch();
@@ -494,6 +492,12 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
           title={mode === "sign-in" ? "Sign in" : "Create account"}
           subtitle="Grok, voice, REA, and the server copy run only for the signed-in owner."
         />
+        {sessionError && (
+          <div role="status" className="mt-5 rounded-panel border border-line p-4 text-sm leading-relaxed text-muted">
+            <p className="font-medium text-fg">Previous session cleared</p>
+            <p className="mt-1.5">{sessionError} You can continue with a fresh sign-in below.</p>
+          </div>
+        )}
         <SignInGuide />
 
         {"checkFailed" in data ? (
