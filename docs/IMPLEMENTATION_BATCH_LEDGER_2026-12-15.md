@@ -180,3 +180,7 @@ No merge, production deployment, live provider call, production database mutatio
 - PR #122 commit `2af83fbac036eb22095bd7fc61486d9b8cb571b3` adds a second isolated browser check for ChatPane: long Unicode paste is intercepted, staged without draft duplication, removable without dispatching a request.
 - The preceding commit `234780c2a07c55f1122732f7493a0006e39e6da5` covers home composer TXT/Copy/Code/PDF and remove actions.
 - The latest head now includes both composer paths. Exact-head CI is pending; previous green CI applies to the previous head only.
+
+### PR #105 exact-head code verification update
+- Commit `06475268c149067d58081ef4d2abd0b42e93e46b` production verification #2090 completed with all 11 jobs successful: build, typecheck, script tests, four unit shards, migration rehearsal, dependency diagnostic, interface inventory and lint report.
+- Candidate browser #1807: 200% zoom passed; Chromium fixtures, transitions and WebKit layout were still running at this checkpoint.
