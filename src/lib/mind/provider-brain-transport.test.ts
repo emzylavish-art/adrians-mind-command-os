@@ -11,7 +11,7 @@ class FakeSocket implements ProviderSocket {
   removeEventListener(type: string, listener: (event: ProviderSocketEvent) => void) { this.listeners.get(type)?.delete(listener); }
   send(data: string) { this.sent.push(data); }
   close() { this.readyState = 3; }
-  emit(type: string, data?: unknown) { if (type === "open") this.readyState = 1; for (const listener of this.listeners.get(type) ?? []) listener({ type, data }); }
+  emit(type: ProviderSocketEvent["type"], data?: unknown) { if (type === "open") this.readyState = 1; for (const listener of this.listeners.get(type) ?? []) listener({ type, data }); }
 }
 
 test("provider WebSocket transport rotates device token, signs tasks, and prioritizes kill envelopes", async () => {
