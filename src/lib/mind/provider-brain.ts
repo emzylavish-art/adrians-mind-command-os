@@ -759,6 +759,18 @@ export class DeadLetterQueue {
     return structuredClone(record);
   }
   list(): DeadLetterRecord[] { return [...this.#records.values()].map(record => structuredClone(record)); }
+  restoreState(records: DeadLetterRecord[]): void {
+    if (!Array.isArray(records) || records.length > 10_000) throw new Error("Invalid dead-letter restore payload");
+    const restored = new Map<string, DeadLetterRecord>();
+    for (const record of records) {
+      if (!record || typeof record.id !== "string" || !record.id || typeof record.task?.ownerId !== "string" ||
+        !Number.isSafeInteger(record.policyVersion) || !Number.isSafeInteger(record.attempts) || record.attempts < 0 ||
+        !Number.isFinite(Date.parse(record.createdAt)) || (record.nextRetryAt !== null && !Number.isFinite(Date.parse(record.nextRetryAt)))) throw new Error("Invalid dead-letter record");
+      if (restored.has(record.id)) throw new Error("Duplicate dead-letter id");
+      restored.set(record.id, structuredClone(redactSensitive(record)) as DeadLetterRecord);
+    }
+    this.#records = restored;
+  }
   get(id: string): DeadLetterRecord | null { const record = this.#records.get(id); return record ? structuredClone(record) : null; }
   park(id: string): boolean { const record = this.#records.get(id); if (!record) return false; record.parked = true; return true; }
   markAttempt(id: string): void { const record = this.#records.get(id); if (!record) throw new Error("Dead-letter record not found"); record.attempts++; }
@@ -821,6 +833,10 @@ export class ProviderRouter {
   resolveApproval(id: string, decision: "approve" | "deny", now = Date.now()): { status: "approved" | "denied" | "not_found" } { return this.#approvals.resolve(id, decision, now); }
   getBrain(providerId: string): BrainModule | undefined { return this.#brains.get(providerId); }
   get queuedTasks(): BrainTask[] { return this.#queue.map(({ signal: _signal, ...task }) => structuredClone(task)); }
+  restoreQueuedTasks(tasks: BrainTask[]): void {
+    if (!Array.isArray(tasks) || tasks.length > 1000 || tasks.some(task => task.ownerId !== this.#ownerId || !task.id || !task.prompt)) throw new Error("Invalid or cross-owner queued task restore");
+    this.#queue = tasks.map(({ signal: _signal, ...task }) => structuredClone(task));
+  }
   estimatedQueueTimeMs(providerId: string, averageTaskDurationMs: number): number { return this.#mutex.estimateWaitMs(providerId, averageTaskDurationMs); }
   async drainQueue(limit = 20): Promise<Array<{ taskId: string; result: RouterDispatchResult }>> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("Queue drain limit must be between 1 and 100");
@@ -920,6 +936,21 @@ export class ApprovalLedger {
     this.#byFingerprint.delete(fingerprint);
     const id = randomUUID(); this.#pending.set(id, { fingerprint, createdAt: now, timeoutMs, state: "pending" }); this.#byFingerprint.set(fingerprint, id);
     return { id, expiresAt: now + timeoutMs };
+  }
+  exportState(): Array<{ id: string; fingerprint: string; createdAt: number; timeoutMs: number; state: "pending" | "approved" }> {
+    return [...this.#pending.entries()].map(([id, value]) => ({ id, ...value }));
+  }
+  restoreState(entries: Array<{ id: string; fingerprint: string; createdAt: number; timeoutMs: number; state: "pending" | "approved" }>, now = Date.now()): void {
+    if (!Array.isArray(entries) || entries.length > 10_000) throw new Error("Invalid approval restore payload");
+    this.#pending.clear(); this.#byFingerprint.clear();
+    for (const entry of entries) {
+      if (!entry.id || !/^[a-f0-9]{64}$/i.test(entry.fingerprint) || !Number.isFinite(entry.createdAt) ||
+        !Number.isSafeInteger(entry.timeoutMs) || entry.timeoutMs < 1000 || entry.timeoutMs > 5 * 60_000 ||
+        !["pending", "approved"].includes(entry.state) || now > entry.createdAt + entry.timeoutMs) continue;
+      if (this.#pending.has(entry.id) || this.#byFingerprint.has(entry.fingerprint)) throw new Error("Duplicate approval restore entry");
+      this.#pending.set(entry.id, { fingerprint: entry.fingerprint, createdAt: entry.createdAt, timeoutMs: entry.timeoutMs, state: entry.state });
+      this.#byFingerprint.set(entry.fingerprint, entry.id);
+    }
   }
   resolve(id: string, decision: "approve" | "deny", now = Date.now()): { status: "approved" | "denied" | "not_found" } {
     const pending = this.#pending.get(id); if (!pending) return { status: "not_found" };
@@ -1085,6 +1116,11 @@ export class KillSwitch {
     return parked;
   }
   resetAfterReview(): void { this.#active = false; }
+  restoreActive(active: boolean): void {
+    if (typeof active !== "boolean") throw new Error("Invalid kill-switch recovery state");
+    this.#active = active;
+    if (active) this.#audit.append({ kind: "kill-switch-restored", payload: { ownerReviewRequired: true }, pinned: true });
+  }
   get active(): boolean { return this.#active; }
   canDispatch(): boolean { return !this.#active; }
 }
@@ -1171,6 +1207,16 @@ export class BrainScheduler {
     return structuredClone(complete);
   }
   list(): BrainSchedule[] { return [...this.#schedules.values()].map(schedule => structuredClone(schedule)); }
+  restoreState(ownerId: string, schedules: BrainSchedule[]): void {
+    if (ownerId !== this.#router.ownerId || !Array.isArray(schedules) || schedules.length > 10_000) throw new Error("Invalid or cross-owner schedule restore");
+    const restored = new Map<string, BrainSchedule>();
+    for (const schedule of schedules) {
+      if (schedule.ownerId !== ownerId || !schedule.id || !Number.isFinite(schedule.nextRunAt) || !Number.isFinite(Date.parse(new Date(schedule.nextRunAt).toISOString()))) throw new Error("Invalid scheduled task restore");
+      if (restored.has(schedule.id)) throw new Error("Duplicate schedule id");
+      restored.set(schedule.id, structuredClone(schedule));
+    }
+    this.#schedules = restored;
+  }
   async tick(now = Date.now()): Promise<Array<{ scheduleId: string; result: RouterDispatchResult }>> {
     const due = [...this.#schedules.values()].filter(schedule => schedule.enabled && schedule.nextRunAt <= now && !this.#running.has(schedule.id));
     const results: Array<{ scheduleId: string; result: RouterDispatchResult }> = [];
