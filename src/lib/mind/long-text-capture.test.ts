@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MAX_DOCUMENT_TEXT_CHARS } from "./knowledge-limits.ts";
-import { LONG_TEXT_PASTE_THRESHOLD, captureLongText, asCodeBlock, printableTextHtml } from "./long-text-capture.ts";
+import { LONG_TEXT_PASTE_THRESHOLD, captureLongText, stageLongTextPaste, captureAndStageLongTextPaste, asCodeBlock, printableTextHtml } from "./long-text-capture.ts";
 
 describe("long text capture", () => {
   it("keeps ordinary pastes in the composer", () => {
@@ -22,6 +22,34 @@ describe("long text capture", () => {
     const rejected = captureLongText("x".repeat(MAX_DOCUMENT_TEXT_CHARS + 1));
     assert.equal(rejected.ok, false);
     if (!rejected.ok) assert.match(rejected.error, /Nothing was truncated/);
+  });
+
+  it("stages a paste once and never replaces an existing attachment", () => {
+    const source = "prompt ".repeat(1200);
+    const staged = stageLongTextPaste(source, false);
+    assert.equal(staged.ok, true);
+    if (!staged.ok) return;
+    assert.equal(staged.file.text, source);
+    assert.match(staged.notice, /preserved as a staged file/);
+    const blocked = stageLongTextPaste(source, true);
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) assert.match(blocked.error, /new paste remains in the composer/);
+  });
+
+  it("updates composer state only after a successful lossless capture", () => {
+    const source = "large prompt ".repeat(900);
+    let file: { name: string; text: string } | null = null;
+    let error: string | null = null;
+    let notice: string | null = null;
+    const captured = captureAndStageLongTextPaste(source, null, value => { file = value; }, value => { error = value; }, value => { notice = value; });
+    assert.equal(captured, true);
+    assert.equal(file?.text, source);
+    assert.equal(error, null);
+    assert.match(notice ?? "", /characters as pasted-prompt/);
+    const second = captureAndStageLongTextPaste(source, file, value => { file = value; }, value => { error = value; }, value => { notice = value; });
+    assert.equal(second, false);
+    assert.equal(file?.text, source);
+    assert.match(error ?? "", /new paste remains in the composer/);
   });
 
   it("uses a safe code fence when the source already contains backticks", () => {
