@@ -109,10 +109,14 @@ async function ensurePanelsMode(nexus){
 }
 async function snapTop(page,name){await page.getByTestId("command-nexus").evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));await page.waitForTimeout(120);await snap(page,name);}
 async function runCheck(page,name,fn){try{const detail=await fn();report.checks.push({name,status:"passed",detail});console.log("PASS",name);}catch(error){report.failures.push({name,error:String(error)});await snap(page,name+"-failed").catch(()=>{});console.log("FAIL",name,String(error));
- // Keep a failed visual check from contaminating every later transition. Close any
- // still-open controls dialog after capturing its failure evidence.
+ // Keep a failed visual check from contaminating every later transition. Close
+ // Spotlight/Controls overlays and stop an unfinished synthetic Speak call.
+ try{const closePalette=page.getByRole("button",{name:"Close Spotlight search",exact:true});if(await closePalette.count())await closePalette.click({force:true});}catch{}
  try{const menu=page.getByTestId("controls-menu");if(await menu.count()){const trigger=page.getByRole("button",{name:"Open controls",exact:true});if(await trigger.count())await trigger.click({force:true});}}catch{}
+ try{const stage=page.getByTestId("speak-stage");if(await stage.count()){const end=stage.getByRole("button",{name:"End call",exact:true});if(await end.count())await end.click({force:true});}
+  const floating=page.locator(".speak-float");if(await floating.count()){const summary=floating.locator("details > summary");if(await summary.count())await summary.click({force:true});const end=floating.getByRole("button",{name:"End call",exact:true});if(await end.count())await end.click({force:true});}}catch{}
  await page.keyboard.press("Escape").catch(()=>{});
+ try{const dashboard=page.getByRole("button",{name:"Go to Dashboard",exact:true});if(await dashboard.count())await dashboard.click({force:true});const nexus=page.getByTestId("command-nexus");if(await nexus.count()){await nexus.waitFor({timeout:10000});const back=nexus.getByRole("button",{name:"Nexus",exact:true});if(await back.count())await back.click({force:true});}}catch{}
  }}
 try{
  const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});await attach(context);const page=await context.newPage();
@@ -370,8 +374,15 @@ try{
   await palette.waitFor({timeout:10000});
   await palette.getByLabel("Filter").selectOption("dashboard");
   const worldOptions=palette.getByRole("option");
-  await page.waitForFunction(()=>[...document.querySelectorAll('[role="listbox"]')].some(element=>element.getAttribute("aria-label")==="Spotlight search results"&&element.querySelectorAll('[role="option"]').length===18));
-  assert.equal(await worldOptions.count(),18,"Spotlight must index all 18 Dashboard worlds");
+  const dashboardWorldOptions=worldOptions.filter({hasText:"Dashboard world"});
+  await page.waitForFunction(()=>{
+   const list=document.querySelector('#command-palette[role="listbox"][aria-label="Spotlight search results"]');
+   if(!list)return false;
+   const options=[...list.querySelectorAll('[role="option"]')];
+   return options.length===19&&options.filter(option=>option.textContent?.includes("Dashboard world")).length===18;
+  });
+  assert.equal(await worldOptions.count(),19,"Spotlight should include the Dashboard destination and 18 world options");
+  assert.equal(await dashboardWorldOptions.count(),18,"Spotlight must index all 18 Dashboard worlds");
   const rect=await palette.boundingBox(),viewport=page.viewportSize();assert.ok(rect&&viewport);
   assert.ok(rect.width<=560&&rect.width>=540,"Spotlight should be 560px wide on desktop");
   assert.ok(Math.abs((rect.x+rect.width/2)-viewport.width/2)<2,"Spotlight should be horizontally centered");
@@ -448,6 +459,8 @@ try{
  });
  await runCheck(page,"nexus-owner-minimized-speak-avoids-telemetry",async()=>{
   const nexus=page.getByTestId("command-nexus");
+  await page.getByRole("button",{name:"Go to Dashboard",exact:true}).click();
+  await nexus.getByTestId("nexus-bottom-telemetry").waitFor({timeout:10000});
   await page.getByRole("button",{name:"Go to Speak",exact:true}).click();
   await page.getByTestId("speak-stage").waitFor({timeout:10000});
   await page.getByRole("button",{name:"Minimize Speak",exact:true}).click();
