@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { EncryptedProviderRuntimeStore, ProviderBrainRuntimePersistenceCoordinator, captureProviderRuntimeSnapshot, restoreProviderRuntimeSnapshot, type ProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
-import { BrainScheduler, CompressedAuditLog, CostCircuitBreaker, DeadLetterQueue, DryRunBrainAdapter, KillSwitch, ProviderBrain, ProviderBrainRuntime, ProviderRouter, ProvisionalReviewLedger, VerifierTransitionTracker } from "./provider-brain.ts";
+import { BrainScheduler, CompressedAuditLog, CostCircuitBreaker, DeadLetterQueue, DryRunBrainAdapter, KillSwitch, ProviderBrain, ProviderBrainRuntime, ProviderRouter, ProvisionalReviewLedger, VerifierTransitionTracker, type ShadowVerification } from "./provider-brain.ts";
 
 const snapshot = {
   schedules: [], queuedTasks: [], deadLetters: [], pendingApprovals: [], auditArchiveBase64: "",
@@ -88,7 +88,7 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     first.audit.append({ kind: "fixture", payload: { ok: true } });
     first.provisionalReviewLedger.register("provisional-1", "provisional-complete", Date.parse("2026-12-15T12:00:00.000Z"));
     first.cost.record({ amount: 3, currency: "USD", executorAmount: 0.2, executorCurrency: "USD" });
-    const pass = { status: "pass", checks: { runtime: "pass" }, reason: "passed", diagnostics: [], releaseClass: "green-verified" } as const;
+    const pass: ShadowVerification = { status: "pass", checks: { runtime: "pass" }, reason: "passed", diagnostics: [], releaseClass: "green-verified" };
     first.verifierTransition.recordComparison(pass, pass, Date.now());
     first.killSwitch.activate("fixture-recovery");
     const snapshot = captureProviderRuntimeSnapshot({ ownerId: "owner", ...first, lastTransportSequence: 7, idempotencyKeys: ["idempotency-1"], idempotencyResults: [{ taskId: "idempotency-1", result: { status: "completed" }, expiresAt: Date.now() + 60_000 }] });
