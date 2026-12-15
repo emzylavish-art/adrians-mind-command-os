@@ -1,3 +1,6 @@
+import { readBearerToken } from "../../auth/bearer.ts";
+import { sessionErrorStatus } from "../../auth/session-resolution.ts";
+import { readJsonObjectBody } from "../request-body.ts";
 import { runHostedFileOperation } from "./hosted-files.server.ts";
 import { managedBuildBinding, isManagedBuildAgent, managedBuildReady, managedBuildCwd } from "./managed-build-authority.ts";
 import { accountProjectAvailable, validAccountProject } from "./account-workspace.ts";
@@ -16,19 +19,25 @@ function json(body: unknown, status = 200) {
 }
 
 async function ownerIdFromRequest(request: Request): Promise<string> {
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-  return requireUserId(bearer);
+  return requireUserId(readBearerToken(request));
 }
 
 export async function handleKimiFiles(request: Request): Promise<Response> {
+  let ownerId: string;
   try {
-    const ownerId = await ownerIdFromRequest(request);
+    ownerId = await ownerIdFromRequest(request);
+  } catch (error) {
+    const status = sessionErrorStatus(error);
+    return json({ ok: false, error: status === 401 ? "Sign in is required." : "Build files could not verify your session." }, status);
+  }
+  try {
     if (request.method === "POST") {
       const origin = assertSameOrigin(request);
       if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
       if (await haltIsOn(ownerId)) return json({ ok: false, error: "Emergency stop is on. No file operation was queued." }, 403);
-      const body = (await request.json().catch(() => ({}))) as { operation?: unknown; cwd?: unknown; path?: unknown; content?: unknown; to?: unknown; query?: unknown; confirm?: unknown; expectedContent?: unknown; expectedMissing?: unknown; expectedRevision?: unknown; workspace?: unknown; action?: unknown; expectedSnapshot?: unknown; cursor?: unknown; directory?: unknown; projectId?: unknown; expectedOwnerId?: unknown };
+      const parsed = await readJsonObjectBody(request, 1_572_864);
+      if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+      const body = parsed.body as { operation?: unknown; cwd?: unknown; path?: unknown; content?: unknown; to?: unknown; query?: unknown; confirm?: unknown; expectedContent?: unknown; expectedMissing?: unknown; expectedRevision?: unknown; workspace?: unknown; action?: unknown; expectedSnapshot?: unknown; cursor?: unknown; directory?: unknown; projectId?: unknown; expectedOwnerId?: unknown };
       if (body.expectedOwnerId !== undefined && body.expectedOwnerId !== ownerId) return json({ ok: false, error: "The account changed. Open the file again." }, 409);
       const requested = body.projectId != null && body.workspace === undefined && !body.cwd ? "hosted" : body.workspace;
       const binding = managedBuildBinding();

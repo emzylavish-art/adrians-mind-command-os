@@ -1,3 +1,6 @@
+import { readBearerToken } from "../../auth/bearer.ts";
+import { sessionErrorStatus } from "../../auth/session-resolution.ts";
+import { readJsonObjectBody } from "../request-body.ts";
 import { buildRuntimeCapabilities } from "./runtime-capabilities.ts";
 import { managedBuildBinding, isManagedBuildAgent } from "./managed-build-authority.ts";
 import { machineRequired } from "./account-workspace.ts";
@@ -18,18 +21,17 @@ function json(body: unknown, status = 200) {
 }
 
 async function owner(request: Request) {
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-  return requireUserId(bearer);
+  return requireUserId(readBearerToken(request));
 }
 
 function fail(error: unknown) {
+  const status = sessionErrorStatus(error);
   const message = error instanceof Error ? error.message : "Unauthorized";
-  if (message === "Unauthorized") return json({ ok: false, error: "Sign in is required." }, 401);
+  if (status === 401 || message === "Unauthorized") return json({ ok: false, error: "Sign in is required." }, 401);
   if (/\/var\/task|ENOENT|EACCES|EROFS|no such file or directory/i.test(message) || message.startsWith("Hosted Build storage")) {
     return json({ ok: false, error: "Hosted Build storage is not writable. Pair a computer. Nothing was saved." }, 503);
   }
-  return json({ ok: false, error: message }, 403);
+  return json({ ok: false, error: message }, status === 503 ? 503 : 403);
 }
 
 export async function handleKimiCapabilities(request: Request): Promise<Response> {
@@ -47,7 +49,9 @@ export async function handleKimiProjects(request: Request): Promise<Response> {
     if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
     const origin = assertSameOrigin(request);
     if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
-    const body = (await request.json().catch(() => ({}))) as { action?: string; id?: string; label?: string; cwd?: string; instructions?: string; jobId?: string; name?: string; archived?: boolean };
+    const parsed = await readJsonObjectBody(request, 32_768);
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+    const body = parsed.body as { action?: string; id?: string; label?: string; cwd?: string; instructions?: string; jobId?: string; name?: string; archived?: boolean };
     if (body.action === "archive") {
       const ok = archiveProject(ownerId, body.id || "");
       return json({ ok, error: ok ? undefined : "Project not found." }, ok ? 200 : 404);
@@ -68,7 +72,9 @@ export async function handleKimiProviders(request: Request): Promise<Response> {
     if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
     const origin = assertSameOrigin(request);
     if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
-    const body = (await request.json().catch(() => ({}))) as { label?: string; model?: string; baseUrl?: string; apiKey?: string };
+    const parsed = await readJsonObjectBody(request, 16_384);
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+    const body = parsed.body as { label?: string; model?: string; baseUrl?: string; apiKey?: string };
     const provider = saveProvider({ ownerId, label: body.label, model: body.model || "", baseUrl: body.baseUrl, apiKey: body.apiKey });
     return json({ ok: true, provider }, 201);
   } catch (error) { return fail(error); }
@@ -81,7 +87,9 @@ export async function handleKimiVoice(request: Request): Promise<Response> {
   try {
     const ownerId = await owner(request);
     if (await haltIsOn(ownerId)) return json({ ok: false, error: "Emergency stop is on. Voice task was not queued." }, 403);
-    const body = (await request.json().catch(() => ({}))) as { agentId?: string; transcript?: string; cwd?: string; instructions?: string; operationId?: unknown; taskId?: unknown; projectId?: unknown };
+    const parsed = await readJsonObjectBody(request, 32_768);
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+    const body = parsed.body as { agentId?: string; transcript?: string; cwd?: string; instructions?: string; operationId?: unknown; taskId?: unknown; projectId?: unknown };
     const agents = (await onlineAgents(ownerId)).filter(agent => !isManagedBuildAgent(ownerId, agent.id));
     if (body.agentId && isManagedBuildAgent(ownerId, body.agentId)) return json({ ok: false, executed: false, error: "Review the transcript in the Coding task field, select the named project and submit through Build." }, 409);
     if (body.agentId === undefined && agents.length > 1) return json({ ok: false, error: "Choose a computer before submitting the voice task. No alternate was selected." }, 409);

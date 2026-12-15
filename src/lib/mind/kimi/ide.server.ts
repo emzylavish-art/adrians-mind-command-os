@@ -2,6 +2,9 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { readBearerToken } from "../../auth/bearer.ts";
+import { sessionErrorStatus } from "../../auth/session-resolution.ts";
+import { readJsonObjectBody } from "../request-body.ts";
 import { accountFilePath, accountFileOperation, accountProjectAvailable, validAccountProject } from "./account-workspace.ts";
 import { ideExecutionCapability } from "./ide-capabilities.ts";
 import { assertSameOrigin } from "../connectors/oauth-csrf.ts";
@@ -170,15 +173,18 @@ export async function handleIdeTools(request: Request, deps: {
   let ownerId: string;
   try {
     const requireUser = deps.requireUser ?? (await import("../../auth/verify.server.ts")).requireUserId;
-    ownerId = await requireUser(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || undefined);
-  } catch {
-    return json({ ok: false, error: "Sign in is required." }, 401);
+    ownerId = await requireUser(readBearerToken(request));
+  } catch (error) {
+    const status = sessionErrorStatus(error);
+    return json({ ok: false, error: status === 401 ? "Sign in is required." : "IDE tools could not verify your session." }, status);
   }
   if (request.method === "GET") return json({ ok: true, debugAvailable: ownerId === "dev-user", reason: ownerId === "dev-user" ? "Local development runtime" : "No isolated debugger runtime is configured for this account." });
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
   const origin = assertSameOrigin(request);
   if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
-  const body = await request.json().catch(() => ({})) as { action?: unknown; path?: unknown; text?: unknown; line?: unknown; column?: unknown; projectId?: unknown; expectedOwnerId?: unknown };
+  const parsed = await readJsonObjectBody(request, 1_572_864);
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+  const body = parsed.body as { action?: unknown; path?: unknown; text?: unknown; line?: unknown; column?: unknown; projectId?: unknown; expectedOwnerId?: unknown };
   if (body.expectedOwnerId !== undefined && body.expectedOwnerId !== ownerId) return json({ ok: false, error: "The account changed. Open the file again." }, 409);
   const capability = ideExecutionCapability(ownerId);
   if (body.action === "capabilities") return json({ ok: true, ...capability });

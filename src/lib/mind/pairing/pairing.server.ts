@@ -1,3 +1,5 @@
+import { readBearerToken } from "../../auth/bearer.ts";
+import { readJsonObjectBody } from "../request-body.ts";
 import { haltIsOn } from "../halt.server.ts";
 import { requireUserId, UnauthorizedError } from "../../auth/verify.server";
 import { assertSameOrigin } from "../connectors/oauth-csrf.ts";
@@ -26,19 +28,12 @@ function json(data: unknown, status = 200) {
 }
 
 function bearer(request: Request): string | undefined {
-  const h = request.headers.get("authorization") || request.headers.get("Authorization");
-  if (!h) return undefined;
-  const m = /^Bearer\s+(.+)$/i.exec(h.trim());
-  return m?.[1];
+  return readBearerToken(request);
 }
 
 async function readJson(request: Request): Promise<Record<string, unknown>> {
-  try {
-    const body = await request.json();
-    return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
+  const parsed = await readJsonObjectBody(request, 65_536);
+  return parsed.ok ? parsed.body : {};
 }
 
 export async function handlePairingStatus(request: Request) {
@@ -151,9 +146,15 @@ export async function handleSignAction(request: Request) {
 }
 
 export async function handleVerifyAction(request: Request) {
-  const body = await readJson(request);
+  const parsed = await readJsonObjectBody(request, 65_536);
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+  const body = parsed.body;
   const deviceToken = typeof body.token === "string" ? body.token : "";
-  const action = body.action as Parameters<typeof verifyAndAuthorizeAction>[0]["action"];
+  const rawAction = body.action;
+  if (!rawAction || typeof rawAction !== "object" || Array.isArray(rawAction)) {
+    return json({ ok: false, error: "action object is required." }, 400);
+  }
+  const action = rawAction as Parameters<typeof verifyAndAuthorizeAction>[0]["action"];
   const found = findDeviceByToken(deviceToken);
   if (!found.ok) return json(found, 401);
   if (await haltIsOn(found.device.userId)) return json({ ok: false, error: "Emergency stop is on or unavailable. Action was not authorized." }, 403);
