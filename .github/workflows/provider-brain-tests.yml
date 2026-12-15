@@ -15,6 +15,8 @@ on:
       - "src/lib/mind/provider-brain-native-vault.ts"
       - "src/lib/mind/provider-brain-native-vault.test.ts"
       - "src/lib/mind/provider-brain-desktop-vault.server.ts"
+      - "src/components/mind/provider-brain-native-vault-settings.tsx"
+      - "src/components/mind/ai-provider-connections.tsx"
       - "native/ios/ProviderBrainVault/**"
       - "native/ios/AdriansMindOSApp/**"
       - "native/android/ProviderBrainVault/**"
@@ -69,7 +71,7 @@ jobs:
       - name: Typecheck the complete application
         run: npm run typecheck
       - name: Lint provider-brain runtime and tests
-        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.ts src/lib/mind/provider-brain-native-vault.test.ts
+        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.ts src/lib/mind/provider-brain-native-vault.test.ts src/lib/mind/provider-brain-desktop-vault.server.ts src/components/mind/provider-brain-native-vault-settings.tsx src/components/mind/ai-provider-connections.tsx
       - name: Run provider-brain dry-run regression suite
         run: node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.test.ts
       - name: Run the complete repository test suite
@@ -125,6 +127,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Test native desktop vault and OS-keyring adapter
         run: cargo test --manifest-path native/desktop/ProviderBrainVault/Cargo.toml --all-targets
+      - name: Build native desktop vault host
+        run: cargo build --manifest-path native/desktop/ProviderBrainVault/Cargo.toml --release --bin provider-brain-vault-host
 
   ios-app-build:
     runs-on: macos-latest
