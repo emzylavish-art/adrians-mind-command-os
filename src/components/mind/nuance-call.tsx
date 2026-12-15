@@ -347,7 +347,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
 
   return (
     <section className="intelligence-group rounded-panel border border-line bg-surface p-4" aria-label="Video call" data-testid="nuance-call">
-      <h3>Video call</h3>
+      <h2 className="mt-4 text-base font-semibold">Video call</h2>
       <p className="text-sm text-muted">Sonia, Sam, and Mira can join a face-to-face call. Each one is an AI. This does not replay an unshared conversation.</p>
       <video ref={videoRef} data-testid="nuance-video" autoPlay playsInline style={{ width: "100%", maxHeight: "12rem", marginTop: "0.75rem", background: "#07080c", borderRadius: "0.75rem" }} />
       <audio ref={audioRef} autoPlay />
