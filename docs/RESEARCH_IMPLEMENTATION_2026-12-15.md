@@ -28,3 +28,11 @@ The existing response cap and per-descriptor cap did not bound outbound request 
 ## Explicit remaining boundary
 
 These repository-local limits do not prove DNS-rebinding resistance, remote server tenant isolation, OS/container sandboxing, or live provider behavior. Those require separate transport/runtime and infrastructure verification. No claim of full MCP or agent containment is made from these tests alone.
+
+
+## Additional worker-process containment
+
+- Worker input is serialized as finite JSON and capped at 1 MB before spawning the runner.
+- Runner stdout and stderr are drained concurrently into bounded buffers; exceeding 2 MB on either stream terminates the child.
+- The hard deadline and lease heartbeat continue while the child runs. A lost lease, output overflow, or deadline terminates the child, escalating to kill if it does not stop promptly.
+- Regression tests use synthetic local child processes for heartbeat, lease loss, deadline, oversized input, and stdout overflow. They do not contact providers or external services.
