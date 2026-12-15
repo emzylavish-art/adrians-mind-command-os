@@ -608,7 +608,7 @@ try {
   });
   await check(queuePage, "home-long-text-capture-export-and-remove", async () => {
     await queueContext.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
-    await navigate(queuePage, "/?section=command", "chat");
+    await navigate(queuePage, "/?section=command", "command");
     const homeComposer = queuePage.getByTestId("home-command");
     await homeComposer.waitFor({ state: "visible" });
     await homeComposer.fill("");
