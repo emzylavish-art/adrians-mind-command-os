@@ -16,7 +16,7 @@ export const Route = createFileRoute("/frontier")({
 
 function FrontierPage() {
   const { user, isPending, error } = useCurrentUserState();
-  const { ws, ready } = useMindWorkspace(
+  const { ws, setWs, ready } = useMindWorkspace(
     user?.id ?? null,
     user?.emailVerified ? user.primaryEmail : null,
     isPending || Boolean(error),
@@ -55,9 +55,9 @@ function FrontierPage() {
   }
 
   return (
-    <main className="min-h-screen bg-bg text-fg">
+    <main className="min-h-screen bg-[radial-gradient(ellipse_70%_40%_at_50%_-8%,rgba(99,102,241,0.22),transparent_65%),radial-gradient(ellipse_45%_35%_at_10%_20%,rgba(56,189,248,0.12),transparent_60%),#050814] text-fg">
       <div className="mx-auto max-w-6xl px-4 py-6 md:px-6">
-        <FrontierObservatory ws={ws} />
+        <FrontierObservatory ws={ws} setWs={setWs} ownerId={user.id} />
       </div>
     </main>
   );

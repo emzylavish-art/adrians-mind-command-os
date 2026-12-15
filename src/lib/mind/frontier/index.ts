@@ -1,26 +1,72 @@
 import type { Workspace } from "../types.ts";
 import { buildActivityTimeline, type ActivityTimelineResult } from "./activity-timeline.ts";
+import { exportEncryptedBrainBackup, verifyAndDecryptBrainBackup, type EncryptedBrainBackup } from "./brain-export.ts";
+import { detectWorkspaceContradictions, type ContradictionAlert } from "./contradiction-detector.ts";
 import { evaluateDecisionCouncil, type CouncilDecision, type CouncilProposal } from "./decision-council.ts";
 import { buildDecisionMemoryDraft } from "./decision-memory.ts";
 import { simulateWorkspaceTwin, type DigitalTwinResult, type TwinIntervention } from "./digital-twin.ts";
+import { runGoldenEvalSuite, type EvalCase, type EvalOutput, type EvalSuiteReport } from "./eval-harness.ts";
+import { forecastProjectMilestones, type ProjectVelocityForecast } from "./goal-forecast.ts";
+import { findNearDuplicateMemories, rankHybridDocuments, type HybridDocument, type HybridResult } from "./hybrid-retrieval.ts";
 import { buildWorkspaceKnowledgeGraph, findShortestPath, traceNeighborhood, type WorkspaceKnowledgeGraph } from "./knowledge-graph.ts";
 import { discoverPredictiveOpportunities, type PredictiveReport } from "./predictive-intelligence.ts";
+import {
+  applySignalFeedback,
+  emptySignalFeedback,
+  loadSignalFeedback,
+  recordSignalFeedback,
+  saveSignalFeedback,
+  type SignalFeedbackAction,
+  type SignalFeedbackStore,
+} from "./signal-feedback.ts";
 import { buildFrontierVoiceBrief, type VoiceBrief } from "./voice-brief.ts";
 import { generateWorkflowBlueprint, type WorkflowBlueprint } from "./workflow-blueprint.ts";
 
 export {
+  applySignalFeedback,
   buildActivityTimeline,
   buildDecisionMemoryDraft,
   buildFrontierVoiceBrief,
   buildWorkspaceKnowledgeGraph,
+  detectWorkspaceContradictions,
   discoverPredictiveOpportunities,
+  emptySignalFeedback,
   evaluateDecisionCouncil,
+  exportEncryptedBrainBackup,
+  findNearDuplicateMemories,
   findShortestPath,
+  forecastProjectMilestones,
   generateWorkflowBlueprint,
+  loadSignalFeedback,
+  rankHybridDocuments,
+  recordSignalFeedback,
+  runGoldenEvalSuite,
+  saveSignalFeedback,
   simulateWorkspaceTwin,
   traceNeighborhood,
+  verifyAndDecryptBrainBackup,
 };
-export type { ActivityTimelineResult, CouncilDecision, CouncilProposal, DigitalTwinResult, PredictiveReport, TwinIntervention, VoiceBrief, WorkflowBlueprint, WorkspaceKnowledgeGraph };
+export type {
+  ActivityTimelineResult,
+  ContradictionAlert,
+  CouncilDecision,
+  CouncilProposal,
+  DigitalTwinResult,
+  EncryptedBrainBackup,
+  EvalCase,
+  EvalOutput,
+  EvalSuiteReport,
+  HybridDocument,
+  HybridResult,
+  PredictiveReport,
+  ProjectVelocityForecast,
+  SignalFeedbackAction,
+  SignalFeedbackStore,
+  TwinIntervention,
+  VoiceBrief,
+  WorkflowBlueprint,
+  WorkspaceKnowledgeGraph,
+};
 
 export type FrontierSnapshot = {
   engine: "deterministic-local-frontier-v1";

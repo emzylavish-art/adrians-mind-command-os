@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { addSchedule, setScheduleEnabled } from "@/lib/mind/fleet";
 import {
   buildDecisionMemoryDraft,
   buildFrontierVoiceBrief,
@@ -9,10 +10,18 @@ import {
   type WorkspaceKnowledgeGraph,
 } from "@/lib/mind/frontier";
 import type { Workspace } from "@/lib/mind/types";
+import { addMemory } from "@/lib/mind/workspace";
 
 export function FrontierBriefBanner({ snapshot }: { snapshot: FrontierSnapshot }) {
   const [copied, setCopied] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const brief = useMemo(() => buildFrontierVoiceBrief(snapshot), [snapshot]);
+
+  useEffect(() => () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
 
   const copyBrief = async () => {
     try {
@@ -24,22 +33,54 @@ export function FrontierBriefBanner({ snapshot }: { snapshot: FrontierSnapshot }
     }
   };
 
+  const toggleSpeak = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(brief.text);
+    utter.rate = 1.02;
+    utter.onend = () => setSpeaking(false);
+    utter.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utter);
+  };
+
   return (
-    <div className="rounded-panel border border-sky-500/25 bg-sky-500/5 p-3.5 text-xs">
+    <div className="rounded-2xl border border-sky-500/30 bg-gradient-to-r from-sky-500/10 via-indigo-500/5 to-transparent p-4 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-300">Executive Voice Brief · Ready to read aloud</span>
-        <button type="button" onClick={copyBrief} className="min-h-8 rounded border border-sky-500/35 px-2.5 text-[11px] text-sky-200 hover:bg-sky-500/10">
-          {copied ? "Copied" : "Copy brief"}
-        </button>
+        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-300">
+          Executive Voice Brief · {speaking ? "Speaking (Browser Speech)" : "Ready to read aloud"}
+        </span>
+        <div className="flex gap-2">
+          <button type="button" onClick={toggleSpeak} className="min-h-8 rounded-lg border border-sky-400/40 bg-sky-500/10 px-2.5 text-[11px] font-medium text-sky-100 hover:bg-sky-500/20">
+            {speaking ? "Stop audio" : "Speak brief"}
+          </button>
+          <button type="button" onClick={copyBrief} className="min-h-8 rounded-lg border border-line px-2.5 text-[11px] text-fg/85 hover:bg-white/5">
+            {copied ? "Copied" : "Copy brief"}
+          </button>
+        </div>
       </div>
-      <p className="mt-1.5 leading-relaxed text-fg/90">{brief.text}</p>
+      <p className="mt-2 leading-relaxed text-fg/90">{brief.text}</p>
     </div>
   );
 }
 
-export function FrontierBlueprintPanel({ ws, capturedNow }: { ws: Workspace; capturedNow: string }) {
+export function FrontierBlueprintPanel({
+  ws,
+  setWs,
+  capturedNow,
+}: {
+  ws: Workspace;
+  setWs?: Dispatch<SetStateAction<Workspace>>;
+  capturedNow: string;
+}) {
   const [goal, setGoal] = useState("Every morning search my notes and research market news then summarize a brief");
   const [intervalOverride, setIntervalOverride] = useState("");
+  const [status, setStatus] = useState<string | null>(null);
   const blueprint = useMemo(() => {
     const parsed = Number(intervalOverride);
     return generateWorkflowBlueprint(goal, ws, {
@@ -48,17 +89,33 @@ export function FrontierBlueprintPanel({ ws, capturedNow }: { ws: Workspace; cap
     });
   }, [goal, ws, capturedNow, intervalOverride]);
 
+  const savePausedDraft = () => {
+    if (!setWs) return;
+    const instruction = `Blueprint draft (${blueprint.steps.length} steps): ${blueprint.steps.map((s, i) => `${i + 1}. [${s.tool}] ${s.title}`).join("; ")}. Requires owner review before enabling.`;
+    setWs((cur) => {
+      const added = addSchedule(cur, blueprint.title, null, blueprint.intervalMinutes, capturedNow, "UTC", null, 0, instruction.slice(0, 1950));
+      if (!added.ok) {
+        setStatus(added.error);
+        return cur;
+      }
+      const newest = added.ws.schedules[0];
+      if (!newest) return added.ws;
+      setStatus(`Saved "${blueprint.title}" as a paused Fleet draft (disabled, requires review).`);
+      return setScheduleEnabled(added.ws, newest.id, false, capturedNow);
+    });
+  };
+
   return (
     <section role="tabpanel" aria-label="Workflow blueprint generator" className="grid gap-4 md:grid-cols-2">
-      <div className="space-y-3 rounded-panel border border-line p-4 text-xs">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Workflow Blueprint Generator (Dry-Run Only)</h2>
+      <div className="space-y-3 rounded-2xl border border-line bg-white/[0.02] p-4 text-xs">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Workflow Blueprint Generator</h2>
         <label className="block">
           <span className="text-muted">Describe desired workflow in plain language</span>
           <textarea
             rows={4}
             value={goal}
-            onChange={(e) => setGoal(e.target.value)}
-            className="mt-1 w-full rounded border border-line bg-bg p-2 text-xs"
+            onChange={(e) => { setGoal(e.target.value); setStatus(null); }}
+            className="mt-1 w-full rounded-lg border border-line bg-bg p-2.5 text-xs"
             placeholder="e.g. Daily search my notes, inspect active projects, and summarize a morning brief"
           />
         </label>
@@ -71,26 +128,24 @@ export function FrontierBlueprintPanel({ ws, capturedNow }: { ws: Workspace; cap
             value={intervalOverride}
             onChange={(e) => setIntervalOverride(e.target.value)}
             placeholder={`Auto-detected: ${blueprint.intervalMinutes} min`}
-            className="mt-1 min-h-9 w-full rounded border border-line bg-bg px-2 text-xs"
+            className="mt-1 min-h-9 w-full rounded-lg border border-line bg-bg px-2.5 text-xs"
           />
         </label>
-        <p className="text-[11px] text-muted">
-          Maps exclusively to registered Fleet tools. Nothing is scheduled or executed automatically.
-        </p>
+        <p className="text-[11px] text-muted">Maps exclusively to registered Fleet tools. Saving always creates a paused draft (`enabled: false`).</p>
       </div>
-      <div className="space-y-3 rounded-panel border border-line p-4 text-xs">
+      <div className="space-y-3 rounded-2xl border border-line bg-white/[0.02] p-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold">{blueprint.title}</h3>
-          <span className="rounded border border-line px-2 py-0.5 text-[10px] uppercase text-muted">
+          <span className="rounded-full border border-line px-2 py-0.5 text-[10px] uppercase text-muted">
             {blueprint.intervalMinutes}m · {blueprint.requiresApproval ? "approval required" : "read-only"}
           </span>
         </div>
         <ol className="space-y-2">
           {blueprint.steps.map((step, idx) => (
-            <li key={step.id} className="rounded border border-line/70 p-2.5">
+            <li key={step.id} className="rounded-lg border border-line/70 bg-bg/40 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium">{idx + 1}. {step.title}</span>
-                <code className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-sky-200">{step.tool}</code>
+                <code className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200">{step.tool}</code>
               </div>
               <p className="mt-0.5 text-muted">{step.reason}{step.dependsOn.length ? ` (after ${step.dependsOn.join(", ")})` : ""}</p>
             </li>
@@ -100,6 +155,14 @@ export function FrontierBlueprintPanel({ ws, capturedNow }: { ws: Workspace; cap
           <div><span className="text-muted">Twin risk:</span> <span className="font-medium tabular-nums">{blueprint.twinPreview.baselineRisk} → {blueprint.twinPreview.counterfactualRisk}/100</span></div>
           <div><span className="text-muted">Council:</span> <span className="font-medium">{blueprint.council.verdict.replace(/_/g, " ")}</span></div>
         </div>
+        {setWs && (
+          <div className="space-y-2 pt-1">
+            <button type="button" onClick={savePausedDraft} className="min-h-9 w-full rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20">
+              Save as paused Fleet draft
+            </button>
+            {status && <p role="status" className="text-[11px] text-emerald-300">{status}</p>}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -117,14 +180,14 @@ export function FrontierShortestPathTool({ graph, focusId }: { graph: WorkspaceK
   if (graph.nodes.length < 2 || !focusId) return null;
 
   return (
-    <div className="rounded-panel border border-line p-4 text-xs">
+    <div className="rounded-2xl border border-line bg-white/[0.02] p-4 text-xs">
       <div className="flex flex-wrap items-center gap-3">
         <label htmlFor="frontier-target" className="text-xs font-semibold uppercase tracking-wider text-muted">Shortest Causal Path to:</label>
         <select
           id="frontier-target"
           value={effectiveTarget}
           onChange={(e) => setTargetId(e.target.value)}
-          className="min-h-8 rounded border border-line bg-bg px-2 text-xs text-fg"
+          className="min-h-8 rounded-lg border border-line bg-bg px-2 text-xs text-fg"
         >
           {graph.nodes.filter((n) => n.id !== focusId).slice(0, 60).map((n) => (
             <option key={n.id} value={n.id}>[{n.kind}] {n.label}</option>
@@ -142,8 +205,18 @@ export function FrontierShortestPathTool({ graph, focusId }: { graph: WorkspaceK
   );
 }
 
-export function DecisionMemoryCopyButton({ decision, capturedNow }: { decision: CouncilDecision; capturedNow: string }) {
+export function DecisionMemoryCopyButton({
+  decision,
+  capturedNow,
+  setWs,
+}: {
+  decision: CouncilDecision;
+  capturedNow: string;
+  setWs?: Dispatch<SetStateAction<Workspace>>;
+}) {
   const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
+
   const copyDraft = async () => {
     const draft = buildDecisionMemoryDraft(decision, { now: capturedNow });
     try {
@@ -154,9 +227,25 @@ export function DecisionMemoryCopyButton({ decision, capturedNow }: { decision: 
       setCopied(false);
     }
   };
+
+  const commitToMemory = () => {
+    if (!setWs) return;
+    const draft = buildDecisionMemoryDraft(decision, { now: capturedNow, authority: "owner-approved" });
+    setWs((cur) => addMemory(cur, { scope: "global", text: draft.text, source: "frontier-decision-council", projectId: null, chatId: null }));
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 2400);
+  };
+
   return (
-    <button type="button" onClick={copyDraft} className="min-h-8 rounded border border-line px-2.5 text-[11px] hover:bg-white/5">
-      {copied ? "Memory draft copied" : "Copy as institutional memory note"}
-    </button>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" onClick={copyDraft} className="min-h-8 rounded-lg border border-line px-2.5 text-[11px] hover:bg-white/5">
+        {copied ? "Memory draft copied" : "Copy memory note"}
+      </button>
+      {setWs && (
+        <button type="button" onClick={commitToMemory} className="min-h-8 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/20">
+          {saved ? "Saved to Memory" : "Save to Memory"}
+        </button>
+      )}
+    </div>
   );
 }

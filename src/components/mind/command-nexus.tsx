@@ -18,6 +18,7 @@ import { NexusCanvas } from "./dashboard-3d/nexus-canvas";
 import { useNexusWatch } from "./dashboard-3d/use-nexus-watch";
 import { NexusAnalyticsPanel,NexusAnalyticsSummary } from "./dashboard-3d/nexus-analytics-panel";
 import { DEFAULT_ANALYSIS_FILTER,matchNexusAnalytics,type NexusAnalyticsFilter,type NexusAnalyticsInput,type DimensionId } from "@/lib/mind/dashboard/nexus-analytics";
+import { OsShellRail } from "./os-shell-rail";
 import "./dashboard-3d/nexus.css";
 
 type Supplement={records:NexusRecord[];unavailable:string[];partial:string[]};
@@ -312,6 +313,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     {!filtered.length&&<p className="nexus-muted">{query||filter!=="all"?"No loaded records match.":"No additional records available from current sources. Open the native workspace for unsupported or unmeasured data."}</p>}
   </section>;
   return <section className="nexus-root" data-testid="command-nexus" data-world={current}><div className="nexus-frame">
+    <OsShellRail active="dashboard" />
     <header className="nexus-header"><div className="nexus-heading"><div className="nexus-emblem"><RootIcon size={26} strokeWidth={1.8}/></div><div><div className="nexus-kicker">ADRIAN'S MIND OS / COMMAND CENTER</div><h1 ref={heading} tabIndex={-1}>{isRoot?"Command Nexus":root.name+" World"}</h1><p className="nexus-muted">{isRoot?"See the system. Enter a world. Take control.":root.detail}</p></div></div><div className="nexus-head-status"><span className="nexus-status-pill" data-connected={watchMode==="connected"}><span className="nexus-live-dot"/>{updateLabel}</span><span className="nexus-small">{ownerId?"Private account view":identityRejected?"Account verification required":"Public development view"}</span>{commandPending&&<span className="nexus-status-pill" role="status"><span className="nexus-live-dot"/>Command pending</span>}{ownerId&&<span className="nexus-freshness" data-freshness={sourceUnavailable?"stale":freshness}>{sourceUnavailable?"Sources need review":busy?"Checking sources":snapshot?"Last check "+fmt(snapshot.checkedAt):"No verified snapshot"}</span>}</div></header>
     <div className="nexus-toolbar"><nav className="nexus-crumbs" aria-label="World navigation">{path.length>1&&<button type="button" className="nexus-back" onClick={back} data-testid="nexus-back"><ArrowLeft size={16}/> Back</button>}{path.map((id,i)=><span key={id}>{i>0?<span className="nexus-slash">/</span>:null}{i===path.length-1?<strong>{id==="nexus"?"Nexus":missing?"Record unavailable":root.name}</strong>:<button type="button" onClick={()=>navigate(id)}>{id==="nexus"?"Nexus":NEXUS_WORLDS.find(w=>w.id===id)?.name??records.find(r=>r.id===id)?.name??"Record"}</button>}</span>)}</nav>
       <label className="nexus-search-wrap"><Search size={16}/><input className="nexus-search" aria-label="Search worlds and records" placeholder="Search worlds, agents, tools…" maxLength={120} value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="Clear search" onClick={()=>setQuery("")}>×</button>}</label>

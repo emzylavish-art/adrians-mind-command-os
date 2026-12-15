@@ -1,0 +1,109 @@
+.os-shell-rail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 255, 0.22);
+  background: linear-gradient(120deg, rgba(20, 24, 52, 0.78), rgba(10, 14, 30, 0.86));
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.os-shell-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: #f3f0ff;
+}
+
+.os-shell-orb {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #e0f2fe, #60a5fa 48%, #7c3aed 100%);
+  box-shadow: 0 0 12px rgba(96, 165, 250, 0.75);
+}
+
+.os-shell-ver {
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  background: rgba(56, 189, 248, 0.1);
+  color: #bae6fd;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  font-weight: 700;
+  padding: 2px 6px;
+}
+
+.os-shell-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.os-shell-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 550;
+  color: #b8c2dc;
+  text-decoration: none;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+
+.os-shell-link:hover {
+  color: #f5f3ff;
+  border-color: rgba(167, 139, 250, 0.38);
+  background: rgba(139, 92, 246, 0.14);
+}
+
+.os-shell-link[data-active="true"] {
+  color: #f8fafc;
+  border-color: rgba(125, 211, 252, 0.45);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(124, 58, 237, 0.28));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 16px rgba(96, 165, 250, 0.18);
+}
+
+.os-shell-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.os-shell-clock {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: #9fb0cf;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 255, 0.2);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+@media (max-width: 640px) {
+  .os-shell-rail {
+    padding: 8px;
+  }
+  .os-shell-meta {
+    display: none;
+  }
+  .os-shell-link {
+    min-height: 36px;
+    padding: 4px 8px;
+  }
+}

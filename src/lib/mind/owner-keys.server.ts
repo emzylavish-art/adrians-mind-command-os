@@ -63,7 +63,8 @@ function readNamedEnvFile(path: string, name: string): string | undefined {
   } catch {
     return undefined;
   }
-  const pattern = new RegExp(`^(?:export\\s+)?${name}\\s*=\\s*(.*)$`);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`^(?:export\\s+)?${escaped}\\s*=\\s*(.*)$`);
   for (const line of body.split(/\n/)) {
     const trimmedLine = line.trim();
     if (!trimmedLine || trimmedLine.startsWith("#")) continue;
