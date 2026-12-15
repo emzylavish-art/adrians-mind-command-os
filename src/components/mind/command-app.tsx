@@ -83,7 +83,7 @@ import "./visual-system.css";
 import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
-import { WorkspaceControlCenter, WorkspacePersistenceControls, ToolPermissionSettings } from "./workspace-control-center";
+import { WorkspaceControlCenter, WorkspacePersistenceControls, WorkspaceFinancialControls, ToolPermissionSettings } from "./workspace-control-center";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import "./workspace-layout.css";
@@ -7267,6 +7267,11 @@ ${message.content}`;
                         });
                       }}
                     />
+                  </MenuCluster>
+                ) : null}
+                {account && !account.isDevFallback && draftOwner ? (
+                  <MenuCluster label="Budget controls">
+                    <WorkspaceFinancialControls ownerId={draftOwner} />
                   </MenuCluster>
                 ) : null}
                 
