@@ -59,7 +59,7 @@ Status vocabulary:
 
 ## Closeout acceptance
 
-- [ ] Current feature-branch CI passes full application typecheck, targeted lint, all provider-brain suites, full repository tests and production build.
+- [x] Current feature-branch CI passed full application typecheck, targeted lint, all 53 provider-brain regression tests, full repository tests (3,674 passed, 0 failed, 6 skipped) and production build in run `49531031905` at commit `7c1c477494855f03ba3d15cb7da4b73ee9b44497`.
 - [ ] Native Keychain/biometric bridge and production Argon2id implementation are supplied and independently tested during the integration phase.
 - [ ] Production WebSocket server, token rotation, cloud executor container and restart-safe host lifecycle are supplied and tested during the integration phase.
 - [ ] Real 5090 verifier, language parsers/linters, Argus corpus and daily/weekly operational notification channels are supplied and tested during the integration phase.
