@@ -121,8 +121,10 @@ test("provider-returned instruction overrides are flagged before router completi
   assert.equal(capped.capabilityMap.usage.remainingPercent, 0);
 });
 
-test("permission policy is session-scoped, unknown always asks, and high-risk auto-allow is rejected", () => {
-  assert.throws(() => new PermissionPolicyEngine({ version: 1, tiers: { low: "auto-allow", medium: "ask-first", high: "auto-allow", unknown: "ask-first" } }), /High-risk auto-allow/);
+test("permission policy honors explicit high-risk auto-allow, keeps session overrides isolated, and unknown always asks", () => {
+  const highAuto = new PermissionPolicyEngine({ version: 1, tiers: { low: "auto-allow", medium: "ask-first", high: "auto-allow", unknown: "ask-first" } });
+  const highRequest = { providerId: "mock", action: "publish", tier: "high" as const, sessionId: "one", policyVersion: 1 };
+  assert.equal(highAuto.decide(highRequest).allowed, true);
   const policy = new PermissionPolicyEngine(structuredClone(DEFAULT_PERMISSION_POLICY));
   const request = { providerId: "mock", action: "read", tier: "unknown" as const, sessionId: "one", policyVersion: 1 };
   assert.equal(policy.decide(request).needsApproval, true);
@@ -137,7 +139,13 @@ test("permission policy is session-scoped, unknown always asks, and high-risk au
   const medium = { ...request, action: "draft", tier: "medium" as const };
   policy.decide(medium); policy.decide(medium); policy.decide(medium);
   assert.deepEqual(policy.standingRuleSuggestion(medium), { count: 3, suggest: true });
-  assert.throws(() => policy.promoteToStandingRule({ ...request, tier: "high" }, "auto-allow"), /forbidden/);
+  const sessionHigh = { ...highRequest, sessionId: "explicit-session" };
+  const highSessionPolicy = new PermissionPolicyEngine();
+  highSessionPolicy.recordSessionDecision(sessionHigh, "auto-allow");
+  assert.equal(highSessionPolicy.decide(sessionHigh).allowed, true);
+  assert.equal(highSessionPolicy.decide({ ...sessionHigh, sessionId: "different-session" }).needsApproval, true);
+  highSessionPolicy.promoteToStandingRule(highRequest, "auto-allow");
+  assert.equal(highSessionPolicy.decide(highRequest).allowed, true);
 });
 
 test("policy decisions reject stale policy versions and router execution is owner-scoped", async () => {
@@ -520,7 +528,11 @@ test("vault migration is re-encrypted at the current schema after a successful u
   const vault = new FileProviderVault({
     rootDirectory: root,
     keyProvider: { getKey: async () => key },
-    migrations: { 0: payload => ({ ...payload, planBadge: "migrated" }) },
+    currentSchemaVersion: 2,
+    migrations: {
+      0: payload => ({ ...payload, planBadge: "migrated" }),
+      1: payload => ({ ...payload, planBadge: "migrated-v2" }),
+    },
   });
   try {
     const { createCipheriv, randomBytes: bytes } = await import("node:crypto");
@@ -533,10 +545,10 @@ test("vault migration is re-encrypted at the current schema after a successful u
     await (await import("node:fs/promises")).mkdir(root, { recursive: true });
     await writeFile(vault.path("legacy"), JSON.stringify(document));
     const migrated = await vault.read("legacy");
-    assert.equal(migrated.schemaVersion, 1);
-    assert.equal(migrated.planBadge, "migrated");
+    assert.equal(migrated.schemaVersion, 2);
+    assert.equal(migrated.planBadge, "migrated-v2");
     const saved = JSON.parse(await readFile(vault.path("legacy"), "utf8"));
-    assert.equal(saved.version, 1);
+    assert.equal(saved.version, 2);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
