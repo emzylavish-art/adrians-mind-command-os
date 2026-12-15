@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine as _};
-use provider_brain_vault::{OsKeyringKeyProvider, ProviderVaultStore};
+use provider_brain_vault::{OsKeyringKeyProvider, ProviderVaultStore, VaultError};
 use serde::{Deserialize, Serialize};
 use std::{io::{self, Read}, path::PathBuf};
 
@@ -38,8 +38,12 @@ fn execute(request: Request) -> Result<Option<String>, String> {
             Ok(None)
         }
         "read" => {
-            let bytes = store.read(&request.provider_id).map_err(|_| "Secure vault read failed.".to_string())?;
-            Ok(Some(STANDARD_NO_PAD.encode(bytes)))
+            match store.read(&request.provider_id) {
+                Ok(bytes) => Ok(Some(STANDARD_NO_PAD.encode(bytes))),
+                Err(VaultError::Missing) => Err("Provider vault does not exist.".into()),
+                Err(VaultError::KeyMissing) => Err("Provider vault key is missing; encrypted data was preserved.".into()),
+                Err(_) => Err("Secure vault read failed.".into()),
+            }
         }
         "remove" => {
             store.remove(&request.provider_id).map_err(|_| "Secure vault removal failed.".to_string())?;
