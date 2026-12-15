@@ -51,33 +51,27 @@ export class WKWebViewProviderVaultBridge implements NativeProviderVaultBridge {
 
 
 export interface AndroidProviderVaultJavascriptInterface {
-  write(providerId: string, plaintextBase64: string, callbackId: string): void;
-  read(providerId: string, callbackId: string): void;
-  remove(providerId: string, callbackId: string): void;
+  postMessage(message: string): void;
+  onmessage?: ((event: { data: string }) => void) | null;
+  addEventListener?(type: "message", listener: (event: { data: string }) => void): void;
 }
 
 type AndroidVaultWindow = Window & {
   MindOSProviderVault?: AndroidProviderVaultJavascriptInterface;
-  __mindOSNativeVaultComplete?: (response: string) => void;
 };
 
 export class AndroidWebViewProviderVaultBridge {
   #native: AndroidProviderVaultJavascriptInterface;
-  #target: AndroidVaultWindow;
   #pending = new Map<string, { resolve(value: { ok: true; plaintextBase64?: string }): void; reject(error: Error): void }>();
-  #previous?: (response: string) => void;
 
   constructor(native?: AndroidProviderVaultJavascriptInterface, target?: AndroidVaultWindow) {
     const browserTarget = target ?? (typeof window !== "undefined" ? window as AndroidVaultWindow : undefined);
     const bridge = native ?? browserTarget?.MindOSProviderVault;
     if (!bridge) throw new Error("Native Android provider vault is unavailable; refusing insecure browser storage fallback.");
-    this.#target = browserTarget;
     this.#native = bridge;
-    this.#previous = browserTarget.__mindOSNativeVaultComplete;
-    browserTarget.__mindOSNativeVaultComplete = response => {
-      this.#previous?.(response);
+    const receive = (event: { data: string }) => {
       let parsed: { callbackId?: string; result?: { ok?: boolean; plaintextBase64?: string } | null; error?: string | null };
-      try { parsed = JSON.parse(response) as typeof parsed; } catch { return; }
+      try { parsed = JSON.parse(event.data) as typeof parsed; } catch { return; }
       if (!parsed.callbackId) return;
       const pending = this.#pending.get(parsed.callbackId);
       if (!pending) return;
@@ -86,6 +80,11 @@ export class AndroidWebViewProviderVaultBridge {
       else if (parsed.result?.ok === true) pending.resolve(parsed.result as { ok: true; plaintextBase64?: string });
       else pending.reject(new Error("Native Android provider vault returned an invalid response"));
     };
+    if (bridge.addEventListener) bridge.addEventListener("message", receive);
+    else {
+      const previous = bridge.onmessage;
+      bridge.onmessage = event => { previous?.(event); receive(event); };
+    }
   }
 
   #call(operation: "read" | "write" | "remove", providerId: string, plaintextBase64?: string): Promise<{ ok: true; plaintextBase64?: string }> {
@@ -93,9 +92,7 @@ export class AndroidWebViewProviderVaultBridge {
     const callbackId = crypto.randomUUID().replaceAll("-", "");
     return new Promise((resolve, reject) => {
       this.#pending.set(callbackId, { resolve, reject });
-      if (operation === "write") this.#native.write(providerId, plaintextBase64 ?? "", callbackId);
-      else if (operation === "read") this.#native.read(providerId, callbackId);
-      else this.#native.remove(providerId, callbackId);
+      this.#native.postMessage(JSON.stringify({ callbackId, operation, providerId, ...(plaintextBase64 ? { plaintextBase64 } : {}) }));
     });
   }
 
