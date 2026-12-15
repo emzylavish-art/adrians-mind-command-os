@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readBearerToken } from "../auth/bearer.ts";
+import { sessionErrorStatus } from "../auth/session-resolution.ts";
+import { readJsonObjectBody } from "./request-body.ts";
 import { isShareId } from "./app-location.ts";
 import { accountProjectAvailable, validAccountProject } from "./kimi/account-workspace.ts";
 import { buildArtifactName } from "./kimi/build-artifact.ts";
@@ -75,6 +78,9 @@ function buildHandlerFixture() {
   let queuedCalls = 0;
   const job = { id: "fixture-job", ownerId: "owner-a", kind: "kimi-acp", status: "queued", createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z", payload: {} };
   const imports: Record<string, unknown> = {
+    "../../auth/bearer.ts": { readBearerToken },
+    "../../auth/session-resolution.ts": { sessionErrorStatus },
+    "../request-body.ts": { readJsonObjectBody },
     "./runtime-capabilities.ts": { buildRuntimeCapabilities: () => [{}, { coding: true }] },
     "./hosted/file-receipts.ts": { readCodingFileSnapshot: () => ({ ok: true, exists: true, content: "fixture source" }) },
     "./build-guidance.ts": { prepareBuildTask: (prompt: string) => ({ ok: true, prompt, skillReceipts: [] }) },

@@ -503,6 +503,7 @@
       "file": "src/routes/api/mind/kimi/ide.ts",
       "path": "/api/mind/kimi/ide",
       "methods": [
+        "GET",
         "POST"
       ],
       "policy": "owner_origin",

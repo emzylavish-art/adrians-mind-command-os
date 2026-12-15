@@ -105,7 +105,6 @@ async function main() {
       error: result.error,
       textPreview: result.ok ? result.text.replace(/\s+/g, " ").trim() : "",
     });
-    // eslint-disable-next-line no-console
     console.log(JSON.stringify({ tier, requestedModel: resolved.model, ok: result.ok, returnedModel: result.returnedModel, status: result.status, error: result.error }));
   }
   mkdirSync(dirname(outPath), { recursive: true });
