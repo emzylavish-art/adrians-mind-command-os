@@ -7254,7 +7254,7 @@ ${message.content}`;
 </div></MenuCluster>
                 
                 {account && !account.isDevFallback && draftOwner ? (
-                  <MenuCluster label="Persistence Mode" wide>
+                  <MenuCluster label="Persistence Mode">
                     <WorkspacePersistenceControls
                       ownerId={draftOwner}
                       onOpenSafety={() => {
@@ -7270,7 +7270,7 @@ ${message.content}`;
                   </MenuCluster>
                 ) : null}
                 
-                <MenuCluster label="Control center" wide>
+                <MenuCluster label="Control center">
   <div className="grid w-full grid-cols-2 gap-1">
     <button type="button" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={openControlCenter}>Open Control Center</button>
     <button type="button" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={() => {
