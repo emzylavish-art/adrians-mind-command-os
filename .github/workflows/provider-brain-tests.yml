@@ -15,6 +15,7 @@ on:
       - "src/lib/mind/provider-brain-native-vault.ts"
       - "src/lib/mind/provider-brain-native-vault.test.ts"
       - "native/ios/ProviderBrainVault/**"
+      - "native/android/ProviderBrainVault/**"
       - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
       - "docs/PROVIDER_BRAIN_REQUIREMENT_LEDGER.md"
       - ".github/workflows/provider-brain-tests.yml"
@@ -81,3 +82,22 @@ jobs:
         run: swift test --package-path native/ios/ProviderBrainVault
       - name: Build native vault package
         run: swift build --package-path native/ios/ProviderBrainVault
+
+  android-native-vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Compile Android native vault library
+        run: gradle -p native/android/ProviderBrainVault :provider-vault:assembleDebug
