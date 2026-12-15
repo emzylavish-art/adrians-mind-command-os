@@ -9,7 +9,7 @@ import { BrainScheduler, CompressedAuditLog, CostCircuitBreaker, DeadLetterQueue
 
 const snapshot = {
   schedules: [], queuedTasks: [], deadLetters: [], pendingApprovals: [], auditArchiveBase64: "",
-  killSwitchActive: false, lastTransportSequence: 0, idempotencyKeys: [],
+  killSwitchActive: false, lastTransportSequence: 0, idempotencyKeys: [], idempotencyResults: [],
 };
 
 test("runtime persistence encrypts owner-scoped snapshots and round-trips state", async () => {
@@ -84,7 +84,7 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     first.scheduler.register({ ownerId: "owner", id: "daily", enabled: true, localTime: "03:00", timeZone: "Africa/Lagos", taskType: "read", prompt: "daily", riskTier: "low", sessionId: "s", policyVersion: 1 }, Date.parse("2026-12-15T00:00:00Z"));
     first.audit.append({ kind: "fixture", payload: { ok: true } });
     first.killSwitch.activate("fixture-recovery");
-    const snapshot = captureProviderRuntimeSnapshot({ ownerId: "owner", ...first, lastTransportSequence: 7, idempotencyKeys: ["idempotency-1"] });
+    const snapshot = captureProviderRuntimeSnapshot({ ownerId: "owner", ...first, lastTransportSequence: 7, idempotencyKeys: ["idempotency-1"], idempotencyResults: [{ taskId: "idempotency-1", result: { status: "completed" }, expiresAt: Date.now() + 60_000 }] });
     await store.save("owner", snapshot);
     const loaded = await store.load("owner");
     assert.ok(loaded);
@@ -92,6 +92,7 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     const restored = restoreProviderRuntimeSnapshot(loaded!, { ownerId: "owner", ...second });
     assert.equal(restored.lastTransportSequence, 7);
     assert.deepEqual(restored.idempotencyKeys, ["idempotency-1"]);
+    assert.equal(restored.idempotencyResults[0].taskId, "idempotency-1");
     assert.equal(second.router.queuedTasks.length, 1);
     assert.equal(second.router.deadLetters.list().length, 1);
     assert.equal(second.router.approvals.exportState().length, 1);
