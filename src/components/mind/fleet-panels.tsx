@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { RunCountsView, RunEvidence } from "./run-evidence";
 import { conversationSharePath } from "@/lib/mind/conversation-actions";
 import { BotBuilder } from "@/components/mind/bot-builder";
 import { zoneIsValid } from "@/lib/mind/schedule-clock";
@@ -8,10 +7,9 @@ import { loadMcpWithHttpFallback } from "@/lib/mind/mcp-list-http";
 import { inspectWebPage, mcpRegistryCall, mcpRegistryList, mcpRegistryToggle, mcpRegistryTools, mindStatus, paperclipStatus, workerHealth } from "@/lib/mind/server";
 import { oauthBoardState } from "@/lib/mind/connection-board";
 import { fetchOauthStatusPayload } from "@/lib/mind/service-board-status";
-import { LOGIC_ROUTES, logicMenuState, type LogicRoutePublic } from "@/lib/mind/logic-routes";
+import { logicMenuState, type LogicRoutePublic } from "@/lib/mind/logic-routes";
 import {
   runDueSchedules, tickFleet, AGENT_TEMPLATES,
-  FLEET_TOOLS,
   addAgentFromTemplate,
   addConnection,
   addCustomAgent,
@@ -28,18 +26,12 @@ import {
   reviewMissedSchedule,
   cancelRun,
   deployAgent,
-  enqueueRun,
   enqueueConfiguredRun,
   readFleet,
   pauseRun,
   resumeRun,
-  assignDelegation,
-  delegationGoals,
-  scheduleExecutionStatus,
   togglePin,
   toolCatalog,
-  type FleetTool,
-  type ProviderConnection,
 } from "@/lib/mind/fleet";
 import type { Workspace } from "@/lib/mind/types";
 import {

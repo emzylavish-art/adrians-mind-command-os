@@ -4,7 +4,6 @@
  * Do not edit styles.css. Tailwind kept to layout/safety only where VP CSS is absent.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { analyzeImageFile } from "@/lib/mind/server";
 import { useLiveVoiceSession } from "@/lib/mind/voice-live/use-live-voice-session";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import type { VoiceProfileInput } from "@/lib/mind/voice-live/session-instructions";
@@ -29,7 +28,6 @@ import type { LiveVoiceUiAttr } from "@/lib/mind/voice-live/types";
 import {
   captureCameraJpeg,
   fileToBase64,
-  openScreenStream,
   readTextFile,
   sampleVideoFrames,
 } from "./frame-capture";

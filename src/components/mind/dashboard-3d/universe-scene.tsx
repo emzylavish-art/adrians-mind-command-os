@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import {
   createPainterlyKit,
@@ -85,118 +83,6 @@ type Props = {
   onUnavailable: (reason: string) => void;
   onFlyoverChange?: (state: FlyState, layout: CityLayout) => void;
 };
-
-const PainterlyShader = {
-  uniforms: {
-    tDiffuse: { value: null as THREE.Texture | null },
-    time: { value: 0 },
-    amount: { value: 0.35 },
-  },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform float time;
-    uniform float amount;
-    varying vec2 vUv;
-    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
-    float noise(vec2 p){
-      vec2 i = floor(p); vec2 f = fract(p);
-      float a = hash(i); float b = hash(i+vec2(1.,0.));
-      float c = hash(i+vec2(0.,1.)); float d = hash(i+vec2(1.,1.));
-      vec2 u = f*f*(3.-2.*f);
-      return mix(a,b,u.x)+ (c-a)*u.y*(1.-u.x) + (d-b)*u.x*u.y;
-    }
-    void main(){
-      vec2 uv = vUv;
-      float n = noise(uv * 90.0 + time * 0.05);
-      vec2 off = (vec2(noise(uv*40.), noise(uv*40.+9.)) - 0.5) * amount * 0.012;
-      vec4 c = texture2D(tDiffuse, uv + off);
-      // mild kuwahara-ish quantization via neighbor average
-      vec4 blur = (
-        texture2D(tDiffuse, uv + vec2( off.x, 0.)) +
-        texture2D(tDiffuse, uv + vec2(-off.x, 0.)) +
-        texture2D(tDiffuse, uv + vec2(0.,  off.y)) +
-        texture2D(tDiffuse, uv + vec2(0., -off.y))
-      ) * 0.25;
-      c.rgb = mix(c.rgb, blur.rgb, 0.35);
-      // paper grain + edge darken
-      float grain = (n - 0.5) * 0.08 * amount;
-      c.rgb += grain;
-      float vig = smoothstep(1.1, 0.35, length(uv - 0.5));
-      c.rgb *= mix(0.82, 1.0, vig);
-      gl_FragColor = c;
-    }
-  `,
-};
-
-function makeStarSpriteTexture() {
-  const size = 128;
-  const c = document.createElement("canvas");
-  c.width = size; c.height = size;
-  const ctx = c.getContext("2d")!;
-  const g = ctx.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/2);
-  g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.2, "rgba(255,255,255,0.85)");
-  g.addColorStop(0.55, "rgba(255,255,255,0.25)");
-  g.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0,0,size,size);
-  // brush ticks
-  ctx.globalCompositeOperation = "lighter";
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    ctx.strokeStyle = "rgba(255,255,255,0.35)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(size/2, size/2);
-    ctx.lineTo(size/2 + Math.cos(a)*size*0.42, size/2 + Math.sin(a)*size*0.42);
-    ctx.stroke();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeNebulaTexture(seed = 1) {
-  const size = 512;
-  const c = document.createElement("canvas");
-  c.width = size; c.height = size;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#05070d";
-  ctx.fillRect(0,0,size,size);
-  const rand = (n: number) => {
-    const x = Math.sin(n * 12.9898 + seed * 78.233) * 43758.5453;
-    return x - Math.floor(x);
-  };
-  for (let i = 0; i < 40; i++) {
-    const x = rand(i) * size;
-    const y = rand(i + 40) * size;
-    const radius = 0.35 + rand(i + 80) * 1.1;
-    const alpha = 0.035 + rand(i + 120) * 0.055;
-    ctx.fillStyle = `rgba(120,166,216,${alpha.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // paper grain
-  const img = ctx.getImageData(0,0,size,size);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const n = (rand(i) - 0.5) * 18;
-    img.data[i] = Math.min(255, Math.max(0, img.data[i]! + n));
-    img.data[i+1] = Math.min(255, Math.max(0, img.data[i+1]! + n));
-    img.data[i+2] = Math.min(255, Math.max(0, img.data[i+2]! + n));
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
 
 function makePaintCardTexture(title: string, body: string, accent: string) {
   const w = 512, h = 288;
@@ -860,17 +746,11 @@ export function UniverseScene({ data, reducedMotion: requestedReducedMotion, fil
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let hoverPageId: string | null = null;
-    const pageIndexById = () => {
-      const m = new Map<string, number>();
-      pageIdByIndex.forEach((id, i) => m.set(id, i));
-      return m;
-    };
     const tintNotionNeighbors = (focusId: string | null) => {
       if (!pageMesh || !pageMesh.instanceColor) return;
       const base = new THREE.Color(0x9bb7ff);
       const hot = new THREE.Color(0xffe08a);
       const dim = new THREE.Color(0x3a4566);
-      const idx = pageIndexById();
       const neigh = new Set<string>();
       if (focusId) {
         neigh.add(focusId);

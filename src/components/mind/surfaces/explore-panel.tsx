@@ -57,11 +57,6 @@ function sourceLabel(source: SourceId): string {
   return SOURCES.find((item) => item.id === source)?.label ?? source;
 }
 
-function openStep(card: PersonaCard): string {
-  const shelf = card.source === "saved" ? "My agents" : "Official";
-  return `Next: type “${card.name}” in Search personas, press ${shelf}, then press Save and open Chat on ${card.name}. That stores the local agent and opens Chat with its saved instructions. It does not start a remote bot.`;
-}
-
 function compareCards(sort: SortId) {
   return (left: PersonaCard, right: PersonaCard) => {
     const primary = sort === "role" ? left.role.localeCompare(right.role) : left.name.localeCompare(right.name);
