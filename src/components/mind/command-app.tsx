@@ -30,6 +30,8 @@ import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
 import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES } from "@/lib/mind/knowledge";
+import { MAX_CHAT_MESSAGE_TEXT_CHARS } from "@/lib/mind/limits";
+import { captureLongText, LONG_TEXT_PASTE_THRESHOLD, asCodeBlock, printableTextHtml, type LongTextExportFormat } from "@/lib/mind/long-text-capture";
 import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
 import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
@@ -3962,6 +3964,66 @@ ${message.content}`;
     setWs((prev) => pushAudit(prev, "export_chat", active.id, packed.filename));
   }
 
+  function captureLongTextPaste(text: string): boolean {
+    if (staged) {
+      setError("A file is already staged. Send or remove it before capturing another long paste; the new paste remains in the composer.");
+      return false;
+    }
+    const captured = captureLongText(text);
+    if (!captured.ok) {
+      setError(captured.error);
+      return false;
+    }
+    setStaged(captured.file);
+    setError(null);
+    setNotice(`Captured ${text.length.toLocaleString()} characters as ${captured.file.name}. The full text is preserved as a staged file; use TXT, PDF, Copy or Code to export it.`);
+    return true;
+  }
+
+  async function exportStaged(format: LongTextExportFormat): Promise<void> {
+    if (!staged) return;
+    if (format === "copy" || format === "code") {
+      const value = format === "code" ? asCodeBlock(staged.text) : staged.text;
+      if (!navigator.clipboard?.writeText) {
+        setError("Clipboard access is unavailable. Download the TXT file instead.");
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(value);
+        setError(null);
+        setNotice(format === "code" ? "The complete text was copied inside a fenced code block." : "The complete text was copied.");
+      } catch {
+        setError("Copy failed. The staged file is unchanged; download TXT or try again.");
+      }
+      return;
+    }
+    if (format === "pdf") {
+      const preview = window.open("", "_blank");
+      if (!preview) {
+        setError("The PDF print window was blocked. Allow pop-ups and choose PDF again; the staged file is unchanged.");
+        return;
+      }
+      preview.opener = null;
+      preview.document.open();
+      preview.document.write(printableTextHtml(staged.text, staged.name));
+      preview.document.close();
+      preview.focus();
+      preview.print();
+      setError(null);
+      setNotice("PDF print dialog opened. Choose Save as PDF to create the document.");
+      return;
+    }
+    const blob = new Blob([staged.text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = staged.name.toLowerCase().endsWith(".txt") ? staged.name : `${staged.name}.txt`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setError(null);
+    setNotice("The complete staged text was downloaded as TXT.");
+  }
+
   function runLookup(query: string) {
     const steps = [
       { id: "projects", tool: "list_projects" as const },
@@ -4101,8 +4163,8 @@ ${message.content}`;
     });
     const attached = file ? `\n\nAttached file ${file.name}:\n${file.text}` : "";
     const full = `${text || (images.length ? "Describe the attached image." : "")}${attached}`;
-    if (full.length > 8000) {
-      setError("The message and attached text exceed the 8,000-character limit. Shorten them before sending.");
+    if (full.length > MAX_CHAT_MESSAGE_TEXT_CHARS) {
+      setError(`The message and attached text exceed the ${MAX_CHAT_MESSAGE_TEXT_CHARS.toLocaleString()}-character safe limit. The original draft remains available.`);
       return;
     }
     setDraft("");
@@ -4446,8 +4508,8 @@ ${message.content}`;
     }
     const attached = file ? `\n\nAttached file ${file.name}:\n${file.text}` : "";
     const full = `${text || (images.length ? "Describe the attached image." : "Read the attached file.")}${attached}`;
-    if (full.length > 8000) {
-      setError("The message and attached text exceed the 8,000-character limit. Shorten them before sending.");
+    if (full.length > MAX_CHAT_MESSAGE_TEXT_CHARS) {
+      setError(`The message and attached text exceed the ${MAX_CHAT_MESSAGE_TEXT_CHARS.toLocaleString()}-character safe limit. The original draft remains available.`);
       return;
     }
     setDraft("");
@@ -7735,6 +7797,10 @@ ${message.content}`;
                   <textarea
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
+                    onPaste={(event) => {
+                      const pasted = event.clipboardData?.getData("text/plain") ?? "";
+                      if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && captureLongTextPaste(pasted)) event.preventDefault();
+                    }}
                     onKeyDown={(event) => {
                       if (submitOnKey(event.nativeEvent, interfaceSettings.prefs.sendKey)) {
                         event.preventDefault();
@@ -7757,7 +7823,14 @@ ${message.content}`;
                     <p className="composer-notice attachment-feedback mt-2 text-sm text-muted" role="status" data-testid="composer-notice">{presentVoiceCopy(notice)}</p>
                   ) : null}
                   {staged && (
-                    <div className="attachment-feedback flex flex-wrap items-center gap-2 text-xs text-muted"><span>Attached: {staged.name}</span><button type="button" className="min-h-11 text-accent" onClick={() => { setStaged(null); setNotice(null); }}>Remove attachment</button></div>
+                    <div className="attachment-feedback flex flex-wrap items-center gap-2 text-xs text-muted">
+                      <span>Attached: {staged.name}</span>
+                      <button type="button" className="min-h-11 text-accent" onClick={() => void exportStaged("txt")}>TXT</button>
+                      <button type="button" className="min-h-11 text-accent" onClick={() => void exportStaged("pdf")}>PDF</button>
+                      <button type="button" className="min-h-11 text-accent" onClick={() => void exportStaged("copy")}>Copy</button>
+                      <button type="button" className="min-h-11 text-accent" onClick={() => void exportStaged("code")}>Code</button>
+                      <button type="button" className="min-h-11 text-accent" onClick={() => { setStaged(null); setNotice(null); }}>Remove attachment</button>
+                    </div>
                   )}
                   <div className="composer-toolbar mt-2 flex flex-wrap items-center gap-2">
                     <ComposerMore testId="home-composer-more-menu" onOpen={() => { setContextOpen(false); setToolsOpen(false); }}>
