@@ -9,16 +9,17 @@ import { snapshotRevision, updateOwnerWorkspace } from "./store.ts";
 import type { UsageReceipt } from "./usage-ledger.ts";
 
 function fixture(provider = "gemini") {
-  const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", "2026-01-01T00:00:00.000Z");
+  const at = new Date().toISOString();
+  const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", at);
   if (!made.ok) throw Error(made.error);
   made.ws.agents[0] = { ...made.ws.agents[0], instructions: "Answer with fixture evidence", tools: ["model"], chatProvider: provider, memory: "on" };
   const noted = addMemory(made.ws, { scope: "global", text: "Synthetic private note", source: "fixture", projectId: null, chatId: null });
   const queued = enqueueRun(noted, made.agent.id, "Use my exact instruction");
   if (!queued.ok) throw Error(queued.error);
-  const requested = tickFleet(queued.ws, { now: "2026-01-01T00:00:00.000Z", workerId: "approval-fixture" });
+  const requested = tickFleet(queued.ws, { now: at, workerId: "approval-fixture" });
   const pending = requested.runs.find(run => run.id === queued.run.id)?.pendingApproval;
   if (!pending) throw Error("Model step approval was not requested.");
-  const approved = approveRunAction(requested, queued.run.id, pending.id, "2026-01-01T00:00:00.000Z");
+  const approved = approveRunAction(requested, queued.run.id, pending.id, at);
   const reviewed = { ...queued, ws: approved, run: approved.runs.find(run => run.id === queued.run.id)! };
   let snapshot = JSON.stringify(reviewed.ws);
   const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
