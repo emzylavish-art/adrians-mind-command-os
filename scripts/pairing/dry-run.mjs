@@ -4,14 +4,10 @@
  * via HTTP simulator + direct lib card state. Cleans temp pairing store afterward.
  * Never prints the management key.
  */
-import { spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, createHmac } from "node:crypto";
-import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 
-const PORT = process.env.HP_PAIRING_PORT || "8191";
-const BASE = `http://127.0.0.1:${PORT}`;
 const OUT = "/workspace/audit/hp-pairing";
 const ROOT = "C:\\Users\\Public\\MindWorkspace";
 const STORE = join(process.cwd(), ".data", "mind-pairing-dry-run");
@@ -19,34 +15,12 @@ const STORE = join(process.cwd(), ".data", "mind-pairing-dry-run");
 mkdirSync(OUT, { recursive: true });
 mkdirSync(STORE, { recursive: true });
 
-function sha256(s) {
-  return createHash("sha256").update(s, "utf8").digest("hex");
-}
-function hmacHex(key, msg) {
-  return createHmac("sha256", key).update(msg, "utf8").digest("hex");
-}
-
-async function waitReady(url, ms = 120_000) {
-  const start = Date.now();
-  while (Date.now() - start < ms) {
-    try {
-      const r = await fetch(url);
-      if (r.status > 0) return true;
-    } catch {
-      /* retry */
-    }
-    await sleep(1000);
-  }
-  return false;
-}
-
 // Prefer in-process dry run with pairing lib (authoritative) + optional HTTP if server up.
 const evidence = { mode: "lib+http", steps: [], at: new Date().toISOString() };
 
 const { mintPairingCode, exchangePairingCode, recordHeartbeat, pairingCardState, signDeviceAction, executeDeviceActionWithReport, deviceBindingHelpers, engageDeviceEmergencyStop, findDeviceByToken, setManagementKeyForTests, pairingCardFromApi } = await import("../../src/lib/mind/pairing/index.ts");
 const { setPairingStoreDirectory, resetPairingStoreForTests, readPairingStore } = await import("../../src/lib/mind/pairing/store.ts");
 const { signAgentManifest, verifyAgentFiles, hashContent } = await import("../../src/lib/mind/pairing/integrity.ts");
-const { PairingCard, pairingCardFromApi: cardFromComp } = await import("../../src/components/mind/pairing/index.ts").catch(() => ({ PairingCard: null }));
 
 // Use REAL management key from file (do not override / print)
 setManagementKeyForTests(null);
