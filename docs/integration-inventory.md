@@ -4,12 +4,12 @@ Generated on branch `arena/53159b74-adrians-mind-command-os` at base commit `f82
 
 ## Summary Counts
 
-- **Focus scan (`src/lib/auth/` + persona/router/prompt/memory/skill/dispatch/limits):** 83 modules (76 live, 6 test-only, 1 dynamically loaded via `vite.config.ts`)
-- **Full `src/lib/mind/` non-live scan:** 53 modules with 0 static production importers (12 barrel/declaration files, 1 dynamic Web Worker, 1 registered RPC gate, 39 test-only/inactive modules)
+- **Focus scan (`src/lib/auth/` + persona/router/prompt/memory/skill/dispatch/limits):** 83 modules (77 live incl. `worker-heartbeat.server.ts` connected in Wave 1 and `popup.server.ts` via `vite.config.ts:113`, 5 test-only, 1 Wave 3 inert)
+- **Full `src/lib/mind/` non-live scan:** 51 remaining modules with 0 static production importers (12 barrel/declaration files, 1 dynamic Web Worker live, 1 Wave 3 registered RPC gate, 37 test-only helpers — all 37 mapped to verified tests below)
 - **`config/`:** 1 JSON config (`config/initiative-execution.json`), live
 - **`skills/`:** 89 `SKILL.md` directories, **89 / 89 synced** with `src/lib/mind/skill-catalog.generated.ts` (`0` missing, `0` SHA-256 mismatches, `0` extras)
-- **Test inventory:** 642 test files on disk (`592` in `src/`, `50` in `scripts/`), **642 / 642 registered** in `scripts/test-inventory.mjs` (`0` unregistered; no top-level `tests/` directory)
-- **`scripts/`:** 102 non-test scripts (`66` referenced by `package.json`/workflows/src/multiple scripts; `36` standalone/single-ref automation or diagnostic scripts)
+- **Test inventory:** 644 test files on disk (`594` in `src/`, `50` in `scripts/`), **644 / 644 registered** in `scripts/test-inventory.mjs` (`0` unregistered; no top-level `tests/` directory)
+- **`scripts/`:** 102 non-test `.mjs`/`.js`/`.sh`/`.py` scripts (`56` referenced by `package.json`/workflows/multiple files; `46` standalone or single-ref scripts listed individually below)
 - **`docs/`:** Prior audit, verification, REA, five-way, and feature docs inventoried below
 
 ---
@@ -57,7 +57,7 @@ Generated on branch `arena/53159b74-adrians-mind-command-os` at base commit `f82
 | `src/lib/mind/memory/sanitize.ts` | Memory text sanitization | live | 3 prod importers | 1 dep | medium |
 | `src/lib/mind/memory/signal.ts` | Turn memory save signal | live | 3 prod importers | none | low |
 | `src/lib/mind/memory/skip.ts` | Refuses memory injection when memory is off | live | 1 prod importer | `prompt.ts`, 2 deps | high |
-| `src/lib/mind/worker-heartbeat.server.ts` | Reads/writes `mind_worker_heartbeat` (Neon) with `.data/worker-status.json` fallback | **orphaned (Wave 1 target)** | 0 | `db.ts`, `worker-health.ts`, `node:fs` | low |
+| `src/lib/mind/worker-heartbeat.server.ts` | Reads/writes `mind_worker_heartbeat` (Neon) with `.data/worker-status.json` fallback | **live (Wave 1: `ca57cd6`, `21bf1de`)** | `src/lib/mind/server.ts:162`, `src/routes/api/mind/dashboard/health.ts:47`, `worker-heartbeat.server.test.ts` | `db.ts`, `worker-health.ts`, `node:fs` | low |
 | `src/lib/mind/worker-health.ts` | `interpretWorkerHealth()` staleness evaluator | live | `server.ts`, `routes/api/mind/dashboard/health.ts` | none | low |
 | `src/lib/mind/control-chars.ts` | Zero-regex ASCII control-char utilities | live | 11 prod importers | none | low |
 | `src/lib/mind/request-body.ts` | `readJsonObjectBody()` capped/prototype-safe JSON parser | live | 48 prod importers | `control-chars.ts` | high |
@@ -116,8 +116,43 @@ Generated on branch `arena/53159b74-adrians-mind-command-os` at base commit `f82
 - **Barrels / type declarations (`0` prod importers, preserved as-is):** `connectors/index.ts`, `dashboard/index.ts`, `mcp-registry.ts`, `mcp/index.ts`, `media/cloud/index.ts`, `media/index.server.ts`, `media/storage/index.ts`, `pc-pairing/index.ts`, `talkinghead.d.ts`, `voice-cloning/index.ts`, `voice-live/index.ts`, `whisper-flow/index.ts` (12 files; Risk: low).
 - **Dynamically loaded (LIVE, not orphaned):** `workspace-load.worker.ts` (loaded via `new Worker(new URL("./workspace-load.worker.ts", import.meta.url))` in `src/lib/mind/workspace-loader.ts:22`).
 - **Registered auth RPC (Wave 3, keep inert until owner review):** `dashboard/require-dashboard-user.ts` (registered in `scripts/security/endpoint-inventory.json:2014`, asserted by `mobile-structure-wired.test.ts:33`; Risk: high).
-- **Orphaned non-barrel helper:** `model-route-display.ts` (`resolveActiveModelDisplay`, 0 callers, 0 tests — `Uncertain` whether to replace inline label logic in `command-app.tsx:2054`; Risk: low).
-- **Test-only helpers (registered via unit tests, 0 prod importers):** `adrian-agents.ts`, `agent-session.ts`, `chat-motion.ts`, `chat-spacing.ts`, `copy-feedback.ts`, `execution-gate.ts`, `fleet/assignment.ts`, `fleet/shared-memory.ts`, `hosted-db.ts`, `kimi/build-lifecycle.ts`, `kimi/hosted/resource-dispatch.server.ts`, `media/asset-lifecycle.ts`, `media/operations.server.ts`, `media/video-poll.ts`, `media/video-progress.ts`, `notion-recovery.ts`, `notion-test-fixture.ts`, `operation-scope.ts`, `pc-capability.ts`, `research-failure-action.ts`, `research-service.server.ts`, `schedule-worker.ts`, `selection-routing.ts`, `selection-sync.ts`, `speech.ts`, `voice/mic-probe.ts`, `voice/ollama-probe.ts`, `voice/one-voice.ts`, `voice/realtime.ts`, `voice/selected-route.ts`, `voice/transcript-routing.ts`, `workspace-metrics.ts` (32 files; Risk: low–medium; preserved untouched).
+- **Registered non-barrel helper (test added):** `src/lib/mind/model-route-display.ts` (`resolveActiveModelDisplay`, `0` prod importers — intentionally not wired into `command-app.tsx:2054` because its formatted `"Grok · "` / Orchestrator labels differ from current UI copy; covered by `src/lib/mind/model-route-display.test.ts`; Status: `registered (test-only)`; Risk: low).
+- **32 additional test-only helpers in `src/lib/mind/` (0 prod importers, preserved untouched):**
+
+| Module Path | Test Reference | Status | Risk |
+| --- | --- | --- | --- |
+| `src/lib/mind/adrian-agents.ts` | `src/lib/mind/adrian-agents.test.ts` | registered (test-only) | low |
+| `src/lib/mind/agent-session.ts` | `src/lib/mind/agent-session.test.ts` | registered (test-only) | low |
+| `src/lib/mind/chat-motion.ts` | `src/lib/mind/chat-motion.test.ts` | registered (test-only) | low |
+| `src/lib/mind/chat-spacing.ts` | `src/lib/mind/chat-spacing.test.ts` | registered (test-only) | low |
+| `src/lib/mind/copy-feedback.ts` | `src/lib/mind/markdown-safe.test.ts` | registered (test-only) | low |
+| `src/lib/mind/execution-gate.ts` | `src/lib/mind/execution-gate.test.ts` | registered (test-only) | medium |
+| `src/lib/mind/fleet/assignment.ts` | `src/lib/mind/fleet/assignment.test.ts` | registered (test-only) | low |
+| `src/lib/mind/fleet/shared-memory.ts` | `src/lib/mind/fleet/shared-memory.test.ts` | registered (test-only) | low |
+| `src/lib/mind/hosted-db.ts` | `src/lib/mind/orchestrator.test.ts` | registered (test-only) | medium |
+| `src/lib/mind/kimi/build-lifecycle.ts` | `scripts/adrian-audit-build.test.mjs` | registered (test-only) | low |
+| `src/lib/mind/kimi/hosted/resource-dispatch.server.ts` | `src/lib/mind/kimi/hosted/resource-dispatch.test.ts` | registered (test-only) | medium |
+| `src/lib/mind/media/asset-lifecycle.ts` | `src/lib/mind/media/asset-lifecycle.test.ts` | registered (test-only) | low |
+| `src/lib/mind/media/operations.server.ts` | `src/lib/mind/media/operations.test.ts` | registered (test-only) | medium |
+| `src/lib/mind/media/video-poll.ts` | `src/lib/mind/media/video-poll.test.ts` | registered (test-only) | low |
+| `src/lib/mind/media/video-progress.ts` | `src/lib/mind/media/video-progress.test.ts` | registered (test-only) | low |
+| `src/lib/mind/notion-recovery.ts` | `src/lib/mind/notion-recovery-check.test.ts` | registered (test-only) | low |
+| `src/lib/mind/notion-test-fixture.ts` | `src/lib/mind/notion-recovery.test.ts` | registered (test-only) | low |
+| `src/lib/mind/operation-scope.ts` | `src/lib/mind/operation-scope.test.ts` | registered (test-only) | low |
+| `src/lib/mind/pc-capability.ts` | `src/lib/mind/pc-capability.test.ts` | registered (test-only) | low |
+| `src/lib/mind/research-failure-action.ts` | `src/lib/mind/research-failure-action.test.ts` | registered (test-only) | low |
+| `src/lib/mind/research-service.server.ts` | `src/lib/mind/c1-research-skills.test.ts` | registered (test-only) | medium |
+| `src/lib/mind/schedule-worker.ts` | `src/lib/mind/schedule-worker.test.ts` | registered (test-only) | medium |
+| `src/lib/mind/selection-routing.ts` | `src/lib/mind/selection-routing.test.ts` | registered (test-only) | low |
+| `src/lib/mind/selection-sync.ts` | `src/lib/mind/selection-sync.test.ts` | registered (test-only) | low |
+| `src/lib/mind/speech.ts` | `src/lib/mind/voice/provider-fallback.test.ts` | registered (test-only) | low |
+| `src/lib/mind/voice/mic-probe.ts` | `src/lib/mind/voice/mic-probe.test.ts` | registered (test-only) | low |
+| `src/lib/mind/voice/ollama-probe.ts` | `src/lib/mind/voice/ollama-probe.test.ts` | registered (test-only) | low |
+| `src/lib/mind/voice/one-voice.ts` | `src/lib/mind/voice/one-voice.test.ts` | registered (test-only) | low |
+| `src/lib/mind/voice/realtime.ts` | `src/lib/mind/voice/realtime-session.test.ts` | registered (test-only) | medium |
+| `src/lib/mind/voice/selected-route.ts` | `src/lib/mind/voice/selected-route.test.ts` | registered (test-only) | low |
+| `src/lib/mind/voice/transcript-routing.ts` | `src/lib/mind/voice/transcript-routing.test.ts` | registered (test-only) | low |
+| `src/lib/mind/workspace-metrics.ts` | `src/components/mind/message-rendering.test.ts` | registered (test-only) | low |
 
 ### D. `config/`, `skills/`, `scripts/`, Tests & `docs/`
 
@@ -126,9 +161,36 @@ Generated on branch `arena/53159b74-adrians-mind-command-os` at base commit `f82
 | `config/initiative-execution.json` | Router config v1.0.0 (`load_order: 2`, flags, circuit breaker, overrides, memory cap, eval) | live (`persona-router.ts:1`) |
 | `skills/*/SKILL.md` (89 dirs) | 85 pre-existing (`adrian-os-builder`, `chat-interface-redesign`, `chat-stage-fix`, `from-chat`, `gpt-explanation`, `local-model-runner`, 78 `local-ob-*`, `paste-to-skill`) + 4 persona skills (`base-persona`, `initiative`, `careful-coding`, `initiative-execution`) | live (`89/89` synced with `BUNDLED_SKILLS`, `0` SHA-256 mismatches) |
 | `migrations/0042_router_classifications.sql` | Privacy-preserving hash-only classification table (RLS enabled, numbered after PR `#102` `0038`–`0041`) | registered (`scripts/migration-plan.test.mjs`, not yet applied to live prod DB) |
-| `scripts/` (102 non-test scripts) | 66 referenced by `package.json`/workflows/`src/` (CI, auth-invariant, architecture, test shards, endpoint inventory, migrations); 36 standalone/single-ref diagnostic & manual scripts (incl. `eval-persona-router.mjs`, `live-tier-check.mjs`, `check-command-palette.mjs`, `check-composer-clearance.mjs`, `check-nav-drawer-dashboard.mjs`, `check-voice-mode.mjs`, `chip-sse-contract.mjs`, `css-parse-check.mjs`, `pairing/*`, `visual/*`, `voice/*`, `media/*`, `refresh-*.mjs`) | live / standalone manual (risk: low) |
-| Test suites (642 files) | 592 in `src/`, 50 in `scripts/` — **642/642** discovered by `scripts/test-inventory.mjs` | live (`0` unregistered, `0` orphaned) |
+| `scripts/` (102 non-test `.mjs`/`.js`/`.sh`/`.py` scripts) | 56 referenced by `package.json`/workflows/multiple files; 46 standalone or single-ref scripts listed below | live / standalone manual |
+| Test suites (644 files) | 594 in `src/`, 50 in `scripts/` — **644/644** discovered by `scripts/test-inventory.mjs` | live (`0` unregistered, `0` orphaned) |
 | `docs/` | Prior reports & evidence: `docs/verification/endpoint-security.md`, `docs/audits/five-way/*`, `docs/rea/*`, `docs/hp-pairing/*`, `docs/voice/ERROR_CONTRACT.md`, `docs/decision-model-and-self-improving-skills-spec.md`, `docs/live-tier-check.md`, `docs/mcp-registry-contract.md`, `docs/xai-verification.md`, `docs/timeouts.md` | reference docs (live) |
+| `docs/` | Prior reports & evidence: `docs/verification/endpoint-security.md`, `docs/audits/five-way/*`, `docs/rea/*`, `docs/hp-pairing/*`, `docs/voice/ERROR_CONTRACT.md`, `docs/decision-model-and-self-improving-skills-spec.md`, `docs/live-tier-check.md`, `docs/mcp-registry-contract.md`, `docs/xai-verification.md`, `docs/timeouts.md` | reference docs (live) |
+
+### E. Standalone & Single-Reference Scripts (`46` files; Risk: low)
+
+| Script | Ref(s) | Status |
+| --- | --- | --- |
+| `scripts/app-env-plugin.mjs` | `scripts/check-auth-invariant.mjs` | live (helper) |
+| `scripts/core-worker-pass.mjs` | `scripts/mind-worker.mjs` | live (helper) |
+| `scripts/embed-agent-files.mjs` | `src/lib/mind/pairing/agent-file-text.ts` | live (codegen) |
+| `scripts/grok-pwa-plugin.mjs` | `scripts/grok-pwa-plugin.test.mjs` | registered (test-only) |
+| `scripts/hosted-build/acp-fixture.mjs` | `scripts/hosted-build/engine.test.mjs` | registered (test-only) |
+| `scripts/hosted-build/run.sh` | `scripts/hosted-build/worker.mjs` | live (helper) |
+| `scripts/profile-c4-history.mjs` | `scripts/profile-c4-render-counts.mjs` | manual tool |
+| `scripts/publish-desktop-update.mjs` | `scripts/desktop/full-package.test.mjs` | registered (test-only) |
+| `scripts/security/endpoint-inventory.mjs` | `scripts/security/endpoint-inventory.test.mjs` | live (security check) |
+| `scripts/verify-grok.mjs` | `scripts/verify-grok.test.mjs` | registered (test-only) |
+| `scripts/verify-xai.mjs` | `scripts/verify-xai.test.mjs` | registered (test-only) |
+| `scripts/voice/roundtrip.mjs` | `scripts/voice/verify-integration.mjs` | manual tool |
+| `scripts/write-atomic.mjs` | `scripts/write-atomic.test.mjs` | registered (test-only) |
+| `scripts/check-command-palette.mjs`, `scripts/check-composer-clearance.mjs`, `scripts/check-nav-drawer-dashboard.mjs`, `scripts/check-voice-mode.mjs` | none (manual browser checks) | manual / standalone |
+| `scripts/chip-sse-contract.mjs`, `scripts/css-parse-check.mjs`, `scripts/eval-persona-router.mjs`, `scripts/live-tier-check.mjs` | none (manual CLI checks) | manual / standalone |
+| `scripts/media/live-image-turn.mjs`, `scripts/media/live-imagine.mjs`, `scripts/media/verify-barrel-ui.mjs` | none (manual media checks) | manual / standalone |
+| `scripts/operator/browser-fixture.mjs`, `scripts/profile-c4-layout.mjs`, `scripts/refresh-api-directory.mjs`, `scripts/refresh-component-catalog.mjs` | none (manual fixtures/refreshers) | manual / standalone |
+| `scripts/pairing/{device-simulator,dry-run,http-dry-run,pair-elitebook,self-check}.mjs` | none (manual HP pairing scripts) | manual / standalone |
+| `scripts/smoke-memory-mount.mjs`, `scripts/test-runner.mjs`, `scripts/verification/validate.mjs` | none (manual smoke/validators) | manual / standalone |
+| `scripts/visual/{bot-journey,provider-journey,workspace-recovery}.mjs` | none (manual Playwright checks) | manual / standalone |
+| `scripts/voice/{browser-roundtrip,e2e-voice-clickthrough,live-roundtrip,verify-integration}.mjs`, `scripts/voice/{dev-preview,preview-serve,preview-supervise}.sh` | none (manual voice checks) | manual / standalone |
 
 ---
 
@@ -147,4 +209,4 @@ Generated on branch `arena/53159b74-adrians-mind-command-os` at base commit `f82
 | `src/lib/auth/popup.server.ts` | `vite.config.ts` (`authPopupPlugin`) | `popup-message.ts`, `auth/server.ts` | `vite.config.ts:113` |
 | `src/lib/mind/workspace-load.worker.ts` | `src/lib/mind/workspace-loader.ts` | worker runtime | `src/lib/mind/workspace-loader.ts:22` |
 | `src/lib/mind/personas/index.ts` | 2 prod callers | `categories.ts`, `directory.ts`, `selection.ts` | `src/lib/mind/personas/index.ts:27` |
-| `src/lib/mind/worker-heartbeat.server.ts` | **none before Wave 1** → Wave 1 connects `server.ts` and `dashboard/health.ts` | `db.ts`, `worker-health.ts`, `node:fs` | Wave 1 target (`src/lib/mind/server.ts:152`, `src/routes/api/mind/dashboard/health.ts:42`) |
+| `src/lib/mind/worker-heartbeat.server.ts` | `src/lib/mind/server.ts:162`, `src/routes/api/mind/dashboard/health.ts:47`, `worker-heartbeat.server.test.ts` | `db.ts`, `worker-health.ts`, `node:fs` | `src/lib/mind/server.ts:162`, `src/routes/api/mind/dashboard/health.ts:47` |

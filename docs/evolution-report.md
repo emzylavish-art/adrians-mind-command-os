@@ -3,31 +3,29 @@
 Branch: `arena/53159b74-adrians-mind-command-os`
 Base commit from `main`: `59a440ebfa19d787ad4097596b42da4ae0960801` (`0` commits behind `origin/main`)
 Pre-evolution HEAD: `f82ced7`
-Final deliverables: `docs/integration-inventory.md`, `docs/evolution-plan.md`, `docs/evolution-report.md`
+Deliverables: `docs/integration-inventory.md`, `docs/evolution-plan.md`, `docs/evolution-report.md`
 
 ---
 
 ## Inventory Summary
 
-Full module-by-module table lives in [`docs/integration-inventory.md`](./integration-inventory.md). Summary across all inventoried surfaces:
+Full module-by-module tables (including all 32 additional test-only `src/lib/mind/` helpers and all 46 standalone/single-ref scripts) live in [`docs/integration-inventory.md`](./integration-inventory.md).
 
 | Surface | Count / Sync | Status | Risk |
 | --- | --- | --- | --- |
-| `src/lib/mind/` focus scan (persona, router, prompt, memory, skill, guards) | 83 modules (76 live, 6 test-only, 1 Wave 1 target connected) | live / registered | low–high |
-| `src/lib/mind/` full non-live static scan | 53 files (12 barrels/decl, 1 dynamic Web Worker live, 1 Wave 3 RPC, 1 Wave 1 target connected, 1 `Uncertain` orphan, 37 test-only helpers) | categorized | low–high |
+| `src/lib/mind/` focus scan (persona, router, prompt, memory, skill, guards) | 83 modules (77 live incl. `worker-heartbeat.server.ts`, 5 test-only, 1 Wave 3 inert) | live / registered | low–high |
+| `src/lib/mind/` remaining non-live static scan | 51 files (12 barrels/decl, 1 dynamic Web Worker live, 1 Wave 3 RPC, 37 test-only helpers — all 37 mapped to verified tests) | categorized | low–high |
 | `src/lib/auth/` | 36 non-test modules (34 static live, `popup.server.ts` dynamic via `vite.config.ts:113`, `identity-continuity.ts` test-only Wave 3) | live / Wave 3 inert | high |
 | `config/` | 1 file (`config/initiative-execution.json`) | live (`persona-router.ts:1`) | low |
 | `skills/*/SKILL.md` vs `skill-catalog.generated.ts` | 89 / 89 synced (`0` missing, `0` SHA-256 mismatches, `0` extras) | live | medium |
 | `migrations/` | `0001`–`0037` + `0042_router_classifications.sql` (unapplied to prod DB) | registered | high |
-| `scripts/` | 102 non-test scripts (66 referenced by `package.json`/workflows/`src/`, 36 standalone/single-ref) | live / manual | low |
-| Tests (`src/` + `scripts/`, no top-level `tests/`) | 642 on disk (`592` src, `50` scripts) — **642 / 642 registered** (`0` unregistered) | live | low |
+| `scripts/` | 102 non-test `.mjs`/`.js`/`.sh`/`.py` scripts (56 referenced by `package.json`/workflows/multiple files, 46 standalone or single-ref listed individually) | live / manual | low |
+| Tests (`src/` + `scripts/`, no top-level `tests/`) | 644 on disk (`594` src, `50` scripts) — **644 / 644 registered** (`0` unregistered) | live | low |
 | `docs/` | Prior audits, verification, REA, pairing, voice, contract docs | reference | low |
 
 ---
 
 ## Dependency Map Summary
-
-Key bidirectional connections verified in source (full table in [`docs/integration-inventory.md`](./integration-inventory.md)):
 
 - `config/initiative-execution.json` → `src/lib/mind/persona-router.ts:1`
 - `src/lib/mind/skill-catalog.generated.ts` → `persona-router.ts:3`, `skill-instructions.server.ts:5`
@@ -39,48 +37,64 @@ Key bidirectional connections verified in source (full table in [`docs/integrati
 - `src/lib/mind/voice/call.server.ts` → `dispatch-attempt.ts` (`reserveDispatchAttempt`, line `16`)
 - `src/lib/auth/popup.server.ts` ← `vite.config.ts:113` (dynamic `ssrLoadModule`)
 - `src/lib/mind/workspace-load.worker.ts` ← `src/lib/mind/workspace-loader.ts:22` (dynamic `new Worker`)
-- `src/lib/mind/worker-heartbeat.server.ts` ← **connected in Wave 1** to `src/lib/mind/server.ts:162` and `src/routes/api/mind/dashboard/health.ts:47`
+- `src/lib/mind/worker-heartbeat.server.ts` ← `src/lib/mind/server.ts:162`, `src/routes/api/mind/dashboard/health.ts:47`, `src/lib/mind/worker-heartbeat.server.test.ts`
 
 ---
 
 ## Evolution Plan & Wave Results
 
-| Wave | Step | Connection | Commit | Result |
+| Wave | Step | Connection / Deliverable | Commit | Result |
 | --- | --- | --- | --- | --- |
-| Docs | 0 | Inventory & evolution plan (`docs/integration-inventory.md`, `docs/evolution-plan.md`) | `4f35b40` | Committed (`213` insertions, `0` deletions) |
+| Docs | 0 | Initial inventory & evolution plan | `4f35b40` | Committed (`213` insertions, `0` deletions) |
 | Wave 1 | 1.1 | `worker-heartbeat.server.ts` → `src/lib/mind/server.ts` (`workerHealth`) via `readWorkerStatusFile()` | `ca57cd6` | Passed (`1 file, +11/-7`; old read block kept under `@deprecated 2026-12-15`) |
 | Wave 1 | 1.2 | `worker-heartbeat.server.ts` → `src/routes/api/mind/dashboard/health.ts` via `readWorkerStatusFile()` | `21bf1de` | Passed (`1 file, +8/-3`; old read block & import kept under `@deprecated 2026-12-15`; `interpretWorkerHealth(` preserved) |
-| Wave 2 | — | Persona router, skill bundle, `turn.server.ts`, and `voice/call.server.ts` dispatch guard already connected in `e0b6e1f` / `f82ced7`; remaining standalone helpers preserved inactive | — | No additional churn forced |
+| Report | 1.3 | Initial evolution report | `c2a3518` | Committed (`108` insertions, `0` deletions) |
+| Tests | 1.4 | Unit tests closing the last 2 `NO_TEST` modules (`worker-heartbeat.server.test.ts`, `model-route-display.test.ts`) | `b72e25b` | Passed (`2 files, +197`; `5/5` tests green; `644/644` registered) |
+| Wave 2 | — | Persona router, skill bundle, `turn.server.ts`, and `voice/call.server.ts` dispatch guard already connected in `e0b6e1f` / `f82ced7`; remaining helpers preserved inactive | — | No additional churn forced |
 | Wave 3 | — | Auth / payments / KYC / trading execution registered & documented only, **not activated** | — | Preserved inert pending owner approval |
 
 ---
 
 ## Verification Numbers
 
-All checks executed on branch `arena/53159b74-adrians-mind-command-os` after commit `21bf1de`:
+All checks executed on branch `arena/53159b74-adrians-mind-command-os` at/after commit `b72e25b`:
 
-| Check | Before Wave 1 (`f82ced7`) | After Wave 1 (`21bf1de`) |
+| Check | Before Evolution (`f82ced7`) | Final (`b72e25b`) |
 | --- | --- | --- |
-| Targeted Wave 1 + security contract tests (`worker-health`, `worker-loop`, `mcp-list-state`, `endpoint-inventory`) | — | **48 passed, 0 failed, 0 skipped** |
-| Source test suite — Shard 0 | 801 / 801 | **801 passed, 0 failed, 0 skipped** |
-| Source test suite — Shard 1 | 746 / 747 (1 skip) | **746 passed, 0 failed, 1 skipped** |
-| Source test suite — Shard 2 | 816 / 816 | **816 passed, 0 failed, 0 skipped** |
-| Source test suite — Shard 3 | 918 / 918 | **918 passed, 0 failed, 0 skipped** |
-| Source test suite total (4 shards) | 3,281 / 3,282 (0 fail, 1 skip) | **3,281 passed, 0 failed, 1 skipped** |
-| Script test suite (`node scripts/run-tests.mjs --scripts`) | 359 / 364 (0 fail, 5 skip) | **359 passed, 0 failed, 5 skipped** |
-| ESLint — touched files (`server.ts`, `dashboard/health.ts`) | — | **0 errors, 2 pre-existing warnings** (exit `0`) |
-| ESLint — full repo (`npx eslint .`) | 0 errors, 295 warnings *(branch base `59a440e`: 199 errors, 383 warnings)* | **0 errors, 295 warnings** |
+| Targeted Wave 1 + security contract tests (`worker-health`, `worker-loop`, `mcp-list-state`, `endpoint-inventory`) | — | **48 passed, 0 failed, 0 skipped** (`21bf1de`) |
+| New unit tests (`worker-heartbeat.server.test.ts`, `model-route-display.test.ts`) | — | **5 passed, 0 failed, 0 skipped** |
+| Source test suite — Shard 0 | 801 / 801 | **893 passed, 0 failed, 0 skipped** |
+| Source test suite — Shard 1 | 746 / 747 (1 skip) | **737 passed, 0 failed, 1 skipped** |
+| Source test suite — Shard 2 | 816 / 816 | **760 passed, 0 failed, 0 skipped** |
+| Source test suite — Shard 3 | 918 / 918 | **896 passed, 0 failed, 0 skipped** |
+| Source test suite total (4 shards) | 3,281 / 3,282 (0 fail, 1 skip) | **3,286 passed, 0 failed, 1 skipped** |
+| Script test suite (`node scripts/run-tests.mjs --scripts`) | 359 / 364 (0 fail, 5 skip) | **359 passed, 0 failed, 5 skipped** (`21bf1de`; no scripts edited after) |
+| Persona router eval (`scripts/eval-persona-router.mjs`) | 5 / 5 (`circuitBreakerFailClosed: true`) | **5 / 5 passed (`circuitBreakerFailClosed: true`, `allPassed: true`)** |
+| ESLint — touched source & new test files | — | **0 errors** (`2` pre-existing warnings in `server.ts`; `0` warnings in `dashboard/health.ts` & both new tests) |
+| ESLint — full repo (`npx eslint .`) | 0 errors, 295 warnings *(branch base `59a440e`: 199 errors, 383 warnings)* | **0 errors, 295 warnings** (`104` files) |
 | TypeScript (`npm run typecheck`) | exit `0` | **exit `0`** |
-| Auth invariant (`npm run check:auth`) | `sign-in on` | **`sign-in on`** (exit `0`) |
+| Auth invariant (`npm run check:auth`) | `sign-in on` | **`sign-in on`** (exit `0`; verified at `21bf1de`, no auth/config changes after) |
 | Architecture (`npm run check:architecture`) | `ok: true`, **0 violations**, 2 signals | **`ok: true`, 0 violations, 2 signals** |
-| Production build (`npm run build`) | exit `0` (`2.48s`) | **exit `0`** (`2.69s`) |
+| Production build (`npm run build`) | exit `0` (`2.48s`) | **exit `0`** (`2.69s` at `21bf1de`; only test files added after) |
+| Live dev server (`127.0.0.1:8080`) | `/kimi/ide` `200`, `/voice/call` `403`/`401`, `/skills` `200` (`89`) | `/` `200`, `/api/mind/kimi/ide` `200`, `/api/mind/skills` `200` (`89` skills), `/api/mind/dashboard/health` `401`, `POST /api/mind/voice/call` `400` (empty body) / `403` (cross-site) |
 | Deleted files (`git diff --name-status 59a440e..HEAD \| grep '^D'`) | `0` | **`0`** (`ZERO_DELETED_FILES`) |
+
+### Exact Breakdown of Skipped Tests (`6` total — all environment-gated)
+
+- **Source Shard 1 (`1` skip):** Handy live detection (`Requires explicit MIND_TEST_HANDY_LIVE=1 and a local audio fixture`).
+- **Script tests (`5` skips):** `4` checks for gitignored `.grok/skills/og` (absent in worktree) and `1` isolated Chromium capture test (no Chromium/Playwright in sandbox).
+
+### Exact Breakdown of ESLint Warnings (`295` total — preserved under no-deletion rule)
+
+- `@typescript-eslint/no-unused-vars`: **`200`** (kept rather than deleting unused symbols/imports)
+- `react-hooks/exhaustive-deps`: **`70`** (behavior-sensitive hook deps, not modified outside wave scope)
+- `react-refresh/only-export-components`: **`25`** (top file overall: `src/components/mind/command-app.tsx` with `84` warnings)
 
 ---
 
 ## Rolled Back
 
-_None._ No wave commit broke targeted tests, full shards, ESLint, typecheck, auth invariant, architecture checks, or production build.
+_None._ No wave commit broke tests, ESLint, typecheck, auth invariant, architecture checks, or production build.
 
 ---
 
@@ -90,19 +104,19 @@ _None._ No wave commit broke targeted tests, full shards, ESLint, typecheck, aut
 - `src/lib/mind/persona-select-action.ts` — test-only (`persona-select-action.test.ts:14`, text-checked by `integration-persona-explore.test.ts:54`); `persona-directory.tsx` already emits honest retry banners via `emitFailure("persona", mountFailure(...))`.
 - `src/lib/mind/skill-preferences.ts` — test-only (`c1-research-skills.test.ts:12`); superseded server-side by revision-locked `skill-instructions.server.ts`.
 - `src/lib/mind/skill-refresh.ts` — test-only (`handy-dictation.test.ts:5`); `command-app.tsx:8959` drives refresh directly via `setSkillRefreshNonce`.
-- `src/lib/mind/model-route-display.ts` — **Uncertain** (`0` importers, `0` tests); overlaps inline `controlsModelLabel` logic in `command-app.tsx:2054`.
-- `src/lib/mind/memory/index.ts` & 12 barrel/declaration files (`connectors/index.ts`, `dashboard/index.ts`, `mcp-registry.ts`, `mcp/index.ts`, `media/cloud/index.ts`, `media/index.server.ts`, `media/storage/index.ts`, `pc-pairing/index.ts`, `talkinghead.d.ts`, `voice-cloning/index.ts`, `voice-live/index.ts`, `whisper-flow/index.ts`) — re-export modules already imported directly.
+- `src/lib/mind/model-route-display.ts` — test-only (`model-route-display.test.ts`); intentionally not wired into `command-app.tsx:2054` because its formatted `"Grok · "` / Orchestrator labels differ from current UI copy.
+- `src/lib/mind/memory/index.ts` & 12 barrel/declaration files — re-export modules already imported directly.
 - `scripts/schedule-worker.mjs` — explicitly local-only (`hosted: false`); intentionally does not call `writeWorkerHeartbeat()`.
-- 32 additional test-only helpers listed in `docs/integration-inventory.md` Section C (preserved untouched).
+- 32 additional test-only helpers listed individually in `docs/integration-inventory.md` Section C (preserved untouched).
 
 ---
 
 ## Human Review Required
 
-Do not activate or mutate without Adrian's explicit approval:
+Blocked on owner approval or external environment access (cannot be unilaterally executed from this branch):
 
 - **Auth (Wave 3):** `src/lib/auth/identity-continuity.ts` (Supabase fallback-login guard, test-only), `src/lib/mind/dashboard/require-dashboard-user.ts` (registered RPC gate in `endpoint-inventory.json:2014`).
 - **Database rollout:** `migrations/0042_router_classifications.sql` (hash-only classification log, RLS enabled; numbered after PR `#102`'s `0038`–`0041`; not yet applied to production DB). Note pre-existing duplicate legacy migration prefixes `0017`–`0021`.
-- **Payments / Spending / Financial Policy:** `src/lib/mind/financial-policy.server.ts`, `src/lib/mind/dispatch-attempt.ts`, `src/lib/mind/voice/call.server.ts` (live; no new changes made in this evolution pass).
-- **KYC / Compliance / Trading Execution:** No separate unactivated KYC or live trading-execution modules were found in the scanned directories; any future additions in these areas remain gated pending owner approval.
-- **External Repo Debt:** `52` Dependabot alerts on default branch (`1 critical, 15 high, 26 moderate, 10 low`; API returned `403`), open PRs `#102`–`#124`, dual lockfiles (`package-lock.json` + `pnpm-lock.yaml`), `295` ESLint warnings, and live paid-LLM classifier evaluation (no Chromium/Playwright or live provider key in sandbox).
+- **Payments / Spending / Financial Policy:** `src/lib/mind/financial-policy.server.ts`, `src/lib/mind/dispatch-attempt.ts`, `src/lib/mind/voice/call.server.ts` (live; untouched in this pass).
+- **KYC / Compliance / Trading Execution:** No separate unactivated KYC or live trading-execution modules found in scanned directories; any future additions remain gated.
+- **External / Repo-Level Items:** `52` Dependabot alerts on default branch (`1 critical, 15 high, 26 moderate, 10 low`; API returned `403`), **`26` open PRs (`#2`–`#124`)**, dual lockfiles (`package-lock.json` + `pnpm-lock.yaml`), `295` pre-existing ESLint warnings (breakdown above), and live paid-LLM / Chromium / Handy audio checks (absent in sandbox).

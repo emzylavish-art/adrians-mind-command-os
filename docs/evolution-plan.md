@@ -40,7 +40,7 @@ Candidates intentionally **not** wired in Wave 2 (preserved untouched to avoid r
 - `src/lib/mind/persona-select-action.ts`: `persona-directory.tsx` already emits honest retry banners via `emitFailure("persona", mountFailure(...))`; wiring a second banner duplicates the failure UI.
 - `src/lib/mind/skill-preferences.ts`: client-side `v2` preference store superseded on the server by revision-locked `skill-instructions.server.ts`.
 - `src/lib/mind/skill-refresh.ts`: `command-app.tsx:8959` drives refresh directly via `setSkillRefreshNonce`; adding an import to `command-app.tsx` adds runtime coupling to the 10,255-line monolith without fixing a defect.
-- `src/lib/mind/model-route-display.ts`: `Uncertain` — duplicates inline `controlsModelLabel` logic in `command-app.tsx:2054`; left untouched.
+- `src/lib/mind/model-route-display.ts`: `registered (test-only)` — covered by `src/lib/mind/model-route-display.test.ts`; intentionally not wired into `command-app.tsx:2054` because its formatted `"Grok · "` / Orchestrator labels differ from current UI copy.
 - `src/lib/mind/memory/index.ts` & 12 barrel/declaration files: re-export modules that are already imported directly.
 - `scripts/schedule-worker.mjs`: explicitly documents itself as local-only (`hosted: false`, `.data/pglite`); intentionally does not call `writeWorkerHeartbeat()` so it never misreports as a hosted worker.
 
@@ -54,7 +54,7 @@ These modules are registered, documented, and kept **unactivated / unmodified** 
 - `src/lib/mind/dashboard/require-dashboard-user.ts` — registered RPC gate in `scripts/security/endpoint-inventory.json:2014` (`mobile-structure-wired.test.ts:33`); untouched.
 - `migrations/0042_router_classifications.sql` — checked in and tracked by `scripts/migration-plan.test.mjs`, numbered after PR `#102` (`0038`–`0041`); requires explicit owner rollout to production Postgres/Supabase.
 - `src/lib/mind/financial-policy.server.ts`, `src/lib/mind/voice/call.server.ts`, `src/lib/mind/dispatch-attempt.ts` — already live; no further mutation without owner approval.
-- Open GitHub items untouched: `52` Dependabot alerts (alerts API `403`), PRs `#102`–`#124`.
+- Open GitHub items untouched: `52` Dependabot alerts (alerts API `403`), `26` open PRs (`#2`–`#124`).
 
 ---
 
