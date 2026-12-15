@@ -68,6 +68,29 @@ function slug(value) {
   return value.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/(^-|-$)/g, "");
 }
 
+function observeBrowser(page) {
+  const evidence = { pageErrors: [], consoleErrors: [], failedRequests: [], badResponses: [] };
+  page.on("pageerror", (error) => evidence.pageErrors.push((error.stack || error.message).slice(0, 1200)));
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    const value = message.text();
+    if (!/ERR_BLOCKED_BY_CLIENT|blockedbyclient/i.test(value)) evidence.consoleErrors.push(value.slice(0, 1200));
+  });
+  page.on("requestfailed", (request) => {
+    const failure = request.failure()?.errorText || "request failed";
+    if (!/ERR_BLOCKED_BY_CLIENT|blockedbyclient/i.test(failure)) {
+      evidence.failedRequests.push({ url: request.url(), method: request.method(), failure });
+    }
+  });
+  page.on("response", (response) => {
+    if (response.status() < 400) return;
+    if (new URL(response.url()).origin !== new URL(baseUrl).origin) return;
+    evidence.badResponses.push({ url: response.url(), status: response.status() });
+  });
+  page.__auditEvidence = evidence;
+  return evidence;
+}
+
 async function layoutProblems(page) {
   return page.evaluate(() => {
     const width = window.innerWidth;
@@ -125,6 +148,13 @@ async function auditState(page, viewportName, theme, label, report, fixtureName,
   const beforeAccessibility = await page.evaluate(buildStyleSnapshot);
   const accessibility = await new AxeBuilder({ page }).analyze();
   const afterAccessibility = await page.evaluate(buildStyleSnapshot);
+  const evidence = page.__auditEvidence;
+  const browserEvidence = evidence ? {
+    pageErrors: evidence.pageErrors.splice(0, 10),
+    consoleErrors: evidence.consoleErrors.splice(0, 10),
+    failedRequests: evidence.failedRequests.splice(0, 10),
+    badResponses: evidence.badResponses.splice(0, 10),
+  } : undefined;
   const shot = fixtureName ? `${viewportName}-fixture-${slug(fixtureName)}.png` : `${viewportName}-${theme}-${slug(label)}.png`;
   await page.screenshot({ path: resolve(artifactDir, shot), fullPage: false });
   report.states.push({
@@ -134,6 +164,7 @@ async function auditState(page, viewportName, theme, label, report, fixtureName,
     screenshot: shot,
     destination,
     layout,
+    ...(browserEvidence ? { browser: browserEvidence } : {}),
     axe: {
       violations: accessibility.violations.map((violation) => ({
         id: violation.id,
@@ -150,6 +181,7 @@ async function auditState(page, viewportName, theme, label, report, fixtureName,
 
 async function auditPublicRoute(context, viewportName, theme, route, report) {
   const page = await context.newPage();
+  observeBrowser(page);
   try {
     await page.addInitScript((nextTheme) => {
       window.localStorage.setItem("amcos.theme.v1", nextTheme);
@@ -218,6 +250,7 @@ try {
     });
     for (const theme of themes) {
       const page = await context.newPage();
+      observeBrowser(page);
       // Seed the app's persisted theme before React mounts. Mutating only the
       // data attribute after mount can be overwritten by the theme effect and
       // produces false light-mode failures on route changes.
@@ -276,6 +309,7 @@ try {
       const fixture = VISUAL_FIXTURES[fixtureName];
       const transport = await installVisualFixture(fixtureContext, baseUrl, fixtureName);
       const page = await fixtureContext.newPage();
+      observeBrowser(page);
       const browserErrors = [];
       page.on("pageerror", (error) => browserErrors.push(error.stack || error.message));
       page.on("console", (message) => { if (message.type() === "error") browserErrors.push(message.text()); });
