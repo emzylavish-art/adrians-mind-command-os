@@ -46,8 +46,21 @@ const viewports = requestedViewports.length
 const themes = ["dark", "light"];
 
 // These are navigation-only controls. Do not add controls with side effects.
-const primaryViews = VISUAL_DESTINATIONS.filter((item) => !item.more && !["Chat home", "Chat fixture", "Settings"].includes(item.label)).map((item) => item.label);
+const primaryViews = VISUAL_DESTINATIONS.filter((item) => !item.more && !item.special && !["Chat home", "Chat fixture", "Settings"].includes(item.label)).map((item) => item.label);
 const moreViews = VISUAL_DESTINATIONS.filter((item) => item.more).map((item) => item.label);
+const PUBLIC_ROUTES = [
+  { label: "Public Dashboard route", path: "/dashboard", heading: "Command Nexus" },
+  { label: "Explore route", path: "/explore", heading: "Explore" },
+  { label: "Research route", path: "/research", heading: "Research" },
+  { label: "Social route alias", path: "/social", ready: '[data-testid="adrian-social-workspace"]' },
+  { label: "Memory route", path: "/memory", ready: "main" },
+  { label: "GPT wrapper route", path: "/gpt-wrapper", heading: "GPT wrapper" },
+  { label: "Login route", path: "/login", heading: "Sign in" },
+  { label: "Unauthorized route", path: "/unauthorized", heading: "Not signed in" },
+  { label: "Personas route alias", path: "/personas", heading: "Explore" },
+];
+
+
 
 mkdirSync(artifactDir, { recursive: true });
 
@@ -95,8 +108,8 @@ async function layoutProblems(page) {
   });
 }
 
-async function auditState(page, viewportName, theme, label, report, fixtureName) {
-  const destination = await verifyDestination(page, VISUAL_DESTINATIONS.find((item) => item.label === label));
+async function auditState(page, viewportName, theme, label, report, fixtureName, destinationOverride) {
+  const destination = destinationOverride ?? await verifyDestination(page, VISUAL_DESTINATIONS.find((item) => item.label === label));
   const actualTheme = await page.evaluate(() => document.documentElement.dataset.theme);
   if (actualTheme !== theme) throw new Error(`Expected ${theme} theme, observed ${actualTheme || "unset"}.`);
   const layout = await layoutProblems(page);
@@ -135,6 +148,31 @@ async function auditState(page, viewportName, theme, label, report, fixtureName)
   });
 }
 
+async function auditPublicRoute(context, viewportName, theme, route, report) {
+  const page = await context.newPage();
+  try {
+    await page.addInitScript((nextTheme) => {
+      window.localStorage.setItem("amcos.theme.v1", nextTheme);
+    }, theme);
+    await page.goto(new URL(route.path, baseUrl).href, { waitUntil: "domcontentloaded", timeout: 45_000 });
+    if (route.heading) {
+      await page.getByRole("heading", { name: route.heading, exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
+    } else {
+      await page.locator(route.ready).first().waitFor({ state: "visible", timeout: 15_000 });
+    }
+    const destination = {
+      verified: true,
+      view: "public-route",
+      ready: route.heading || route.ready,
+      url: page.url(),
+      scope: "public route shell and specified ready content; no side-effecting controls activated",
+    };
+    await auditState(page, viewportName, theme, route.label, report, undefined, destination);
+  } finally {
+    await page.close();
+  }
+}
+
 async function openView(page, label, needsMore = false) {
   if (needsMore) {
     const more = page.locator("aside").getByRole("button", { name: "More", exact: true });
@@ -156,7 +194,7 @@ async function openView(page, label, needsMore = false) {
   await button.click();
 }
 
-const report = { schemaVersion: 1, baseUrl, generatedAt: new Date().toISOString(), revision, dirty, mode, fixtureOnly, environment: { engine: "chromium", version: null, mobile: "emulated viewport, not a physical device", authentication: fixtureOnly ? "synthetic fixture identity; no live account" : "not independently verified", serviceWorkers: "blocked" }, states: [], failures: [] };
+const report = { schemaVersion: 1, baseUrl, generatedAt: new Date().toISOString(), revision, dirty, mode, fixtureOnly, environment: { engine: "chromium", version: null, mobile: "emulated viewport, not a physical device", authentication: fixtureOnly ? "synthetic fixture identity; no live account" : "not independently verified", serviceWorkers: "blocked", crossOriginRequests: "blocked; same-origin requests continue through isolated workspace routes", tradingIframe: "blocked; outer paper-desk shell only", socialCompanion: "127.0.0.1:8765 blocked" }, blockedRoutes: [{ path: "/shared-chat", reason: "Requires a real share identifier; none supplied." }, { path: "/auth/callback", reason: "Requires provider callback code/state; OAuth intentionally not started." }], states: [], failures: [] };
 let browser = null;
 try {
   browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
@@ -173,6 +211,11 @@ try {
     // requires a BrowserContext rather than browser.newPage().
     const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, isMobile: viewport.isMobile, serviceWorkers: "block" });
     if (["127.0.0.1", "localhost"].includes(new URL(baseUrl).hostname)) await isolateWorkspace(context, baseUrl);
+    const auditOrigin = new URL(baseUrl).origin;
+    await context.route("**/*", async (route) => {
+      if (new URL(route.request().url()).origin !== auditOrigin) return route.abort("blockedbyclient");
+      return route.fallback();
+    });
     for (const theme of themes) {
       const page = await context.newPage();
       // Seed the app's persisted theme before React mounts. Mutating only the
@@ -184,6 +227,15 @@ try {
       await page.goto(new URL("/?section=command", baseUrl).href, { waitUntil: "domcontentloaded", timeout: 45_000 });
       await page.evaluate((nextTheme) => { document.documentElement.dataset.theme = nextTheme; }, theme);
       await auditState(page, viewport.name, theme, "Chat home", report);
+
+      try {
+        await page.getByTestId("alerts-toggle").click();
+        await page.getByTestId("alerts-panel").waitFor({ state: "visible", timeout: 10_000 });
+        await auditState(page, viewport.name, theme, "Alerts", report);
+        await page.getByTestId("alerts-toggle").click();
+      } catch (error) {
+        report.failures.push({ viewport: viewport.name, theme, label: "Alerts", error: error instanceof Error ? error.message : String(error) });
+      }
 
       for (const label of [...primaryViews, ...moreViews]) {
         try {
@@ -209,6 +261,13 @@ try {
         report.failures.push({ viewport: viewport.name, theme, label: "Settings", error: error instanceof Error ? error.message : String(error) });
       }
       await page.close();
+      for (const route of PUBLIC_ROUTES) {
+        try {
+          await auditPublicRoute(context, viewport.name, theme, route, report);
+        } catch (error) {
+          report.failures.push({ viewport: viewport.name, theme, label: route.label, path: route.path, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
     }
     await context.close();
     }
