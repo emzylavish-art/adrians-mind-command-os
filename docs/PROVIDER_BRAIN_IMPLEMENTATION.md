@@ -6,7 +6,7 @@ This is the executable core corresponding to the Adrian's MindOS Provider Brain 
 
 ## Files
 
-- `src/lib/mind/provider-brain.ts` — provider contract, lifecycle, permissions, approvals, encrypted vault, pairing, HMAC envelopes, replay buffer, scheduler primitives, cost circuit breaker, per-provider mutex, router, retries/dead-letter queue, audit replay, kill switch, executor, multi-device conflict resolution, injection filter, notification routing, and shadow verifier.
+- `src/lib/mind/provider-brain.ts` — provider contract, lifecycle, permissions, approvals, encrypted vault, pairing, HMAC envelopes, replay buffer, scheduler primitives, cost circuit breaker, per-provider mutex, router, retries/dead-letter queue, audit replay, kill switch, executor idempotency and vault-delta handling, multi-device conflict resolution, injection filter, notification routing, shadow verifier, provisional-review ledger, and per-owner runtime composition root.
 - `src/lib/mind/provider-brain.test.ts` — runtime contract and regression tests.
 - `src/lib/mind/provider-brain-adapters.ts` — official API adapters for OpenAI, Gemini, Anthropic API, Groq, OpenRouter, Kimi, Ollama, and an injected official Claude Code CLI runner.
 - `src/lib/mind/provider-brain-adapters.test.ts` — provider protocol, credential-gating, tool-call, and CLI fixture tests.
@@ -33,10 +33,10 @@ A router is created for one authenticated owner. The caller must derive `ownerId
 | Sections 6, 7 | Executor dispatch boundary; UUID task envelopes; HMAC-SHA256 integrity; SHA-256 prompt hash, provider, policy, capability snapshot and sequence binding; 60-second replay buffer; WSS-first client transport; rotating device-token handshake; 15-second heartbeat; signed kill priority; encrypted vault-delta envelope. A production WebSocket server and container deployment remain host integration. |
 | Sections 8, 22, 25 | Scheduler tick engine; configured IANA timezone; local wall-clock occurrence calculation; ±15% jitter; quota threshold and moving-average pre-rotation helper. |
 | Sections 9, 19 | Per-call cost estimate; separate executor cost; daily timezone reset; atomic projected-cost reservations, mandatory preflight quote for paid providers, 90% paid-route stop and 100% ceiling state. |
-| Sections 10, 29.5 | Diff verification interface; syntax/reference/import/lint checks through injected language tools; `pass`, `fail`, and `unverified`; real test command only when the real verifier is present; provisional changes restricted to local/staging. |
+| Sections 10, 29.5 | Diff verification interface; syntax/reference/import/lint checks through injected language tools; `pass`, `fail`, and `unverified`; real test command only when the real verifier is present; provisional changes restricted to local/staging; daily digest, review ledger, and seven-day blocking escalation for unreviewed provisional work. |
 | Section 11 | Last-write-wins sync resolver with deterministic device-id tie-break and stale-device result; encrypted owner-scoped runtime snapshots can persist and restore schedules, queued tasks, dead letters, approvals, audit archive, kill-switch state, transport sequence, and idempotency keys. A live multi-device sync endpoint remains host integration. |
 | Sections 12, 23 | Scripted dry-run provider; prompt-injection heuristic gate. |
-| Sections 13, 14 | Per-provider async mutex; queue-depth/estimated wait; dead-letter context; same-provider exponential backoff (30 seconds to five minutes); provider reassignment and manual park; bounded queue draining and explicit resolved status. |
+| Sections 13, 14 | Per-provider async mutex; queue-depth/estimated wait; dead-letter context; same-provider exponential backoff (30 seconds to five minutes); provider reassignment and manual park; bounded queue draining and explicit resolved status; executor idempotency result cache with 24-hour TTL and encrypted snapshot export/restore. |
 | Section 18 | Kill switch aborts active signals, records partial-state evidence, and parks task context in the shared dead-letter queue; manual review required before reset. |
 | Sections 21, 28 | Compressed audit export/import; replay by task; secret-field redaction; 30-day default retention; pinned records retained. |
 | Section 26 | Notification priority mapping for normal, escalated, silent, and critical events. |
