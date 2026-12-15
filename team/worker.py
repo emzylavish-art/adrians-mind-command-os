@@ -92,7 +92,7 @@ def execute(request, heartbeat=None, heartbeat_interval=30, timeout_seconds=900)
         raise ValueError("heartbeat_interval must be positive")
     try:
         input_bytes = json.dumps(request, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
-    except (TypeError, ValueError, UnicodeError):
+    except (TypeError, ValueError, UnicodeError, RecursionError):
         raise ValueError("Runner request must contain valid JSON data.") from None
     if len(input_bytes) > MAX_RUNNER_INPUT_BYTES:
         raise ValueError(f"Runner input exceeded the {MAX_RUNNER_INPUT_BYTES}-byte limit.")
