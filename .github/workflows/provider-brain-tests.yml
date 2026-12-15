@@ -16,6 +16,7 @@ on:
       - "src/lib/mind/provider-brain-native-vault.test.ts"
       - "native/ios/ProviderBrainVault/**"
       - "native/android/ProviderBrainVault/**"
+      - "native/desktop/ProviderBrainVault/**"
       - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
       - "docs/PROVIDER_BRAIN_REQUIREMENT_LEDGER.md"
       - ".github/workflows/provider-brain-tests.yml"
@@ -32,6 +33,8 @@ on:
       - "src/lib/mind/provider-brain-native-vault.ts"
       - "src/lib/mind/provider-brain-native-vault.test.ts"
       - "native/ios/ProviderBrainVault/**"
+      - "native/android/ProviderBrainVault/**"
+      - "native/desktop/ProviderBrainVault/**"
       - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
       - "docs/PROVIDER_BRAIN_REQUIREMENT_LEDGER.md"
       - ".github/workflows/provider-brain-tests.yml"
@@ -101,3 +104,20 @@ jobs:
           gradle-version: "8.9"
       - name: Compile Android native vault library
         run: gradle -p native/android/ProviderBrainVault :provider-vault:assembleDebug
+
+  desktop-native-vault:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test native desktop vault and OS-keyring adapter
+        run: cargo test --manifest-path native/desktop/ProviderBrainVault/Cargo.toml --all-targets
