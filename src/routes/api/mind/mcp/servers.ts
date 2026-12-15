@@ -7,6 +7,7 @@
  * one authenticated, read-only REST fallback. Keep the anonymous 401.
  */
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { getSql } from "@/lib/db";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
@@ -17,6 +18,7 @@ import {
   removeRegistryServer,
   setServerEnabled,
 } from "@/lib/mind/mcp/registry";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -30,9 +32,7 @@ export const Route = createFileRoute("/api/mind/mcp/servers")({
     handlers: {
       GET: async ({ request }) => {
         try {
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
+          const userId = await requireUserId(readBearerToken(request));
           const { databaseConfigured } = await import("@/lib/mind/mcp/registry-store");
           const db = databaseConfigured() ? await getSql() : null;
           const view = new URL(request.url).searchParams.get("view") ?? "registry";
@@ -77,40 +77,38 @@ export const Route = createFileRoute("/api/mind/mcp/servers")({
         try {
           const originCheck = assertSameOrigin(request);
           if (!originCheck.ok) return json({ ok: false, error: originCheck.error }, 403);
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
+          const userId = await requireUserId(readBearerToken(request));
           const { databaseConfigured } = await import("@/lib/mind/mcp/registry-store");
           const db = databaseConfigured() ? await getSql() : null;
-          const body = (await request.json().catch(() => ({}))) as {
-            action?: string;
-            id?: string;
-            enabled?: boolean;
-            label?: string;
-            url?: string;
-            command?: string;
-            args?: string[];
-            token?: string;
-            env?: Record<string, unknown>;
-            connectTimeoutMs?: number;
-            callTimeoutMs?: number;
-          };
-          if (body.action === "toggle" && typeof body.id === "string") {
-            return json({ ok: true, servers: await setServerEnabled(userId, body.id, body.enabled === true, db) });
+          const parsed = await readJsonObjectBody(request, 65_536);
+          if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+          const body = parsed.body;
+          if (body.action === "toggle" && typeof body.id === "string" && body.id.trim()) {
+            return json({ ok: true, servers: await setServerEnabled(userId, body.id.trim(), body.enabled === true, db) });
           }
-          if (body.action === "remove" && typeof body.id === "string") {
-            return json({ ok: true, servers: await removeRegistryServer(userId, body.id, db) });
+          if (body.action === "remove" && typeof body.id === "string" && body.id.trim()) {
+            return json({ ok: true, servers: await removeRegistryServer(userId, body.id.trim(), db) });
           }
           if (body.action === "register") {
+            const env =
+              body.env === undefined
+                ? undefined
+                : body.env && typeof body.env === "object" && !Array.isArray(body.env)
+                  ? (body.env as Record<string, unknown>)
+                  : null;
+            if (env === null) return json({ ok: false, error: "env must be a JSON object." }, 400);
+            if (body.args !== undefined && (!Array.isArray(body.args) || body.args.some((item) => typeof item !== "string"))) {
+              return json({ ok: false, error: "args must be an array of strings." }, 400);
+            }
             const saved = await registerExternalServer(userId, {
-              label: body.label ?? "",
-              url: body.url,
-              command: body.command,
-              args: body.args,
-              token: body.token,
-              env: body.env,
-              connectTimeoutMs: body.connectTimeoutMs,
-              callTimeoutMs: body.callTimeoutMs,
+              label: typeof body.label === "string" ? body.label : "",
+              url: typeof body.url === "string" ? body.url : undefined,
+              command: typeof body.command === "string" ? body.command : undefined,
+              args: Array.isArray(body.args) ? (body.args as string[]) : undefined,
+              token: typeof body.token === "string" ? body.token : undefined,
+              env,
+              connectTimeoutMs: typeof body.connectTimeoutMs === "number" ? body.connectTimeoutMs : undefined,
+              callTimeoutMs: typeof body.callTimeoutMs === "number" ? body.callTimeoutMs : undefined,
             }, db);
             if (!saved.ok) return json(saved, 400);
             return json(saved);

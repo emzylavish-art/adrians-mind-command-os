@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { machineRequired } from "@/lib/mind/kimi/account-workspace";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
@@ -6,6 +8,7 @@ import { haltIsOn } from "@/lib/mind/halt.server";
 import { createPcApproval } from "@/lib/mind/pc-pairing/approvals";
 import { onlineAgents } from "@/lib/mind/pc-pairing/coordination.server";
 import { createHostedTerminalApproval, runHostedTerminal } from "@/lib/mind/kimi/hosted/shell.server.ts";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -17,12 +20,22 @@ export const Route = createFileRoute("/api/mind/kimi/terminal")({
       POST: async ({ request }) => {
         const origin = assertSameOrigin(request);
         if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
+        let ownerId: string;
         try {
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const ownerId = await requireUserId(bearer);
+          ownerId = await requireUserId(readBearerToken(request));
+        } catch (error) {
+          const status = sessionErrorStatus(error);
+          return json({ ok: false, error: status === 401 ? "Sign in is required." : "Terminal approval could not verify your session." }, status);
+        }
+        try {
           if (await haltIsOn(ownerId)) return json({ ok: false, error: "Emergency stop is on. Terminal approval was not created." }, 403);
-          const body = (await request.json().catch(() => ({}))) as { command?: unknown; confirm?: unknown; approvalId?: unknown; token?: unknown; agentId?: unknown };
+        } catch {
+          return json({ ok: false, error: "Emergency stop status is unavailable. Terminal approval was not created." }, 503);
+        }
+        const parsed = await readJsonObjectBody(request, 8_192);
+        if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+        const body = parsed.body;
+        try {
           const online = await onlineAgents(ownerId);
           const selected = typeof body.agentId === "string" ? body.agentId : "";
           if (!selected && online.length > 1) return json({ ok: false, error: "Choose the intended computer. No default target was substituted." }, 409);
@@ -45,9 +58,8 @@ export const Route = createFileRoute("/api/mind/kimi/terminal")({
           }
           const approval = createPcApproval({ ownerId, command, agentId: agent.id, agentLabel: agent.label });
           return json({ ok: true, approval: { id: approval.id, token: approval.token, command: approval.command, agentId: approval.agentId, agentLabel: approval.agentLabel, expiresAt: approval.expiresAt, status: approval.status } }, 202);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "Unauthorized";
-          return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+        } catch {
+          return json({ ok: false, error: "Terminal request could not be completed." }, 503);
         }
       },
     },

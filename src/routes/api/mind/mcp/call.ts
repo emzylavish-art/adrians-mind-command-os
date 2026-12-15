@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { getSql } from "@/lib/db";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { callRegistryTool } from "@/lib/mind/mcp/registry";
 import { mcpPublicException, toMcpCallContract } from "@/lib/mind/mcp/call-contract";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -19,21 +21,20 @@ export const Route = createFileRoute("/api/mind/mcp/call")({
         try {
           const originCheck = assertSameOrigin(request);
           if (!originCheck.ok) return json({ ok: false, error: originCheck.error }, 403);
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
+          const userId = await requireUserId(readBearerToken(request));
           const { haltIsOn } = await import("@/lib/mind/halt.server");
           if (await haltIsOn(userId)) {
             return json({ ok: false, status: "error", text: "Emergency stop is on. No MCP tool was called." }, 403);
           }
-          const body = (await request.json().catch(() => ({}))) as {
-            serverId?: string;
-            tool?: string;
-            args?: Record<string, unknown>;
-          };
-          const serverId = typeof body.serverId === "string" ? body.serverId.slice(0, 80) : "";
-          const tool = typeof body.tool === "string" ? body.tool.slice(0, 80) : "";
+          const parsed = await readJsonObjectBody(request, 262_144);
+          if (!parsed.ok) return json({ ok: false, status: "error", text: parsed.error }, parsed.status);
+          const body = parsed.body;
+          const serverId = typeof body.serverId === "string" ? body.serverId.trim().slice(0, 80) : "";
+          const tool = typeof body.tool === "string" ? body.tool.trim().slice(0, 80) : "";
           if (!serverId || !tool) return json({ ok: false, status: "error", text: "serverId and tool are required. Nothing was called." }, 400);
+          if (body.args !== undefined && (typeof body.args !== "object" || body.args === null || Array.isArray(body.args))) {
+            return json({ ok: false, status: "error", text: "args must be a JSON object. Nothing was called." }, 400);
+          }
           const { databaseConfigured } = await import("@/lib/mind/mcp/registry-store");
           const registryDb = databaseConfigured() ? await getSql() : null;
           const started = Date.now();
@@ -41,7 +42,7 @@ export const Route = createFileRoute("/api/mind/mcp/call")({
             userId,
             serverId,
             tool,
-            args: body.args && typeof body.args === "object" ? body.args : {},
+            args: body.args ? (body.args as Record<string, unknown>) : {},
             getSql,
             registryDb,
             isHalted: haltIsOn,
