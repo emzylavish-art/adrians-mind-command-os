@@ -167,7 +167,9 @@ export class NativeProviderRuntimeStore {
       typeof value.auditArchiveBase64 !== "string" || typeof value.killSwitchActive !== "boolean" ||
       !Number.isSafeInteger(value.lastTransportSequence) || (value.lastTransportSequence ?? -1) < 0 ||
       !Array.isArray(value.idempotencyKeys) || !Array.isArray(value.idempotencyResults) ||
-      !Array.isArray(value.provisionalReviews)
+      !Array.isArray(value.provisionalReviews) ||
+      (value.verifierTransition !== undefined && (!value.verifierTransition || typeof value.verifierTransition !== "object" || !Array.isArray(value.verifierTransition.disagreements))) ||
+      (value.costCircuit !== undefined && (!value.costCircuit || typeof value.costCircuit !== "object" || !Array.isArray(value.costCircuit.reserved)))
     ) throw new Error("Native provider runtime snapshot failed validation; it was preserved.");
     return value as ProviderRuntimeSnapshot;
   }
