@@ -485,7 +485,7 @@ test("real verifier is ground truth, records shadow misses and dead-letters fail
 
 test("verifier transition requires a full seven days and strictly more than 95 percent agreement", () => {
   const pass: ShadowVerification = { status: "pass", checks: { runtime: "pass" }, reason: "pass", diagnostics: [], releaseClass: "green-verified" };
-  const fail = { ...pass, status: "fail" as const, checks: { runtime: "fail" }, reason: "fail", releaseClass: "blocked" as const };
+  const fail: ShadowVerification = { status: "fail", checks: { runtime: "fail" }, reason: "fail", diagnostics: [], releaseClass: "blocked" };
   const tracker = new VerifierTransitionTracker();
   const start = 1_800_000_000_000;
   for (let i = 0; i < 19; i++) tracker.recordComparison(pass, pass, start + i);
