@@ -16,6 +16,7 @@ private final class TestKeyStore: VaultKeyStoring {
         keys[providerID] = key
         return key
     }
+    func deleteKey(for providerID: String, context: LAContext) throws { keys.removeValue(forKey: providerID) }
 }
 
 final class ProviderVaultStoreTests: XCTestCase {
