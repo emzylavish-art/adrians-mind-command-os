@@ -44,7 +44,7 @@ export function parseKimiPluginCards(value:unknown):KimiPluginCard[] {
   if(!/^[A-Za-z0-9_.:@-]{1,180}$/.test(id)||cards.has(id))continue;
   const label=(value:unknown,max:number)=>typeof value==="string"?value.replace(/[\u0000-\u001f\u007f]/g," ").slice(0,max):"";
   let source="";
-  try{const url=new URL(String(row.source));if(url.protocol==="https:"&&!url.username&&!url.password&&url.hostname.includes(".")&&!url.search&&!url.hash&&url.href.length<=1000)source=url.href}catch{}
+  if(typeof row.source==="string"&&row.source.trim()){try{const url=new URL(row.source);if(url.protocol==="https:"&&!url.username&&!url.password&&url.hostname.includes(".")&&!url.search&&!url.hash&&url.href.length<=1000)source=url.href}catch{/* invalid source URL; leave empty */}}
   cards.set(id,{id,name:label(row.displayName,160)||id,description:label(row.description,400),source});
  }
  return [...cards.values()];

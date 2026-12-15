@@ -842,12 +842,12 @@ export function UniverseScene({ data, reducedMotion: requestedReducedMotion, fil
     });
 
     let rig: CameraRigState = createRig(UNIVERSE_HIGH);
-    let lookAt = new THREE.Vector3(...UNIVERSE_HIGH.lookAt);
-    let freePos = new THREE.Vector3(...UNIVERSE_HIGH.position);
+    const lookAt = new THREE.Vector3(...UNIVERSE_HIGH.lookAt);
+    const freePos = new THREE.Vector3(...UNIVERSE_HIGH.position);
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
-    let spherical = new THREE.Spherical().setFromVector3(freePos.clone().sub(lookAt));
+    const spherical = new THREE.Spherical().setFromVector3(freePos.clone().sub(lookAt));
 
     const applyPose = (pos: [number, number, number], look: [number, number, number]) => {
       camera.position.set(...pos);

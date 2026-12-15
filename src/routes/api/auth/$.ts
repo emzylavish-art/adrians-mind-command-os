@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { setTimeout as delay } from "node:timers/promises";
 import { freshPasskeySession, passkeyAccess, passkeyConfiguration } from "@/lib/auth/passkey-policy";
 import { SessionResolutionError } from "@/lib/auth/session-resolution";
@@ -116,8 +117,7 @@ async function handle(request: Request): Promise<Response> {
       if (passkeyRoute !== "sign-in") {
         const { getSessionUser } = await import("@/lib/auth/verify.server");
         const { auth } = await import("@/lib/auth/server");
-        const bearer = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-        const owner = await getSessionUser(bearer);
+        const owner = await getSessionUser(readBearerToken(request));
         const session = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
         if (!owner || !session || session.user.id !== owner.id) return denied("Sign in with the account that owns these passkeys.", 401);
         if (passkeyRoute === "change" && !freshPasskeySession(session.session.createdAt)) {
@@ -133,8 +133,7 @@ async function handle(request: Request): Promise<Response> {
     }
     if (request.method === "GET" && url.pathname.endsWith("/api/auth/owner")) {
       const { getSessionUser, isLoopbackPreview } = await import("@/lib/auth/verify.server");
-      const authorization = request.headers.get("authorization");
-      const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
+      const bearer = readBearerToken(request);
       const user = isLoopbackPreview() ? { id: "dev-user", email: null } : await getSessionUser(bearer);
       return Response.json({ user }, { headers: { "cache-control": "no-store" } });
     }

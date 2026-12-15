@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { DEV_USER_ID, requireUserId } from "@/lib/auth/verify.server";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { getSql } from "@/lib/db";
@@ -15,7 +16,7 @@ const revisionFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 async function handle(request: Request) {
   if (!assertSameOrigin(request).ok) return json({ error: "Open profile settings inside Adrian." }, 403);
   let owner: string;
-  try { owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "")); }
+  try { owner = await requireUserId(readBearerToken(request)); }
   catch (error) { return json({ error: "Sign in to manage your account photo." }, sessionErrorStatus(error)); }
   if (owner === DEV_USER_ID) return json({ error: "Sign in to manage your account photo." }, 401);
   try {

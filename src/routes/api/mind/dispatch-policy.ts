@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
@@ -8,7 +9,7 @@ const reply = (data: unknown, status = 200) => Response.json(data, { status, hea
 export const Route = createFileRoute("/api/mind/dispatch-policy")({ server: { handlers: {
   GET: async ({ request }) => {
     try {
-      const owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, ""));
+      const owner = await requireUserId(readBearerToken(request));
       const query = new URL(request.url).searchParams;
       const expectedOwner = query.get("ownerId");
       if (expectedOwner !== null && expectedOwner !== owner) return reply({ ok: false, error: "The account changed. Reload its monetary evidence." }, 403);
@@ -22,7 +23,7 @@ export const Route = createFileRoute("/api/mind/dispatch-policy")({ server: { ha
   POST: async ({ request }) => {
     const origin = assertSameOrigin(request); if (!origin.ok) return reply({ ok: false, error: origin.error }, 403);
     try {
-      const owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, ""));
+      const owner = await requireUserId(readBearerToken(request));
       const raw = await request.text(); if (raw.length > 100000) return reply({ ok: false, error: "Policy request is too large." }, 413);
       const body = JSON.parse(raw);
       if (!body || typeof body !== "object" || Array.isArray(body)) return reply({ ok: false, error: "Invalid policy." }, 400);

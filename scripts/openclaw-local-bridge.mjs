@@ -342,7 +342,6 @@ const server = createServer(async (req, res) => {
       repository,
       agent: "adrian-research",
       modelTarget: typeof payload.model === "string" ? payload.model : "openclaw/adrian-research",
-      agent: "adrian-research",
       requestId: typeof payload.id === "string" ? payload.id : null,
       analysis: analysis.slice(0, 40_000),
       sources: evidence.sourceUrls,
@@ -357,10 +356,10 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  process.stdout.write(`Adrian Mind OS OpenClaw bridge listening on http://${HOST}:${PORT}\\n`);
-  process.stdout.write("Gateway credentials stay in this local process. Allowed origins: " + [...ORIGINS].join(", ") + "\\n");
+  process.stdout.write(`Adrian Mind OS OpenClaw bridge listening on http://${HOST}:${PORT}\n`);
+  process.stdout.write("Gateway credentials stay in this local process. Allowed origins: " + [...ORIGINS].join(", ") + "\n");
 });
 server.on("error", error => {
-  process.stderr.write("OpenClaw bridge failed: " + error.message + "\\n");
+  process.stderr.write("OpenClaw bridge failed: " + error.message + "\n");
   process.exitCode = 1;
 });

@@ -162,7 +162,7 @@ function classifyFile(name) {
 function normalizeName(name) {
   return name
     .replace(/\s+/g, "_")
-    .replace(/[^\w.\-]+/g, "")
+    .replace(/[^\w.-]+/g, "")
     .replace(/_+/g, "_")
     .toLowerCase();
 }

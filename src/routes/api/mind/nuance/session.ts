@@ -1,6 +1,7 @@
 import { haltIsOn } from "@/lib/mind/halt.server";
 import { externalResourceCall } from "@/lib/mind/external-resource-call.server";
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { allowSharedMindRequest as allowMindRequest } from "@/lib/mind/rate-limit.server";
@@ -21,7 +22,7 @@ function reply(data: unknown, status = 200): Response {
 
 async function caller(request: Request): Promise<string | Response> {
   try {
-    return await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || undefined);
+    return await requireUserId(readBearerToken(request));
   } catch {
     return reply({ ok: false, error: "Sign in is required." }, 401);
   }

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { DEV_USER_ID, requireUserId } from "@/lib/auth/verify.server";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { getSql } from "@/lib/db";
@@ -15,7 +16,7 @@ const json = (body: object, status = 200) => Response.json(body, { status, heade
 async function handle(request: Request) {
   if (!assertSameOrigin(request).ok) return json({ error: "Open this action inside Adrian." }, 403);
   let owner: string;
-  try { owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "")); }
+  try { owner = await requireUserId(readBearerToken(request)); }
   catch (error) { return json({ error: "Sign in to manage notification delivery." }, sessionErrorStatus(error)); }
   if (owner === DEV_USER_ID) return json({ error: "Sign in to manage notification delivery." }, 401);
   try {

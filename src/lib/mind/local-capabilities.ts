@@ -1,4 +1,4 @@
-import { delegateGrant, issueGrant, revokeGrant, useGrant } from "./delegated-authority.ts";
+import { delegateGrant, issueGrant, revokeGrant, useGrant as applyGrant } from "./delegated-authority.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -128,9 +128,9 @@ export function runLocalCommand(text: string): string | null {
   if (lower === "check grant") {
     const parent = issueGrant({ id: "owner", holder: "adrian", scopes: ["files"], expiresAt: Date.now() + 1000, canDelegate: true });
     const child = delegateGrant(parent, { id: "bot", holder: "bot", scopes: ["files"], expiresAt: parent.expiresAt, canDelegate: false }, Date.now());
-    const used = useGrant(child, "files", Date.now());
+    const used = applyGrant(child, "files", Date.now());
     revokeGrant(child);
-    const after = useGrant(child, "files", Date.now());
+    const after = applyGrant(child, "files", Date.now());
     grants.push(child);
     persist();
     return `Grant was ${used.reason}, then ${after.reason}. No identity network was contacted.`;

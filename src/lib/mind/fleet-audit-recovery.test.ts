@@ -325,7 +325,7 @@ describe("C2 scheduled occurrences", () => {
   });
 
   it("does not enable or approve a clock job whose saved zone is invalid", () => {
-    let ws = scheduled();
+    const ws = scheduled();
     const id = ws.schedules[0]!.id;
     ws.schedules[0] = { ...ws.schedules[0]!, enabled: false, clockHour: 8, clockMinute: 0, timeZone: "Not/AZone", nextRunAt: "2026-11-26T08:00:00.000Z" };
     const future = setScheduleEnabled(ws, id, true, NOW);

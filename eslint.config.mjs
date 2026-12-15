@@ -14,6 +14,7 @@ export default tseslint.config(
       ".vercel/**",
       ".nitro/**",
       "node_modules/**",
+      "vendor/**",
       "src/routeTree.gen.ts",
     ],
   },
@@ -40,6 +41,12 @@ export default tseslint.config(
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
       "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
+  {
+    files: ["**/*.cjs", "public/apps/gpt-wrapper/api/guard.js"],
+    rules: {
+      "@typescript-eslint/no-require-imports": "off",
     },
   },
   // Disable rules that conflict with Prettier formatting.

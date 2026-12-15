@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { auth } from "@/lib/auth/server";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
@@ -11,8 +12,7 @@ import { getSql } from "@/lib/db";
 import { accountPinEnabled, authorizeAccountPin, reservePinManagement, saveAccountPin, validAccountPin } from "@/lib/auth/account-pin.server";
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 async function current(request: Request) {
-  const bearer = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  const owner = await requireUserId(bearer);
+  const owner = await requireUserId(readBearerToken(request));
   const session = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
   if (!session || session.user.id !== owner) return null;
   return { owner, session, rows: await auth.api.listSessions({ headers: request.headers }) };

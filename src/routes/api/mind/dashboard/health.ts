@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { allowMindRequest } from "@/lib/mind/limits";
@@ -18,7 +19,7 @@ export const Route = createFileRoute("/api/mind/dashboard/health")({
   server: { handlers: { GET: async ({ request }) => {
     if (decideRequestIsolation(request) === "block") return reply({ok:false,error:"Cross-site dashboard reads are blocked."},403);
     let owner: string;
-    try { owner = await requireUserId(request.headers.get("authorization")?.replace(/^Bearer\s+/i, "")); }
+    try { owner = await requireUserId(readBearerToken(request)); }
     catch { return reply({ ok: false, error: "Sign in to view operational health." }, 401); }
     if (owner === "dev-user") return reply({ ok: false, error: "Sign in to view operational health." }, 401);
     if (new URL(request.url).searchParams.get("watch") === "1") {

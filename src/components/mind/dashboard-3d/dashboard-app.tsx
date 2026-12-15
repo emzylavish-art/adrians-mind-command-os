@@ -38,11 +38,15 @@ type UniverseProps = Parameters<UniverseComponent>[0];
 
 function ClientUniverseScene(props: UniverseProps) {
   const [Component, setComponent] = useState<UniverseComponent | null>(null);
+  const onUnavailableRef = useRef(props.onUnavailable);
+  useEffect(() => {
+    onUnavailableRef.current = props.onUnavailable;
+  }, [props.onUnavailable]);
   useEffect(() => {
     let active = true;
     void import("./universe-scene")
       .then((mod) => { if (active) setComponent(() => mod.UniverseScene); })
-      .catch(() => { if (active) props.onUnavailable("Painterly 3D scene could not be loaded."); });
+      .catch(() => { if (active) onUnavailableRef.current("Painterly 3D scene could not be loaded."); });
     return () => { active = false; };
   }, []);
   if (!Component) return <div className="dash3d-fallback"><div className="dash3d-glass">Loading painterly universe…</div></div>;

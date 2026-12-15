@@ -29,7 +29,7 @@ let browser;
 try {
   let ready = false;
   for (let attempt = 0; attempt < 90 && server.exitCode === null; attempt++) {
-    try { ready = (await fetch(url + "/__app-env", { signal: AbortSignal.timeout(1000) })).ok; } catch {}
+    try { ready = (await fetch(url + "/__app-env", { signal: AbortSignal.timeout(1000) })).ok; } catch { /* server not listening yet */ }
     if (ready) break;
     await delay(500);
   }

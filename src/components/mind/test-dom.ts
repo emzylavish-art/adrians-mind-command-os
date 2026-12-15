@@ -52,7 +52,8 @@ class DomNode {
     this.nodeValue = value;
   }
   get isConnected(): boolean {
-    let node: DomNode | null = this;
+    if (this.nodeType === 9) return true;
+    let node: DomNode | null = this.parentNode;
     while (node) {
       if (node.nodeType === 9) return true;
       node = node.parentNode;
@@ -204,7 +205,7 @@ class DomElement extends DomNode {
     return this.childNodes.filter((child): child is DomElement => child instanceof DomElement);
   }
   focus(): void {
-    this.ownerDocument && (this.ownerDocument.activeElement = this);
+    if (this.ownerDocument) this.ownerDocument.activeElement = this;
   }
   blur(): void {
     if (this.ownerDocument?.activeElement === this) this.ownerDocument.activeElement = null;
