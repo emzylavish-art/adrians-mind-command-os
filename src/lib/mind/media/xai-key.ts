@@ -40,7 +40,8 @@ const VIDEO_KEY_PATHS = ["/home/ubuntu/.secrets/adrian-video.env", "/home/box/.s
 function readNamedEnv(path: string, name: string): string | undefined {
   if (!existsSync(path)) return undefined;
   const body = readFileSync(path, "utf8");
-  const pattern = new RegExp("^(?:export\\s+)?" + name + "\\s*=\\s*(.*)$");
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp("^(?:export\\s+)?" + escaped + "\\s*=\\s*(.*)$");
   for (const line of body.split(/\n/)) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
