@@ -46,7 +46,7 @@ export function ProviderBrainNativeVaultSettings({ ownerId }: { ownerId: string 
         });
         const result = await response.json() as { ok?: unknown; available?: unknown };
         if (response.ok && result.ok === true && result.available === true) {
-          store.current = new DesktopApiProviderVaultBridge(ownerId);
+          store.current = new DesktopApiProviderVaultBridge(ownerId, token ?? undefined);
           setAvailability("available");
           setStatus("Native desktop OS credential-store host detected. The local vault is not initialized for this account yet.");
         } else {
