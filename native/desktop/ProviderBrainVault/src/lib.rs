@@ -135,8 +135,10 @@ impl<K: VaultKeyProvider> ProviderVaultStore<K> {
         if nonce.len() != 12 || ciphertext.is_empty() { return Err(VaultError::Corrupt); }
         let key = self.keys.get_key(provider_id)?;
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| VaultError::Cryptography)?;
-        cipher.decrypt(Nonce::from_slice(&nonce), Payload { msg: &ciphertext, aad: &associated_data(provider_id) })
-            .map_err(|_| VaultError::Corrupt)
+        let plaintext = cipher.decrypt(Nonce::from_slice(&nonce), Payload { msg: &ciphertext, aad: &associated_data(provider_id) })
+            .map_err(|_| VaultError::Corrupt)?;
+        if plaintext.len() > MAX_PAYLOAD_BYTES { return Err(VaultError::TooLarge); }
+        Ok(plaintext)
     }
 
     pub fn remove(&self, provider_id: &str) -> Result<(), VaultError> {
