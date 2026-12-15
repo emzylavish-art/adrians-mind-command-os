@@ -1278,3 +1278,33 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+
+
+/* WCAG 2.2 AA contrast and label guardrails. Keep these after legacy visual
+ * overrides so semantic states remain readable in both application themes. */
+#mind-workspace .text-muted {
+  color: var(--mind-muted) !important;
+  opacity: 1 !important;
+}
+#mind-workspace li:has(> p.text-muted) {
+  opacity: 1 !important;
+}
+#mind-workspace .workspace-tabs > button:not([aria-selected="true"]) {
+  color: var(--mind-muted) !important;
+  opacity: 1 !important;
+}
+#mind-workspace select[aria-label="Work project"] {
+  color: var(--mind-muted) !important;
+}
+html[data-theme="light"] #mind-workspace .main-stage button.bg-accent,
+html[data-theme="light"] #mind-workspace .main-stage a.bg-accent {
+  background-color: var(--mind-accent) !important;
+  border-color: var(--mind-accent) !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+html[data-theme="light"] #mind-workspace .main-stage button:disabled {
+  color: var(--mind-muted) !important;
+  -webkit-text-fill-color: var(--mind-muted) !important;
+  opacity: 1 !important;
+}
