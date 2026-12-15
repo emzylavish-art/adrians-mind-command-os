@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { completeJob, findAgentByToken } from "@/lib/mind/pc-pairing/coordination.server";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
+
+const MAX_RESULT_BYTES = 6 * 1024 * 1024;
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -9,25 +13,18 @@ export const Route = createFileRoute("/api/mind/pc/result")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const authorization = request.headers.get("authorization");
-        const token = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : "";
+        const token = readBearerToken(request);
         if (!token) return json({ ok: false, error: "Agent token required." }, 401);
         const agent = await findAgentByToken(token);
         if (!agent) return json({ ok: false, error: "Unknown agent token." }, 401);
-        const body = (await request.json().catch(() => ({}))) as {
-          jobId?: string;
-          ok?: boolean;
-          cancelled?: boolean;
-          receiptId?: string;
-          output?: string;
-          outputComplete?: boolean;
-          error?: string;
-          buildArtifact?: unknown;
-        };
+        const parsed = await readJsonObjectBody(request, MAX_RESULT_BYTES);
+        if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+        const body = parsed.body;
         if (typeof body.ok !== "boolean") return json({ ok: false, error: "An explicit execution result is required." }, 400);
-        if (!body.jobId) return json({ ok: false, error: "jobId required." }, 400);
+        const jobId = typeof body.jobId === "string" ? body.jobId.trim() : "";
+        if (!jobId) return json({ ok: false, error: "jobId required." }, 400);
         const job = await completeJob({
-          jobId: body.jobId,
+          jobId,
           agentId: agent.id,
           ok: body.ok,
           cancelled: body.cancelled === true,
