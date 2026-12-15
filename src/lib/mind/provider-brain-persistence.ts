@@ -34,7 +34,10 @@ interface EncryptedDocument {
 }
 const MAX_STATE_BYTES = 50 * 1024 * 1024;
 function assertOwner(ownerId: string): void {
-  if (!ownerId.trim() || ownerId.length > 256 || /[\u0000-\u001f\u007f]/u.test(ownerId)) throw new Error("Invalid runtime state owner");
+  if (!ownerId.trim() || ownerId.length > 256 || [...ownerId].some(character => {
+    const code = character.charCodeAt(0);
+    return code <= 31 || code === 127;
+  })) throw new Error("Invalid runtime state owner");
 }
 function encrypt(key: Uint8Array, ownerHash: string, plain: Buffer): EncryptedDocument {
   if (key.byteLength !== 32) throw new Error("Runtime state key must be 256 bits");
