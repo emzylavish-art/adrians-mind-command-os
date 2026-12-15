@@ -199,3 +199,7 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #105 dashboard fixture follow-up
 - Commit `c483ef2effe43bfba74966ebc23a9459390459c4` corrects an ambiguous Playwright selector: `Panels` targeted the support-panels toggle, while the actual dashboard layout-mode button is labelled `Panels mode`. The test had been collapsing the support panel before checking its Persistence Mode controls, creating cascading false failures.
 - Exact-head verification is pending. The previous run's 200% zoom, Chromium browser and WebKit checks passed; the transition/owner-fixture suite is being rerun against the corrected selector.
+
+### PR #122 browser harness correction
+- Commit `57d69fceb07a0220fbc616b436058025c1103bb8` fixes the long-text home-composer browser test setup: prior queue tests leave the synthetic page in Build view, so the test now navigates explicitly to the Home/command route and waits for the composer to become visible before pasting.
+- The prior candidate run #1811 showed exactly one failure (`home-long-text-capture-export-and-remove`) at the hidden composer locator; all other transition checks passed. Exact-head CI for the corrected test is pending.
