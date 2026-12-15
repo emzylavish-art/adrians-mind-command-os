@@ -22,16 +22,14 @@ import type { SettingsPane } from "@/lib/mind/app-location";
 import { ChatPane, ComposerQueue } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
-import { stamp, PRODUCT_LOGO } from "./chat-presentation";
+import { stamp, PRODUCT_LOGO, LONG_TEXT_PASTE_THRESHOLD, stageLongTextPaste, exportLongTextFile, type LongTextExportFormat } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
 import { useViewScrollPosition } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
-import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES } from "@/lib/mind/knowledge";
-import { MAX_CHAT_MESSAGE_TEXT_CHARS } from "@/lib/mind/limits";
-import { captureLongText, LONG_TEXT_PASTE_THRESHOLD, asCodeBlock, printableTextHtml, type LongTextExportFormat } from "@/lib/mind/long-text-capture";
+import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES, MAX_CHAT_MESSAGE_TEXT_CHARS } from "@/lib/mind/knowledge";
 import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
 import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
@@ -3965,63 +3963,26 @@ ${message.content}`;
   }
 
   function captureLongTextPaste(text: string): boolean {
-    if (staged) {
-      setError("A file is already staged. Send or remove it before capturing another long paste; the new paste remains in the composer.");
+    const result = stageLongTextPaste(text, Boolean(staged));
+    if (!result.ok) {
+      setError(result.error);
       return false;
     }
-    const captured = captureLongText(text);
-    if (!captured.ok) {
-      setError(captured.error);
-      return false;
-    }
-    setStaged(captured.file);
+    setStaged(result.file);
     setError(null);
-    setNotice(`Captured ${text.length.toLocaleString()} characters as ${captured.file.name}. The full text is preserved as a staged file; use TXT, PDF, Copy or Code to export it.`);
+    setNotice(result.notice);
     return true;
   }
 
   async function exportStaged(format: LongTextExportFormat): Promise<void> {
     if (!staged) return;
-    if (format === "copy" || format === "code") {
-      const value = format === "code" ? asCodeBlock(staged.text) : staged.text;
-      if (!navigator.clipboard?.writeText) {
-        setError("Clipboard access is unavailable. Download the TXT file instead.");
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(value);
-        setError(null);
-        setNotice(format === "code" ? "The complete text was copied inside a fenced code block." : "The complete text was copied.");
-      } catch {
-        setError("Copy failed. The staged file is unchanged; download TXT or try again.");
-      }
+    const result = await exportLongTextFile(staged, format);
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
-    if (format === "pdf") {
-      const preview = window.open("", "_blank");
-      if (!preview) {
-        setError("The PDF print window was blocked. Allow pop-ups and choose PDF again; the staged file is unchanged.");
-        return;
-      }
-      preview.opener = null;
-      preview.document.open();
-      preview.document.write(printableTextHtml(staged.text, staged.name));
-      preview.document.close();
-      preview.focus();
-      preview.print();
-      setError(null);
-      setNotice("PDF print dialog opened. Choose Save as PDF to create the document.");
-      return;
-    }
-    const blob = new Blob([staged.text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = staged.name.toLowerCase().endsWith(".txt") ? staged.name : `${staged.name}.txt`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setError(null);
-    setNotice("The complete staged text was downloaded as TXT.");
+    setNotice(result.notice);
   }
 
   function runLookup(query: string) {
