@@ -2,7 +2,6 @@ package com.adriansmindos.providerbrain
 
 import android.net.Uri
 import android.webkit.WebView
-import androidx.fragment.app.FragmentActivity
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
@@ -17,7 +16,6 @@ import org.json.JSONObject
  * this bridge is not exposed to arbitrary cross-origin frames.
  */
 class ProviderVaultJavascriptBridge(
-    private val activity: FragmentActivity,
     private val store: ProviderVaultStore,
     private val allowedHost: String
 ) : WebViewCompat.WebMessageListener {
@@ -69,13 +67,13 @@ class ProviderVaultJavascriptBridge(
     fun close() { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
 
     companion object {
-        fun install(activity: FragmentActivity, webView: WebView, store: ProviderVaultStore, allowedHost: String) {
+        fun install(webView: WebView, store: ProviderVaultStore, allowedHost: String) {
             require(allowedHost.isNotBlank() && !allowedHost.contains("/")) { "A hostname is required" }
             WebViewCompat.addWebMessageListener(
                 webView,
                 "MindOSProviderVault",
                 setOf("https://$allowedHost"),
-                ProviderVaultJavascriptBridge(activity, store, allowedHost)
+                ProviderVaultJavascriptBridge(store, allowedHost)
             )
         }
     }
