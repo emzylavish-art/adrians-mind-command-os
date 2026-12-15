@@ -6,6 +6,7 @@ This is the executable core corresponding to the Adrian's MindOS Provider Brain 
 
 ## Files
 
+- `docs/PROVIDER_BRAIN_REQUIREMENT_LEDGER.md` — section-by-section status for all 30 sections, Section 29.5, four operational decisions, risk refinements, and integration-only acceptance gates.
 - `src/lib/mind/provider-brain.ts` — provider contract, lifecycle, permissions, approvals, encrypted vault, pairing, HMAC envelopes, replay buffer, scheduler primitives, cost circuit breaker, per-provider mutex, router, retries/dead-letter queue, audit replay, kill switch, executor idempotency and vault-delta handling, multi-device conflict resolution, injection filter, notification routing, shadow verifier, provisional-review ledger, and per-owner runtime composition root.
 - `src/lib/mind/provider-brain.test.ts` — runtime contract and regression tests.
 - `src/lib/mind/provider-brain-adapters.ts` — official API adapters for OpenAI, Gemini, Anthropic API, Groq, OpenRouter, Kimi, Ollama, and an injected official Claude Code CLI runner.
