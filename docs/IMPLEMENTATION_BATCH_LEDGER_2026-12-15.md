@@ -234,3 +234,7 @@ No merge, production deployment, live provider call, production database mutatio
 - Latest head `4a479c46eeb6d93d1c1c020f67cb699e8ba15088` passed Agent team/REA workflow #1112 after adding `team/json_bounds.py` and the explicit 64-level iterative JSON depth limit.
 - The prior #1093 run exposed the need for an explicit depth limit and corrected mock setup; it was a real failed test run and is not counted as passing. The new exact-head suite passes.
 - Candidate browser workflow #1836 is still separate/running; no merge/deployment.
+
+### PR #105 latest exact-head code verification
+- Head `ec14b3ff268792dd30d3afc67654c4b114fac3aa` production verification #2095 passed all 11 jobs: build, typecheck, script tests, four unit shards, migration rehearsal, dependency diagnostic, interface inventory and lint report.
+- Candidate browser #1821: Chromium fixtures, WebKit layout and 200% zoom passed; the owner transition suite remains in progress. PR remains draft pending this final browser result.
