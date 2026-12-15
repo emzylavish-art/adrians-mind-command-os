@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { EncryptedProviderRuntimeStore, captureProviderRuntimeSnapshot, restoreProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
-import { BrainScheduler, CompressedAuditLog, CostCircuitBreaker, DeadLetterQueue, DryRunBrainAdapter, KillSwitch, ProviderBrain, ProviderRouter, ProvisionalReviewLedger } from "./provider-brain.ts";
+import { BrainScheduler, CompressedAuditLog, CostCircuitBreaker, DeadLetterQueue, DryRunBrainAdapter, KillSwitch, ProviderBrain, ProviderRouter, ProvisionalReviewLedger, VerifierTransitionTracker } from "./provider-brain.ts";
 
 const snapshot = {
   schedules: [], queuedTasks: [], deadLetters: [], pendingApprovals: [], auditArchiveBase64: "",
@@ -74,7 +74,8 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     const killSwitch = new KillSwitch(audit, router.deadLetters);
     const scheduler = new BrainScheduler(router, () => 0.5);
     const provisionalReviewLedger = new ProvisionalReviewLedger();
-    return { router, audit, killSwitch, scheduler, provisionalReviewLedger };
+    const verifierTransition = new VerifierTransitionTracker();
+    return { router, audit, killSwitch, scheduler, provisionalReviewLedger, verifierTransition };
   };
   try {
     const first = makeRuntime();
@@ -85,6 +86,8 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     first.scheduler.register({ ownerId: "owner", id: "daily", enabled: true, localTime: "03:00", timeZone: "Africa/Lagos", taskType: "read", prompt: "daily", riskTier: "low", sessionId: "s", policyVersion: 1 }, Date.parse("2026-12-15T00:00:00Z"));
     first.audit.append({ kind: "fixture", payload: { ok: true } });
     first.provisionalReviewLedger.register("provisional-1", "provisional-complete", Date.now());
+    const pass = { status: "pass", checks: { runtime: "pass" }, reason: "passed", diagnostics: [], releaseClass: "green-verified" } as const;
+    first.verifierTransition.recordComparison(pass, pass, Date.now());
     first.killSwitch.activate("fixture-recovery");
     const snapshot = captureProviderRuntimeSnapshot({ ownerId: "owner", ...first, lastTransportSequence: 7, idempotencyKeys: ["idempotency-1"], idempotencyResults: [{ taskId: "idempotency-1", result: { status: "completed" }, expiresAt: Date.now() + 60_000 }] });
     await store.save("owner", snapshot);
@@ -100,6 +103,7 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     assert.equal(second.router.approvals.exportState().length, 1);
     assert.equal(second.scheduler.list().length, 1);
     assert.equal(second.provisionalReviewLedger.dailyDigest().length, 1);
+    assert.deepEqual(second.verifierTransition.exportState(), first.verifierTransition.exportState());
     assert.ok(second.audit.exportCompressed().byteLength > 0);
     assert.equal(second.killSwitch.active, true);
   } finally { await rm(root, { recursive: true, force: true }); }
