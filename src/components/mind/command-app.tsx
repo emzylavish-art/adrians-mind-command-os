@@ -8131,6 +8131,7 @@ ${message.content}`;
               onRetry={retryLast}
               onExport={exportActive}
               onExportStaged={(format) => void exportStagedLongText(staged, format, setError, setNotice)}
+              onRemoveStaged={() => { setStaged(null); setNotice(null); setError(null); }}
               onCaptureLongTextPaste={(text) => captureAndStageLongTextPaste(text, staged, (file) => setStaged(file), setError, setNotice)}
               onDelete={() => {
                 if (!active) return;
