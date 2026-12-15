@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as ExploreRouteImport } from './routes/explore'
+import { Route as FrontierRouteImport } from './routes/frontier'
 import { Route as GptWrapperRouteImport } from './routes/gpt-wrapper'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MemoryRouteImport } from './routes/memory'
@@ -123,6 +124,11 @@ const DashboardRoute = DashboardRouteImport.update({
 const ExploreRoute = ExploreRouteImport.update({
   id: '/explore',
   path: '/explore',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FrontierRoute = FrontierRouteImport.update({
+  id: '/frontier',
+  path: '/frontier',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GptWrapperRoute = GptWrapperRouteImport.update({
@@ -626,6 +632,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/explore': typeof ExploreRoute
+  '/frontier': typeof FrontierRoute
   '/gpt-wrapper': typeof GptWrapperRoute
   '/login': typeof LoginRoute
   '/memory': typeof MemoryRoute
@@ -728,6 +735,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/explore': typeof ExploreRoute
+  '/frontier': typeof FrontierRoute
   '/gpt-wrapper': typeof GptWrapperRoute
   '/login': typeof LoginRoute
   '/memory': typeof MemoryRoute
@@ -831,6 +839,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/explore': typeof ExploreRoute
+  '/frontier': typeof FrontierRoute
   '/gpt-wrapper': typeof GptWrapperRoute
   '/login': typeof LoginRoute
   '/memory': typeof MemoryRoute
@@ -935,6 +944,7 @@ export interface FileRouteTypes {
     | '/'
     | '/dashboard'
     | '/explore'
+    | '/frontier'
     | '/gpt-wrapper'
     | '/login'
     | '/memory'
@@ -1037,6 +1047,7 @@ export interface FileRouteTypes {
     | '/'
     | '/dashboard'
     | '/explore'
+    | '/frontier'
     | '/gpt-wrapper'
     | '/login'
     | '/memory'
@@ -1139,6 +1150,7 @@ export interface FileRouteTypes {
     | '/'
     | '/dashboard'
     | '/explore'
+    | '/frontier'
     | '/gpt-wrapper'
     | '/login'
     | '/memory'
@@ -1242,6 +1254,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DashboardRoute: typeof DashboardRoute
   ExploreRoute: typeof ExploreRoute
+  FrontierRoute: typeof FrontierRoute
   GptWrapperRoute: typeof GptWrapperRoute
   LoginRoute: typeof LoginRoute
   MemoryRoute: typeof MemoryRoute
@@ -1361,6 +1374,13 @@ declare module '@tanstack/react-router' {
       path: '/explore'
       fullPath: '/explore'
       preLoaderRoute: typeof ExploreRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/frontier': {
+      id: '/frontier'
+      path: '/frontier'
+      fullPath: '/frontier'
+      preLoaderRoute: typeof FrontierRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/gpt-wrapper': {
@@ -2060,6 +2080,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DashboardRoute: DashboardRoute,
   ExploreRoute: ExploreRoute,
+  FrontierRoute: FrontierRoute,
   GptWrapperRoute: GptWrapperRoute,
   LoginRoute: LoginRoute,
   MemoryRoute: MemoryRoute,
