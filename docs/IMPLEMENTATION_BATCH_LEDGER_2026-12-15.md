@@ -192,3 +192,6 @@ No merge, production deployment, live provider call, production database mutatio
 - Head `2af83fbac036eb22095bd7fc61486d9b8cb571b3` production verification #2092: all 11 jobs passed (build, typecheck, script tests, all four unit shards, migration rehearsal, dependency diagnostic, interface inventory, lint report).
 - Tool Registry Validation #677 and Agent team/REA #1083 passed.
 - Candidate browser #1811 is running the new home/chat composer long-text capture/export browser tests. Exact-head browser completion remains pending.
+
+### PR #105 latest candidate browser progress
+- Exact head `06475268c149067d58081ef4d2abd0b42e93e46b`: candidate workflow #1807 Chromium browser fixtures, WebKit layout and 200% zoom passed; Chromium transition suite remains in progress. Do not mark the PR ready until it completes.
