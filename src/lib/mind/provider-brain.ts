@@ -1396,6 +1396,7 @@ export class ProvisionalReviewLedger {
     const restored = new Map<string, ProvisionalReviewRecord>();
     for (const input of records) {
       const record = { ...input, digestDeliveredAt: input.digestDeliveredAt ?? null, escalatedAt: input.escalatedAt ?? null };
+      if (record.outcome === "passed-real-verifier") record.status = "green-verified";
       if (!record.taskId || !["green-verified", "provisional-complete", "unverified-complete"].includes(record.status) ||
         !Number.isFinite(record.createdAt) ||
         (record.status === "green-verified" && (record.outcome !== "passed-real-verifier" || record.reviewedAt === null)) ||
