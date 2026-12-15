@@ -60,7 +60,7 @@ def _tool_fingerprint(tool):
     try:
         canonical = json.dumps(tool, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         encoded = canonical.encode("utf-8")
-    except (TypeError, ValueError, UnicodeError):
+    except (TypeError, ValueError, UnicodeError, RecursionError):
         raise RemoteMCPError("Remote MCP tool descriptor is not valid JSON data.") from None
     if len(encoded) > MAX_DESCRIPTOR_BYTES:
         raise RemoteMCPError("Remote MCP tool descriptor exceeded the 100 KB limit.")
@@ -156,7 +156,7 @@ def _post(url, token, payload, timeout=30, expected_id=None):
     timeout = _timeout(timeout)
     try:
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
-    except (TypeError, ValueError, UnicodeError):
+    except (TypeError, ValueError, UnicodeError, RecursionError):
         raise RemoteMCPError("Remote MCP request is not valid JSON data.") from None
     if len(body) > MAX_REQUEST_BYTES:
         raise RemoteMCPError("Remote MCP request exceeded the 1 MB limit.")
@@ -183,7 +183,7 @@ def _post(url, token, payload, timeout=30, expected_id=None):
         return None
     try:
         message = json.loads(raw)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         raise RemoteMCPError("Remote MCP returned invalid JSON.") from None
     if not isinstance(message, dict):
         raise RemoteMCPError("Remote MCP response must be a JSON object.")
@@ -237,7 +237,7 @@ def call_tool(server_name, tool_name, arguments, timeout=30):
         raise RemoteMCPError("Remote tool arguments must be a JSON object.")
     try:
         argument_bytes = json.dumps(arguments, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
-    except (TypeError, ValueError, UnicodeError):
+    except (TypeError, ValueError, UnicodeError, RecursionError):
         raise RemoteMCPError("Remote tool arguments must contain valid JSON data.") from None
     if len(argument_bytes) > MAX_ARGUMENT_BYTES:
         raise RemoteMCPError("Remote tool arguments exceeded the 256 KB limit.")
