@@ -175,3 +175,8 @@ No merge, production deployment, live provider call, production database mutatio
 - PR #122 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/122
 - Commit `234780c2a07c55f1122732f7493a0006e39e6da5` adds a synthetic browser transition test for home-composer long-paste capture, exact TXT bytes, exact plain clipboard copy, safe fenced-code copy, PDF print-view completeness/HTML escaping, and removal without duplicating the source into the draft.
 - Workflow runs triggered: production verification #2091, Tool Registry Validation #676, Agent team/REA #1082. Browser verification is pending at this checkpoint; do not claim the new test passes until the exact-head candidate browser workflow completes.
+
+### Long-text browser coverage follow-up: chat composer parity
+- PR #122 commit `2af83fbac036eb22095bd7fc61486d9b8cb571b3` adds a second isolated browser check for ChatPane: long Unicode paste is intercepted, staged without draft duplication, removable without dispatching a request.
+- The preceding commit `234780c2a07c55f1122732f7493a0006e39e6da5` covers home composer TXT/Copy/Code/PDF and remove actions.
+- The latest head now includes both composer paths. Exact-head CI is pending; previous green CI applies to the previous head only.
