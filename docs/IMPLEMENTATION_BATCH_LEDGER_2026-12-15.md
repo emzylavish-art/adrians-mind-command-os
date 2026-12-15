@@ -134,3 +134,8 @@ No merge, production deployment, live provider call, production database mutatio
 ### Dashboard browser retry
 - PR #105 exact head remains `731100dff6cefb370b9102a4208d41aab2b829ee`.
 - Re-ran the previously cancelled Chromium transitions job `152451467130` from workflow #1755; rerun result is pending. Other candidate browser jobs had passed; production verification #2055 passed.
+
+### PR #110 exact-head rerun progress
+- Commit `d730427c8201e140de235e14cfa446fa748936dc`: script-test job now passed after regex escaping correction. Build, typecheck, migration rehearsal, interface inventory and dependency diagnostic passed; unit shards/lint report were still running.
+- Production read-only job #1799 failed again because it intentionally blocks auth/session endpoints and has no authenticated test session; this remains a release-evidence blocker, not a green production audit.
+- Candidate Chromium/accessibility/transitions/WebKit/zoom jobs were still running.
