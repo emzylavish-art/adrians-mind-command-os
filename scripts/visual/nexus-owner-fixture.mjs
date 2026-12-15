@@ -374,13 +374,18 @@ try{
   await palette.waitFor({timeout:10000});
   await palette.getByLabel("Filter").selectOption("dashboard");
   const rect=await palette.boundingBox(),viewport=page.viewportSize();assert.ok(rect&&viewport);
-  assert.ok(rect.width<=560&&rect.width>=540,"Spotlight should be 560px wide on desktop");
+  assert.ok(Math.abs(rect.width-560)<=16,"Spotlight should remain approximately 560px wide, allowing for border/scrollbar chrome");
   assert.ok(Math.abs((rect.x+rect.width/2)-viewport.width/2)<2,"Spotlight should be horizontally centered");
   for(const {name} of NEXUS_WORLDS){
    await search.fill(name);
    const match=palette.getByRole("option").filter({hasText:name});
    await match.first().waitFor({timeout:10000});
    assert.ok(await match.count()>=1,"Spotlight must return the indexed world: "+name);
+   const label=match.first().locator("span").first();
+   assert.equal((await label.innerText()).trim(),name,"Spotlight must visibly name the world: "+name);
+   const labelColor=await label.evaluate(el=>getComputedStyle(el).color);
+   assert.notEqual(labelColor,"rgba(0, 0, 0, 0)","Spotlight world labels must not be transparent");
+   assert.notEqual(labelColor,"rgb(0, 0, 0)","Spotlight world labels must contrast against the dark palette");
   }
   await search.fill("Knowledge");
   const world=palette.getByRole("option").filter({hasText:"Knowledge"}).first();
@@ -409,6 +414,7 @@ try{
   await emergencyEntry.scrollIntoViewIfNeeded();
   assert.ok(await emergencyEntry.isVisible(),"Emergency Stop confirmation must remain reachable inside the scrollable Controls Bento");
   await menu.getByRole("button",{name:/Dashboard.*Fleet graph/}).click();
+  await page.waitForFunction(()=>new URL(location.href).searchParams.get("section")==="dashboard",undefined,{timeout:10000});
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor({timeout:10000});
   await nexus.getByRole("button",{name:"Panels",exact:true}).click();
   await page.getByRole("button",{name:"Open controls",exact:true}).click();
@@ -464,7 +470,7 @@ try{
  await runCheck(page,"nexus-owner-minimized-speak-avoids-telemetry",async()=>{
   const nexus=page.getByTestId("command-nexus");
   await page.getByTestId("nav-route-dashboard").click();
-  await nexus.getByTestId("nexus-bottom-telemetry").waitFor({timeout:10000});
+  await nexus.locator(".nexus-bottom-telemetry").waitFor({timeout:10000});
   await page.getByRole("button",{name:"Speak",exact:true}).first().click();
   await page.getByTestId("speak-stage").waitFor({timeout:10000});
   await page.getByRole("button",{name:"Minimize Speak",exact:true}).click();
@@ -481,7 +487,11 @@ try{
   return {compactCenteredSpeakPill:true,callCanEnd:true};
  });
  await runCheck(page,"nexus-owner-instant-update",async()=>{
-  const nexus=page.getByTestId("command-nexus");const before=healthReads;run.state="queued";revision="c".repeat(64);
+  const nexus=page.getByTestId("command-nexus");
+  await nexus.getByRole("textbox",{name:"Search worlds and records"}).fill("Research run");
+  await nexus.getByTestId("nexus-enter-run:research-run").click();
+  await nexus.getByRole("heading",{name:"Run · paused World",exact:true}).waitFor({timeout:10000});
+  const before=healthReads;run.state="queued";revision="c".repeat(64);
   await page.waitForFunction(()=>typeof window.__nexusPush==="function",undefined,{timeout:15000});
   assert.equal(await page.evaluate(()=>window.__nexusPush?.()),true,"Synthetic stream must still be open");
   await nexus.getByRole("heading",{name:"Run · queued World",exact:true}).waitFor({timeout:12000});
