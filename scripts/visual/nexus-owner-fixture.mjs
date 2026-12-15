@@ -41,6 +41,11 @@ function response(){
 const browser=await chromium.launch({executablePath:process.env.BROWSER_EXECUTABLE_PATH||undefined,headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const report={synthetic:true,checks:[],failures:[]};
 async function attach(context){
+ // This suite verifies the authenticated dashboard, not the first-run guide.
+ // Keep the guide from opening a blocking overlay over controls and navigation.
+ await context.addInitScript(() => {
+  try { localStorage.setItem("amcos.first-steps.v1", JSON.stringify({ step: 0, dismissed: true })); } catch { /* isolated fixture storage */ }
+ });
  await installVisualFixture(context,origin,"chat-interrupted",{workspace});
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/session",route=>route.fulfill({json:{status:"authenticated",user,error:null}}));
  await context.route(url=>url.origin===origin&&url.pathname==="/api/mind/dashboard/health",route=>{if(new URL(route.request().url()).searchParams.has("watch"))return route.fulfill({status:503,json:{ok:false}});healthReads++;return route.fulfill({json:response()});});
@@ -96,6 +101,11 @@ async function attach(context){
  });
 }
 async function snap(page,name){await page.screenshot({path:resolve(output,name+".png"),fullPage:false});}
+async function ensurePanelsMode(nexus){
+ const toTelemetry=nexus.locator('button[title="Switch to telemetry table"]');
+ if(await toTelemetry.count()) await toTelemetry.click();
+ await nexus.locator('button[title="Switch to world panels"]').waitFor({timeout:10000});
+}
 async function snapTop(page,name){await page.getByTestId("command-nexus").evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));await page.waitForTimeout(120);await snap(page,name);}
 async function runCheck(page,name,fn){try{const detail=await fn();report.checks.push({name,status:"passed",detail});console.log("PASS",name);}catch(error){report.failures.push({name,error:String(error)});await snap(page,name+"-failed").catch(()=>{});console.log("FAIL",name,String(error));}}
 try{
@@ -192,7 +202,7 @@ try{
    assert.equal((await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).innerText()).trim(),"Attention");
    await page.waitForFunction(()=>new URL(location.href).searchParams.get("nexusState")==="attention"&&new URL(location.href).searchParams.get("nexusList")==="records");
    assert.ok(await nexus.getByTestId("nexus-records-table").isVisible(),"Attention review must show actual records, not only world summaries");
-   await nexus.getByRole("button",{name:"Panels mode",exact:true}).click();
+   await ensurePanelsMode(nexus);
    await nexus.getByRole("button",{name:"Filter by evidence",exact:true}).click();
    await nexus.getByRole("option",{name:"All states",exact:true}).click();
    return {customDarkFilter:true,allStatesReachable:true,escapeCloses:true,searchKeepsTopologyPosition:true,independent2DMap:true,all18WorldsAccessible:true,returnTo3D:true,threeTileFreshnessDrawer:true,attentionReviewOpensFilteredRecords:true};
@@ -270,7 +280,7 @@ try{
   assert.equal(await table.getByText("Ring 3 · Edge",{exact:true}).count(),6);
   await table.getByTestId("nexus-enter-knowledge").click();
   await nexus.getByRole("heading",{name:"Knowledge World",exact:true}).waitFor();
-  await nexus.getByRole("button",{name:"Panels mode",exact:true}).click();
+  await ensurePanelsMode(nexus);
    const supportToggle=nexus.locator(".nexus-support-toggle");
    if(await supportToggle.getAttribute("aria-expanded")!=="true") await supportToggle.click();
    const inspector=nexus.getByTestId("nexus-world-inspector-metrics");
@@ -281,7 +291,7 @@ try{
   assert.equal(await inspector.getByText("Not measured",{exact:true}).count(),1,"Unavailable latency must be explicit, never fabricated");
   await nexus.getByRole("button",{name:"Nexus",exact:true}).click();
   await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
-  await nexus.getByRole("button",{name:"Panels mode",exact:true}).click();
+  await ensurePanelsMode(nexus);
   await nexus.getByRole("button",{name:"2D map",exact:true}).click();
   const map2d=nexus.getByTestId("nexus-2d-map");
   const ringFocus=map2d.getByRole("group",{name:"Ring focus"});
