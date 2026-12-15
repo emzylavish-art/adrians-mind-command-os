@@ -45,3 +45,21 @@ For each batch, append:
 ## Current known release boundaries
 
 No merge, production deployment, live provider call, production database mutation, credential change, financial action, or trading action is authorized by this ledger. These boundaries remain in force until explicitly changed by the project owner.
+
+## Session progress checkpoints — 2026-12-15
+
+### Batch: chat staged-text removal
+- PR: #122 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/122
+- Branch: `fix/supabase-secret-key-compat-2026-12-15`
+- Pushed commit: `de6dd8fd82704d43924dd1857f6b3a12859570a6`
+- Files: `src/components/mind/chat-pane.tsx`, `src/components/mind/command-app.tsx`.
+- Behavior: the chat composer now exposes Remove for a staged long-text attachment and clears the staged file, notice and error state. Existing TXT/PDF/Copy/Code actions remain intact.
+- Verification: exact-head production verification workflow #2087 was triggered. At checkpoint time its build, typecheck, script/unit tests and migration jobs were still running; do not claim this batch tested until the run completes successfully.
+- Production: no merge or deployment.
+
+### Batch: worker resource ceilings and I/O lifecycle
+- PR: #123 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/123
+- Branch: `security/mcp-resource-bounds-2026-12-15`
+- Exact head: `c51e762bd70a9010b31de2c03d82e651b6977ec5`.
+- Verification: exact-head Agent team/REA pull-request run #1067 and push run #1066 succeeded; both execute the `team/**` Python unit suite. Exact-head candidate browser run #1763 succeeded for Chromium fixtures, 200% zoom, Chromium transitions and WebKit layout. PR body was corrected because its previous verification note incorrectly referred to the parent commit.
+- Boundaries: repository CI does not prove DNS-rebinding resistance, tenant isolation, OS/container containment or live provider behavior. No merge or deployment.
