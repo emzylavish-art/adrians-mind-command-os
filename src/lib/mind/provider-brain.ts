@@ -334,11 +334,12 @@ export class PermissionPolicyEngine {
       mode,
       allowed: mode === "auto-allow",
       needsApproval: mode === "ask-first",
-      reason: standing ? `Standing rule ${standing.id} applied.` : `${request.tier}-risk policy applied.`,
-      ...(standing ? { standingRuleId: standing.id } : {}),
+      reason: sessionMode ? "Session-scoped decision applied." : standing ? `Standing rule ${standing.id} applied.` : `${request.tier}-risk policy applied.`,
+      ...(standing && !sessionMode ? { standingRuleId: standing.id } : {}),
     };
   }
   recordSessionDecision(request: PermissionRequest, mode: PermissionMode): void {
+    if (request.policyVersion !== this.#policy.version) throw new Error("Cannot record a session decision under a stale policy version.");
     if (request.tier === "unknown" && mode !== "deny") throw new Error("Unknown-risk actions require a one-time approval and cannot be remembered as an allow rule.");
     this.#sessionDecisions.set(`${request.sessionId}:${request.providerId}:${request.action}:${request.tier}`, mode);
   }
@@ -348,6 +349,7 @@ export class PermissionPolicyEngine {
     return { count, suggest: count >= 3 };
   }
   promoteToStandingRule(request: PermissionRequest, mode: PermissionMode, id = randomUUID()): void {
+    if (request.policyVersion !== this.#policy.version) throw new Error("Cannot promote a standing rule under a stale policy version.");
     if (request.tier === "unknown" && mode !== "ask-first") throw new Error("Unknown-risk standing rules must remain ask-first.");
     const rules = (this.#policy.standingRules ?? []).filter(rule => !(rule.providerId === request.providerId && rule.action === request.action && rule.tier === request.tier));
     rules.push({ id, providerId: request.providerId, action: request.action, tier: request.tier, mode, version: this.#policy.version + 1 });
