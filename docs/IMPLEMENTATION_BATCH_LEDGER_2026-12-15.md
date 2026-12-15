@@ -139,3 +139,7 @@ No merge, production deployment, live provider call, production database mutatio
 - Commit `d730427c8201e140de235e14cfa446fa748936dc`: script-test job now passed after regex escaping correction. Build, typecheck, migration rehearsal, interface inventory and dependency diagnostic passed; unit shards/lint report were still running.
 - Production read-only job #1799 failed again because it intentionally blocks auth/session endpoints and has no authenticated test session; this remains a release-evidence blocker, not a green production audit.
 - Candidate Chromium/accessibility/transitions/WebKit/zoom jobs were still running.
+
+### PR #110 exact-head production verification completed
+- For `d730427c8201e140de235e14cfa446fa748936dc`, production verification #2089 completed with all 11 jobs successful: build, typecheck, script tests, four unit shards, migration rehearsal, dependency diagnostic, interface inventory and lint report.
+- Candidate browser run #1799: zoom passed; Chromium fixtures, accessibility, transitions and WebKit were still running. Strict production-readonly audit failed because the workspace requires session/auth endpoints that the audit intentionally blocks and no test identity is supplied. This remains the only known blocker in that workflow; no production pass is claimed.
