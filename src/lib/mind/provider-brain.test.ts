@@ -277,6 +277,26 @@ test("cost circuit breaker warns at ninety percent and blocks paid dispatch", ()
   assert.equal(cost.snapshot.spent, 0);
 });
 
+test("cost circuit state restores spend and reservations and clears them at the local-day boundary", () => {
+  let now = Date.UTC(2026, 0, 1, 12);
+  const options = { currency: "USD", dailyCeiling: 10, now: () => now, timeZone: "UTC" };
+  const cost = new CostCircuitBreaker(options);
+  cost.record({ amount: 3, currency: "USD", executorAmount: 0.5, executorCurrency: "USD" });
+  const reservation = cost.reserve(true, 1);
+  assert.ok(reservation.reservationId);
+  const restored = new CostCircuitBreaker(options);
+  restored.restoreState(cost.exportState());
+  assert.equal(restored.snapshot.spent, 3);
+  assert.equal(restored.snapshot.executorSpent, 0.5);
+  assert.equal(restored.snapshot.reserved, 1);
+  assert.equal(restored.beforeDispatch(true, 6).allowed, false);
+  restored.release(reservation.reservationId);
+  assert.equal(restored.snapshot.reserved, 0);
+  now += 24 * 60 * 60_000;
+  assert.equal(restored.snapshot.spent, 0);
+  assert.equal(restored.snapshot.reserved, 0);
+});
+
 test("same-provider mutex serializes while separate provider locks remain independent", async () => {
   const mutex = new AsyncKeyedMutex();
   const events: string[] = [];
