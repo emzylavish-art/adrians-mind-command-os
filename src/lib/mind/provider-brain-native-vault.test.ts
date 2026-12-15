@@ -62,3 +62,38 @@ test("Android native bridge rejects invalid IDs and native errors", async () => 
   await assert.rejects(bridge.read("../gemini"));
   await assert.rejects(bridge.read("gemini"), /Key invalidated/);
 });
+
+
+test("native vault initialization is owner-scoped and never overwrites an existing payload", async () => {
+  const { initializeOrUnlockProviderBrainVault } = await import("./provider-brain-native-vault.ts");
+  const files = new Map<string, string>();
+  const store = {
+    read: async (id: string) => {
+      const value = files.get(id);
+      if (value === undefined) throw new Error("Provider vault does not exist.");
+      return value;
+    },
+    write: async (id: string, value: string) => { files.set(id, value); },
+    remove: async (id: string) => { files.delete(id); },
+  };
+  const first = await initializeOrUnlockProviderBrainVault(store, "owner-a", () => 1_700_000_000_000);
+  assert.equal(first.created, true);
+  const saved = files.get(first.providerId);
+  const second = await initializeOrUnlockProviderBrainVault(store, "owner-a", () => 1_800_000_000_000);
+  assert.equal(second.created, false);
+  assert.equal(files.get(first.providerId), saved);
+  const other = await initializeOrUnlockProviderBrainVault(store, "owner-b", () => 1_700_000_000_000);
+  assert.notEqual(other.providerId, first.providerId);
+});
+
+test("native vault initialization preserves corrupt or authentication-blocked vaults", async () => {
+  const { initializeOrUnlockProviderBrainVault } = await import("./provider-brain-native-vault.ts");
+  let writes = 0;
+  const store = {
+    read: async () => { throw new Error("Device authentication failed."); },
+    write: async () => { writes++; },
+    remove: async () => {},
+  };
+  await assert.rejects(initializeOrUnlockProviderBrainVault(store, "owner-a"));
+  assert.equal(writes, 0);
+});
