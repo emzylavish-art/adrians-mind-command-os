@@ -123,3 +123,10 @@ No merge, production deployment, live provider call, production database mutatio
 - Exact head: `cf3cb42c0da7a36b3df906b9cd680ef9bce65034`.
 - Exact-head Agent team/REA #1047, production verification #2045 and candidate browser fixtures #1737 all completed successfully.
 - PR #123 is explicitly stacked on this branch and adds resource ceilings/worker I/O follow-up. Verify combined ancestry and exact-head tests before any integration. No merge/deployment.
+
+### Verified batch: Hyperbrowser, provider routing and Command Nexus continuation
+- PR: #102 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/102
+- Exact head: `8ce0c48f1dc132af79f2546c365290ec0f7647cb`; compare reports 841 commits ahead of `main`, 0 behind, 249 changed files.
+- Exact-head production verification #1909, candidate browser fixtures #1596, Agent team/REA #957, Tool Registry Validation #651 and voice-clone-server contract #527 all passed. Production verification included repo-gates, all four unit shards, script tests, typecheck, build, migration rehearsal, lint report, interface inventory and dependency diagnostic. Chromium owner/browser fixtures, transitions, WebKit and zoom passed.
+- Remaining genuine dependencies: Persistence Mode lacks authoritative spend ledger/cap and enforcement APIs; external credentials, OpenClaw install, migrations 0038–0041 application, production auth/notification secrets, verified Vercel cron, physical-device tests, voice host/weights and IPv6 egress remain unverified. Synthetic browser fixtures are not production-provider evidence.
+- This 249-file, 841-commit branch is a large integration unit and must not be merged blindly. No merge/deployment.
