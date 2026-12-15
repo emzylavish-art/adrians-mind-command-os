@@ -67,6 +67,13 @@ test("cross-origin requests are blocked during visual inspection", () => {
   assert.match(audit, /route\.abort\("blockedbyclient"\)/);
 });
 
+test("visual audit records console, page, request and HTTP response failures", () => {
+  assert.match(audit, /page\.on\("pageerror"/);
+  assert.match(audit, /page\.on\("console"/);
+  assert.match(audit, /page\.on\("requestfailed"/);
+  assert.match(audit, /page\.on\("response"/);
+});
+
 test("Help destination matches the rendered Help center heading", () => {
   assert.match(destinations, /label: "Help", view: "help", more: true, heading: "Help center"/);
 });
