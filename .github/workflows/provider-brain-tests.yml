@@ -22,6 +22,7 @@ on:
       - "src/components/mind/provider-brain-native-vault-settings.tsx"
       - "src/components/mind/ai-provider-connections.tsx"
       - "src/routes/api/mind/provider-brain-vault.ts"
+      - "src/routeTree.gen.ts"
       - "native/ios/ProviderBrainVault/**"
       - "native/ios/AdriansMindOSApp/**"
       - "native/android/ProviderBrainVault/**"
