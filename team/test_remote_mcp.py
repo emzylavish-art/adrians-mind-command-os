@@ -164,5 +164,33 @@ class RemoteMCPConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid tool descriptor"):
                 remote_mcp.list_tools("demo")
 
+
+    def test_post_rejects_oversized_request_before_network_dispatch(self):
+        payload = {"data": "x" * remote_mcp.MAX_REQUEST_BYTES}
+        with patch.object(remote_mcp.urllib.request, "build_opener") as opener:
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "request exceeded"):
+                remote_mcp._post("https://example.com/mcp", None, payload)
+            opener.assert_not_called()
+
+    def test_call_rejects_oversized_arguments_before_remote_discovery(self):
+        with patch.object(remote_mcp, "_server") as server:
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "arguments exceeded"):
+                remote_mcp.call_tool("demo", "read", {"data": "x" * remote_mcp.MAX_ARGUMENT_BYTES})
+            server.assert_not_called()
+
+    def test_tools_list_rejects_excessive_tool_count(self):
+        descriptor = self._descriptor()
+        tools = [dict(descriptor, name=f"read_{index}") for index in range(remote_mcp.MAX_TOOL_COUNT + 1)]
+        with patch.object(remote_mcp, "_rpc", side_effect=[{"ok": True}, {"tools": tools}]), patch.object(remote_mcp, "_post"):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "tool limit"):
+                remote_mcp._remote_tools("https://example.com/mcp", None, 5)
+
+    def test_tools_list_rejects_aggregate_descriptor_growth(self):
+        descriptor = self._descriptor(description="x" * 9_000)
+        tools = [dict(descriptor, name=f"read_{index}") for index in range(230)]
+        with patch.object(remote_mcp, "_rpc", side_effect=[{"ok": True}, {"tools": tools}]), patch.object(remote_mcp, "_post"):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "aggregate limit"):
+                remote_mcp._remote_tools("https://example.com/mcp", None, 5)
+
 if __name__ == "__main__":
     unittest.main()
