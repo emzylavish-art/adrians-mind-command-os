@@ -1201,28 +1201,43 @@ export async function verifyAndApplyDiff(input: {
   const now = input.now ?? Date.now();
   const context: DiffVerifierInput = { files: input.files, repositoryFiles: input.repositoryFiles, testCommand: input.testCommand, workspace: input.workspace };
   const deadLetter = (verification: ShadowVerification, rawResponse: Record<string, unknown>) => input.deadLetters.enqueue({
-    task: input.task,
-    providerUsed: input.providerId,
-    capabilityMapSnapshot: input.capabilityMap,
-    failureType: "unknown",
-    policyVersion: input.task.policyVersion,
-    rawResponse: { diff: input.files, verification, ...rawResponse },
-    lastSuccessfulProbe: input.capabilityMap,
+    task: input.task, providerUsed: input.providerId, capabilityMapSnapshot: input.capabilityMap,
+    failureType: "unknown", policyVersion: input.task.policyVersion,
+    rawResponse: { diff: input.files, verification, ...rawResponse }, lastSuccessfulProbe: input.capabilityMap,
   });
-  const apply = async (): Promise<void> => input.workspace.applyToWorkingCopy(input.files);
-
-  if (!input.realVerifier) {
-    const shadow = await input.shadow.verify(context);
-    if (shadow.status === "fail") {
-      deadLetter(shadow, { verifier: "shadow" });
-      return { status: "failed", verification: shadow, shadowVerification: shadow, permittedTargets: [] };
-    }
-    try { await apply(); }
+  const unavailable = (kind: string, error: unknown): ShadowVerification => ({
+    status: "unverified",
+    checks: { [kind]: "unverified" },
+    reason: `${kind} verifier is unavailable.`,
+    diagnostics: [error instanceof Error ? error.message : "Verifier did not return a result."],
+    releaseClass: "provisional",
+  });
+  const apply = async (): Promise<ShadowVerification | null> => {
+    try { await input.workspace.applyToWorkingCopy(input.files); return null; }
     catch (error) {
       const failed: ShadowVerification = { status: "fail", checks: { workspace: "fail" }, reason: "Working-copy application failed.", diagnostics: [error instanceof Error ? error.message : "Unknown working-copy error"], releaseClass: "blocked" };
+      try { await input.workspace.discardWorkingCopy(); } catch (discardError) {
+        failed.diagnostics.push(`Working-copy cleanup also failed: ${discardError instanceof Error ? discardError.message : "unknown cleanup error"}`);
+      }
       deadLetter(failed, { verifier: "workspace-apply" });
-      return { status: "failed", verification: failed, shadowVerification: shadow, permittedTargets: [] };
+      return failed;
     }
+  };
+  const failedResult = (verification: ShadowVerification, shadowVerification?: ShadowVerification, realVerification?: ShadowVerification) => ({
+    status: "failed" as const, verification, ...(shadowVerification ? { shadowVerification } : {}),
+    ...(realVerification ? { realVerification } : {}), testOutput: verification.diagnostics.join("\n"), permittedTargets: [] as Array<"local" | "staging">,
+  });
+
+  if (!input.realVerifier) {
+    let shadow: ShadowVerification;
+    try { shadow = await input.shadow.verify(context); }
+    catch (error) { shadow = unavailable("shadow", error); }
+    if (shadow.status === "fail") {
+      deadLetter(shadow, { verifier: "shadow" });
+      return failedResult(shadow, shadow);
+    }
+    const applyFailure = await apply();
+    if (applyFailure) return failedResult(applyFailure, shadow);
     if (shadow.status === "unverified") {
       input.reviewLedger.register(input.task.id, "unverified-complete", now);
       return { status: "unverified-complete", verification: shadow, shadowVerification: shadow, permittedTargets: ["local", "staging"] };
@@ -1231,48 +1246,62 @@ export async function verifyAndApplyDiff(input: {
     return { status: "provisional-complete", verification: shadow, shadowVerification: shadow, permittedTargets: ["local", "staging"] };
   }
 
-  try { await apply(); }
-  catch (error) {
-    const failed: ShadowVerification = { status: "fail", checks: { workspace: "fail" }, reason: "Working-copy application failed.", diagnostics: [error instanceof Error ? error.message : "Unknown working-copy error"], releaseClass: "blocked" };
-    deadLetter(failed, { verifier: "workspace-apply" });
-    return { status: "failed", verification: failed, permittedTargets: [] };
-  }
+  const applyFailure = await apply();
+  if (applyFailure) return failedResult(applyFailure);
 
   let shadow: ShadowVerification;
   let real: ShadowVerification;
   if (input.transitionTracker.readyToDemote(now)) {
-    shadow = await input.shadow.verify(context);
+    try { shadow = await input.shadow.verify(context); }
+    catch (error) { shadow = unavailable("shadow", error); }
     if (shadow.status === "fail") {
-      await input.workspace.discardWorkingCopy();
+      try { await input.workspace.discardWorkingCopy(); } catch (error) { shadow.diagnostics.push(`Working-copy cleanup failed: ${error instanceof Error ? error.message : "unknown cleanup error"}`); }
       deadLetter(shadow, { verifier: "shadow-prefilter" });
-      return { status: "failed", verification: shadow, shadowVerification: shadow, permittedTargets: [] };
+      return failedResult(shadow, shadow);
     }
-    real = await input.realVerifier.verify(context);
+    try { real = await input.realVerifier.verify(context); }
+    catch (error) {
+      input.audit.append({ taskId: input.task.id, providerId: input.providerId, kind: "real-verifier-unavailable", payload: { reason: error instanceof Error ? error.message : "unknown verifier error" } });
+      const status = shadow.status === "pass" ? "provisional-complete" : "unverified-complete";
+      input.reviewLedger.register(input.task.id, status, now);
+      return { status, verification: shadow, shadowVerification: shadow, permittedTargets: ["local", "staging"] };
+    }
   } else {
-    [shadow, real] = await Promise.all([input.shadow.verify(context), input.realVerifier.verify(context)]);
+    const [shadowResult, realResult] = await Promise.allSettled([input.shadow.verify(context), input.realVerifier.verify(context)]);
+    shadow = shadowResult.status === "fulfilled" ? shadowResult.value : unavailable("shadow", shadowResult.reason);
+    real = realResult.status === "fulfilled" ? realResult.value : unavailable("real", realResult.reason);
+    if (realResult.status === "rejected") {
+      input.audit.append({ taskId: input.task.id, providerId: input.providerId, kind: "real-verifier-unavailable", payload: { reason: real.diagnostics[0] } });
+      if (shadow.status === "fail") {
+        try { await input.workspace.discardWorkingCopy(); } catch (error) { shadow.diagnostics.push(`Working-copy cleanup failed: ${error instanceof Error ? error.message : "unknown cleanup error"}`); }
+        deadLetter(shadow, { verifier: "shadow", realVerifier: "unavailable" });
+        return failedResult(shadow, shadow, real);
+      }
+      const status = shadow.status === "pass" ? "provisional-complete" : "unverified-complete";
+      input.reviewLedger.register(input.task.id, status, now);
+      return { status, verification: shadow, shadowVerification: shadow, realVerification: real, permittedTargets: ["local", "staging"] };
+    }
     const comparison = input.transitionTracker.recordComparison(shadow, real, now);
     if (comparison.shadowMiss) input.audit.append({
-      taskId: input.task.id,
-      providerId: input.providerId,
-      kind: "shadow-miss",
+      taskId: input.task.id, providerId: input.providerId, kind: "shadow-miss",
       payload: { shadowStatus: shadow.status, realStatus: real.status, agreementRate: comparison.agreementRate, timestamp: now },
       pinned: true,
     });
   }
 
-  if (real.status === "fail") {
-    await input.workspace.discardWorkingCopy();
-    deadLetter(real, { verifier: "real", shadowVerification: shadow });
-    return { status: "failed", verification: real, shadowVerification: shadow, realVerification: real, testOutput: real.diagnostics.join("\n"), permittedTargets: [] };
+  if (real.status === "fail" || (real.status === "unverified" && shadow.status === "fail")) {
+    try { await input.workspace.discardWorkingCopy(); } catch (error) { real.diagnostics.push(`Working-copy cleanup failed: ${error instanceof Error ? error.message : "unknown cleanup error"}`); }
+    deadLetter(real.status === "fail" ? real : shadow, { verifier: "real", shadowVerification: shadow, realVerification: real });
+    return failedResult(real.status === "fail" ? real : shadow, shadow, real);
   }
   if (real.status === "unverified") {
-    input.reviewLedger.register(input.task.id, "unverified-complete", now);
-    return { status: "unverified-complete", verification: real, shadowVerification: shadow, realVerification: real, permittedTargets: ["local", "staging"] };
+    const status = shadow.status === "pass" ? "provisional-complete" : "unverified-complete";
+    input.reviewLedger.register(input.task.id, status, now);
+    return { status, verification: real, shadowVerification: shadow, realVerification: real, permittedTargets: ["local", "staging"] };
   }
   input.reviewLedger.register(input.task.id, "green-verified", now);
   return { status: "green-verified", verification: real, shadowVerification: shadow, realVerification: real, testOutput: real.diagnostics.join("\n"), permittedTargets: ["local", "staging"] };
 }
-
 
 export interface ProvisionalReviewRecord {
   taskId: string;
