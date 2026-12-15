@@ -5,6 +5,8 @@ on:
     branches: ["feat/provider-brain-blueprint"]
     paths:
       - "src/lib/mind/provider-brain.ts"
+      - "src/lib/mind/provider-brain-argon2id.ts"
+      - "src/lib/mind/provider-brain-argon2id.test.ts"
       - "src/lib/mind/provider-brain.test.ts"
       - "src/lib/mind/provider-brain-persistence.ts"
       - "src/lib/mind/provider-brain-persistence.test.ts"
@@ -15,6 +17,7 @@ on:
       - "src/lib/mind/provider-brain-native-vault.ts"
       - "src/lib/mind/provider-brain-native-vault.test.ts"
       - "src/lib/mind/provider-brain-desktop-vault.server.ts"
+      - "src/routes/api/mind/provider-brain-vault.ts"
       - "src/components/mind/provider-brain-native-vault-settings.tsx"
       - "src/components/mind/ai-provider-connections.tsx"
       - "src/routes/api/mind/provider-brain-vault.ts"
@@ -72,9 +75,9 @@ jobs:
       - name: Typecheck the complete application
         run: npm run typecheck
       - name: Lint provider-brain runtime and tests
-        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.ts src/lib/mind/provider-brain-native-vault.test.ts src/lib/mind/provider-brain-desktop-vault.server.ts src/components/mind/provider-brain-native-vault-settings.tsx src/components/mind/ai-provider-connections.tsx
+        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain-argon2id.ts src/lib/mind/provider-brain-argon2id.test.ts src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.ts src/lib/mind/provider-brain-native-vault.test.ts src/lib/mind/provider-brain-desktop-vault.server.ts src/components/mind/provider-brain-native-vault-settings.tsx src/components/mind/ai-provider-connections.tsx
       - name: Run provider-brain dry-run regression suite
-        run: node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.test.ts
+        run: node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-argon2id.test.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.test.ts
       - name: Run the complete repository test suite
         run: npm test
       - name: Build the application without deployment
