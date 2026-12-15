@@ -281,14 +281,14 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
         <span>Publisher directory</span><span>MCP Registry</span><span>OpenAPI catalog</span><span>Pipedream components</span><span>NPM packages</span>
       </div>
     </header>
-    <div className="integration-source-tabs flex min-w-0 gap-2 overflow-x-auto pb-1" role="group" aria-label="Browse connector sources">
+    <div className="integration-source-tabs flex min-w-0 flex-wrap items-center gap-2 pb-1" role="group" aria-label="Browse connector sources">
       {(["All", "Featured", "MCP servers", "New & updated", "API directory", "Component library", "Public packages"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
-        className={`shrink-0 min-h-11 rounded-full border border-line px-3 text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}
+        className={`min-w-0 min-h-11 whitespace-normal rounded-full border border-line px-3 py-2 text-center text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}
     </div>
     {(mode === "Featured" || mode === "All") && <section className="space-y-3" aria-label="Featured connections">
       <h4 className="font-semibold">Featured apps</h4>
-      <div role="group" aria-label="App categories" className="integration-category-rail flex min-w-0 flex-nowrap gap-2 overflow-x-auto pb-1">
-        {categories.map(name => <button type="button" key={name} aria-pressed={category === name} className={`min-h-11 shrink-0 rounded-full border border-line px-3 text-sm ${category === name ? "bg-accent text-accent-ink" : ""}`} onClick={() => setCategory(name)}>{name}</button>)}
+      <div role="group" aria-label="App categories" className="integration-category-rail flex min-w-0 flex-wrap items-center gap-2 pb-1">
+        {categories.map(name => <button type="button" key={name} aria-pressed={category === name} className={`min-w-0 min-h-11 whitespace-normal rounded-full border border-line px-3 py-2 text-center text-sm ${category === name ? "bg-accent text-accent-ink" : ""}`} onClick={() => setCategory(name)}>{name}</button>)}
       </div>
       <div className="connector-catalog-grid">
         {featured.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 flex-col items-start gap-3">
