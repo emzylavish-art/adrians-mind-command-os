@@ -71,7 +71,12 @@ test("AMOS-ORCH-001 known-unsent model outcome retains pause until review", () =
   assert.equal(claimFleetModelStep(completed, f.id, "fixture-retry", later).ok, false);
   const resumed = resumeRun(completed, f.id);
   assert.equal(f.row(resumed).state, "queued");
-  assert.equal(claimFleetModelStep(resumed, f.id, "fixture-retry", later).ok, true);
+  // A resumed model step requires a newly reviewed, one-use owner grant.
+  const retryRequested = tickFleet(resumed, { now: later, workerId: "fixture-retry" });
+  const retryApproval = f.row(retryRequested).pendingApproval;
+  assert.ok(retryApproval, "Resuming must request a fresh exact model-step approval.");
+  const retryApproved = approveRunAction(retryRequested, f.id, retryApproval.id, later);
+  assert.equal(claimFleetModelStep(retryApproved, f.id, "fixture-retry", later).ok, true);
 });
 
 test("AMOS-ORCH-001 wrong operation, cancellation and normal completion keep their original behavior", () => {
