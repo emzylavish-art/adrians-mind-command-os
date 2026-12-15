@@ -1200,11 +1200,18 @@ export async function verifyAndApplyDiff(input: {
 }): Promise<{ status: "green-verified" | "provisional-complete" | "unverified-complete" | "failed"; verification: ShadowVerification; shadowVerification?: ShadowVerification; realVerification?: ShadowVerification; testOutput?: string; permittedTargets: Array<"local" | "staging"> }> {
   const now = input.now ?? Date.now();
   const context: DiffVerifierInput = { files: input.files, repositoryFiles: input.repositoryFiles, testCommand: input.testCommand, workspace: input.workspace };
-  const deadLetter = (verification: ShadowVerification, rawResponse: Record<string, unknown>) => input.deadLetters.enqueue({
-    task: input.task, providerUsed: input.providerId, capabilityMapSnapshot: input.capabilityMap,
-    failureType: "unknown", policyVersion: input.task.policyVersion,
-    rawResponse: { diff: input.files, verification, ...rawResponse }, lastSuccessfulProbe: input.capabilityMap,
-  });
+  const deadLetter = (verification: ShadowVerification, rawResponse: Record<string, unknown>) => {
+    input.audit.append({
+      taskId: input.task.id, providerId: input.providerId, kind: "diff-verification-failed",
+      payload: { reason: verification.reason, diagnostics: verification.diagnostics, verifier: rawResponse.verifier, diffSha256: createHash("sha256").update(JSON.stringify(input.files)).digest("hex") },
+      pinned: true,
+    });
+    return input.deadLetters.enqueue({
+      task: input.task, providerUsed: input.providerId, capabilityMapSnapshot: input.capabilityMap,
+      failureType: "unknown", policyVersion: input.task.policyVersion,
+      rawResponse: { diff: input.files, verification, ...rawResponse }, lastSuccessfulProbe: input.capabilityMap,
+    });
+  };
   const unavailable = (kind: string, error: unknown): ShadowVerification => ({
     status: "unverified",
     checks: { [kind]: "unverified" },
@@ -1695,7 +1702,17 @@ export class ProviderBrainRuntime {
     this.verifierTransition = new VerifierTransitionTracker();
   }
   async tickReviewNotifications(delivery: ProvisionalReviewNotificationDelivery, now = Date.now()) {
-    return this.reviewNotifications.tick(delivery, now);
+    const result = await this.reviewNotifications.tick(delivery, now);
+    if (result.digestsSent || result.escalationsSent) this.audit.append({
+      kind: "provisional-review-notifications-delivered",
+      payload: { digestsSent: result.digestsSent, escalationsSent: result.escalationsSent, timestamp: now },
+    });
+    for (const failure of result.failures) this.audit.append({
+      kind: "provisional-review-notification-failed",
+      payload: { reason: failure, timestamp: now },
+      pinned: true,
+    });
+    return result;
   }
   async wakeAll(): Promise<Array<{ providerId: string; state: BrainSessionState; failureType: BrainFailureType }>> {
     return Promise.all(this.brains.map(async brain => {
