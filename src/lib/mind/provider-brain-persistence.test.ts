@@ -96,7 +96,7 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     assert.equal(second.router.deadLetters.list().length, 1);
     assert.equal(second.router.approvals.exportState().length, 1);
     assert.equal(second.scheduler.list().length, 1);
-    assert.equal(second.audit.replay(undefined as unknown as string).length, 0);
+    assert.ok(second.audit.exportCompressed().byteLength > 0);
     assert.equal(second.killSwitch.active, true);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
