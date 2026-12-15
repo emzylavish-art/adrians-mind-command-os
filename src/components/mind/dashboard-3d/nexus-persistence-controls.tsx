@@ -29,7 +29,7 @@ async function requestDispatchPolicy(method: "GET" | "POST", body?: { paused: bo
 }
 
 /** Owner-scoped preferences plus the existing durable provider-dispatch pause control. */
-export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = false }: { ownerId: string; onOpenSafety: () => void; compact?: boolean }) {
+export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = false, includeFinancialControls = true }: { ownerId: string; onOpenSafety: () => void; compact?: boolean; includeFinancialControls?: boolean }) {
   const [preferences, setPreferences] = useState<Preferences>(defaults);
   const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
   const [policy, setPolicy] = useState<DispatchPolicy | null>(null);
@@ -130,6 +130,6 @@ export function NexusPersistenceControls({ ownerId, onOpenSafety, compact = fals
     <p className="nexus-micro" role="status">{policy ? policy.usedToday + " / " + policy.dailyLimit + " requests reserved today" : "Account dispatch policy unverified."} {policyNotice ? (policy?.paused ? "Dispatch paused." : "Dispatch resumed.") : ""} {preferencesNotice}</p>
     <p className="nexus-micro nexus-persistence-disclaimer">Cadence and duration are local preferences, not scheduler enforcement.</p>
   </section>;
-  const controls = <>{compact ? compactPanel : fullPanel}<FinancialControls compact={compact} ownerId={ownerId} /></>;
+  const controls = <>{compact ? compactPanel : fullPanel}{includeFinancialControls ? <FinancialControls compact={compact} ownerId={ownerId} /> : null}</>;
   return compact ? <div className="nexus-root nexus-persistence-compact">{controls}</div> : controls;
 }
