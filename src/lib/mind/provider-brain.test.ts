@@ -314,6 +314,7 @@ test("router requires one-use owner-bound approval and records provider failures
   assert.ok(approvalRequest.approvalId);
   assert.equal((await router.dispatch({ ...consequential, ownerId: "other-owner" }, { approvalId: approvalRequest.approvalId })).status, "blocked");
   assert.equal(router.resolveApproval(approvalRequest.approvalId!, "approve").status, "approved");
+  assert.equal((await router.dispatch({ ...consequential, metadata: { tools: [{ name: "different-action" }] } }, { approvalId: approvalRequest.approvalId })).status, "approval_required", "approval is bound to the full task metadata");
   assert.equal((await router.dispatch(consequential, { approvalId: approvalRequest.approvalId })).status, "completed");
   assert.equal((await router.dispatch(consequential, { approvalId: approvalRequest.approvalId })).status, "approval_required", "approval receipt is one-use");
 
