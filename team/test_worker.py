@@ -69,6 +69,13 @@ class WorkerTests(unittest.TestCase):
                     worker.execute(payload, heartbeat_interval=1, timeout_seconds=1)
             self.assertLess(worker.time.monotonic() - started, 4)
 
+    def test_execute_rejects_deeply_nested_runner_response(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner_path = self._runner(tmp, "import sys\\nsys.stdin.read()\\nsys.stdout.write('{\\\"nested\\\":' * 1_500 + '0' + '}' * 1_500)\\n")
+            with patch.object(worker, "RUNNER", runner_path):
+                with self.assertRaisesRegex(RuntimeError, "excessively nested"):
+                    worker.execute({"operation": "invoke"}, timeout_seconds=3)
+
     def test_execute_rejects_unbounded_stdout_and_terminates_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             runner_path = self._runner(tmp, "import sys\nsys.stdin.read()\nsys.stdout.write('x' * 200000)\nsys.stdout.flush()\n")
