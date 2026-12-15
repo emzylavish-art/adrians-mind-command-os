@@ -61,7 +61,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_execute_deadline_applies_while_child_does_not_read_stdin(self):
         with tempfile.TemporaryDirectory() as tmp:
-            runner_path = self._runner(tmp, "import time\\ntime.sleep(5)\\n")
+            runner_path = self._runner(tmp, "import time\ntime.sleep(5)\n")
             payload = {"operation": "invoke", "input": {"data": "x" * 900_000}}
             started = worker.time.monotonic()
             with patch.object(worker, "RUNNER", runner_path):
