@@ -19,17 +19,17 @@ import { AppearanceSettings, KeyboardSettings, ModeInstructionsSettings, SendKey
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ComposerQueue } from "./chat-pane";
+import { ChatPane, ComposerQueue, StagedTextActions } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
-import { stamp, PRODUCT_LOGO, LONG_TEXT_PASTE_THRESHOLD, stageLongTextPaste, exportLongTextFile, captureAndStageLongTextPaste, exportStagedLongText, type LongTextExportFormat } from "./chat-presentation";
+import { stamp, PRODUCT_LOGO } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
 import { useViewScrollPosition } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
-import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES, MAX_CHAT_MESSAGE_TEXT_CHARS } from "@/lib/mind/knowledge";
+import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES, MAX_CHAT_MESSAGE_TEXT_CHARS, LONG_TEXT_PASTE_THRESHOLD, captureAndStageLongTextPaste, exportStagedLongText } from "@/lib/mind/knowledge";
 import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
 import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
@@ -3962,14 +3962,6 @@ ${message.content}`;
     setWs((prev) => pushAudit(prev, "export_chat", active.id, packed.filename));
   }
 
-  function captureLongTextPaste(text: string): boolean {
-    return captureAndStageLongTextPaste(text, staged, (file) => setStaged(file), setError, setNotice);
-  }
-
-  function exportStaged(format: LongTextExportFormat): void {
-    void exportStagedLongText(staged, format, setError, setNotice);
-  }
-
   function runLookup(query: string) {
     const steps = [
       { id: "projects", tool: "list_projects" as const },
@@ -7745,7 +7737,7 @@ ${message.content}`;
                     onChange={(event) => setDraft(event.target.value)}
                     onPaste={(event) => {
                       const pasted = event.clipboardData?.getData("text/plain") ?? "";
-                      if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && captureLongTextPaste(pasted)) event.preventDefault();
+                      if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && captureAndStageLongTextPaste(pasted, staged, (file) => setStaged(file), setError, setNotice)) event.preventDefault();
                     }}
                     onKeyDown={(event) => {
                       if (submitOnKey(event.nativeEvent, interfaceSettings.prefs.sendKey)) {
@@ -7769,14 +7761,12 @@ ${message.content}`;
                     <p className="composer-notice attachment-feedback mt-2 text-sm text-muted" role="status" data-testid="composer-notice">{presentVoiceCopy(notice)}</p>
                   ) : null}
                   {staged && (
-                    <div className="attachment-feedback flex flex-wrap items-center gap-2 text-xs text-muted">
-                      <span>Attached: {staged.name}</span>
-                      <button type="button" className="min-h-11 text-accent" onClick={() => void exportStaged("txt")}>TXT</button>
-                      <button type="button" className="min-h-11 text-accent" onClick={() => void exportStaged("pdf")}>PDF</button>
-                      <button type="button" className="min-h-11 text-accent" onClick={() => void exportStaged("copy")}>Copy</button>
-                      <button type="button" className="min-h-11 text-accent" onClick={() => void exportStaged("code")}>Code</button>
-                      <button type="button" className="min-h-11 text-accent" onClick={() => { setStaged(null); setNotice(null); }}>Remove attachment</button>
-                    </div>
+                    <StagedTextActions
+                      name={staged.name}
+                      label="Attached:"
+                      onExport={(format) => void exportStagedLongText(staged, format, setError, setNotice)}
+                      onRemove={() => { setStaged(null); setNotice(null); }}
+                    />
                   )}
                   <div className="composer-toolbar mt-2 flex flex-wrap items-center gap-2">
                     <ComposerMore testId="home-composer-more-menu" onOpen={() => { setContextOpen(false); setToolsOpen(false); }}>
@@ -8147,8 +8137,8 @@ ${message.content}`;
               onRegenerate={regenerate}
               onRetry={retryLast}
               onExport={exportActive}
-              onExportStaged={(format) => void exportStaged(format)}
-              onCaptureLongTextPaste={captureLongTextPaste}
+              onExportStaged={(format) => void exportStagedLongText(staged, format, setError, setNotice)}
+              onCaptureLongTextPaste={(text) => captureAndStageLongTextPaste(text, staged, (file) => setStaged(file), setError, setNotice)}
               onDelete={() => {
                 if (!active) return;
                 requestProtected("delete", `delete-chat:${active.id}`, `Delete “${active.title}”`, "The transcript is removed. Saved notes stay until you delete them.", "Approve delete", () => {
