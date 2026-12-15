@@ -17,6 +17,7 @@ test("simulateWorkspaceTwin computes counterfactual diff without mutating input 
       {
         id: "s1", name: "Tight poller", agentId: "a1", intervalMinutes: 5,
         nextRunAt: "2026-12-15T12:00:00.000Z", lastRunAt: null, enabled: true, lastError: "", overlapPolicy: "wait" as const,
+        timeZone: "UTC", clockHour: null, clockMinute: null, leaseWorker: null, leaseUntil: null, lastStatus: "" as const,
       },
     ],
   };
@@ -51,7 +52,10 @@ test("simulateWorkspaceTwin projects token usage only with >= 3 actual receipts 
     ...emptyWorkspace(),
     usage: [mkUsage("u1", 600, 400), mkUsage("u2", 700, 300), mkUsage("u3", 500, 500)],
     schedules: [
-      { id: "s1", name: "Hourly digest", agentId: null, intervalMinutes: 60, nextRunAt: "2026-12-15T12:00:00.000Z", lastRunAt: null, enabled: true, lastError: "" },
+      {
+        id: "s1", name: "Hourly digest", agentId: null, intervalMinutes: 60, nextRunAt: "2026-12-15T12:00:00.000Z", lastRunAt: null, enabled: true, lastError: "",
+        timeZone: "UTC", clockHour: null, clockMinute: null, leaseWorker: null, leaseUntil: null, lastStatus: "" as const,
+      },
     ],
   };
 

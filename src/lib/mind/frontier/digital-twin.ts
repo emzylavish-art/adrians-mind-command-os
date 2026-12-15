@@ -117,6 +117,7 @@ function applyInterventions(ws: Workspace, interventions: readonly TwinIntervent
         id: item.id, name: item.name, agentId: item.agentId, intervalMinutes: interval,
         nextRunAt: "", lastRunAt: null, enabled: true, lastError: "",
         overlapPolicy: item.overlapPolicy ?? "wait",
+        timeZone: "UTC", clockHour: null, clockMinute: null, leaseWorker: null, leaseUntil: null, lastStatus: "",
       });
       applied++; continue;
     }

@@ -107,6 +107,12 @@ test("buildWorkspaceKnowledgeGraph links entities, excludes temporary chats, and
         lastRunAt: null,
         enabled: true,
         lastError: "",
+        timeZone: "UTC",
+        clockHour: null,
+        clockMinute: null,
+        leaseWorker: null,
+        leaseUntil: null,
+        lastStatus: "" as const,
       },
     ],
   };
