@@ -93,3 +93,22 @@ No merge, production deployment, live provider call, production database mutatio
 - Exact-head checks all passed: APEX engineering gate #70, Tool Registry Validation #621, Agent team/REA #891, production verification #1710 and candidate browser fixtures #1376.
 - Includes portable APEX skill discovery, mandatory root/host instructions, V3 autonomous execution/anti-loop protocol injection into engineering agent prompts, and regression/CI validation.
 - Boundary: this makes repository-aware agents discover and receive the skill; it cannot force unrelated hosted chatbots or direct runtimes to load it globally. No merge/deployment.
+
+### Verified batch: 140-profile Style Library
+- PR: #113 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/113
+- Exact head: `c67ee59bdfa6fd0368fbcda0259ceee90a029e58`.
+- Exact-head production verification #2023: all 11 jobs passed (build, typecheck, script/unit tests, migration rehearsal, dependency diagnostic and interface inventory).
+- Exact-head candidate browser fixtures #1715: Chromium, transitions, WebKit and 200% zoom all passed.
+- Scope remains presentation/style selection and owner-scoped preferences; style profiles do not grant permissions. No merge/deployment.
+
+### Verified batch: voice model catalogue and opt-in speech fallback
+- PR: #115 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/115
+- Exact head: `ab7ede76441e18c4b9fb6e6c238f221543f441f0`.
+- Exact-head production verification #1963: all 11 jobs passed. Candidate browser fixtures #1655: Chromium, transitions, WebKit and 200% zoom all passed. Tool Registry Validation #661 passed.
+- Models remain read-only catalogue entries; no downloads, provider activation or default changes. Browser fallback remains owner-opt-in. No merge/deployment.
+
+### Verified with browser limitation: Command Nexus dashboard and financial controls
+- PR: #105 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/105
+- Exact head: `731100dff6cefb370b9102a4208d41aab2b829ee`.
+- Exact-head production verification #2055: all 11 jobs passed.
+- Candidate browser run #1755 was cancelled for transitions; other jobs completed (Chromium, WebKit and zoom passed). Full browser verification is incomplete. Keep separate from PR #102 because dashboard overlap and conflict risk are documented; do not merge/stack blindly.
