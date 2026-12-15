@@ -17,6 +17,8 @@ import threading
 import time
 from pathlib import Path
 
+from json_bounds import validate_json_depth
+
 ROOT = Path(__file__).resolve().parents[1]
 QUEUE = ROOT / "team" / "queue.py"
 RUNNER = ROOT / "team" / "runner.py"
@@ -91,6 +93,7 @@ def execute(request, heartbeat=None, heartbeat_interval=30, timeout_seconds=900)
     if not isinstance(heartbeat_interval, (int, float)) or isinstance(heartbeat_interval, bool) or heartbeat_interval <= 0:
         raise ValueError("heartbeat_interval must be positive")
     try:
+        validate_json_depth(request, "Runner request")
         input_bytes = json.dumps(request, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (TypeError, ValueError, UnicodeError, RecursionError):
         raise ValueError("Runner request must contain valid JSON data.") from None
