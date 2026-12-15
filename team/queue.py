@@ -12,6 +12,8 @@ import time
 import uuid
 from pathlib import Path
 
+from json_bounds import validate_json_depth
+
 DEFAULT_DB = Path(__file__).resolve().parent / "queue.sqlite3"
 MAX_PAYLOAD_BYTES = 1_000_000
 MAX_RESULT_BYTES = 2_000_000
@@ -87,6 +89,7 @@ def connect(db_path):
 
 def _bounded_json(value, limit, label):
     try:
+        validate_json_depth(value, label)
         encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError, UnicodeError, RecursionError):
         raise ValueError(f"{label} must contain valid JSON data") from None
