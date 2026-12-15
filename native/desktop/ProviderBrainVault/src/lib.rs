@@ -8,6 +8,8 @@ use thiserror::Error;
 const SERVICE: &str = "com.adriansmindos.provider-vault";
 const MAX_PAYLOAD_BYTES: usize = 10 * 1024 * 1024;
 
+fn keyring_error(error: KeyringError) -> VaultError { VaultError::Credential(error.to_string()) }
+
 #[derive(Debug, Error)]
 pub enum VaultError {
     #[error("invalid provider identifier")]
@@ -37,7 +39,7 @@ pub trait VaultKeyProvider: Send + Sync {
 }
 
 /// Uses the OS-native credential store: macOS Keychain, Windows Credential Manager,
-/// and Linux Secret Service/keyutils. Failure to access the store is fail-closed.
+/// and Linux Secret Service. Failure to access the store is fail-closed.
 #[derive(Default)]
 pub struct OsKeyringKeyProvider;
 
