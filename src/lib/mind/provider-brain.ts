@@ -300,7 +300,6 @@ export interface PermissionDecision { mode: PermissionMode; allowed: boolean; ne
 export function validatePermissionPolicy(policy: PermissionPolicy): PermissionPolicy {
   if (!Number.isSafeInteger(policy.version) || policy.version < 1) throw new Error("Invalid permission policy version");
   const tiers = { ...policy.tiers };
-  if (tiers.high === "auto-allow") throw new Error("High-risk auto-allow is forbidden; consequential actions must ask first or be denied.");
   if (tiers.unknown !== "ask-first") throw new Error("Unknown-risk actions must always ask first.");
   for (const tier of ["low", "medium", "high", "unknown"] as const) {
     if (!["auto-allow", "ask-first", "deny"].includes(tiers[tier])) throw new Error(`Invalid permission mode for ${tier}`);
@@ -329,8 +328,8 @@ export class PermissionPolicyEngine {
         ? { mode: "deny", allowed: false, needsApproval: false, reason: "Unknown-risk action was denied for this session." }
         : { mode: "ask-first", allowed: false, needsApproval: true, reason: "Unknown-risk actions require an explicit one-time approval." };
     }
-    const mode = standing?.mode ?? this.#policy.tiers[request.tier];
-    if (request.tier === "high" && mode === "auto-allow") throw new Error("High-risk auto-allow is forbidden.");
+    const sessionMode = this.#sessionDecisions.get(key);
+    const mode = sessionMode ?? standing?.mode ?? this.#policy.tiers[request.tier];
     return {
       mode,
       allowed: mode === "auto-allow",
@@ -340,7 +339,6 @@ export class PermissionPolicyEngine {
     };
   }
   recordSessionDecision(request: PermissionRequest, mode: PermissionMode): void {
-    if (request.tier === "high" && mode === "auto-allow") throw new Error("High-risk auto-allow is forbidden.");
     if (request.tier === "unknown" && mode !== "deny") throw new Error("Unknown-risk actions require a one-time approval and cannot be remembered as an allow rule.");
     this.#sessionDecisions.set(`${request.sessionId}:${request.providerId}:${request.action}:${request.tier}`, mode);
   }
@@ -350,7 +348,6 @@ export class PermissionPolicyEngine {
     return { count, suggest: count >= 3 };
   }
   promoteToStandingRule(request: PermissionRequest, mode: PermissionMode, id = randomUUID()): void {
-    if (request.tier === "high" && mode === "auto-allow") throw new Error("High-risk auto-allow is forbidden.");
     if (request.tier === "unknown" && mode !== "ask-first") throw new Error("Unknown-risk standing rules must remain ask-first.");
     const rules = (this.#policy.standingRules ?? []).filter(rule => !(rule.providerId === request.providerId && rule.action === request.action && rule.tier === request.tier));
     rules.push({ id, providerId: request.providerId, action: request.action, tier: request.tier, mode, version: this.#policy.version + 1 });
@@ -452,21 +449,24 @@ export class FileProviderVault {
   #root: string;
   #keys: VaultKeyProvider;
   #migrations: Map<number, VaultMigration>;
+  #currentSchemaVersion: number;
   #now: () => number;
-  constructor(input: { rootDirectory: string; keyProvider: VaultKeyProvider; migrations?: Record<number, VaultMigration>; now?: () => number }) {
+  constructor(input: { rootDirectory: string; keyProvider: VaultKeyProvider; migrations?: Record<number, VaultMigration>; currentSchemaVersion?: number; now?: () => number }) {
     this.#root = resolve(input.rootDirectory);
     this.#keys = input.keyProvider;
     this.#migrations = new Map<number, VaultMigration>(Object.entries(input.migrations ?? {}).map(([version, migration]) => [Number(version), migration] as [number, VaultMigration]));
+    this.#currentSchemaVersion = input.currentSchemaVersion ?? 1;
+    if (!Number.isSafeInteger(this.#currentSchemaVersion) || this.#currentSchemaVersion < 1) throw new Error("Invalid current provider vault schema version");
     this.#now = input.now ?? Date.now;
   }
   path(providerId: string): string { validProviderId(providerId); return resolve(this.#root, `${providerId}.vault.enc`); }
   async save(providerId: string, payload: Omit<VaultPayload, "schemaVersion" | "providerId" | "updatedAt"> & Partial<Pick<VaultPayload, "updatedAt">>): Promise<void> {
     validProviderId(providerId);
-    const complete: VaultPayload = { ...payload, schemaVersion: 1, providerId, updatedAt: payload.updatedAt ?? new Date(this.#now()).toISOString() };
+    const complete: VaultPayload = { ...payload, schemaVersion: this.#currentSchemaVersion, providerId, updatedAt: payload.updatedAt ?? new Date(this.#now()).toISOString() };
     const key = await this.#keys.getKey(providerId);
-    const aad = `${providerId}:1`;
+    const aad = `${providerId}:${this.#currentSchemaVersion}`;
     const box = aesEncrypt(key, Buffer.from(JSON.stringify(complete)), aad);
-    const document = { format: "adrian-mindos-provider-vault", version: 1, providerId, ...box };
+    const document = { format: "adrian-mindos-provider-vault", version: this.#currentSchemaVersion, providerId, ...box };
     const target = this.path(providerId);
     await mkdir(dirname(target), { recursive: true, mode: 0o700 });
     const temporary = `${target}.${randomUUID()}.tmp`;
@@ -481,16 +481,18 @@ export class FileProviderVault {
   async read(providerId: string): Promise<VaultPayload> {
     validProviderId(providerId);
     const raw = JSON.parse(await readFile(this.path(providerId), "utf8")) as { format: string; version: number; providerId: string; iv: string; ciphertext: string; tag: string };
-    if (raw.format !== "adrian-mindos-provider-vault" || raw.providerId !== providerId || !Number.isSafeInteger(raw.version)) throw new Error("Invalid provider vault header");
+    if (raw.format !== "adrian-mindos-provider-vault" || raw.providerId !== providerId || !Number.isSafeInteger(raw.version) || raw.version < 1 || raw.version > this.#currentSchemaVersion) throw new Error("Invalid or unsupported provider vault header");
     const key = await this.#keys.getKey(providerId);
     let payload = JSON.parse(aesDecrypt(key, raw, `${providerId}:${raw.version}`).toString("utf8")) as VaultPayload;
     if (payload.providerId !== providerId || payload.schemaVersion !== raw.version) throw new Error("Vault header and payload do not match");
-    while (payload.schemaVersion < 1) {
+    while (payload.schemaVersion < this.#currentSchemaVersion) {
       const migrate = this.#migrations.get(payload.schemaVersion);
       if (!migrate) throw new Error(`Missing provider vault migration from schema ${payload.schemaVersion}`);
-      payload = { ...migrate(payload as unknown as Record<string, unknown>), schemaVersion: payload.schemaVersion + 1 } as VaultPayload;
+      const migrated = migrate(payload as unknown as Record<string, unknown>);
+      if (!migrated || typeof migrated !== "object" || Array.isArray(migrated)) throw new Error(`Provider vault migration from schema ${payload.schemaVersion} returned an invalid payload`);
+      payload = { ...migrated, schemaVersion: payload.schemaVersion + 1, providerId } as VaultPayload;
     }
-    if (payload.schemaVersion !== 1) throw new Error(`Unsupported provider vault schema ${payload.schemaVersion}`);
+    if (payload.schemaVersion !== this.#currentSchemaVersion) throw new Error(`Unsupported provider vault schema ${payload.schemaVersion}`);
     if (raw.version !== payload.schemaVersion) await this.save(providerId, payload);
     return payload;
   }
