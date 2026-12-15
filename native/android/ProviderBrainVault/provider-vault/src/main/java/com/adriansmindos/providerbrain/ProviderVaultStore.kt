@@ -42,7 +42,7 @@ class ProviderVaultStore(
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(providerId))
         cipher.updateAAD(aad(providerId))
-        val authenticated = authenticate(cipher, "Unlock Adrian's Mind OS to save the $providerId vault")
+        val authenticated = authenticate(cipher, "Unlock Adrian's Mind OS to save the $providerId vault") ?: throw IllegalStateException("Vault encryption was not authorized")
         val encrypted = authenticated.doFinal(plaintextJson)
         val document = JSONObject()
             .put("format", "adrian-mindos-provider-vault")
@@ -78,7 +78,7 @@ class ProviderVaultStore(
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(providerId), GCMParameterSpec(128, iv))
         cipher.updateAAD(aad(providerId))
-        return authenticate(cipher, "Unlock Adrian's Mind OS to open the $providerId vault").doFinal(ciphertext)
+        return (authenticate(cipher, "Unlock Adrian's Mind OS to open the $providerId vault") ?: throw IllegalStateException("Vault decryption was not authorized")).doFinal(ciphertext)
     }
 
     suspend fun remove(providerId: String) {
@@ -87,26 +87,29 @@ class ProviderVaultStore(
         file(providerId).takeIf { it.exists() }?.delete()
     }
 
-    private suspend fun authenticate(cipher: Cipher?, reason: String): Cipher {
+    private suspend fun authenticate(cipher: Cipher?, reason: String): Cipher? {
         val lockedUntil = preferences.getLong(LOCK_KEY, 0L)
         if (nowMillis() < lockedUntil) throw IllegalStateException("Provider vault locked until $lockedUntil")
+        val requireDeviceCredential = lockedUntil > 0L
+        val authenticators = if (requireDeviceCredential) {
+            androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        }
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Adrian's Mind OS")
             .setSubtitle(reason)
-            .setAllowedAuthenticators(
-                androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
+            .setAllowedAuthenticators(authenticators)
             .build()
 
         return suspendCancellableCoroutine { continuation ->
             val executor = activity.mainExecutor
-            val prompt = BiometricPrompt(activity, executor, object : BiometricPrompt.AuthenticationCallback() {
+            lateinit var prompt: BiometricPrompt
+            val callback = object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     preferences.edit().putInt(FAILURE_KEY, 0).remove(LOCK_KEY).apply()
-                    val resultCipher = result.cryptoObject?.cipher ?: cipher
-                    if (resultCipher == null) continuation.resume(Cipher.getInstance(TRANSFORMATION))
-                    else continuation.resume(resultCipher)
+                    continuation.resume(result.cryptoObject?.cipher)
                 }
 
                 override fun onAuthenticationFailed() {
@@ -115,13 +118,15 @@ class ProviderVaultStore(
                     if (failures >= 3) {
                         preferences.edit().putLong(LOCK_KEY, nowMillis() + 30 * 60 * 1000L).apply()
                         if (continuation.isActive) continuation.resumeWithException(IllegalStateException("Provider vault locked for thirty minutes"))
+                        prompt.cancelAuthentication()
                     }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     if (continuation.isActive) continuation.resumeWithException(IllegalStateException(errString.toString()))
                 }
-            })
+            }
+            prompt = BiometricPrompt(activity, executor, callback)
             if (cipher == null) prompt.authenticate(promptInfo)
             else prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
             continuation.invokeOnCancellation { prompt.cancelAuthentication() }
