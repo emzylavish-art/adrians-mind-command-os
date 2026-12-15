@@ -608,7 +608,9 @@ try {
   });
   await check(queuePage, "home-long-text-capture-export-and-remove", async () => {
     await queueContext.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    await navigate(queuePage, "/?section=command", "chat");
     const homeComposer = queuePage.getByTestId("home-command");
+    await homeComposer.waitFor({ state: "visible" });
     await homeComposer.fill("");
     const source = "<script>fixture must stay text-only</script>\nPrompt 🚀\n" + "Preserve whitespace, Unicode 🧠, and fenced-code markers ``` exactly.\n".repeat(260);
     assert.ok(source.length > 8_000);
