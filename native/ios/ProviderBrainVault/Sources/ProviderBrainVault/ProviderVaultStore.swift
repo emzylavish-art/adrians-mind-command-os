@@ -192,9 +192,9 @@ public final class ProviderVaultStore {
 
     public func read(providerID: String) async throws -> Data {
         guard Self.valid(providerID) else { throw ProviderVaultError.invalidProvider }
-        let context = try await authorizer.authorize(reason: "Authenticate to open the \(providerID) provider vault.")
         let target = fileURL(providerID)
         guard fileManager.fileExists(atPath: target.path) else { throw ProviderVaultError.fileMissing }
+        let context = try await authorizer.authorize(reason: "Authenticate to open the \(providerID) provider vault.")
         let encoded = try Data(contentsOf: target)
         guard encoded.count <= 20 * 1024 * 1024,
               let document = try? JSONDecoder().decode(EncryptedVaultDocument.self, from: encoded),
