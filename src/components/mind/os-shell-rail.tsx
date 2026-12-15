@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Compass, Cpu, LayoutDashboard, MessageSquare, Search, Users, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
+import { openOsCommandPalette } from "./os-shell-events";
 import "./os-shell-rail.css";
 
 export type OsRouteKey = "chat" | "dashboard" | "frontier" | "memory" | "research" | "personas" | "explore";
@@ -59,6 +60,17 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
         })}
       </div>
       <div className="os-shell-meta">
+        <button
+          type="button"
+          className="os-shell-cmdk"
+          onClick={openOsCommandPalette}
+          aria-label="Open command palette"
+          data-testid="os-rail-cmdk"
+        >
+          <Search size={11} aria-hidden="true" />
+          <span>Jump</span>
+          <kbd>⌘K</kbd>
+        </button>
         {clock && <span className="os-shell-clock">{clock}</span>}
       </div>
     </nav>

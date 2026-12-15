@@ -55,8 +55,26 @@ function background(){
  });
 }
 function glowTexture(){return canvasTexture(128,128,ctx=>{const g=ctx.createRadialGradient(64,64,2,64,64,64);g.addColorStop(0,"rgba(255,255,255,.70)");g.addColorStop(.42,"rgba(255,255,255,.22)");g.addColorStop(1,"rgba(255,255,255,0)");ctx.fillStyle=g;ctx.fillRect(0,0,128,128);});}
+function polarDeckTexture(hexColor:string){
+ return canvasTexture(512,512,ctx=>{
+  const cx=256,cy=256;
+  const base=ctx.createRadialGradient(cx,cy,18,cx,cy,252);
+  base.addColorStop(0,"rgba(30,44,86,0.92)");base.addColorStop(.45,"rgba(15,24,48,0.95)");base.addColorStop(.82,"rgba(10,16,34,0.98)");base.addColorStop(1,"rgba(6,10,22,1)");
+  ctx.fillStyle=base;ctx.fillRect(0,0,512,512);
+  ctx.strokeStyle=hexColor;
+  for(const [r,alpha,dash] of [[60,.34,[]],[112,.22,[4,6]],[168,.28,[]],[216,.18,[2,8]],[242,.48,[]]] as const){
+   ctx.save();ctx.globalAlpha=alpha;ctx.setLineDash(dash);ctx.lineWidth=r===242?2:1;ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.stroke();ctx.restore();
+  }
+  ctx.save();ctx.globalAlpha=.14;ctx.lineWidth=1;
+  for(let i=0;i<12;i++){const a=i*Math.PI/6;ctx.beginPath();ctx.moveTo(cx+Math.cos(a)*34,cy+Math.sin(a)*34);ctx.lineTo(cx+Math.cos(a)*242,cy+Math.sin(a)*242);ctx.stroke();}
+  ctx.restore();
+  ctx.save();ctx.fillStyle="rgba(186,230,253,0.52)";ctx.font="600 11px ui-monospace, monospace";ctx.textAlign="center";ctx.textBaseline="middle";
+  for(const [deg,x,y] of [["0°",cx,26],["90°",486,cy],["180°",cx,486],["270°",26,cy]] as const){ctx.fillText(deg,x,y);}
+  ctx.restore();
+ });
+}
 function iconTexture(key:string){return canvasTexture(128,128,ctx=>{ctx.translate(13,13);ctx.scale(4.25,4.25);ctx.lineWidth=1.6;ctx.lineJoin="round";ctx.lineCap="round";ctx.strokeStyle="#e5e9ff";ctx.shadowColor="#9a9eff";ctx.shadowBlur=4;for(const p of icons[key]??icons.nexus)ctx.stroke(new Path2D(p));});}
-function disposeGroup(group:T.Object3D){group.traverse(o=>{if(o instanceof T.Mesh||o instanceof T.Line||o instanceof T.Points){o.geometry.dispose();const m=Array.isArray(o.material)?o.material:[o.material];m.forEach(v=>v.dispose());}else if(o instanceof T.Sprite)o.material.dispose();});}
+function disposeGroup(group:T.Object3D){group.traverse(o=>{if(o instanceof T.Mesh||o instanceof T.Line||o instanceof T.Points){o.geometry.dispose();const m=Array.isArray(o.material)?o.material:[o.material];m.forEach(v=>{const map=(v as T.MeshStandardMaterial).map;if(map)map.dispose();v.dispose();});}else if(o instanceof T.Sprite)o.material.dispose();});}
 const sphereVertex="varying vec3 vN; varying vec3 vV; varying vec3 vP; void main(){vec4 p=modelViewMatrix*vec4(position,1.0);vN=normalize(normalMatrix*normal);vV=normalize(-p.xyz);vP=normalize(position);gl_Position=projectionMatrix*p;}";
 const sphereFragment=`uniform vec3 tint; uniform float isCore; varying vec3 vN; varying vec3 vV; varying vec3 vP;
 void main(){
@@ -219,15 +237,21 @@ export function createNexusArt(){
   const group=new T.Group(),tint=new T.Color(root.color);const overview=world==="nexus";
   if(overview){
    for(const [factor,opacity,col] of [[.74,.38,0x67e8f9],[1.06,.34,0x818cf8],[1.42,.26,0x6366f1],[1.72,.14,0x38bdf8]] as const){const orbit=ring(radius*factor,.22,col,opacity);orbit.scale.y=.82;orbit.position.z=-16;group.add(orbit);}
-   // Fine radial calibration ticks around the outer orbital plane.
-   for(let i=0;i<24;i++){const a=i*Math.PI/12,rIn=radius*1.40,rOut=radius*(i%3===0?1.49:1.45);const tickGeo=new T.BufferGeometry().setFromPoints([new T.Vector3(Math.cos(a)*rIn,Math.sin(a)*rIn*.82,-16),new T.Vector3(Math.cos(a)*rOut,Math.sin(a)*rOut*.82,-16)]);group.add(new T.Line(tickGeo,new T.LineBasicMaterial({color:i%3===0?0x7dd3fc:0x6366f1,transparent:true,opacity:i%3===0?.38:.18})));}
-   const points: number[]=[];const random=rand(913);for(let i=0;i<280;i++){const a=random()*Math.PI*2,r=95+random()*165;points.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
-   const geo=new T.BufferGeometry();geo.setAttribute("position",new T.Float32BufferAttribute(points,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x93c5fd,size:.65,transparent:true,opacity:.62,depthWrite:false})));
+   // Fine radial calibration ticks around the outer orbital plane + cardinal azimuth beams.
+   for(let i=0;i<24;i++){const a=i*Math.PI/12,rIn=radius*1.40,rOut=radius*(i%6===0?1.56:i%3===0?1.49:1.45);const tickGeo=new T.BufferGeometry().setFromPoints([new T.Vector3(Math.cos(a)*rIn,Math.sin(a)*rIn*.82,-16),new T.Vector3(Math.cos(a)*rOut,Math.sin(a)*rOut*.82,-16)]);group.add(new T.Line(tickGeo,new T.LineBasicMaterial({color:i%6===0?0xe0f2fe:i%3===0?0x7dd3fc:0x6366f1,transparent:true,opacity:i%6===0?.55:i%3===0?.38:.18})));}
+   // Volumetric translucent backdrop ring disc echoing the holographic orbital plane.
+   const haloDisc=new T.Mesh(new T.RingGeometry(radius*.66,radius*1.44,72),new T.MeshBasicMaterial({color:0x4f46e5,transparent:true,opacity:.045,side:T.DoubleSide,depthWrite:false}));haloDisc.scale.y=.82;haloDisc.position.z=-19;group.add(haloDisc);
+   const nearPoints:number[]=[];const farPoints:number[]=[];const random=rand(913);
+   for(let i=0;i<300;i++){const a=random()*Math.PI*2,r=95+random()*175;nearPoints.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
+   for(let i=0;i<180;i++){const a=random()*Math.PI*2,r=140+random()*240;farPoints.push(Math.cos(a)*r,Math.sin(a)*r*.88,-105-random()*90);}
+   const nearGeo=new T.BufferGeometry();nearGeo.setAttribute("position",new T.Float32BufferAttribute(nearPoints,3));group.add(new T.Points(nearGeo,new T.PointsMaterial({color:0x93c5fd,size:.72,transparent:true,opacity:.68,depthWrite:false})));
+   const farGeo=new T.BufferGeometry();farGeo.setAttribute("position",new T.Float32BufferAttribute(farPoints,3));group.add(new T.Points(farGeo,new T.PointsMaterial({color:0xd8b4fe,size:1.1,transparent:true,opacity:.32,depthWrite:false})));
   }else{
    const floorY=-42,floorRadius=radius*1.19;
    const roof=ring(floorRadius*.90,.95,tint,.34);roof.rotation.x=Math.PI/2;roof.position.y=radius*.38;group.add(roof);
    const roofInner=ring(floorRadius*.83,.34,0x7dd3fc,.24);roofInner.rotation.x=Math.PI/2;roofInner.position.y=radius*.39;group.add(roofInner);
-   const floor=new T.Mesh(new T.CircleGeometry(floorRadius,72),new T.MeshStandardMaterial({color:0x1b2440,emissive:0x121c3a,emissiveIntensity:.40,metalness:.76,roughness:.30,transparent:true,opacity:.96}));floor.rotation.x=-Math.PI/2;floor.position.y=floorY;group.add(floor);
+   const deckTex=polarDeckTexture(root.color);
+   const floor=new T.Mesh(new T.CircleGeometry(floorRadius,72),new T.MeshStandardMaterial({map:deckTex,color:0xffffff,emissive:0x101c3a,emissiveIntensity:.45,metalness:.72,roughness:.32,transparent:true,opacity:.96}));floor.rotation.x=-Math.PI/2;floor.position.y=floorY;group.add(floor);
    const outer=new T.Mesh(new T.CylinderGeometry(floorRadius,floorRadius*.96,4,72),new T.MeshStandardMaterial({color:0x0b1228,metalness:.72,roughness:.32,emissive:tint,emissiveIntensity:.10}));outer.position.y=floorY-2.5;group.add(outer);
    for(let i=0;i<5;i++){const rr=ring(floorRadius*(.22+i*.19),i===4?.68:.24,i%2===0?tint:0x7dd3fc,i===4?.72:.28);rr.rotation.x=Math.PI/2;rr.position.y=floorY+.6;group.add(rr);}
    // Fine compass ticks etched around the deck perimeter.

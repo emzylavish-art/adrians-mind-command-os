@@ -10,10 +10,17 @@ type SceneNode={node:NexusNode;mesh:Three.Group;radius:number;signature:string;d
 type MotionLink={curve:Three.QuadraticBezierCurve3;particles:Three.Mesh[];source:NexusNode;target:NexusNode};
 type Art=ReturnType<typeof import("./nexus-scene-art").createNexusArt>;
 const stateLabels={observed:"Observed",active:"Recorded active",attention:"Review",unavailable:"Unavailable",unknown:"Unverified",saved:"Saved"};
+type CameraPreset = "overview" | "elevated" | "topdown" | "cinematic";
+const PRESET_LABELS: Array<{ id: CameraPreset; key: string; label: string }> = [
+  { id: "overview", key: "1", label: "Overview" },
+  { id: "elevated", key: "2", label: "Elevated" },
+  { id: "topdown", key: "3", label: "Top" },
+  { id: "cinematic", key: "4", label: "Side" },
+];
 const origin={x:0,y:0,z:0};
-export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositions}:{scene:NexusScene;records?:readonly NexusRecord[];onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,NexusCameraPose>>}){
+export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositions,inspector}:{scene:NexusScene;records?:readonly NexusRecord[];onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,NexusCameraPose>>;inspector?:import("react").ReactNode}){
  const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),preview=useRef(onPreview),orbitRef=useRef(true),panRef=useRef(false),autoRef=useRef(false);
- const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true),[branches,setBranches]=useState(true),[pan,setPan]=useState(false),[autoRotate,setAutoRotate]=useState(false),[motionReduced,setMotionReduced]=useState(false);
+ const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true),[branches,setBranches]=useState(true),[pan,setPan]=useState(false),[autoRotate,setAutoRotate]=useState(false),[motionReduced,setMotionReduced]=useState(false),[preset,setPreset]=useState<CameraPreset>("overview");
  const worldSeen=useRef(world);const effectivePage=worldSeen.current===world?page:0;
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const shownScene=useMemo(()=>nexusOverviewBranches(pageData.scene,records,size.width,branches&&world==="nexus"),[pageData.scene,records,size.width,branches,world]);
@@ -22,7 +29,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
  const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;panRef.current=pan;autoRef.current=autoRotate;
  const labels=useRef(new Map<string,HTMLElement>());
  const layoutCache=useRef(new Map<string,{ids:string;positions:Map<string,Vector>}>());
- const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean,pan:boolean)=>void}|null>(null);
+ const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean,pan:boolean)=>void;setPreset:(next:CameraPreset)=>void}|null>(null);
  useEffect(()=>{if(worldSeen.current!==world){worldSeen.current=world;setPage(0);setHover("");}},[world]);
  useEffect(()=>{if(page>=pageData.pages)setPage(pageData.pages-1);},[page,pageData.pages]);
  useEffect(()=>{controller.current?.setOrbit(orbit,pan);},[orbit,pan]);
@@ -174,7 +181,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     gl.setPixelRatio(Math.min(window.devicePixelRatio||1,width<570?1.35:1.7));gl.setSize(width,height,false);perspective.aspect=width/height;perspective.updateProjectionMatrix();
     setSize(prev=>prev.width===width&&prev.height===height?prev:{width,height});dirty=true;startFrame();
    }
-   controller.current={paint,reset:()=>{clearEnter();fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,t=orbitControl.target,pose=nexusZoomPose({position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}},factor);transition(pose.position,reduced()?0:180,pose.target);},enter:onNodeClick,setOrbit:(enabled,panning)=>{orbitControl.enabled=enabled;orbitControl.enableRotate=!panning;orbitControl.enablePan=true;orbitControl.mouseButtons.LEFT=panning?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panning?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.touches.TWO=T.TOUCH.DOLLY_PAN;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;}};
+   controller.current={paint,reset:()=>{clearEnter();setPreset("overview");fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,t=orbitControl.target,pose=nexusZoomPose({position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}},factor);transition(pose.position,reduced()?0:180,pose.target);},enter:onNodeClick,setOrbit:(enabled,panning)=>{orbitControl.enabled=enabled;orbitControl.enableRotate=!panning;orbitControl.enablePan=true;orbitControl.mouseButtons.LEFT=panning?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panning?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.touches.TWO=T.TOUCH.DOLLY_PAN;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;},setPreset:(next)=>{clearEnter();const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));const v=latest.current;const d=v.world==="nexus"?nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov):nexusRoomCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov);const ms=reduced()?0:340;if(next==="overview")transition(v.world==="nexus"?{x:0,y:0,z:d}:nexusRoomCamera(d),ms);else if(next==="elevated")transition({x:d*.32,y:d*.56,z:d*.76},ms);else if(next==="topdown")transition({x:0,y:v.world==="nexus"?d*.96:d*.98,z:v.world==="nexus"?d*.28:d*.18},ms);else transition({x:d*.82,y:d*.20,z:d*.54},ms);setPreset(next);}};
    resize();paint(latest.current);observer=new ResizeObserver(resize);observer.observe(mount);startFrame();setStatus("ready");
   }).catch(()=>{if(!disposed){failed=true;cleanup();setStatus("unavailable");}});
   return()=>{disposed=true;saveCamera(previousKey);cleanup();};
@@ -182,11 +189,28 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
  useEffect(()=>{controller.current?.paint(view);},[view]);
  // Labels mount after WebGL ready. A repaint makes the first projected targets visible.
  useEffect(()=>{if(status==="ready")controller.current?.paint(latest.current);},[status]);
+ useEffect(()=>{
+  if(status!=="ready")return;
+  const onKey=(e:KeyboardEvent)=>{
+   if(e.metaKey||e.ctrlKey||e.altKey||e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLSelectElement||document.querySelector("[data-testid='os-command-palette']"))return;
+   if(e.key==="1")controller.current?.setPreset("overview");
+   else if(e.key==="2")controller.current?.setPreset("elevated");
+   else if(e.key==="3")controller.current?.setPreset("topdown");
+   else if(e.key==="4")controller.current?.setPreset("cinematic");
+   else if(e.key.toLowerCase()==="r")controller.current?.reset();
+  };
+  window.addEventListener("keydown",onKey);
+  return()=>window.removeEventListener("keydown",onKey);
+ },[status]);
  const movePage=(delta:number)=>setPage(p=>Math.max(0,Math.min(pageData.pages-1,p+delta)));
  return <div className="nexus-scene" data-nexus-state={status}>
-   <div className="nexus-scene-top"><span className="nexus-scene-title"><span className="nexus-live-dot"/>{world==="nexus"?"SYSTEM TOPOLOGY":"OPERATIONAL WORLD"}</span><span>{pageData.total? pageData.scene.nodes.length-1+" / "+pageData.total+" visible"+(shownScene.nodes.length>pageData.scene.nodes.length?" · "+(shownScene.nodes.length-pageData.scene.nodes.length)+" linked records":""):"No child records loaded"}</span><span className="nexus-scene-hint">{pan?"Drag to pan · pinch / scroll · select labels":"Orbit · pinch / scroll · tap"}</span></div>
+   <div className="nexus-scene-top"><span className="nexus-scene-title"><span className="nexus-live-dot"/>{world==="nexus"?"SYSTEM TOPOLOGY":"OPERATIONAL WORLD"}</span><div className="nexus-preset-bar" role="group" aria-label="Camera angle presets">{PRESET_LABELS.map(item=><button key={item.id} type="button" aria-pressed={preset===item.id} disabled={status!=="ready"} onClick={()=>controller.current?.setPreset(item.id)} title={`${item.label} view (Key ${item.key})`}><kbd>{item.key}</kbd>{item.label}</button>)}</div><span className="nexus-scene-hint">{pan?"Drag to pan · pinch / scroll · select labels":"Orbit · pinch / scroll · 1–4 presets"}</span></div>
    <div className="nexus-stage">
     <div ref={host} className={"nexus-canvas "+(!orbit?"nexus-orbit-off":"")} role="region" aria-label="360 degree interactive Command Nexus" data-testid="nexus-canvas"/>
+    <div className="nexus-stage-hud" aria-hidden="true"><span>{shownScene.nodes.length} nodes</span><i>·</i><span>{shownScene.links.length} links</span><i>·</i><span>{preset.toUpperCase()}</span></div>
+    {inspector}
+    <span className="nexus-reticle-bl" aria-hidden="true"/>
+    <span className="nexus-reticle-br" aria-hidden="true"/>
     {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={n.name+" · "+stateLabels[n.state]} aria-label={"Enter "+n.name} onFocus={()=>preview.current?.(n.id)} onPointerEnter={e=>{if(e.pointerType!=="touch")preview.current?.(n.id);}} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
     {status!=="ready"&&<div className="nexus-scene-message" role="status">{status==="loading"?"Opening 3D space…":"3D graphics unavailable. All worlds and controls remain accessible below."}{status==="unavailable"&&<button type="button" onClick={()=>setRetry(n=>n+1)}>Retry 3D</button>}</div>}
    </div>

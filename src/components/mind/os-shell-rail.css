@@ -83,6 +83,38 @@
   gap: 8px;
 }
 
+.os-shell-cmdk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.os-shell-cmdk:hover {
+  border-color: rgba(125, 211, 252, 0.55);
+  background: rgba(30, 58, 138, 0.35);
+  color: #f8fafc;
+}
+
+.os-shell-cmdk kbd {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 255, 0.25);
+  background: rgba(2, 6, 23, 0.65);
+  color: #93c5fd;
+}
+
 .os-shell-clock {
   font-size: 10px;
   font-weight: 600;

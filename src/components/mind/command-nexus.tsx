@@ -19,6 +19,10 @@ import { useNexusWatch } from "./dashboard-3d/use-nexus-watch";
 import { NexusAnalyticsPanel,NexusAnalyticsSummary } from "./dashboard-3d/nexus-analytics-panel";
 import { NexusIntegrityRing } from "./dashboard-3d/nexus-integrity-ring";
 import { NexusScienceStrip } from "./dashboard-3d/nexus-science-strip";
+import { NexusPulseRibbon } from "./dashboard-3d/nexus-pulse-ribbon";
+import { NexusInspectorDrawer } from "./dashboard-3d/nexus-inspector-drawer";
+import { NexusCausalDrawer } from "./dashboard-3d/nexus-causal-drawer";
+import { NEXUS_JUMP_EVENT } from "./os-shell-events";
 import { DEFAULT_ANALYSIS_FILTER,matchNexusAnalytics,type NexusAnalyticsFilter,type NexusAnalyticsInput,type DimensionId } from "@/lib/mind/dashboard/nexus-analytics";
 import { OsShellRail } from "./os-shell-rail";
 import "./dashboard-3d/nexus.css";
@@ -180,6 +184,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const [selectedMetadata,setSelectedMetadata]=useState<{record:NexusRecord;revision:string}|null>(null);
   const searchGeneration=useRef(0);
   const [supportOpen,setSupportOpen]=useState(true),[favorites,setFavorites]=useState<string[]>([]),[viewLoaded,setViewLoaded]=useState(false);
+  const [highContrast,setHighContrast]=useState(false),[denseHud,setDenseHud]=useState(false),[causalOpen,setCausalOpen]=useState(false);
   const storageKey=nexusViewStorageKey(ownerId,sessionEpoch);
   useEffect(()=>{if(storageKey)try{const raw=sessionStorage.getItem(storageKey);if(raw){const saved=normalizeNexusView(JSON.parse(raw));setNavigation(saved.trail);setGraphics(saved.graphics);setSupportOpen(saved.support);setFavorites(saved.favorites);}}catch{/* storage unavailable */}setViewLoaded(true);},[storageKey]);
   useEffect(()=>{if(storageKey&&viewLoaded)try{sessionStorage.setItem(storageKey,JSON.stringify({trail:navigation,graphics,support:supportOpen,favorites}));}catch{/* storage unavailable */}},[storageKey,viewLoaded,navigation,graphics,supportOpen,favorites]);
@@ -198,7 +203,8 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
       if(!result.ok||result.ownerId!==ownerId){setMetadata(null);setMetadataError(result.ok?"Account changed during search.":result.error);return;}
       setMetadata({query:searchText,records:result.records,matches:result.matches,nextOffset:result.nextOffset,revision:result.revision});
     }).catch(()=>{if(searchGeneration.current===generation){setMetadata(null);setMetadataError("Saved metadata search unavailable.");}}).finally(()=>{if(searchGeneration.current===generation)setMetadataBusy(false);}),450);
-    return()=>{clearTimeout(timer);if(searchGeneration.current===generation)searchGeneration.current++;};
+    const genRef=searchGeneration;
+    return()=>{clearTimeout(timer);if(genRef.current===generation)genRef.current++;};
   },[ownerId,searchText]);
   const moreMetadata=async()=>{
     if(!ownerId||metadataBusy||metadataCurrent?.nextOffset==null)return;
@@ -278,9 +284,23 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const previewRecords=preview?.kind==="world"?records.filter(r=>r.world===preview.id&&!r.id.startsWith("feature:")).slice(0,5):preview?records.filter(r=>r.parent===preview.id||r.relatedIds?.includes(preview.id)).slice(0,5):[];
   useEffect(()=>setPreviewId(null),[current]);
   const navigate=(id:string)=>{const found=metadataCurrent?.records.find(row=>row.id===id);const catalog=found?[...records,found]:records;const p=nexusPath(catalog,id);const next=p[p.length-1];if(found&&metadataCurrent&&!records.some(row=>row.id===id)){setSelectedMetadata({record:found,revision:metadataCurrent.revision});if(metadataCurrent.revision!==snapshot?.workspaceRevision)refresh();}else if(next!==selectedMetadata?.record.id)setSelectedMetadata(null);if(next===current&&!missing)return;setNavigation(prev=>advanceNexusTrail(prev,p));setAnalysisDimension(null);setQuery("");if(!analysis)setFilter("all");setVisited(true);};
-  const back=()=>{setNavigation(prev=>prev.length>1?prev.slice(0,-1):["nexus"]);setAnalysisDimension(null);setQuery("");if(!analysis)setFilter("all");setVisited(true);};
+  const back=useCallback(()=>{setNavigation(prev=>prev.length>1?prev.slice(0,-1):["nexus"]);setAnalysisDimension(null);setQuery("");if(!analysis)setFilter("all");setVisited(true);},[analysis]);
   useEffect(()=>{if(visited)heading.current?.focus({preventScroll:true});},[current,visited]);
-  useEffect(()=>{const handler=(event:KeyboardEvent)=>{if(event.key==="Escape"&&navigation.length>1&&!(event.target instanceof HTMLInputElement)&&!(event.target instanceof HTMLTextAreaElement)&&!document.querySelector("[data-nexus-review]"))back();};document.addEventListener("keydown",handler);return()=>document.removeEventListener("keydown",handler);},[navigation.length]);
+  useEffect(()=>{const handler=(event:KeyboardEvent)=>{if(event.key==="Escape"&&navigation.length>1&&!(event.target instanceof HTMLInputElement)&&!(event.target instanceof HTMLTextAreaElement)&&!document.querySelector("[data-nexus-review]")&&!document.querySelector("[data-testid='os-command-palette']"))back();};document.addEventListener("keydown",handler);return()=>document.removeEventListener("keydown",handler);},[navigation.length,back]);
+  useEffect(()=>{
+    const jump=(worldId:string)=>{if(!isNexusWorld(worldId))return;setNavigation(prev=>advanceNexusTrail(prev,["nexus",worldId]));setAnalysis(false);setQuery("");setVisited(true);};
+    try{const queued=sessionStorage.getItem("adrian:nexus-jump-world");if(queued){sessionStorage.removeItem("adrian:nexus-jump-world");jump(queued);}}catch{/* storage unavailable */}
+    const onJump=(e:Event)=>{const id=(e as CustomEvent<{worldId?:string}>).detail?.worldId;if(id)jump(id);};
+    window.addEventListener(NEXUS_JUMP_EVENT,onJump);
+    return()=>window.removeEventListener(NEXUS_JUMP_EVENT,onJump);
+  },[]);
+  useEffect(()=>{
+    const sync=()=>{setHighContrast(document.documentElement.dataset.adrianContrast==="high");};
+    sync();
+    const obs=new MutationObserver(sync);
+    obs.observe(document.documentElement,{attributes:true,attributeFilter:["data-adrian-contrast"]});
+    return()=>obs.disconnect();
+  },[]);
   const filtered=useMemo(()=>{
     const q=query.trim().toLowerCase();
     const source=q?[...new Map([...makeNexusScene(records,"nexus",totals,relationships).nodes.slice(1),...records,...(metadataCurrent?.records??[])].map(row=>[row.id,row])).values()]:isRoot?scene.nodes.slice(1):NEXUS_WORLDS.some(w=>w.id===current)?records.filter(r=>r.world===current):scene.nodes.slice(1);
@@ -314,21 +334,23 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     {query&&metadataCurrent?.nextOffset!=null&&<button type="button" disabled={metadataBusy} onClick={()=>void moreMetadata()}>Load more saved matches</button>}
     {!filtered.length&&<p className="nexus-muted">{query||filter!=="all"?"No loaded records match.":"No additional records available from current sources. Open the native workspace for unsupported or unmeasured data."}</p>}
   </section>;
-  return <section className="nexus-root" data-testid="command-nexus" data-world={current}><div className="nexus-frame">
+  return <section className="nexus-root" data-testid="command-nexus" data-world={current} data-contrast={highContrast?"high":"normal"} data-density={denseHud?"compact":"comfortable"}><div className="nexus-frame">
     <OsShellRail active="dashboard" />
-    <header className="nexus-header"><div className="nexus-heading"><div className="nexus-emblem"><RootIcon size={26} strokeWidth={1.8}/></div><div><div className="nexus-kicker">ADRIAN'S MIND OS / COMMAND CENTER 2.0</div><h1 ref={heading} tabIndex={-1}>{isRoot?"Command Nexus":root.name+" World"}</h1><p className="nexus-muted">{isRoot?"Spatial topology, verified evidence & scientific safety spine.":root.detail}</p></div></div><div className="nexus-head-status"><NexusIntegrityRing evidence={evidence}/><span className="nexus-status-pill" data-connected={watchMode==="connected"}><span className="nexus-live-dot"/>{updateLabel}</span><span className="nexus-small">{ownerId?"Private account view":identityRejected?"Account verification required":"Public development view"}</span>{commandPending&&<span className="nexus-status-pill" role="status"><span className="nexus-live-dot"/>Command pending</span>}{ownerId&&<span className="nexus-freshness" data-freshness={sourceUnavailable?"stale":freshness}>{sourceUnavailable?"Sources need review":busy?"Checking sources":snapshot?"Last check "+fmt(snapshot.checkedAt):"No verified snapshot"}</span>}</div></header>
+    <header className="nexus-header"><div className="nexus-heading"><div className="nexus-emblem"><RootIcon size={26} strokeWidth={1.8}/></div><div><div className="nexus-kicker">ADRIAN'S MIND OS / COMMAND NEXUS 3.0</div><h1 ref={heading} tabIndex={-1}>{isRoot?"Command Nexus":root.name+" World"}</h1><p className="nexus-muted">{isRoot?"Spatial topology, verified evidence & live scientific safety spine.":root.detail}</p></div></div><div className="nexus-head-status"><NexusIntegrityRing evidence={evidence}/><span className="nexus-status-pill" data-connected={watchMode==="connected"}><span className="nexus-live-dot"/>{updateLabel}</span><span className="nexus-small">{ownerId?"Private account view":identityRejected?"Account verification required":"Public development view"}</span>{commandPending&&<span className="nexus-status-pill" role="status"><span className="nexus-live-dot"/>Command pending</span>}{ownerId&&<span className="nexus-freshness" data-freshness={sourceUnavailable?"stale":freshness}>{sourceUnavailable?"Sources need review":busy?"Checking sources":snapshot?"Last check "+fmt(snapshot.checkedAt):"No verified snapshot"}</span>}</div></header>
     <div className="nexus-toolbar"><nav className="nexus-crumbs" aria-label="World navigation">{path.length>1&&<button type="button" className="nexus-back" onClick={back} data-testid="nexus-back"><ArrowLeft size={16}/> Back</button>}{path.map((id,i)=><span key={id}>{i>0?<span className="nexus-slash">/</span>:null}{i===path.length-1?<strong>{id==="nexus"?"Nexus":missing?"Record unavailable":root.name}</strong>:<button type="button" onClick={()=>navigate(id)}>{id==="nexus"?"Nexus":NEXUS_WORLDS.find(w=>w.id===id)?.name??records.find(r=>r.id===id)?.name??"Record"}</button>}</span>)}</nav>
       <label className="nexus-search-wrap"><Search size={16}/><input className="nexus-search" aria-label="Search worlds and records" placeholder="Search worlds, agents, tools…" maxLength={120} value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="Clear search" onClick={()=>setQuery("")}>×</button>}</label>
       <div className="nexus-buttons nexus-toolbar-actions"><label className="nexus-select"><span className="sr-only">Filter by evidence</span><select aria-label="Filter by evidence" value={filter} onChange={e=>setFilter(e.target.value as NexusFilter)}><option value="all">All states</option><option value="attention">Attention</option><option value="active">Recorded active</option><option value="observed">Observed</option><option value="saved">Saved</option><option value="unknown">Unverified</option></select></label><button type="button" disabled={busy||fleet.refreshing} onClick={()=>{refresh();void fleet.refresh();if(ownerId)notion.refresh();}}><RefreshCw size={16}/>{busy||fleet.refreshing?"Checking…":"Refresh"}</button>{ownerId&&<div className="nxa-mode" role="group" aria-label="Dashboard mode"><button type="button" aria-pressed={!analysis} onClick={()=>setAnalysis(false)}><Network size={15}/> Spatial</button><button type="button" aria-pressed={analysis} onClick={()=>{setAnalysis(true);setExpanded(false);}}><ChartNoAxesCombined size={15}/> Analytics</button></div>}<button type="button" aria-pressed={!graphics} onClick={()=>{setAnalysis(false);setGraphics(v=>!v);}}>{graphics?<List size={16}/>:<Network size={16}/>} {graphics?"List mode":"3D mode"}</button><button type="button" aria-pressed={supportOpen} onClick={()=>{setExpanded(false);setSupportOpen(v=>!v);}}><Layers3 size={16}/> Panels</button>{graphics&&!analysis&&<button type="button" aria-pressed={expanded} onClick={()=>setExpanded(v=>!v)} title={expanded?"Restore panels":"Expand 3D scene"} aria-label={expanded?"Restore panels":"Expand 3D scene"}>{expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>}{ownerId&&<button type="button" className="nexus-stop" onClick={()=>{setExpanded(false);setSupportOpen(true);requestAnimationFrame(()=>{safetyRef.current?.scrollIntoView({block:"center"});safetyRef.current?.querySelector("button")?.focus({preventScroll:true});});}}><ShieldAlert size={16}/> Safety</button>}</div>
     </div>
     {favorites.length>0&&<div className="nexus-favorites" aria-label="Pinned worlds">{favorites.map(id=>{const w=NEXUS_WORLDS.find(world=>world.id===id)!;return <button key={id} type="button" onClick={()=>navigate(id)}><span style={{background:w.color}}/>{w.name}</button>})}</div>}
+    <NexusPulseRibbon ownerId={ownerId} evidence={evidence} attentionCount={attention.length} watchMode={watchMode} highContrast={highContrast} denseHud={denseHud} onToggleContrast={()=>{const next=!highContrast;setHighContrast(next);document.documentElement.dataset.adrianContrast=next?"high":"normal";}} onToggleDense={()=>setDenseHud(v=>!v)} onOpenCausalDiag={()=>setCausalOpen(v=>!v)}/>
+    {causalOpen&&<NexusCausalDrawer onClose={()=>setCausalOpen(false)}/>}
     {identityRejected&&<div className="nexus-panel" role="alert">Private sources were cleared after an account verification mismatch. <button type="button" onClick={refresh}>Recheck account</button></div>}
     {missing&&<p role="alert" className="nexus-alert">The selected record is no longer in the loaded sources. Use Back or refresh; its data has not been fabricated.</p>}
     {(analysisFilter.provider||analysisFilter.project||analysisFilter.agent)&&<div className="nxa-filter-notice">Analytical entity filters are linked to the spatial scene. Global search can still find any authorized record. <button type="button" onClick={()=>setAnalysisFilter({...DEFAULT_ANALYSIS_FILTER,state:filter})}>Clear entity filters</button></div>}
     <div className="nexus-grid" data-expanded={expanded&&graphics&&!analysis} data-support={supportOpen} data-analysis={analysis}>
       <div className="nexus-main">
         {query&&renderRecords()}
-        {analysis&&ownerId?<NexusAnalyticsPanel input={analyticInput} preferredDimension={analysisDimension} onDimension={setAnalysisDimension} onFilter={f=>{setAnalysisFilter(f);setFilter(f.state as NexusFilter);}} onNavigate={navigate} onSpatial={()=>setAnalysis(false)}/>:graphics&&<NexusCanvas scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions}/> }
+        {analysis&&ownerId?<NexusAnalyticsPanel input={analyticInput} preferredDimension={analysisDimension} onDimension={setAnalysisDimension} onFilter={f=>{setAnalysisFilter(f);setFilter(f.state as NexusFilter);}} onNavigate={navigate} onSpatial={()=>setAnalysis(false)}/>:graphics&&<NexusCanvas scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions} inspector={!analysis&&preview&&preview.id!==current?<NexusInspectorDrawer node={preview} neighbors={previewRecords} pinned={favorites.includes(preview.id)} canPin={preview.kind==="world"} onClose={()=>setPreviewId(null)} onEnter={navigate} onTogglePin={toggleFavorite}/>:null}/> }
         <div className="nexus-stats" aria-label="Operational metrics">{counts.map(({name,value,detail,Icon,tone})=><div className="nexus-stat" data-tone={tone} key={name}><span className="nexus-stat-icon"><Icon size={19}/></span><div className="nexus-stat-copy"><span className="nexus-small">{name}</span><strong>{value}</strong><span className="nexus-micro">{detail}</span></div></div>)}</div>
         <NexusScienceStrip records={records}/>
         {!query&&renderRecords()}
