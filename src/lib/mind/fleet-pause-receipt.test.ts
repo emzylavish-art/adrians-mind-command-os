@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addAgentFromTemplate, enqueueRun, claimFleetModelStep, completeFleetModelStep, pauseRun, resumeRun, cancelRun, tickFleet, hasUnresolvedRunOutcome } from "./fleet.ts";
+import { addAgentFromTemplate, approveRunAction, enqueueRun, claimFleetModelStep, completeFleetModelStep, pauseRun, resumeRun, cancelRun, tickFleet, hasUnresolvedRunOutcome } from "./fleet.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import type { Workspace } from "./types.ts";
 
-const at = "2026-11-30T22:30:00.000Z";
-const later = "2026-11-30T22:31:00.000Z";
+const at = new Date().toISOString();
+const later = new Date(Date.now() + 60_000).toISOString();
 function fixture() {
   const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", at);
   if (!made.ok) throw Error(made.error);
   made.ws.agents[0] = { ...made.ws.agents[0]!, tools: ["model"], chatProvider: "gemini" };
   const queued = enqueueRun(made.ws, made.agent.id, "Return a fixture answer", at);
   if (!queued.ok) throw Error(queued.error);
-  const claimed = claimFleetModelStep(queued.ws, queued.run.id, "fixture-operation", at);
+  const requested = tickFleet(queued.ws, { now: at, workerId: "fixture-approval" });
+  const pending = requested.runs.find(run => run.id === queued.run.id)?.pendingApproval;
+  if (!pending) throw Error("The model step did not request approval.");
+  const approved = approveRunAction(requested, queued.run.id, pending.id, at);
+  const claimed = claimFleetModelStep(approved, queued.run.id, "fixture-operation", at);
   if (!claimed.ok) throw Error(claimed.error);
   const row = (ws: Workspace) => ws.runs.find(run => run.id === queued.run.id)!;
   return { ...claimed, row, id: queued.run.id };
