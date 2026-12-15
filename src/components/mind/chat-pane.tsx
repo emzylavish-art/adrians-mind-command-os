@@ -38,6 +38,7 @@ import { VoiceWaveform } from "@/components/mind/voice-waveform";
 import { voiceMicAriaLabel, VOICE_TOGGLE_SHORTCUT } from "@/lib/mind/voice/shortcut";
 import { conversationSection } from "@/lib/mind/conversation-sections";
 import { skillReceiptSummary } from "@/lib/mind/skill-activation";
+import { LONG_TEXT_PASTE_THRESHOLD, type LongTextExportFormat } from "@/lib/mind/long-text-capture";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
@@ -91,6 +92,8 @@ export function ChatPane({
   onRegenerate,
   onRetry,
   onExport,
+  onExportStaged,
+  onCaptureLongTextPaste,
   onDelete,
   onDeleteChat,
   onDeleteSection,
@@ -222,6 +225,8 @@ export function ChatPane({
   onRegenerate: () => void;
   onRetry: () => void;
   onExport: (textOnly?: boolean) => void;
+  onExportStaged: (format: LongTextExportFormat) => void;
+  onCaptureLongTextPaste: (text: string) => boolean;
   onDelete: () => void;
   onDeleteChat?: (id: string, title: string) => void;
   onDeleteSection?: (label: string, ids: string[]) => void;
@@ -764,12 +769,16 @@ export function ChatPane({
             onPaste={(event) => {
               const items = Array.from(event.clipboardData?.items ?? []);
               const imageItems = items.filter((item) => item.type.startsWith("image/"));
-              if (imageItems.length === 0) return;
-              event.preventDefault();
-              for (const item of imageItems.slice(0, 4)) {
-                const file = item.getAsFile();
-                if (file) onAddImageFile(file);
+              if (imageItems.length > 0) {
+                event.preventDefault();
+                for (const item of imageItems.slice(0, 4)) {
+                  const file = item.getAsFile();
+                  if (file) onAddImageFile(file);
+                }
+                return;
               }
+              const pasted = event.clipboardData?.getData("text/plain") ?? "";
+              if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && onCaptureLongTextPaste(pasted)) event.preventDefault();
             }}
             placeholder={`Message (${active?.botTier ?? modelTier})...`}
             aria-label="Message"
@@ -779,7 +788,15 @@ export function ChatPane({
           {active?.botKnowledge ? <p className="mt-1 text-xs text-muted">This chat sends its copied bot note. Saved memory stays off.</p> : null}
           {active?.botProvider || active?.botTier ? <p className="mt-1 text-xs text-muted">This chat uses {active.botProvider ?? "Chat’s provider"} · {active.botTier ?? "Chat’s tier"}. The picker above is not changed.</p> : null}
           <AttachmentChips images={pendingImages} onRemove={onRemoveImage} onEditImagine={(image) => onEditImagine(image.dataUrl)} />
-          {stagedName && <p className="text-xs text-muted">Staged: {stagedName}. Send includes it. Analyze runs REA on it.</p>}
+          {stagedName && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="staged-long-text-actions">
+              <span>Staged: {stagedName}. Send includes the full text.</span>
+              <button type="button" className="min-h-9 text-accent" onClick={() => onExportStaged("txt")}>TXT</button>
+              <button type="button" className="min-h-9 text-accent" onClick={() => onExportStaged("pdf")}>PDF</button>
+              <button type="button" className="min-h-9 text-accent" onClick={() => onExportStaged("copy")}>Copy</button>
+              <button type="button" className="min-h-9 text-accent" onClick={() => onExportStaged("code")}>Code</button>
+            </div>
+          )}
           {context && active?.memory === "on" && !active.temporary && !active.agentId && onConversationRecallChange && (
             <label className="flex items-center gap-2 px-2 py-1 text-sm">
               <input type="checkbox" disabled={busy || halted || active.contextPolicy?.history === false}
