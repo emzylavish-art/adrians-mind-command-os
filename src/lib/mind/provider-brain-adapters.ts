@@ -149,15 +149,26 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
     const credential = await this.#credential();
     if (!credential && this.#preset.protocol !== "ollama") return { ok: false, dispatched: false, failureType: "auth-expired", rawResponse: { configured: false } };
     const model = typeof task.metadata?.model === "string" ? task.metadata.model : this.#model;
+    const requestedTools = task.metadata?.tools;
+    if (requestedTools !== undefined && (!Array.isArray(requestedTools) || requestedTools.length > 32 || !this.#preset.supportsTools)) {
+      return { ok: false, dispatched: false, failureType: "unknown", rawResponse: { reason: "Tool declarations are unsupported or exceed the 32-tool limit." } };
+    }
+    const tools = (requestedTools ?? []).map((tool: unknown) => {
+      if (!tool || typeof tool !== "object" || Array.isArray(tool)) throw new Error("Invalid tool declaration");
+      const item = tool as Record<string, unknown>;
+      const fn = item.function && typeof item.function === "object" ? item.function as Record<string, unknown> : item;
+      if (typeof fn.name !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(fn.name) || !fn.parameters || typeof fn.parameters !== "object") throw new Error("Invalid tool declaration schema");
+      return { name: fn.name, description: typeof fn.description === "string" ? fn.description.slice(0, 1000) : "", parameters: fn.parameters };
+    });
     let endpoint: string, body: Record<string, unknown>;
     switch (this.#preset.protocol) {
       case "gemini":
         endpoint = `models/${encodeURIComponent(model)}:generateContent`;
-        body = { contents: [{ role: "user", parts: [{ text: task.prompt }] }] };
+        body = { contents: [{ role: "user", parts: [{ text: task.prompt }] }], ...(tools.length ? { tools: [{ functionDeclarations: tools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters })) }] } : {}) };
         break;
       case "anthropic":
         endpoint = "messages";
-        body = { model, max_tokens: 4096, messages: [{ role: "user", content: task.prompt }] };
+        body = { model, max_tokens: 4096, messages: [{ role: "user", content: task.prompt }], ...(tools.length ? { tools: tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })) } : {}) };
         break;
       case "ollama":
         endpoint = "api/chat";
@@ -165,13 +176,13 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
         break;
       default:
         endpoint = "chat/completions";
-        body = { model, messages: [{ role: "user", content: task.prompt }] };
+        body = { model, messages: [{ role: "user", content: task.prompt }], ...(tools.length ? { tools: tools.map(tool => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters } })), tool_choice: "auto" } : {}) };
     }
     try {
       const { response, body: result } = await this.#request(endpoint, { method: "POST", body: JSON.stringify(body), signal: task.signal }, credential);
       const usage = (result?.usage && typeof result.usage === "object" ? result.usage : {}) as Record<string, unknown>;
-      const inputTokens = Number(usage.prompt_tokens ?? usage.input_tokens ?? 0);
-      const outputTokens = Number(usage.completion_tokens ?? usage.output_tokens ?? 0);
+        const inputTokens = Number(usage.prompt_tokens ?? usage.input_tokens ?? usage.promptTokenCount ?? 0);
+      const outputTokens = Number(usage.completion_tokens ?? usage.output_tokens ?? usage.candidatesTokenCount ?? 0);
       const cost = (Math.max(0, inputTokens) * this.#rate.inputPerMillion + Math.max(0, outputTokens) * this.#rate.outputPerMillion) / 1_000_000;
       const failureType = response.status === 401 || response.status === 403 ? "auth-expired" : response.status === 402 || response.status === 429 ? "cap-hit" : response.status >= 500 ? "outage" : undefined;
       return { ok: response.ok, dispatched: true, httpStatus: response.status, ...(failureType ? { failureType } : {}), rawResponse: { provider: this.id, model, result, usage }, cost, currency: this.#preset.currency };
