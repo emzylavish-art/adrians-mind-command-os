@@ -32,6 +32,7 @@ public protocol VaultAuthorizing {
 
 public protocol VaultKeyStoring {
     func key(for providerID: String, context: LAContext) throws -> SymmetricKey
+    func deleteKey(for providerID: String, context: LAContext) throws
 }
 
 public final class DeviceOwnerAuthorizer: VaultAuthorizing {
@@ -131,6 +132,19 @@ public final class KeychainVaultKeyStore: VaultKeyStoring {
         return SymmetricKey(data: random)
     }
 
+    public func deleteKey(for providerID: String, context: LAContext) throws {
+        guard Self.valid(providerID) else { throw ProviderVaultError.invalidProvider }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.adriansmindos.provider-vault",
+            kSecAttrAccount as String: providerID,
+            kSecUseAuthenticationContext as String: context,
+            kSecUseOperationPrompt as String: "Remove Adrian's Mind OS provider vault key"
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw ProviderVaultError.keychain(status) }
+    }
+
     private static func valid(_ value: String) -> Bool {
         value.range(of: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", options: .regularExpression) != nil
     }
@@ -198,10 +212,10 @@ public final class ProviderVaultStore {
 
     public func remove(providerID: String) async throws {
         guard Self.valid(providerID) else { throw ProviderVaultError.invalidProvider }
-        _ = try await authorizer.authorize(reason: "Authenticate to remove the \(providerID) provider vault.")
+        let context = try await authorizer.authorize(reason: "Authenticate to remove the \(providerID) provider vault.")
         let target = fileURL(providerID)
-        guard fileManager.fileExists(atPath: target.path) else { return }
-        try fileManager.removeItem(at: target)
+        if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
+        try keyStore.deleteKey(for: providerID, context: context)
     }
 
     private func fileURL(_ providerID: String) -> URL {
