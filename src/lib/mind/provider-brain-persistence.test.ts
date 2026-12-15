@@ -9,7 +9,7 @@ import { BrainScheduler, CompressedAuditLog, CostCircuitBreaker, DeadLetterQueue
 
 const snapshot = {
   schedules: [], queuedTasks: [], deadLetters: [], pendingApprovals: [], auditArchiveBase64: "",
-  killSwitchActive: false, lastTransportSequence: 0, idempotencyKeys: [], idempotencyResults: [],
+  killSwitchActive: false, lastTransportSequence: 0, idempotencyKeys: [], idempotencyResults: [], provisionalReviews: [],
 };
 
 test("runtime persistence encrypts owner-scoped snapshots and round-trips state", async () => {
@@ -73,7 +73,8 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     const audit = new CompressedAuditLog();
     const killSwitch = new KillSwitch(audit, router.deadLetters);
     const scheduler = new BrainScheduler(router, () => 0.5);
-    return { router, audit, killSwitch, scheduler };
+    const provisionalReviewLedger = new ProvisionalReviewLedger();
+    return { router, audit, killSwitch, scheduler, provisionalReviewLedger };
   };
   try {
     const first = makeRuntime();
@@ -83,6 +84,7 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     first.router.approvals.create(task);
     first.scheduler.register({ ownerId: "owner", id: "daily", enabled: true, localTime: "03:00", timeZone: "Africa/Lagos", taskType: "read", prompt: "daily", riskTier: "low", sessionId: "s", policyVersion: 1 }, Date.parse("2026-12-15T00:00:00Z"));
     first.audit.append({ kind: "fixture", payload: { ok: true } });
+    first.provisionalReviewLedger.register("provisional-1", "provisional-complete", Date.now());
     first.killSwitch.activate("fixture-recovery");
     const snapshot = captureProviderRuntimeSnapshot({ ownerId: "owner", ...first, lastTransportSequence: 7, idempotencyKeys: ["idempotency-1"], idempotencyResults: [{ taskId: "idempotency-1", result: { status: "completed" }, expiresAt: Date.now() + 60_000 }] });
     await store.save("owner", snapshot);
@@ -97,6 +99,7 @@ test("runtime snapshot captures and restores owner-scoped queue, dead letters, s
     assert.equal(second.router.deadLetters.list().length, 1);
     assert.equal(second.router.approvals.exportState().length, 1);
     assert.equal(second.scheduler.list().length, 1);
+    assert.equal(second.provisionalReviewLedger.dailyDigest().length, 1);
     assert.ok(second.audit.exportCompressed().byteLength > 0);
     assert.equal(second.killSwitch.active, true);
   } finally { await rm(root, { recursive: true, force: true }); }
