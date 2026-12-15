@@ -2,7 +2,7 @@ use aes_gcm::{aead::{Aead, KeyInit, Payload}, Aes256Gcm, Nonce};
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine as _};
 use keyring::{Entry, Error as KeyringError};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::{Path, PathBuf}};
+use std::{fs, io::Write, path::PathBuf};
 use thiserror::Error;
 
 const SERVICE: &str = "com.adriansmindos.provider-vault";
@@ -108,12 +108,9 @@ impl<K: VaultKeyProvider> ProviderVaultStore<K> {
         };
         let bytes = serde_json::to_vec(&document)?;
         let target = self.path(provider_id);
-        let temporary = self.root.join(format!(".{}.{}.tmp", provider_id, unique_suffix()));
-        fs::write(&temporary, bytes)?;
-        if let Err(error) = fs::rename(&temporary, &target) {
-            let _ = fs::remove_file(&temporary);
-            return Err(VaultError::Io(error));
-        }
+        let mut temporary = tempfile::NamedTempFile::new_in(&self.root)?;
+        temporary.write_all(&bytes)?;
+        temporary.persist(&target).map_err(|error| VaultError::Io(error.error))?;
         Ok(())
     }
 
@@ -159,11 +156,6 @@ fn validate_provider(provider_id: &str) -> Result<(), VaultError> {
     if valid { Ok(()) } else { Err(VaultError::InvalidProvider) }
 }
 
-fn unique_suffix() -> String {
-    let mut bytes = [0_u8; 8];
-    if getrandom::getrandom(&mut bytes).is_err() { return "fallback".into(); }
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
 
 #[cfg(test)]
 mod tests {
@@ -225,6 +217,6 @@ mod tests {
         store.write("openai", b"secret").unwrap();
         store.remove("openai").unwrap();
         assert!(!store.path("openai").exists());
-        assert!(matches!(keys.get_or_create_key("openai"), Ok(_)));
+        assert!(!keys.0.lock().unwrap().contains_key("openai"));
     }
 }
