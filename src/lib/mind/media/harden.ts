@@ -26,7 +26,6 @@ export function isSafeImageSrc(value: unknown): value is string {
 /** Strip HTML/control characters from filenames and alt text shown in UI. */
 export function sanitizeMediaLabel(value: unknown, max = 120): string | undefined {
   if (typeof value !== "string") return undefined;
-  // eslint-disable-next-line no-control-regex
   const cleaned = value
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, "")

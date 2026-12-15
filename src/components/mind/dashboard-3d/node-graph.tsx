@@ -273,7 +273,6 @@ export function NodeGraph({ bots, reducedMotion, onSelect, onUnavailable }: Grap
       if (renderer.domElement.parentElement === mount) mount.removeChild(renderer.domElement);
       if (labelRenderer.domElement.parentElement === mount) mount.removeChild(labelRenderer.domElement);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reducedMotion, onUnavailable]);
 
   // health/color updates happen via interval rebuild inside effect

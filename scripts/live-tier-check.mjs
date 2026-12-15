@@ -130,13 +130,11 @@ async function main() {
     ``,
   ].join("\n");
   writeFileSync(outPath, md);
-  // eslint-disable-next-line no-console
   console.log(`wrote ${outPath}`);
   process.exit(allOk ? 0 : 1);
 }
 
 main().catch((err) => {
-  // eslint-disable-next-line no-console
   console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

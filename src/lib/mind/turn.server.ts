@@ -4,14 +4,9 @@ import { nativeConnectorLabels, nativeReadRequest } from "./native-connector-rea
 import { savedReadIntent } from "./operator-tools.ts";
 import { writeUsageReceipt, trackUsageResponse } from "./usage-ledger.server.ts";
 import type { UsageReceipt } from "./usage-ledger.ts";
-import { providerRequestId } from "./provider-usage.ts";
 import { withExecutionReceipts } from "./execution-response.ts";
 import type { ConsultExecutionReceipt } from "./model-consult.ts";
 import { readModelExecutions, saveModelExecution } from "./model-execution.server.ts";
-import type { ProviderReceipt } from "./provider-receipt.ts";
-import { selectContextHistory } from "./context-budget.ts";
-import { modelExecutionPlan, type ModelExecutionPlan } from "./execution-plan.ts";
-import { withFailureEnvelope } from "./failure-envelope.ts";
 import { toNativeProviderTurns } from "./ai-provider-native.ts";
 import type { ModelCapabilities } from "./model-capabilities.ts";
 import type { SkillApplicationReceipt } from "./skill-activation.ts";
@@ -31,7 +26,7 @@ import { reserveOwnerDispatch } from "./dispatch-controls.server.ts";
 import { randomUUID } from "node:crypto";
 import { dispatchContext, financialProviderId, runSettledDispatch, settleDispatchResult, type DispatchOutcome } from "./dispatch-attempt.ts";
 import type { MonetaryDispatchContext } from "./financial-policy.ts";
-import { normalizeContextReceipt, type ContextReceipt } from "./conversation-context.ts";
+import type { ContextReceipt } from "./conversation-context.ts";
 import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { DEV_USER_ID, isLoopbackPreview, requireUserId } from "../auth/verify.server";
 import { guardMindEnv } from "./isolation";
@@ -39,16 +34,14 @@ import { checkTurnSize, createChatTurnPreflight } from "./limits";
 import { consumeSharedMindRateLimit } from "./rate-limit.server.ts";
 import { assembleTurn } from "./prompt";
 import { sanitizeAttachments, type ImageAttachment } from "./media";
-import type { ChatContent } from "./media/types";
 import { resolveXaiInferenceApiKey } from "./xai-adapter";
 import type { HistoryInputMessage } from "./media/history";
 import { isAvailableGrokSelection, parseModelControls, reconcileTierParams, resolveModelTier } from "./model-tiers";
 import { assertLiveProvider } from "./providers";
 import { callConfiguredProvider, httpStatusForProviderSelection, routeSelectedModel, selectProvider } from "./provider-call";
 import { configuredProviders } from "./provider-call";
-import { collectConsultHelp, ADRIAN_MIND_IDENTITY, builtinModules, customModules, orchestratorInstruction, planModelConsult, type ConsultReply, executeConsultPlan, type HelperReceipt, type HelperReply, collectConsultReport, isLocalConsultRunner, type ConsultAttempt, type ConsultHelperReply } from "./model-consult.ts";
+import { collectConsultHelp, ADRIAN_MIND_IDENTITY, builtinModules, customModules, orchestratorInstruction, planModelConsult, type ConsultReply, isLocalConsultRunner } from "./model-consult.ts";
 import { adrianPcEnabled, runAdrianPc } from "./adrian-pc.server.ts";
-import { ownerScreenshotReader } from "./pc-vision.server.ts";
 import { consequentialSpeechRefusal } from "./frontier-2031.ts";
 import { destructiveSpeechRefusal } from "./reversibility.ts";
 import { ensureLocalCapabilityFile, runLocalCommand } from "./local-capabilities.ts";
@@ -65,9 +58,7 @@ import { inspectLogicRoutes, runLogicRoute } from "./logic-route-adapter.server.
 import { parseCustomProviderChoice, executeCustomChat, validateCustomProviderSelection, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
 import { finishTurnReceipt, claimTurn, pruneTurnReceipts, turnOperationExpiry, readTurnReceipt } from "./turn-receipt.ts";
 import { readTurnRecovery, recoverableTurnResponse } from "./turn-recovery.ts";
-import { governedModelCall, reserveResourceOperation, settleResourceOperation, settleResourceStream } from "./resource-governor.server.ts";
 import { assertCurrentMemoryContext } from "./memory/dispatch-policy.server.ts";
-import { resolveTurnInstructions, instructionContext, recordLoadedInstructions, type LoadedInstruction } from "./skill-instructions.server.ts";
 import type { Sql } from "../db";
 
 /** Default Expert model id — kept for status/docs; live turns use resolveModelTier. */
@@ -269,11 +260,6 @@ function json(body: unknown, status = 200, retryAfter?: string) {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store", "x-mind-primary-dispatched": "0", ...(retryAfter ? { "retry-after": retryAfter } : {}) },
   });
-}
-
-function failureReceipt(result: Partial<ProviderReceipt> & { model?: string; requestedModel?: string | null; dispatched?: boolean }) {
-  return { usage: result.usage ?? null, requestId: result.requestId ?? null, model: result.model,
-    requestedModel: result.requestedModel, executionLocation: result.executionLocation, dispatched: result.dispatched };
 }
 
 function logicSse(input: {

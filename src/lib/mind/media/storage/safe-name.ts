@@ -24,7 +24,6 @@ export function sanitizeFolderSegments(segments: unknown): string[] {
   const out: string[] = [];
   for (const seg of segments) {
     if (typeof seg !== "string") continue;
-    // eslint-disable-next-line no-control-regex
     const cleaned = seg
       .replace(/\\/g, "/")
       .split("/")

@@ -1,6 +1,8 @@
 import { readBearerToken } from "../../auth/bearer.ts";
 import { sessionErrorStatus } from "../../auth/session-resolution.ts";
 import { haltIsOn } from "../halt.server.ts";
+import { allowMindRequest } from "../limits.ts";
+import { readJsonObjectBody } from "../request-body.ts";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -44,6 +46,12 @@ export async function handleVoiceCall(request: Request): Promise<Response> {
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
   const origin = assertSameOrigin(request);
   if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
+  if (!allowMindRequest("speak_call", userId, 4)) return json({ ok: false, error: "Too many voice call checks. Wait a minute before trying again." }, 429);
+  if (request.headers.get("content-type")?.includes("application/json")) {
+    const parsed = await readJsonObjectBody(request, 4_096);
+    if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+    if (parsed.body.freeOnly === true) return json({ ok: false, error: "Free-only mode keeps cloud voice calls off." }, 403);
+  }
   const stopped = () => json({ ok: false, error: "Emergency stop is on or unavailable. Voice call stopped." }, 403);
   if (await haltIsOn(userId)) return stopped();
   const key = resolveVoiceApiKey();

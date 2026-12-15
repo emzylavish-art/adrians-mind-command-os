@@ -1,5 +1,4 @@
 import { allowMindRequest } from "../limits.ts";
-import { authorizeExternalResource, externalResourceCall } from "../external-resource-call.server.ts";
 import { withFailureEnvelope } from "../failure-envelope.ts";
 /**
  * Authenticated HTTP handlers for the Speak path.
@@ -13,14 +12,12 @@ import { dispatchContext, reserveDispatchAttempt, runSettledDispatch, type Reser
 import type { MonetaryDispatchContext } from "../financial-policy.ts";
 import { STT_MODEL } from "./stt.ts";
 import { OPENAI_STT_MODEL, OPENAI_TTS_MODEL } from "./provider-fallback.ts";
-import { parseCloudSpeechPolicy } from "./route-preferences.ts";
 import { decideFetchSite } from "../request-guard.ts";
 import { readJsonObjectBody } from "../request-body.ts";
-import { consumeSharedMindRateLimit } from "../rate-limit.server.ts";
 import { mintRealtimeClientSecret } from "./client-secret.ts";
 import { resolveVoiceApiKey } from "./keys.ts";
 import { dispatchTranscription } from "./transcription-dispatch.server.ts";
-import { resolveSelectedSpeechCredential, speakSelected, transcribeSelected } from "./provider-selection.server.ts";
+import { resolveSelectedSpeechCredential, speakSelected } from "./provider-selection.server.ts";
 import type { SelectedSpeechCredential } from "./provider-selection.ts";
 import { decodeAudioBase64, validateSpeakTextInput, validateTranscribeAudioInput } from "./voice-input.ts";
 import { isSpeakCode, speakFailure, voiceSecretExpired, type SpeakCode } from "./speak-failures.ts";

@@ -12,7 +12,6 @@ import { KIMI_CAPABILITIES, capabilitySummary } from "./capabilities";
 import { archiveProject, listAudit, listProjects, listProviders, listSessions, saveProject, saveProvider, saveSessionMeta } from "./build-store";
 import { HOSTED_BUILD_MODEL, adrianHostedWorkspace, packageLabel, resolveBuildWorkspace, runCodingTurn } from "./hosted/acp-client.ts";
 import { recordKimiAttempt } from "./persist.ts";
-import { runGovernedHostedCoding } from "./hosted/resource-dispatch.server.ts";
 import { dispatchContext, reserveDispatchAttempt, runSettledDispatch } from "../dispatch-attempt.ts";
 import { resolveXaiInferenceApiKey } from "../media/xai-key.ts";
 
