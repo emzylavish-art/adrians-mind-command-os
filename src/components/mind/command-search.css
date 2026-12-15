@@ -31,11 +31,12 @@
 }
 
 #command-palette.command-palette {
-  left: 0;
-  right: 0;
-  width: 100%;
-  min-width: 100%;
-  max-width: 100%;
+  left: 50%;
+  right: auto;
+  width: min(560px, calc(100vw - 32px));
+  min-width: 0;
+  max-width: calc(100vw - 32px);
+  transform: translateX(-50%);
   box-sizing: border-box;
 }
 
