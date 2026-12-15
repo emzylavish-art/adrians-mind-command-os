@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type {
   BrainSchedule, BrainScheduler, BrainTask, CompressedAuditLog,
-  CostCircuitBreaker, CostCircuitState, DeadLetterRecord, KillSwitch, ProviderRouter, RouterDispatchResult, ProvisionalReviewLedger, ProvisionalReviewRecord, VerifierTransitionState, VerifierTransitionTracker,
+  CostCircuitBreaker, CostCircuitState, DeadLetterRecord, KillSwitch, ProviderBrainRuntime, ProviderRouter, RouterDispatchResult, ProvisionalReviewLedger, ProvisionalReviewRecord, VerifierTransitionState, VerifierTransitionTracker,
 } from "./provider-brain.ts";
 
 export interface RuntimeStateKeyProvider {
@@ -191,4 +191,84 @@ export function restoreProviderRuntimeSnapshot(snapshot: ProviderRuntimeSnapshot
   if (input.verifierTransition) input.verifierTransition.restoreState(snapshot.verifierTransition ?? { startedAt: null, samples: 0, agreements: 0, disagreements: [] });
   if (input.cost && snapshot.costCircuit) input.cost.restoreState(snapshot.costCircuit);
   return { lastTransportSequence: snapshot.lastTransportSequence, idempotencyKeys: [...snapshot.idempotencyKeys], idempotencyResults: structuredClone(snapshot.idempotencyResults) };
+}
+
+
+export interface ProviderRuntimeSnapshotRepository {
+  save(snapshot: ProviderRuntimeSnapshot): Promise<void>;
+  load(): Promise<ProviderRuntimeSnapshot | null>;
+  remove(): Promise<boolean | void>;
+}
+
+/** Binds the existing owner-scoped encrypted file store to the common snapshot repository contract. */
+export class OwnerScopedEncryptedRuntimeRepository implements ProviderRuntimeSnapshotRepository {
+  #store: EncryptedProviderRuntimeStore;
+  #ownerId: string;
+  constructor(store: EncryptedProviderRuntimeStore, ownerId: string) {
+    if (!ownerId.trim()) throw new Error("Runtime repository requires an owner");
+    this.#store = store;
+    this.#ownerId = ownerId;
+  }
+  async save(snapshot: ProviderRuntimeSnapshot): Promise<void> {
+    if (snapshot.ownerId !== this.#ownerId) throw new Error("Cross-owner runtime snapshot save denied");
+    await this.#store.save(this.#ownerId, snapshot);
+  }
+  load(): Promise<ProviderRuntimeSnapshot | null> { return this.#store.load(this.#ownerId); }
+  remove(): Promise<boolean> { return this.#store.delete(this.#ownerId); }
+}
+
+/** One coordinator saves/restores every restart-sensitive subsystem as one owner-bound snapshot. */
+export class ProviderBrainRuntimePersistenceCoordinator {
+  #ownerId: string;
+  #runtime: ProviderBrainRuntime;
+  #repository: ProviderRuntimeSnapshotRepository;
+  #now: () => number;
+  constructor(input: { ownerId: string; runtime: ProviderBrainRuntime; repository: ProviderRuntimeSnapshotRepository; now?: () => number }) {
+    if (!input.ownerId.trim() || input.runtime.ownerId !== input.ownerId) throw new Error("Runtime persistence owner mismatch");
+    this.#ownerId = input.ownerId;
+    this.#runtime = input.runtime;
+    this.#repository = input.repository;
+    this.#now = input.now ?? Date.now;
+  }
+  async save(): Promise<ProviderRuntimeSnapshot> {
+    const timestamp = this.#now();
+    if (!Number.isFinite(timestamp)) throw new Error("Invalid runtime persistence timestamp");
+    const snapshot: ProviderRuntimeSnapshot = {
+      ...captureProviderRuntimeSnapshot({
+        ownerId: this.#ownerId,
+        router: this.#runtime.router,
+        scheduler: this.#runtime.scheduler,
+        audit: this.#runtime.audit,
+        killSwitch: this.#runtime.killSwitch,
+        lastTransportSequence: this.#runtime.executor.lastSequence,
+        idempotencyKeys: this.#runtime.executor.idempotencyKeys,
+        idempotencyResults: this.#runtime.executor.exportIdempotencyResults(),
+        provisionalReviewLedger: this.#runtime.provisionalReviews,
+        verifierTransition: this.#runtime.verifierTransition,
+        cost: this.#runtime.cost,
+      }),
+      schemaVersion: 1,
+      capturedAt: new Date(timestamp).toISOString(),
+    };
+    await this.#repository.save(snapshot);
+    return snapshot;
+  }
+  async restore(): Promise<boolean> {
+    const snapshot = await this.#repository.load();
+    if (!snapshot) return false;
+    const restored = restoreProviderRuntimeSnapshot(snapshot, {
+      ownerId: this.#ownerId,
+      router: this.#runtime.router,
+      scheduler: this.#runtime.scheduler,
+      audit: this.#runtime.audit,
+      killSwitch: this.#runtime.killSwitch,
+      provisionalReviewLedger: this.#runtime.provisionalReviews,
+      verifierTransition: this.#runtime.verifierTransition,
+      cost: this.#runtime.cost,
+      now: this.#now,
+    });
+    this.#runtime.executor.restoreState({ lastSequence: restored.lastTransportSequence, idempotencyResults: restored.idempotencyResults });
+    return true;
+  }
+  remove(): Promise<boolean | void> { return this.#repository.remove(); }
 }
