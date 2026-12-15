@@ -26,6 +26,7 @@ import {
   StaticShadowDiffVerifier,
   TestRunnerDiffVerifier,
   VerifierTransitionTracker,
+  type ShadowVerification,
   BrainScheduler,
   PROVIDER_ADDITION_CHECKLIST,
   ReplayBuffer,
@@ -483,7 +484,7 @@ test("real verifier is ground truth, records shadow misses and dead-letters fail
 });
 
 test("verifier transition requires a full seven days and strictly more than 95 percent agreement", () => {
-  const pass = { status: "pass", checks: { runtime: "pass" }, reason: "pass", diagnostics: [], releaseClass: "green-verified" } as const;
+  const pass: ShadowVerification = { status: "pass", checks: { runtime: "pass" }, reason: "pass", diagnostics: [], releaseClass: "green-verified" };
   const fail = { ...pass, status: "fail" as const, checks: { runtime: "fail" }, reason: "fail", releaseClass: "blocked" as const };
   const tracker = new VerifierTransitionTracker();
   const start = 1_800_000_000_000;
