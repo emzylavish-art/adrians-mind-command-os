@@ -56,7 +56,7 @@ test("C5 execution receipt records exact source identities and rejects malformed
 
 test("C5 actual emergency-stop handler retries activation without releasing local protection", async () => {
   const app = readFileSync(new URL("../../../components/mind/command-app.tsx", import.meta.url), "utf8");
-  const stopHandlers = app.slice(app.indexOf("  function toggleStop()"), app.indexOf("  function explain(text:"));
+  const stopHandlers = app.slice(app.indexOf("  function toggleStop()"), app.indexOf("  async function searchConnectedNotion("));
   const body = ts.transpileModule(`
     const wsRef = { current: { halted: false, schedules: [{ enabled: true }] } };
     const turnOwner = { current: "owner-A" }; const stopSyncFlight = { current: null }; const clearedStop = { current: false };
@@ -91,7 +91,7 @@ test("C5 actual emergency-stop handler retries activation without releasing loca
 
 test("C5 a new emergency stop survives an older pending release and reasserts the server stop", async () => {
   const app = readFileSync(new URL("../../../components/mind/command-app.tsx", import.meta.url), "utf8");
-  const stopHandlers = app.slice(app.indexOf("  function toggleStop()"), app.indexOf("  function explain(text:"));
+  const stopHandlers = app.slice(app.indexOf("  function toggleStop()"), app.indexOf("  async function searchConnectedNotion("));
   const body = ts.transpileModule(`
     const wsRef = { current: { halted: false, schedules: [{ enabled: true }] } };
     const turnOwner = { current: "owner-A" }; const stopSyncFlight = { current: null }; const clearedStop = { current: false };

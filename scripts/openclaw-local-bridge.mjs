@@ -158,6 +158,11 @@ function safeRepositoryUrl(value, owner, repository, suffix) {
     return url.href;
   } catch { return fallback; }
 }
+function _safeTreePath(value) {
+  if (typeof value !== "string" || value.length > 500 || value.startsWith("/") || value.includes("\\") ) return false;
+  const parts = value.split("/");
+  return parts.length > 0 && parts.every(part => part && part !== "." && part !== ".." && !/\p{Cc}/u.test(part));
+}
 async function readGithubRepositoryEvidence(repository, signal) {
   const parts = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})$/.exec(repository);
   if (!parts) throw new Error("Use a GitHub repository in owner/repository form.");
