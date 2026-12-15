@@ -174,8 +174,9 @@ def execute(request, heartbeat=None, heartbeat_interval=30, timeout_seconds=900)
         stderr = b"".join(stderr_chunks).decode("utf-8", errors="replace")
         try:
             result = json.loads(stdout)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(stderr.strip() or "Runner returned invalid JSON") from exc
+            validate_json_depth(result, "Runner response")
+        except (ValueError, RecursionError) as exc:
+            raise RuntimeError(stderr.strip() or "Runner returned invalid or excessively nested JSON") from exc
         if process.returncode or not isinstance(result, dict) or result.get("status") not in {"ready", "partial"}:
             raise RuntimeError(json.dumps(result))
         return result
