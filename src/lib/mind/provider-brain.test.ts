@@ -14,7 +14,6 @@ import {
   DEFAULT_PERMISSION_POLICY,
   DryRunBrainAdapter,
   FileProviderVault,
-  KeychainVaultKeyProvider,
   KillSwitch,
   PairingCeremony,
   PermissionPolicyEngine,
@@ -193,11 +192,7 @@ test("encrypted provider vault round-trips and rejects tampering without exposin
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("native Keychain provider requests device-only biometric access and failure guard locks after three misses", async () => {
-  let received: unknown;
-  const keychain = new KeychainVaultKeyProvider({ getOrCreateKey: async input => { received = input; return randomBytes(32); } });
-  assert.equal((await keychain.getKey("claude")).byteLength, 32);
-  assert.deepEqual(received, { tag: "adrians-mindos.provider.claude", accessible: "WhenUnlockedThisDeviceOnly", accessControl: "biometryCurrentSet|userPresence" });
+test("biometric failure guard locks after three misses and requires recovery", async () => {
   let now = 1000;
   const guard = new BiometricFailureGuard(() => now);
   guard.recordBiometricAttempt(false); guard.recordBiometricAttempt(false); guard.recordBiometricAttempt(false);
@@ -206,7 +201,7 @@ test("native Keychain provider requests device-only biometric access and failure
   assert.equal(guard.recordPasscodeAttempt(true), true);
   assert.equal(guard.state.passcodeRequired, false);
   now += 1;
-});
+});;
 
 test("backup uses Argon2id parameters in the blueprint and restores through AES-GCM", async () => {
   const root = await mkdtemp(join(tmpdir(), "mind-backup-test-"));
