@@ -36,3 +36,8 @@ These repository-local limits do not prove DNS-rebinding resistance, remote serv
 - Runner stdout and stderr are drained concurrently into bounded buffers; exceeding 2 MB on either stream terminates the child.
 - The hard deadline and lease heartbeat continue while the child runs. A lost lease, output overflow, or deadline terminates the child, escalating to kill if it does not stop promptly.
 - Regression tests use synthetic local child processes for heartbeat, lease loss, deadline, oversized input, and stdout overflow. They do not contact providers or external services.
+
+
+## Follow-up gap closure — supervisor-safe stdin delivery
+
+A final lifecycle review found that writing even a bounded 1 MB request synchronously could block the worker supervisor if a child stopped reading stdin. That would prevent the lease heartbeat and hard deadline from running. Input delivery now runs in a dedicated bounded-writer thread; the supervisor continues checking deadline, output overflow, and lease renewal, terminates the child on timeout/lost lease, and verifies the writer completes or reports a delivery failure. A regression test uses a synthetic child that deliberately never reads stdin and confirms the hard deadline still terminates it. This remains local-process testing only; no provider or production integration is exercised.
