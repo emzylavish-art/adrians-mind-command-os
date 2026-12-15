@@ -77,6 +77,17 @@ test("visual audit records console, page, request and HTTP response failures", (
   assert.match(audit, /page\.on\("response"/);
 });
 
+test("production read-only mode blocks API, auth, server functions, mutations and WebSockets", () => {
+  assert.match(audit, /VISUAL_READ_ONLY/);
+  assert.match(audit, /apiOrAuthPath/);
+  assert.match(audit, /blockedProductionApi/);
+  assert.match(audit, /blockedMethod/);
+  assert.match(audit, /route\.abort\("blockedbyclient"\)/);
+  assert.match(audit, /route\.routeWebSocket/);
+  assert.match(audit, /production read-only websocket blocked/);
+  assert.match(audit, /report\.blockedRequests\.push/);
+});
+
 
 test("Research workspace and Research website remain distinct destinations", () => {
   assert.ok(command.includes('id: "research-website", label: "Research website"'));
