@@ -1,8 +1,11 @@
 import { MAX_HISTORY_MESSAGES } from "./context-budget.ts";
+import { MAX_DOCUMENT_TEXT_CHARS } from "./knowledge-limits.ts";
 export type LimitState = Map<string, number[]>;
 
 export const CHAT_RATE_LIMIT_REPLY = "Too many messages. Wait a minute and try again.";
 export const AGENT_RATE_LIMIT_REPLY = "Too many agent runs. Wait a minute and try again.";
+/** A chat message may contain one bounded staged text document plus a short instruction. */
+export const MAX_CHAT_MESSAGE_TEXT_CHARS = MAX_DOCUMENT_TEXT_CHARS + 8_000;
 
 export type RateLimitOk = { ok: true };
 export type RateLimitBlocked = { ok: false; retryAfterSec: number };
@@ -146,7 +149,7 @@ export function checkTurnSize(input: {
   memoryContext: { text?: string }[];
   images?: { dataUrl?: string }[];
 }): { ok: true } | { ok: false; error: string } {
-  if (input.text.length > 8000) return { ok: false, error: "That message is too long." };
+  if (input.text.length > MAX_CHAT_MESSAGE_TEXT_CHARS) return { ok: false, error: `That message exceeds the ${MAX_CHAT_MESSAGE_TEXT_CHARS.toLocaleString()}-character safe text limit. The original draft remains available.` };
   // Payload safety is separate from model context allocation. A long stored reply
   // is allowed as a candidate; assembleTurn prepares a bounded extractive view.
   if (input.history.length > 10000 || input.history.reduce((sum, item) => sum + (item.content ?? "").length, 0) > 1_000_000) return { ok: false, error: "That history exceeds the request envelope. Select the relevant conversation range; the original remains saved." };
