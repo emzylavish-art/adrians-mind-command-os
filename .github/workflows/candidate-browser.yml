@@ -150,7 +150,7 @@ jobs:
         env:
           VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/visual-accessibility
           VISUAL_AUDIT_MODE: report
-          VISUAL_VIEWPORTS: desktop,tablet,narrow-mobile
+          VISUAL_VIEWPORTS: desktop,tablet,mobile,narrow-mobile
           VISUAL_FIXTURE_STATES: plugins-connected,plugins-permission-denied,build-runtime-unavailable,build-revision-conflict,settings-save-failed,chat-interrupted,agent-blocked
           FIXTURE_AUTH_ENABLED: "true"
       - uses: actions/upload-artifact@v4
@@ -183,4 +183,38 @@ jobs:
         with:
           name: browser-zoom-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/browser-zoom
+          if-no-files-found: error
+
+  production-readonly:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/visual-accessibility-axe-ci-2026-12-14' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+      - run: npm ci
+      - name: Audit canonical production in strict read-only mode
+        run: |
+          export BROWSER_EXECUTABLE_PATH="$(command -v google-chrome)"
+          test -x "$BROWSER_EXECUTABLE_PATH"
+          node scripts/visual/audit.mjs
+        env:
+          BASE_URL: https://adrians-mind.vercel.app/
+          VISUAL_READ_ONLY: "1"
+          VISUAL_TARGET_COMMIT: 59a440ebfa19d787ad4097596b42da4ae0960801
+          VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/production-readonly
+          VISUAL_VIEWPORTS: desktop,tablet,mobile,narrow-mobile
+          VISUAL_AUDIT_MODE: report
+          VISUAL_FIXTURE_STATES: ""
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-readonly-visual-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/production-readonly/*
           if-no-files-found: error
