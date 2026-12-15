@@ -14,6 +14,8 @@ pub enum VaultError {
     InvalidProvider,
     #[error("provider vault does not exist")]
     Missing,
+    #[error("provider vault key is missing; encrypted data was preserved")]
+    KeyMissing,
     #[error("provider vault is corrupt or unsupported; it was not deleted")]
     Corrupt,
     #[error("provider vault exceeds the configured size limit")]
@@ -29,6 +31,7 @@ pub enum VaultError {
 }
 
 pub trait VaultKeyProvider: Send + Sync {
+    fn get_key(&self, provider_id: &str) -> Result<[u8; 32], VaultError>;
     fn get_or_create_key(&self, provider_id: &str) -> Result<[u8; 32], VaultError>;
     fn delete_key(&self, provider_id: &str) -> Result<(), VaultError>;
 }
@@ -39,19 +42,27 @@ pub trait VaultKeyProvider: Send + Sync {
 pub struct OsKeyringKeyProvider;
 
 impl VaultKeyProvider for OsKeyringKeyProvider {
-    fn get_or_create_key(&self, provider_id: &str) -> Result<[u8; 32], VaultError> {
+    fn get_key(&self, provider_id: &str) -> Result<[u8; 32], VaultError> {
         validate_provider(provider_id)?;
         let entry = Entry::new(SERVICE, provider_id).map_err(keyring_error)?;
         match entry.get_secret() {
             Ok(bytes) => bytes.try_into().map_err(|_| VaultError::Credential("stored provider key is not 256 bits".into())),
-            Err(KeyringError::NoEntry) => {
-                let mut key = [0_u8; 32];
-                getrandom::getrandom(&mut key).map_err(|error| VaultError::Credential(error.to_string()))?;
-                entry.set_secret(&key).map_err(keyring_error)?;
-                Ok(key)
-            }
+            Err(KeyringError::NoEntry) => Err(VaultError::KeyMissing),
             Err(error) => Err(keyring_error(error)),
         }
+    }
+
+    fn get_or_create_key(&self, provider_id: &str) -> Result<[u8; 32], VaultError> {
+        match self.get_key(provider_id) {
+            Ok(key) => return Ok(key),
+            Err(VaultError::KeyMissing) => {}
+            Err(error) => return Err(error),
+        }
+        let entry = Entry::new(SERVICE, provider_id).map_err(keyring_error)?;
+        let mut key = [0_u8; 32];
+        getrandom::getrandom(&mut key).map_err(|error| VaultError::Credential(error.to_string()))?;
+        entry.set_secret(&key).map_err(keyring_error)?;
+        Ok(key)
     }
 
     fn delete_key(&self, provider_id: &str) -> Result<(), VaultError> {
@@ -63,11 +74,6 @@ impl VaultKeyProvider for OsKeyringKeyProvider {
         }
     }
 }
-
-fn keyring_error(error: KeyringError) -> VaultError {
-    VaultError::Credential(error.to_string())
-}
-
 #[derive(Serialize, Deserialize)]
 struct EncryptedDocument {
     format: String,
@@ -127,7 +133,7 @@ impl<K: VaultKeyProvider> ProviderVaultStore<K> {
         let nonce = STANDARD_NO_PAD.decode(document.nonce).map_err(|_| VaultError::Corrupt)?;
         let ciphertext = STANDARD_NO_PAD.decode(document.ciphertext).map_err(|_| VaultError::Corrupt)?;
         if nonce.len() != 12 || ciphertext.is_empty() { return Err(VaultError::Corrupt); }
-        let key = self.keys.get_or_create_key(provider_id)?;
+        let key = self.keys.get_key(provider_id)?;
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| VaultError::Cryptography)?;
         cipher.decrypt(Nonce::from_slice(&nonce), Payload { msg: &ciphertext, aad: &associated_data(provider_id) })
             .map_err(|_| VaultError::Corrupt)
@@ -166,6 +172,9 @@ mod tests {
     struct MemoryKeys(Arc<Mutex<std::collections::HashMap<String, [u8; 32]>>>);
 
     impl VaultKeyProvider for MemoryKeys {
+        fn get_key(&self, provider_id: &str) -> Result<[u8; 32], VaultError> {
+            self.0.lock().unwrap().get(provider_id).copied().ok_or(VaultError::KeyMissing)
+        }
         fn get_or_create_key(&self, provider_id: &str) -> Result<[u8; 32], VaultError> {
             let mut keys = self.0.lock().unwrap();
             if let Some(key) = keys.get(provider_id) { return Ok(*key); }
@@ -217,6 +226,6 @@ mod tests {
         store.write("openai", b"secret").unwrap();
         store.remove("openai").unwrap();
         assert!(!store.path("openai").exists());
-        assert!(!keys.0.lock().unwrap().contains_key("openai"));
+        assert!(matches!(keys.get_key("openai"), Err(VaultError::KeyMissing)));
     }
 }
