@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { access } from "node:fs/promises";
 import { createFileRoute } from "@tanstack/react-router";
 import { requireUserId, UnauthorizedError } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
@@ -29,7 +30,12 @@ export const Route = createFileRoute("/api/mind/provider-brain-vault")({
       GET: async ({ request }) => {
         try {
           await owner(request);
-          return reply({ ok: true, available: Boolean(process.env.ADRIAN_MINDOS_VAULT_HOST?.trim()) });
+          const executable = process.env.ADRIAN_MINDOS_VAULT_HOST?.trim();
+          let available = false;
+          if (executable) {
+            try { await access(executable); available = true; } catch { available = false; }
+          }
+          return reply({ ok: true, available });
         } catch (error) {
           if (error instanceof UnauthorizedError) return reply({ ok: false, error: "Sign in is required." }, 401);
           return reply({ ok: false, error: "Desktop vault status is unavailable." }, 503);
