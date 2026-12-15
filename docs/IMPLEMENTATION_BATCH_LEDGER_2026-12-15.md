@@ -225,3 +225,7 @@ No merge, production deployment, live provider call, production database mutatio
 - Latest code head `4a479c46eeb6d93d1c1c020f67cb699e8ba15088` adds `team/json_bounds.py`, an iterative 64-level nesting validator shared by queue, worker and remote MCP request/response paths. It prevents pathological nested containers before JSON serialization or after bounded response parsing, independent of Python's recursion limit.
 - Initial exact-head Agent/REA run #1093 failed and exposed invalid assumptions in the first regression tests: 1,500 levels were accepted by this runtime, a mocked network opener was incomplete, and the worker child was accidentally launched by the inadequate depth test. Those tests were corrected; heartbeat test timing was widened.
 - Exact-head CI must pass before this batch is considered verified.
+
+### PR #122 home-route browser fixture correction
+- Commit `f7f7f349902874ce53e6f40ff26f8dc8a61ded6d` corrects the route assertion in the long-text home-composer test: `/?section=command` renders `data-view="command"`, not `data-view="chat"`. The previous rerun timed out in the helper before reaching the feature test.
+- The chat-composer long-text capture/removal test passed in that same browser run. Home-composer export coverage is rerunning against the corrected view selector.
