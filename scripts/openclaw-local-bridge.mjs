@@ -289,7 +289,7 @@ const server = createServer(async (req, res) => {
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
     return json(res, 400, { ok: false, error: "Use a GitHub repository in owner/repository form." }, origin);
   }
-  if (!task || task.length > 3000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(task)) {
+  if (!task || task.length > 3000 || [...task].some((ch) => { const c = ch.charCodeAt(0); return c <= 0x08 || c === 0x0b || c === 0x0c || (c >= 0x0e && c <= 0x1f); })) {
     return json(res, 400, { ok: false, error: "Enter a research task of 1 to 3,000 printable characters." }, origin);
   }
   try {

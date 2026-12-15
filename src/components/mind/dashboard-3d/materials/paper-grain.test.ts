@@ -141,7 +141,7 @@ describe("hacker pass c3: MAX_TEXTURE_SIZE + lore notes + health array bounds", 
       assert.ok(n.text.length <= LORE_MAX_CHARS_PER_NOTE);
     }
     const weird = sanitizeLoreNotes([null, 12, "\u0000bad\n  text  ", "ok"]);
-    assert.ok(weird.notes.every((n) => !/[\u0000-\u0008]/.test(n.text)));
+    assert.ok(weird.notes.every((n) => ![...n.text].some((ch) => ch.charCodeAt(0) <= 0x08)));
     assert.ok(weird.notes.some((n) => n.text.includes("ok") || n.text.includes("bad")));
   });
 

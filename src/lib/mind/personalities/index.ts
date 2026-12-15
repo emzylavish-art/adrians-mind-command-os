@@ -1,3 +1,5 @@
+import { replaceControlChars } from "../control-chars.ts";
+
 export const CONVERSATIONAL_PERSONALITIES = [
   { id: "assistant", label: "Assistant", description: "Clear, balanced and practical.", systemInstruction: "Use a clear, balanced, helpful tone. Be concise when the task is straightforward and detailed when the task needs it." },
   { id: "professional", label: "Professional", description: "Direct, structured and businesslike.", systemInstruction: "Use a professional, precise and structured tone. Prioritise facts, clear recommendations and explicit assumptions. Avoid unnecessary familiarity." },
@@ -15,8 +17,7 @@ export const MAX_CUSTOM_PERSONALITY_CHARS = 800;
 
 export function normalizeCustomPersonality(value: unknown): string {
   if (typeof value !== "string") return "";
-  return value
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+  return replaceControlChars(value, " ", { keepWhitespace: true })
     .replace(/\r\n?/g, "\n")
     .replace(/[^\S\n]+([,.;:!?])/g, "$1")
     .replace(/[^\S\n]+/g, " ")

@@ -1,3 +1,5 @@
+import { hasControlChar, replaceControlChars } from "./control-chars.ts";
+
 /** Review only documented GET operations that fit the existing fixed HTTP connector.
  * No external refs, template hosts, unknown auth, arbitrary query credentials, writes,
  * or execution of code from the contract. The provider's operation is never called here.
@@ -6,7 +8,7 @@ export type ImportableApiRead={id:string;title:string;url:string;auth:"none"|"be
 export type ApiContractReview={ok:true;operations:ImportableApiRead[];omitted:number;total:number}|{ok:false;error:string};
 const isObject=(x:unknown):x is Record<string,unknown>=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 const obj=(x:unknown):Record<string,unknown>=>isObject(x)?x:{};
-const str=(x:unknown,n=120)=>typeof x==="string"?x.replace(/[\u0000-\u001f\u007f]/g," ").slice(0,n):"";
+const str=(x:unknown,n=120)=>typeof x==="string"?replaceControlChars(x," ").slice(0,n):"";
 function resolveLocal(root:Record<string,unknown>,value:unknown) {
   if(!isObject(value))return null;
   let row=value;
@@ -112,7 +114,7 @@ export function parseApiContract(input:unknown):ApiContractReview {
   return {ok:true,operations,omitted,total};
 }
 export function apiContractUrl(value:unknown):URL|null {
-  if(typeof value!=="string"||value.length>1600||/[\u0000-\u0020\\]/.test(value))return null;
+  if(typeof value!=="string"||value.length>1600||hasControlChar(value,{includeSpace:true,includeDel:false})||value.includes("\\"))return null;
   try{
     const url=new URL(value);
     if(url.origin!=="https://api.apis.guru"||url.username||url.password||url.search||url.hash||!url.pathname.startsWith("/v2/specs/")||!/(?:openapi|swagger)\.json$/i.test(url.pathname)||/%(?:2f|5c|2e)/i.test(url.pathname))return null;

@@ -12,7 +12,7 @@ const sensitive = part => part === ".git" || part === ".data" || part === "node_
 const artifactName = name => typeof name === "string" && name.length <= 80 && /^[a-z0-9][a-z0-9_-]*\.(?:bin|pdf|zip|png|jpe?g|webp|gif|wasm)$/i.test(name) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(name);
 
 export function safeRelative(input) {
-  if (typeof input !== "string" || !input.length || input.length > 1000 || input.includes("\\") || /[\x00-\x1f]/.test(input) || isAbsolute(input)) throw Error("Invalid relative workspace path.");
+  if (typeof input !== "string" || !input.length || input.length > 1000 || input.includes("\\") || [...input].some((ch) => ch.charCodeAt(0) <= 0x1f) || isAbsolute(input)) throw Error("Invalid relative workspace path.");
   const parts = input.split("/");
   if (parts.some(p => !p || p === "." || p === ".." || sensitive(p))) throw Error("This path is outside the editable workspace or protected.");
   return parts;

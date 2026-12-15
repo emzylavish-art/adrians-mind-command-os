@@ -1,3 +1,4 @@
+import { replaceControlChars } from "../control-chars.ts";
 import type { Sql } from "@/lib/db";
 import type { NexusRecord } from "./nexus-data.ts";
 import { readUsageLedger } from "../usage-ledger.server.ts";
@@ -10,7 +11,7 @@ import { listEnvironmentModelCatalogs } from "../environment-model-catalog.serve
 import type { EnvironmentModelCatalog } from "../environment-model-catalog.ts";
 
 const stamp=(v:unknown)=>{const d=v instanceof Date?v:typeof v==="string"?new Date(v):null;return d&&Number.isFinite(d.getTime())?d.toISOString():null;};
-const txt=(v:unknown,max=120)=>typeof v==="string"?v.replace(/[\u0000-\u001f\u007f]/g," ").slice(0,max):"";
+const txt=(v:unknown,max=120)=>typeof v==="string"?replaceControlChars(v," ").slice(0,max):"";
 const state=(s:unknown):NexusRecord["state"]=>/^(running|managed|dispatching)$/.test(String(s))?"active":/^(failed|error|timeout|uncertain|cancel_requested)$/.test(String(s))?"attention":/^(completed|done|succeeded)$/.test(String(s))?"observed":"saved";
 type Row={id:string;label?:string;status?:string;at?:string|Date;kind?:string;parent?:string;version?:string|number};
 const rows=(data:Row[],world:string,prefix:string,name:string,href:string):NexusRecord[]=>data.map(r=>({id:prefix+r.id,world,source:"durable:"+prefix.replace(/:$/,""),name:txt(r.label)||name,state:state(r.status),detail:"Durable record · "+(txt(r.status)||"status unverified"),at:stamp(r.at),href,parent:r.parent?prefix==="pc-job:"?"device:"+r.parent:undefined:undefined}));

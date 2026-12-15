@@ -21,7 +21,7 @@ export function readConfig(env=process.env){
   const loopback=["localhost","127.0.0.1","[::1]"].includes(url.hostname);
   if(!owner||!/^[a-f0-9]{24}$/.test(agentId||"")||!token||!image||!/^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f0-9]{64}$/.test(image)||url.username||url.password||url.search||url.hash||url.pathname!=="/"||!(url.protocol==="https:"||loopback&&url.protocol==="http:"))throw Error("Configure the owner, worker identity, token, digest-pinned image and exact website origin.");
   const configured=env.ADRIAN_HOSTED_BUILD_STATE_DIR;
-  if(!configured||!configured.startsWith("/")||/[:\x00-\x20,]/.test(configured))throw Error("A dedicated absolute state directory is required.");
+  if(!configured||!configured.startsWith("/")||/[:,]/.test(configured)||[...configured].some(ch=>ch.charCodeAt(0)<=0x20))throw Error("A dedicated absolute state directory is required.");
   return {owner,agentId,token,image,origin:url.origin,state:resolve(configured)};
 }
 export function workspaceKey(owner,project){return digest(JSON.stringify([owner,project]));}
