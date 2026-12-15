@@ -231,7 +231,11 @@ public final class ProviderVaultStore {
         }
         let key = try keyStore.existingKey(for: providerID, context: context)
         let aad = Data("adrian-mindos-provider-vault:\(providerID):1".utf8)
-        do { return try AES.GCM.open(box, using: key, authenticating: aad) }
+        do {
+            let plaintext = try AES.GCM.open(box, using: key, authenticating: aad)
+            guard plaintext.count <= 10 * 1024 * 1024 else { throw ProviderVaultError.tooLarge }
+            return plaintext
+        } catch let error as ProviderVaultError { throw error }
         catch { throw ProviderVaultError.corruptVault }
     }
 
