@@ -200,15 +200,18 @@ public final class ProviderVaultStore {
     public func write(providerID: String, plaintextJSON: Data) async throws {
         guard Self.valid(providerID), plaintextJSON.count <= 10 * 1024 * 1024 else { throw ProviderVaultError.invalidProvider }
         let context = try await authorizer.authorize(reason: "Authenticate to save the \(providerID) provider vault.")
-        let key = try keyStore.key(for: providerID, context: context)
+        let target = fileURL(providerID)
+        let key = try fileManager.fileExists(atPath: target.path)
+            ? keyStore.existingKey(for: providerID, context: context)
+            : keyStore.key(for: providerID, context: context)
         let aad = Data("adrian-mindos-provider-vault:\(providerID):1".utf8)
         let box = try AES.GCM.seal(plaintextJSON, using: key, authenticating: aad)
         let document = EncryptedVaultDocument(format: "adrian-mindos-provider-vault", version: 1, providerID: providerID, sealedBox: box.combined ?? Data())
         let encoded = try JSONEncoder().encode(document)
         #if os(iOS)
-        try encoded.write(to: fileURL(providerID), options: [.atomic, .completeFileProtectionUnlessOpen])
+        try encoded.write(to: target, options: [.atomic, .completeFileProtectionUnlessOpen])
         #else
-        try encoded.write(to: fileURL(providerID), options: [.atomic])
+        try encoded.write(to: target, options: [.atomic])
         #endif
     }
 
