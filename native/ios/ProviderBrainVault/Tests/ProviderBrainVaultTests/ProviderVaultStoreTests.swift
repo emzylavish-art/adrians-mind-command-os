@@ -5,7 +5,7 @@ import LocalAuthentication
 
 private final class TestAuthorizer: VaultAuthorizing {
     var calls = 0
-    func authorize(reason: String) async throws { calls += 1 }
+    func authorize(reason: String) async throws -> LAContext { calls += 1; return LAContext() }
 }
 
 private final class TestKeyStore: VaultKeyStoring {
