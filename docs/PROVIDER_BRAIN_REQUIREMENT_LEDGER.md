@@ -60,7 +60,7 @@ Status vocabulary:
 ## Closeout acceptance
 
 - [x] Current feature-branch CI passed full application typecheck, targeted lint, all 53 provider-brain regression tests, full repository tests (3,674 passed, 0 failed, 6 skipped) and production build in run `49531031905` at commit `7c1c477494855f03ba3d15cb7da4b73ee9b44497`.
-- [ ] iOS and Android native vault modules compile and pass their host CI jobs; install them into native app shells and verify on physical devices before claiming mobile activation. Windows Credential Manager/DPAPI, macOS Keychain host wiring, Linux Secret Service host wiring, and production Argon2id remain outstanding.
+- [ ] Build and verify iOS/Android native app targets in CI; physical-device/emulator authentication, signing and distribution remain unverified. Package the Rust desktop host binary into the desktop installer and connect the local server route. Verify Windows Credential Manager, macOS Keychain and Linux Secret Service on each OS. Implement production Argon2id and native backup/import.
 - [ ] Production WebSocket server, token rotation, cloud executor container and restart-safe host lifecycle are supplied and tested during the integration phase.
 - [ ] Real 5090 verifier, language parsers/linters, Argus corpus and daily/weekly operational notification channels are supplied and tested during the integration phase.
 - [ ] Owner explicitly authorizes provider credentials, automation connector registration, live smoke tests, app integration and any production release.
@@ -75,3 +75,11 @@ Status vocabulary:
 - Desktop: Windows Credential Manager/DPAPI, macOS host integration, and Linux Secret Service remain open. The macOS Swift package build is not a desktop app integration.
 - Browser/PWA: no hardware-backed OS keychain claim; no insecure localStorage fallback is permitted.
 - Backup: real Argon2id and native import/export integration remain open.
+
+
+## Native host implementation status
+
+- iOS: SwiftUI WebView app target installs the origin-locked WKWebView Keychain bridge. The account Connections panel can initialize/unlock an owner-scoped encrypted runtime vault.
+- Android: application target installs an origin-scoped, main-frame-only AndroidX WebMessageListener backed by Android Keystore AES-GCM.
+- Windows/macOS/Linux: Rust vault and CLI host use the native credential store; the Node server adapter invokes the configured executable without a command shell. Installer packaging and local API route wiring remain open.
+- Physical devices/emulators, signing, release distribution, production Argon2id, and backup/import are not marked complete.
