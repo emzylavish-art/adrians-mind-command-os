@@ -444,9 +444,11 @@ try {
     const activity = queuePage.getByTestId("browser-activity");
     await queuePage.evaluate(() => {
       window.browserOpenRequests = [];
+      window.browserOpenOriginal = window.open;
       window.open = (...args) => { window.browserOpenRequests.push(args); return null; };
     });
-    await activity.getByRole("button", { name: "Browser", exact: true }).click();
+    try {
+      await activity.getByRole("button", { name: "Browser", exact: true }).click();
     const website = queuePage.getByRole("dialog", { name: "Open a website" });
     const address = website.getByRole("textbox", { name: "Website address" });
     await address.fill("https://example.com/review");
@@ -472,6 +474,12 @@ try {
     await image.waitFor();
     assert.equal(buildSubmissions, 0);
     return { personalBrowserHandoff: true, returnedReceipt: true, screenshotReviewed: true, projectIsolation: true, actualExternalRequests: 0 };
+    } finally {
+      await queuePage.evaluate(() => {
+        if (typeof window.browserOpenOriginal === "function") window.open = window.browserOpenOriginal;
+        delete window.browserOpenOriginal;
+      });
+    }
   });
   await check(queuePage, "work-approved-plan-follow-up", async () => {
     const domain = queuePage.getByTestId("build-workspace");
