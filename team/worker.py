@@ -111,9 +111,25 @@ def execute(request, heartbeat=None, heartbeat_interval=30, timeout_seconds=900)
     ]
     for reader in readers:
         reader.start()
+    input_errors = []
+
+    def write_input():
+        try:
+            process.stdin.write(input_bytes)
+            process.stdin.flush()
+        except (BrokenPipeError, OSError) as exc:
+            input_errors.append(exc)
+        finally:
+            try:
+                process.stdin.close()
+            except (BrokenPipeError, OSError, ValueError):
+                pass
+
+    # Never block the supervisor on a child that stops reading stdin. The
+    # supervisor must remain responsive to lease loss and the hard deadline.
+    input_writer = threading.Thread(target=write_input, daemon=True)
     try:
-        process.stdin.write(input_bytes)
-        process.stdin.close()
+        input_writer.start()
         next_heartbeat = time.monotonic() + max(0.05, float(heartbeat_interval))
         while True:
             if overflow.is_set():
@@ -138,6 +154,12 @@ def execute(request, heartbeat=None, heartbeat_interval=30, timeout_seconds=900)
                         _stop_child(process)
                         raise RuntimeError("Queue lease lost while runner was executing; child process terminated.") from exc
                     next_heartbeat = now + max(0.05, float(heartbeat_interval))
+        input_writer.join(timeout=2)
+        if input_writer.is_alive():
+            _stop_child(process)
+            raise RuntimeError("Runner did not consume its bounded input before exiting.")
+        if input_errors:
+            raise RuntimeError("Runner exited before its input could be delivered.") from input_errors[0]
         for reader in readers:
             reader.join(timeout=2)
         if any(reader.is_alive() for reader in readers):
