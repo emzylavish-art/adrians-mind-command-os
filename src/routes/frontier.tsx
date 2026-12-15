@@ -1,0 +1,64 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { FrontierObservatory } from "@/components/mind/frontier-observatory";
+import { useCurrentUserState } from "@/lib/auth/use-current-user";
+import { useMindWorkspace } from "@/lib/mind/use-mind-workspace";
+
+export const Route = createFileRoute("/frontier")({
+  component: FrontierPage,
+  head: () => ({
+    meta: [
+      { title: "Adrian's Mind · Frontier Intelligence" },
+      { name: "theme-color", content: "#080d14" },
+      { name: "description", content: "Read-only local knowledge graph, digital twin simulator, predictive signals, decision council, and universal timeline." },
+    ],
+  }),
+});
+
+function FrontierPage() {
+  const { user, isPending, error } = useCurrentUserState();
+  const { ws, ready } = useMindWorkspace(
+    user?.id ?? null,
+    user?.emailVerified ? user.primaryEmail : null,
+    isPending || Boolean(error),
+  );
+
+  if (error) {
+    return (
+      <main role="alert" className="min-h-screen bg-bg p-6 text-fg">
+        <p className="text-sm">{error}</p>
+        <button type="button" onClick={() => window.location.reload()} className="mt-3 rounded-panel border border-line px-4 py-2 text-sm">
+          Retry verification
+        </button>
+      </main>
+    );
+  }
+
+  if (isPending || !ready) {
+    return (
+      <main className="min-h-screen bg-bg p-6 text-fg">
+        <Link to="/" className="inline-flex min-h-11 items-center rounded-panel border border-line px-4 text-sm">
+          Back to Chat
+        </Link>
+        <p className="mt-4 text-sm text-muted">Loading local workspace intelligence…</p>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="min-h-screen bg-bg p-6 text-fg">
+        <Link to="/login" className="inline-flex min-h-11 items-center text-accent underline">
+          Sign in to open your Frontier Intelligence Observatory
+        </Link>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen bg-bg text-fg">
+      <div className="mx-auto max-w-6xl px-4 py-6 md:px-6">
+        <FrontierObservatory ws={ws} />
+      </div>
+    </main>
+  );
+}

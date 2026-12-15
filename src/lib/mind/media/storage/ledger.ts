@@ -154,7 +154,7 @@ export async function setLedgerUsed(
     ledger.accounts[key] = {
       service,
       accountEmail,
-      usedBytes: Math.max(0, Math.floor(usedBytes)),
+      usedBytes: Number.isFinite(usedBytes) && usedBytes > 0 ? Math.floor(usedBytes) : 0,
       updatedAt: new Date().toISOString(),
     };
     writeLedgerUnlocked(path, ledger);

@@ -11,7 +11,7 @@ import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 const hex = /^[0-9a-f]{64}$/;
-const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "private, no-store", "referrer-policy": "no-referrer" } });
+const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "private, no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
 const unavailable = () => reply({ error: "This link is unavailable. Its owner may have revoked it or changed the conversation." }, 404);
 function snapshotText(snapshot: unknown, id: string) {
   const chat = normalizeWorkspace(snapshot).chats.find(row => row.id === id);

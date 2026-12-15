@@ -636,14 +636,14 @@ export function readFleet(input: unknown): FleetShape {
         lastAdmissionError: typeof row.lastAdmissionError === "string" ? row.lastAdmissionError.slice(0, 300) : undefined,
         lastExecutionError: typeof row.lastExecutionError === "string" ? row.lastExecutionError.slice(0, 300) : undefined,
         timeZone: typeof row.timeZone === "string" && row.timeZone ? row.timeZone.slice(0, 80) : "UTC",
-        clockHour: typeof row.clockHour === "number" ? Math.min(23, Math.max(0, Math.floor(row.clockHour))) : null,
-        clockMinute: typeof row.clockMinute === "number" ? Math.min(59, Math.max(0, Math.floor(row.clockMinute))) : null,
+        clockHour: typeof row.clockHour === "number" && Number.isFinite(row.clockHour) ? Math.min(23, Math.max(0, Math.floor(row.clockHour))) : null,
+        clockMinute: typeof row.clockMinute === "number" && Number.isFinite(row.clockMinute) ? Math.min(59, Math.max(0, Math.floor(row.clockMinute))) : null,
         leaseWorker: typeof row.leaseWorker === "string" ? row.leaseWorker.slice(0, 80) : null,
         leaseUntil: typeof row.leaseUntil === "string" ? row.leaseUntil : null,
         lastStatus: row.lastStatus === "ran" || row.lastStatus === "failed" ? row.lastStatus : "",
         timing: row.timing === "fixed_delay" ? "fixed_delay" : "fixed_rate",
         missedPolicy: row.missedPolicy === "skip" || row.missedPolicy === "ask" || row.missedPolicy === "all" || row.missedPolicy === "review" || row.missedPolicy === "once" || row.missedPolicy === "run-once" || row.missedPolicy === "catch-up" ? row.missedPolicy : "latest",
-        missedOccurrences: typeof row.missedOccurrences === "number" ? Math.max(0, row.missedOccurrences) : 0,
+        missedOccurrences: typeof row.missedOccurrences === "number" && Number.isFinite(row.missedOccurrences) ? Math.max(0, Math.floor(row.missedOccurrences)) : 0,
         recoveryPending: row.recoveryPending === true,
         recoveryApprovalFor: typeof row.recoveryApprovalFor === "string" ? row.recoveryApprovalFor : undefined,
         executionEnvironment: "device",
@@ -711,7 +711,7 @@ function readOccurrences(value: unknown): ScheduleOccurrence[] {
     return [{ id, dueAt, runId: typeof row.runId === "string" ? row.runId : undefined,
       updatedAt: row.updatedAt, state: row.state as ScheduleOccurrence["state"],
       detail: typeof row.detail === "string" ? row.detail.slice(0, 500) : "",
-      missedCount: typeof row.missedCount === "number" ? Math.max(0, Math.floor(row.missedCount)) : 0,
+      missedCount: typeof row.missedCount === "number" && Number.isFinite(row.missedCount) ? Math.max(0, Math.floor(row.missedCount)) : 0,
       destinationChatId: typeof row.destinationChatId === "string" ? row.destinationChatId : undefined,
       deliveredAt: typeof row.deliveredAt === "string" ? row.deliveredAt : undefined,
       deliveryError: typeof row.deliveryError === "string" ? row.deliveryError.slice(0, 500) : undefined }];
@@ -897,7 +897,7 @@ export function addSchedule(ws: Workspace, name: string, agentId: string | null,
   const at = stamp(now);
   const minutes = Math.min(10_080, Math.max(5, intervalMinutes || 1440));
   const hour = clockHour == null ? null : Math.min(23, Math.max(0, Math.floor(clockHour)));
-  const minute = Math.min(59, Math.max(0, Math.floor(clockMinute)));
+  const minute = Number.isFinite(clockMinute) ? Math.min(59, Math.max(0, Math.floor(clockMinute))) : 0;
   const clock = hour == null ? null : nextClock(at, timeZone, hour, minute);
   const job: ScheduleJob = {
     id: nid("job"),

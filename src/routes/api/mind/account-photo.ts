@@ -9,7 +9,7 @@ import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 const json = (body: object, status = 200) => Response.json(body, {
-  status, headers: { "cache-control": "private, no-store" },
+  status, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
 });
 const revisionFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

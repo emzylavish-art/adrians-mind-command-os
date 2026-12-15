@@ -11,7 +11,7 @@ import { executeConnectedFleetStep } from "@/lib/mind/fleet-connected-adapters.s
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function reply(data: unknown, status = 200) {
-  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 export const Route = createFileRoute("/api/mind/fleet/execute")({

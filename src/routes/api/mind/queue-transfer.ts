@@ -8,7 +8,7 @@ import { readJsonObjectBody } from "@/lib/mind/request-body";
 import { QUEUE_TRANSFER_LIMIT } from "@/lib/mind/queue-transfer";
 import { runQueueTransfer } from "@/lib/mind/queue-transfer.server";
 
-const reply = (body: object, status: number) => Response.json(body, { status, headers: { "cache-control": "private, no-store" } });
+const reply = (body: object, status: number) => Response.json(body, { status, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" } });
 
 async function handle(request: Request) {
   if (!assertSameOrigin(request).ok) return reply({ error: "Open this action inside Adrian." }, 403);

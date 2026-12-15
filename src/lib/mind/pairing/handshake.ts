@@ -87,7 +87,8 @@ export function exchangePairingCode(input: {
   let matched: (typeof store.codes)[number] | null = null;
   for (const record of store.codes) {
     if (record.usedAt) continue;
-    if (Date.parse(record.expiresAt) <= now) continue;
+    const exp = Date.parse(record.expiresAt);
+    if (!Number.isFinite(exp) || exp <= now) continue;
     const mac = codeMac(key.key, code, record.userId, record.expiresAt);
     const hash = sha256Hex(`${code}|${mac}`);
     if (safeEqualHex(hash, record.codeHash)) {
@@ -107,7 +108,8 @@ export function exchangePairingCode(input: {
         return safeEqualHex(sha256Hex(`${code}|${mac}`), record.codeHash);
       })!;
       if (again.usedAt) return { ok: false, error: "Pairing code was already used." };
-      if (Date.parse(again.expiresAt) <= now) return { ok: false, error: "Pairing code expired." };
+      const againExp = Date.parse(again.expiresAt);
+      if (!Number.isFinite(againExp) || againExp <= now) return { ok: false, error: "Pairing code expired." };
     }
     return { ok: false, error: "Pairing code is invalid." };
   }

@@ -10,7 +10,7 @@ import { notificationTransports } from "@/lib/mind/notification-transports.serve
 import { listNotificationMarks, saveNotificationMarks } from "@/lib/mind/notification-marks.server";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
-const headers = { "cache-control": "private, no-store" };
+const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const json = (body: object, status = 200) => Response.json(body, { status, headers });
 
 async function handle(request: Request) {

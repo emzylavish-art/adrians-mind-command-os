@@ -6,7 +6,7 @@ import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { readOwnerMemoryPolicy, writeOwnerMemoryPolicy } from "@/lib/mind/memory/policy.server";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
-function reply(body: unknown, status = 200) { return Response.json(body, { status, headers: { "cache-control": "no-store" } }); }
+function reply(body: unknown, status = 200) { return Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }); }
 async function owner(request: Request) {
   return requireUserId(readBearerToken(request));
 }

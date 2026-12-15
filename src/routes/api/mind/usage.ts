@@ -9,7 +9,7 @@ import { readJsonObjectBody } from "@/lib/mind/request-body";
 import { decideRequestIsolation } from "@/lib/mind/request-guard";
 
 export async function usageHistory(request: Request): Promise<Response> {
-  const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   if (request.method !== "GET" && request.method !== "DELETE") return reply({ ok: false, error: "Method not allowed." }, 405);
   if (decideRequestIsolation(request) === "block") return reply({ ok: false, error: "Cross-site usage requests are blocked." }, 403);
   try {

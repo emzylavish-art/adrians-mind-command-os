@@ -6,7 +6,7 @@ import { runNotificationPass } from "@/lib/mind/notification-delivery.server";
 import { notificationTransports } from "@/lib/mind/notification-transports.server";
 
 export const Route = createFileRoute("/api/mind/notifications/tick")({ server: { handlers: { POST: async ({ request }) => {
-  const json = (body: object, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  const json = (body: object, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   const expected = process.env.MIND_NOTIFICATION_WORKER_TOKEN;
   if (!expected || expected.length < 32) return json({ error: "The notification worker is not configured." }, 503);
   const provided = readBearerToken(request) ?? "";

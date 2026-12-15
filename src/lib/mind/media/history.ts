@@ -74,8 +74,12 @@ export function prepareHistoryContext(history: HistoryInputMessage[], question =
   const selection = selectHistoryForQuestion(history, question, 12);
   const sliced = selection.messages;
   const references = new Set(referencedHistoryImages(sliced, question).map((image) => `${image.messageIndex}:${image.imageIndex}`));
-  let imagesLeft = Math.max(0, Math.floor(options.maxImages ?? MAX_HISTORY_IMAGES));
-  let charsLeft = Math.max(0, Math.floor(options.maxImageChars ?? MAX_HISTORY_IMAGE_CHARS));
+  let imagesLeft = typeof options.maxImages === "number" && Number.isFinite(options.maxImages)
+    ? Math.max(0, Math.floor(options.maxImages))
+    : MAX_HISTORY_IMAGES;
+  let charsLeft = typeof options.maxImageChars === "number" && Number.isFinite(options.maxImageChars)
+    ? Math.max(0, Math.floor(options.maxImageChars))
+    : MAX_HISTORY_IMAGE_CHARS;
   const candidates = sliced.flatMap((message, messageIndex) => (message.images ?? []).map((raw, imageIndex) => {
     const image = sanitizeAttachments([raw])[0];
     return { messageIndex, imageIndex, image, name: image?.name || raw.name?.slice(0, 100) || `image ${imageIndex + 1}`, priority: references.has(`${messageIndex}:${imageIndex}`) ? 1 : 0 };

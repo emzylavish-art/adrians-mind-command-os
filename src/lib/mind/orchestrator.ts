@@ -99,7 +99,8 @@ export function runAgentTurn(input: {
         emit({ id: `wait-${tool.id}`, toolId: tool.id, status: "awaiting_confirmation", text: `Waiting for confirmation before ${tool.id}.` });
         return { status: "awaiting_confirmation", text: `Waiting for confirmation before ${tool.id}. Nothing ran.`, events, confirm: fresh, calls };
       }
-      if (input.nowMs != null && input.nowMs - Date.parse(grant.at) > 10 * 60_000) {
+      const grantAt = Date.parse(grant.at);
+      if (input.nowMs != null && (!Number.isFinite(grantAt) || input.nowMs - grantAt > 10 * 60_000)) {
         return { status: "failed", text: "That confirmation is stale. Nothing ran.", events, confirm: null, calls };
       }
     }

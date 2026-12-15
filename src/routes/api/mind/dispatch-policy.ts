@@ -7,7 +7,7 @@ import { readDispatchPolicy, saveDispatchPolicy } from "@/lib/mind/dispatch-cont
 import { approveFinancialRequest, readFinancialSnapshot, reconcileFinancialInvoice, refreshVerifiedFreePricing, saveFinancialPolicy } from "@/lib/mind/financial-policy.server";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 const POLICY_MAX_BODY_BYTES = 100_000;
-const reply = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "private, no-store" } });
+const reply = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" } });
 export const Route = createFileRoute("/api/mind/dispatch-policy")({ server: { handlers: {
   GET: async ({ request }) => {
     try {
