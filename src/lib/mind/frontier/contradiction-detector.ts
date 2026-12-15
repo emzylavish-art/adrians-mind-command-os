@@ -40,7 +40,7 @@ export function detectWorkspaceContradictions(ws: Workspace, limit = 16): Contra
     items.push({ id: m.id, kind: "memory", text: m.text, terms: entityTerms(m.text) });
   }
   for (const f of ws.files) {
-    const content = f.content?.trim();
+    const content = f.text?.trim();
     if (!content) continue;
     items.push({ id: f.id, kind: "file", text: `${f.name} ${content.slice(0, 600)}`, terms: entityTerms(`${f.name} ${content.slice(0, 600)}`) });
   }

@@ -1,12 +1,19 @@
 import { Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import {
   analyzeWorkspaceFrontier,
+  applySignalFeedback,
   buildActivityTimeline,
+  emptySignalFeedback,
   evaluateDecisionCouncil,
+  forecastProjectMilestones,
+  loadSignalFeedback,
+  recordSignalFeedback,
+  saveSignalFeedback,
   simulateWorkspaceTwin,
   traceNeighborhood,
   type CouncilProposal,
+  type SignalFeedbackAction,
   type TwinIntervention,
 } from "@/lib/mind/frontier";
 import type { Workspace } from "@/lib/mind/types";
@@ -18,6 +25,8 @@ import {
   FrontierBriefBanner,
   FrontierShortestPathTool,
 } from "./frontier-phase2-panels";
+import { FrontierPhase3Lab } from "./frontier-phase3-panels";
+import { OsShellRail } from "./os-shell-rail";
 
 function badgeTone(sev: "info" | "warn" | "critical" | "support" | "caution" | "block"): string {
   if (sev === "critical" || sev === "block") return "border-red-500/40 bg-red-500/10 text-red-300";
@@ -26,7 +35,7 @@ function badgeTone(sev: "info" | "warn" | "critical" | "support" | "caution" | "
   return "border-sky-500/30 bg-sky-500/10 text-sky-200";
 }
 
-type TabId = "signals" | "graph" | "twin" | "blueprint" | "council" | "timeline";
+type TabId = "signals" | "graph" | "twin" | "blueprint" | "council" | "timeline" | "lab";
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "signals", label: "Signals & Goals" },
   { id: "graph", label: "Knowledge Graph" },
@@ -34,12 +43,22 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: "blueprint", label: "Blueprints" },
   { id: "council", label: "Decision Council" },
   { id: "timeline", label: "Timeline" },
+  { id: "lab", label: "Intelligence Lab" },
 ];
 
-export function FrontierObservatory({ ws }: { ws: Workspace }) {
+export function FrontierObservatory({
+  ws,
+  setWs,
+  ownerId = null,
+}: {
+  ws: Workspace;
+  setWs?: Dispatch<SetStateAction<Workspace>>;
+  ownerId?: string | null;
+}) {
   const [tab, setTab] = useState<TabId>("signals");
   const [capturedNow] = useState(() => new Date().toISOString());
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState(() => loadSignalFeedback(ownerId));
 
   // Digital Twin counterfactual state
   const [horizonHours, setHorizonHours] = useState(24);
@@ -68,6 +87,26 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
     () => analyzeWorkspaceFrontier(ws, { now: capturedNow, horizonHours: 24 }),
     [ws, capturedNow],
   );
+  const rankedSignals = useMemo(
+    () => applySignalFeedback(snapshot.predictive.opportunities, feedback, capturedNow),
+    [snapshot.predictive.opportunities, feedback, capturedNow],
+  );
+  const forecasts = useMemo(
+    () => forecastProjectMilestones(ws, { now: capturedNow, windowDays: 14 }),
+    [ws, capturedNow],
+  );
+  const onSignalAction = (opp: typeof snapshot.predictive.opportunities[number], action: SignalFeedbackAction) => {
+    setFeedback((cur) => {
+      const next = recordSignalFeedback(cur, opp, action, { now: capturedNow });
+      saveSignalFeedback(ownerId, next);
+      return next;
+    });
+  };
+  const resetSignalFeedback = () => {
+    const empty = emptySignalFeedback();
+    saveSignalFeedback(ownerId, empty);
+    setFeedback(empty);
+  };
 
   const effectiveFocusId = focusId && snapshot.graph.nodes.some((n) => n.id === focusId)
     ? focusId
@@ -119,24 +158,25 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
+      <OsShellRail active="frontier" />
+      <header className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-indigo-400/20 bg-gradient-to-br from-indigo-500/10 via-slate-900/60 to-sky-500/5 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.2em] text-muted">Adrian&apos;s Mind OS · Intelligence Frontier</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-sky-300">Adrian&apos;s Mind OS · Intelligence Frontier</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">Frontier Observatory</h1>
           <p className="mt-1 max-w-2xl text-xs text-muted">
-            Deterministic local analysis over your workspace snapshot. Read-only: zero live mutations, temporary chats excluded, secrets redacted.
+            Local knowledge graph, digital twin, blueprints, decision council, hybrid search, contradictions, evals, and encrypted backup. Temporary chats excluded; secrets redacted.
           </p>
         </div>
         <div className="flex gap-2">
-          <Link to="/dashboard" className="inline-flex min-h-10 items-center rounded-panel border border-line px-3 text-xs hover:bg-white/5">Dashboard</Link>
-          <Link to="/" className="inline-flex min-h-10 items-center rounded-panel border border-line px-3 text-xs hover:bg-white/5">Back to Chat</Link>
+          <Link to="/dashboard" className="inline-flex min-h-10 items-center rounded-xl border border-line px-3 text-xs hover:bg-white/5">Command Nexus</Link>
+          <Link to="/" className="inline-flex min-h-10 items-center rounded-xl border border-line px-3 text-xs hover:bg-white/5">Back to Chat</Link>
         </div>
       </header>
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-4" aria-label="Frontier summary metrics">
         <Kpi label="Graph" value={`${snapshot.graph.stats.nodeCount} nodes`} sub={`${snapshot.graph.stats.edgeCount} edges · ${snapshot.graph.stats.bridgeCount} bridges`} />
         <Kpi label="24h Twin Risk" value={`${twin.counterfactual.riskScore}/100`} sub={`Δ ${twin.delta.riskScore >= 0 ? "+" : ""}${twin.delta.riskScore} vs baseline`} />
-        <Kpi label="Signals" value={`${snapshot.predictive.metrics.totalSignals}`} sub={`${snapshot.predictive.metrics.criticalCount} critical · ${snapshot.predictive.metrics.warnCount} warn`} />
+        <Kpi label="Signals" value={`${rankedSignals.visible.length}`} sub={`${rankedSignals.suppressedCount} snoozed/dismissed`} />
         <Kpi label="Timeline" value={`${snapshot.timeline.totalMatched}`} sub={`${snapshot.timeline.causalGroups.length} causal chains`} />
       </section>
 
@@ -161,41 +201,59 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
 
       {tab === "signals" && (
         <section role="tabpanel" aria-label="Signals and goals" className="space-y-4">
-          {snapshot.predictive.opportunities.length === 0 ? (
-            <div className="rounded-panel border border-line p-5 text-sm text-muted">No risk anomalies or cross-project signals detected in the current workspace snapshot.</div>
+          {rankedSignals.suppressedCount > 0 && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-white/[0.02] px-3 py-2 text-xs text-muted">
+              <span>{rankedSignals.suppressedCount} signal(s) snoozed or dismissed based on your feedback.</span>
+              <button type="button" onClick={resetSignalFeedback} className="min-h-7 rounded border border-line px-2 text-[11px] text-fg hover:bg-white/5">Reset feedback</button>
+            </div>
+          )}
+          {rankedSignals.visible.length === 0 ? (
+            <div className="rounded-2xl border border-line p-5 text-sm text-muted">No visible risk anomalies or cross-project signals in the current workspace snapshot.</div>
           ) : (
             <div className="grid gap-3">
-              {snapshot.predictive.opportunities.map((opp) => (
-                <article key={opp.id} className="rounded-panel border border-line bg-bg/60 p-4">
+              {rankedSignals.visible.map((opp) => (
+                <article key={opp.id} className="rounded-2xl border border-line bg-white/[0.02] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className={`rounded border px-2 py-0.5 text-[10px] uppercase tracking-wider ${badgeTone(opp.severity)}`}>{opp.severity}</span>
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider ${badgeTone(opp.severity)}`}>{opp.severity}</span>
                       <span className="text-[11px] uppercase tracking-wider text-muted">{opp.category.replace(/_/g, " ")}</span>
+                      {rankedSignals.acceptedIds.includes(opp.id) && <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-200">Accepted</span>}
                     </div>
                     <span className="text-xs font-semibold tabular-nums text-fg">Score {opp.score.composite}/100</span>
                   </div>
                   <h2 className="mt-2 text-sm font-medium">{opp.title}</h2>
                   <p className="mt-1 text-xs text-muted">{opp.summary}</p>
                   <p className="mt-2 text-xs text-sky-200/90">Next: {opp.recommendedAction}</p>
-                  <p className="mt-2 text-[11px] text-muted">
-                    Value {opp.score.value} · Feasibility {opp.score.feasibility} · Urgency {opp.score.urgency} · Confidence {opp.score.confidence} · Risk {opp.score.risk} · Evidence: {opp.evidenceIds.join(", ") || "none"}
-                  </p>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] text-muted">
+                      Value {opp.score.value} · Feasibility {opp.score.feasibility} · Urgency {opp.score.urgency} · Confidence {opp.score.confidence} · Risk {opp.score.risk} · Evidence: {opp.evidenceIds.join(", ") || "none"}
+                    </p>
+                    <div className="flex gap-1.5">
+                      <button type="button" onClick={() => onSignalAction(opp, "accepted")} className="min-h-7 rounded border border-emerald-500/35 px-2 text-[10px] text-emerald-200 hover:bg-emerald-500/10">Accept</button>
+                      <button type="button" onClick={() => onSignalAction(opp, "snoozed")} className="min-h-7 rounded border border-amber-500/35 px-2 text-[10px] text-amber-200 hover:bg-amber-500/10">Snooze 7d</button>
+                      <button type="button" onClick={() => onSignalAction(opp, "dismissed")} className="min-h-7 rounded border border-line px-2 text-[10px] text-muted hover:bg-white/5">Dismiss</button>
+                    </div>
+                  </div>
                 </article>
               ))}
             </div>
           )}
-          <div className="rounded-panel border border-line p-4">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Project Goal Critical Path</h2>
+          <div className="rounded-2xl border border-line bg-white/[0.02] p-4">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Project Goal Critical Path &amp; Velocity Forecast (14d)</h2>
             {snapshot.predictive.goalHealth.length === 0 ? (
               <p className="mt-2 text-xs text-muted">No active projects found.</p>
             ) : (
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                {snapshot.predictive.goalHealth.map((g) => (
-                  <div key={g.projectId} className="rounded border border-line/70 p-3 text-xs">
-                    <div className="flex justify-between font-medium"><span>{g.projectName}</span><span className="tabular-nums">{g.completionPct}%</span></div>
-                    <p className="mt-1 text-muted">{g.doneTasks}/{g.totalTasks} done · depth {g.criticalPathDepth} · {g.blockedTaskIds.length} blocked · {g.cycles.length} cycle(s)</p>
-                  </div>
-                ))}
+                {snapshot.predictive.goalHealth.map((g) => {
+                  const f = forecasts.find((row) => row.projectId === g.projectId);
+                  return (
+                    <div key={g.projectId} className="rounded-xl border border-line/70 bg-bg/40 p-3 text-xs">
+                      <div className="flex justify-between font-medium"><span>{g.projectName}</span><span className="tabular-nums">{g.completionPct}%</span></div>
+                      <p className="mt-1 text-muted">{g.doneTasks}/{g.totalTasks} done · depth {g.criticalPathDepth} · {g.blockedTaskIds.length} blocked · {g.cycles.length} cycle(s)</p>
+                      {f && <p className={`mt-1 text-[11px] ${f.confidence === "observed" ? "text-sky-300" : "text-muted"}`}>{f.summary}</p>}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -251,7 +309,7 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
         </section>
       )}
 
-      {tab === "blueprint" && <FrontierBlueprintPanel ws={ws} capturedNow={capturedNow} />}
+      {tab === "blueprint" && <FrontierBlueprintPanel ws={ws} setWs={setWs} capturedNow={capturedNow} />}
 
       {tab === "twin" && (
         <section role="tabpanel" aria-label="Digital twin simulator" className="space-y-4">
@@ -321,7 +379,7 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
               <span className="tabular-nums text-muted">Overall {council.overallScore}/100</span>
             </div>
             <p className="text-muted">{council.nextStep}</p>
-            <DecisionMemoryCopyButton decision={council} capturedNow={capturedNow} />
+            <DecisionMemoryCopyButton decision={council} capturedNow={capturedNow} setWs={setWs} />
             <div className="space-y-2">
               {council.lenses.map((l) => (
                 <div key={l.lens} className="rounded border border-line/70 p-2.5">
@@ -379,6 +437,8 @@ export function FrontierObservatory({ ws }: { ws: Workspace }) {
           </div>
         </section>
       )}
+
+      {tab === "lab" && <FrontierPhase3Lab ws={ws} />}
     </div>
   );
 }

@@ -51,7 +51,7 @@ test("detectWorkspaceContradictions flags opposite polarity rules on shared enti
 
 test("signal feedback suppresses dismissed/snoozed items and boosts accepted category", () => {
   const opps = [
-    { id: "s1", category: "failure_cluster" as const, severity: "warn" as const, title: "A", summary: "", recommendedAction: "", evidenceIds: [], score: { value: 50, feasibility: 50, urgency: 50, confidence: 50, risk: 10, composite: 50 } },
+    { id: "s1", category: "run_failure_cluster" as const, severity: "warn" as const, title: "A", summary: "", recommendedAction: "", evidenceIds: [], score: { value: 50, feasibility: 50, urgency: 50, confidence: 50, risk: 10, composite: 50 } },
     { id: "s2", category: "memory_hygiene" as const, severity: "info" as const, title: "B", summary: "", recommendedAction: "", evidenceIds: [], score: { value: 45, feasibility: 50, urgency: 40, confidence: 50, risk: 5, composite: 48 } },
     { id: "s3", category: "cost_velocity" as const, severity: "warn" as const, title: "C", summary: "", recommendedAction: "", evidenceIds: [], score: { value: 80, feasibility: 50, urgency: 80, confidence: 80, risk: 20, composite: 80 } },
   ];
@@ -74,17 +74,17 @@ test("forecastProjectMilestones withholds ETA under 2 completed tasks and projec
       {
         id: "p-low", name: "Low data", description: "", createdAt: "2026-12-01T00:00:00.000Z",
         tasks: [
-          { id: "t1", title: "Done 1", status: "done" as const, updatedAt: "2026-12-14T00:00:00.000Z" },
-          { id: "t2", title: "Open 1", status: "todo" as const, updatedAt: "2026-12-14T00:00:00.000Z" },
+          { id: "t1", title: "Done 1", status: "done" as const, dependsOn: [], updatedAt: "2026-12-14T00:00:00.000Z" },
+          { id: "t2", title: "Open 1", status: "todo" as const, dependsOn: [], updatedAt: "2026-12-14T00:00:00.000Z" },
         ],
       },
       {
         id: "p-obs", name: "Observed", description: "", createdAt: "2026-12-01T00:00:00.000Z",
         tasks: [
-          { id: "t3", title: "D1", status: "done" as const, updatedAt: "2026-12-10T00:00:00.000Z" },
-          { id: "t4", title: "D2", status: "done" as const, updatedAt: "2026-12-12T00:00:00.000Z" },
-          { id: "t5", title: "Open A", status: "doing" as const, updatedAt: "2026-12-14T00:00:00.000Z" },
-          { id: "t6", title: "Open B", status: "todo" as const, updatedAt: "2026-12-14T00:00:00.000Z" },
+          { id: "t3", title: "D1", status: "done" as const, dependsOn: [], updatedAt: "2026-12-10T00:00:00.000Z" },
+          { id: "t4", title: "D2", status: "done" as const, dependsOn: [], updatedAt: "2026-12-12T00:00:00.000Z" },
+          { id: "t5", title: "Open A", status: "doing" as const, dependsOn: [], updatedAt: "2026-12-14T00:00:00.000Z" },
+          { id: "t6", title: "Open B", status: "todo" as const, dependsOn: [], updatedAt: "2026-12-14T00:00:00.000Z" },
         ],
       },
     ],
@@ -119,8 +119,8 @@ test("exportEncryptedBrainBackup round-trips AES-GCM encrypted payload and rejec
     ...emptyWorkspace(),
     projects: [{ id: "p1", name: "Core", description: "Main", createdAt: now, tasks: [] }],
     chats: [
-      { id: "c1", title: "Saved", projectId: "p1", agentId: null, createdAt: now, updatedAt: now, messages: [], temporary: false },
-      { id: "c2", title: "Temp secret", projectId: null, agentId: null, createdAt: now, updatedAt: now, messages: [], temporary: true },
+      { id: "c1", title: "Saved", projectId: "p1", agentId: undefined, memory: "on" as const, autonomy: "ask" as const, retrievalLog: [], createdAt: now, updatedAt: now, messages: [], temporary: false },
+      { id: "c2", title: "Temp secret", projectId: null, agentId: undefined, memory: "off" as const, autonomy: "ask" as const, retrievalLog: [], createdAt: now, updatedAt: now, messages: [], temporary: true },
     ],
   };
   const backup = await exportEncryptedBrainBackup(ws, "correct-horse-battery-staple");
