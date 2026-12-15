@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AndroidWebViewProviderVaultBridge,
+  DesktopApiProviderVaultBridge,
   WKWebViewProviderVaultBridge,
   initializeOrUnlockProviderBrainVault,
   type ProviderBrainNativeVaultStore,
 } from "@/lib/mind/provider-brain-native-vault";
+import { getBearerToken } from "@/lib/auth/client";
 
 type NativeWindow = Window & {
   webkit?: { messageHandlers?: { providerVault?: { postMessage(message: unknown): Promise<unknown> } } };
@@ -34,7 +36,29 @@ export function ProviderBrainNativeVaultSettings({ ownerId }: { ownerId: string 
     }
     setAvailability("unavailable");
     setStatus("This browser has no native Keychain/Keystore bridge. No localStorage fallback will be used.");
-  }, []);
+    void (async () => {
+      try {
+        const token = getBearerToken();
+        const response = await fetch("/api/mind/provider-brain-vault", {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+        });
+        const result = await response.json() as { ok?: unknown; available?: unknown };
+        if (response.ok && result.ok === true && result.available === true) {
+          store.current = new DesktopApiProviderVaultBridge(ownerId);
+          setAvailability("available");
+          setStatus("Native desktop OS credential-store host detected. The local vault is not initialized for this account yet.");
+        } else {
+          setAvailability("unavailable");
+          setStatus("No native device or desktop secure-storage host is available. No browser-storage fallback will be used.");
+        }
+      } catch {
+        setAvailability("unavailable");
+        setStatus("Native secure storage is unavailable in this browser session. No browser-storage fallback will be used.");
+      }
+    })();
+  }, [ownerId]);
 
   async function initialize() {
     if (!store.current || busy) return;
