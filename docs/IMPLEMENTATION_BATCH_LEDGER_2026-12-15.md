@@ -63,3 +63,10 @@ No merge, production deployment, live provider call, production database mutatio
 - Exact head: `c51e762bd70a9010b31de2c03d82e651b6977ec5`.
 - Verification: exact-head Agent team/REA pull-request run #1067 and push run #1066 succeeded; both execute the `team/**` Python unit suite. Exact-head candidate browser run #1763 succeeded for Chromium fixtures, 200% zoom, Chromium transitions and WebKit layout. PR body was corrected because its previous verification note incorrectly referred to the parent commit.
 - Boundaries: repository CI does not prove DNS-rebinding resistance, tenant isolation, OS/container containment or live provider behavior. No merge or deployment.
+
+### Verified existing batch: receipts API authentication repair
+- PR: #107 — https://github.com/emzylavish-art/adrians-mind-command-os/pull/107
+- Exact head: `92313034ea01e8c08cc4866750d929dfb906eb15`.
+- Production verification run #1865: all 11 jobs succeeded, including build, typecheck, all four unit-test shards, script tests, migration rehearsal, dependency diagnostic and interface inventory.
+- Candidate browser run #1531: Chromium, Chromium transitions, WebKit layout and 200% zoom all succeeded.
+- Scope: authenticated owner-scoped receipts, structured unauthenticated 401 handling, same-origin and payload validation. The reported production runtime error cluster remains unresolved in live production until an authorized merge/deployment; this session did not deploy.
