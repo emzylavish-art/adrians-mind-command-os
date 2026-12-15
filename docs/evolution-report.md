@@ -43,39 +43,37 @@ Full module-by-module tables (including all 32 additional test-only `src/lib/min
 
 ## Evolution Plan & Wave Results
 
-| Wave | Step | Connection / Deliverable | Commit | Result |
+| Wave | Step | Connection / Fix | Commit | Result |
 | --- | --- | --- | --- | --- |
 | Docs | 0 | Initial inventory & evolution plan | `4f35b40` | Committed (`213` insertions, `0` deletions) |
 | Wave 1 | 1.1 | `worker-heartbeat.server.ts` → `src/lib/mind/server.ts` (`workerHealth`) via `readWorkerStatusFile()` | `ca57cd6` | Passed (`1 file, +11/-7`; old read block kept under `@deprecated 2026-12-15`) |
 | Wave 1 | 1.2 | `worker-heartbeat.server.ts` → `src/routes/api/mind/dashboard/health.ts` via `readWorkerStatusFile()` | `21bf1de` | Passed (`1 file, +8/-3`; old read block & import kept under `@deprecated 2026-12-15`; `interpretWorkerHealth(` preserved) |
 | Report | 1.3 | Initial evolution report | `c2a3518` | Committed (`108` insertions, `0` deletions) |
-| Tests | 1.4 | Unit tests closing the last 2 `NO_TEST` modules (`worker-heartbeat.server.test.ts`, `model-route-display.test.ts`) | `b72e25b` | Passed (`2 files, +197`; `5/5` tests green; `644/644` registered) |
+| Tests | 1.4 | Unit tests closing last 2 `NO_TEST` modules (`worker-heartbeat.server.test.ts`, `model-route-display.test.ts`) | `b72e25b` | Passed (`2 files, +197`; `644/644` registered) |
+| Docs | 1.5 | Reconciled 32 test-only helpers, 46 standalone scripts, 26 open PRs, warning/skip breakdowns | `b9e26df` | Committed (`3 files, +121/-45`) |
+| Fix | 1.6 | Clamped `NaN`/`Infinity`/negative counters via `clampCounter()` in `writeWorkerHeartbeat` + `interpretWorkerHealth` round-trip test | `73b0e5d` | Passed (`2 files, +30/-10`; old lines kept under `@deprecated 2026-12-15`) |
+| Fix | 1.7 | Resolved `scripts/css-parse-check.mjs` paths relative to repo root instead of `/workspace/mind-command-os-loop2` | `38183dc` | Passed (`1 file, +8/-2`; old lines kept under `@deprecated 2026-12-15`) |
 | Wave 2 | — | Persona router, skill bundle, `turn.server.ts`, and `voice/call.server.ts` dispatch guard already connected in `e0b6e1f` / `f82ced7`; remaining helpers preserved inactive | — | No additional churn forced |
 | Wave 3 | — | Auth / payments / KYC / trading execution registered & documented only, **not activated** | — | Preserved inert pending owner approval |
 
 ---
 
-## Verification Numbers
+## Verification Numbers (all re-run at `38183dc`)
 
-All checks executed on branch `arena/53159b74-adrians-mind-command-os` at/after commit `b72e25b`:
-
-| Check | Before Evolution (`f82ced7`) | Final (`b72e25b`) |
+| Check | Before Evolution (`f82ced7`) | Final (`38183dc`) |
 | --- | --- | --- |
-| Targeted Wave 1 + security contract tests (`worker-health`, `worker-loop`, `mcp-list-state`, `endpoint-inventory`) | — | **48 passed, 0 failed, 0 skipped** (`21bf1de`) |
-| New unit tests (`worker-heartbeat.server.test.ts`, `model-route-display.test.ts`) | — | **5 passed, 0 failed, 0 skipped** |
 | Source test suite — Shard 0 | 801 / 801 | **893 passed, 0 failed, 0 skipped** |
 | Source test suite — Shard 1 | 746 / 747 (1 skip) | **737 passed, 0 failed, 1 skipped** |
 | Source test suite — Shard 2 | 816 / 816 | **760 passed, 0 failed, 0 skipped** |
 | Source test suite — Shard 3 | 918 / 918 | **896 passed, 0 failed, 0 skipped** |
 | Source test suite total (4 shards) | 3,281 / 3,282 (0 fail, 1 skip) | **3,286 passed, 0 failed, 1 skipped** |
-| Script test suite (`node scripts/run-tests.mjs --scripts`) | 359 / 364 (0 fail, 5 skip) | **359 passed, 0 failed, 5 skipped** (`21bf1de`; no scripts edited after) |
-| Persona router eval (`scripts/eval-persona-router.mjs`) | 5 / 5 (`circuitBreakerFailClosed: true`) | **5 / 5 passed (`circuitBreakerFailClosed: true`, `allPassed: true`)** |
-| ESLint — touched source & new test files | — | **0 errors** (`2` pre-existing warnings in `server.ts`; `0` warnings in `dashboard/health.ts` & both new tests) |
+| Script test suite (`node scripts/run-tests.mjs --scripts`) | 359 / 364 (0 fail, 5 skip) | **359 passed, 0 failed, 5 skipped** |
+| Standalone checks (`eval-persona-router.mjs`, `css-parse-check.mjs`, `chip-sse-contract.mjs`) | eval `5/5` | **eval `5/5` (`circuitBreakerFailClosed: true`), CSS brace/postcss/lightningcss OK, chip-SSE `5/5`** |
 | ESLint — full repo (`npx eslint .`) | 0 errors, 295 warnings *(branch base `59a440e`: 199 errors, 383 warnings)* | **0 errors, 295 warnings** (`104` files) |
 | TypeScript (`npm run typecheck`) | exit `0` | **exit `0`** |
-| Auth invariant (`npm run check:auth`) | `sign-in on` | **`sign-in on`** (exit `0`; verified at `21bf1de`, no auth/config changes after) |
+| Auth invariant (`npm run check:auth`) | `sign-in on` | **`sign-in on`** (exit `0`) |
 | Architecture (`npm run check:architecture`) | `ok: true`, **0 violations**, 2 signals | **`ok: true`, 0 violations, 2 signals** |
-| Production build (`npm run build`) | exit `0` (`2.48s`) | **exit `0`** (`2.69s` at `21bf1de`; only test files added after) |
+| Production build (`npm run build`) | exit `0` (`2.48s`) | **exit `0`** (`2.25s`) |
 | Live dev server (`127.0.0.1:8080`) | `/kimi/ide` `200`, `/voice/call` `403`/`401`, `/skills` `200` (`89`) | `/` `200`, `/api/mind/kimi/ide` `200`, `/api/mind/skills` `200` (`89` skills), `/api/mind/dashboard/health` `401`, `POST /api/mind/voice/call` `400` (empty body) / `403` (cross-site) |
 | Deleted files (`git diff --name-status 59a440e..HEAD \| grep '^D'`) | `0` | **`0`** (`ZERO_DELETED_FILES`) |
 
@@ -86,7 +84,7 @@ All checks executed on branch `arena/53159b74-adrians-mind-command-os` at/after 
 
 ### Exact Breakdown of ESLint Warnings (`295` total — preserved under no-deletion rule)
 
-- `@typescript-eslint/no-unused-vars`: **`200`** (kept rather than deleting unused symbols/imports)
+- `@typescript-eslint/no-unused-vars`: **`200`** (kept rather than deleting unused symbols/imports, incl. `src/lib/mind/server.ts:2`)
 - `react-hooks/exhaustive-deps`: **`70`** (behavior-sensitive hook deps, not modified outside wave scope)
 - `react-refresh/only-export-components`: **`25`** (top file overall: `src/components/mind/command-app.tsx` with `84` warnings)
 
@@ -94,7 +92,7 @@ All checks executed on branch `arena/53159b74-adrians-mind-command-os` at/after 
 
 ## Rolled Back
 
-_None._ No wave commit broke tests, ESLint, typecheck, auth invariant, architecture checks, or production build.
+_None._ No wave or fix commit broke tests, ESLint, typecheck, auth invariant, architecture checks, or production build.
 
 ---
 
@@ -104,7 +102,7 @@ _None._ No wave commit broke tests, ESLint, typecheck, auth invariant, architect
 - `src/lib/mind/persona-select-action.ts` — test-only (`persona-select-action.test.ts:14`, text-checked by `integration-persona-explore.test.ts:54`); `persona-directory.tsx` already emits honest retry banners via `emitFailure("persona", mountFailure(...))`.
 - `src/lib/mind/skill-preferences.ts` — test-only (`c1-research-skills.test.ts:12`); superseded server-side by revision-locked `skill-instructions.server.ts`.
 - `src/lib/mind/skill-refresh.ts` — test-only (`handy-dictation.test.ts:5`); `command-app.tsx:8959` drives refresh directly via `setSkillRefreshNonce`.
-- `src/lib/mind/model-route-display.ts` — test-only (`model-route-display.test.ts`); intentionally not wired into `command-app.tsx:2054` because its formatted `"Grok · "` / Orchestrator labels differ from current UI copy.
+- `src/lib/mind/model-route-display.ts` — test-only (`model-route-display.test.ts`); formatted `"Grok · "` / Orchestrator labels differ from current `command-app.tsx:2054` UI copy.
 - `src/lib/mind/memory/index.ts` & 12 barrel/declaration files — re-export modules already imported directly.
 - `scripts/schedule-worker.mjs` — explicitly local-only (`hosted: false`); intentionally does not call `writeWorkerHeartbeat()`.
 - 32 additional test-only helpers listed individually in `docs/integration-inventory.md` Section C (preserved untouched).
@@ -113,10 +111,10 @@ _None._ No wave commit broke tests, ESLint, typecheck, auth invariant, architect
 
 ## Human Review Required
 
-Blocked on owner approval or external environment access (cannot be unilaterally executed from this branch):
+Blocked strictly on explicit owner approval or external environment access:
 
 - **Auth (Wave 3):** `src/lib/auth/identity-continuity.ts` (Supabase fallback-login guard, test-only), `src/lib/mind/dashboard/require-dashboard-user.ts` (registered RPC gate in `endpoint-inventory.json:2014`).
-- **Database rollout:** `migrations/0042_router_classifications.sql` (hash-only classification log, RLS enabled; numbered after PR `#102`'s `0038`–`0041`; not yet applied to production DB). Note pre-existing duplicate legacy migration prefixes `0017`–`0021`.
-- **Payments / Spending / Financial Policy:** `src/lib/mind/financial-policy.server.ts`, `src/lib/mind/dispatch-attempt.ts`, `src/lib/mind/voice/call.server.ts` (live; untouched in this pass).
+- **Database rollout:** `migrations/0042_router_classifications.sql` (hash-only classification log, RLS enabled; numbered after PR `#102`'s `0038`–`0041`; not yet applied to production DB). Pre-existing duplicate legacy migration prefixes (`0017` `×3`, `0018` `×4`, `0019` `×3`, `0020` `×3`, `0021` `×2`) and skipped prefixes (`0012`, `0014`, `0038`–`0041`) remain untouched.
+- **Payments / Spending / Financial Policy:** `src/lib/mind/financial-policy.server.ts`, `src/lib/mind/dispatch-attempt.ts`, `src/lib/mind/voice/call.server.ts` (live; untouched in the evolution pass).
 - **KYC / Compliance / Trading Execution:** No separate unactivated KYC or live trading-execution modules found in scanned directories; any future additions remain gated.
-- **External / Repo-Level Items:** `52` Dependabot alerts on default branch (`1 critical, 15 high, 26 moderate, 10 low`; API returned `403`), **`26` open PRs (`#2`–`#124`)**, dual lockfiles (`package-lock.json` + `pnpm-lock.yaml`), `295` pre-existing ESLint warnings (breakdown above), and live paid-LLM / Chromium / Handy audio checks (absent in sandbox).
+- **External / Repo-Level Items:** `52` Dependabot alerts on default branch (`1 critical, 15 high, 26 moderate, 10 low`; API returned `403`), **`26` open PRs (`#2`–`#124`, `11` drafts)**, **`1` open issue (`#48`)**, dual lockfiles (`package-lock.json` + `pnpm-lock.yaml`), `295` pre-existing ESLint warnings (breakdown above), `worker-health.ts` intentionally keeping `{ localOnly: true, hosted: false }` (`worker-loop.test.ts:33`), and sandbox-absent checks (live paid-LLM key, Chromium/Playwright, Handy live audio, `.grok/skills/og`, production Neon/Vercel `.env`).
