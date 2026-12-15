@@ -4,10 +4,12 @@ on:
   push:
     branches: ["feat/provider-brain-blueprint"]
     paths:
+      - "package.json"
+      - "package-lock.json"
       - "src/lib/mind/provider-brain.ts"
+      - "src/lib/mind/provider-brain.test.ts"
       - "src/lib/mind/provider-brain-argon2id.ts"
       - "src/lib/mind/provider-brain-argon2id.test.ts"
-      - "src/lib/mind/provider-brain.test.ts"
       - "src/lib/mind/provider-brain-persistence.ts"
       - "src/lib/mind/provider-brain-persistence.test.ts"
       - "src/lib/mind/provider-brain-adapters.ts"
@@ -17,7 +19,6 @@ on:
       - "src/lib/mind/provider-brain-native-vault.ts"
       - "src/lib/mind/provider-brain-native-vault.test.ts"
       - "src/lib/mind/provider-brain-desktop-vault.server.ts"
-      - "src/routes/api/mind/provider-brain-vault.ts"
       - "src/components/mind/provider-brain-native-vault-settings.tsx"
       - "src/components/mind/ai-provider-connections.tsx"
       - "src/routes/api/mind/provider-brain-vault.ts"
@@ -30,8 +31,12 @@ on:
       - ".github/workflows/provider-brain-tests.yml"
   pull_request:
     paths:
+      - "package.json"
+      - "package-lock.json"
       - "src/lib/mind/provider-brain.ts"
       - "src/lib/mind/provider-brain.test.ts"
+      - "src/lib/mind/provider-brain-argon2id.ts"
+      - "src/lib/mind/provider-brain-argon2id.test.ts"
       - "src/lib/mind/provider-brain-persistence.ts"
       - "src/lib/mind/provider-brain-persistence.test.ts"
       - "src/lib/mind/provider-brain-adapters.ts"
@@ -41,6 +46,9 @@ on:
       - "src/lib/mind/provider-brain-native-vault.ts"
       - "src/lib/mind/provider-brain-native-vault.test.ts"
       - "src/lib/mind/provider-brain-desktop-vault.server.ts"
+      - "src/components/mind/provider-brain-native-vault-settings.tsx"
+      - "src/components/mind/ai-provider-connections.tsx"
+      - "src/routes/api/mind/provider-brain-vault.ts"
       - "native/ios/ProviderBrainVault/**"
       - "native/ios/AdriansMindOSApp/**"
       - "native/android/ProviderBrainVault/**"
@@ -74,9 +82,9 @@ jobs:
         run: npm ci
       - name: Typecheck the complete application
         run: npm run typecheck
-      - name: Lint provider-brain runtime and tests
-        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain-argon2id.ts src/lib/mind/provider-brain-argon2id.test.ts src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.ts src/lib/mind/provider-brain-native-vault.test.ts src/lib/mind/provider-brain-desktop-vault.server.ts src/components/mind/provider-brain-native-vault-settings.tsx src/components/mind/ai-provider-connections.tsx
-      - name: Run provider-brain dry-run regression suite
+      - name: Lint Provider Brain runtime, bridge and settings
+        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain-argon2id.ts src/lib/mind/provider-brain-argon2id.test.ts src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.ts src/lib/mind/provider-brain-native-vault.test.ts src/lib/mind/provider-brain-desktop-vault.server.ts src/components/mind/provider-brain-native-vault-settings.tsx src/components/mind/ai-provider-connections.tsx src/routes/api/mind/provider-brain-vault.ts
+      - name: Run Provider Brain regression suites
         run: node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-argon2id.test.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.test.ts
       - name: Run the complete repository test suite
         run: npm test
@@ -85,7 +93,7 @@ jobs:
 
   ios-native-vault:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,9 +104,30 @@ jobs:
       - name: Build native vault package
         run: swift build --package-path native/ios/ProviderBrainVault
 
+  ios-app-build:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate iOS app project
+        working-directory: native/ios/AdriansMindOSApp
+        run: xcodegen generate
+      - name: Build iOS app for simulator
+        working-directory: native/ios/AdriansMindOSApp
+        run: xcodebuild -project AdrianMindOS.xcodeproj -scheme AdrianMindOS -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adrians-mindos-ios-simulator-app
+          path: native/ios/AdriansMindOSApp/build/DerivedData/Build/Products/Debug-iphonesimulator/AdrianMindOS.app
+
   android-native-vault:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -112,8 +141,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Compile Android native vault library
+      - name: Compile Android app and native vault library
         run: gradle -p native/android/ProviderBrainVault :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adrians-mindos-android-debug-apk
+          path: native/android/ProviderBrainVault/app/build/outputs/apk/debug/app-debug.apk
 
   desktop-native-vault:
     strategy:
@@ -121,7 +154,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -133,20 +166,7 @@ jobs:
         run: cargo test --manifest-path native/desktop/ProviderBrainVault/Cargo.toml --all-targets
       - name: Build native desktop vault host
         run: cargo build --manifest-path native/desktop/ProviderBrainVault/Cargo.toml --release --bin provider-brain-vault-host
-
-  ios-app-build:
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate iOS app project
-        working-directory: native/ios/AdriansMindOSApp
-        run: xcodegen generate
-      - name: Build iOS app for simulator
-        working-directory: native/ios/AdriansMindOSApp
-        run: xcodebuild -project AdrianMindOS.xcodeproj -scheme AdrianMindOS -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+          name: provider-brain-vault-host-${{ runner.os }}
+          path: native/desktop/ProviderBrainVault/target/release/provider-brain-vault-host*
