@@ -34,11 +34,11 @@ class WorkerTests(unittest.TestCase):
 
     def test_execute_renews_lease_while_child_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
-            runner_path = self._runner(tmp, "import json,time,sys\ntime.sleep(0.7)\nsys.stdin.read()\nprint(json.dumps({'status':'ready','result':{}}))\n")
+            runner_path = self._runner(tmp, "import json,time,sys\ntime.sleep(1.2)\nsys.stdin.read()\nprint(json.dumps({'status':'ready','result':{}}))\n")
             calls = []
             with patch.object(worker, "RUNNER", runner_path):
                 result = worker.execute({"operation": "invoke"}, heartbeat=lambda: calls.append("renew"),
-                                         heartbeat_interval=0.1, timeout_seconds=3)
+                                         heartbeat_interval=0.05, timeout_seconds=3)
             self.assertEqual(result["status"], "ready")
             self.assertGreaterEqual(len(calls), 1)
 
