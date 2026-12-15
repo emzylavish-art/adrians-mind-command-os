@@ -69,7 +69,9 @@ export function fixtureResponse(name, method, pathname, body = {}, providerModel
   const fixture = VISUAL_FIXTURES[name];
   if (!fixture) throw new Error("Unknown visual fixture.");
   if (method === "GET" && pathname === "/api/auth/get-session") return json({ user: { id: "fixture-owner", name: "Synthetic fixture owner", email: "fixture@example.invalid", emailVerified: false }, session: { id: "fixture-session", userId: "fixture-owner", expiresAt: "2099-01-01T00:00:00.000Z" } });
-  if (method === "GET" && pathname.startsWith("/_serverFn/")) {
+  // TanStack server-function RPCs are POST requests in the app. Intercept the
+  // endpoint for every method so no RPC can escape to a real service.
+  if (pathname.startsWith("/_serverFn/")) {
     let exported = "";
     try { exported = JSON.parse(Buffer.from(pathname.split("/").at(-1), "base64url").toString("utf8")).export || ""; } catch { /* Unknown RPC stays refused. */ }
     const rpc = (result) => json({ result, context: {} });
