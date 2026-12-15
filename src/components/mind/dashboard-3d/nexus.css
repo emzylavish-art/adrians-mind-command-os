@@ -370,3 +370,302 @@
     transform: none;
   }
 }
+
+/* === Command Nexus 2.0: Aerospace Coordinate Deck & Scientific Spine === */
+.nexus-root {
+  background:
+    radial-gradient(rgba(125, 211, 252, 0.055) 1px, transparent 1px),
+    radial-gradient(ellipse 72% 46% at 50% -10%, rgba(109, 91, 255, 0.28) 0%, transparent 62%),
+    radial-gradient(ellipse 46% 38% at 4% 20%, rgba(34, 211, 238, 0.16) 0%, transparent 60%),
+    radial-gradient(ellipse 52% 40% at 96% 86%, rgba(16, 185, 129, 0.12) 0%, transparent 62%),
+    linear-gradient(180deg, #040713 0%, #050814 55%, #03050c 100%);
+  background-size: 28px 28px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+}
+
+.nexus-header {
+  position: relative;
+  overflow: hidden;
+  border-color: rgba(125, 211, 252, 0.24);
+  background: linear-gradient(130deg, rgba(20, 25, 58, 0.72), rgba(9, 14, 34, 0.84) 60%, rgba(12, 24, 46, 0.76));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 16px 40px rgba(0, 0, 0, 0.36);
+}
+
+.nexus-header::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(125, 211, 252, 0.75), rgba(167, 139, 250, 0.75), transparent);
+  pointer-events: none;
+}
+
+.nexus-ring-widget {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 255, 0.22);
+  background: rgba(10, 15, 34, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.nexus-ring-copy {
+  display: grid;
+  gap: 1px;
+}
+
+.nexus-ring-label {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: #93c5fd;
+}
+
+.nexus-ring-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #cbd5e1;
+}
+
+.nexus-ring-sub i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+/* Precision corner reticles on the 3D scene viewport */
+.nexus-scene {
+  position: relative;
+  border-color: rgba(125, 211, 252, 0.28);
+  box-shadow: inset 0 0 56px rgba(99, 102, 241, 0.18), 0 22px 58px rgba(0, 0, 0, 0.55);
+}
+
+.nexus-scene::before,
+.nexus-scene::after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.nexus-scene::before {
+  top: 44px;
+  left: 10px;
+  border-top: 2px solid rgba(103, 232, 249, 0.55);
+  border-left: 2px solid rgba(103, 232, 249, 0.55);
+  border-top-left-radius: 4px;
+}
+
+.nexus-scene::after {
+  top: 44px;
+  right: 10px;
+  border-top: 2px solid rgba(167, 139, 250, 0.55);
+  border-right: 2px solid rgba(167, 139, 250, 0.55);
+  border-top-right-radius: 4px;
+}
+
+.nexus-stat-copy {
+  min-width: 0;
+}
+
+.nexus-stat strong {
+  font-size: 27px;
+  background: linear-gradient(180deg, #ffffff 10%, #c7d2fe 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Scientific Spine Strip */
+.nexus-science-strip {
+  border-color: rgba(125, 211, 252, 0.24);
+  background: linear-gradient(145deg, rgba(16, 23, 52, 0.86), rgba(9, 14, 30, 0.94));
+  display: grid;
+  gap: 10px;
+}
+
+.nexus-science-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nexus-science-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.nexus-science-title h2 {
+  margin: 0 !important;
+  font-size: 13px !important;
+  color: #f1f5f9 !important;
+}
+
+.nexus-science-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: #67e8f9;
+  border: 1px solid rgba(103, 232, 249, 0.35);
+  background: linear-gradient(145deg, rgba(6, 182, 212, 0.22), rgba(79, 70, 229, 0.22));
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.16);
+  flex: none;
+}
+
+.nexus-science-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nexus-root .nexus-science-toggle,
+.nexus-root .nexus-science-link {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 11px;
+  border-radius: 9px;
+}
+
+.nexus-root .nexus-science-link {
+  border-color: rgba(125, 211, 252, 0.4);
+  background: linear-gradient(135deg, rgba(14, 116, 144, 0.34), rgba(79, 70, 229, 0.34));
+  color: #e0f2fe;
+}
+
+.nexus-science-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 6px;
+}
+
+.nexus-sci-chip {
+  display: grid;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 255, 0.18);
+  background: rgba(10, 15, 32, 0.72);
+  transition: border-color 150ms ease, transform 150ms ease;
+}
+
+.nexus-sci-chip:hover {
+  border-color: rgba(125, 211, 252, 0.42);
+  transform: translateY(-1px);
+}
+
+.nexus-sci-chip span {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.nexus-sci-chip strong {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.nexus-sci-chip[data-tone="emerald"] strong { color: #6ee7b7; }
+.nexus-sci-chip[data-tone="sky"] strong { color: #7dd3fc; }
+.nexus-sci-chip[data-tone="cyan"] strong { color: #67e8f9; }
+.nexus-sci-chip[data-tone="indigo"] strong { color: #a5b4fc; }
+.nexus-sci-chip[data-tone="violet"] strong { color: #c4b5fd; }
+.nexus-sci-chip[data-tone="blue"] strong { color: #93c5fd; }
+.nexus-sci-chip[data-tone="amber"] strong { color: #fcd34d; }
+
+.nexus-science-detail {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 255, 0.16);
+}
+
+.nexus-science-trust {
+  display: grid;
+  gap: 6px;
+}
+
+.nexus-trust-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.nexus-trust-row {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 255, 0.14);
+  background: rgba(6, 10, 24, 0.65);
+}
+
+.nexus-trust-row > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+}
+
+.nexus-trust-row strong {
+  text-transform: capitalize;
+  color: #e2e8f0;
+}
+
+.nexus-trust-row small {
+  font-size: 9px;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: #6ee7b7;
+}
+
+.nexus-trust-row small[data-state="watch"],
+.nexus-trust-row small[data-state="ask_only"] { color: #fcd34d; }
+.nexus-trust-row small[data-state="quarantined"] { color: #fda4af; }
+
+.nexus-trust-bar {
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(51, 65, 85, 0.6);
+}
+
+.nexus-trust-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+}
+
+.nexus-trust-bar i[data-state="watch"],
+.nexus-trust-bar i[data-state="ask_only"] { background: linear-gradient(90deg, #f59e0b, #fcd34d); }
+.nexus-trust-bar i[data-state="quarantined"] { background: linear-gradient(90deg, #e11d48, #fb7185); }
+
+@container nexus (max-width: 520px) {
+  .nexus-ring-widget { display: none; }
+  .nexus-scene::before, .nexus-scene::after { display: none; }
+  .nexus-science-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nexus-sci-chip { transition: none; }
+  .nexus-sci-chip:hover { transform: none; }
+}

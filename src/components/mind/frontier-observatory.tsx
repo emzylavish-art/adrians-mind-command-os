@@ -26,6 +26,7 @@ import {
   FrontierShortestPathTool,
 } from "./frontier-phase2-panels";
 import { FrontierPhase3Lab } from "./frontier-phase3-panels";
+import { FrontierScienceSpine } from "./frontier-science-panels";
 import { OsShellRail } from "./os-shell-rail";
 
 function badgeTone(sev: "info" | "warn" | "critical" | "support" | "caution" | "block"): string {
@@ -35,7 +36,7 @@ function badgeTone(sev: "info" | "warn" | "critical" | "support" | "caution" | "
   return "border-sky-500/30 bg-sky-500/10 text-sky-200";
 }
 
-type TabId = "signals" | "graph" | "twin" | "blueprint" | "council" | "timeline" | "lab";
+type TabId = "signals" | "graph" | "twin" | "blueprint" | "council" | "timeline" | "lab" | "science";
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "signals", label: "Signals & Goals" },
   { id: "graph", label: "Knowledge Graph" },
@@ -44,6 +45,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: "council", label: "Decision Council" },
   { id: "timeline", label: "Timeline" },
   { id: "lab", label: "Intelligence Lab" },
+  { id: "science", label: "Scientific Spine" },
 ];
 
 export function FrontierObservatory({
@@ -439,6 +441,7 @@ export function FrontierObservatory({
       )}
 
       {tab === "lab" && <FrontierPhase3Lab ws={ws} />}
+      {tab === "science" && <FrontierScienceSpine ws={ws} />}
     </div>
   );
 }

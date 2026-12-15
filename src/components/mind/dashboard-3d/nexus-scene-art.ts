@@ -31,21 +31,27 @@ function canvasTexture(w:number,h:number,draw:(ctx:CanvasRenderingContext2D)=>vo
 }
 function background(){
  return canvasTexture(1536,1024,ctx=>{
-  const w=1536,h=1024;ctx.fillStyle="#030510";ctx.fillRect(0,0,w,h);
+  const w=1536,h=1024;ctx.fillStyle="#02040d";ctx.fillRect(0,0,w,h);
   const random=rand(91213);
-  // Static artwork is decoration; status and motion remain separate evidence-driven layers.
-  for(const [x,y,r,c] of [[790,485,490,"rgba(72,39,168,.43)"],[180,810,470,"rgba(26,58,155,.42)"],[1390,120,430,"rgba(93,42,162,.34)"],[1270,920,350,"rgba(22,64,145,.25)"]] as const){
-   const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,c);g.addColorStop(.4,c.replace(/\.\d+\)/,".13)"));g.addColorStop(1,"rgba(3,5,16,0)");ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+  // Deep volumetric nebula wash (indigo core + cool cyan horizon + soft sapphire flanks).
+  for(const [x,y,r,c] of [[780,470,540,"rgba(82,46,192,.44)"],[160,780,500,"rgba(18,96,178,.36)"],[1360,180,460,"rgba(98,44,178,.34)"],[1260,910,390,"rgba(14,116,144,.28)"],[768,120,420,"rgba(56,189,248,.11)"]] as const){
+   const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,c);g.addColorStop(.42,c.replace(/\.\d+\)/,".12)"));g.addColorStop(1,"rgba(2,4,13,0)");ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
   }
-  ctx.save();ctx.globalCompositeOperation="screen";
-  for(let i=0;i<135;i++){
-   const t=i/134,x=t*w,y=h*.82-t*h*.68+Math.sin(t*9)*82+(random()-.5)*106,r=22+random()*145;
-   const g=ctx.createRadialGradient(x,y,0,x,y,r);const blue=random()>.58;
-   g.addColorStop(0,blue?"rgba(53,95,233,.045)":"rgba(125,66,237,.052)");g.addColorStop(.55,blue?"rgba(37,48,150,.025)":"rgba(89,42,179,.03)");g.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);
-  }
-  for(let i=0;i<920;i++){const x=random()*w,y=random()*h,r=random()>.975?1.55:.32+random()*.48;ctx.fillStyle="rgba(182,203,255,"+(.12+random()*.48)+")";ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();if(r>1.4){ctx.strokeStyle="rgba(156,181,255,.18)";ctx.beginPath();ctx.moveTo(x-4,y);ctx.lineTo(x+4,y);ctx.moveTo(x,y-4);ctx.lineTo(x,y+4);ctx.stroke();}}
+  // Faint architectural astrolabe coordinate arcs for aerospace depth.
+  ctx.save();
+  ctx.strokeStyle="rgba(125,162,255,.048)";ctx.lineWidth=1;
+  for(const rad of [210,335,470,610]){ctx.beginPath();ctx.ellipse(w*.5,h*.5,rad*1.28,rad*.82,0,0,Math.PI*2);ctx.stroke();}
+  for(let a=0;a<12;a++){const ang=a*Math.PI/6;ctx.beginPath();ctx.moveTo(w*.5+Math.cos(ang)*260,h*.5+Math.sin(ang)*168);ctx.lineTo(w*.5+Math.cos(ang)*780,h*.5+Math.sin(ang)*500);ctx.stroke();}
   ctx.restore();
-  const vignette=ctx.createRadialGradient(w*.5,h*.49,Math.min(w,h)*.23,w*.5,h*.49,w*.67);vignette.addColorStop(0,"rgba(0,0,0,0)");vignette.addColorStop(1,"rgba(1,2,9,.73)");ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
+  ctx.save();ctx.globalCompositeOperation="screen";
+  for(let i=0;i<165;i++){
+   const t=i/164,x=t*w,y=h*.84-t*h*.70+Math.sin(t*9)*84+(random()-.5)*112,r=24+random()*155;
+   const g=ctx.createRadialGradient(x,y,0,x,y,r);const tone=random();
+   g.addColorStop(0,tone>.64?"rgba(46,138,233,.048)":tone>.30?"rgba(125,66,237,.052)":"rgba(56,189,248,.032)");g.addColorStop(.55,tone>.64?"rgba(32,58,150,.025)":"rgba(89,42,179,.028)");g.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);
+  }
+  for(let i=0;i<1280;i++){const x=random()*w,y=random()*h,r=random()>.978?1.7:.3+random()*.52;const hue=random();ctx.fillStyle=(hue>.9?"rgba(255,226,180,":hue>.45?"rgba(186,230,253,":"rgba(199,210,254,")+(.12+random()*.55)+")";ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();if(r>1.45){ctx.strokeStyle="rgba(186,230,253,.24)";ctx.beginPath();ctx.moveTo(x-5,y);ctx.lineTo(x+5,y);ctx.moveTo(x,y-5);ctx.lineTo(x,y+5);ctx.stroke();}}
+  ctx.restore();
+  const vignette=ctx.createRadialGradient(w*.5,h*.49,Math.min(w,h)*.24,w*.5,h*.49,w*.68);vignette.addColorStop(0,"rgba(0,0,0,0)");vignette.addColorStop(1,"rgba(1,2,9,.78)");ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
  });
 }
 function glowTexture(){return canvasTexture(128,128,ctx=>{const g=ctx.createRadialGradient(64,64,2,64,64,64);g.addColorStop(0,"rgba(255,255,255,.70)");g.addColorStop(.42,"rgba(255,255,255,.22)");g.addColorStop(1,"rgba(255,255,255,0)");ctx.fillStyle=g;ctx.fillRect(0,0,128,128);});}
@@ -204,7 +210,7 @@ export function createNexusArt(){
   overviewPlatform(g,r,color,isCore);
   if(isCore)addCommandEmblem(g,r);else{const icon=new T.Sprite(new T.SpriteMaterial({map:glyph(symbolFor(n)),transparent:true,depthTest:false,depthWrite:false}));icon.scale.set(r*1.05,r*1.05,1);icon.renderOrder=5;g.add(icon);}
   const accent=ring(r*1.055,isCore?.5:.24,color,.92);accent.rotation.y=.13;accent.rotation.z=.22;g.add(accent);
-  if(isCore){const base=new T.Group();base.position.set(0,-r*.71,-r*.27);base.rotation.x=.34;const deck=new T.Mesh(new T.CylinderGeometry(r*1.08,r*1.22,r*.20,48),new T.MeshStandardMaterial({color:0x202b47,metalness:.82,roughness:.26,emissive:0x353062,emissiveIntensity:.3}));base.add(deck);const trim=blenderCollar(r*1.13,color);trim.position.y=r*.12;base.add(trim);for(let i=0;i<12;i++){const a=i*Math.PI/6;const block=panelBox(r*.17,r*.085,r*.065,i%2===0?0xd7b778:0x8ca8ff);block.position.set(Math.cos(a)*r*1.1,r*.05,Math.sin(a)*r*1.1);block.rotation.y=-a;base.add(block);}g.add(base);const luminous=ring(r*1.02,.72,0xc2b2ff,.95);luminous.rotation.y=.08;g.add(luminous);const collar=blenderCollar(r*1.22,color);collar.rotation.x=Math.PI/2;collar.rotation.z=.23;g.add(collar);for(let i=0;i<2;i++){const orbit=ring(r*(1.23+i*.18),.22,color,.33);orbit.rotation.set(.7+i*.7,.3+i*.9,i*.4);g.add(orbit);}}
+  if(isCore){const base=new T.Group();base.position.set(0,-r*.71,-r*.27);base.rotation.x=.34;const deck=new T.Mesh(new T.CylinderGeometry(r*1.08,r*1.22,r*.20,48),new T.MeshStandardMaterial({color:0x202b47,metalness:.84,roughness:.24,emissive:0x353062,emissiveIntensity:.34}));base.add(deck);const trim=blenderCollar(r*1.13,color);trim.position.y=r*.12;base.add(trim);for(let i=0;i<16;i++){const a=i*Math.PI/8;const block=panelBox(r*.14,r*.085,r*.055,i%2===0?0xe7c888:0x7dd3fc);block.position.set(Math.cos(a)*r*1.1,r*.05,Math.sin(a)*r*1.1);block.rotation.y=-a;base.add(block);}g.add(base);const luminous=ring(r*1.02,.78,0xc4b5fd,.96);luminous.rotation.y=.08;g.add(luminous);const cyanArc=ring(r*1.14,.32,0x67e8f9,.65);cyanArc.rotation.set(1.05,.25,.42);g.add(cyanArc);const goldArc=ring(r*1.32,.24,0xf5d491,.44);goldArc.rotation.set(-.58,.78,-.35);g.add(goldArc);const collar=blenderCollar(r*1.22,color);collar.rotation.x=Math.PI/2;collar.rotation.z=.23;g.add(collar);for(let i=0;i<2;i++){const orbit=ring(r*(1.26+i*.22),.20,color,.36);orbit.rotation.set(.7+i*.7,.3+i*.9,i*.4);g.add(orbit);}}
   if(n.kind!=="core"||n.world!=="nexus"){const state=new T.Mesh(new T.SphereGeometry(isCore?2.7:2.15,12,8),new T.MeshBasicMaterial({color:NEXUS_STATE_COLORS[n.state]}));state.position.set(r*.73,r*.77,r*.36);g.add(state);}
   if(!overview)addStation(g,n.world,r,color);
   return {mesh:g,radius:r,dispose:()=>disposeGroup(g)};
@@ -212,22 +218,27 @@ export function createNexusArt(){
  function environment(world:string,root:NexusNode,radius:number){
   const group=new T.Group(),tint=new T.Color(root.color);const overview=world==="nexus";
   if(overview){
-   for(const factor of [.8,1.12,1.47]){const orbit=ring(radius*factor,.18,0x565195,.32);orbit.scale.y=.82;orbit.position.z=-15;group.add(orbit);}
-   const points: number[]=[];const random=rand(913);for(let i=0;i<140;i++){const a=random()*Math.PI*2,r=100+random()*100;points.push(Math.cos(a)*r,Math.sin(a)*r*.84,-20-random()*35);}
-   const geo=new T.BufferGeometry();geo.setAttribute("position",new T.Float32BufferAttribute(points,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x6978d3,size:.55,transparent:true,opacity:.55,depthWrite:false})));
+   for(const [factor,opacity,col] of [[.74,.38,0x67e8f9],[1.06,.34,0x818cf8],[1.42,.26,0x6366f1],[1.72,.14,0x38bdf8]] as const){const orbit=ring(radius*factor,.22,col,opacity);orbit.scale.y=.82;orbit.position.z=-16;group.add(orbit);}
+   // Fine radial calibration ticks around the outer orbital plane.
+   for(let i=0;i<24;i++){const a=i*Math.PI/12,rIn=radius*1.40,rOut=radius*(i%3===0?1.49:1.45);const tickGeo=new T.BufferGeometry().setFromPoints([new T.Vector3(Math.cos(a)*rIn,Math.sin(a)*rIn*.82,-16),new T.Vector3(Math.cos(a)*rOut,Math.sin(a)*rOut*.82,-16)]);group.add(new T.Line(tickGeo,new T.LineBasicMaterial({color:i%3===0?0x7dd3fc:0x6366f1,transparent:true,opacity:i%3===0?.38:.18})));}
+   const points: number[]=[];const random=rand(913);for(let i=0;i<280;i++){const a=random()*Math.PI*2,r=95+random()*165;points.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
+   const geo=new T.BufferGeometry();geo.setAttribute("position",new T.Float32BufferAttribute(points,3));group.add(new T.Points(geo,new T.PointsMaterial({color:0x93c5fd,size:.65,transparent:true,opacity:.62,depthWrite:false})));
   }else{
    const floorY=-42,floorRadius=radius*1.19;
-   const roof=ring(floorRadius*.90,.9,tint,.30);roof.rotation.x=Math.PI/2;roof.position.y=radius*.38;group.add(roof);
-   const roofInner=ring(floorRadius*.83,.32,0x9a8bff,.20);roofInner.rotation.x=Math.PI/2;roofInner.position.y=radius*.39;group.add(roofInner);
-   const floor=new T.Mesh(new T.CircleGeometry(floorRadius,72),new T.MeshStandardMaterial({color:0x202843,emissive:0x141d3a,emissiveIntensity:.37,metalness:.72,roughness:.34,transparent:true,opacity:.96}));floor.rotation.x=-Math.PI/2;floor.position.y=floorY;group.add(floor);
-   const outer=new T.Mesh(new T.CylinderGeometry(floorRadius,floorRadius*.96,4,72),new T.MeshStandardMaterial({color:0x0d142a,metalness:.7,roughness:.34,emissive:tint,emissiveIntensity:.07}));outer.position.y=floorY-2.5;group.add(outer);
-   for(let i=0;i<4;i++){const rr=ring(floorRadius*(.26+i*.24),i===3?.63:.24,tint,i===3?.65:.26);rr.rotation.x=Math.PI/2;rr.position.y=floorY+.6;group.add(rr);}
+   const roof=ring(floorRadius*.90,.95,tint,.34);roof.rotation.x=Math.PI/2;roof.position.y=radius*.38;group.add(roof);
+   const roofInner=ring(floorRadius*.83,.34,0x7dd3fc,.24);roofInner.rotation.x=Math.PI/2;roofInner.position.y=radius*.39;group.add(roofInner);
+   const floor=new T.Mesh(new T.CircleGeometry(floorRadius,72),new T.MeshStandardMaterial({color:0x1b2440,emissive:0x121c3a,emissiveIntensity:.40,metalness:.76,roughness:.30,transparent:true,opacity:.96}));floor.rotation.x=-Math.PI/2;floor.position.y=floorY;group.add(floor);
+   const outer=new T.Mesh(new T.CylinderGeometry(floorRadius,floorRadius*.96,4,72),new T.MeshStandardMaterial({color:0x0b1228,metalness:.72,roughness:.32,emissive:tint,emissiveIntensity:.10}));outer.position.y=floorY-2.5;group.add(outer);
+   for(let i=0;i<5;i++){const rr=ring(floorRadius*(.22+i*.19),i===4?.68:.24,i%2===0?tint:0x7dd3fc,i===4?.72:.28);rr.rotation.x=Math.PI/2;rr.position.y=floorY+.6;group.add(rr);}
+   // Fine compass ticks etched around the deck perimeter.
+   for(let i=0;i<36;i++){const a=i*Math.PI/18,rIn=floorRadius*(i%3===0?.87:.91),rOut=floorRadius*.96;const tickGeo=new T.BufferGeometry().setFromPoints([new T.Vector3(Math.cos(a)*rIn,floorY+.65,Math.sin(a)*rIn),new T.Vector3(Math.cos(a)*rOut,floorY+.65,Math.sin(a)*rOut)]);group.add(new T.Line(tickGeo,new T.LineBasicMaterial({color:i%3===0?0x7dd3fc:tint,transparent:true,opacity:i%3===0?.44:.22})));}
    // Architectural rear panels follow the domain's visual theme, while all records remain independent.
    const random=rand(hash(world));for(let i=0;i<7;i++){const a=Math.PI*(.98+i*.17),x=Math.cos(a)*floorRadius*.91,z=Math.sin(a)*floorRadius*.91,h=radius*(.17+random()*.15);const panel=panelBox(radius*.09,h,radius*.055,0x242e51);panel.position.set(x,floorY+h/2,z);panel.rotation.y=-a+Math.PI/2;group.add(panel);const led=panelBox(radius*.09,1.4,radius*.056,tint);led.position.copy(panel.position).add(new T.Vector3(0,h/2,0));led.rotation.y=panel.rotation.y;group.add(led);}
    for(let i=0;i<12;i++){const a=i*Math.PI/6,mark=panelBox(radius*.045,.4,radius*.13,tint);mark.position.set(Math.cos(a)*floorRadius*.91,floorY+.45,Math.sin(a)*floorRadius*.91);mark.rotation.y=-a;group.add(mark);}
 
   }
-  const light=new T.PointLight(tint,2200,700,1.65);light.position.set(-55,95,110);group.add(light);const fill=new T.AmbientLight(0xa8b8ff,1.55);group.add(fill);const keyLight=new T.DirectionalLight(0xdadfff,2.0);keyLight.position.set(70,150,110);group.add(keyLight);const rimLight=new T.DirectionalLight(tint,1.8);rimLight.position.set(-80,50,-120);group.add(rimLight);
+  // Balanced three-point studio lighting: crisp cyan key, warm champagne rim, indigo fill.
+  const light=new T.PointLight(tint,2400,760,1.6);light.position.set(-55,95,115);group.add(light);const fill=new T.AmbientLight(0x9fb8ff,1.6);group.add(fill);const keyLight=new T.DirectionalLight(0xe0f2fe,2.15);keyLight.position.set(72,155,118);group.add(keyLight);const warmRim=new T.DirectionalLight(0xf6d9a6,1.25);warmRim.position.set(-95,62,-125);group.add(warmRim);const rimLight=new T.DirectionalLight(tint,1.65);rimLight.position.set(40,-35,-120);group.add(rimLight);
   return {group,dispose:()=>disposeGroup(group)};
  }
  return {background:bg,node,environment,dispose:()=>{bg.dispose();glow.dispose();for(const t of iconCache.values())t.dispose();iconCache.clear();}};
