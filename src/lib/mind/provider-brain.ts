@@ -1175,8 +1175,9 @@ export class ProviderExecutor {
       this.#kill.activate("signed-remote-kill");
       return { status: "killed" };
     }
-    if (this.#kill.active || envelope.sequence <= this.#sequence || Math.abs(this.#now() - envelope.timestamp) > this.#clockSkewMs) return { status: "rejected" };
+    if (this.#kill.active || Math.abs(this.#now() - envelope.timestamp) > this.#clockSkewMs) return { status: "rejected" };
     if (envelope.kind === "vault-delta") {
+      if (envelope.sequence <= this.#sequence) return { status: "rejected" };
       const delta = envelope.payload;
       if (!this.#vaultDeltaHandler || !delta || typeof delta !== "object" || Array.isArray(delta)) return { status: "rejected" };
       const value = delta as Record<string, unknown>;
@@ -1191,6 +1192,7 @@ export class ProviderExecutor {
     this.#pruneResults();
     const cached = this.#results.get(envelope.taskId);
     if (cached) return structuredClone(cached.result);
+    if (envelope.sequence <= this.#sequence) return { status: "rejected" };
     if (!envelope.payload || typeof envelope.payload !== "object") return { status: "rejected" };
     const payload = envelope.payload as BrainTask;
     if (payload.id !== envelope.taskId || payload.policyVersion !== envelope.policyVersion || payload.providerId !== envelope.providerId || promptHash(payload.prompt) !== envelope.promptHash) return { status: "rejected" };
