@@ -1,20 +1,26 @@
 import type { Workspace } from "../types.ts";
 import { buildActivityTimeline, type ActivityTimelineResult } from "./activity-timeline.ts";
 import { evaluateDecisionCouncil, type CouncilDecision, type CouncilProposal } from "./decision-council.ts";
+import { buildDecisionMemoryDraft } from "./decision-memory.ts";
 import { simulateWorkspaceTwin, type DigitalTwinResult, type TwinIntervention } from "./digital-twin.ts";
 import { buildWorkspaceKnowledgeGraph, findShortestPath, traceNeighborhood, type WorkspaceKnowledgeGraph } from "./knowledge-graph.ts";
 import { discoverPredictiveOpportunities, type PredictiveReport } from "./predictive-intelligence.ts";
+import { buildFrontierVoiceBrief, type VoiceBrief } from "./voice-brief.ts";
+import { generateWorkflowBlueprint, type WorkflowBlueprint } from "./workflow-blueprint.ts";
 
 export {
   buildActivityTimeline,
+  buildDecisionMemoryDraft,
+  buildFrontierVoiceBrief,
   buildWorkspaceKnowledgeGraph,
   discoverPredictiveOpportunities,
   evaluateDecisionCouncil,
   findShortestPath,
+  generateWorkflowBlueprint,
   simulateWorkspaceTwin,
   traceNeighborhood,
 };
-export type { ActivityTimelineResult, CouncilDecision, CouncilProposal, DigitalTwinResult, PredictiveReport, TwinIntervention, WorkspaceKnowledgeGraph };
+export type { ActivityTimelineResult, CouncilDecision, CouncilProposal, DigitalTwinResult, PredictiveReport, TwinIntervention, VoiceBrief, WorkflowBlueprint, WorkspaceKnowledgeGraph };
 
 export type FrontierSnapshot = {
   engine: "deterministic-local-frontier-v1";
