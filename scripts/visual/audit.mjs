@@ -19,6 +19,8 @@ import { chromium } from "playwright";
 import { isolateWorkspace } from "./isolate-workspace.mjs";
 
 const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:8080/";
+const readOnlyAudit = process.env.VISUAL_READ_ONLY === "1";
+const targetCommit = process.env.VISUAL_TARGET_COMMIT || null;
 const artifactDir = resolve(process.env.VISUAL_ARTIFACT_DIR ?? "artifacts/visual-audit");
 const mode = process.env.VISUAL_AUDIT_MODE || "report";
 if (!["report", "release"].includes(mode)) throw new Error("VISUAL_AUDIT_MODE must be report or release.");
@@ -226,7 +228,7 @@ async function openView(page, label, needsMore = false) {
   await button.click();
 }
 
-const report = { schemaVersion: 1, baseUrl, generatedAt: new Date().toISOString(), revision, dirty, mode, fixtureOnly, environment: { engine: "chromium", version: null, mobile: "emulated viewport, not a physical device", authentication: fixtureOnly ? "synthetic fixture identity; no live account" : "not independently verified", serviceWorkers: "blocked", crossOriginRequests: "blocked; same-origin requests continue through isolated workspace routes", tradingIframe: "blocked; outer paper-desk shell only", socialCompanion: "127.0.0.1:8765 blocked" }, blockedRoutes: [{ path: "/shared-chat", reason: "Requires a real share identifier; none supplied." }, { path: "/auth/callback", reason: "Requires provider callback code/state; OAuth intentionally not started." }], states: [], failures: [] };
+const report = { schemaVersion: 1, baseUrl, generatedAt: new Date().toISOString(), revision, dirty, mode, fixtureOnly, environment: { engine: "chromium", version: null, mobile: "emulated viewport, not a physical device", authentication: fixtureOnly ? "synthetic fixture identity; no live account" : "not independently verified", serviceWorkers: "blocked", crossOriginRequests: "blocked", sameOriginDataAccess: readOnlyAudit ? "production API/auth/server-function routes blocked; only static documents and assets allowed" : "same-origin requests continue through isolated workspace routes", productionReadOnly: readOnlyAudit, targetCommit, tradingIframe: "blocked; outer paper-desk shell only", socialCompanion: "127.0.0.1:8765 blocked" }, blockedRoutes: [{ path: "/shared-chat", reason: "Requires a real share identifier; none supplied." }, { path: "/auth/callback", reason: "Requires provider callback code/state; OAuth intentionally not started." }], blockedRequests: [], states: [], failures: [] };
 let browser = null;
 try {
   browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
@@ -245,9 +247,29 @@ try {
     if (["127.0.0.1", "localhost"].includes(new URL(baseUrl).hostname)) await isolateWorkspace(context, baseUrl);
     const auditOrigin = new URL(baseUrl).origin;
     await context.route("**/*", async (route) => {
-      if (new URL(route.request().url()).origin !== auditOrigin) return route.abort("blockedbyclient");
+      const request = route.request();
+      const url = new URL(request.url());
+      const method = request.method().toUpperCase();
+      const crossOrigin = url.origin !== auditOrigin;
+      const apiOrAuthPath = /^\/(?:api(?:\/|$)|_serverFn(?:\/|$)|rpc(?:\/|$)|mcp(?:\/|$)|auth(?:\/|$)|oauth(?:\/|$))/i.test(url.pathname);
+      const blockedMethod = readOnlyAudit && !["GET", "HEAD"].includes(method);
+      const blockedProductionApi = readOnlyAudit && apiOrAuthPath;
+      if (crossOrigin || blockedMethod || blockedProductionApi) {
+        report.blockedRequests.push({
+          url: url.href,
+          method,
+          reason: crossOrigin ? "cross-origin blocked" : blockedProductionApi ? "production API/auth/server-function blocked" : "non-GET/HEAD blocked",
+        });
+        return route.abort("blockedbyclient");
+      }
       return route.fallback();
     });
+    if (readOnlyAudit && typeof context.routeWebSocket === "function") {
+      await context.routeWebSocket("**/*", (socket) => {
+        report.blockedRequests.push({ method: "WEBSOCKET", reason: "production read-only websocket blocked" });
+        socket.close();
+      });
+    }
     for (const theme of themes) {
       const page = await context.newPage();
       observeBrowser(page);
@@ -338,5 +360,5 @@ try {
 
 report.evaluation = evaluateVisualReport(report, { policy, baseline, mode });
 writeFileSync(resolve(artifactDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-console.log(JSON.stringify({ mode, states: report.states.length, failures: report.failures.length, releaseEligible: report.evaluation.releaseEligible, blocking: report.evaluation.blocking.length, artifactDir }));
+console.log(JSON.stringify({ mode, states: report.states.length, failures: report.failures.length, blockedRequests: report.blockedRequests.length, productionReadOnly: readOnlyAudit, releaseEligible: report.evaluation.releaseEligible, blocking: report.evaluation.blocking.length, artifactDir }));
 process.exitCode = report.evaluation.exitCode;
