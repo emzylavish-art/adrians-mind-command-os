@@ -22,7 +22,7 @@ import type { SettingsPane } from "@/lib/mind/app-location";
 import { ChatPane, ComposerQueue } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
-import { stamp, PRODUCT_LOGO, LONG_TEXT_PASTE_THRESHOLD, stageLongTextPaste, exportLongTextFile, type LongTextExportFormat } from "./chat-presentation";
+import { stamp, PRODUCT_LOGO, LONG_TEXT_PASTE_THRESHOLD, stageLongTextPaste, exportLongTextFile, captureAndStageLongTextPaste, exportStagedLongText, type LongTextExportFormat } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
 import { useViewScrollPosition } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
@@ -3963,26 +3963,11 @@ ${message.content}`;
   }
 
   function captureLongTextPaste(text: string): boolean {
-    const result = stageLongTextPaste(text, Boolean(staged));
-    if (!result.ok) {
-      setError(result.error);
-      return false;
-    }
-    setStaged(result.file);
-    setError(null);
-    setNotice(result.notice);
-    return true;
+    return captureAndStageLongTextPaste(text, staged, (file) => setStaged(file), setError, setNotice);
   }
 
-  async function exportStaged(format: LongTextExportFormat): Promise<void> {
-    if (!staged) return;
-    const result = await exportLongTextFile(staged, format);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    setError(null);
-    setNotice(result.notice);
+  function exportStaged(format: LongTextExportFormat): void {
+    void exportStagedLongText(staged, format, setError, setNotice);
   }
 
   function runLookup(query: string) {
