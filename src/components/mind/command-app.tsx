@@ -8201,6 +8201,8 @@ ${message.content}`;
               onRegenerate={regenerate}
               onRetry={retryLast}
               onExport={exportActive}
+              onExportStaged={(format) => void exportStaged(format)}
+              onCaptureLongTextPaste={captureLongTextPaste}
               onDelete={() => {
                 if (!active) return;
                 requestProtected("delete", `delete-chat:${active.id}`, `Delete “${active.title}”`, "The transcript is removed. Saved notes stay until you delete them.", "Approve delete", () => {
