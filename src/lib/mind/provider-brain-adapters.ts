@@ -153,13 +153,18 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
     if (requestedTools !== undefined && (!Array.isArray(requestedTools) || requestedTools.length > 32 || !this.#preset.supportsTools)) {
       return { ok: false, dispatched: false, failureType: "unknown", rawResponse: { reason: "Tool declarations are unsupported or exceed the 32-tool limit." } };
     }
-    const tools = (requestedTools ?? []).map((tool: unknown) => {
-      if (!tool || typeof tool !== "object" || Array.isArray(tool)) throw new Error("Invalid tool declaration");
-      const item = tool as Record<string, unknown>;
-      const fn = item.function && typeof item.function === "object" ? item.function as Record<string, unknown> : item;
-      if (typeof fn.name !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(fn.name) || !fn.parameters || typeof fn.parameters !== "object") throw new Error("Invalid tool declaration schema");
-      return { name: fn.name, description: typeof fn.description === "string" ? fn.description.slice(0, 1000) : "", parameters: fn.parameters };
-    });
+    let tools: Array<{ name: string; description: string; parameters: unknown }>;
+    try {
+      tools = (requestedTools ?? []).map((tool: unknown) => {
+        if (!tool || typeof tool !== "object" || Array.isArray(tool)) throw new Error("Invalid tool declaration");
+        const item = tool as Record<string, unknown>;
+        const fn = item.function && typeof item.function === "object" ? item.function as Record<string, unknown> : item;
+        if (typeof fn.name !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(fn.name) || !fn.parameters || typeof fn.parameters !== "object" || Array.isArray(fn.parameters)) throw new Error("Invalid tool declaration schema");
+        return { name: fn.name, description: typeof fn.description === "string" ? fn.description.slice(0, 1000) : "", parameters: fn.parameters };
+      });
+    } catch {
+      return { ok: false, dispatched: false, failureType: "unknown", rawResponse: { reason: "Invalid function tool schema; no provider request was sent." } };
+    }
     let endpoint: string, body: Record<string, unknown>;
     switch (this.#preset.protocol) {
       case "gemini":
@@ -180,8 +185,9 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
     }
     try {
       const { response, body: result } = await this.#request(endpoint, { method: "POST", body: JSON.stringify(body), signal: task.signal }, credential);
-      const usage = (result?.usage && typeof result.usage === "object" ? result.usage : {}) as Record<string, unknown>;
-        const inputTokens = Number(usage.prompt_tokens ?? usage.input_tokens ?? usage.promptTokenCount ?? 0);
+      const usageValue = result?.usageMetadata ?? result?.usage;
+      const usage = (usageValue && typeof usageValue === "object" ? usageValue : {}) as Record<string, unknown>;
+      const inputTokens = Number(usage.prompt_tokens ?? usage.input_tokens ?? usage.promptTokenCount ?? 0);
       const outputTokens = Number(usage.completion_tokens ?? usage.output_tokens ?? usage.candidatesTokenCount ?? 0);
       const cost = (Math.max(0, inputTokens) * this.#rate.inputPerMillion + Math.max(0, outputTokens) * this.#rate.outputPerMillion) / 1_000_000;
       const failureType = response.status === 401 || response.status === 403 ? "auth-expired" : response.status === 402 || response.status === 429 ? "cap-hit" : response.status >= 500 ? "outage" : undefined;
