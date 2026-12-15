@@ -183,7 +183,7 @@ def _post(url, token, payload, timeout=30, expected_id=None):
         return None
     try:
         message = json.loads(raw)
-    except (json.JSONDecodeError, RecursionError):
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         raise RemoteMCPError("Remote MCP returned invalid JSON.") from None
     if not isinstance(message, dict):
         raise RemoteMCPError("Remote MCP response must be a JSON object.")
