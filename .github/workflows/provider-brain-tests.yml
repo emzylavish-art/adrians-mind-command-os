@@ -1,0 +1,46 @@
+name: Provider Brain Runtime Verification
+
+on:
+  push:
+    branches: ["feat/provider-brain-blueprint"]
+    paths:
+      - "src/lib/mind/provider-brain.ts"
+      - "src/lib/mind/provider-brain.test.ts"
+      - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
+      - ".github/workflows/provider-brain-tests.yml"
+  pull_request:
+    paths:
+      - "src/lib/mind/provider-brain.ts"
+      - "src/lib/mind/provider-brain.test.ts"
+      - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
+      - ".github/workflows/provider-brain-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provider-brain-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Typecheck the complete application
+        run: npm run typecheck
+      - name: Lint the provider-brain runtime and tests
+        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain.test.ts
+      - name: Run provider-brain dry-run regression suite
+        run: node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts
