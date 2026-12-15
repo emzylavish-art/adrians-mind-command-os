@@ -123,6 +123,7 @@ export class NativeProviderRuntimeStore {
   #bridge: ProviderBrainNativeVaultStore;
   #ownerId: string;
   #providerId = "";
+  #loaded = false;
 
   constructor(bridge: ProviderBrainNativeVaultStore, ownerId: string) {
     if (!ownerId.trim()) throw new Error("An authenticated owner is required for the native provider vault.");
@@ -140,6 +141,7 @@ export class NativeProviderRuntimeStore {
   }
 
   async save(snapshot: ProviderRuntimeSnapshot): Promise<void> {
+    if (!this.#loaded) throw new Error("Load or restore the native runtime snapshot before saving; refusing to overwrite unknown state.");
     if (snapshot.ownerId !== this.#ownerId || snapshot.schemaVersion !== 1) throw new Error("Native runtime snapshot owner or schema mismatch.");
     const json = JSON.stringify(snapshot);
     if (new TextEncoder().encode(json).byteLength > 10 * 1024 * 1024) throw new Error("Native provider runtime snapshot exceeds the 10 MiB limit.");
@@ -151,7 +153,7 @@ export class NativeProviderRuntimeStore {
     try { json = await this.#bridge.read(await this.providerId()); }
     catch (error) {
       const message = error instanceof Error ? error.message.toLowerCase() : "";
-      if (message.includes("does not exist")) return null;
+      if (message.includes("does not exist")) { this.#loaded = true; return null; }
       throw error;
     }
     let snapshot: unknown;
@@ -171,10 +173,11 @@ export class NativeProviderRuntimeStore {
       (value.verifierTransition !== undefined && (!value.verifierTransition || typeof value.verifierTransition !== "object" || !Array.isArray(value.verifierTransition.disagreements))) ||
       (value.costCircuit !== undefined && (!value.costCircuit || typeof value.costCircuit !== "object" || !Array.isArray(value.costCircuit.reserved)))
     ) throw new Error("Native provider runtime snapshot failed validation; it was preserved.");
+    this.#loaded = true;
     return value as ProviderRuntimeSnapshot;
   }
 
-  async remove(): Promise<void> { await this.#bridge.remove(await this.providerId()); }
+  async remove(): Promise<void> { await this.#bridge.remove(await this.providerId()); this.#loaded = true; }
 }
 
 export async function initializeOrUnlockProviderBrainVault(
