@@ -8,15 +8,16 @@ import { preserveServerRunAuthority, snapshotRevision, updateOwnerWorkspace } fr
 import type { UsageReceipt } from "./usage-ledger.ts";
 
 function fixture(provider = "gemini") {
-  const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", "2026-01-01T00:00:00.000Z");
+  const now = new Date().toISOString();
+  const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", now);
   if (!made.ok) throw Error(made.error);
   made.ws.agents[0] = { ...made.ws.agents[0], instructions: "Answer with fixture evidence", tools: ["model"], chatProvider: provider };
   const queued = enqueueRun(made.ws, made.agent.id, "Use my exact instruction");
   if (!queued.ok) throw Error(queued.error);
-  const requested = tickFleet(queued.ws, { now: "2026-01-01T00:00:00.000Z", workerId: "review-fixture" });
+  const requested = tickFleet(queued.ws, { now, workerId: "review-fixture" });
   const pending = requested.runs.find(run => run.id === queued.run.id)?.pendingApproval;
   if (!pending) throw Error("The model step did not request approval.");
-  const approved = approveRunAction(requested, queued.run.id, pending.id, "2026-01-01T00:00:00.000Z");
+  const approved = approveRunAction(requested, queued.run.id, pending.id, now);
   const approvedRun = approved.runs.find(run => run.id === queued.run.id);
   if (!approvedRun || approvedRun.pendingApproval?.state !== "granted") throw Error("The exact model-step approval was not granted.");
   const reviewed = { ...queued, ws: approved, run: approvedRun };
