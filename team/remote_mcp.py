@@ -13,6 +13,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from json_bounds import validate_json_depth
+
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "team" / "remote_mcp.json"
 NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,80}$")
@@ -58,6 +60,7 @@ def _tool_fingerprint(tool):
     if "outputSchema" in tool and not isinstance(tool["outputSchema"], dict):
         raise RemoteMCPError("Remote MCP tool outputSchema must be an object.")
     try:
+        validate_json_depth(tool, "Remote MCP tool descriptor")
         canonical = json.dumps(tool, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         encoded = canonical.encode("utf-8")
     except (TypeError, ValueError, UnicodeError, RecursionError):
@@ -155,6 +158,7 @@ def _server(name, config=None):
 def _post(url, token, payload, timeout=30, expected_id=None):
     timeout = _timeout(timeout)
     try:
+        validate_json_depth(payload, "Remote MCP request")
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (TypeError, ValueError, UnicodeError, RecursionError):
         raise RemoteMCPError("Remote MCP request is not valid JSON data.") from None
@@ -183,7 +187,8 @@ def _post(url, token, payload, timeout=30, expected_id=None):
         return None
     try:
         message = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        validate_json_depth(message, "Remote MCP response")
+    except (ValueError, UnicodeDecodeError, RecursionError):
         raise RemoteMCPError("Remote MCP returned invalid JSON.") from None
     if not isinstance(message, dict):
         raise RemoteMCPError("Remote MCP response must be a JSON object.")
@@ -236,6 +241,7 @@ def call_tool(server_name, tool_name, arguments, timeout=30):
     if not isinstance(arguments, dict):
         raise RemoteMCPError("Remote tool arguments must be a JSON object.")
     try:
+        validate_json_depth(arguments, "Remote tool arguments")
         argument_bytes = json.dumps(arguments, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (TypeError, ValueError, UnicodeError, RecursionError):
         raise RemoteMCPError("Remote tool arguments must contain valid JSON data.") from None
