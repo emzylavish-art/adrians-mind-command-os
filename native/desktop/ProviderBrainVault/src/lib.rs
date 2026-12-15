@@ -98,7 +98,8 @@ impl<K: VaultKeyProvider> ProviderVaultStore<K> {
     pub fn write(&self, provider_id: &str, plaintext: &[u8]) -> Result<(), VaultError> {
         validate_provider(provider_id)?;
         if plaintext.len() > MAX_PAYLOAD_BYTES { return Err(VaultError::TooLarge); }
-        let key = self.keys.get_or_create_key(provider_id)?;
+        let target = self.path(provider_id);
+        let key = if target.exists() { self.keys.get_key(provider_id)? } else { self.keys.get_or_create_key(provider_id)? };
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| VaultError::Cryptography)?;
         let mut nonce_bytes = [0_u8; 12];
         getrandom::getrandom(&mut nonce_bytes).map_err(|_| VaultError::Cryptography)?;
@@ -113,7 +114,6 @@ impl<K: VaultKeyProvider> ProviderVaultStore<K> {
             ciphertext: STANDARD_NO_PAD.encode(ciphertext),
         };
         let bytes = serde_json::to_vec(&document)?;
-        let target = self.path(provider_id);
         let mut temporary = tempfile::NamedTempFile::new_in(&self.root)?;
         temporary.write_all(&bytes)?;
         temporary.persist(&target).map_err(|error| VaultError::Io(error.error))?;
