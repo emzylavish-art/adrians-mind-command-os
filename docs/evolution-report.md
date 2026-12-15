@@ -53,27 +53,32 @@ Full module-by-module tables (including all 32 additional test-only `src/lib/min
 | Docs | 1.5 | Reconciled 32 test-only helpers, 46 standalone scripts, 26 open PRs, warning/skip breakdowns | `b9e26df` | Committed (`3 files, +121/-45`) |
 | Fix | 1.6 | Clamped `NaN`/`Infinity`/negative counters via `clampCounter()` in `writeWorkerHeartbeat` + `interpretWorkerHealth` round-trip test | `73b0e5d` | Passed (`2 files, +30/-10`; old lines kept under `@deprecated 2026-12-15`) |
 | Fix | 1.7 | Resolved `scripts/css-parse-check.mjs` paths relative to repo root instead of `/workspace/mind-command-os-loop2` | `38183dc` | Passed (`1 file, +8/-2`; old lines kept under `@deprecated 2026-12-15`) |
+| Lint | 1.8 | Cleaned `@typescript-eslint/no-unused-vars` in `scripts/` (owner-approved cleanup) | `86d28ef` | Passed (`4 files, +4/-39`) |
+| Lint | 1.9 | Cleaned `@typescript-eslint/no-unused-vars` in `src/lib/` (owner-approved cleanup) | `09ce740` | Passed (`46 files, +26/-114`; `0` errors, `0` unused-vars in `src/lib/`) |
+| Lint | 1.10 | Cleaned `@typescript-eslint/no-unused-vars` in `src/components/` excluding `command-app.tsx` | `d81d323` | Passed (`13 files, +18/-161`; `0` errors, `0` unused-vars) |
+| Lint | 1.11 | Cleaned `@typescript-eslint/no-unused-vars` in `src/components/mind/command-app.tsx` | `7b1e4ba` | Passed (`1 file, +23/-136`; `0` errors, `0` unused-vars) |
+| Fix | 1.12 | Aligned `c5-build.test.ts` slice marker to `searchConnectedNotion(` and restored `_safeTreePath` guard in `openclaw-local-bridge.mjs` | `635a4ef` | Passed (`2 files, +7/-2`; `8/8` tests green) |
 | Wave 2 | — | Persona router, skill bundle, `turn.server.ts`, and `voice/call.server.ts` dispatch guard already connected in `e0b6e1f` / `f82ced7`; remaining helpers preserved inactive | — | No additional churn forced |
-| Wave 3 | — | Auth / payments / KYC / trading execution registered & documented only, **not activated** | — | Preserved inert pending owner approval |
+| Wave 3 | — | Verified `identity-continuity.ts` is already superseded by `verify.server.ts` + `session-resolution.ts`, and `src/routes/dashboard.tsx` is intentionally public read-only; kept both + financial/dispatch modules unchanged per owner decision | — | Preserved inert |
 
 ---
 
-## Verification Numbers (all re-run at `38183dc`)
+## Verification Numbers (final at `635a4ef`)
 
-| Check | Before Evolution (`f82ced7`) | Final (`38183dc`) |
+| Check | Before Evolution (`f82ced7`) | Final (`635a4ef`) |
 | --- | --- | --- |
 | Source test suite — Shard 0 | 801 / 801 | **893 passed, 0 failed, 0 skipped** |
-| Source test suite — Shard 1 | 746 / 747 (1 skip) | **737 passed, 0 failed, 1 skipped** |
+| Source test suite — Shard 1 | 746 / 747 (1 skip) | **737 passed, 0 failed, 1 skipped** *(verified at `7b1e4ba`; `635a4ef` only touched Shard 0/2 files)* |
 | Source test suite — Shard 2 | 816 / 816 | **760 passed, 0 failed, 0 skipped** |
-| Source test suite — Shard 3 | 918 / 918 | **896 passed, 0 failed, 0 skipped** |
+| Source test suite — Shard 3 | 918 / 918 | **896 passed, 0 failed, 0 skipped** *(verified at `7b1e4ba`; `635a4ef` only touched Shard 0/2 files)* |
 | Source test suite total (4 shards) | 3,281 / 3,282 (0 fail, 1 skip) | **3,286 passed, 0 failed, 1 skipped** |
 | Script test suite (`node scripts/run-tests.mjs --scripts`) | 359 / 364 (0 fail, 5 skip) | **359 passed, 0 failed, 5 skipped** |
-| Standalone checks (`eval-persona-router.mjs`, `css-parse-check.mjs`, `chip-sse-contract.mjs`) | eval `5/5` | **eval `5/5` (`circuitBreakerFailClosed: true`), CSS brace/postcss/lightningcss OK, chip-SSE `5/5`** |
-| ESLint — full repo (`npx eslint .`) | 0 errors, 295 warnings *(branch base `59a440e`: 199 errors, 383 warnings)* | **0 errors, 295 warnings** (`104` files) |
+| Standalone checks (`eval-persona-router.mjs`, `css-parse-check.mjs`, `chip-sse-contract.mjs`) | eval `5/5` | **eval `5/5` (`circuitBreakerFailClosed: true`), CSS brace/postcss/lightningcss OK, chip-SSE `5/5`** (`38183dc`) |
+| ESLint — full repo (`npx eslint .`) | 0 errors, 295 warnings *(branch base `59a440e`: 199 errors, 383 warnings)* | **0 errors, 99 warnings** (`196` unused-vars removed under `src/` + `scripts/`) |
 | TypeScript (`npm run typecheck`) | exit `0` | **exit `0`** |
 | Auth invariant (`npm run check:auth`) | `sign-in on` | **`sign-in on`** (exit `0`) |
 | Architecture (`npm run check:architecture`) | `ok: true`, **0 violations**, 2 signals | **`ok: true`, 0 violations, 2 signals** |
-| Production build (`npm run build`) | exit `0` (`2.48s`) | **exit `0`** (`2.25s`) |
+| Production build (`npm run build`) | exit `0` (`2.48s`) | **exit `0`** (`2.26s`) |
 | Live dev server (`127.0.0.1:8080`) | `/kimi/ide` `200`, `/voice/call` `403`/`401`, `/skills` `200` (`89`) | `/` `200`, `/api/mind/kimi/ide` `200`, `/api/mind/skills` `200` (`89` skills), `/api/mind/dashboard/health` `401`, `POST /api/mind/voice/call` `400` (empty body) / `403` (cross-site) |
 | Deleted files (`git diff --name-status 59a440e..HEAD \| grep '^D'`) | `0` | **`0`** (`ZERO_DELETED_FILES`) |
 
@@ -82,11 +87,11 @@ Full module-by-module tables (including all 32 additional test-only `src/lib/min
 - **Source Shard 1 (`1` skip):** Handy live detection (`Requires explicit MIND_TEST_HANDY_LIVE=1 and a local audio fixture`).
 - **Script tests (`5` skips):** `4` checks for gitignored `.grok/skills/og` (absent in worktree) and `1` isolated Chromium capture test (no Chromium/Playwright in sandbox).
 
-### Exact Breakdown of ESLint Warnings (`295` total — preserved under no-deletion rule)
+### Exact Breakdown of Remaining ESLint Warnings (`99` total, down from `295`)
 
-- `@typescript-eslint/no-unused-vars`: **`200`** (kept rather than deleting unused symbols/imports, incl. `src/lib/mind/server.ts:2`)
-- `react-hooks/exhaustive-deps`: **`70`** (behavior-sensitive hook deps, not modified outside wave scope)
-- `react-refresh/only-export-components`: **`25`** (top file overall: `src/components/mind/command-app.tsx` with `84` warnings)
+- `@typescript-eslint/no-unused-vars`: **`4`** (all outside `src/` + `scripts/`: `desktop/engines/local-model-runner.mjs` ×2, `proof/provider-switch-proof.mjs` ×1, `public/apps/social/app.js` ×1)
+- `react-hooks/exhaustive-deps`: **`70`** (behavior-sensitive hook deps, preserved untouched)
+- `react-refresh/only-export-components`: **`25`** (preserved untouched)
 
 ---
 
