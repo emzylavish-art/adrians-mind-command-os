@@ -109,6 +109,7 @@ test("owner schemas are globbed and the auth source stays in migrations/auth", (
       "0036_nexus_events.sql",
       "0037_hosted_worker_heartbeat.sql",
       "0042_router_classifications.sql",
+      "0043_frontier_intelligence_index.sql",
     ],
   );
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));
