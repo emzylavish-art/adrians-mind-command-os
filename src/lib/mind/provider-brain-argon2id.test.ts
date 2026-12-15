@@ -14,7 +14,7 @@ test("production Argon2id engine derives the configured 256-bit backup key", asy
 
 test("production Argon2id engine rejects non-blueprint parameters and weak input", async () => {
   await assert.rejects(
-    productionArgon2idEngine.deriveKey("fixture-backup-passphrase", new Uint8Array(16), { algorithm: "argon2id", iterations: 2, memoryKiB: 65_536, parallelism: 1, keyLength: 32 }),
+    productionArgon2idEngine.deriveKey("fixture-backup-passphrase", new Uint8Array(16), { algorithm: "argon2id", iterations: 2, memoryKiB: 65_536, parallelism: 1, keyLength: 32 } as never),
     /Unsupported provider backup KDF parameters/,
   );
   await assert.rejects(
