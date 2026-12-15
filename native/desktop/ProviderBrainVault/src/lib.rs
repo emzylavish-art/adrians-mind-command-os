@@ -212,6 +212,18 @@ mod tests {
     }
 
     #[test]
+    fn write_refuses_to_replace_existing_ciphertext_when_the_os_key_is_missing() {
+        let directory = tempfile::tempdir().unwrap();
+        let keys = MemoryKeys::default();
+        let store = ProviderVaultStore::new(directory.path(), keys.clone()).unwrap();
+        store.write("openai", b"original").unwrap();
+        let before = fs::read(store.path("openai")).unwrap();
+        keys.delete_key("openai").unwrap();
+        assert!(matches!(store.write("openai", b"replacement"), Err(VaultError::KeyMissing)));
+        assert_eq!(fs::read(store.path("openai")).unwrap(), before);
+    }
+
+    #[test]
     fn provider_ids_cannot_escape_the_vault_directory() {
         assert!(matches!(validate_provider("../escape"), Err(VaultError::InvalidProvider)));
         assert!(matches!(validate_provider(""), Err(VaultError::InvalidProvider)));
