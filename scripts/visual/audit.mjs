@@ -137,24 +137,18 @@ async function auditState(page, viewportName, theme, label, report, fixtureName)
 
 async function openView(page, label, needsMore = false) {
   if (needsMore) {
-    const summary = page.locator("aside summary").filter({ hasText: "More" }).first();
-    if (await summary.count()) {
-      const isOpen = await summary.evaluate((element) => element.parentElement?.hasAttribute("open") ?? false);
-      if (!isOpen) await summary.click();
-    }
-  }
-  if (needsMore) {
     const more = page.locator("aside").getByRole("button", { name: "More", exact: true });
     if (!(await more.count())) throw new Error("More navigation control not found.");
-    await more.click();
+    if (await more.getAttribute("aria-expanded") !== "true") await more.click();
     const panel = page.getByTestId("nav-more-panel");
     await panel.waitFor({ state: "visible", timeout: 10_000 });
-    const destinationButton = panel.getByRole("button", { name: `Open ${label}`, exact: true }).first();
+    // The real More menu exposes the destination's visible label as its
+    // accessible name (for example "Intelligence Layer"), not "Open …".
+    const destinationButton = panel.getByRole("button", { name: label, exact: true }).first();
     if (!(await destinationButton.count())) throw new Error(`More navigation destination not found: ${label}`);
     await destinationButton.waitFor({ state: "visible", timeout: 10_000 });
-    const accessibleName = await destinationButton.getAttribute("aria-label");
-    if (accessibleName !== `Open ${label}`) throw new Error(`More navigation destination has an unexpected accessible name: ${accessibleName ?? "missing"}`);
     await destinationButton.click();
+    await panel.waitFor({ state: "hidden", timeout: 10_000 });
     return;
   }
   const button = page.locator("aside").getByRole("button", { name: label, exact: true }).first();
