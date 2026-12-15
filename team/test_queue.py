@@ -369,6 +369,20 @@ class DurableQueueTests(unittest.TestCase):
         self.assertEqual(current["status"], "claimed")
         self.assertEqual(current["worker_id"], "worker-a")
 
+    def test_finish_rejects_deeply_nested_result_and_keeps_claim_live(self):
+        queued = agent_queue.enqueue(self.db, "deeply nested result", {})
+        claimed = agent_queue.claim(self.db, "worker-a")
+        result = {}
+        cursor = result
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with self.assertRaisesRegex(ValueError, "valid JSON data"):
+            agent_queue.finish(self.db, queued["id"], "worker-a", result, claimed["claim_token"])
+        current = agent_queue.get_job(self.db, queued["id"])
+        self.assertEqual(current["status"], "claimed")
+        self.assertEqual(current["worker_id"], "worker-a")
+
     def test_event_details_are_bounded(self):
         queued = agent_queue.enqueue(self.db, "event size", {})
         with agent_queue.connect(self.db) as conn:
