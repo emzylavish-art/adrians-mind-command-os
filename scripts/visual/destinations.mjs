@@ -15,7 +15,7 @@ export const VISUAL_DESTINATIONS = [
   { label: "Runs", view: "runs", more: true, heading: "Agent runs" },
   { label: "Memory", view: "memory", more: true, heading: "Memory" },
   { label: "Activity", view: "activity", more: true, heading: "Activity" },
-  { label: "Help", view: "help", more: true, heading: "Help" },
+  { label: "Help", view: "help", more: true, heading: "Help center" },
   { label: "Settings", view: "settings", heading: "Settings" },
 ];
 /** A click never counts as proof. Both independent screen identity and ready content must appear. */
