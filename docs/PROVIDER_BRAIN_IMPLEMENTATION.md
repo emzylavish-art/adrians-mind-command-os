@@ -90,9 +90,15 @@ For an approval-required action, `dispatch` returns an `approvalId` and expiry. 
 
 ## Verification run for this change
 
-- `node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts` — 36 tests pass in the isolated runtime.
-- TypeScript strict check of the new runtime and its test file with TypeScript 5.8.3 — passed.
-- The full repository `npm test`, `npm run typecheck`, `npm run lint`, and `npm run build` were not run in a checked-out repository in this environment. GitHub source could be inspected through the connector, but the HTTPS clone could not resolve DNS here. The feature branch must therefore be validated by repository CI after push; this handoff does not claim a full repository build.
+- `node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts` — 36/36 tests passed locally and in GitHub Actions.
+- Strict TypeScript check of the standalone runtime and test file — passed locally.
+- GitHub Actions run `49517448282`, on commit `d7157101a6a10a54aa772957271ab3940859b157` — passed:
+  - `npm ci` — installed the lockfile dependencies; npm reported zero known vulnerabilities.
+  - `npm run typecheck` — full application TypeScript check passed.
+  - Targeted ESLint for the runtime and its tests — passed.
+  - `npm test` — 3,663 tests discovered, 3,657 passed, 0 failed, 6 skipped.
+  - `npm run build` — application build passed. No deployment was performed.
+- Full-repository `npm run lint` was not run; the new runtime and its test file were linted directly. No live provider, native-device, executor, or automation integration was exercised.
 
 ## Release boundary
 
