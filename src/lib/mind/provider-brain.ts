@@ -623,6 +623,7 @@ export function rateLimitPrediction(samples: readonly number[], sampleSize = 8):
   return { averageRemainingPercent, rotate: averageRemainingPercent < 20 };
 }
 
+export interface CostCircuitState { currency: string; dailyCeiling: number; timeZone: string; day: string; spent: number; executorSpent: number; reserved: Array<{ id: string; amount: number }>; }
 export class CostCircuitBreaker {
   #currency: string;
   #dailyCeiling: number;
@@ -649,7 +650,7 @@ export class CostCircuitBreaker {
     const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
     return `${values.year}-${values.month}-${values.day}`;
   }
-  #rollDay(): void { const day = this.#dateKey(); if (day !== this.#day) { this.#day = day; this.#spent = 0; this.#executorSpent = 0; } }
+  #rollDay(): void { const day = this.#dateKey(); if (day !== this.#day) { this.#day = day; this.#spent = 0; this.#executorSpent = 0; this.#reserved.clear(); } }
   beforeDispatch(paid: boolean, estimatedCost = 0): { allowed: boolean; warning: boolean; reason: string } {
     this.#rollDay();
     if (!finiteNonNegative(estimatedCost)) throw new Error("Invalid estimated cost");
@@ -679,6 +680,32 @@ export class CostCircuitBreaker {
   }
   release(reservationId: string | undefined): void { if (reservationId) this.#reserved.delete(reservationId); }
   record(cost: CostEstimate): void { this.settle(undefined, cost); }
+  exportState(): CostCircuitState {
+    this.#rollDay();
+    return {
+      currency: this.#currency, dailyCeiling: this.#dailyCeiling, timeZone: this.#timeZone, day: this.#day,
+      spent: this.#spent, executorSpent: this.#executorSpent,
+      reserved: [...this.#reserved.entries()].map(([id, amount]) => ({ id, amount })),
+    };
+  }
+  restoreState(state: CostCircuitState): void {
+    if (!state || state.currency !== this.#currency || state.dailyCeiling !== this.#dailyCeiling || state.timeZone !== this.#timeZone ||
+      !/^\\d{4}-\\d{2}-\\d{2}$/.test(state.day) || !finiteNonNegative(state.spent) ||
+      !finiteNonNegative(state.executorSpent) || !Array.isArray(state.reserved) || state.reserved.length > 10_000) {
+      throw new Error("Invalid or incompatible cost-circuit restore state");
+    }
+    const reserved = new Map<string, number>();
+    for (const item of state.reserved) {
+      if (!item.id || !finiteNonNegative(item.amount) || reserved.has(item.id)) throw new Error("Invalid cost reservation restore record");
+      reserved.set(item.id, item.amount);
+    }
+    this.#day = state.day;
+    this.#spent = state.spent;
+    this.#executorSpent = state.executorSpent;
+    this.#reserved.clear();
+    for (const [id, amount] of reserved) this.#reserved.set(id, amount);
+    this.#rollDay();
+  }
   get snapshot(): { currency: string; dailyCeiling: number; spent: number; reserved: number; executorSpent: number; percent: number; halted: boolean } {
     this.#rollDay();
     const reserved = this.#reservedAmount();
