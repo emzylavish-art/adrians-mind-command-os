@@ -225,6 +225,7 @@ export class ProviderBrainRuntimePersistenceCoordinator {
   #runtime: ProviderBrainRuntime;
   #repository: ProviderRuntimeSnapshotRepository;
   #now: () => number;
+  #restored = false;
   constructor(input: { ownerId: string; runtime: ProviderBrainRuntime; repository: ProviderRuntimeSnapshotRepository; now?: () => number }) {
     if (!input.ownerId.trim() || input.runtime.ownerId !== input.ownerId) throw new Error("Runtime persistence owner mismatch");
     this.#ownerId = input.ownerId;
@@ -233,6 +234,7 @@ export class ProviderBrainRuntimePersistenceCoordinator {
     this.#now = input.now ?? Date.now;
   }
   async save(): Promise<ProviderRuntimeSnapshot> {
+    if (!this.#restored) await this.restore();
     const timestamp = this.#now();
     if (!Number.isFinite(timestamp)) throw new Error("Invalid runtime persistence timestamp");
     const snapshot: ProviderRuntimeSnapshot = {
@@ -257,7 +259,7 @@ export class ProviderBrainRuntimePersistenceCoordinator {
   }
   async restore(): Promise<boolean> {
     const snapshot = await this.#repository.load();
-    if (!snapshot) return false;
+    if (!snapshot) { this.#restored = true; return false; }
     const restored = restoreProviderRuntimeSnapshot(snapshot, {
       ownerId: this.#ownerId,
       router: this.#runtime.router,
@@ -270,7 +272,8 @@ export class ProviderBrainRuntimePersistenceCoordinator {
       now: this.#now,
     });
     this.#runtime.executor.restoreState({ lastSequence: restored.lastTransportSequence, idempotencyResults: restored.idempotencyResults });
+    this.#restored = true;
     return true;
   }
-  remove(): Promise<boolean | void> { return this.#repository.remove(); }
+  async remove(): Promise<boolean | void> { this.#restored = false; return this.#repository.remove(); }
 }
