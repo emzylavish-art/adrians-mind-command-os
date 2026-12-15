@@ -242,3 +242,7 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #123 runner response depth validation
 - Latest code head `4ba1f72274ef51c034d3d6d245d0f80005e03b90` also applies the iterative JSON depth limit to runner stdout after parsing, preventing deeply nested tool results from reaching the worker supervisor.
 - Added a subprocess regression that emits a deeply nested response and verifies it is rejected. Exact-head Agent/REA verification is pending.
+
+### PR #123 runner response fixture correction
+- Commit `f0bde8768e128fac51bba66437a31962a2b7c51c` fixes a newline-escaping defect in the new nested-runner-response test fixture. The previous generated script contained literal backslash-n text and failed with SyntaxError before reaching the response-depth assertion. The corrected fixture writes a valid deeply nested JSON response.
+- Exact-head Agent/REA verification is pending.
