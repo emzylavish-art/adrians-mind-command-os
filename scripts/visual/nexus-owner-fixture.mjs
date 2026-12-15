@@ -107,7 +107,12 @@ async function ensurePanelsMode(nexus){
  await nexus.locator('button[title="Switch to telemetry table"]').waitFor({timeout:10000});
 }
 async function snapTop(page,name){await page.getByTestId("command-nexus").evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));await page.waitForTimeout(120);await snap(page,name);}
-async function runCheck(page,name,fn){try{const detail=await fn();report.checks.push({name,status:"passed",detail});console.log("PASS",name);}catch(error){report.failures.push({name,error:String(error)});await snap(page,name+"-failed").catch(()=>{});console.log("FAIL",name,String(error));}}
+async function runCheck(page,name,fn){try{const detail=await fn();report.checks.push({name,status:"passed",detail});console.log("PASS",name);}catch(error){report.failures.push({name,error:String(error)});await snap(page,name+"-failed").catch(()=>{});console.log("FAIL",name,String(error));
+ // Keep a failed visual check from contaminating every later transition. Close any
+ // still-open controls dialog after capturing its failure evidence.
+ try{const menu=page.getByTestId("controls-menu");if(await menu.count()){const trigger=page.getByRole("button",{name:"Open controls",exact:true});if(await trigger.count())await trigger.click({force:true});}}catch{}
+ await page.keyboard.press("Escape").catch(()=>{});
+ }}
 try{
  const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});await attach(context);const page=await context.newPage();
  await page.goto(origin+"/",{waitUntil:"domcontentloaded"});
@@ -273,8 +278,8 @@ try{
   assert.equal(await table.locator("tbody tr").count(),18,"Explore Worlds must list all 18 worlds");
   assert.equal(await table.locator("thead th").count(),9,"World telemetry table must expose all nine operational columns");
   assert.equal(await table.getByText("Not measured",{exact:true}).count(),18,"Latency must remain explicitly unmeasured instead of fabricated");
-  assert.equal(await table.getByRole("columnheader",{name:"Records · 24h",exact:true}).count(),1);
-  assert.equal(await table.getByRole("columnheader",{name:"Evidence sources",exact:true}).count(),1);
+  assert.equal((await table.locator("thead th").nth(4).innerText()).trim(),"Records · 24h","Column five must be Records · 24h");
+  assert.equal((await table.locator("thead th").nth(5).innerText()).trim(),"Evidence sources","Column six must identify evidence sources");
   assert.equal(await table.getByText("Ring 2 · Cognitive",{exact:true}).count(),6);
   assert.equal(await table.getByText("Ring 2 · Cognitive",{exact:true}).count(),6);
   assert.equal(await table.getByText("Ring 3 · Edge",{exact:true}).count(),6);
