@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type {
   BrainSchedule, BrainScheduler, BrainTask, CompressedAuditLog,
-  DeadLetterRecord, KillSwitch, ProviderRouter, RouterDispatchResult, ProvisionalReviewLedger, ProvisionalReviewRecord,
+  DeadLetterRecord, KillSwitch, ProviderRouter, RouterDispatchResult, ProvisionalReviewLedger, ProvisionalReviewRecord, VerifierTransitionState, VerifierTransitionTracker,
 } from "./provider-brain.ts";
 
 export interface RuntimeStateKeyProvider {
@@ -23,6 +23,7 @@ export interface ProviderRuntimeSnapshot {
   idempotencyKeys: string[];
   idempotencyResults: Array<{ taskId: string; result: RouterDispatchResult; expiresAt: number }>;
   provisionalReviews: ProvisionalReviewRecord[];
+  verifierTransition?: VerifierTransitionState;
 }
 interface EncryptedDocument {
   format: "adrian-mindos-provider-runtime";
@@ -139,6 +140,7 @@ export function captureProviderRuntimeSnapshot(input: {
   idempotencyKeys?: string[];
   idempotencyResults?: Array<{ taskId: string; result: RouterDispatchResult; expiresAt: number }>;
   provisionalReviewLedger?: ProvisionalReviewLedger;
+  verifierTransitionTracker?: VerifierTransitionTracker;
 }): Omit<ProviderRuntimeSnapshot, "schemaVersion" | "capturedAt"> {
   if (input.router.ownerId !== input.ownerId) throw new Error("Runtime snapshot owner does not match the router owner");
   if (!Number.isSafeInteger(input.lastTransportSequence) || input.lastTransportSequence < 0) throw new Error("Invalid transport sequence");
@@ -156,6 +158,7 @@ export function captureProviderRuntimeSnapshot(input: {
     idempotencyKeys,
     idempotencyResults: structuredClone(input.idempotencyResults ?? []),
     provisionalReviews: input.provisionalReviewLedger?.exportState() ?? [],
+    verifierTransition: input.verifierTransitionTracker?.exportState() ?? { startedAt: null, samples: 0, agreements: 0, disagreements: [] },
   };
 }
 
@@ -166,6 +169,7 @@ export function restoreProviderRuntimeSnapshot(snapshot: ProviderRuntimeSnapshot
   audit: CompressedAuditLog;
   killSwitch: KillSwitch;
   provisionalReviewLedger?: ProvisionalReviewLedger;
+  verifierTransitionTracker?: VerifierTransitionTracker;
   now?: () => number;
 }): { lastTransportSequence: number; idempotencyKeys: string[]; idempotencyResults: Array<{ taskId: string; result: RouterDispatchResult; expiresAt: number }> } {
   if (snapshot.ownerId !== input.ownerId || input.router.ownerId !== input.ownerId) throw new Error("Runtime snapshot belongs to a different owner");
@@ -180,5 +184,6 @@ export function restoreProviderRuntimeSnapshot(snapshot: ProviderRuntimeSnapshot
   input.audit.importCompressed(Buffer.from(snapshot.auditArchiveBase64, "base64"));
   input.killSwitch.restoreActive(snapshot.killSwitchActive);
   input.provisionalReviewLedger?.restoreState(snapshot.provisionalReviews);
+  if (input.verifierTransitionTracker) input.verifierTransitionTracker.restoreState(snapshot.verifierTransition ?? { startedAt: null, samples: 0, agreements: 0, disagreements: [] });
   return { lastTransportSequence: snapshot.lastTransportSequence, idempotencyKeys: [...snapshot.idempotencyKeys], idempotencyResults: structuredClone(snapshot.idempotencyResults) };
 }
