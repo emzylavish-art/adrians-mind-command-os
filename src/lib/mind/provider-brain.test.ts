@@ -201,7 +201,7 @@ test("biometric failure guard locks after three misses and requires recovery", a
   assert.equal(guard.recordPasscodeAttempt(true), true);
   assert.equal(guard.state.passcodeRequired, false);
   now += 1;
-});;
+});
 
 test("backup uses Argon2id parameters in the blueprint and restores through AES-GCM", async () => {
   const root = await mkdtemp(join(tmpdir(), "mind-backup-test-"));
