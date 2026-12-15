@@ -66,7 +66,8 @@ test("notification inbox is inspected without activating notification actions", 
 });
 
 test("cross-origin requests are blocked during visual inspection", () => {
-  assert.match(audit, /new URL\(route\.request\(\)\.url\(\)\)\.origin !== auditOrigin/);
+  assert.match(audit, /const url = new URL\\(request\\.url\\(\\)\\);/);
+  assert.match(audit, /const crossOrigin = url\\.origin !== auditOrigin;/);
   assert.match(audit, /route\.abort\("blockedbyclient"\)/);
 });
 
