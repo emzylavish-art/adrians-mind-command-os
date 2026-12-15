@@ -7167,7 +7167,7 @@ ${message.content}`;
                           openPaletteHit(hit);
                         }}
                       >
-                        <span className="min-w-0 truncate">{hit.label}{hit.excerpt && <small className="block truncate text-muted">{hit.excerpt}</small>}</span>
+                        <span className="min-w-0 truncate text-fg">{hit.label}{hit.excerpt && <small className="block truncate text-muted">{hit.excerpt}</small>}</span>
                         <span className="text-xs text-muted">{hit.meta}</span>
                       </button>
                       {kind && hit.ref ? <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-2 text-xs" aria-label={`${ws.pins.some((pin) => pin.kind === kind && pin.ref === hit.ref) ? "Unpin" : "Pin"} ${hit.label}`} onClick={() => pinPaletteHit(hit)}>{ws.pins.some((pin) => pin.kind === kind && pin.ref === hit.ref) ? "Unpin" : "Pin"}</button> : null}
@@ -7293,6 +7293,7 @@ ${message.content}`;
         if (destination === "dashboard") {
           const url = new URL(window.location.href);
           const mapMode = url.searchParams.get("nexusMap") === "2d" ? "2d" : "3d";
+          url.searchParams.set("section", "dashboard");
           url.searchParams.set("nexusWorld", "nexus");
           url.searchParams.set("nexusState", "all");
           url.searchParams.set("nexusList", "worlds");
