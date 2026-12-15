@@ -238,3 +238,7 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #105 latest exact-head code verification
 - Head `ec14b3ff268792dd30d3afc67654c4b114fac3aa` production verification #2095 passed all 11 jobs: build, typecheck, script tests, four unit shards, migration rehearsal, dependency diagnostic, interface inventory and lint report.
 - Candidate browser #1821: Chromium fixtures, WebKit layout and 200% zoom passed; the owner transition suite remains in progress. PR remains draft pending this final browser result.
+
+### PR #123 runner response depth validation
+- Latest code head `4ba1f72274ef51c034d3d6d245d0f80005e03b90` also applies the iterative JSON depth limit to runner stdout after parsing, preventing deeply nested tool results from reaching the worker supervisor.
+- Added a subprocess regression that emits a deeply nested response and verifies it is rejected. Exact-head Agent/REA verification is pending.
