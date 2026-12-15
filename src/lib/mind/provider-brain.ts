@@ -484,7 +484,7 @@ export class FileProviderVault {
     if (raw.version !== payload.schemaVersion) await this.save(providerId, payload);
     return payload;
   }
-  async exportBackup(providerId: string, passphrase: string, argon2id: Argon2idEngine): Promise<string> {
+  async exportBackup(providerId: string, passphrase: string, argon2id: Argon2idEngine = productionArgon2idEngine): Promise<string> {
     if (passphrase.length < 12) throw new Error("Backup passphrase must contain at least 12 characters");
     const payload = await this.read(providerId);
     const salt = randomBytes(16);
@@ -493,7 +493,7 @@ export class FileProviderVault {
     const box = aesEncrypt(key, Buffer.from(JSON.stringify(payload)), aad);
     return JSON.stringify({ format: "adrian-mindos-provider-backup", algorithm: "argon2id+aes-256-gcm", version: 1, providerId, salt: salt.toString("base64url"), ...box });
   }
-  async importBackup(backup: string, passphrase: string, argon2id: Argon2idEngine): Promise<VaultPayload> {
+  async importBackup(backup: string, passphrase: string, argon2id: Argon2idEngine = productionArgon2idEngine): Promise<VaultPayload> {
     if (backup.length > 10 * 1024 * 1024) throw new Error("Provider backup exceeds the 10 MiB import limit");
     const document = JSON.parse(backup) as { format: string; algorithm: string; version: number; providerId: string; salt: string; iv: string; ciphertext: string; tag: string };
     if (document.format !== "adrian-mindos-provider-backup" || document.algorithm !== "argon2id+aes-256-gcm" || document.version !== 1) throw new Error("Unsupported provider backup format");
