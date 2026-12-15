@@ -9,6 +9,7 @@ public enum ProviderVaultError: Error, LocalizedError {
     case authenticationFailed
     case biometricLockout(until: Date)
     case keychain(OSStatus)
+    case keyMissing
     case fileMissing
     case corruptVault
     case unsupportedOperation
@@ -19,6 +20,7 @@ public enum ProviderVaultError: Error, LocalizedError {
         case .authenticationFailed: return "Device authentication failed."
         case .biometricLockout(let until): return "Vault access is locked until \(ISO8601DateFormatter().string(from: until))."
         case .keychain(let status): return "Secure key storage failed (\(status))."
+        case .keyMissing: return "The provider vault key is missing; encrypted data was preserved."
         case .fileMissing: return "Provider vault does not exist."
         case .corruptVault: return "Provider vault is corrupt or unsupported; it was not deleted."
         case .unsupportedOperation: return "Unsupported vault operation."
@@ -32,6 +34,7 @@ public protocol VaultAuthorizing {
 
 public protocol VaultKeyStoring {
     func key(for providerID: String, context: LAContext) throws -> SymmetricKey
+    func existingKey(for providerID: String, context: LAContext) throws -> SymmetricKey
     func deleteKey(for providerID: String, context: LAContext) throws
 }
 
@@ -132,6 +135,25 @@ public final class KeychainVaultKeyStore: VaultKeyStoring {
         return SymmetricKey(data: random)
     }
 
+    public func existingKey(for providerID: String, context: LAContext) throws -> SymmetricKey {
+        guard Self.valid(providerID) else { throw ProviderVaultError.invalidProvider }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.adriansmindos.provider-vault",
+            kSecAttrAccount as String: providerID,
+            kSecReturnData as String: true,
+            kSecUseAuthenticationContext as String: context,
+            kSecUseOperationPrompt as String: "Unlock Adrian's Mind OS provider vault"
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let bytes = result as? Data, bytes.count == 32 else {
+            if status == errSecItemNotFound { throw ProviderVaultError.keyMissing }
+            throw ProviderVaultError.keychain(status)
+        }
+        return SymmetricKey(data: bytes)
+    }
+
     public func deleteKey(for providerID: String, context: LAContext) throws {
         guard Self.valid(providerID) else { throw ProviderVaultError.invalidProvider }
         let query: [String: Any] = [
@@ -204,7 +226,7 @@ public final class ProviderVaultStore {
               let box = try? AES.GCM.SealedBox(combined: document.sealedBox) else {
             throw ProviderVaultError.corruptVault
         }
-        let key = try keyStore.key(for: providerID, context: context)
+        let key = try keyStore.existingKey(for: providerID, context: context)
         let aad = Data("adrian-mindos-provider-vault:\(providerID):1".utf8)
         do { return try AES.GCM.open(box, using: key, authenticating: aad) }
         catch { throw ProviderVaultError.corruptVault }
