@@ -3,8 +3,7 @@ import type { Chat, LocalFile, Workspace } from "./types.ts";
 import { sha256 } from "./workspace.ts";
 import { effectiveContextPolicy } from "./memory/context-policy.ts";
 
-export { MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES } from "./knowledge-limits.ts";
-export { MAX_CHAT_MESSAGE_TEXT_CHARS } from "./limits.ts";
+export { MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES, MAX_CHAT_MESSAGE_TEXT_CHARS } from "./knowledge-limits.ts";
 import { MAX_PROJECT_PASSAGES, MAX_PROJECT_CONTEXT_CHARS } from "./knowledge-limits.ts";
 
 export type ProjectPassage = {
