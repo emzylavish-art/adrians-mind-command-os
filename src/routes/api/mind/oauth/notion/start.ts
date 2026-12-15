@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { buildNotionAuthorizeUrlPersistent } from "@/lib/mind/connectors/notion-oauth";
@@ -14,9 +15,7 @@ export const Route = createFileRoute("/api/mind/oauth/notion/start")({
         try {
           const originCheck = assertSameOrigin(request);
           if (!originCheck.ok) return json({ ok: false, error: originCheck.error }, 403);
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
+          const userId = await requireUserId(readBearerToken(request));
           const wantsJson = request.headers.get("accept")?.includes("application/json") || new URL(request.url).searchParams.get("format") === "json";
           const started = await buildNotionAuthorizeUrlPersistent({ ownerId: userId });
           if (!started.ok) return json({ ok: false, error: started.error, state: "not_configured" }, 400);

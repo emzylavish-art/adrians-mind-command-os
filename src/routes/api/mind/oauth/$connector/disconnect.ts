@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { disconnectConnector, isDynamicOauthConnector } from "@/lib/mind/connectors/connector-oauth";
@@ -18,9 +19,7 @@ export const Route = createFileRoute("/api/mind/oauth/$connector/disconnect")({
         try {
           const originCheck = assertSameOrigin(request);
           if (!originCheck.ok) return json({ ok: false, error: originCheck.error }, 403);
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
+          const userId = await requireUserId(readBearerToken(request));
           const status = await disconnectConnector(connector, { ownerId: userId, expectedConnectedAt: request.headers.get("x-connected-at") ?? undefined });
           return json({ ok: true, ...status });
         } catch (error) {

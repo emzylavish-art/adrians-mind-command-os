@@ -1,3 +1,4 @@
+import { readBearerToken } from "../auth/bearer.ts";
 import { readHaltState } from "./halt.server.ts";
 import { nativeConnectorLabels, nativeReadRequest } from "./native-connector-read.ts";
 import { savedReadIntent } from "./operator-tools.ts";
@@ -377,11 +378,9 @@ export async function handleMindTurn(request: Request): Promise<Response> {
   ) {
     return json({ ok: false, error: "Forbidden: cross-site request blocked", code: "forbidden_cross_site" }, 403);
   }
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
   let userId: string;
   try {
-    userId = await requireUserId(bearer);
+    userId = await requireUserId(readBearerToken(request));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
     return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : sessionErrorStatus(error));

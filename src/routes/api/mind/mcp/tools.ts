@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { listRegistryTools } from "@/lib/mind/mcp/registry";
 
@@ -14,9 +15,7 @@ export const Route = createFileRoute("/api/mind/mcp/tools")({
     handlers: {
       GET: async ({ request }) => {
         try {
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
+          const userId = await requireUserId(readBearerToken(request));
           const { haltIsOn } = await import("@/lib/mind/halt.server");
           const tools = await listRegistryTools(userId, undefined, { isHalted: haltIsOn });
           return json({ ok: true, tools });

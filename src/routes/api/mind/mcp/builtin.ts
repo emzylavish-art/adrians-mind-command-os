@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { handleBuiltinMcpHttp } from "@/lib/mind/mcp/builtin-server";
@@ -21,11 +22,7 @@ async function handle({ request }: { request: Request }) {
     }
   }
   return handleBuiltinMcpHttp(request, {
-    authenticate: async (req) => {
-      const authorization = req.headers.get("authorization");
-      const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-      return requireUserId(bearer);
-    },
+    authenticate: async (req) => requireUserId(readBearerToken(req)),
     isHalted: async (userId) => {
       const { haltIsOn } = await import("@/lib/mind/halt.server");
       return haltIsOn(userId);

@@ -1,3 +1,4 @@
+import { readBearerToken } from "@/lib/auth/bearer";
 import { createFileRoute } from "@tanstack/react-router";
 import { timingSafeEqual } from "node:crypto";
 import { getSql } from "@/lib/db";
@@ -8,7 +9,7 @@ export const Route = createFileRoute("/api/mind/notifications/tick")({ server: {
   const json = (body: object, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
   const expected = process.env.MIND_NOTIFICATION_WORKER_TOKEN;
   if (!expected || expected.length < 32) return json({ error: "The notification worker is not configured." }, 503);
-  const provided = request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1] ?? "";
+  const provided = readBearerToken(request) ?? "";
   const left = Buffer.from(expected);
   const right = Buffer.from(provided);
   if (left.length !== right.length || !timingSafeEqual(left, right)) return json({ error: "Worker authorization is required." }, 401);

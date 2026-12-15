@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { buildConnectorAuthorizeUrlPersistent, isDynamicOauthConnector } from "@/lib/mind/connectors/connector-oauth";
@@ -18,9 +19,7 @@ export const Route = createFileRoute("/api/mind/oauth/$connector/start")({
         try {
           const originCheck = assertSameOrigin(request);
           if (!originCheck.ok) return json({ ok: false, error: originCheck.error }, 403);
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
+          const userId = await requireUserId(readBearerToken(request));
           const wantsJson =
             request.headers.get("accept")?.includes("application/json") ||
             new URL(request.url).searchParams.get("format") === "json";

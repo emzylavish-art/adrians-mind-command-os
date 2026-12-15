@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { applyGithubIdentityResult, checkGithubIdentity } from "@/lib/mind/connectors/github-identity";
 import { saveOAuthRecovery } from "@/lib/mind/connectors/recovery";
@@ -21,9 +22,7 @@ export const Route = createFileRoute("/api/mind/oauth/$connector/status")({
           return json({ ok: false, error: `Unknown OAuth connector: ${connector}` }, 404);
         }
         try {
-          const authorization = request.headers.get("authorization");
-          const bearer = authorization?.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : undefined;
-          const userId = await requireUserId(bearer);
+          const userId = await requireUserId(readBearerToken(request));
           const status = await connectorConnectionStatusPersistent(connector, userId);
           if (connector === "google_drive" && status.state === "connected") {
             const token = await resolveCloudAccessToken(userId, "google_drive");

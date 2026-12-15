@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
@@ -22,10 +24,12 @@ export const Route = createFileRoute("/api/mind/skills")({
   server: {
     handlers: {
       GET: async ({ request }) => {
-        const bearer = request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
         let owner: string;
-        try { owner = await requireUserId(bearer); }
-        catch { return json({ ok: false, error: "Sign in is required." }, 401); }
+        try { owner = await requireUserId(readBearerToken(request)); }
+        catch (error) {
+          const status = sessionErrorStatus(error);
+          return json({ ok: false, error: status === 401 ? "Sign in is required." : "Skills could not verify your session." }, status);
+        }
         try {
           const catalog = await listInstructionMetadata();
           return json({ ok: true, skills: catalog.map((entry) => entry.id), catalog, ...await readInstructionPreferences(owner), history: await instructionHistory(owner) });
@@ -35,8 +39,11 @@ export const Route = createFileRoute("/api/mind/skills")({
         const origin = assertSameOrigin(request);
         if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
         let owner: string;
-        try { owner = await requireUserId(request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1]); }
-        catch { return json({ ok: false, error: "Sign in is required." }, 401); }
+        try { owner = await requireUserId(readBearerToken(request)); }
+        catch (error) {
+          const status = sessionErrorStatus(error);
+          return json({ ok: false, error: status === 401 ? "Sign in is required." : "Skills could not verify your session." }, status);
+        }
         const body = await readJsonObjectBody(request, 100_000);
         if (!body.ok) return json({ ok: false, error: body.error }, body.status);
         try { return json({ ok: true, ...await saveInstructionPreferences(owner, body.body.preferences, body.body.expectedRevision as number, await listInstructionMetadata()) }); }
@@ -45,8 +52,11 @@ export const Route = createFileRoute("/api/mind/skills")({
       POST: async ({ request }) => {
         const origin = assertSameOrigin(request);
         if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
-        try { await requireUserId(); }
-        catch { return json({ ok: false, error: "Sign in is required." }, 401); }
+        try { await requireUserId(readBearerToken(request)); }
+        catch (error) {
+          const status = sessionErrorStatus(error);
+          return json({ ok: false, error: status === 401 ? "Sign in is required." : "Skills could not verify your session." }, status);
+        }
         const result = await readJsonObjectBody(request, 32_000);
         if (!result.ok) return json({ ok: false, error: result.error }, result.status);
         const { title: rawTitle, body: rawSource } = result.body;
