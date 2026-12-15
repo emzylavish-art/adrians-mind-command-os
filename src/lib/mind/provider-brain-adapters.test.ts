@@ -93,7 +93,7 @@ test("OpenAI-compatible adapters emit bounded function tool declarations and rej
     fetcher: async (_url, init = {}) => {
       calls++;
       if (init.body) sent = JSON.parse(String(init.body));
-      return response({ choices: [{ message: { tool_calls: [{ id: "call-1", type: "function", function: { name: "lookup", arguments: "{\\"q\\":\\"x\\"}" } }] } }] });
+      return response({ choices: [{ message: { tool_calls: [{ id: "call-1", type: "function", function: { name: "lookup", arguments: JSON.stringify({ q: "x" }) } }] } }] });
     },
   });
   const task = { ownerId: "owner", id: "tools", providerId: "groq", taskType: "agent", prompt: "use lookup", riskTier: "low" as const, sessionId: "s", policyVersion: 1, metadata: { tools: [{ type: "function", function: { name: "lookup", description: "Search", parameters: { type: "object", properties: { q: { type: "string" } } } } }] } };
