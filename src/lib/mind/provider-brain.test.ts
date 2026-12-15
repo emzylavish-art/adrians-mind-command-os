@@ -725,4 +725,5 @@ test("ProviderBrainRuntime composes owner-scoped brains, router, scheduler, exec
   await runtime.destroyAll();
   assert.equal(runtime.brains[0].sessionState, "dead");
   assert.equal(runtime.killSwitch.active, true);
+  assert.equal((await runtime.router.dispatch(task({ ownerId: "owner-runtime", id: "after-kill" }))).status, "blocked");
 });
