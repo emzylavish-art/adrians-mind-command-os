@@ -816,7 +816,7 @@ export function CommandApp() {
 function CommandSession({ account, accountPending }: { account: ReturnType<typeof useCurrentUserState>["user"]; accountPending: boolean }) {
   const preferenceStorage = useAccountPreferences();
   const profilePhoto = useAccountPhoto(account?.isDevFallback ? null : account?.id ?? null);
-  const accountPhotoUrl = profilePhoto.photo?.dataUrl ?? account?.profileImageUrl;
+  const accountPhotoUrl = profilePhoto.photo ? profilePhoto.photo.dataUrl : account?.profileImageUrl;
   const interfaceSettings = useInterfaceSettings();
   const [dictationPrefs, setDictationPrefs] = useState(defaultVoicePreferences);
   const dictationPrefsRef = useRef(dictationPrefs);
