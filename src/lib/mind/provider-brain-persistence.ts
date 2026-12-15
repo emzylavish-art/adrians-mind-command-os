@@ -1,7 +1,10 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import type { BrainSchedule, BrainTask, DeadLetterRecord } from "./provider-brain.ts";
+import type {
+  ApprovalLedger, BrainSchedule, BrainScheduler, BrainTask, CompressedAuditLog,
+  DeadLetterQueue, DeadLetterRecord, KillSwitch, ProviderRouter,
+} from "./provider-brain.ts";
 
 export interface RuntimeStateKeyProvider {
   getKey(ownerId: string): Promise<Uint8Array>;
@@ -118,4 +121,54 @@ export class EncryptedProviderRuntimeStore {
       catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
     });
   }
+}
+
+
+export function captureProviderRuntimeSnapshot(input: {
+  ownerId: string;
+  router: ProviderRouter;
+  scheduler: BrainScheduler;
+  audit: CompressedAuditLog;
+  killSwitch: KillSwitch;
+  lastTransportSequence: number;
+  idempotencyKeys?: string[];
+  now?: () => number;
+}): Omit<ProviderRuntimeSnapshot, "schemaVersion" | "capturedAt"> {
+  if (input.router.ownerId !== input.ownerId) throw new Error("Runtime snapshot owner does not match the router owner");
+  if (!Number.isSafeInteger(input.lastTransportSequence) || input.lastTransportSequence < 0) throw new Error("Invalid transport sequence");
+  const idempotencyKeys = [...new Set(input.idempotencyKeys ?? [])];
+  if (idempotencyKeys.length > 10_000 || idempotencyKeys.some(key => !key || key.length > 256)) throw new Error("Invalid runtime idempotency-key set");
+  return {
+    ownerId: input.ownerId,
+    schedules: input.scheduler.list(),
+    queuedTasks: input.router.queuedTasks,
+    deadLetters: input.router.deadLetters.list(),
+    pendingApprovals: input.router.approvals.exportState(),
+    auditArchiveBase64: input.audit.exportCompressed().toString("base64"),
+    killSwitchActive: input.killSwitch.active,
+    lastTransportSequence: input.lastTransportSequence,
+    idempotencyKeys,
+  };
+}
+
+export function restoreProviderRuntimeSnapshot(snapshot: ProviderRuntimeSnapshot, input: {
+  ownerId: string;
+  router: ProviderRouter;
+  scheduler: BrainScheduler;
+  audit: CompressedAuditLog;
+  killSwitch: KillSwitch;
+  now?: () => number;
+}): { lastTransportSequence: number; idempotencyKeys: string[] } {
+  if (snapshot.ownerId !== input.ownerId || input.router.ownerId !== input.ownerId) throw new Error("Runtime snapshot belongs to a different owner");
+  if (snapshot.schemaVersion !== 1) throw new Error("Unsupported provider runtime snapshot version");
+  if (snapshot.deadLetters.some(record => record.task.ownerId !== input.ownerId) || snapshot.queuedTasks.some(task => task.ownerId !== input.ownerId) || snapshot.schedules.some(schedule => schedule.ownerId !== input.ownerId)) {
+    throw new Error("Runtime snapshot contains cross-owner task data");
+  }
+  input.router.deadLetters.restoreState(snapshot.deadLetters);
+  input.router.restoreQueuedTasks(snapshot.queuedTasks);
+  input.router.approvals.restoreState(snapshot.pendingApprovals, input.now?.() ?? Date.now());
+  input.scheduler.restoreState(input.ownerId, snapshot.schedules);
+  input.audit.importCompressed(Buffer.from(snapshot.auditArchiveBase64, "base64"));
+  input.killSwitch.restoreActive(snapshot.killSwitchActive);
+  return { lastTransportSequence: snapshot.lastTransportSequence, idempotencyKeys: [...snapshot.idempotencyKeys] };
 }
