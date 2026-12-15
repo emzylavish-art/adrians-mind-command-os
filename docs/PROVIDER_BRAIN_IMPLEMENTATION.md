@@ -110,3 +110,20 @@ For an approval-required action, `dispatch` returns an `approvalId` and expiry. 
 ## Release boundary
 
 This work is a feature-branch implementation only. Do not merge it into `main` or deploy it as a live provider/executor system until the host integration boundaries above are complete, and run owner-scoped API, native-device, persistence/restart, transport/reconnect, real Argon2id, real parser/linter, and security tests.
+
+
+## Native vault implementation follow-up
+
+The branch now contains native vault host modules in addition to the standalone runtime:
+
+- `native/ios/ProviderBrainVault` is a Swift Package using CryptoKit AES-GCM, a device-only Keychain item, LocalAuthentication, file protection, provider-bound authenticated data, a WKWebView reply bridge, and an HTTPS main-frame host allowlist. The 256-bit key stays in Keychain; JavaScript sends/receives vault payloads but never receives the key.
+- The iOS lockout guard records three consecutive biometric failures and blocks access for thirty minutes. After the cooldown, the module requests system device-owner authentication. Apple exposes device-owner authentication with system passcode fallback; the exact prompt behavior remains OS-controlled and must be verified on a physical iPhone.
+- `native/android/ProviderBrainVault` is an Android library using Android Keystore AES-256-GCM keys, strong biometric/device-credential authentication, invalidation on biometric enrollment changes, encrypted app-private vault files, a thirty-minute failure cooldown, and an HTTPS-host-restricted WebView JavaScript bridge.
+- `src/lib/mind/provider-brain-native-vault.ts` provides fail-closed iOS and Android WebView bridge clients with tests. It deliberately does not fall back to localStorage or expose raw native key bytes.
+- CI now has separate macOS Swift package and Android library build jobs, alongside the existing Node runtime suite.
+
+**Activation boundary:** this repository branch does not yet contain an iOS application target/WKWebView host or an Android application target that installs these bridges. The bridge installers must be called by those native app shells, and the web app must select the native vault store instead of the Node-only `FileProviderVault`. Therefore the modules are implemented but are not yet active inside an installable iPhone/Android app. No physical iPhone or Android device has been tested.
+
+**Still not implemented:** Windows Credential Manager/DPAPI, macOS Keychain app-host adapter, Linux Secret Service/libsecret adapter, a common desktop host installer, production Argon2id implementation, native backup/import bridge, and end-to-end host lifecycle wiring. The Swift package's macOS CI build is compile/test coverage, not proof that the iOS Keychain policy is active on macOS. Browser/PWA mode intentionally remains unable to claim hardware-backed OS key storage.
+
+The previous JavaScript-returned `NativeKeychainBridge` key contract has been removed. Native host bridges now perform vault encryption/decryption inside the platform host so raw key material does not cross the WebView boundary.
