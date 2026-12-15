@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "ProviderBrainVault"
-include(":provider-vault")
+include(":provider-vault", ":app")
