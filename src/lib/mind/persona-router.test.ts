@@ -14,6 +14,7 @@ import {
   parseManualOverride,
 } from "./persona-router.ts";
 import { assembleTurn } from "./prompt.ts";
+import { derivePriorPersonaLabels, recordRouterClassification } from "./persona-router.server.ts";
 import { BUNDLED_SKILLS } from "./skill-catalog.generated.ts";
 import { listInstructionMetadata } from "./skill-instructions.server.ts";
 
@@ -275,5 +276,54 @@ describe("persona router classification", () => {
       assert.equal(baseline.personaRoute, undefined);
       assert.doesNotMatch(String(baseline.messages[0]?.content), /persona-module:/);
     }
+  });
+
+  it("derives rolling priorLabels from history and logs SHA-256 hash only (fail-soft)", async () => {
+    const derived = derivePriorPersonaLabels([
+      { role: "user", content: "Good morning" },
+      { role: "assistant", content: "Morning." },
+      { role: "user", content: "Fix src/lib/mind/prompt.ts" },
+      { role: "user", content: "What if we split the router?" },
+    ]);
+    assert.deepEqual(derived, ["execution", "initiative"]);
+
+    const explicit = derivePriorPersonaLabels(
+      [{ role: "user", content: "Good morning" }],
+      ["hybrid", "silent", "execution"],
+    );
+    assert.deepEqual(explicit, ["silent", "execution"]);
+
+    const secret = "private-prompt-never-persisted";
+    const captured: { query: string; params: unknown[] }[] = [];
+    const fakeDb = {
+      query: async (query: string, params?: unknown[]) => {
+        captured.push({ query, params: params ?? [] });
+        return [];
+      },
+    };
+    const assembled = assembleTurn({
+      memory: "off",
+      history: [],
+      text: secret,
+      memoryContext: [],
+      personaRouting: {},
+    });
+    assert.equal(assembled.ok, true);
+    if (assembled.ok) {
+      const res = await recordRouterClassification("owner-1", secret, assembled.personaRoute, fakeDb as never);
+      assert.equal(res.logged, true);
+      assert.match(res.messageHash ?? "", /^[0-9a-f]{16}$/);
+      assert.equal(captured.length, 1);
+      assert.match(captured[0].query, /insert into router_classifications/);
+      assert.equal(JSON.stringify(captured[0].params).includes(secret), false);
+    }
+
+    const brokenDb = {
+      query: async () => {
+        throw new Error("relation router_classifications does not exist");
+      },
+    };
+    const soft = await recordRouterClassification("owner-1", secret, assembled.ok ? assembled.personaRoute : undefined, brokenDb as never);
+    assert.deepEqual(soft, { logged: false });
   });
 });

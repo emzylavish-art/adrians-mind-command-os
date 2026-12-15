@@ -221,11 +221,9 @@ export function NodeGraph({ bots, reducedMotion, onSelect, onUnavailable }: Grap
     };
     renderer.domElement.addEventListener("pointerdown", onPointer);
 
-    let frame = 0;
     let raf = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      frame += 1;
       controls.update();
       if (!reducedMotion) {
         const t = performance.now() * 0.001;
