@@ -149,6 +149,8 @@ jobs:
           path: native/android/ProviderBrainVault/app/build/outputs/apk/debug/app-debug.apk
 
   desktop-native-vault:
+    env:
+      CARGO_TARGET_DIR: native/desktop/ProviderBrainVault/target
     strategy:
       fail-fast: false
       matrix:
