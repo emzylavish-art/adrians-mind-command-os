@@ -198,6 +198,30 @@ try {
     assert.equal(await page.evaluate(() => window.__syntheticTurn.started), 4);
     return { attachedFollowUpHeld: true, composerRestored: true, additionalRequests: 0 };
   });
+  await check(page, "chat-composer-long-text-capture-and-remove", async () => {
+    const composer = page.locator("form.thread-composer");
+    const draft = composer.getByRole("textbox", { name: "Message", exact: true });
+    const oldImage = composer.getByRole("button", { name: "Remove chat-follow-up.png", exact: true });
+    if (await oldImage.count()) await oldImage.click();
+    await draft.fill("");
+    const source = "Chat composer long prompt 🧠\n" + "Preserve every line and Unicode character 🚀.\n".repeat(260);
+    const prevented = await draft.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, source);
+    assert.equal(prevented, true, "Chat composer must capture long text before default paste");
+    assert.equal(await draft.inputValue(), "");
+    const staged = composer.getByTestId("staged-long-text-actions");
+    await staged.waitFor({ state: "visible" });
+    await staged.getByText(/Send includes the full text/).waitFor();
+    await staged.getByRole("button", { name: "Remove", exact: true }).click();
+    await staged.waitFor({ state: "detached" });
+    assert.equal(await draft.inputValue(), "", "Removing the staged text must leave the draft unchanged");
+    return { chatComposerCapture: true, longTextNotDuplicated: true, stagedRemoval: true, requestsSent: 0 };
+  });
   await check(page, "build-buffer-symbol-and-dependency", async () => {
     await navigate(page, "/?section=build", "build");
     const sections = page.getByRole("navigation", { name: "Build sections" });
