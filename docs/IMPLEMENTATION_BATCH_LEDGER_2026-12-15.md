@@ -254,3 +254,6 @@ No merge, production deployment, live provider call, production database mutatio
 ### PR #123 exact-head Agent/REA verification completed
 - Latest head `f0bde8768e128fac51bba66437a31962a2b7c51c` passed Agent team/REA workflow #1119, including the corrected nested runner-output fixture and iterative JSON depth validation.
 - Candidate browser workflow #1845 remains in progress; Python worker/queue/MCP changes are verified by the exact-head Agent/REA suite. No merge/deployment.
+
+### PR #110 candidate accessibility job status correction
+- Candidate workflow #1799's Chromium fixtures, transitions, WebKit and zoom completed successfully; the accessibility job was **cancelled**, not passed. The strict production-readonly job still failed for lack of an authenticated read-only test session. PR #110 remains draft; authenticated live states and accessibility audit are unverified.
