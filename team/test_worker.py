@@ -82,6 +82,17 @@ class WorkerTests(unittest.TestCase):
                 worker.execute({"payload": "x" * 64})
             popen.assert_not_called()
 
+    def test_execute_rejects_deeply_nested_input_before_spawning_child(self):
+        request = {}
+        cursor = request
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with patch.object(worker.subprocess, "Popen") as popen:
+            with self.assertRaisesRegex(ValueError, "valid JSON data"):
+                worker.execute(request)
+            popen.assert_not_called()
+
     def test_worker_stops_and_records_cancelled_job_when_cancelled_during_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "jobs.sqlite3"
