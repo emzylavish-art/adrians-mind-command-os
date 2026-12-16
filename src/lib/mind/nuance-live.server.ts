@@ -189,6 +189,7 @@ export async function endSavedConversation(userId: string, id: string): Promise<
     const response = await fetch(`${NUANCE_API_URL}/conversation/${id}/end`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-length": "0" },
+      signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok && response.status !== 404) return { ok: false, error: "The video call could not be ended." };
     return { ok: true };
