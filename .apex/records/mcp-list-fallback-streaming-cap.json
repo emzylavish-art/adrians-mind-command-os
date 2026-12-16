@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "The read-only MCP list REST fallback must enforce its 250 KB response limit while consuming the body, not after response.text buffers it.",
+  "constraints": "Retain one-shot fallback semantics, preserve auth and non-2xx errors, use the shared capped-body reader, and never invent an empty server list on overflow.",
+  "sourceOfTruth": "src/lib/mind/mcp-list-http.ts; src/lib/mind/mcp-list-http.test.ts; src/lib/mind/mcp/http-body.ts; docs/integrations/resilience.md.",
+  "scope": "Integrate readCappedBody for the successful MCP list fallback response and add an oversized-stream cancellation regression.",
+  "acceptanceCriteria": [
+    "Successful fallback responses enforce a 250 KB raw byte cap during reads.",
+    "An oversized response cancels the stream and rejects rather than parsing or returning partial data.",
+    "Fallback/auth semantics, focused tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "mcp-list-http now uses the shared bounded MCP body reader and rejects overflow before JSON parsing. The shared reader already stops reading/cancels at the byte boundary. Added a fallback-specific stream cancellation test.",
+    "files": [
+      "src/lib/mind/mcp-list-http.ts",
+      "src/lib/mind/mcp-list-http.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/mcp-list-http.test.ts -> 8 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "This changes only the fallback response cap enforcement; it does not retry any REST errors or change the primary server-function transport."
+}

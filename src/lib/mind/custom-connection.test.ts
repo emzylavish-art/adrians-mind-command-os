@@ -1050,3 +1050,153 @@ it("a local access-record throw after a 401 refusal still releases the half-open
   delete process.env.CONNECTOR_TOKEN_SECRET;
   resetRegistryStoreForTests();
 });
+
+it("a local dispatch callback throw on a custom connection is not an upstream outage", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  let calls = 0;
+  const saved = await saveCustomConnection(db, "owner", { label: "Callback", kind: "http", url: "http://127.0.0.1:9/status", method: "GET" });
+  assert.ok(saved.ok);
+  if (!saved.ok) return;
+  const circuits = new CircuitRegistry({ now: () => 1_000_000, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:mcp:" + saved.connection.id;
+  const result = await callCustomConnection({
+    db, userId: "owner", id: saved.connection.id, operation: "request", args: {}, circuits, circuitKey: key,
+    onDispatch: () => { throw new Error("usage journal unavailable"); },
+    fetch: (async () => { calls += 1; return new Response(JSON.stringify({ ok: true }), { status: 200 }); }) as never,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "incompatible");
+  assert.equal(calls, 0, "a local callback throw must happen before any request");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local callback throw is not an outage");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});
+
+  it("does not wipe a recorded outage failure when the local publish write throws afterwards", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { refreshMcp } = await import("./custom-connection.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    const baseQuery = db.query.bind(db);
+    let failPublish = false;
+    db.query = (async (text: string, params: unknown[] = []) => {
+      if (failPublish && text.startsWith("UPDATE mind_mcp_registry")) throw new Error("registry storage unavailable");
+      return baseQuery(text, params as never);
+    }) as typeof db.query;
+    db.rows.push({ user_id: "owner", id: "mcp-publish", record: JSON.stringify({ id: "mcp-publish", label: "Down", kind: "http", enabled: true, url: "https://mcp.example.test/rpc", protocol: "mcp" }) });
+    const circuits = new CircuitRegistry({ now: () => 3_000_000, failureThreshold: 1, cooldownMs: 5_000 });
+    try {
+      failPublish = true;
+      const result = await refreshMcp(db, "owner", "mcp-publish", {
+        circuits, now: () => 3_000_000,
+        fetch: (async () => new Response("{}", { status: 503 })) as never,
+      });
+      assert.equal(result.state, "failed");
+      assert.equal(circuits.snapshot("mcp:mcp-publish")?.state, "open", "a 503 outage must stay recorded even when the local publish write throws");
+    } finally {
+      delete process.env.CONNECTOR_TOKEN_SECRET;
+      resetRegistryStoreForTests();
+    }
+  });
+
+it("releases a half-open MCP call trial before a local catalogue write throws on definition_changed", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { callCustomConnection } = await import("./custom-connection.ts");
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  // A legacy catalogue entry has no definitionFingerprint, so discovery must
+  // rewrite the stored definitions before the operation can be called.
+  db.rows.push({ user_id: "owner", id: "mcp-legacy", record: JSON.stringify({ id: "mcp-legacy", label: "Legacy", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp", state: "ready", operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true }] }) });
+  let now = 15_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = "owner:owner:mcp:mcp-legacy";
+  await callCustomConnection({ db, userId: "owner", id: "mcp-legacy", operation: "status", args: {}, confirmed: true, circuits, circuitKey: key, fetch: (async () => { throw new Error("fixture down"); }) as never });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const originalQuery = db.query.bind(db);
+  db.query = (async (sql: string, params?: unknown[]) => {
+    if (/^\s*UPDATE mind_mcp_registry/i.test(String(sql))) throw new Error("catalogue write outage");
+    return originalQuery(sql as never, params as never);
+  }) as typeof db.query;
+  const listedFetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = String(init?.body ?? "");
+    const payload = body.includes("tools/list")
+      ? { jsonrpc: "2.0", id: 10, result: { tools: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} } }] } }
+      : { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } };
+    return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    await callCustomConnection({ db, userId: "owner", id: "mcp-legacy", operation: "status", args: {}, confirmed: true, circuits, circuitKey: key, fetch: listedFetch as never });
+  } catch { /* the local catalogue write failed after the server answered */ }
+  assert.equal(circuits.snapshot(key)?.state, "closed", "the local catalogue write throw must not hold the half-open lease");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});
+
+it("a caller abort during a custom connection call or discovery releases the half-open trial instead of recording an outage", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { callCustomConnection } = await import("./custom-connection.ts");
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  db.rows.push({
+    user_id: "owner", id: "mcp-abort",
+    record: JSON.stringify({
+      id: "mcp-abort", label: "Abortable", kind: "http", method: "GET", enabled: true,
+      url: "https://mcp.example.test/rpc", protocol: "mcp", state: "ready",
+      operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true, revision: "r1", definitionFingerprint: "f".repeat(64) }],
+    }),
+  });
+  let now = 20_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = "owner:owner:mcp:mcp-abort";
+  const d = (extra: Record<string, unknown> = {}) => ({
+    db, userId: "owner", id: "mcp-abort", operation: "status", args: {}, confirmed: true,
+    reviewedRevision: "r1", circuits, circuitKey: key, ...extra,
+  });
+  // Open the breaker with a genuine transport failure.
+  await callCustomConnection(d({ fetch: (async () => { throw new Error("fixture down"); }) as never }) as never);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  // Half-open trial: the caller cancels its own request mid-flight. That says
+  // nothing about the destination, so the trial lease must be released.
+  const controller = new AbortController();
+  const aborted = await callCustomConnection(d({
+    signal: controller.signal,
+    fetch: ((_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      setTimeout(() => controller.abort(), 5);
+    })) as never,
+  }) as never);
+  assert.equal(aborted.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort must not re-open the call breaker");
+
+  // Same for MCP discovery: a caller-cancelled initialize releases the trial.
+  now = 30_000_000;
+  db.rows.push({ user_id: "owner", id: "mcp-abort", record: JSON.stringify({
+    id: "mcp-abort", label: "Abortable", kind: "http", enabled: true,
+    url: "https://mcp.example.test/rpc", protocol: "mcp",
+  }) });
+  await refreshMcp(db, "owner", "mcp-abort", {
+    circuits, circuitKey: key, now: () => now,
+    fetch: (async () => { throw new Error("fixture down"); }) as never,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const discoveryController = new AbortController();
+  await refreshMcp(db, "owner", "mcp-abort", {
+    circuits, circuitKey: key, now: () => now, signal: discoveryController.signal,
+    fetch: ((_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      setTimeout(() => discoveryController.abort(), 5);
+    })) as never,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort must not re-open the discovery breaker");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});

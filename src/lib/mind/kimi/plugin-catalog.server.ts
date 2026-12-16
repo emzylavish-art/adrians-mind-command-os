@@ -54,10 +54,11 @@ export async function listKimiPlugins(ownerId: string, fetchImpl: typeof fetch =
   if(payload.nextCursor||payload.next_cursor||payload.next_page_token||payload.has_more===true){registry?.success(circuitKey);return {ok:false,error:"Kimi returned a paginated response with an unverified continuation contract. No complete catalogue is claimed."}}
   registry?.success(circuitKey);
   return {ok:true,plugins};
- }catch{
-  // Once the status line arrived, settle on it: a body-read break after a 2xx is a
-  // shape defect, not an outage. Before any response, a thrown fetch is an outage.
-  if (answeredStatus !== null) {
+ }catch(caught){
+  // A response-body deadline remains a transport outage after the status line;
+  // other body-read breaks after 2xx remain answered shape defects.
+  if (caught instanceof Error && caught.name === "TimeoutError") registry?.failure(circuitKey, { status: null });
+  else if (answeredStatus !== null) {
    if (registry) {
     if (answeredStatus === 429 || answeredStatus >= 500 || answeredStatus === 408) registry.failure(circuitKey, { status: answeredStatus });
     else registry.success(circuitKey);

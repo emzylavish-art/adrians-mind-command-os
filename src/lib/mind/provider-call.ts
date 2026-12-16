@@ -62,6 +62,38 @@ export function selectProvider(id: unknown, env: Record<string, string | undefin
   return { ok: true, id: name, model };
 }
 type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; headers?: Pick<Headers, "get">; body?: ReadableStream<Uint8Array> | null; text: () => Promise<string> }>;
+const MAX_PROVIDER_RESPONSE_BYTES = 500_000;
+
+async function readBoundedProviderText(response: Awaited<ReturnType<FetchLike>>): Promise<string> {
+  const reader = response.body?.getReader();
+  const length = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(length) && length > MAX_PROVIDER_RESPONSE_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Provider response exceeded the supported byte limit.");
+  }
+  if (!reader) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_PROVIDER_RESPONSE_BYTES) throw new Error("Provider response exceeded the supported byte limit.");
+    return text;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_PROVIDER_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Provider response exceeded the supported byte limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally { reader.releaseLock(); }
+}
 
 /**
  * Optional per-call circuit/backoff controls. When omitted, provider calls keep
@@ -213,10 +245,17 @@ export async function callConfiguredProvider(input: {
     }
     circuits.admit(circuitKey);
   }
+  // A local dispatch callback runs before any request leaves this process: a
+  // throw here is not an upstream outage and must never report a dispatch.
+  try { input.onDispatch?.(); }
+  catch {
+    circuits?.success(circuitKey);
+    return { dispatched: false, ok: false, text: "", error: input.id + " dispatch could not be recorded locally. Nothing was sent." };
+  }
   let response: Awaited<ReturnType<FetchLike>>;
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000);
   try {
-    input.onDispatch?.();
-    response = await input.fetch(target.url, { method: "POST", redirect: "error", ...target.init, signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000) });
+    response = await input.fetch(target.url, { method: "POST", redirect: "error", ...target.init, signal: requestSignal });
   } catch (caught) {
     // The caller's own stop is not an outage; a timeout or failed transport is.
     if (input.signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) circuits?.success(circuitKey);
@@ -224,17 +263,17 @@ export async function callConfiguredProvider(input: {
     const backoff = adaptiveBackoffMs({ attempt: 1, baseMs: input.backoffBaseMs, maxMs: input.backoffMaxMs, rng: input.rng });
     return { ok: false, text: "", dispatched: true, retryAfterMs: backoff, error: input.id + " could not be reached. Nothing was substituted." };
   }
-  if (circuits) {
-    // Record the outcome; non-retryable 4xx never trips the breaker.
-    if (response.ok) circuits.success(circuitKey);
-    else circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.headers?.get("retry-after") ?? null });
+  if (circuits && !response.ok) {
+    // Non-retryable 4xx never trips the breaker; successful responses settle
+    // only after their body has been consumed.
+    circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.headers?.get("retry-after") ?? null });
   }
   let errorModel: string | undefined;
   let errorMetadata: unknown = null;
   if (!response.ok) {
     try {
-      const raw = await response.text();
-      if (raw.length <= 500_000) {
+      const raw = await readBoundedProviderText(response);
+      if (raw.length <= MAX_PROVIDER_RESPONSE_BYTES) {
         const payload = JSON.parse(raw);
         errorMetadata = payload;
         const label = input.id === "gemini" ? payload?.modelVersion : payload?.model;
@@ -256,13 +295,30 @@ export async function callConfiguredProvider(input: {
     const parsed = await consumeProviderStream(kind, { getReader: () => response.body!.getReader() }, input.onDelta, event => {
       const payload = input.id === "anthropic" && event.type === "message_start" ? event.message : event;
       responseReceipt = mergeProviderReceipt(responseReceipt, readProviderReceipt(input.id, payload, response.headers));
-    });
+    }, requestSignal);
+    if (circuits) {
+      const timedOut = (!parsed.ok && parsed.timedOut === true) || (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+      if (timedOut) circuits.failure(circuitKey, { status: null });
+      else circuits.success(circuitKey);
+    }
     return parsed.ok ? { dispatched: true, executionLocation: "hosted", ok: true, text: parsed.text, ...responseReceipt, usage: parsed.usage ?? responseReceipt.usage, model: parsed.model, delivery: "streamed", error: "" }
       : { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, delivery: "streamed", error: parsed.error };
   }
+  let raw: string;
   try {
-    const raw = await response.text();
-    if (raw.length > 500_000) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, error: input.id + " returned a response larger than the supported limit." };
+    raw = await readBoundedProviderText(response);
+  } catch (caught) {
+    if (circuits) {
+      if (caught instanceof Error && caught.name === "TimeoutError") circuits.failure(circuitKey, { status: null });
+      else circuits.success(circuitKey);
+    }
+    const oversized = caught instanceof Error && caught.message.includes("exceeded the supported byte limit");
+    return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, error: oversized
+      ? input.id + " returned a response larger than the supported limit."
+      : input.id + " returned an unreadable response." };
+  }
+  circuits?.success(circuitKey);
+  try {
     const payload = JSON.parse(raw);
     const parsed = payload && typeof payload === "object" ? extractAssistantText(input.id, payload) : "";
     const receipt = readProviderReceipt(input.id, payload, response.headers);
@@ -332,12 +388,36 @@ export async function routeSelectedModel(input: {
     try { nativeOllama = new URL(url).pathname.replace(/\/$/, "") === "/api/generate"; } catch { /* The existing runner connection reports invalid URL errors without dispatch fallback. */ }
     if (controls.controls.answerTokens !== undefined && !nativeOllama) return { dispatched: false, ok: false, text: "", error: "The configured local runner does not declare the native Ollama answer-budget contract. Choose the provider default or configure its /api/generate endpoint. Nothing was sent.", model: "model unknown", httpStatus: 400 };
     if (input.signal?.aborted) return { dispatched: false, ok: false, text: "", error: "Canceled before dispatch.", model: "model unknown" };
+    const circuits = input.circuits;
+    const circuitKey = input.circuitKey ?? input.id;
+    if (circuits) {
+      const decision = circuitDecision(circuits.snapshot(circuitKey), circuitKey, { now: input.now, rng: input.rng });
+      if (!decision.allowed) {
+        return { ...route, dispatched: false, ok: false, text: "", circuitOpen: true, httpStatus: 429, model: "model unknown",
+          error: "ollama is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + decision.retryAt + "." };
+      }
+      circuits.admit(circuitKey);
+    }
+    // A local dispatch callback runs before any request leaves this process: a
+    // throw here is not an upstream outage and must never report a dispatch.
+    try { input.onDispatch?.(); }
+    catch {
+      circuits?.success(circuitKey);
+      return { ...route, dispatched: false, ok: false, text: "", error: "The local model dispatch could not be recorded. Nothing was sent.", model: "model unknown" };
+    }
     let response: Awaited<ReturnType<FetchLike>>;
+    const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000);
     try {
-      input.onDispatch?.();
-      response = await input.fetch(url, { method: "POST", redirect: "error", signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ model: input.env.OLLAMA_MODEL || "local", prompt, ...(input.systemPrompt ? { system: input.systemPrompt } : {}), ...(nativeOllama ? { stream: Boolean(input.onDelta), ...(controls.controls.answerTokens === undefined ? {} : { options: { num_predict: controls.controls.answerTokens } }) } : {}) }) });
-    } catch {
+      response = await input.fetch(url, { method: "POST", redirect: "error", signal: requestSignal, headers: { "content-type": "application/json" }, body: JSON.stringify({ model: input.env.OLLAMA_MODEL || "local", prompt, ...(input.systemPrompt ? { system: input.systemPrompt } : {}), ...(nativeOllama ? { stream: Boolean(input.onDelta), ...(controls.controls.answerTokens === undefined ? {} : { options: { num_predict: controls.controls.answerTokens } }) } : {}) }) });
+    } catch (caught) {
+      // A caller stop is not an outage; a timeout or failed transport is.
+      if (input.signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) circuits?.success(circuitKey);
+      else if (circuits) circuits.failure(circuitKey, { status: null });
       return { ...route, dispatched: true, ok: false, text: "", error: "Local model runner could not be reached. Nothing was substituted.", model: "model unknown" };
+    }
+    if (circuits && !response.ok) {
+      // Non-retryable 4xx never trips the breaker; 2xx settles after body read.
+      circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
     }
     const responseReceipt = readProviderReceipt("ollama", null, response.headers);
     if (!response.ok) {
@@ -349,9 +429,27 @@ export async function routeSelectedModel(input: {
       return { ...route, dispatched: true, ok: false, text: "", ...readProviderReceipt("ollama", payload, response.headers),
         error: "Local model runner returned HTTP " + response.status + ". Nothing was substituted.", model: reportedModel(payload?.model) };
     }
-    if (nativeOllama && input.onDelta && response.body) return { ...await consumeOllamaStream({ getReader: () => response.body!.getReader() }, input.onDelta, response.headers), ...route, dispatched: true };
+    if (nativeOllama && input.onDelta && response.body) {
+      const streamed = await consumeOllamaStream({ getReader: () => response.body!.getReader() }, input.onDelta, response.headers);
+      if (circuits) {
+        const timedOut = requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError";
+        if (timedOut) circuits.failure(circuitKey, { status: null });
+        else circuits.success(circuitKey);
+      }
+      return { ...streamed, ...route, dispatched: true };
+    }
+    let raw: string;
     try {
-      const raw = await response.text();
+      raw = await response.text();
+    } catch (caught) {
+      if (circuits) {
+        if (caught instanceof Error && caught.name === "TimeoutError") circuits.failure(circuitKey, { status: null });
+        else circuits.success(circuitKey);
+      }
+      return { ...route, dispatched: true, ok: false, text: "", ...responseReceipt, error: "Local model runner returned an unreadable response.", model: "model unknown" };
+    }
+    circuits?.success(circuitKey);
+    try {
       if (raw.length > 500_000) return { ...route, dispatched: true, ok: false, text: "", ...responseReceipt, error: "Local model runner returned a response larger than the supported limit.", model: "model unknown" };
       const json = JSON.parse(raw) as { text?: unknown; response?: unknown; model?: unknown };
       const text = typeof json?.text === "string" ? json.text.trim() : nativeOllama && typeof json?.response === "string" ? json.response.trim() : "";

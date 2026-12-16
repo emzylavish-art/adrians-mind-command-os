@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Bound Notion turn read and write-acknowledgment response consumption to prevent unbounded upstream JSON buffering while preserving the existing no-secret and write-outcome honesty boundaries.",
+  "constraints": "Use an incremental byte cap and cancel overflow before parsing. Keep 2xx oversize classified as an answered shape defect; oversized append acknowledgments must remain uncertain and must never trigger automatic replay. Preserve body-read timeout outage behavior and suppress provider body content in messages.",
+  "sourceOfTruth": "src/lib/mind/notion.ts; src/lib/mind/notion.test.ts; src/lib/mind/mcp/http-body.ts; docs/integrations/resilience.md.",
+  "scope": "Apply a 1 MB streaming cap to native Notion turn JSON responses and add focused overflow cancellation coverage.",
+  "acceptanceCriteria": [
+    "Native streamed Notion response bytes are capped at 1 MB before JSON parsing, with cancellation on overflow.",
+    "Oversized 2xx read gives a safe non-mutating refusal; oversized PATCH acknowledgment is uncertain and requires checking the existing operation.",
+    "Existing timeout, outage classification, sensitive-data protections, and injected test-adapter compatibility remain intact.",
+    "Focused test, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "callNotion now uses readCappedBody for native body-backed responses at MAX_NOTION_RESPONSE_BYTES=1,000,000. Oversized 2xx responses settle the breaker as answered and return safe operation-specific errors; PATCH remains uncertain. Added streaming overflow cancellation test for reads.",
+    "files": [
+      "src/lib/mind/notion.ts",
+      "src/lib/mind/notion.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/notion.test.ts -> 21 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "When an append acknowledgment exceeds the limit, Notion may have accepted the write; the response therefore explicitly requires inspection of the existing operation and does not authorize replay."
+}

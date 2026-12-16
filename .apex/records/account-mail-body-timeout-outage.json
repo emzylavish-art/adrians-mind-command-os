@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "An account-mail provider 2xx receipt body read that times out must record an outage instead of closing an admitted trial as success.",
+  "constraints": "Non-timeout broken 2xx receipt bodies and non-retryable HTTP refusals still release half-open trials; non-2xx outage status handling and idempotency key behavior are unchanged.",
+  "sourceOfTruth": "src/lib/auth/account-mail.server.ts sendAccountMail; src/lib/auth/account-mail.test.ts; docs/integrations/resilience.md.",
+  "scope": "Defer 2xx success settlement until response.json() completes; record TimeoutError as null-status failure; add half-open regression coverage.",
+  "acceptanceCriteria": [
+    "A 2xx receipt body TimeoutError reopens the half-open account-mail breaker.",
+    "A non-timeout broken 2xx receipt body still resolves the trial as success.",
+    "Account-mail tests pass and TypeScript compile exits 0."
+  ],
+  "implementation": {
+    "summary": "sendAccountMail now settles non-2xx statuses as before but defers a 2xx success until its receipt body is consumed. TimeoutError records circuits.failure(key, { status: null }); other read/parse failures record success. Added a breaker reopening test.",
+    "files": [
+      "src/lib/auth/account-mail.server.ts",
+      "src/lib/auth/account-mail.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/auth/account-mail.test.ts -> 5 pass, 0 fail",
+    "Pre-fix proof: stash account-mail.server.ts -> not ok 5 (4 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The external send may have succeeded even when receipt reading times out; the breaker records the uncertain transport result, and existing Resend idempotency keys remain unchanged."
+}

@@ -889,7 +889,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
 
       const blocked = await preflight();
       if (blocked) return blocked;
-      return providerResponse((onDelta, signal) => runSettledDispatch(userId, primaryReservationId, () => executeCustomChat(userId, chosen, formatted.messages, signal, { onDelta, onDispatch: markPrimaryDispatched, freeOnly: body.freeOnly === true, options: { controls: controls.controls } })), (result) => result.ok ? { text: "text" in result ? result.text : "", model: result.model, provider: result.provider, requestedModel: chosen.model, usedIds: assembled.usedIds, contextReceipt: assembled.contextReceipt, skillReceipts: assembled.skillReceipts, consultation, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency, delivery: result.delivery } : {}, request.signal);
+      return providerResponse((onDelta, signal) => runSettledDispatch(userId, primaryReservationId, () => executeCustomChat(userId, chosen, formatted.messages, signal, { onDelta, onDispatch: markPrimaryDispatched, freeOnly: body.freeOnly === true, options: { controls: controls.controls }, circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":custom:" + chosen.id })), (result) => result.ok ? { text: "text" in result ? result.text : "", model: result.model, provider: result.provider, requestedModel: chosen.model, usedIds: assembled.usedIds, contextReceipt: assembled.contextReceipt, skillReceipts: assembled.skillReceipts, consultation, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency, delivery: result.delivery } : {}, request.signal);
     }
     const pendingImages = sanitizeAttachments(body.images);
     const requestedProvider = body.provider == null || body.provider === "" ? "grok" : body.provider;
@@ -1440,15 +1440,17 @@ export async function callFleetProvider(userId: string, id: string, requestText:
   return runSettledDispatch(userId, reservation.reservationId, async () => {
     let dispatched = false;
     if (signal.aborted || await readHaltState(userId) !== "off") return { ok: false, text: "", error: "Execution stopped before the provider call.", dispatched };
-    const answer = await askConnectedModule(userId, id, requestText, () => { dispatched = true; onDispatch(); }, signal, { freeOnly: options.freeOnly, model });
+    const answer = await askConnectedModule(userId, id, requestText, () => { onDispatch(); dispatched = true; }, signal, { freeOnly: options.freeOnly, model });
     return { ...answer, dispatched };
   });
 }
 
 async function askConnectedModule(userId: string, id: string, requestText: string, onDispatch: () => void, signal: AbortSignal, options: { freeOnly?: boolean; model?: string } = {}): Promise<ConsultReply> {
+  // The dispatch callback is handed to the provider helpers (which guard it as
+  // a local refusal) instead of running inside the transport, so a local
+  // callback throw cannot be classified as a provider outage.
   const transport: typeof fetch = (...args) => {
     signal.throwIfAborted();
-    onDispatch();
     return fetch(...args);
   };
   if (id.startsWith("custom:")) {
@@ -1457,12 +1459,16 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
     const result = await executeCustomChat(userId, chosen, [
       { role: "system", content: ADRIAN_MIND_IDENTITY },
       { role: "user", content: requestText },
-    ], signal, { onDispatch, freeOnly: options.freeOnly });
+    ], signal, { onDispatch, freeOnly: options.freeOnly, circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":custom:" + chosen.id });
     return { ok: result.ok, text: result.ok ? result.text : "", ...(!result.ok ? { error: result.error } : {}), model: result.model, provider: result.provider, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency };
   }
   if (id === "grok") {
     const keyed = resolveXaiInferenceApiKey(process.env);
     if (!keyed.ok) return { ok: false, text: "" };
+    // The callback runs before any request leaves this process; a local throw
+    // is a refusal, not a provider failure.
+    try { onDispatch(); }
+    catch { return { ok: false, text: "", error: "The helper dispatch could not be recorded locally. Nothing was sent." }; }
     try {
       const res = await transport("https://api.x.ai/v1/chat/completions", {
         method: "POST",
@@ -1486,7 +1492,7 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
     }
   }
   if (id === "nemotron" || id === "ollama" || id === "openrouter") {
-    const result = await routeSelectedModel({ id, prompt: requestText, env: process.env, signal, fetch: transport, circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + id });
+    const result = await routeSelectedModel({ id, prompt: requestText, env: process.env, signal, fetch: transport, onDispatch, circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + id });
     return { ok: result.ok, text: result.text, error: result.error, model: result.model, provider: id, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency };
   }
   const selected = selectProvider(id, process.env);
@@ -1503,6 +1509,7 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
     systemPrompt: ADRIAN_MIND_IDENTITY,
     signal,
     fetch: transport,
+    onDispatch,
   });
   return { ok: called.ok, text: called.text, error: called.error, model: called.model, provider: selected.id, usage: called.usage, requestId: called.requestId, responseId: called.responseId, actualCostMicros: called.actualCostMicros, currency: called.currency };
 }

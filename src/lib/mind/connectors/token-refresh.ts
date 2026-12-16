@@ -4,7 +4,7 @@ import { decryptSecret, encryptSecret } from "./crypto.ts";
 import { hasDurableOAuthStore, listDurableNotionWorkspaces, readDurableConnection, readDurableGmailConnection, replaceDurableGrant } from "./durable-oauth.server.ts";
 import { localNotionWorkspaces, readGmailConnection, readConnection, replaceLocalGrant, type ConnectorId, type StoredConnection } from "./store.ts";
 import { getProvider } from "./providers.ts";
-import type { FetchLike, OAuthProviderEnv } from "./oauth-provider.ts";
+import { readBoundedOAuthJson, type FetchLike, type OAuthProviderEnv } from "./oauth-provider.ts";
 import { readOAuthRecovery, saveOAuthRecovery } from "./recovery.ts";
 import { tokenExpiresAt } from "./token-expiry.ts";
 
@@ -39,7 +39,7 @@ async function selectedGrant(ownerId: string, connector: ConnectorId, workspaceI
 /** Refresh credentials only; never retries an external action or changes the selected account/workspace. */
 export async function resolveOAuthAccessToken(input: {
   ownerId: string; connector: ConnectorId; workspaceId?: string; accountId?: string; forceRefresh?: boolean;
-  env?: OAuthProviderEnv; fetch?: FetchLike; now?: number;
+  env?: OAuthProviderEnv; fetch?: FetchLike; now?: number; signal?: AbortSignal;
   circuits?: import("../integration-resilience.ts").CircuitRegistry; circuitKey?: string;
 }): Promise<TokenResult> {
   const provider = getProvider(input.connector);
@@ -111,12 +111,31 @@ export async function resolveOAuthAccessToken(input: {
       return { ok: false, error: `${provider.displayName} authorization renewal could not reach the provider. The saved connection is unchanged.${until}`, reconnect: false };
     };
     let response: Awaited<ReturnType<FetchLike>>;
-    try { response = await (input.fetch ?? globalThis.fetch)(env.tokenUrl, { method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(15_000) }); }
+    const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
+    try { response = await (input.fetch ?? globalThis.fetch)(env.tokenUrl, { method: "POST", headers, body: requestBody, signal: requestSignal }); }
     catch { return transient(null); }
     if (response.status === 429 || response.status >= 500 || response.status === 408) return transient(response.status, response.status === 429 ? response.headers?.get("retry-after") ?? null : null);
-    let json = await response.json().catch(() => null) as Record<string, unknown> | null;
+    // Non-success bodies can contain provider diagnostics and are unnecessary to
+    // decide whether this grant was rejected; never buffer them.
+    if (!response.ok) return reject();
+    let json: Record<string, unknown> | null = null;
+    try {
+      json = await readBoundedOAuthJson(response) as Record<string, unknown> | null;
+    } catch (caught) {
+      const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+        (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+      if (timedOut) {
+        // The 2xx status arrived but our own 15 s deadline aborted the body
+        // read: an upstream timeout, so record a failure rather than a rejection.
+        return transient(null);
+      }
+      if (caught instanceof Error && caught.message.includes("OAuth response exceeded the configured size limit")) {
+        if (circuits) { trialSettled = true; circuits.success(circuitKey); }
+        return { ok: false, error: `${provider.displayName} authorization renewal returned an oversized response. The saved connection is unchanged.`, reconnect: false };
+      }
+    }
     if (json && provider.normalizeTokenJson) json = provider.normalizeTokenJson(json);
-    if (!response.ok || !json || typeof json.access_token !== "string" || !json.access_token || json.error || json.ok === false) return reject();
+    if (!json || typeof json.access_token !== "string" || !json.access_token || json.error || json.ok === false) return reject();
     const hints = provider.parseAccount(json);
     if (hints.workspaceId && conn.workspaceId && hints.workspaceId !== conn.workspaceId) return reject();
     const next: StoredConnection = { ...conn, accessTokenEnc: encryptSecret(json.access_token).ciphertext,

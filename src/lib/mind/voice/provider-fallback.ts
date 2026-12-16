@@ -47,13 +47,15 @@ export async function openAiSpeech(input: {
   text: string;
   apiKey: string;
   fetchImpl: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<{ ok: true; audio: string } | { ok: false; error: string; status?: number; retryAfterHeader?: string | null }> {
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
   let res: Response;
   try {
     res = await input.fetchImpl(OPENAI_TTS_URL, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(20_000),
+      signal: requestSignal,
       headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
       body: JSON.stringify({ model: OPENAI_TTS_MODEL, voice: OPENAI_TTS_VOICE, input: input.text }),
     });
@@ -64,9 +66,11 @@ export async function openAiSpeech(input: {
   let bytes: Buffer | null;
   try {
     bytes = await readCappedBytes(res, 2_000_000);
-  } catch {
-    // The 2xx status line arrived: a body that breaks mid-read is an answered
-    // malformed reply, not a transport outage.
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) return { ok: false, error: "OpenAI speech timed out while reading audio." };
+    // A non-timeout body failure is an answered malformed reply.
     bytes = null;
   }
   if (!bytes || bytes.length < 32) return { ok: false, error: "OpenAI speech returned audio that could not be played." };
@@ -80,18 +84,20 @@ export async function openAiTranscribe(input: {
   language?: string;
   mime?: string;
   fetchImpl: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<SttResult> {
   const form = new FormData();
   const copy = new Uint8Array(input.bytes);
   form.append("file", new Blob([copy], { type: input.mime || "audio/webm" }), input.filename || "speak.webm");
   form.append("model", OPENAI_STT_MODEL);
   if (input.language) form.append("language", input.language);
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   let res: Response;
   try {
     res = await input.fetchImpl(OPENAI_STT_URL, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
+      signal: requestSignal,
       headers: { authorization: `Bearer ${input.apiKey}` },
       body: form,
     });
@@ -102,9 +108,13 @@ export async function openAiTranscribe(input: {
   let payload: { text?: string };
   try {
     payload = (await res.json()) as { text?: string };
-  } catch {
-    // The 2xx status line arrived: an unreadable body is an answered malformed
-    // reply, not a transport outage, so the stage breaker closes its trial.
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
+      return { ok: false, code: "network_failure", error: "OpenAI transcription timed out while reading the transcript." };
+    }
+    // Other unreadable 2xx bodies are answered malformed replies, not outages.
     return { ok: false, code: "provider_rejected", error: "OpenAI transcription returned a response that could not be read." };
   }
   const text = (payload.text || "").trim();
@@ -135,8 +145,11 @@ export async function openAiDirectChat(input: {
   let payload: { model?: unknown; choices?: { message?: { content?: string } }[] };
   try {
     payload = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  } catch {
-    // A 2xx with an unreadable body still means OpenAI answered.
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      return { ok: false, error: "OpenAI chat timed out while reading the response." };
+    }
+    // A non-timeout 2xx body defect still means OpenAI answered.
     return { ok: false, error: "OpenAI chat returned a response that could not be read." };
   }
   const text = payload.choices?.[0]?.message?.content?.trim() ?? "";
@@ -257,7 +270,10 @@ export async function directChatWithFallback(input: {
       let payload: { model?: unknown; choices?: { message?: { content?: string } }[] };
       try {
         payload = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-      } catch {
+      } catch (caught) {
+        if (caught instanceof Error && caught.name === "TimeoutError") {
+          return { ok: false, error: "xAI chat timed out while reading the response. Nothing was substituted.", provider: null };
+        }
         return { ok: false, error: "xAI chat returned a response that could not be read.", provider: null };
       }
       const text = payload.choices?.[0]?.message?.content?.trim() ?? "";
@@ -271,7 +287,7 @@ export async function directChatWithFallback(input: {
   }
   if (input.fallbackProvider !== "openai" || !input.openaiKey) return { ok: false, error: "The selected xAI chat route is unavailable. No alternative was called.", provider: null };
   const second = await openAiDirectChat({ messages: input.messages, apiKey: input.openaiKey ?? "", fetchImpl });
-  if (!second.ok) return { ok: false, error: honestBoth("sent"), provider: null,
+  if (!second.ok) return { ok: false, error: /timed out/i.test(second.error) ? second.error : honestBoth("sent"), provider: null,
     ...(second.status !== undefined ? { status: second.status } : {}),
     ...(second.retryAfterHeader !== undefined ? { retryAfterHeader: second.retryAfterHeader } : {}) };
   return { ok: true, text: second.text, model: second.model, provider: "OpenAI" };

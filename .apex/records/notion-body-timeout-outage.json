@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "A Notion API call whose 2xx status arrived but whose body read was aborted by the 15 s deadline must record a breaker failure instead of a trial success.",
+  "constraints": "Only a TimeoutError on a 2xx body becomes a failure; non-timeout malformed bodies, non-retryable refusals, 408/429/5xx and transport throws keep their existing behavior; write outcome uncertainty is preserved.",
+  "sourceOfTruth": "src/lib/mind/notion.ts callNotion; src/lib/mind/notion.test.ts; docs/integrations/resilience.md.",
+  "scope": "Replace response.json().catch(() => null) with an explicit try/catch that records circuits.failure(circuitKey, { status: null }) for a 2xx TimeoutError and returns the existing unavailable refusal; add a regression test.",
+  "acceptanceCriteria": [
+    "A 2xx Notion body read throwing TimeoutError leaves the notion breaker open and returns an ok:false refusal.",
+    "Existing notion tests (trial resolution, refusals, breaker open/close) still pass.",
+    "tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "Wrapped response.json() in callNotion so a 2xx TimeoutError records a status-null failure and returns the unavailable refusal (uncertain for PATCH), while other parse errors keep body null and the existing response.ok settlement. Added a regression test that opens the breaker with a 503, advances the clock and feeds a 2xx stub whose json() throws TimeoutError.",
+    "files": [
+      "src/lib/mind/notion.ts",
+      "src/lib/mind/notion.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/notion.test.ts -> 20 pass, 0 fail",
+    "Pre-fix proof: stash notion.ts -> not ok 1 (19 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Only an Error named TimeoutError is classified as a timeout; other body parse failures keep the documented legacy settlement."
+}

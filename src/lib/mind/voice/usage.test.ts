@@ -124,3 +124,19 @@ test("an approved alternate cannot repeat a transcription whose primary outcome 
   assert.deepEqual(reservations, ["recording-1:stt"]);
   assert.equal(f.rows.at(-1)?.outcome, "unconfirmed");
 });
+
+test("a local voice dispatch marker throw is journaled as not sent and never calls the transport", async () => {
+  const { createVoiceUsageTracker } = await import("./usage.server.ts");
+  const rows: UsageReceipt[] = [];
+  let calls = 0;
+  const tracker = createVoiceUsageTracker("voice-local-callback", {
+    record: async (_owner, receipt) => { rows.push(structuredClone(receipt)); },
+    fetchImpl: async () => { calls++; return Response.json({ text: "must not run" }); },
+  });
+  const tracked = tracker.fetch("transcription", () => { throw new Error("local dispatch marker failed"); });
+  await assert.rejects(() => tracked("https://api.openai.com/v1/audio/transcriptions", { method: "POST" }), /local dispatch marker failed/);
+  assert.equal(calls, 0, "a local marker throw happens before the transport");
+  assert.equal(rows.length, 1, "only the initial receipt is journaled");
+  assert.equal(rows[0].dispatched, false);
+  assert.equal(rows[0].providerDispatch, "not_sent");
+});

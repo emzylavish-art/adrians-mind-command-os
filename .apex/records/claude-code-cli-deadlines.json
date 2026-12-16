@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Claude Code CLI provider probes, health checks, and task execution must have bounded deadlines so a hung local process cannot stall provider lifecycle operations indefinitely.",
+  "constraints": "Abort supported runner calls, race even non-cooperative authentication implementations against the deadline, preserve caller-cancellation-as-unknown semantics, and keep genuine CLI deadline failures as outages.",
+  "sourceOfTruth": "src/lib/mind/provider-brain-adapters.ts; src/lib/mind/provider-brain-adapters.test.ts; docs/integrations/resilience.md.",
+  "scope": "Add a shared bounded deadline to ClaudeCodeCliAdapter probe, healthCheck, and dispatch; provide the effective signal to runner/auth checks; preserve caller versus adapter timeout distinctions.",
+  "acceptanceCriteria": [
+    "A hung version/auth probe resolves within the configured deadline as an outage instead of hanging ProviderBrain.wake.",
+    "A hung health authentication check returns unreachable/invalid within the same deadline.",
+    "A hung task execution resolves as a dispatched outage; caller cancellation remains unknown and all focused tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "ClaudeCodeCliAdapter now enforces a validated 8-second default deadline configurable from 10 ms to 60 seconds. A shared deadline helper aborts runner signals and races non-cooperative authentication promises. Probe, healthCheck, and dispatch are bounded; dispatch still prioritizes caller cancellation and returns unknown for caller aborts. Added one regression test covering all three hung operations.",
+    "files": [
+      "src/lib/mind/provider-brain-adapters.ts",
+      "src/lib/mind/provider-brain-adapters.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/provider-brain-adapters.test.ts -> 12 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "Authentication implementations that ignore their optional signal may continue running after the deadline, but the adapter stops awaiting them and the runner is requested to abort. No task is automatically retried."
+}

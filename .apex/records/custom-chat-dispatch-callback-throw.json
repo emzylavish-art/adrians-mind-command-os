@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a locally thrown onDispatch callback in executeCustomChat and executeCustomAgentRound from recording a custom-provider breaker outage and leaking the admitted lease.",
+  "constraints": "Upstream transport failures, timeouts, 429/5xx and cancellation keep their existing breaker settlement; a post-answer accounting throw cannot un-send a received response; nothing is reported as sent after a local callback failure.",
+  "sourceOfTruth": "src/lib/mind/ai-provider-config.server.ts, src/lib/mind/ai-provider-lifecycle.test.ts, docs/integrations/resilience.md.",
+  "scope": "Guard the onDispatch wrapper in both executeCustomChat and executeCustomAgentRound so a local callback throw is flagged as a local refusal that the catch settles as breaker success with dispatched:false and a local error message.",
+  "acceptanceCriteria": [
+    "A throwing onDispatch returns ok:false with dispatched:false and a local refusal message for both chat and agent rounds.",
+    "The admitted custom:<id> half-open breaker trial is released (state closed) instead of recording a status:null outage.",
+    "A post-answer onDispatch throw in executeCustomChat leaves the received response usable.",
+    "Existing ai-provider lifecycle, config, c5 recovery and receipt tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Wrapped the onDispatch callback passed to requestProvider in executeCustomChat and executeCustomAgentRound, tracking a localDispatchRefusal flag so the catch settles the breaker as success and reports a local refusal; replaced the post-response mark() call in executeCustomChat with a non-throwing bookkeeping call; added a breaker regression test covering both functions.",
+    "files": [
+      "src/lib/mind/ai-provider-config.server.ts",
+      "src/lib/mind/ai-provider-lifecycle.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test ai-provider-lifecycle.test.ts -> 21 pass, 0 fail",
+    "node --experimental-strip-types --test ai-provider-config.server.test.ts c5-provider-recovery.test.ts custom-provider-receipt.test.ts -> 15 pass, 0 fail",
+    "Pre-fix proof: stash ai-provider-config.server.ts -> new test fails (20 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local dispatch-accounting failure now surfaces as a local refusal and closes a half-open trial rather than pausing the connection; upstream outage classification is unchanged. If a real transport invokes onDispatch and then throws before sending, dispatched stays false while the transport error still settles the breaker for the injected-transport case."
+}

@@ -35,5 +35,5 @@ export async function readCappedBody(response: CappedBodyResponse, maxBytes: num
   // Compatibility for existing text-only fixture/adapters. Streaming transports
   // expose body so production can stop before materializing the full response.
   const text = await response.text();
-  return Buffer.byteLength(text, "utf8") > maxBytes ? { ok: false } : { ok: true, text };
+  return new TextEncoder().encode(text).byteLength > maxBytes ? { ok: false } : { ok: true, text };
 }

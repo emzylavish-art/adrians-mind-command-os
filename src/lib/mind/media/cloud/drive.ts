@@ -11,6 +11,11 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<{
   body?: ReadableStream<Uint8Array> | null;
 }>;
 
+function isTimeoutFailure(error: unknown, signal: AbortSignal): boolean {
+  return (error instanceof Error && error.name === "TimeoutError") ||
+    (signal.aborted && signal.reason instanceof Error && signal.reason.name === "TimeoutError");
+}
+
 async function readDriveBytesCapped(res: Awaited<ReturnType<FetchLike>>, maxBytes: number): Promise<Uint8Array | null> {
   const declared = Number(res.headers.get("content-length") || 0);
   if (Number.isFinite(declared) && declared > maxBytes) {
@@ -79,6 +84,7 @@ export async function listGoogleDriveFiles(input: {
   fetchImpl?: FetchLike;
   circuits?: CircuitRegistry;
   circuitKey?: string;
+  signal?: AbortSignal;
 }): Promise<CloudListResult> {
   const fetchImpl = input.fetchImpl ?? (globalThis.fetch as FetchLike);
   const circuit = input.circuits && input.circuitKey ? input.circuits : null;
@@ -96,11 +102,12 @@ export async function listGoogleDriveFiles(input: {
   url.searchParams.set("fields", "nextPageToken,files(id,name,mimeType,modifiedTime,size)");
   url.searchParams.set("q", input.query?.trim() || "trashed=false");
   if (input.pageToken) url.searchParams.set("pageToken", input.pageToken);
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
   let res: Awaited<ReturnType<FetchLike>>;
   try {
     res = await fetchImpl(url.toString(), {
       redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+      signal: requestSignal,
       headers: { authorization: `Bearer ${input.token}`, accept: "application/json" },
     });
   } catch {
@@ -120,17 +127,19 @@ export async function listGoogleDriveFiles(input: {
     }
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was listed.` };
   }
-  circuit?.success(input.circuitKey ?? "");
   let body: {
     nextPageToken?: string;
     files?: { id?: string; name?: string; mimeType?: string; modifiedTime?: string; size?: string }[];
   };
   try {
     body = (await res.json()) as typeof body;
-  } catch {
-    // Drive answered 2xx; a broken body is a shape defect, not an outage.
+  } catch (caught) {
+    if (isTimeoutFailure(caught, requestSignal)) circuit?.failure(input.circuitKey ?? "", { status: null });
+    else circuit?.success(input.circuitKey ?? "");
+    // Non-timeout body defects are answered shape failures, not outages.
     return { ok: false, error: "Google Drive returned an unreadable listing. Nothing was listed." };
   }
+  circuit?.success(input.circuitKey ?? "");
   const files: CloudFileItem[] = [];
   for (const row of body.files ?? []) {
     if (!row.id || !row.name) continue;
@@ -164,6 +173,7 @@ export async function fetchGoogleDriveFile(input: {
   maxBytes?: number;
   circuits?: CircuitRegistry;
   circuitKey?: string;
+  signal?: AbortSignal;
 }): Promise<CloudFetchResult> {
   const fetchImpl = input.fetchImpl ?? (globalThis.fetch as FetchLike);
   const circuit = input.circuits && input.circuitKey ? input.circuits : null;
@@ -194,9 +204,10 @@ export async function fetchGoogleDriveFile(input: {
     : `${DRIVE_FILES}/${encodeURIComponent(input.fileId)}?alt=media`;
   const effectiveMime = exportMime ?? mime;
   const effectiveName = exportMime ? input.name + DRIVE_EXPORT_SUFFIX[exportMime] : input.name;
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   let res: Awaited<ReturnType<FetchLike>>;
   try {
-    res = await fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(30_000), headers: { authorization: `Bearer ${input.token}` } });
+    res = await fetchImpl(url, { redirect: "error", signal: requestSignal, headers: { authorization: `Bearer ${input.token}` } });
   } catch {
     circuit?.failure(input.circuitKey ?? "", { status: null });
     return { ok: false, error: "Google Drive could not be reached. Nothing was downloaded." };
@@ -213,15 +224,16 @@ export async function fetchGoogleDriveFile(input: {
     }
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
   }
-  circuit?.success(input.circuitKey ?? "");
-
   let buffer: Uint8Array | null;
   try {
     buffer = await readDriveBytesCapped(res, maxBytes);
-  } catch {
-    // Drive answered 2xx; a broken or mid-read stream is a shape defect, not an outage.
+  } catch (caught) {
+    if (isTimeoutFailure(caught, requestSignal)) circuit?.failure(input.circuitKey ?? "", { status: null });
+    else circuit?.success(input.circuitKey ?? "");
+    // Non-timeout body defects are answered shape failures, not outages.
     return { ok: false, error: "Google Drive returned an unreadable file body. Nothing was downloaded." };
   }
+  circuit?.success(input.circuitKey ?? "");
   if (!buffer) {
     return { ok: false, error: `That Drive file is too large to attach (limit ${maxBytes} bytes).` };
   }

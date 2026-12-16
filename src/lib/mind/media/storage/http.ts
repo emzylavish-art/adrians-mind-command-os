@@ -148,6 +148,7 @@ export async function handleStorageUpload(request: Request): Promise<Response> {
     usedBytes: result.usedBytes,
     capBytes: result.capBytes,
     switchedFrom: result.switchedFrom,
+    ...(result.bookkeepingWarning ? { bookkeepingWarning: result.bookkeepingWarning } : {}),
   });
 }
 

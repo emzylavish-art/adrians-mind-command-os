@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Public GitHub repository-watch metadata, commit, pull, and issue responses must be constrained while streaming to avoid buffering arbitrary remote JSON before enforcing the existing 500 KB cap.",
+  "constraints": "Keep exact GitHub status/rate-limit handling, read-only watch behavior, no partial research report persistence, and owner-scoped circuit semantics.",
+  "sourceOfTruth": "src/lib/mind/github-repository-watch.server.ts; src/lib/mind/github-repository-watch.server.test.ts; src/lib/mind/mcp/http-body.ts; docs/integrations/resilience.md.",
+  "scope": "Replace post-buffer response size checking with the existing capped-body reader, reject oversized bodies before JSON parsing or saving, and add an adapter-level stream cancellation regression.",
+  "acceptanceCriteria": [
+    "All four GitHub read response types enforce MAX_RESPONSE_BYTES during actual streaming and retain the existing 500 KB cap.",
+    "An oversized 2xx stops/cancels and fails the watch without saving a partial report.",
+    "Existing read-only/status/circuit tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "GitHub repository-watch readApi now uses readCappedBody so actual bytes are limited during consumption. Oversized responses throw before parsing; inspectGithubRepository's existing failure path prevents any partial report save. Added a synthetic oversized repository metadata response test and cancellation assertions.",
+    "files": [
+      "src/lib/mind/github-repository-watch.server.ts",
+      "src/lib/mind/github-repository-watch.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/github-repository-watch.server.test.ts -> 14 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "GitHub API responses over the existing 500 KB cap are rejected. No report is saved from incomplete data."
+}

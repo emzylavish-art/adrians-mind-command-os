@@ -6,8 +6,10 @@
 
 import { XAI_CHAT_URL, DEFAULT_XAI_MODEL } from "../xai-adapter.ts";
 import { sharedProviderCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+import { readCappedBody } from "../mcp/http-body.ts";
 
 export const dictationRefineCircuitKey = "xai:dictation-refine";
+export const MAX_REFINE_RESPONSE_BYTES = 128_000;
 
 export const WHISPER_FLOW_LLM_REFINE_SYSTEM =
   "You polish short dictation transcripts for Adrian's Mind. " +
@@ -51,6 +53,7 @@ export async function polishDictationWithXai(input: {
   timeoutMs?: number;
   circuits?: CircuitRegistry | null;
   circuitKey?: string;
+  signal?: AbortSignal;
 }): Promise<LlmRefineResult> {
   const text = input.text.trim().slice(0, 2000);
   if (!text) return { ok: false, error: "Nothing to refine.", skipped: true };
@@ -73,12 +76,13 @@ export async function polishDictationWithXai(input: {
     };
   }
   const model = input.model || DEFAULT_XAI_MODEL;
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(input.timeoutMs ?? 12_000)]) : AbortSignal.timeout(input.timeoutMs ?? 12_000);
   let response: Response;
   try {
     response = await fetchImpl(XAI_CHAT_URL, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(input.timeoutMs ?? 12_000),
+      signal: requestSignal,
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${input.apiKey}`,
@@ -120,8 +124,26 @@ export async function polishDictationWithXai(input: {
   // half-open trial would stay leased and keep blocking refinement after cooldown.
   let payload: { choices?: Array<{ message?: { content?: string } }> };
   try {
-    payload = (await response.json()) as typeof payload;
-  } catch {
+    if (response.body === undefined) payload = (await response.json()) as typeof payload;
+    else {
+      const capped = await readCappedBody(response, MAX_REFINE_RESPONSE_BYTES);
+      if (!capped.ok) {
+        circuits?.success(circuitKey);
+        return { ok: false, error: "Optional LLM refinement exceeded the response size limit. Local refinement was kept.", skipped: true };
+      }
+      payload = JSON.parse(capped.text) as typeof payload;
+    }
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
+      circuits?.failure(circuitKey, { status: null });
+      return {
+        ok: false,
+        error: "Optional LLM refinement timed out. Local refinement was kept.",
+        skipped: true,
+      };
+    }
     circuits?.success(circuitKey);
     return {
       ok: false,

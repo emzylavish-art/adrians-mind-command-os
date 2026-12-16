@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, test } from "node:test";
 import { redactSecrets, appendStorageAudit, setStorageAuditPath, readAuditRaw } from "./audit.ts";
 import { setStorageAccountsConfigPath } from "./config.ts";
 import { setStorageConnectorDirectory } from "./credentials.ts";
@@ -17,6 +17,7 @@ import {
   DROPBOX_FORBIDDEN_OPS,
   ONEDRIVE_FORBIDDEN_OPS,
 } from "./providers/index.ts";
+import { MAX_STORAGE_JSON_BYTES, readStorageJson } from "./types.ts";
 import type { StorageProvider, StorageService } from "./types.ts";
 import { dirname, join as pathJoin } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -335,11 +336,12 @@ describe("storage rotation policy", () => {
     const key = "owner:u-body:storage:google_drive";
     const providers = mockProviders({ quotas: {} });
     const drive = providers.google_drive;
-    let mode: "outage" | "malformed" = "outage";
+    let mode: "outage" | "malformed" | "timeout" = "outage";
     providers.google_drive = {
       ...drive,
       async upload() {
         if (mode === "outage") throw new Error("Google Drive upload returned 503");
+        if (mode === "timeout") throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
         throw new StorageMalformedReplyError("Google Drive upload returned an unreadable reply.");
       },
     };
@@ -358,6 +360,13 @@ describe("storage rotation policy", () => {
     mode = "malformed";
     await storeMedia(input, deps);
     assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx upload reply is an answer, not an outage");
+    mode = "outage";
+    await storeMedia(input, deps);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    mode = "timeout";
+    await storeMedia(input, deps);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read TimeoutError is a transport outage");
   });
 
   it("fails honestly with storage_full when every connected account is near cap", async () => {
@@ -734,4 +743,97 @@ describe("media storage rotation honours Retry-After", () => {
     assert.equal(snapshot?.state, "open");
     assert.equal(snapshot?.openUntil, new Date(clock + 120_000).toISOString());
   });
+});
+
+describe("storage rotation breaker settlement on local bookkeeping failures", () => {
+  it("closes the half-open trial and keeps the delivery when the audit write throws after a successful upload", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    const { mkdirSync } = await import("node:fs");
+    const dir = mkdtempSync(join(tmpdir(), "mind-rot-audit-"));
+    const audit = join(dir, "audit-is-a-directory");
+    mkdirSync(audit);
+    const ledger = join(dir, "ledger.json");
+    setStorageAuditPath(audit);
+    setStorageLedgerPath(ledger);
+    setStorageConnectorDirectory(join(dir, "connectors"));
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "d@example.com", capBytes: 10_000, order: 1, enabled: true },
+      { service: "dropbox", accountEmail: "x@example.com", capBytes: 10_000, order: 2, enabled: true },
+    ]);
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:u-bookkeeping:storage:google_drive";
+    const providers = mockProviders({ quotas: {} });
+    const drive = providers.google_drive;
+    let uploading = false;
+    providers.google_drive = {
+      ...drive,
+      async upload() {
+        if (!uploading) throw new Error("Google Drive upload returned 503");
+        return { remoteId: "gd-1", remotePath: "/Media/x/shot.png", bytes: 50, service: "google_drive", accountEmail: "d@example.com" };
+      },
+    };
+    let dropboxUploads = 0;
+    const dropbox = providers.dropbox;
+    providers.dropbox = {
+      ...dropbox,
+      async upload(input) {
+        dropboxUploads += 1;
+        return { remoteId: "dbx-1", remotePath: "/Media/x/shot.png", bytes: input.bytes.byteLength, service: "dropbox", accountEmail: "x@example.com" };
+      },
+    };
+    const deps = {
+      providers,
+      env: { MIND_GOOGLE_DRIVE_TOKEN: "tok-drive", MIND_DROPBOX_TOKEN: "tok-dropbox" },
+      auditPath: audit,
+      ledgerPath: ledger,
+      configPath: join(dir, "accounts.json"),
+      circuits,
+    };
+    const input = { ownerId: "u-bookkeeping", bytes: new Uint8Array(50), fileName: "shot.png", mimeType: "image/png", folderSegments: ["media-test"] };
+
+    const opened = await storeMedia(input, deps);
+    assert.equal(opened.ok, true, "rotation falls through to the healthy destination and still stores");
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+
+    uploading = true;
+    const delivered = await storeMedia(input, deps);
+    assert.equal(delivered.ok, true, "a local audit failure must not turn a completed upload into a retry");
+    if (delivered.ok) {
+      assert.equal(delivered.service, "google_drive");
+      assert.equal(delivered.remoteId, "gd-1");
+      assert.match(delivered.bookkeepingWarning ?? "", /audit|bookkeeping|ledger/i);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a completed upload closes the trial even when bookkeeping throws");
+    const before = dropboxUploads;
+    const next = await storeMedia(input, deps);
+    assert.equal(next.ok, true);
+    if (next.ok) assert.equal(next.service, "google_drive");
+    assert.equal(dropboxUploads, before, "the upload was not repeated into the alternate destination");
+  });
+});
+
+test("storage JSON reader preserves body-read timeouts for outage classification", async () => {
+  const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+  await assert.rejects(() => readStorageJson("Drive upload", { json: async () => { throw timeout; } }), error => error === timeout);
+  await assert.rejects(() => readStorageJson("Drive upload", { json: async () => { throw new TypeError("body stream broke"); } }), error => error instanceof Error && error.name === "StorageMalformedReplyError");
+});
+
+test("storage JSON responses are capped during reads and canceled before parsing", async () => {
+  let reads = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? MAX_STORAGE_JSON_BYTES : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  await assert.rejects(
+    readStorageJson("Drive upload", new Response(stream)),
+    error => error instanceof Error && error.name === "StorageMalformedReplyError" && /size limit/i.test(error.message),
+  );
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
 });

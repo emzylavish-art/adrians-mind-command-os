@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "The browser-facing MCP storage health probe must limit the remote status body while streaming, rather than reading a full response and checking its character count afterward.",
+  "constraints": "Keep the probe read-only, preserve safe status messages for auth failures, and do not claim that remote MCP servers were tested.",
+  "sourceOfTruth": "src/lib/mind/mcp-storage-status.ts; src/lib/mind/mcp-storage-status.test.ts; docs/integrations/resilience.md.",
+  "scope": "Read at most 30 KB of actual response bytes, cancel on content-length or stream overflow, and keep the existing invalid-response fallback.",
+  "acceptanceCriteria": [
+    "The status endpoint body is bounded before text is fully buffered or JSON is parsed.",
+    "Oversized streams are canceled and return invalid_response; 401/403 continue to return auth-specific messages without parsing bodies.",
+    "Focused tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "checkMcpStorage now consumes the response incrementally with a 30 KB UTF-8 byte ceiling, canceling declared or streamed overflow. Authentication statuses return before body consumption. Added a cancellation regression with no content-length header.",
+    "files": [
+      "src/lib/mind/mcp-storage-status.ts",
+      "src/lib/mind/mcp-storage-status.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/mcp-storage-status.test.ts -> 5 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "The health probe's JSON contract is compact by design; large diagnostic payloads should be reduced server-side rather than increasing the browser cap without review."
+}

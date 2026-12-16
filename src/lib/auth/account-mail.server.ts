@@ -18,7 +18,7 @@ async function readReceipt(response: Response): Promise<{ id?: unknown } | null>
   if (!reader) {
     // Lightweight injected responses in tests may implement only json(). Real
     // fetch responses have a body stream and always take the bounded path below.
-    try { return await response.json() as { id?: unknown } | null; } catch { return null; }
+    return await response.json() as { id?: unknown } | null;
   }
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -33,9 +33,9 @@ async function readReceipt(response: Response): Promise<{ id?: unknown } | null>
       }
       chunks.push(value);
     }
-  } catch {
+  } catch (error) {
     await reader.cancel().catch(() => undefined);
-    return null;
+    throw error;
   } finally {
     try { reader.releaseLock(); } catch { /* already released by the runtime */ }
   }
@@ -80,20 +80,29 @@ export async function sendAccountMail(
     circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: null });
     return false;
   }
-  if (response.status === 429 || response.status >= 500 || response.status === 408) {
-    circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
-  } else {
-    // Any other answer (a non-retryable refusal or a 2xx receipt) means Resend
-    // responded, so release any half-open trial lease.
-    circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
+  if (!response.ok) {
+    if (response.status === 429 || response.status >= 500 || response.status === 408) {
+      circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    } else {
+      // A non-retryable refusal means Resend answered, so release a trial lease.
+      circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
+    }
   }
   let receipt: { id?: unknown } | null = null;
   if (response.ok) {
-    // A 2xx means Resend answered even if the receipt is malformed or oversized;
-    // circuit state was settled before this bounded, fail-closed parse.
-    receipt = await readReceipt(response);
+    try {
+      receipt = await readReceipt(response);
+      circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
+    } catch (caught) {
+      if (caught instanceof Error && caught.name === "TimeoutError") {
+        circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: null });
+      } else {
+        // A broken 2xx body is a shape defect, not an outage.
+        circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
+      }
+      receipt = null;
+    }
   } else {
-    // Do not leave an unread refusal stream holding a socket or pooled connection.
     await response.body?.cancel().catch(() => undefined);
   }
   return typeof receipt?.id === "string" && receipt.id.length > 0;

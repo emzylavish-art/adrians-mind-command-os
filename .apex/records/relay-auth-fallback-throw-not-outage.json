@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a local authFallback throw after a live xAI 401/invalid-key answer from being caught by the relay's outer catch and recorded as an upstream outage on the owner grok breaker.",
+  "constraints": "The live 401 answer still releases the half-open trial as success before the fallback is called; a rejected fallback result keeps its existing error event; dispatch accounting is unchanged.",
+  "sourceOfTruth": "src/lib/mind/relay.ts, src/lib/mind/relay.test.ts, docs/integrations/resilience.md.",
+  "scope": "Wrap input.authFallback() in a try/catch that sends an unknown error event and finishes the stream without re-recording an outage.",
+  "acceptanceCriteria": [
+    "A local throw from authFallback after a live 401 leaves the breaker closed rather than recording a failure.",
+    "The relay still emits an error event and settles once.",
+    "Existing relay tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Guarded the promised local authFallback call inside the 401/invalid-key branch, returning an explicit unknown error event on a local throw, and added a regression test that opens the breaker, advances past cooldown, and has the provider answer 401 with a throwing fallback.",
+    "files": [
+      "src/lib/mind/relay.ts",
+      "src/lib/mind/relay.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test relay.test.ts -> 15 pass, 0 fail",
+    "Pre-fix proof: stash relay.ts -> new test fails (14 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Converts an escaping local fallback exception into a handled unknown error event; no breaker semantics change for real provider answers."
+}

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a locally thrown onDispatch callback from being recorded as an upstream outage in executeNativeRead.",
+  "constraints": "Real transport failures, status refusals, caller aborts and account-mismatch guards keep their existing settlement; the read still sends no request and returns ok:false.",
+  "sourceOfTruth": "src/lib/mind/native-connector-read.server.ts, src/lib/mind/native-connector-read.test.ts, docs/integrations/resilience.md.",
+  "scope": "Wrap deps.onDispatch in get() with a local ReadError guard so a callback throw releases the admitted breaker lease as a local guard instead of recording failure(status:null).",
+  "acceptanceCriteria": [
+    "A throwing onDispatch sends zero requests and returns ok:false.",
+    "The admitted native-read breaker stays closed after that local callback throw.",
+    "Existing native-read tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Guarded deps.onDispatch inside executeNativeRead's get() helper as a local ReadError, preventing the outer catch from recording an upstream failure, and added a regression test.",
+    "files": [
+      "src/lib/mind/native-connector-read.server.ts",
+      "src/lib/mind/native-connector-read.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test native-connector-read.test.ts -> 10 pass, 0 fail",
+    "Pre-fix proof: stash native-connector-read.server.ts -> 1 new test fails (9 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local dispatch-accounting failure now returns a local read error and closes the breaker rather than recording a connector outage; transport failures are unchanged."
+}

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "A live connector catalog 2xx stream body TimeoutError must reopen the half-open catalog breaker rather than be wrapped as an answered malformed response.",
+  "constraints": "Non-timeout broken, oversize, or invalid-JSON 2xx bodies remain answered shape defects; catalog fallback/cache behavior, HTTP status classifications, and data validation remain unchanged.",
+  "sourceOfTruth": "src/lib/mind/connector-catalog.server.ts readJson and recordCatalogFailure; src/lib/mind/connector-catalog.server.test.ts; docs/integrations/resilience.md.",
+  "scope": "Preserve TimeoutError from streamed body reads and ensure breaker classification treats it as an outage; add a half-open regression test.",
+  "acceptanceCriteria": [
+    "A 2xx catalog stream TimeoutError reopens the half-open breaker.",
+    "Existing malformed/non-timeout body trial-resolution tests continue to close the trial.",
+    "Connector catalog tests pass and tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "readJson now rethrows TimeoutError instead of marking it answered, and recordCatalogFailure explicitly treats Error.name === TimeoutError as retryable regardless of message text. Added a stream-error regression with a half-open catalog trial.",
+    "files": [
+      "src/lib/mind/connector-catalog.server.ts",
+      "src/lib/mind/connector-catalog.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/connector-catalog.server.test.ts -> 9 pass, 0 fail",
+    "Pre-fix proof: stash connector-catalog.server.ts -> not ok 9 (8 pass, 1 regression failure)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The catalog can have sent response bytes before its stream deadline; no automatic retry was introduced and fallback snapshots remain unchanged."
+}

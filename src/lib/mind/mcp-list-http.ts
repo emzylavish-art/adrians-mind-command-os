@@ -6,6 +6,8 @@
  * Never use this helper for tool calls or mutations. It does not turn a
  * permission denial into a second request.
  */
+import { readCappedBody } from "./mcp/http-body.ts";
+
 export type McpListView = "registry" | "saved";
 
 export async function loadMcpWithHttpFallback(
@@ -59,8 +61,9 @@ export async function loadMcpWithHttpFallback(
       );
       throw statusError;
     }
-    const raw = await response.text();
-    if (raw.length > 250_000) throw new Error("MCP server list was too large.");
+    const capped = await readCappedBody(response, 250_000);
+    if (!capped.ok) throw new Error("MCP server list was too large.");
+    const raw = capped.text;
     let payload: unknown;
     try { payload = JSON.parse(raw); } catch {
       throw new SyntaxError("The MCP server list response was not valid JSON.");

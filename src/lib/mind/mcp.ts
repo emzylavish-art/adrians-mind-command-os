@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { localDataPath } from "../local-data.ts";
 import type { OperationSchema } from "./custom-connection.ts";
+import { readCappedBody } from "./mcp/http-body.ts";
 
 export type McpTool = { name: string; description: string; inputSchema?: OperationSchema; annotations?: { readOnlyHint?: boolean } };
 
@@ -22,6 +23,7 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<{
   status: number;
   headers: { get(name: string): string | null };
   text: () => Promise<string>;
+  body?: unknown;
 }>;
 
 let directory = localDataPath("mind-mcp");
@@ -174,7 +176,11 @@ async function rpc(fetchImpl: FetchLike, url: string, token: string, session: st
   }
   const nextSession = response.headers.get("mcp-session-id") || session;
   if (!response.ok) return { ok: false, error: `The MCP server returned ${response.status}. Nothing was called.`, session: nextSession };
-  const parsed = rpcMessage(await response.text());
+  let capped: Awaited<ReturnType<typeof readCappedBody>>;
+  try { capped = await readCappedBody(response, 2_000_000); }
+  catch { return { ok: false, error: "The MCP server response could not be read completely.", session: nextSession }; }
+  if (!capped.ok) return { ok: false, error: "The MCP server response exceeded the supported size.", session: nextSession };
+  const parsed = rpcMessage(capped.text);
   if (parsed.error) return { ok: false, error: parsed.error, session: nextSession };
   return { ok: true, result: parsed.result, session: nextSession };
 }

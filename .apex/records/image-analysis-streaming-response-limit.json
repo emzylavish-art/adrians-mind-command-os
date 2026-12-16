@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Uploaded-image analysis must cap provider reply bytes during streaming rather than buffering arbitrary response.text before parsing.",
+  "constraints": "Preserve the 30-second request deadline, caller-abort behavior, circuit success for answered shape defects, and never invent or parse partial model output.",
+  "sourceOfTruth": "src/lib/mind/image-analyze.ts; src/lib/mind/image-analyze.test.ts; docs/integrations/resilience.md.",
+  "scope": "Add incremental bounded response decoding for image analysis with early content-length rejection, stream cancellation, text fallback for custom transports, and oversized-response regression.",
+  "acceptanceCriteria": [
+    "Vision API response size is limited to 500 KB of actual bytes while streaming.",
+    "Oversized 2xx is rejected as an answered defect, with no partial model output accepted.",
+    "Existing timeout/circuit semantics, focused tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "Added a structural bounded response reader for image-analysis transports. It rejects declared oversize bodies, incrementally decodes and counts streamed bytes, cancels on the first excess chunk, and retains a bounded text fallback for small test transports. analyzeImage reports an oversized reply without inventing or parsing a partial answer; answered-shape circuit behavior is preserved. Added a 500 KB boundary regression.",
+    "files": [
+      "src/lib/mind/image-analyze.ts",
+      "src/lib/mind/image-analyze.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/image-analyze.test.ts -> 7 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "Oversized image responses return an explicit non-success and are not retried automatically; previous service behavior only truncated the displayed parsed text, not the buffered body."
+}

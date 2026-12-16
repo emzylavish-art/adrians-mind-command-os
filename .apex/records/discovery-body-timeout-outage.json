@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "A model-discovery refresh whose 2xx status line arrived but whose body read was interrupted by the provider timeout must record a breaker failure instead of being released as a half-open trial success.",
+  "constraints": "Malformed 2xx payloads (bad shape/pagination/size) still release the trial; 401/403 refusals still close it; 408/429/5xx and transport throws still record outages; open-circuit refusals untouched.",
+  "sourceOfTruth": "src/lib/mind/environment-model-catalog.server.ts readBoundedJson and refreshEnvironmentModelCatalog; src/lib/mind/environment-model-catalog.test.ts; docs/integrations/resilience.md.",
+  "scope": "Tag TimeoutError/AbortError body-read aborts in readBoundedJson as a timeout and classify that in refreshEnvironmentModelCatalog's catch so the discovery breaker records a failure; add a regression test.",
+  "acceptanceCriteria": [
+    "A body-read timeout after a 2xx status leaves the discovery breaker open (failure recorded).",
+    "A malformed 2xx body, a 401 refusal and a normal catalogue still settle as before.",
+    "Existing environment-model-catalog behaviours and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Wrapped reader.read() in readBoundedJson so an abort/timeout error is rethrown as a TimeoutError-tagged error; tracked bodyTimedOut in refreshEnvironmentModelCatalog and OR'd it into upstreamOutage for the status-null branch. Added a regression test that opens discovery:grok with a 503, waits out the cooldown, then feeds a 2xx response whose body stream errors with a TimeoutError and asserts the circuit stays open.",
+    "files": [
+      "src/lib/mind/environment-model-catalog.server.ts",
+      "src/lib/mind/environment-model-catalog.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/environment-model-catalog.test.ts -> 15 pass, 0 fail",
+    "Pre-fix proof: stash environment-model-catalog.server.ts -> test 15 fails (14 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Only our own timeout/abort on a body read is tagged; an unrelated error mid-body still falls back to the answered-shape classification."
+}

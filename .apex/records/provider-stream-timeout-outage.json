@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "objective": "A TimeoutError raised while consuming a successful provider SSE response must remain distinguishable from an incomplete/malformed stream so custom BYOK and hosted provider breakers record the outage.",
+  "constraints": "Non-timeout incomplete/error/oversize streams remain answered or provider-shape failures; streaming payload contracts, response text, no-fallback behavior, and caller cancellation handling remain unchanged.",
+  "sourceOfTruth": "src/lib/mind/ai-provider-stream.ts consumeProviderStream; src/lib/mind/ai-provider-native.ts ParsedAnswer; src/lib/mind/ai-provider-config.server.ts custom chat settlement; src/lib/mind/provider-call.ts hosted stream settlement; both lifecycle/provider-call regression suites; docs/integrations/resilience.md.",
+  "scope": "Add an optional timedOut marker to failed stream results; preserve TimeoutError identity in the stream consumer; record null-status breaker failures for custom and hosted provider streams; test both half-open paths.",
+  "acceptanceCriteria": [
+    "A custom BYOK SSE body TimeoutError reopens its half-open custom breaker.",
+    "A hosted provider SSE TimeoutError reopens its half-open provider breaker even if its signal did not expire.",
+    "Non-timeout malformed stream trial behavior, existing suites, and tsc pass."
+  ],
+  "implementation": {
+    "summary": "ParsedAnswer failure can now carry timedOut:true; consumeProviderStream emits this marker only for Error.name === TimeoutError. Custom chat and hosted provider stream consumers record failure(key, { status: null }) on that marker; all other stream failures continue to close the trial as answered. Added two deterministic half-open regression tests.",
+    "files": [
+      "src/lib/mind/ai-provider-native.ts",
+      "src/lib/mind/ai-provider-stream.ts",
+      "src/lib/mind/ai-provider-config.server.ts",
+      "src/lib/mind/provider-call.ts",
+      "src/lib/mind/ai-provider-lifecycle.test.ts",
+      "src/lib/mind/provider-call.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/ai-provider-lifecycle.test.ts src/lib/mind/provider-call.test.ts -> 43 pass, 0 fail",
+    "Pre-fix proof: stash stream consumer and settlement sources -> both new stream-timeout tests not ok (41 pass, 2 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "If a stream times out after partial deltas, existing dispatch receipts still remain ambiguous and no replay is introduced; ordinary early termination remains classified as a reachable but incomplete response."
+}

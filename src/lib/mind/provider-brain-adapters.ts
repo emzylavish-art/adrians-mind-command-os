@@ -35,6 +35,8 @@ export interface ProviderRate {
   inputPerMillion: number;
   outputPerMillion: number;
 }
+type ProviderRequestFailure = Error & { callerAborted?: true; providerTimeout?: true };
+
 export interface OfficialApiAdapterOptions {
   preset: ProviderApiPreset;
   credentials: ProviderCredentialSource;
@@ -91,23 +93,62 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
     return headers;
   }
 
+  async #readResponseText(response: Response): Promise<string> {
+    const declaredLength = Number(response.headers?.get("content-length") ?? 0);
+    if (Number.isFinite(declaredLength) && declaredLength > this.#maxResponseBytes) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new Error("Provider response exceeded the configured size limit");
+    }
+    const reader = response.body?.getReader();
+    if (!reader) {
+        const text = await response.text();
+        if (new TextEncoder().encode(text).byteLength > this.#maxResponseBytes) throw new Error("Provider response exceeded the configured size limit");
+        return text;
+    }
+    const decoder = new TextDecoder();
+    const chunks: string[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > this.#maxResponseBytes) {
+          void reader.cancel().catch(() => undefined);
+          throw new Error("Provider response exceeded the configured size limit");
+        }
+        chunks.push(decoder.decode(value, { stream: true }));
+      }
+      chunks.push(decoder.decode());
+      return chunks.join("");
+    } finally { reader.releaseLock(); }
+  }
+
   async #request(path: string, init: RequestInit, credential: string | null): Promise<{ response: Response; body: Record<string, unknown> | null }> {
     const url = new URL(path.replace(/^\/+/, ""), this.#preset.baseUrl.endsWith("/") ? this.#preset.baseUrl : this.#preset.baseUrl + "/");
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(new Error("Provider API request timed out")), this.#timeoutMs);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      if (controller.signal.aborted) return;
+      timedOut = true;
+      controller.abort(new DOMException("Provider API request timed out", "TimeoutError"));
+    }, this.#timeoutMs);
     const upstream = init.signal;
     const abort = () => controller.abort(upstream?.reason);
     if (upstream?.aborted) abort(); else upstream?.addEventListener("abort", abort, { once: true });
     try {
       const response = await this.#fetch(url, { ...init, redirect: "error", headers: this.#headers(credential, init.body !== undefined), signal: controller.signal });
-      const text = await response.text();
-      if (new TextEncoder().encode(text).byteLength > this.#maxResponseBytes) throw new Error("Provider response exceeded the configured size limit");
+      const text = await this.#readResponseText(response);
       let body: Record<string, unknown> | null = null;
       if (text) {
         try { const parsed: unknown = JSON.parse(text); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>; }
         catch { body = { message: text.slice(0, 2000) }; }
       }
       return { response, body };
+    } catch (caught) {
+      if (upstream?.aborted) throw Object.assign(new Error("Provider API request canceled by caller"), { callerAborted: true }) as ProviderRequestFailure;
+      if (timedOut) throw Object.assign(new Error("Provider API request timed out"), { providerTimeout: true }) as ProviderRequestFailure;
+      throw caught;
     } finally {
       clearTimeout(timeout);
       upstream?.removeEventListener("abort", abort);
@@ -183,6 +224,7 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
         endpoint = "chat/completions";
         body = { model, messages: [{ role: "user", content: task.prompt }], ...(tools.length ? { tools: tools.map(tool => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters } })), tool_choice: "auto" } : {}) };
     }
+    if (task.signal?.aborted) return { ok: false, dispatched: false, failureType: "unknown", rawResponse: { canceled: true } };
     try {
       const { response, body: result } = await this.#request(endpoint, { method: "POST", body: JSON.stringify(body), signal: task.signal }, credential);
       const usageValue = result?.usageMetadata ?? result?.usage;
@@ -193,7 +235,8 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
       const failureType = response.status === 401 || response.status === 403 ? "auth-expired" : response.status === 402 || response.status === 429 ? "cap-hit" : response.status >= 500 ? "outage" : undefined;
       return { ok: response.ok, dispatched: true, httpStatus: response.status, ...(failureType ? { failureType } : {}), rawResponse: { provider: this.id, model, result, usage }, cost, currency: this.#preset.currency };
     } catch (error) {
-      return { ok: false, dispatched: true, failureType: task.signal?.aborted ? "outage" : "outage", rawResponse: { error: error instanceof Error ? error.message : "Provider API request failed" } };
+      const callerAborted = Boolean(error && typeof error === "object" && "callerAborted" in error && error.callerAborted === true);
+      return { ok: false, dispatched: true, failureType: callerAborted ? "unknown" : "outage", rawResponse: { error: error instanceof Error ? error.message : "Provider API request failed" } };
     }
   }
 
@@ -220,7 +263,31 @@ export interface ClaudeCodeRunnerResult { exitCode: number; stdout: string; stde
 export interface ClaudeCodeRunner {
   /** Host adapter must invoke the official CLI without a shell and must not export or copy OAuth tokens. */
   run(args: string[], signal?: AbortSignal): Promise<ClaudeCodeRunnerResult>;
-  authenticationStatus(): Promise<"authenticated" | "unauthenticated" | "unknown">;
+  authenticationStatus(signal?: AbortSignal): Promise<"authenticated" | "unauthenticated" | "unknown">;
+}
+
+async function withProviderDeadline<T>(timeoutMs: number, operation: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  let removeParentAbort: () => void = () => {};
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const reason = new DOMException("Claude Code CLI operation timed out.", "TimeoutError");
+      controller.abort(reason);
+      reject(reason);
+    }, timeoutMs);
+  });
+  const canceled = parent ? new Promise<never>((_resolve, reject) => {
+    const onAbort = () => reject(parent.reason instanceof Error ? parent.reason : new DOMException("Claude Code CLI operation canceled.", "AbortError"));
+    if (parent.aborted) onAbort();
+    else {
+      parent.addEventListener("abort", onAbort, { once: true });
+      removeParentAbort = () => parent.removeEventListener("abort", onAbort);
+    }
+  }) : new Promise<never>(() => undefined);
+  try { return await Promise.race([operation(signal), timeout, canceled]); }
+  finally { clearTimeout(timer!); removeParentAbort(); }
 }
 
 /** Off-device Claude Code adapter. Authentication remains inside the user's official CLI installation. */
@@ -228,14 +295,20 @@ export class ClaudeCodeCliAdapter implements ProviderBrainAdapter {
   #runner: ClaudeCodeRunner;
   #model: string;
   #now: () => number;
-  constructor(input: { runner: ClaudeCodeRunner; model?: string; now?: () => number }) {
+  #timeoutMs: number;
+  constructor(input: { runner: ClaudeCodeRunner; model?: string; now?: () => number; timeoutMs?: number }) {
     this.#runner = input.runner;
     this.#model = input.model ?? "default";
     this.#now = input.now ?? Date.now;
+    this.#timeoutMs = input.timeoutMs ?? 8_000;
+    if (!Number.isSafeInteger(this.#timeoutMs) || this.#timeoutMs < 10 || this.#timeoutMs > 60_000) throw new Error("Invalid Claude Code CLI timeout");
   }
   async probe(): Promise<AdapterProbe> {
     try {
-      const [version, auth] = await Promise.all([this.#runner.run(["--version"]), this.#runner.authenticationStatus()]);
+      const [version, auth] = await withProviderDeadline(this.#timeoutMs, signal => Promise.all([
+        this.#runner.run(["--version"], signal),
+        this.#runner.authenticationStatus(signal),
+      ]));
       if (version.exitCode !== 0) return { reachable: false, contractValid: false, failureType: "outage", capabilities: { models: [], agenticSurfaces: {}, usage: {}, currency: "USD" } };
       if (auth !== "authenticated") return { reachable: true, contractValid: false, failureType: "auth-expired", capabilities: { models: [], agenticSurfaces: {}, usage: {}, currency: "USD" }, raw: { authentication: auth } };
       return { reachable: true, contractValid: true, capabilities: { models: [this.#model], selectedModel: this.#model, agenticSurfaces: { "code-execution": true, "file-write": true, "browser-agent": false, "web-search": false }, usage: {}, currency: "USD", metadata: { transport: "official-claude-code-cli", probedAt: this.#now() } } };
@@ -244,18 +317,28 @@ export class ClaudeCodeCliAdapter implements ProviderBrainAdapter {
     }
   }
   async healthCheck() {
-    const auth = await this.#runner.authenticationStatus();
-    return { reachable: auth !== "unknown", contractValid: auth === "authenticated", challengeDetected: auth === "unauthenticated", detail: auth === "authenticated" ? "Official Claude Code CLI authentication is available." : "Claude Code CLI requires local owner re-authentication." };
+    try {
+      const auth = await withProviderDeadline(this.#timeoutMs, signal => this.#runner.authenticationStatus(signal));
+      return { reachable: auth !== "unknown", contractValid: auth === "authenticated", challengeDetected: auth === "unauthenticated", detail: auth === "authenticated" ? "Official Claude Code CLI authentication is available." : "Claude Code CLI requires local owner re-authentication." };
+    } catch {
+      return { reachable: false, contractValid: false, detail: "Claude Code CLI health check exceeded its deadline or failed." };
+    }
   }
   async dispatch(task: BrainTask): Promise<AdapterDispatchResult> {
-    if (task.signal?.aborted) return { ok: false, dispatched: false, failureType: "outage", rawResponse: { canceled: true } };
+    if (task.signal?.aborted) return { ok: false, dispatched: false, failureType: "unknown", rawResponse: { canceled: true } };
     try {
-      const result = await this.#runner.run(["-p", task.prompt, "--output-format", "json", "--model", this.#model], task.signal);
+      const result = await withProviderDeadline(
+        this.#timeoutMs,
+        signal => this.#runner.run(["-p", task.prompt, "--output-format", "json", "--model", this.#model], signal),
+        task.signal,
+      );
+      if (task.signal?.aborted) return { ok: false, dispatched: true, failureType: "unknown", rawResponse: { canceled: true } };
       if (result.exitCode !== 0) return { ok: false, dispatched: true, failureType: "outage", rawResponse: { exitCode: result.exitCode, stderr: (result.stderr ?? "").slice(0, 4000) } };
       let rawResponse: unknown = result.stdout.slice(0, 1_000_000);
       try { rawResponse = JSON.parse(result.stdout); } catch { /* Keep bounded plain-text output for CLI versions without JSON mode. */ }
       return { ok: true, dispatched: true, rawResponse, cost: 0, currency: "USD", executorCost: 0, executorCurrency: "USD" };
     } catch (error) {
+      if (task.signal?.aborted) return { ok: false, dispatched: true, failureType: "unknown", rawResponse: { canceled: true } };
       return { ok: false, dispatched: true, failureType: "outage", rawResponse: { error: error instanceof Error ? error.message : "Claude Code CLI execution failed" } };
     }
   }

@@ -37,15 +37,17 @@ export async function callXaiTts(input: {
   voiceId?: string;
   apiKey: string;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<{ ok: true; audio: string; mime: "audio/mpeg" } | { ok: false; error: string; status?: number; retryAfterHeader?: string | null }> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const voice_id = resolveXaiVoiceId(input.voiceId);
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
   let res: Response;
   try {
     res = await fetchImpl("https://api.x.ai/v1/tts", {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(20_000),
+      signal: requestSignal,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${input.apiKey}` },
       body: JSON.stringify({ text: input.text, voice_id, language: "en", output_format: { codec: "mp3" } }),
     });
@@ -56,9 +58,11 @@ export async function callXaiTts(input: {
   let bytes: Buffer | null;
   try {
     bytes = await readCappedBytes(res, 2_000_000);
-  } catch {
-    // The 2xx status line arrived: a body that breaks mid-read is an answered
-    // malformed reply, not a transport outage.
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) return { ok: false, error: "Voice timed out while reading audio. Nothing was played." };
+    // A non-timeout body failure is an answered malformed reply.
     bytes = null;
   }
   if (!bytes || bytes.length < 32) return { ok: false, error: "Voice returned audio that could not be played." };

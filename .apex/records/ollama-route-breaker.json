@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Apply the circuits argument to the local ollama route in routeSelectedModel so a paused local runner is refused before dispatch.",
+  "constraints": "Nemo/OpenRouter branch unchanged; a caller stop is not a breaker failure; a non-retryable local refusal closes a half-open trial.",
+  "sourceOfTruth": "src/lib/mind/provider-call.ts, src/lib/mind/model-route.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add breaker admission and settlement around the ollama fetch in routeSelectedModel using input.circuitKey ?? id.",
+  "acceptanceCriteria": [
+    "An open local-runner breaker refuses with zero fetches and dispatched false.",
+    "A 503 opens the breaker, cooldown recovery succeeds and closes it; a 400 refusal closes a half-open trial.",
+    "Existing provider call tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Wired circuitDecision/admit/success/failure around the ollama transport in routeSelectedModel and added two regression tests.",
+    "files": [
+      "src/lib/mind/provider-call.ts",
+      "src/lib/mind/model-route.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test model-route.test.ts -> 5 pass, 0 fail",
+    "Pre-fix proof: stash provider-call.ts -> 2 new tests fail (3 pass, 2 fail)",
+    "provider-call-stream/provider-receipt/provider-usage/provider-call suites -> 41 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local runner that keeps failing now pauses that owner's ollama route until the breaker cooldown; remote OpenRouter/Nemotron routing is unchanged."
+}

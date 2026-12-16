@@ -31,6 +31,22 @@ describe("owner-scoped MCP storage probe", () => {
       respond(401, { ok: false, error: "Sign in is required." })) as typeof fetch });
     assert.equal(result.code, "sign_in_required");
   });
+  it("cancels an oversized status stream before buffering JSON", async () => {
+    let reads = 0;
+    let canceled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 30_000 : 1));
+      },
+      cancel() { canceled = true; },
+    }, { highWaterMark: 0 });
+    const result = await checkMcpStorage({ fetchImpl: (async () => new Response(body, { status: 200 })) as typeof fetch });
+    assert.equal(result.code, "invalid_response");
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("reports a server error when network or decoding fails", async () => {
     const error = await checkMcpStorage({ fetchImpl: (async () => { throw new Error("offline"); }) as typeof fetch });
     assert.equal(error.code, "network_failure");

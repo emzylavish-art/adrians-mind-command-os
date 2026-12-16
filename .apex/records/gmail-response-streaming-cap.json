@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Gmail profile, message listing/detail, and send-receipt JSON responses must enforce the existing 500 KB limit during reads instead of buffering the entire response first.",
+  "constraints": "Preserve timeout-vs-shape circuit settlement, prevent send replay on ambiguous receipt outcomes, and do not expose private response bodies in user-facing errors.",
+  "sourceOfTruth": "src/lib/mind/fleet-gmail.ts; src/lib/mind/fleet-gmail.test.ts; docs/integrations/resilience.md.",
+  "scope": "Update the shared Gmail boundedJson parser to incrementally consume stream bytes with a 500 KB ceiling, reject oversized declared lengths, cancel as soon as the cap is crossed, and keep the existing text fallback for test-only response doubles.",
+  "acceptanceCriteria": [
+    "All Gmail JSON response phases use the 500 KB byte cap during consumption.",
+    "Oversized profile JSON is canceled and does not proceed to message/send dispatch.",
+    "Existing uncertain-send timeout handling, focused tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "Gmail boundedJson now counts actual bytes from the response stream, validates content-length early, cancels at the first over-cap chunk, and decodes before JSON parsing. No Gmail operations are replayed; oversized profile reads fail before any subsequent send. Added a synthetic oversized profile stream test and retained body-timeout breaker tests.",
+    "files": [
+      "src/lib/mind/fleet-gmail.ts",
+      "src/lib/mind/fleet-gmail.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/fleet-gmail.test.ts -> 16 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "A successful provider send followed by an oversized receipt remains unknown and is never replayed. An oversized profile/list/detail read is rejected without reporting a complete result."
+}

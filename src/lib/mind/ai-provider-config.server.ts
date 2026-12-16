@@ -15,7 +15,7 @@ import type { Sql } from "../db.ts";
 import { connectorTokenSecretStatus, encryptSecret, decryptSecret } from "./connectors/crypto.ts";
 import { isLocalHostname, isPrivateAddressLiteral, pinnedHttpFetch, resolveAndPinMcpHostname } from "./mcp/http-dns-pin.ts";
 import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, rankCatalogModels, normalizeCatalogModels, modelCompatibility, textModelBlockReason, type CatalogModelProfile, type ModelExecution, validCatalogModelId } from "./provider-catalog.ts";
-import { circuitDecision, type CircuitRegistry } from "./integration-resilience.ts";
+import { circuitDecision, circuitFailureStatus, sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 import { readAgentMessage, toProviderMessages, type AgentMessage, type AgentToolCall } from "./agent.ts";
 import { OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
 
@@ -322,6 +322,51 @@ export async function setAiProviderModel(userId: string, id: string, model: stri
   return updated ? { ok: true, provider: publicRow(updated) } : { ok: false, error: "Provider not found for this account." };
 }
 
+/** A local pre-network guard (invalid saved endpoint, refused hostname) never reached the provider. */
+function localProviderGuard(message: string) {
+  return Object.assign(new Error(message), { localGuard: true });
+}
+
+function isLocalProviderGuard(error: unknown): boolean {
+  return error instanceof Error && (error as Error & { localGuard?: boolean }).localGuard === true;
+}
+
+export async function readBoundedProviderResponseText(response: {
+  headers?: { get(name: string): string | null };
+  body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null;
+  text: () => Promise<string>;
+}, maxBytes = 8_000_000): Promise<string> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 32_000_000) throw new Error("Invalid provider response byte limit");
+  const reader = response.body?.getReader();
+  const contentLength = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("The provider response exceeded the allowed size.");
+  }
+  if (!reader) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) throw new Error("The provider response exceeded the allowed size.");
+    return text;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("The provider response exceeded the allowed size.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally { reader.releaseLock(); }
+}
+
 async function requestProvider(
   row: StoredProvider,
   path: string,
@@ -330,17 +375,18 @@ async function requestProvider(
   onDispatch?: () => void,
 ): Promise<{ status: number; text: string; requestId: string | null; retryAfter?: string | null; answer?: ParsedAnswer; receipt?: ProviderReceipt; observedModel?: string }> {
   const checked = baseUrl(row.base_url);
-  if (!checked.ok) throw new Error("The saved provider endpoint is not valid.");
+  if (!checked.ok) throw localProviderGuard("The saved provider endpoint is not valid.");
   const url = new URL(checked.value + "/" + path);
   const pin = await resolveAndPinMcpHostname(url.hostname);
-  if (!pin.ok) throw new Error("The provider hostname is not publicly reachable.");
+  if (!pin.ok) throw localProviderGuard("The provider hostname is not publicly reachable.");
   init.signal?.throwIfAborted();
   onDispatch?.();
+  const requestSignal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000);
   const response = await pinnedHttpFetch(url, pin.pinnedAddress, pin.hostname, {
     ...init,
     streamResponse: Boolean(stream),
     redirect: "manual",
-    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000),
+    signal: requestSignal,
   });
   if (stream && response.ok && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
     const protocol = url.hostname === "openrouter.ai" ? "openrouter" : stream.kind;
@@ -351,7 +397,7 @@ async function requestProvider(
       receipt = mergeProviderReceipt(receipt, readProviderReceipt(protocol, value, response.headers));
       const model = value.model ?? value.modelVersion;
       if (typeof model === "string" && model.trim()) observedModel = model.trim();
-    });
+    }, requestSignal);
     return { status: response.status, text: "", requestId: receipt.requestId, answer, receipt, observedModel };
   }
   // The status line arrived: a broken or oversize body is a shape defect, not an outage.
@@ -359,11 +405,15 @@ async function requestProvider(
   const answeredError = (message: string) => Object.assign(new Error(message), { answered: answeredStatus });
   let text = "";
   try {
-    text = await response.text();
-  } catch {
-    throw answeredError("The provider returned an unreadable response.");
+    text = await readBoundedProviderResponseText(response);
+  } catch (caught) {
+    // A body read aborted by our request deadline is still a transport outage;
+    // only other unreadable/oversize bodies count as provider shape defects.
+    if (caught instanceof Error && caught.name === "TimeoutError") throw caught;
+    throw answeredError(caught instanceof Error && caught.message.includes("exceeded the allowed size")
+      ? "The provider response exceeded the allowed size."
+      : "The provider returned an unreadable response.");
   }
-  if (text.length > 8_000_000) throw answeredError("The provider response exceeded the allowed size.");
   return { status: response.status, text, requestId: response.headers.get("x-request-id"), retryAfter: response.headers.get("retry-after") };
 }
 
@@ -386,17 +436,34 @@ export async function discoverAiModels(userId: string, id: string, deps: AiProvi
   if (!key) return { ok: false, stage: "catalogue", error: "The saved provider credential could not be decrypted.", provider: publicRow(row) };
   const canonical = canonicalProviderBase(row.base_url);
   const requestRow = canonical === row.base_url ? row : { ...row, base_url: canonical };
+  // Injected request stubs (tests) stay exempt; production uses the shared breaker.
+  const circuits = deps.circuits === undefined ? (deps.request ? null : sharedIntegrationCircuits) : deps.circuits;
+  const circuitKey = deps.circuitKey ?? ("owner:" + userId + ":discovery:" + id);
+  if (circuits) {
+    const decision = circuitDecision(circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+    if (!decision.allowed) {
+      return { ok: false, stage: "catalogue", error: "Model discovery is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (decision.retryAt ?? "the cooldown") + ".", provider: publicRow(row) };
+    }
+    circuits.admit(circuitKey);
+  }
   let status = row.status;
   let lastError = "";
   let models = asModels(row.models);
   let retryAt: string | null = null;
   let capabilities = readModelCapabilityRegistry(row.model_capabilities);
   let profiles = asProfiles(row.model_profiles);
+  let settleStatus: number | null = null;
+  let settleRetryAfter: string | null = null;
+  let answered = false;
+  let localGuard = false;
   try {
     const res = await (deps.request || requestProvider)(requestRow, "models", {
       method: "GET",
       headers: modelDiscoveryHeaders(providerWireProtocol(requestRow.base_url), key),
     });
+    settleStatus = res.status;
+    settleRetryAfter = res.retryAfter ?? null;
+    answered = true;
     if (res.status !== 200) {
       lastError = providerError(res.status);
       if ((res.status === 404 || res.status === 405) && models.length && row.status !== "credentials_rejected" && !["quota_or_rate_limited", "billing_required", "rate_limited"].includes(row.status)) {
@@ -421,9 +488,21 @@ export async function discoverAiModels(userId: string, id: string, deps: AiProvi
         lastError = models.length ? "No models were listed. You can try the saved model manually." : "The API did not expose a compatible model catalogue.";
       }
     }
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) answered = true;
+    if (isLocalProviderGuard(caught)) localGuard = true;
     if (status !== "credentials_rejected" && !["quota_or_rate_limited", "billing_required", "rate_limited"].includes(status)) status = "unavailable";
     lastError = "Model discovery could not complete. Check the connection and refresh.";
+  }
+  if (circuits) {
+    // Only transport failures (no status) and 408/429/5xx are outages. A
+    // non-retryable refusal (401/403/404) or a malformed 2xx body still means
+    // the provider answered, so a half-open trial resolves instead of leaking.
+    // A local pre-network guard (invalid saved endpoint, refused hostname)
+    // never reached the provider either, so it releases the lease too.
+    const upstreamOutage = settleStatus !== null ? circuitFailureStatus(settleStatus) : !answered && !localGuard;
+    if (upstreamOutage) circuits.failure(circuitKey, { status: settleStatus, retryAfterHeader: settleStatus === 429 ? settleRetryAfter : null });
+    else circuits.success(circuitKey);
   }
   const defaultModel = preserveProviderModel(row.default_model, models).model;
   if (defaultModel && !models.includes(defaultModel) && status === "catalogued") lastError = "The selected default model is no longer listed. It was preserved; choose a replacement explicitly before using that selection.";
@@ -583,13 +662,21 @@ export async function executeCustomAgentRound(
     }
     deps.circuits.admit(circuitKey);
   }
+  // A local dispatch-record failure before any request leaves this process is
+  // not an upstream outage: the catch releases the admitted breaker lease.
+  let localDispatchRefusal = false;
+  const markAgentDispatch = () => {
+    try { deps.onDispatch?.(); }
+    catch { localDispatchRefusal = true; throw new Error("The dispatch could not be recorded locally."); }
+    dispatched = true;
+  };
   try {
     const result = await (deps.request || requestProvider)(row, "chat/completions", {
       method: "POST",
       headers: { authorization: "Bearer " + key, "content-type": "application/json" },
       body: JSON.stringify(payload),
       signal,
-    }, undefined, () => { dispatched = true; deps.onDispatch?.(); });
+    }, undefined, markAgentDispatch);
     if (result.status < 200 || result.status >= 300) {
       if (deps.circuits) {
         const outage = result.status === 408 || result.status === 429 || result.status >= 500;
@@ -633,11 +720,19 @@ export async function executeCustomAgentRound(
       requestId: result.requestId ?? receipt.requestId ?? null, usage: receipt.usage ?? null, dispatched: true,
     };
   } catch (caught) {
+    if (localDispatchRefusal) {
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return { ok: false, error: "The dispatch could not be recorded locally. Nothing was sent.", dispatched: false };
+    }
     if (deps.circuits) {
       // A caller-owned cancel (not our own deadline) is not an upstream outage.
       if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
+      else if (isLocalProviderGuard(caught)) deps.circuits.success(circuitKey);
       else if (signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) deps.circuits.success(circuitKey);
       else deps.circuits.failure(circuitKey, { status: null });
+    }
+    if (isLocalProviderGuard(caught)) {
+      return { ok: false, error: caught instanceof Error ? caught.message : "The saved provider endpoint is not usable. Nothing was sent.", dispatched: false };
     }
     return { ok: false, error: "The saved provider connection could not complete this request. No other provider was substituted.", dispatched };
   }
@@ -656,7 +751,14 @@ export async function executeCustomChat(
   let dispatched = false;
   const execution = () => ({ dispatched, requestedModel: selection.model, executionLocation: "hosted" as const });
   if (!userId?.trim()) return { ...execution(), ok: false, error: "Sign in is required." };
-  const mark = () => { dispatched = true; deps.onDispatch?.(); };
+  let localDispatchRefusal = false;
+  // A local dispatch-record failure before any request leaves this process is
+  // not an upstream outage: the catch releases the admitted breaker lease.
+  const mark = () => {
+    try { deps.onDispatch?.(); }
+    catch { localDispatchRefusal = true; throw new Error("The dispatch could not be recorded locally."); }
+    dispatched = true;
+  };
   const sql = await providerSql(deps);
   const row = (await rows(sql, userId)).find((item) => item.id === selection.id);
   if (!row) return { ...execution(), ok: false, error: "Custom provider is not saved for this account." };
@@ -685,7 +787,16 @@ export async function executeCustomChat(
     // Post-admission local guards never reached the provider: release any half-open trial lease.
     if (freeOpenRouter && !isOpenRouterFreeModel(selection.model)) { if (deps.circuits) deps.circuits.success(circuitKey); return { ...execution(), ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED }; }
     if (deps.options?.images?.length || messages.some(message => message.images?.length)) { const imageReason = imageCapabilityBlockReason(publicRow(row).host, selection.model, row.model_capabilities); if (imageReason) { if (deps.circuits) deps.circuits.success(circuitKey); return { ...execution(), ok: false, error: imageReason }; } }
-    const request = buildProviderChatRequest(kind, key, selection.model, messages, freeOpenRouter, { ...deps.options, stream: Boolean(deps.onDelta) });
+    let request: ReturnType<typeof buildProviderChatRequest>;
+    try {
+      request = buildProviderChatRequest(kind, key, selection.model, messages, freeOpenRouter, { ...deps.options, stream: Boolean(deps.onDelta) });
+    } catch (error) {
+      // The request could not be built locally (attachment validation, token
+      // budget): nothing reached the provider, so release the admitted trial
+      // instead of recording an outage.
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return { ...execution(), ok: false, error: error instanceof Error ? error.message : "The request could not be built. Nothing was sent." };
+    }
     const res = await (deps.request || requestProvider)(row, request.path, {
       method: "POST",
       headers: request.headers,
@@ -694,7 +805,9 @@ export async function executeCustomChat(
     }, deps.onDelta ? { kind, onDelta: deps.onDelta } : undefined, mark);
     let payload: Record<string, unknown> | null = null;
     try { const value: unknown = JSON.parse(res.text); if (value && typeof value === "object" && !Array.isArray(value)) payload = value as Record<string, unknown>; } catch { /* Stream receipts and HTTP headers can still carry observed usage. */ }
-    if (!dispatched) mark(); // Injected transports may return an HTTP receipt directly.
+    // Injected transports may return an HTTP receipt directly. The response is
+    // already in hand, so a local accounting throw here cannot un-send it.
+    if (!dispatched) { dispatched = true; try { deps.onDispatch?.(); } catch { /* post-answer bookkeeping is not an outage */ } }
     const receipt = res.receipt ?? readProviderReceipt(freeOpenRouter ? "openrouter" : kind, payload);
     const observedModel = res.observedModel ?? payload?.model ?? payload?.modelVersion;
     const evidence = { ...execution(), ...receipt, requestId: res.requestId ?? receipt.requestId, provider: row.label,
@@ -720,8 +833,10 @@ export async function executeCustomChat(
     const parsed = res.answer || parseProviderText(kind, res.text);
     if (parsed.ok && !res.answer && deps.onDelta) deps.onDelta(parsed.text);
     if (!parsed.ok) {
-      // A 2xx without a usable answer is a shape defect, not an outage.
-      if (deps.circuits) deps.circuits.success(circuitKey);
+      // An incomplete stream caused by the request deadline is a transport
+      // outage; other unusable 2xx answers remain answered shape defects.
+      if (parsed.timedOut) deps.circuits?.failure(circuitKey, { status: null });
+      else deps.circuits?.success(circuitKey);
       await record("failed", "Provider answer unavailable.");
       return { ...evidence, ...parsed };
     }
@@ -734,10 +849,18 @@ export async function executeCustomChat(
       delivery: res.answer ? "streamed" : "buffered", requestId: res.requestId ?? receipt.requestId, usage: receipt.usage ?? parsed.usage,
     };
   } catch (caught) {
+    if (localDispatchRefusal) {
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return { ...execution(), ok: false, error: "The dispatch could not be recorded locally. Nothing was sent." };
+    }
     if (deps.circuits) {
       if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
+      else if (isLocalProviderGuard(caught)) deps.circuits.success(circuitKey);
       else if (signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) deps.circuits.success(circuitKey);
       else deps.circuits.failure(circuitKey, { status: null });
+    }
+    if (isLocalProviderGuard(caught)) {
+      return { ...execution(), ok: false, error: caught instanceof Error ? caught.message : "The saved provider endpoint is not usable. Nothing was sent." };
     }
     return { ...execution(), ok: false, error: "The provider could not be reached or returned an unreadable response." };
   }

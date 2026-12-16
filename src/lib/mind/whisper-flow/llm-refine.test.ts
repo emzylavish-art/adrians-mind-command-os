@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { acceptPolishedText, dictationRefineCircuitKey, polishDictationWithXai, WHISPER_FLOW_LLM_REFINE_SYSTEM } from "./llm-refine.ts";
+import { acceptPolishedText, dictationRefineCircuitKey, MAX_REFINE_RESPONSE_BYTES, polishDictationWithXai, WHISPER_FLOW_LLM_REFINE_SYSTEM } from "./llm-refine.ts";
 import { CircuitRegistry } from "../integration-resilience.ts";
 
 describe("whisper-flow llm refine", () => {
@@ -108,5 +108,67 @@ describe("dictation refinement half-open trial resolution", () => {
     });
     assert.equal(refused.ok, false);
     assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "closed", "a 404 refusal is a live provider answer");
+  });
+});
+
+it("cancels oversized xAI refinement bodies and keeps local refinement without outage", async () => {
+  let clock = 21_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const fail = () => polishDictationWithXai({ text: "hello there", apiKey: "synthetic-key", circuits,
+    fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch });
+  await fail();
+  assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open");
+  clock += 5_000;
+  let reads = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? MAX_REFINE_RESPONSE_BYTES : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  const result = await polishDictationWithXai({ text: "hello there", apiKey: "synthetic-key", circuits,
+    fetchImpl: (async () => new Response(stream, { status: 200 })) as typeof fetch });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.match(result.error, /size limit.*Local refinement was kept/i);
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+  assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "closed", "oversized 2xx is an answered shape defect");
+});
+
+describe("llm-refine body-read timeout", () => {
+  it("records an outage when the 2xx body read is aborted by the request deadline", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 14_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const fail = () => polishDictationWithXai({
+      text: "hello there", apiKey: "synthetic-key", circuits,
+      fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch,
+    });
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    await fail();
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open");
+    clock += 5_000;
+    const result = await polishDictationWithXai({ text: "hello there", apiKey: "synthetic-key", circuits, fetchImpl: timedOut });
+    assert.equal(result.ok, false);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open", "a body-read timeout must stay an outage");
+
+    clock = Date.parse(circuits.snapshot(dictationRefineCircuitKey)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    const normalizedAbort = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const normalized = await polishDictationWithXai({ text: "hello there", apiKey: "synthetic-key", circuits, fetchImpl: normalizedAbort, signal: controller.signal });
+    assert.equal(normalized.ok, false);
+    if (!normalized.ok) assert.match(normalized.error, /timed out/i);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open", "normalized timeout must reopen the half-open refinement circuit");
   });
 });

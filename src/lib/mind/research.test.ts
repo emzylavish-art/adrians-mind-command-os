@@ -8,6 +8,7 @@ import {
   performDeepResearch,
   performSearch,
   planDeepQueries,
+  readBoundedSearchResponse,
   runResearch,
   SEARCH_TIMEOUT_REPLY,
   searchConfigError,
@@ -16,6 +17,22 @@ import {
 } from "./research.ts";
 
 describe("research gate", () => {
+  it("bounds search response bytes while streaming and cancels the oversized remainder", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 2 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(40_000));
+      },
+      cancel() { canceled = true; },
+    });
+    await assert.rejects(readBoundedSearchResponse(new Response(stream), 2), /exceeded the configured size limit/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("refuses a query without searching or citing", () => {
     const result = runResearch("Toledo Bend waterfront");
     assert.equal(result.ok, false);
@@ -320,5 +337,26 @@ describe("owner-stopped research search trials", () => {
     });
     assert.equal(stopped.ok, false);
     assert.equal(circuits.snapshot(key)?.state, "closed", "an owner stop is not an upstream outage");
+  });
+});
+
+describe("research search body-read deadline", () => {
+  it("records an upstream failure when the configured search body read times out during a half-open trial", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 2_700_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-r4:research:configured";
+    const base = { query: "weather", endpoint: "https://search.example.test/query", key: "fixture-key", circuits, circuitKey: key };
+    await performSearch({ ...base, fetchImpl: (async () => new Response("", { status: 503 })) as unknown as typeof fetch });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const timedOutBody = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => { throw new DOMException("The operation timed out", "TimeoutError"); },
+    })) as unknown as typeof fetch;
+    const result = await performSearch({ ...base, fetchImpl: timedOutBody });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /timed out/i);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout is an upstream outage, not a lease left held");
   });
 });

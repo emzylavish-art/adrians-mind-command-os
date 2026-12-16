@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Google Drive listing and file-download successful responses whose JSON or bounded-byte reads normalize a deadline abort into another error type must still count as timeout outages when the effective request signal carries TimeoutError.",
+  "constraints": "Direct TimeoutError, oversize body, ordinary malformed/non-timeout body, and existing auth refusal semantics remain unchanged. Preserve Drive byte limits and no-replay behavior.",
+  "sourceOfTruth": "src/lib/mind/media/cloud/drive.ts listGoogleDriveFiles and fetchGoogleDriveFile; src/lib/mind/media/cloud/connection.test.ts; docs/integrations/resilience.md.",
+  "scope": "Add optional caller signal to Drive list/download requests, compose it with existing request-specific timeouts, and classify JSON/bounded-byte read failures using the caught error plus effective TimeoutError signal reason; extend half-open tests for both operations.",
+  "acceptanceCriteria": [
+    "Normalized JSON TypeError with TimeoutError signal reason reopens the half-open listing circuit.",
+    "Normalized file-body TypeError with TimeoutError signal reason reopens the half-open download circuit.",
+    "Direct timeouts, malformed 2xx responses, focused cloud connection tests, and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "Drive list and download input types accept optional AbortSignal, each composed with the existing 15- or 30-second deadline and passed to fetch. A shared timeout classifier checks both direct TimeoutError and effective signal reason; listing JSON and capped download read catches use it. Added normalized-abort half-open cases alongside existing direct TimeoutError tests.",
+    "files": [
+      "src/lib/mind/media/cloud/drive.ts",
+      "src/lib/mind/media/cloud/connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/media/cloud/connection.test.ts -> 14 pass, 0 fail",
+    "Pre-fix proof: restore prior drive.ts -> normalized listing timeout fails with circuit closed (0 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Caller signal support is additive; byte ceilings and caller-specified cancellation behavior stay intact. No retry is introduced for completed or ambiguous download attempts."
+}

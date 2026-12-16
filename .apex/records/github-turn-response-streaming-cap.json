@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "GitHub turn actions return bounded repository, file-content, and commit metadata; provider responses must be limited while streaming and before JSON parsing.",
+  "constraints": "Keep read actions read-only, require exact revisions for writes, preserve safe non-2xx messages, and do not retry or infer a second operation from a response.",
+  "sourceOfTruth": "src/lib/mind/github-turn.ts; src/lib/mind/github-turn.test.ts; src/lib/mind/mcp/http-body.ts; docs/integrations/resilience.md.",
+  "scope": "Cancel unparsed non-2xx bodies and cap successful GitHub JSON responses at 64 KB during reads, sufficient for the 24 KB text file limit plus base64 and metadata.",
+  "acceptanceCriteria": [
+    "Successful GitHub repository/file/commit responses are capped at 64 KB actual bytes before parsing.",
+    "Oversized responses cancel before parsing, and non-2xx bodies are canceled without being consumed.",
+    "Focused GitHub-turn tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "runGithubAction now cancels response bodies for non-2xx replies and uses readCappedBody with a 64 KB limit before parsing successful JSON. Added an overflow/cancellation regression for repository metadata; existing read/update and conflict behavior stays intact.",
+    "files": [
+      "src/lib/mind/github-turn.ts",
+      "src/lib/mind/github-turn.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/github-turn.test.ts -> 4 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "The response cap aligns with the current maximum GitHub text-file size and 30-item repository page. If those limits change, retain explicit bounded pagination and content-length validation."
+}

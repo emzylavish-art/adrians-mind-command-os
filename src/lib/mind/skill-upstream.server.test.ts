@@ -58,6 +58,29 @@ test("GitHub skill source is pinned to exact commit, size-limited, licensed and 
   assert.ok(result.sourceUrl.includes("/blob/" + commit + "/"));
 });
 
+test("cancels an oversized GitHub skill metadata stream before materializing it", async () => {
+  let reads = 0;
+  let canceled = false;
+  const request = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers(),
+    body: new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 1_000_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(16_000));
+      },
+      cancel() { canceled = true; },
+    }),
+    text: async () => "{}",
+  });
+  const result = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request });
+  assert.equal(result.ok, false);
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+});
+
 test("unchanged pinned commit is acknowledged without downloading content", async () => {
   const f = fixture();
   const result = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md", knownCommit: commit }, { request: f.request });
@@ -213,4 +236,29 @@ test("malformed 2xx skill metadata and a broken 2xx body resolve a half-open tri
   });
   assert.equal(broken.ok, false);
   assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "closed", "a 2xx whose body broke is not an outage");
+});
+
+test("a transport throw or timeout on a skill-source read opens the breaker instead of resolving as success", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { SKILL_SOURCE_CIRCUIT_KEY } = await import("./skill-upstream.server.ts");
+  let clock = 5_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const repo = { repository: "example/skills", path: "agent/SKILL.md" };
+  // No HTTP status line arrived: a socket error is a GitHub outage and must trip the breaker,
+  // not be released as a trial success by the finally block.
+  const socket = await inspectPublicGitHubSkillSource(repo, {
+    circuits,
+    request: async () => { throw new Error("socket hang up"); },
+  });
+  assert.equal(socket.ok, false);
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "open", "a transport throw is an outage");
+  // After the cooldown, another transport failure (connection refused) must
+  // re-open the breaker instead of being released as a half-open trial success.
+  clock += 6_000;
+  const refused = await inspectPublicGitHubSkillSource(repo, {
+    circuits,
+    request: async () => { throw Object.assign(new Error("connect ECONNREFUSED 140.82.121.6:443"), { code: "ECONNREFUSED" }); },
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "open", "repeated transport throws keep the breaker open");
 });

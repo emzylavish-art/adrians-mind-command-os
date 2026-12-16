@@ -308,3 +308,9 @@ test("cloud session secrets are not stored in the browser control receipts", asy
   assert.ok(!rows[0].ws_endpoint_enc.includes("connect.hyperbrowser.ai"));
   assert.ok(!rows[0].live_url_enc.includes("do-not-return-session-token"));
 });
+
+test("Hyperbrowser body-read timeout propagates unmarked for managed-browser breaker failure", async () => {
+  const source = await readFile(new URL("./hyperbrowser-cloud.server.ts", import.meta.url), "utf8");
+  assert.match(source, /catch \(caught\) \{\s*\/\/ A deadline timeout remains a transport outage[\s\S]*?if \(caught instanceof Error && caught.name === "TimeoutError"\) throw caught;/,
+    "the pinned Hyperbrowser body reader must not wrap its deadline as answered malformed data");
+});

@@ -135,8 +135,15 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
   const target = input.action === "start" ? managedBrowserUrl(body.target) : null;
   if (input.action === "start" && (body.approved !== true || !target || (!options.allowOwnerApprovedOrigins && !options.origins.has(target.origin)))) return deny(error(400, "Review and approve a supported HTTPS website."));
   const canRunWhileHalted = input.action === "stop" || input.action === "recover";
-  if (!canRunWhileHalted && (await (options.localHalt ?? readHaltState)(owner)) !== "off") return deny(error(409, "Emergency control must be clear before browsing."));
-  const claim = await sql.transaction(async tx => {
+  let haltedNow: Awaited<ReturnType<typeof readHaltState>> | "unavailable" = "unavailable";
+  try { haltedNow = await (options.localHalt ?? readHaltState)(owner); }
+  catch {
+    // A local halt-state read failure never reached the worker: release the trial lease.
+    recordLocalGuard();
+    return error(503, "Emergency control could not be verified before browsing. Nothing was sent.");
+  }
+  if (!canRunWhileHalted && haltedNow !== "off") return deny(error(409, "Emergency control must be clear before browsing."));
+  const claimBrowserTransaction = () => sql.transaction!(async tx => {
     // The account control row gates first use and serializes all browser claims.
     await tx.query("insert into mind_control(user_id,halted) values($1,false) on conflict do nothing", [owner]);
     const [control] = await tx.query<{ halted: boolean }>("select halted from mind_control where user_id=$1 for update", [owner]);
@@ -183,6 +190,13 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
     await tx.query("update mind_managed_browser_control set pending=$3,pending_at=now(),revision=revision+1 where user_id=$1 and session_id=$2", [owner, id, claimToken]);
     return { row, claimToken, halted: control?.halted !== false } as const;
   });
+  let claim: Awaited<ReturnType<typeof claimBrowserTransaction>>;
+  try { claim = await claimBrowserTransaction(); }
+  catch {
+    // A local claim transaction failure never reached the worker: release the trial lease.
+    recordLocalGuard();
+    return error(503, "Browser session state could not be saved. Nothing was sent.");
+  }
   if (claim.failure) { recordLocalGuard(); return claim.failure; }
   const { row, claimToken } = claim;
   let phase: BrowserPhase = "uncertain";

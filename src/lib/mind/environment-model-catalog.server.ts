@@ -12,6 +12,7 @@ export type EnvironmentCatalogDeps = {
   sql?: Sql;
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
   now?: () => number;
   /** Optional circuit registry; a breaker pauses repeated failed discovery refreshes. */
   circuits?: CircuitRegistry;
@@ -54,11 +55,28 @@ export async function listEnvironmentModelCatalogs(ownerId: string, deps: Enviro
   });
 }
 
-async function readBoundedJson(response: Response): Promise<Record<string, unknown>> {
+async function readBoundedJson(response: Response, signal?: AbortSignal): Promise<Record<string, unknown>> {
   if (!response.body) throw new Error("empty");
   const reader = response.body.getReader(), decoder = new TextDecoder(); let raw = "", bytes = 0;
   try {
-    for (;;) { const next = await reader.read(); if (next.done) break; bytes += next.value.byteLength; if (bytes > 8_000_000) throw new Error("size"); raw += decoder.decode(next.value, { stream: true }); }
+    for (;;) {
+      let next: ReadableStreamReadResult<Uint8Array>;
+      try {
+        next = await reader.read();
+      } catch (caught) {
+        // A body read interrupted by our own deadline abort is an upstream
+        // timeout, not an answered malformed reply: tag it so the breaker
+        // records an outage instead of resolving as success on the 2xx line.
+        const name = caught && typeof caught === "object" && "name" in caught ? String((caught as { name?: unknown }).name) : "";
+        const timeoutSignal = signal?.aborted === true && signal.reason instanceof Error && signal.reason.name === "TimeoutError";
+        if (name === "TimeoutError" || name === "AbortError" || timeoutSignal) throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
+        throw caught;
+      }
+      if (next.done) break;
+      bytes += next.value.byteLength;
+      if (bytes > 8_000_000) throw new Error("size");
+      raw += decoder.decode(next.value, { stream: true });
+    }
     raw += decoder.decode(); const value: unknown = JSON.parse(raw);
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("shape");
     return value as Record<string, unknown>;
@@ -92,6 +110,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
   // True once a provider response returned 2xx: a later shape/size/pagination
   // defect is the provider answering badly, not an unreachable destination.
   let answeredOk = false;
+  let bodyTimedOut = false;
   try {
     const url = new URL(provider === "ollama" ? target.base + "/api/tags" : target.base + (provider === "grok" ? "/language-models" : "/models"));
     if (provider === "gemini") url.searchParams.set("pageSize", "1000");
@@ -99,14 +118,15 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
     const seenPages = new Set<string>();
     for (let page = 0; page < 8; page++) {
       if (seenPages.has(url.href)) throw new Error("pagination"); seenPages.add(url.href);
-      const response = await (deps.fetchImpl ?? fetch)(url.href, { method: "GET", headers: provider === "ollama" ? {} : modelDiscoveryHeaders(providerWireProtocol(target.base), target.key), redirect: "manual", signal: AbortSignal.timeout(15_000) });
+      const requestSignal = deps.signal ? AbortSignal.any([deps.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
+      const response = await (deps.fetchImpl ?? fetch)(url.href, { method: "GET", headers: provider === "ollama" ? {} : modelDiscoveryHeaders(providerWireProtocol(target.base), target.key), redirect: "manual", signal: requestSignal });
       if (!response.ok) {
         const failure = new Error(`http:${response.status}`) as Error & { retryAfterHeader?: string | null };
         failure.retryAfterHeader = response.status === 429 ? response.headers?.get("retry-after") ?? null : null;
         throw failure;
       }
       answeredOk = true;
-      const payload = await readBoundedJson(response);
+      const payload = await readBoundedJson(response, requestSignal);
       const listed = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.models) ? payload.models : null;
       if (!listed) throw new Error("shape");
       for (const raw of listed) {
@@ -130,6 +150,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
     }
   } catch (caught) {
     state = "unavailable"; entries = [];
+    bodyTimedOut = caught instanceof Error && caught.name === "TimeoutError";
     const status = caught instanceof Error && /^http:\d{3}$/.test(caught.message) ? Number(caught.message.slice(5)) : null;
     discoveryStatus = status;
     discoveryRetryAfter = caught instanceof Error && "retryAfterHeader" in caught ? (caught as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
@@ -141,7 +162,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
     // means the provider answered, so a half-open trial resolves rather than
     // staying leased.
     const upstreamOutage = discoveryStatus === null
-      ? !answeredOk // a transport throw is an outage; a bad 2xx body is not
+      ? (bodyTimedOut || !answeredOk) // a transport throw or a body-read timeout is an outage; a bad 2xx body is not
       : discoveryStatus === 429 || discoveryStatus === 408 || discoveryStatus >= 500;
     if (state === "catalogued") deps.circuits.success(circuitKey);
     else if (upstreamOutage) deps.circuits.failure(circuitKey, { status: discoveryStatus, retryAfterHeader: discoveryRetryAfter });

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a locally thrown onDispatch marker in createVoiceUsageTracker from being journaled as a sent provider dispatch when no transport call happened.",
+  "constraints": "Real transport failures, timeouts and provider responses keep their existing dispatched/unconfirmed ledger receipts; no audio, prompt or secret enters the ledger; the marker throw still propagates to the caller.",
+  "sourceOfTruth": "src/lib/mind/voice/usage.server.ts, src/lib/mind/voice/usage.test.ts, docs/integrations/resilience.md.",
+  "scope": "Move onDispatch out of the transport try in createVoiceUsageTracker's fetch wrapper so a marker throw propagates before the transport and before the sent receipt is written.",
+  "acceptanceCriteria": [
+    "A throwing onDispatch propagates and never calls the injected transport.",
+    "The usage ledger keeps only the initial receipt with dispatched:false and providerDispatch:not_sent.",
+    "Real transport failures still record dispatched:true with providerDispatch sent/unknown and outcome unconfirmed.",
+    "Existing voice usage, stage receipt, budget, circuit, transcription policy and client-secret tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Separated the onDispatch marker call from the transport try in the voice usage fetch wrapper and added a regression test against createVoiceUsageTracker with an injected record/fetchImpl.",
+    "files": [
+      "src/lib/mind/voice/usage.server.ts",
+      "src/lib/mind/voice/usage.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test voice/usage.test.ts -> 9 pass, 0 fail",
+    "Pre-fix proof: stash voice/usage.server.ts -> new test fails (8 pass, 1 fail)",
+    "node --experimental-strip-types --test voice/stage-receipts.test.ts voice/http-budget.test.ts voice/stage-circuit.test.ts voice/call-circuit.test.ts voice/transcription-policy.test.ts voice/client-secret.test.ts -> 44 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local dispatch marker failure now leaves the attempt journaled as not sent and propagates instead of claiming a sent dispatch; a transport failure immediately after a successful marker is unchanged."
+}

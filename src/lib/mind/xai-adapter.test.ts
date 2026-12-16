@@ -243,3 +243,62 @@ describe("xAI adapter half-open trials resolve on client refusals", () => {
   assert.equal(circuits.snapshot("xai:chat")?.state, "closed", "a 400 refusal is a live xAI answer, not an outage");
   });
 });
+
+describe("xAI adapter body-read timeout", () => {
+  it("records an outage when the chat body read is aborted by the request deadline", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 33_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE };
+    const key = "owner:bodyslow:grok";
+    const failing = (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch;
+    await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: key, maxRetries: 0 });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    // The 2xx status line arrived but the body read threw the request deadline's TimeoutError.
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    const reply = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: timedOut, circuits, circuitKey: key, maxRetries: 0 });
+    assert.equal(reply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+  });
+
+  it("still closes a half-open chat trial on a malformed 2xx body", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 34_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE };
+    const key = "owner:bodyshape:grok";
+    const failing = (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch;
+    await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: key, maxRetries: 0 });
+    clock += 5_000;
+    const malformed = (async () => new Response("not json at all", { status: 200 })) as typeof fetch;
+    const reply = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: malformed, circuits, circuitKey: key, maxRetries: 0 });
+    assert.equal(reply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed 2xx body is a shape defect, not an outage");
+  });
+});
+
+describe("xAI adapter model list body-read timeout", () => {
+  it("records an outage when the models body read is aborted by the request deadline", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { listXaiModels } = await import("./xai-adapter.ts");
+    let clock = 35_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE, XAI_MANAGEMENT_KEY: "xai-management-fixture" };
+    const key = "owner:models-timeout:grok";
+    const failing = (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch;
+    await listXaiModels({ env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers({ "x-request-id": "req-timeout" }),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    const reply = await listXaiModels({ env, skipSecretsFile: true, fetchImpl: timedOut, circuits, circuitKey: key });
+    assert.equal(reply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+  });
+});

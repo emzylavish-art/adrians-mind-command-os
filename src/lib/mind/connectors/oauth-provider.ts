@@ -50,8 +50,44 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<{
   status: number;
   json: () => Promise<unknown>;
   text: () => Promise<string>;
+  body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null;
   headers?: { get(name: string): string | null };
 }>;
+
+export const MAX_OAUTH_JSON_BYTES = 128_000;
+
+/** OAuth token/revocation payloads are small; cap them before JSON parsing or token handling. */
+export async function readBoundedOAuthJson(response: Awaited<ReturnType<FetchLike>>): Promise<unknown> {
+  const reader = response.body?.getReader();
+  const length = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(length) && length > MAX_OAUTH_JSON_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("OAuth response exceeded the configured size limit.");
+  }
+  if (!reader) {
+    if (response.body === undefined) return response.json();
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_OAUTH_JSON_BYTES) throw new Error("OAuth response exceeded the configured size limit.");
+    return JSON.parse(text) as unknown;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_OAUTH_JSON_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("OAuth response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join("")) as unknown;
+  } finally { reader.releaseLock(); }
+}
 
 export type TokenAuthStyle = "basic" | "body" | "basic_and_body" | "public";
 export type RevokeStyle = "none" | "notion_basic" | "form_token" | "github_basic" | "slack_auth_revoke";
@@ -196,6 +232,7 @@ export async function exchangeAuthorizationCode(
     env?: OAuthProviderEnv;
     fetch?: FetchLike;
     circuits?: CircuitRegistry | null;
+    signal?: AbortSignal;
   },
 ): Promise<{ ok: true; public: ConnectionPublic } | { ok: false; error: string }> {
   const env = input.env ?? provider.readEnv();
@@ -251,19 +288,31 @@ export async function exchangeAuthorizationCode(
     return { ok: false, error: `${name} token endpoint is paused after repeated upstream failures. Nothing was stored. Try again explicitly after ${admitted.retryAt ?? "the cooldown"}.` };
   }
   let response: Awaited<ReturnType<FetchLike>>;
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
   try {
-    response = await fetchImpl(env.tokenUrl, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers, body });
+    response = await fetchImpl(env.tokenUrl, { method: "POST", redirect: "error", signal: requestSignal, headers, body });
   } catch {
     circuits?.failure(circuitKey, { status: null });
     return { ok: false, error: `${name} token endpoint could not be reached. Nothing was stored.` };
   }
-  let json = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  let json: Record<string, unknown> | null = null;
+  let bodyTimedOut = false;
+  try {
+    json = await readBoundedOAuthJson(response) as Record<string, unknown> | null;
+  } catch (caught) {
+    bodyTimedOut = response.ok && ((caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError"));
+  }
   if (json && provider.normalizeTokenJson) {
     json = provider.normalizeTokenJson(json);
   }
   if (!response.ok || !json || typeof json.access_token !== "string") {
     if (circuits) {
-      if (response.status === 429 || response.status >= 500 || response.status === 408) {
+      if (bodyTimedOut) {
+        // The 2xx status arrived but our own 15 s deadline aborted the body
+        // read: an upstream timeout, so record a failure instead of success.
+        circuits.failure(circuitKey, { status: null });
+      } else if (response.status === 429 || response.status >= 500 || response.status === 408) {
         circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
       } else if (response.ok) {
         // A 2xx with a missing/unparseable token body is a malformed answer, not
@@ -507,7 +556,16 @@ export async function revocationSucceeded(style: RevokeStyle, response: Awaited<
   if (style === "github_basic") return response.status === 204;
   if (style === "form_token" || style === "notion_basic") return response.status === 200;
   if (style === "slack_auth_revoke") {
-    const result = await response.json().catch(() => null) as { ok?: unknown; revoked?: unknown } | null;
+    let result: { ok?: unknown; revoked?: unknown } | null = null;
+    try {
+      result = await readBoundedOAuthJson(response) as { ok?: unknown; revoked?: unknown } | null;
+    } catch (caught) {
+      if (response.ok && caught instanceof Error && caught.name === "TimeoutError") {
+        // Our own 10 s deadline aborted the revoke body read: an upstream
+        // timeout, so surface it for the caller's breaker as an outage.
+        throw caught;
+      }
+    }
     return response.status === 200 && result?.ok === true && result.revoked === true;
   }
   return false;

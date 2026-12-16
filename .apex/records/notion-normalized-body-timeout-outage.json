@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "A successful Notion response whose body reader normalizes a deadline abort into another Error type must still count as a transport outage when the request signal reason is TimeoutError.",
+  "constraints": "Only 2xx body reads with timeout identity are outages; ordinary unreadable 2xx responses continue to resolve half-open trials as answered. Existing direct TimeoutError handling remains.",
+  "sourceOfTruth": "src/lib/mind/mcp/tools.ts notionApi and notionReadPage; src/lib/mind/mcp/tools.test.ts; docs/integrations/resilience.md.",
+  "scope": "Retain the effective request signal through Notion body parsing, inspect its abort reason in the body-read catch, expose optional cancellation signal for trusted callers, and test a normalized TypeError with TimeoutError signal reason.",
+  "acceptanceCriteria": [
+    "A normalized TypeError after 2xx while the request signal reason is TimeoutError reopens the half-open Notion circuit.",
+    "An unreadable non-timeout 2xx remains an answered response and resolves the trial successfully.",
+    "Notion tool tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "notionApi now retains the effective request signal and classifies a failed successful-response JSON read as bodyTimedOut if either the caught error is TimeoutError or the request signal was aborted with TimeoutError. notionReadPage forwards an optional signal for scoped callers. Added a half-open regression test that first fails with 503, then aborts with TimeoutError while its body reader throws normalized TypeError.",
+    "files": [
+      "src/lib/mind/mcp/tools.ts",
+      "src/lib/mind/mcp/tools.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/mcp/tools.test.ts -> 18 pass, 0 fail",
+    "Pre-fix proof: stash tools.ts -> normalized body-abort test not ok (17 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Callers that do not supply a signal retain the existing 15-second timeout behavior; this change only preserves timeout identity during body consumption."
+}

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a locally thrown onDispatch callback from being reported as an upstream transport failure in custom-connection send().",
+  "constraints": "Real transport errors, timeouts, 3xx/4xx/5xx answers and authorization refusals keep their existing breaker settlement and messages; the request is never sent after a callback throw.",
+  "sourceOfTruth": "src/lib/mind/custom-connection.ts, src/lib/mind/custom-connection.test.ts, docs/integrations/resilience.md.",
+  "scope": "Wrap deps.onDispatch in send()'s operation with a local try that returns an incompatible failure instead of letting the throw become a transport error recorded by reportTransportFailure.",
+  "acceptanceCriteria": [
+    "A throwing onDispatch makes zero requests and returns an incompatible failure.",
+    "The admitted custom-connection breaker stays closed after that local callback throw.",
+    "Existing custom-connection tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Guarded both onDispatch call sites in custom-connection send() so a local callback throw returns a local incompatible failure before fetch, and added a regression test on a loopback connection.",
+    "files": [
+      "src/lib/mind/custom-connection.ts",
+      "src/lib/mind/custom-connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test custom-connection.test.ts -> 29 pass, 0 fail",
+    "Pre-fix proof: stash custom-connection.ts -> 1 new test fails (28 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local dispatch-accounting failure now returns an incompatible refusal and closes a half-open trial instead of recording a connection outage; upstream transport failures are unchanged."
+}

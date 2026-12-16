@@ -148,3 +148,30 @@ test("legacy model reply releases a half-open trial when the pre-dispatch reserv
   assert.equal(sent, 0, "the reservation refusal sends no provider request");
   assert.equal(circuits.snapshot(key)?.state, "closed", "a local pre-dispatch reservation refusal is not an outage");
 });
+
+test("a legacy reply whose 2xx body read is aborted by the deadline records an outage", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 6_500_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-1:grok";
+  const deps = (fetchImpl: typeof fetch) => ({
+    halt: async () => "off" as const,
+    memory: async () => ({ ok: true as const }),
+    catalogue: async () => ({ ok: true as const, availability: "unverified" as const, verifiedInference: false as const }),
+    credential: () => ({ ok: true as const, key: "synthetic-key" }),
+    finance: undefined,
+    fetchImpl,
+    circuits,
+  });
+  await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{", { status: 503 })) as typeof fetch));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  // 2xx status arrived, but the body read threw the 25 s deadline's TimeoutError.
+  const timedOut = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    text: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+  })) as unknown as typeof fetch;
+  const reply = await completeLegacyModelReply(baseTurn(), deps(timedOut));
+  assert.equal(reply.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+});

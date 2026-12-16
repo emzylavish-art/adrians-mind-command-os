@@ -143,6 +143,7 @@ export async function mintNuanceSession(input: {
   apiUrl?: string;
   circuits?: CircuitRegistry;
   circuitKey?: string;
+  signal?: AbortSignal;
 }): Promise<MintResult> {
   if (!isNuanceKey(input.key)) {
     return { ok: false, error: "A Nuance key is not saved for this account.", status: 409 };
@@ -161,12 +162,13 @@ export async function mintNuanceSession(input: {
       return { ok: false, error: "Nuance is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
     }
   }
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
   let response: Response;
   try {
     response = await fetchImpl(`${input.apiUrl ?? NUANCE_API_URL}/session-tokens`, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+      signal: requestSignal,
       headers: {
         authorization: `Bearer ${input.key}`,
         "content-type": "application/json",
@@ -180,7 +182,13 @@ export async function mintNuanceSession(input: {
   let raw = "";
   try {
     raw = await response.text();
-  } catch {
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false, error: "Nuance timed out. Nothing was started.", status: 504 };
+    }
     // The status line arrived: a broken body read settles like any other answer.
     if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) circuits?.success(circuitKey);
     else circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });

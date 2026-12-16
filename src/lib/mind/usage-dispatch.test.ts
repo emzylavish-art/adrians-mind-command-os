@@ -20,6 +20,7 @@ import type { UsageReceipt } from "./usage-ledger.ts";
 import { usageTotals } from "./usage-ledger.ts";
 import { collectConsultHelp, orchestratorInstruction, planModelConsult } from "./model-consult.ts";
 import { derivePriorPersonaLabels } from "./persona-router.server.ts";
+import { sharedProviderCircuits } from "./integration-resilience.ts";
 
 // Execute the checked-in HTTP handler with isolated account/storage/provider
 // boundaries. The response-accounting wrapper and request parsing remain real.
@@ -209,7 +210,7 @@ test("C5 actual orchestration records two helpers and one primary without losing
       consumeSharedMindRateLimit: async () => true, randomUUID: () => operationId,
       process: { env: {} }, ADRIAN_MIND_IDENTITY: "fixture coordinator",
       resolveTurnInstructions: async () => [], instructionContext: () => "", recordLoadedInstructions: async () => {},
-      withExecutionReceipts, providerResponse, consultationResponse, validatePrimaryConfiguration, toNativeProviderTurns,
+      withExecutionReceipts, providerResponse, consultationResponse, validatePrimaryConfiguration, toNativeProviderTurns, sharedProviderCircuits,
       catalogForProvider: () => undefined, validateEnvironmentModel: async () => ({ ok: true }),
       readCheckpoints: () => [],
       directTurnContext: () => ({ ok: true, messages: [{ role: "user", content: "Fixture question" }] }),

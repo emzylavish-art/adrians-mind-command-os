@@ -22,6 +22,27 @@ describe("image analysis", () => {
     assert.match(result.error, /Nothing was analyzed/);
   });
 
+  it("cancels oversized vision response streams before parsing partial model text", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 500_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(20_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const result = await analyzeImage({
+      name: "dock.jpg", bytes: 100, imageBase64, visionKey: "vision-key",
+      fetch: async () => ({ ok: true, status: 200, text: async () => "", body: stream }),
+    });
+    assert.equal(result.analyzed, false);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+    assert.match(result.error, /oversized reply/i);
+  });
+
   it("returns only the provider text and does not invent a reply on failure", async () => {
     const ok = await analyzeImage({
       name: "dock.png",
@@ -128,5 +149,39 @@ describe("image analysis broken body trial resolution", () => {
     assert.equal(result.analyzed, false);
     assert.match(result.error, /unreadable reply/);
     assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});
+
+describe("image analysis body-read timeout", () => {
+  it("records an outage when the 2xx body read is aborted by the request deadline", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 42_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-img:vision:timeout";
+    const open = (async () => new Response("", { status: 503 })) as unknown as Parameters<typeof analyzeImage>[0]["fetch"];
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as Parameters<typeof analyzeImage>[0]["fetch"];
+    await analyzeImage({ name: "dock.png", bytes: 100, imageBase64, visionKey: "vision-key", fetch: open, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const result = await analyzeImage({ name: "dock.png", bytes: 100, imageBase64, visionKey: "vision-key", fetch: timedOut, circuits, circuitKey: key });
+    assert.equal(result.analyzed, false);
+    assert.match(result.error, /timed out/);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    const normalizedAbort = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as Parameters<typeof analyzeImage>[0]["fetch"];
+    const normalized = await analyzeImage({ name: "dock.png", bytes: 100, imageBase64, visionKey: "vision-key", fetch: normalizedAbort, circuits, circuitKey: key, signal: controller.signal });
+    assert.match(normalized.error, /timed out/i);
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout abort must reopen the half-open vision trial");
   });
 });

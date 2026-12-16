@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
 import { discoverAiModels, executeCustomChat, executeCustomAgentRound, rotateAiProviderKey, validateCustomProviderSelection, validateCustomAgentProviderSelection, aiProviderSpeechCredential } from "./ai-provider-config.server.ts";
@@ -446,4 +447,204 @@ test("custom chat releases a half-open trial when the caller cancels its own req
   });
   assert.equal(stopped.ok, false);
   assert.equal(circuits.snapshot("custom:" + id)?.state, "closed", "a caller cancel is not an upstream outage");
+});
+
+test("a local request-build throw after admission releases the half-open custom trial without sending", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 12_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  const f = fixture();
+  const failing = { ...f, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }) };
+  await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, failing);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 6_000;
+  let calls = 0;
+  // An answerTokens budget outside the adapter's accepted range makes
+  // buildProviderChatRequest throw after admission, before any transport.
+  const built = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...f, circuits, now: () => now, options: { controls: { answerTokens: 50 } },
+    request: async () => { calls++; return { status: 200, text: "{}", requestId: null }; },
+  });
+  assert.equal(built.ok, false);
+  assert.equal(calls, 0, "the provider was never contacted");
+  assert.match(built.ok ? "" : built.error, /answer token budget/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local request-build throw is not an outage");
+});
+
+test("model discovery honours the owner discovery breaker and settles outages only", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 5_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:owner:discovery:" + id;
+  const f = fixture();
+  let calls = 0;
+  const failing = { ...f, circuits, circuitKey: key, now: () => now, request: async () => { calls++; return { status: 503, text: "", requestId: null }; } };
+
+  for (let attempt = 0; attempt < 2; attempt++) await discoverAiModels("owner", id, failing);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const paused = await discoverAiModels("owner", id, { ...failing, request: async () => { calls++; return { status: 200, text: "{}", requestId: null }; } });
+  assert.equal(paused.ok, false);
+  assert.match(paused.ok ? "" : paused.error, /paused after repeated upstream failures/);
+  assert.equal(calls, 2, "an open discovery breaker sends no request");
+
+  now += 6_000;
+  const recovered = await discoverAiModels("owner", id, { ...f, circuits, circuitKey: key, now: () => now, request: async () => ({ status: 200, text: JSON.stringify({ data: [{ id: "chosen" }] }), requestId: null }) });
+  assert.ok(recovered.ok);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+
+  // A credential refusal is the provider answering: it must not open the breaker.
+  let other = 8_000_000;
+  const refusalCircuits = new CircuitRegistry({ now: () => other, failureThreshold: 1, cooldownMs: 5_000 });
+  const refused = await discoverAiModels("owner", id, { ...f, circuits: refusalCircuits, circuitKey: key, now: () => other, request: async () => ({ status: 401, text: "", requestId: null }) });
+  assert.equal(refused.ok, false);
+  assert.equal(refusalCircuits.snapshot(key)?.state, "closed", "a 401 refusal closes a half-open trial rather than opening the circuit");
+
+  // A transport throw (no HTTP status) is an outage.
+  let transport = 9_000_000;
+  const transportCircuits = new CircuitRegistry({ now: () => transport, failureThreshold: 1, cooldownMs: 5_000 });
+  const unreachable = await discoverAiModels("owner", id, { ...f, circuits: transportCircuits, circuitKey: key, now: () => transport, request: async () => { throw new Error("socket hang up"); } });
+  assert.equal(unreachable.ok, false);
+  assert.equal(transportCircuits.snapshot(key)?.state, "open", "a transport throw opens the discovery breaker");
+});
+
+test("a local dispatch callback throw releases the custom-provider breaker lease instead of recording an outage", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 9_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  const f = fixture();
+  const open = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...f, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(open.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  // The half-open trial is admitted; the callback throws before the pinned fetch.
+  const reached = { count: 0 };
+  const throwing = (base: typeof f) => ({
+    ...base, circuits, now: () => now,
+    onDispatch: () => { throw new Error("usage journal unavailable"); },
+    request: async (_row: unknown, _path: string, _init: unknown, _stream: unknown, onDispatch?: () => void) => {
+      reached.count++; onDispatch?.();
+      return { status: 200, text: JSON.stringify({ model: "actual", choices: [{ message: { content: "answer" } }] }), requestId: "fixture" };
+    },
+  });
+  const chat = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, throwing(f));
+  assert.equal(chat.ok, false);
+  assert.equal(chat.dispatched, false, "the local callback failure happens before the request is sent");
+  assert.match(chat.error, /could not be recorded locally/);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local dispatch callback throw is not a provider outage");
+  // The agent round shares the same breaker and must behave identically.
+  const model = "fixture/tool-model:free";
+  const agent = fixture({
+    base_url: "https://openrouter.ai/api/v1", default_model: model, models: [model],
+    model_profiles: { [model]: { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true } },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } },
+  });
+  const tool = { type: "function" as const, function: { name: "mcp_docs_search", description: "Search docs", parameters: { type: "object", properties: {}, required: [] } } };
+  const primed = await executeCustomAgentRound("owner", { id, model }, [{ role: "user", content: "find" }], [tool], new AbortController().signal, {
+    ...agent, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(primed.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const round = await executeCustomAgentRound("owner", { id, model }, [{ role: "user", content: "find" }], [tool], new AbortController().signal, throwing(agent));
+  assert.equal(round.ok, false);
+  assert.equal(round.dispatched, false);
+  assert.match(round.error, /could not be recorded locally/);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local agent dispatch callback throw is not a provider outage");
+  assert.equal(reached.count, 2, "only the admitted chat and agent trials reached the transport seam");
+});
+
+test("a local provider endpoint guard releases the custom and discovery trials without an outage", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 13_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  const localOnly = fixture({ base_url: "https://localhost/v1" });
+  const f = fixture();
+  await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...f, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 6_000;
+  // The real transport refuses the saved endpoint before any network attempt.
+  const chat = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...localOnly, circuits, now: () => now,
+  });
+  assert.equal(chat.ok, false);
+  assert.equal(chat.dispatched, false, "nothing was sent to the refused endpoint");
+  assert.match(chat.ok ? "" : chat.error, /endpoint is not valid/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local endpoint guard never opens the breaker");
+
+  // The agent round shares the breaker and must release its trial the same way.
+  const model = "fixture/tool-model:free";
+  const agentFixture = (base_url: string) => fixture({
+    base_url, default_model: model, models: [model],
+    model_profiles: { [model]: { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true } },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } },
+  });
+  const tool = { type: "function" as const, function: { name: "mcp_docs_search", description: "Search docs", parameters: { type: "object", properties: {}, required: [] } } };
+  const selection = { id, model };
+  const agent = agentFixture("https://openrouter.ai/api/v1");
+  await executeCustomAgentRound("owner", selection, [{ role: "user", content: "find" }], [tool], new AbortController().signal, {
+    ...agent, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 6_000;
+  const round = await executeCustomAgentRound("owner", selection, [{ role: "user", content: "find" }], [tool], new AbortController().signal, {
+    ...agentFixture("https://localhost/v1"), circuits, now: () => now,
+  });
+  assert.equal(round.ok, false);
+  assert.equal(round.dispatched, false);
+  assert.match(round.ok ? "" : round.error, /endpoint is not valid/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "the agent local guard releases the shared trial");
+
+  // Discovery uses the owner discovery breaker and releases its trial too.
+  const discoveryKey = "owner:owner:discovery:" + id;
+  const discovery = fixture({ base_url: "https://localhost/v1" });
+  const discoveryCircuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  await discoverAiModels("owner", id, {
+    ...f, circuits: discoveryCircuits, circuitKey: discoveryKey, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(discoveryCircuits.snapshot(discoveryKey)?.state, "open");
+  now += 6_000;
+  const refreshed = await discoverAiModels("owner", id, { ...discovery, circuits: discoveryCircuits, circuitKey: discoveryKey, now: () => now });
+  assert.equal(refreshed.ok, false);
+  assert.equal(discoveryCircuits.snapshot(discoveryKey)?.state, "closed", "discovery releases the trial for a local endpoint guard");
+});
+
+test("provider 2xx body-read timeouts remain transport failures for the custom breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const source = readFileSync(new URL("./ai-provider-config.server.ts", import.meta.url), "utf8");
+  assert.match(source, /catch \(caught\) \{\s*\/\/ A body read aborted[\s\S]*?if \(caught instanceof Error && caught.name === "TimeoutError"\) throw caught;/,
+    "requestProvider must not relabel its own body-read deadline as an answered 2xx shape defect");
+
+  let now = 20_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  circuits.failure(key, { status: 503 });
+  now += 6_000;
+  const timedOut = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...fixture(), circuits, now: () => now,
+    request: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+  });
+  assert.equal(timedOut.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "the failed half-open body-read attempt must reopen the breaker");
+});
+
+test("a custom provider stream TimeoutError reopens its half-open breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 23_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  circuits.failure(key, { status: 503 });
+  now += 6_000;
+  const result = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...fixture(), circuits, now: () => now, onDelta: () => undefined,
+    request: (async () => ({ status: 200, text: "", requestId: null, answer: { ok: false, error: "The provider stream timed out before completion.", timedOut: true } })) as never,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a timed-out 2xx stream must record a failure");
 });

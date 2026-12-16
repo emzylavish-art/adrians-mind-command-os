@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Owner-saved MCP server initialize and tools/list responses must be size-bounded during transport reads so a server cannot force unbounded buffering during probe.",
+  "constraints": "Preserve one handshake call at a time, no automatic retries, owner-scoped saved configuration, and only mark a server connected after a complete valid initialize and tools/list exchange.",
+  "sourceOfTruth": "src/lib/mind/mcp.ts; src/lib/mind/mcp.test.ts; src/lib/mind/mcp/http-body.ts; docs/integrations/resilience.md.",
+  "scope": "Use the shared bounded-body reader for MCP JSON-RPC responses with a 2 MB cap, convert body-read/cap failures into safe probe failures, and test that an oversized initialize response cancels and leaves the server failed.",
+  "acceptanceCriteria": [
+    "Owner-saved MCP JSON-RPC responses are capped at 2 MB of raw bytes while streaming.",
+    "An oversized or unreadable initialize reply never marks the server connected and does not proceed to tools/list.",
+    "Focused MCP tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "Integrated the existing readCappedBody utility into the saved MCP rpc transport. A byte-cap breach or body-read failure returns a safe RPC error and cannot produce a partial handshake result. Added a probe regression for oversized initialize JSON verifying immediate cancellation and failed state.",
+    "files": [
+      "src/lib/mind/mcp.ts",
+      "src/lib/mind/mcp.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/mcp.test.ts -> 7 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "MCP list responses above 2 MB are rejected. This bound prevents large hostile payloads from being accepted as a complete server/tool inventory."
+}

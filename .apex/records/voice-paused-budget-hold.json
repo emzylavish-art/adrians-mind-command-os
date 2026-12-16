@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop the voice session and TTS handlers from taking an owner dispatch budget reservation before the voice circuit breaker is checked, so a paused voice stage holds no budget.",
+  "constraints": "Paused response shape and status stay unchanged (HTTP 200, ok:false, code network_failure, dispatched:false); the breaker is never charged as a failure on a paused refusal; STT ordering unchanged.",
+  "sourceOfTruth": "src/lib/mind/voice/http.server.ts, src/lib/mind/voice/http-budget.test.ts, docs/integrations/resilience.md.",
+  "scope": "Reorder handleVoiceSession and handleVoiceTts to admit the owner voice breaker before reserveAudio, and release the admitted trial lease with circuits.success when the reservation is refused or throws.",
+  "acceptanceCriteria": [
+    "An open voice breaker refuses speech and realtime sessions with zero reserve() calls and zero fetches.",
+    "A refused or throwing budget reservation releases the admitted breaker lease.",
+    "Existing voice budget and stage-circuit tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Moved the circuit admit ahead of reserveAudio in handleVoiceSession and handleVoiceTts, releasing the admitted lease on budget refusal or throw, and added a regression test asserting zero reservations while paused.",
+    "files": [
+      "src/lib/mind/voice/http.server.ts",
+      "src/lib/mind/voice/http-budget.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test voice/http-budget.test.ts -> 12 pass, 0 fail",
+    "node --experimental-strip-types --test voice/http-budget.test.ts voice/stage-circuit.test.ts -> 24 pass, 0 fail",
+    "Pre-fix proof: stash http.server.ts -> 1 new test fails (11 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "An owner whose voice stage keeps failing now sees the paused refusal before a budget reservation is attempted; budget accounting is unchanged for admitted calls."
+}

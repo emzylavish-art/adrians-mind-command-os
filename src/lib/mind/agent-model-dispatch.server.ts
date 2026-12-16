@@ -4,6 +4,36 @@ import { rpcOperationId } from "./rpc-provider-request.server.ts";
 import { readProviderReceipt, type ProviderReceipt } from "./provider-usage.ts";
 import { resolveXaiInferenceApiKey } from "./xai-adapter.ts";
 import { executeCustomAgentRound, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
+import { circuitDecision, circuitFailureStatus, sharedProviderCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+
+const MAX_AGENT_MODEL_RESPONSE_BYTES = 2_000_000;
+
+async function readBoundedAgentResponse(response: Response): Promise<unknown> {
+  const contentLength = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_AGENT_MODEL_RESPONSE_BYTES) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error("The agent model response exceeded the configured size limit.");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return response.json();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_AGENT_MODEL_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("The agent model response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join("")) as unknown;
+  } finally { reader.releaseLock(); }
+}
 
 type GuardResult = { ok: true } | { ok: false; error: string };
 type ModelOptions = { model: string; temperature: number; max_tokens: number; reasoning_effort?: "low" | "medium" | "high" | "xhigh" };
@@ -39,6 +69,9 @@ export type AgentDispatchDependencies = {
   catalogue?: (ownerId: string, model: string, requirements: { images: number; outputTokens: number; tools: boolean }) => Promise<GuardResult>;
   resolveKey?: () => { ok: true; key: string } | { ok: false; error: string };
   onDispatch?: () => void;
+  /** Optional per-owner provider breaker registry; injected fetchImpl transports stay exempt by default. */
+  circuits?: CircuitRegistry | null;
+  now?: () => number;
 };
 
 export type BudgetedAgentResult = AgentRunResult & {
@@ -71,6 +104,9 @@ export function createBudgetedAgentModel(input: {
   const dispatchProviderId = input.savedProviderFinancialProviderId
     ?? (provider === "openrouter" ? "openrouter" : provider === "openai" ? "openai" : provider === "groq" ? "groq" : provider === "custom" ? "custom" : "xai");
   const modelRounds: AgentModelRoundReceipt[] = [];
+  // Production calls share the owner-scoped provider breakers; an injected
+  // transport (tests) is exempt unless a registry is passed explicitly.
+  const circuits = deps.circuits === undefined ? (deps.fetchImpl ? null : sharedProviderCircuits) : deps.circuits;
   let dispatches = 0;
   let failure: { error: string; approvalId?: string; retryable: boolean } | null = null;
   const readKey = deps.resolveKey ?? (() => input.savedProviderSelection
@@ -154,7 +190,16 @@ export function createBudgetedAgentModel(input: {
             messages,
             body.tools as Array<{ type: "function"; function: { name: string; description: string; parameters: object } }>,
             linked,
-            { freeOnly: input.freeOnly, options: { controls: { answerTokens: input.options.max_tokens } }, onDispatch: () => { dispatches++; receipt.state = "unknown"; deps.onDispatch?.(); } },
+            {
+              freeOnly: input.freeOnly,
+              options: { controls: { answerTokens: input.options.max_tokens } },
+              // Mark the round only after the local dispatch callback succeeds: a
+              // local callback throw happens before any provider request and
+              // executeCustomAgentRound returns a not-sent refusal for it.
+              onDispatch: () => { deps.onDispatch?.(); dispatches++; receipt.state = "unknown"; },
+              ...(circuits ? { circuits, circuitKey: "owner:" + input.ownerId + ":custom:" + input.savedProviderSelection.id } : {}),
+              ...(deps.now ? { now: deps.now } : {}),
+            },
           );
           receipt.requestId = response.ok ? response.requestId : null;
           if (!response.ok) {
@@ -166,17 +211,59 @@ export function createBudgetedAgentModel(input: {
           receipt.state = "responded";
           return { ok: true, dispatched: true, text: response.text, toolCalls: response.toolCalls, requestId: response.requestId };
         }
+        const circuitKey = "owner:" + input.ownerId + ":" + (provider === "xai" ? "grok" : provider);
+        if (circuits) {
+          const decision = circuitDecision(circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+          if (!decision.allowed) {
+            receipt.state = "not_sent";
+            return { ok: false as const, dispatched: false as const, error: "The provider is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + decision.retryAt + "." };
+          }
+          circuits.admit(circuitKey);
+        }
+        // A local dispatch callback failure before any request leaves this
+        // process is not an upstream outage; release the admitted breaker lease.
+        try { deps.onDispatch?.(); }
+        catch {
+          circuits?.success(circuitKey);
+          return { ok: false as const, dispatched: false as const, error: "The agent dispatch could not be recorded locally. Nothing was sent." };
+        }
         dispatches++;
         receipt.state = "unknown";
-        deps.onDispatch?.();
-        const response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : provider === "openai" ? "https://api.openai.com/v1/chat/completions" : provider === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {
-          method: "POST", signal: linked, redirect: "error",
-          headers: { "content-type": "application/json", authorization: "Bearer " + input.apiKey },
-          body: JSON.stringify(body),
-        });
+        let response: Response;
+        try {
+          response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : provider === "openai" ? "https://api.openai.com/v1/chat/completions" : provider === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {
+            method: "POST", signal: linked, redirect: "error",
+            headers: { "content-type": "application/json", authorization: "Bearer " + input.apiKey },
+            body: JSON.stringify(body),
+          });
+        } catch (caught) {
+          if (circuits) {
+            // A caller stop is not an outage; a timeout or failed transport is.
+            if (linked.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) circuits.success(circuitKey);
+            else circuits.failure(circuitKey, { status: null });
+          }
+          throw caught;
+        }
+        if (circuits && !response.ok) {
+          if (circuitFailureStatus(response.status)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+          else circuits.success(circuitKey);
+        }
         receipt.requestId = readProviderReceipt("openai", null, response.headers).requestId;
         if (!response.ok) { receipt.state = "failed"; throw new Error("The agent model request failed (HTTP " + response.status + "). No substitute model was called."); }
-        const payload: unknown = await response.json();
+        let payload: unknown;
+        try {
+          payload = await readBoundedAgentResponse(response);
+        } catch (caught) {
+          // A 2xx with an unreadable body is a malformed answer, not an outage —
+          // unless our own request deadline aborted the body read (an upstream
+          // timeout), which must record a breaker failure like any other timeout.
+          const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+            (linked.aborted && linked.reason instanceof Error && linked.reason.name === "TimeoutError");
+          if (timedOut) circuits?.failure(circuitKey, { status: null });
+          else circuits?.success(circuitKey);
+          throw caught;
+        }
+        circuits?.success(circuitKey);
         const usage = readProviderReceipt("openai", payload, response.headers);
         receipt.requestId = usage.requestId;
         receipt.usage = usage.usage;
@@ -189,7 +276,7 @@ export function createBudgetedAgentModel(input: {
       }, deps.settle);
       if (!result.ok) {
         receipt.state = result.dispatched ? "failed" : "not_sent";
-        return refuse(result.dispatched ? "The saved provider request failed. No substitute model was called." : "The saved provider could not be used. Nothing was sent.");
+        return refuse(result.dispatched ? "The saved provider request failed. No substitute model was called." : (result.error || "The saved provider could not be used. Nothing was sent."));
       }
       return { text: result.text, toolCalls: result.toolCalls };
     } catch {

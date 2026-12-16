@@ -3,6 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, 
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Sql } from "../db.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 import { resolveDatabaseUrl } from "../env.server.ts";
 import { connectorTokenSecretStatus, decryptSecret, encryptSecret } from "./connectors/crypto.ts";
 import {
@@ -159,43 +160,56 @@ export async function mintSavedNuanceSession(userId: string, camera: boolean): P
   });
 }
 
-async function nuanceGet(userId: string, path: string, key: string): Promise<{ ok: true; text: string } | { ok: false; error: string; status: number }> {
-  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+export async function nuanceGet(
+  userId: string,
+  path: string,
+  key: string,
+  deps: { fetchImpl?: typeof fetch; circuits?: CircuitRegistry; signal?: AbortSignal } = {},
+): Promise<{ ok: true; text: string } | { ok: false; error: string; status: number }> {
+  const circuits = deps.circuits ?? sharedIntegrationCircuits;
+  const fetchImpl = deps.fetchImpl ?? fetch;
   const circuitKey = "owner:" + userId + ":nuance:session";
-  const admitted = sharedIntegrationCircuits.admit(circuitKey);
+  const admitted = circuits.admit(circuitKey);
   if (!admitted.allowed) {
     return { ok: false, error: "Nuance is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
   }
   try {
+    const requestSignal = deps.signal ? AbortSignal.any([deps.signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000);
     let response: Response;
     try {
-      response = await fetch(`${NUANCE_API_URL}${path}`, {
+      response = await fetchImpl(`${NUANCE_API_URL}${path}`, {
         redirect: "error",
         headers: { authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(10_000),
+        signal: requestSignal,
       });
     } catch {
-      sharedIntegrationCircuits.failure(circuitKey, { status: null });
+      circuits.failure(circuitKey, { status: null });
       return { ok: false, error: "Nuance could not be reached. Nothing was started.", status: 502 };
     }
     let text = "";
     try {
       text = await response.text();
-    } catch {
+    } catch (caught) {
+      const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+        (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+      if (timedOut) {
+        circuits.failure(circuitKey, { status: null });
+        return { ok: false, error: "Nuance timed out. Nothing was started.", status: 504 };
+      }
       // The status line arrived: a broken body read settles like any other answer.
-      if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) sharedIntegrationCircuits.success(circuitKey);
-      else sharedIntegrationCircuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+      if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) circuits.success(circuitKey);
+      else circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
       return { ok: false, error: "Nuance returned an unreadable answer. Nothing was started.", status: 502 };
     }
     if (!response.ok) {
-      if (response.status === 429 || response.status >= 500 || response.status === 408) sharedIntegrationCircuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
-      else sharedIntegrationCircuits.success(circuitKey);
+      if (response.status === 429 || response.status >= 500 || response.status === 408) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+      else circuits.success(circuitKey);
       return { ok: false, error: publicNuanceError(response.status, text), status: response.status };
     }
-    sharedIntegrationCircuits.success(circuitKey);
+    circuits.success(circuitKey);
     return { ok: true, text };
   } catch {
-    sharedIntegrationCircuits.failure(circuitKey, { status: null });
+    circuits.failure(circuitKey, { status: null });
     return { ok: false, error: "Nuance could not be reached. Nothing was started.", status: 502 };
   }
 }

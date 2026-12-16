@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "The server-side Nuance active-conversation response body must remain an outage when its text read normalizes a request-deadline abort into another error type while the effective signal reason is TimeoutError.",
+  "constraints": "Preserve per-owner circuit key, existing 10-second request deadline, non-timeout malformed 2xx live-answer settlement, and user-facing status behavior.",
+  "sourceOfTruth": "src/lib/mind/nuance-live.server.ts nuanceGet; src/lib/mind/nuance-live.server.test.ts; docs/integrations/resilience.md.",
+  "scope": "Retain effective timeout signal in nuanceGet and JSON-text read, allow injected fetch/signal/circuit dependencies for deterministic tests, and classify normalized stream abort as 504/null-status breaker failure.",
+  "acceptanceCriteria": [
+    "A normalized TypeError body read with TimeoutError abort reason returns 504 and reopens half-open owner Nuance circuit.",
+    "Ordinary non-timeout broken body still returns answered unreadable response and resolves trial.",
+    "Nuance server tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "nuanceGet now accepts scoped test/caller dependencies for fetch, circuits, and optional signal, defaulting to the shared registry/global fetch. It composes the caller signal with its existing 10-second timeout and inspects effective TimeoutError reason in body-read catch; a normalized abort returns 504 and failure(null). Added a direct half-open behavior test.",
+    "files": [
+      "src/lib/mind/nuance-live.server.ts",
+      "src/lib/mind/nuance-live.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/nuance-live.server.test.ts -> 7 pass, 0 fail",
+    "Pre-fix proof: remove abort-reason classification only -> normalized body abort returns 502 instead of 504 and test fails (0 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The dependency object is additive; production callers continue using shared circuit registry and global fetch. Non-timeout body failures remain answered and no requests are replayed."
+}
