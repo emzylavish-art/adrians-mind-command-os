@@ -6348,7 +6348,6 @@ html[data-theme="light"] [role="menu"] {
 #alerts-panel,
 #account-panel {
   max-width: min(35rem, calc(100vw - 1.5rem));
-.command-palette { max-width: min(35rem, calc(100vw - 1.5rem)); }
   max-height: min(70dvh, 32rem);
   overflow: auto;
   overscroll-behavior: contain;
@@ -8113,7 +8112,7 @@ html[data-theme="light"] .dash3d-chart-card svg line {
 /* The queue was forced into a single horizontally scrolling toolbar by legacy
    composer rules. Wrap controls inside the chat viewport instead of letting
    the queue or send actions slide beyond the phone's visible width. */
-@media(max-width:767.98px) {
+@media (max-width: 767.98px) and (min-height: 481px) {
   #mind-workspace #chat-thread .composer-toolbar,
   #mind-workspace #command-home .composer-toolbar {
     flex-wrap: wrap !important;
@@ -8321,7 +8320,7 @@ html[data-theme="light"] .dash3d-chart-card svg line {
   color: var(--color-fg);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.2);
 }
-@media (max-width: 1023.98px) {
+@media (max-width: 1023.98px) and (min-height: 520px) {
   .jump-to-latest-anchor {
     position: fixed;
     top: auto;
