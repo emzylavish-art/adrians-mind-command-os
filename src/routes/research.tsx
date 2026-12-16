@@ -76,6 +76,7 @@ function ResearchSectionPage() {
   const [kindFilter, setKindFilter] = useState<string>("All");
   const [pinned, setPinned] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -102,13 +103,16 @@ function ResearchSectionPage() {
   };
 
   const copyCitation = async (source: ResearchSource) => {
-    const text = `${source.title} — ${source.url ?? source.summary} (${source.evidenceBasis})`;
+    const citation = `${source.title} — ${source.url ?? source.summary} (${source.evidenceBasis})`;
+    setCopyError(null);
     try {
-      await navigator.clipboard.writeText(text);
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable in this browser.");
+      await navigator.clipboard.writeText(citation);
       setCopiedId(source.id);
       window.setTimeout(() => setCopiedId((cur) => (cur === source.id ? null : cur)), 1600);
     } catch {
-      // clipboard unavailable
+      setCopiedId(null);
+      setCopyError("Could not copy the citation. Allow clipboard access for this site, then try again.");
     }
   };
 
@@ -188,6 +192,11 @@ function ResearchSectionPage() {
             </div>
           </div>
         </section>
+        {copyError ? (
+          <p role="alert" className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-fg">
+            {copyError}
+          </p>
+        ) : null}
 
         <section className="grid gap-3 md:grid-cols-2" aria-label="Verified research sources">
           {filtered.length === 0 ? (
@@ -233,10 +242,11 @@ function ResearchSectionPage() {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        aria-label={`Copy citation for ${source.title}`}
                         onClick={() => void copyCitation(source)}
                         className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-line px-2.5 hover:border-sky-400/50"
                       >
-                        {isCopied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                        {isCopied ? <Check size={12} className="text-emerald-400" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                         {isCopied ? "Copied" : "Cite"}
                       </button>
                       {source.url && (
@@ -247,7 +257,7 @@ function ResearchSectionPage() {
                           className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/10 px-2.5 font-medium"
                         >
                           Open
-                          <ExternalLink size={11} />
+                          <ExternalLink size={11} aria-hidden="true" />
                         </a>
                       )}
                     </div>
