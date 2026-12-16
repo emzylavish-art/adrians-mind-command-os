@@ -1,4 +1,4 @@
-import { parseCustomProviderChoice } from "./provider-catalog.ts";
+import { mcpToolCallText, parseCustomProviderChoice } from "./provider-catalog.ts";
 import { isLogicRouteId } from "./logic-routes.ts";
 import { isModelTier, type ModelTier } from "./model-tiers.ts";
 
@@ -14,7 +14,7 @@ export function normalizeBotModel(input: { chatProvider?: unknown; chatTier?: un
   const provider = input?.chatProvider;
   const tier = input?.chatTier;
   const catalog = parseCustomProviderChoice(provider).ok;
-  const tool = typeof provider === "string" && /^mcp:[0-9a-f-]{36}:[A-Za-z0-9_%-]{1,240}$/i.test(provider);
+  const tool = typeof provider === "string" && mcpToolCallText(provider, "").ok;
   const service = typeof provider === "string" && /^service:[a-z0-9-]{1,40}$/i.test(provider);
   return {
     chatProvider: typeof provider === "string" && ((BOT_PROVIDERS as readonly string[]).includes(provider) || isLogicRouteId(provider) || catalog || tool || service) ? provider : null,

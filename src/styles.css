@@ -4546,6 +4546,20 @@ button[aria-label="Mute microphone"] {
   height: 2.75rem !important;
   flex-shrink: 0 !important;
 }
+
+/* Muting is an active safety state. Keep it visible in every voice surface. */
+button[aria-label="Unmute microphone"],
+button[aria-label="Unmute microphone"]:disabled,
+[data-testid="voice-mute-mobile"][aria-pressed="true"],
+[data-testid="voice-mute"][aria-pressed="true"],
+[data-testid="live-voice-bar-mute"][aria-pressed="true"],
+.live-voice-bar[data-live-voice="muted"] .live-voice-bar__mic,
+.speak-mic-active[aria-label="Unmute microphone"] {
+  color: #fecaca !important;
+  background: rgb(127 29 29 / 0.38) !important;
+  border-color: #f87171 !important;
+  box-shadow: 0 0 0 2px rgb(248 113 113 / 0.2), 0 0 18px rgb(239 68 68 / 0.22) !important;
+}
 /* Alerts was ~18px wide despite size-11 — force square hit box */
 button[aria-label="Alerts"] {
   display: inline-grid !important;

@@ -3222,12 +3222,11 @@ const controlsPopoverAnchor = useCallback(() => {
     } catch { return "Notion could not be reached. The saved write remains open for review."; }
   }
 
-  async function askMcp(chat: Chat, text: string, confirmed = false, approvalServerId?: string, approvalId?: string) {
+  async function askMcp(chat: Chat, text: string, confirmed = false, approvalServerId?: string, approvalId?: string, draftText = text) {
     if (turnOwner.current !== draftOwner || !wsRef.current.chats.some((item) => item.id === chat.id)) return;
     if (mcpInFlight.current) return;
     mcpInFlight.current = true;
     setBusy(true);
-    setError(null);
     setError(null);
     setToolResultStatus("running");
     try {
@@ -3257,14 +3256,14 @@ const controlsPopoverAnchor = useCallback(() => {
           cancel: () => {
             if (turnOwner.current !== draftOwner || !wsRef.current.chats.some((item) => item.id === chat.id)) return;
             const scope = JSON.stringify([draftOwner, chat.id, chat.temporary]);
-            setDraftInScope(scope, Boolean(draftOwner) && !chat.temporary, (current) => current || text);
+            setDraftInScope(scope, Boolean(draftOwner) && !chat.temporary, (current) => current || draftText);
             setNotice("MCP call canceled. The command is kept in its original conversation draft.");
           },
           run: () => {
-            void askMcp(chat, text, true, reviewedServerId, review);
+            void askMcp(chat, text, true, reviewedServerId, review, draftText);
           },
         });
-        return;
+        return "";
       }
       const reply = [result.error, result.text].filter(Boolean).join("\n") || "MCP returned nothing.";
       const status = result.ok ? "ok" : "error";
@@ -3352,6 +3351,17 @@ const controlsPopoverAnchor = useCallback(() => {
     const selectedProvider = savedRoute?.provider ?? options?.provider ?? botRoute.provider;
     const selectedTier = savedRoute?.tier ?? botRoute.modelTier;
     if (selectedProvider.startsWith("mcp:")) {
+      if (images.length) {
+        setError("Remove images before calling this tool. Enter its arguments as a JSON object.");
+        return null;
+      }
+      try {
+        const args: unknown = JSON.parse(text);
+        if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Expected an object");
+      } catch {
+        setError("Enter the tool arguments as a JSON object. Use {} for a tool without required fields.");
+        return null;
+      }
       const chosen = discovered.find((item) => item.id === selectedProvider);
       if (!chosen?.usable) {
         reportFailure(chosen?.reason || "That MCP tool is not connected. Nothing was called and Grok was not substituted.", "model_unavailable", "mcp", null, "setup");
@@ -3362,8 +3372,7 @@ const controlsPopoverAnchor = useCallback(() => {
         reportFailure(call.error, "mcp_tool_failed", "mcp", null, "setup");
         return null;
       }
-      void askMcp(chat, call.text);
-      return null;
+      return (await askMcp(chat, call.text, false, undefined, undefined, text)) ?? null;
     }
     if (selectedProvider.startsWith("service:")) {
       const chosen = discovered.find((item) => item.id === selectedProvider);
@@ -4004,7 +4013,7 @@ const controlsPopoverAnchor = useCallback(() => {
         isolateOutputs: index > 0,
       });
       if (textOut == null) return false;
-      if (index === plan.calls.length - 1 && textOut.trim() &&
+      if (!bot.provider.startsWith("mcp:") && index === plan.calls.length - 1 && textOut.trim() &&
           currentVoiceScope.current === JSON.stringify([draftOwner, "chat", chat.id]) &&
           !wsRef.current.halted && !document.hidden && !voiceSession.current?.isOpen) {
         const output = autoReadOutput(preferenceStorage);
@@ -6915,7 +6924,7 @@ const controlsPopoverAnchor = useCallback(() => {
         <div className="gpt-rail-head flex items-center gap-3 px-4 py-4">
           {!compactRail && (
             <p className="flex min-w-0 flex-1 items-center gap-2 text-2xl font-semibold tracking-tight">
-              <img className="service-mark adrian-mark" src="/brand/logo-mark.jpg" alt="" width={32} height={32} />
+              <Sparkles className="size-5 shrink-0" aria-hidden="true" />
               <span className="truncate">Adrian</span>
             </p>
           )}
@@ -6940,8 +6949,8 @@ const controlsPopoverAnchor = useCallback(() => {
         </div>
         <nav ref={pinRailScroll} className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" data-testid="workspace-nav" style={{ overflowY: "auto", minHeight: 0 }}>
           <div className="grid gap-1">
-            <button type="button" className="nav-item min-h-11 px-3 text-left text-sm font-semibold" onClick={() => { setTemporary(false); setActiveId(null); setView("command"); setNavOpen(false); }}>New chat</button>
-            <button type="button" className="nav-item min-h-11 px-3 text-left text-sm" onClick={() => { setTemporary(true); setActiveId(null); setView("command"); setNavOpen(false); }}>Temporary chat</button>
+            <button type="button" className="nav-item min-h-11 px-3 text-left text-sm font-semibold" onClick={() => { setTemporary(false); setActiveId(null); setView("command"); setNavOpen(false); }}><Plus size={20} aria-hidden="true" />New chat</button>
+            <button type="button" className="nav-item min-h-11 px-3 text-left text-sm" onClick={() => { setTemporary(true); setActiveId(null); setView("command"); setNavOpen(false); }}><MessageSquare size={20} aria-hidden="true" />Temporary chat</button>
           </div>
           <button
             type="button"
@@ -6975,7 +6984,7 @@ const controlsPopoverAnchor = useCallback(() => {
                       }}
                       className={`nav-item flex min-h-11 w-full items-center gap-3 rounded-2xl px-3 text-sm font-medium ${on ? "nav-item-active" : "text-muted hover:bg-white/5"} ${compactRail ? "justify-center px-0" : ""}`}
                     >
-                      <img className="service-mark size-5 shrink-0 rounded-md object-cover" src={navMark(item.id)} alt="" width={22} height={22} />
+                      <item.icon className="size-5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
                       {!compactRail && item.label}
                     </button>
                   );
@@ -7998,7 +8007,11 @@ const controlsPopoverAnchor = useCallback(() => {
                       <button type="button" className="mt-2 min-h-11 text-accent" onClick={() => setView("tools")}>
                         Open Tools panel
                       </button>
-                      {toolResultStatus !== "idle" ? <p className="mt-2 text-xs text-muted">Last tool call: {toolResultStatus}</p> : null}
+                      {toolResultStatus !== "idle" ? (
+                        <p className="mt-2 text-xs text-muted" role="status" aria-live="polite">
+                          {toolResultStatus === "running" ? "Calling tool…" : `Last tool call: ${toolResultStatus}`}
+                        </p>
+                      ) : null}
                     </li>
                     <li>
                       <button type="button" className="min-h-11 text-accent" onClick={() => { setView("agents"); void checkRea(); }}>
@@ -8269,6 +8282,8 @@ const controlsPopoverAnchor = useCallback(() => {
               }}
               providerChoices={providerOptions}
               providerChoice={effectiveProvider}
+              selectedTool={discovered.find(item => item.id === effectiveProvider && item.kind === "mcp-tool")?.tool}
+              toolRunning={toolResultStatus === "running"}
               activeModelLabel={directControlsModelLabel}
               onProvider={(id) => {
                 if (isLogicRouteId(id)) {

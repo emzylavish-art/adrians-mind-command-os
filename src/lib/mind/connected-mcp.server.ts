@@ -137,7 +137,12 @@ export async function runConnectedMcpTurn(input: {
     const approvalId = randomUUID();
     await input.db.query("DELETE FROM mind_mcp_call_approvals WHERE expires_at <= now()");
     await input.db.query("INSERT INTO mind_mcp_call_approvals (approval_id, owner_id, request_hash, expires_at) VALUES ($1,$2,$3,now()+interval '10 minutes')", [approvalId, input.userId, hash]);
-    return { ...refused(`Call “${intent.tool}” on ${target.label} only after you confirm. Nothing was called.`, servers, true), approvalServerId: target.id, approvalId };
+    return {
+      ...refused(`Call “${intent.tool}” on ${target.label} only after you confirm. Nothing was called.`, servers, true),
+      approvalServerId: target.id,
+      approvalId,
+      approval: { accountId: input.userId, connectionId: target.id, label: target.label, host: target.host, tool: intent.tool, args: checked.args, capabilityRevision: revision },
+    };
   }
   if (!input.approvalId || !/^[0-9a-f-]{36}$/.test(input.approvalId)) return refused("Review the exact call again.", servers);
   const consumed = await input.db.query("DELETE FROM mind_mcp_call_approvals WHERE approval_id=$1 AND owner_id=$2 AND request_hash=$3 AND expires_at>now() RETURNING approval_id", [input.approvalId, input.userId, hash]);

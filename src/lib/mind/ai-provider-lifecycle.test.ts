@@ -494,14 +494,14 @@ test("model discovery honours the owner discovery breaker and settles outages on
   assert.equal(circuits.snapshot(key)?.state, "closed");
 
   // A credential refusal is the provider answering: it must not open the breaker.
-  let other = 8_000_000;
+  const other = 8_000_000;
   const refusalCircuits = new CircuitRegistry({ now: () => other, failureThreshold: 1, cooldownMs: 5_000 });
   const refused = await discoverAiModels("owner", id, { ...f, circuits: refusalCircuits, circuitKey: key, now: () => other, request: async () => ({ status: 401, text: "", requestId: null }) });
   assert.equal(refused.ok, false);
   assert.equal(refusalCircuits.snapshot(key)?.state, "closed", "a 401 refusal closes a half-open trial rather than opening the circuit");
 
   // A transport throw (no HTTP status) is an outage.
-  let transport = 9_000_000;
+  const transport = 9_000_000;
   const transportCircuits = new CircuitRegistry({ now: () => transport, failureThreshold: 1, cooldownMs: 5_000 });
   const unreachable = await discoverAiModels("owner", id, { ...f, circuits: transportCircuits, circuitKey: key, now: () => transport, request: async () => { throw new Error("socket hang up"); } });
   assert.equal(unreachable.ok, false);

@@ -352,7 +352,7 @@ describe("provider call caller aborts", () => {
   });
 
   it("a local dispatch callback throw is not an upstream outage and reports dispatched false", async () => {
-    let now = 2_000_000;
+    const now = 2_000_000;
     const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
     let calls = 0;
     const refused = await callConfiguredProvider({

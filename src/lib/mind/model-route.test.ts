@@ -110,7 +110,7 @@ describe("local runner breaker", () => {
 
   it("a local dispatch callback throw on the ollama route is not an outage and reports dispatched false", async () => {
     const { CircuitRegistry } = await import("./integration-resilience.ts");
-    let now = 9_000_000;
+    const now = 9_000_000;
     const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
     const key = "owner:cb-local-owner:ollama";
     const env = { LOCAL_MODEL_URL: "http://127.0.0.1:9400/api/generate" };

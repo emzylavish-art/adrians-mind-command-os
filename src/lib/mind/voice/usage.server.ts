@@ -62,10 +62,7 @@ export function createVoiceUsageTracker(ownerId: string, deps: {
         // The local dispatch marker runs outside the transport try: a marker
         // throw happens before any request leaves this process, so the journaled
         // receipt stays not_sent instead of claiming a provider dispatch.
-        try { onDispatch?.(); }
-        catch (error) {
-          throw error;
-        }
+        onDispatch?.();
         let response: Response;
         try { response = await transport(input, init); }
         catch (error) {

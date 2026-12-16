@@ -195,6 +195,8 @@ export function ChatPane({
   onDoctor,
   providerChoices: choices,
   providerChoice,
+  selectedTool,
+  toolRunning,
   activeModelLabel = "",
   onProvider,
   modelTier,
@@ -342,6 +344,8 @@ export function ChatPane({
   onDoctor: () => void;
   providerChoices: { id: string; label: string; enabled: boolean; reason: string }[];
   providerChoice: string;
+  selectedTool?: { inputSchema?: unknown; readOnly: boolean | null };
+  toolRunning?: boolean;
   activeModelLabel?: string;
   onProvider: (id: string) => void;
   modelTier: ModelTier;
@@ -388,6 +392,8 @@ export function ChatPane({
   const grokVerified = Boolean(active?.messages.some((message) => message.role === "assistant" && /^(grok|xai)$/i.test(message.provider ?? "")));
   const chatRoute = routeForBotChat(active, { provider: providerChoice, modelTier });
   const routeId = chatRoute.fromBot ? chatRoute.provider : logicRoute ?? chatRoute.provider;
+  const toolSchema = selectedTool?.inputSchema as { properties?: Record<string, { type: string }>; required?: string[] } | undefined;
+  const requiredFields = toolSchema?.required ?? [];
   const routeLabel = choices.find((choice) => choice.id === routeId)?.label
     ?? logicRoutes.find((route) => route.id === routeId)?.label
     ?? "Selected module unavailable";
@@ -871,6 +877,22 @@ export function ChatPane({
               <button type="button" className="chat-pill min-h-11 border border-line px-3 text-sm" data-testid="stop-reply" onClick={onStop}>Stop this reply</button>
             </div>
           )}
+          {selectedTool && (
+            <div className="mb-2 min-w-0 break-words text-sm" role="status">
+              {toolRunning ? "Calling tool…" : requiredFields.length ? "Enter a JSON object with the required fields below." : "Enter a JSON object or use empty arguments."}
+              {!toolRunning && !requiredFields.length && !draft.trim() && (
+                <button type="button" className="ml-2 min-h-11 rounded-panel border border-line px-3" onClick={() => setDraft("{}")}>Use empty arguments</button>
+              )}
+              {toolSchema?.properties && Object.keys(toolSchema.properties).length > 0 && (
+                <details className="mt-1">
+                  <summary className="cursor-pointer">Tool parameters</summary>
+                  {Object.entries(toolSchema.properties).map(([name, field]) => (
+                    <p key={name}>{name} · {field.type} · {requiredFields.includes(name) ? "required" : "optional"}</p>
+                  ))}
+                </details>
+              )}
+            </div>
+          )}
           {notice && (cue.length > 0 || notice.startsWith("This draft is available in this tab only.") || notice.startsWith("The previous command is still being checked.")) && (
             <p className="mb-2 px-2 text-sm text-muted" role="status" data-testid="cue-notice">{notice}</p>
           )}
@@ -901,7 +923,7 @@ export function ChatPane({
               const pasted = event.clipboardData?.getData("text/plain") ?? "";
               if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && onCaptureLongTextPaste(pasted)) event.preventDefault();
             }}
-            placeholder={`Message (${active?.botTier ?? modelTier})...`}
+            placeholder={selectedTool ? "Tool arguments in JSON" : `Message (${active?.botTier ?? modelTier})...`}
             aria-label="Message"
             rows={3}
             className="input-glow min-h-11 w-full resize-none rounded-xl bg-transparent px-1 text-sm outline-none"

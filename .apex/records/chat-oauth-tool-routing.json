@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "objective": "Repair saved OAuth tool routing and improve chat, navigation and microphone feedback.",
+  "constraints": "Keep owner checks, exact approval, halt and credential checks. Use only authorized test calls.",
+  "sourceOfTruth": "Production chat rejection, saved connector records, desktop and mobile references, existing tests.",
+  "scope": "Chat composer, shell, voice styling, MCP selection and review, existing lint failures.",
+  "acceptanceCriteria": [
+    "Preserve OAuth tool identity through selection and review.",
+    "Show tool argument guidance and pending status and retain canceled drafts.",
+    "Keep chat controls reachable and show the muted state."
+  ],
+  "implementation": {
+    "summary": "Support OAuth connection prefixes in chat and server routing. Show validated review details and wait for tool preparation. Improve responsive chat and voice styling and clear lint errors.",
+    "files": [
+      "src/components/mind/chat-empty-hero.tsx",
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/gpt-shell.css",
+      "src/lib/mind/agent-model-dispatch.test.ts",
+      "src/lib/mind/ai-provider-lifecycle.test.ts",
+      "src/lib/mind/bot-model.ts",
+      "src/lib/mind/connected-mcp.server.ts",
+      "src/lib/mind/connected-mcp.test.ts",
+      "src/lib/mind/integration-resilience.test.ts",
+      "src/lib/mind/mcp.ts",
+      "src/lib/mind/model-route.test.ts",
+      "src/lib/mind/native-connector-read.test.ts",
+      "src/lib/mind/provider-call.test.ts",
+      "src/lib/mind/provider-catalog.ts",
+      "src/lib/mind/voice/usage.server.ts",
+      "src/styles.css"
+    ]
+  },
+  "verification": [
+    "55 focused Node tests passed including OAuth routing, exact approval and voice usage.",
+    "Local typecheck and lint passed before the final routing adjustment. CI verifies the pushed revision.",
+    "Browser checks covered desktop and narrow phone Chat. Live Vercel execution requires a post-release check."
+  ],
+  "risks": "Live provider access and current server schemas can change. Reference artwork and browser rendering still differ."
+}
