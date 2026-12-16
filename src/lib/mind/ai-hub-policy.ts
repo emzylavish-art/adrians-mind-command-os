@@ -10,8 +10,6 @@
  *  - Confidential text never leaves its selected provider without an approved rule allowing confidential routing
  */
 
-import { ProviderBrainRuntime, type ProviderBrainAdapter, type PermissionPolicy } from "./provider-brain.ts";
-
 export type CapabilityProofState = "verified" | "unverified" | "unsupported";
 
 export interface ConnectionTestEvidence {
@@ -217,39 +215,4 @@ export function evaluateFallbackRule(
     };
   }
   return { allowed: true, reason: "Fallback permitted by owner-approved routing rule." };
-}
-
-/**
- * Create a ProviderBrainRuntime configured with Roadmap §2 defaults:
- * zero-spend until opt-in, owner-approved fallback rules, and confidential fallback block.
- */
-export function createRoadmapAiHubRouter(input: {
-  ownerId: string;
-  adapters: Array<{ id: string; adapter: ProviderBrainAdapter }>;
-  fallbacks: Record<string, string[]>;
-  currency: string;
-  dailyCeiling: number;
-  paidProviders?: string[];
-  guardrails?: AiHubGuardrails;
-  permissionPolicy?: PermissionPolicy;
-  timeZone?: string;
-  now?: () => number;
-}): ProviderBrainRuntime {
-  const guardrails = input.guardrails ?? defaultAiHubGuardrails();
-  return new ProviderBrainRuntime({
-    ownerId: input.ownerId,
-    adapters: input.adapters,
-    fallbacks: input.fallbacks,
-    currency: input.currency,
-    dailyCeiling: input.dailyCeiling,
-    paidProviders: input.paidProviders,
-    permissionPolicy: input.permissionPolicy,
-    timeZone: input.timeZone,
-    now: input.now,
-    enforceZeroSpendByDefault: guardrails.zeroSpendByDefault,
-    paidOptInProviders: guardrails.paidOptInProviders,
-    approvedFallbackRules: guardrails.approvedFallbackRules,
-    requireApprovedFallbackRules: guardrails.requireApprovedFallbackRules,
-    blockConfidentialFallbackWithoutApproval: guardrails.blockConfidentialFallback,
-  });
 }

@@ -14,7 +14,6 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { localDataPath } from "../local-data.ts";
 import {
-  createRoadmapAiHubRouter,
   defaultAiHubGuardrails,
   evaluateFallbackRule,
   evaluateHubProvider,
@@ -24,6 +23,7 @@ import {
   type ConnectionTestEvidence,
   type HubProviderStatus,
 } from "./ai-hub-policy.ts";
+import { createRoadmapAiHubRouter } from "./ai-hub-router.ts";
 import { DryRunBrainAdapter } from "./provider-brain.ts";
 import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 import type { PublicAiProvider } from "./ai-provider-config.server.ts";

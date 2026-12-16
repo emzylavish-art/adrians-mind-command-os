@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  createRoadmapAiHubRouter,
   defaultAiHubGuardrails,
   evaluateFallbackRule,
   evaluateHubProvider,
@@ -9,6 +8,7 @@ import {
   parseAiHubGuardrails,
   verifiedModalities,
 } from "./ai-hub-policy.ts";
+import { createRoadmapAiHubRouter } from "./ai-hub-router.ts";
 import { DryRunBrainAdapter } from "./provider-brain.ts";
 
 describe("AI Hub policy (Roadmap §2)", () => {
