@@ -79,6 +79,10 @@
 .nexus-chart{height:52px;display:grid;grid-template-columns:repeat(8,1fr);gap:5px;padding-top:5px;border-bottom:1px solid #4a4463}
 .nexus-chart-bin{display:flex;align-items:flex-end}
 .nexus-chart-bin i{width:100%;min-height:1px;border-radius:4px 4px 0 0;background:linear-gradient(#b99cff,#576bdf)}
+.nexus-chart-bin i[data-tone=ok]{background:linear-gradient(#58dcb1,#2f9e77)}
+.nexus-chart-bin i[data-tone=warn]{background:linear-gradient(#efaa73,#c97b3f)}
+.nexus-chart-bin i[data-tone=bad]{background:linear-gradient(#fb7185,#e11d48)}
+.nexus-chart-bin i[data-tone=empty]{background:#3a4160;box-shadow:none}
 .nexus-no-chart{padding:10px;color:#a1aec8;font-size:11px;border:1px dashed #343e5c;border-radius:7px}
 .nexus-records{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:6px;margin-top:9px}
 .nexus-root .nexus-record{display:flex;align-items:center;justify-content:flex-start;gap:7px;min-height:54px;padding:8px;text-align:left;background:#171d32;min-width:0}
