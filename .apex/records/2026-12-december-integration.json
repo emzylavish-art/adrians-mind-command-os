@@ -284,7 +284,8 @@
       "src/lib/mind/xai-adapter.test.ts",
       "src/lib/mind/xai-adapter.ts",
       "src/lib/mind/xai-search.test.ts",
-      "src/lib/mind/xai-search.ts"
+      "src/lib/mind/xai-search.ts",
+      "src/lib/mind/c2-model-provider-contract.test.ts"
     ]
   },
   "verification": [
@@ -292,7 +293,8 @@
     "Direct Vite production build passed",
     "24 focused mail and voice tests passed",
     "Full suite running in Windows-compatible batches",
-    "Vercel production connection verified, existing production bc972732"
+    "Vercel production connection verified, existing production bc972732",
+    "6 provider contract tests pass after supplying TextEncoder/TextDecoder in VM fixture"
   ],
   "risks": "Release incomplete. Older branch review remains. Windows test suite has platform restrictions and failures requiring classification. No production deployment of integration yet."
 }
