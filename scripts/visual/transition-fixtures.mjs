@@ -39,11 +39,23 @@ async function navigate(page, path, view) {
   await page.evaluate((next) => { history.pushState(null, "", next); dispatchEvent(new PopStateEvent("popstate")); }, path);
   await page.locator(`#mind-workspace[data-view="${view}"]`).waitFor({ state: "visible" });
 }
+async function waitForVisualSettled(page) {
+  await page.waitForFunction(() => {
+    const runningTransitions = document.getAnimations().filter((animation) => {
+      const timing = animation.effect?.getComputedTiming?.();
+      return timing && Number.isFinite(timing.endTime) && animation.playState === "running";
+    });
+    return runningTransitions.length === 0;
+  }, undefined, { timeout: 5000 });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
 async function check(page, id, run) {
   try {
     const detail = await run();
+    await waitForVisualSettled(page);
     const screenshot = `transition-${id}.png`; await page.screenshot({ path: resolve(output, screenshot), fullPage: false });
-    report.checks.push({ id, status: "passed", detail: detail || null, observations: observations[id] || null, screenshot });
+    report.checks.push({ id, status: "passed", detail: detail || null, observations: observations[id] || null, screenshot, visualSettled: true });
     console.log(`PASS ${id}`);
   } catch (error) {
     const screenshot = `transition-${id}-failed.png`; await page.screenshot({ path: resolve(output, screenshot), fullPage: false }).catch(() => {});
@@ -1255,6 +1267,7 @@ try {
       await phone.getByRole("button", { name: new RegExp(`^(?:✓ )?${theme === "light" ? "Light" : "Dark"}$`) }).click();
       await phone.waitForFunction((expected) => document.documentElement.dataset.theme === expected, theme);
       assert.equal(await phone.evaluate(() => localStorage.getItem("amcos.theme.v1")), theme);
+      await waitForVisualSettled(phone);
       await phone.screenshot({ path: resolve(output, `transition-mobile-${theme}.png`), fullPage: false });
     }
     return { themes: ["light", "dark"], savedLocally: true };
