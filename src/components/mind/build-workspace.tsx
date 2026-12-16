@@ -10,6 +10,7 @@ import { InlineImage } from "./media/inline-image";
 import { AnswerTabs, RunActivity } from "./message-body";
 import { BrowserEnvironments } from "@/components/mind/browser-environments";
 import { OwnerFlow } from "@/components/mind/owner-flow";
+import { BuildAcceptanceCard } from "@/components/mind/build-acceptance-card";
 import { ActionsButton, ActionOverlay } from "@/components/mind/conversation-menu";
 import { getBearerToken } from "@/lib/auth/client";
 import { readVoicePreferences } from "@/lib/mind/voice-preferences";
@@ -1368,6 +1369,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         onToggleStop={() => props.onToggleStop?.()}
         onStopRecording={() => props.onStopRecording?.()}
       />
+      <BuildAcceptanceCard halted={props.halted === true} />
       </div>
 
       <section className="intelligence-group" aria-label="Workspace" hidden={band !== "files"}>

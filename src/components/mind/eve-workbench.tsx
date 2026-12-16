@@ -340,7 +340,7 @@ export function EveWorkbench({
           <div className="rounded-panel border border-line bg-surface p-4">
             <p className="text-xs uppercase tracking-wide text-muted">Emergency stop · owner only</p>
             <p className={"mt-2 text-xl font-semibold " + (workspace.halted ? "text-rose-300" : "text-emerald-300")}>{workspace.halted ? "ON" : "OFF"}</p>
-            <p className="mt-1 text-xs text-muted">EVE cannot press this. It stays with you.</p>
+            <p className="mt-1 text-xs text-muted">EVE cannot press or clear this. It stays with you.</p>
             <button type="button" onClick={onToggleStop} data-testid="owner-emergency-stop" className="mt-3 inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm">
               {workspace.halted ? "Clear stop" : "Emergency stop"}
             </button>

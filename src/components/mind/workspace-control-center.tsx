@@ -8,16 +8,8 @@ import { buildResultKey, parseBuildResult } from "@/lib/mind/kimi/build-result";
 import { applyNotionRecoveryCheck, visibleNotionCheck, type NotionRecoveryCheck } from "@/lib/mind/notion-recovery-check";
 import {
   WINDOWS_PERMISSION_NOT_GRANTED,
-  approvePermission,
-  authorizeAndRun,
   createPermissionCenterState,
-  denyPermission,
-  limitPermission,
-  parsePermissionCenter,
-  permissionCenterKey,
-  requestPermission,
-  revokePermission,
-  serializePermissionCenter,
+  type PermissionActionKind,
   type PermissionCenterState,
 } from "@/lib/mind/permission-center";
 import type { Chat, Workspace } from "@/lib/mind/types";
@@ -198,11 +190,12 @@ const TOOL_PERMISSIONS: { id: ToolPermissionKey; title: string; detail: string }
   { id: "research_web", title: "Search the web with Research", detail: "Send a bounded query to the configured Research provider, subject to account limits and dispatch checks." },
 ];
 
-export function ToolPermissionSettings({ workspace, onChange, halted, ownerId = "workspace" }: {
+export function ToolPermissionSettings({ workspace, onChange, halted, ownerId = "workspace", onToggleStop }: {
   workspace: Workspace;
   onChange: (next: Workspace) => void;
   halted: boolean;
   ownerId?: string;
+  onToggleStop?: () => void;
 }) {
   const permissions = workspace.toolPermissions ?? {};
   const change = (id: ToolPermissionKey, enabled: boolean) => onChange({
@@ -232,51 +225,150 @@ export function ToolPermissionSettings({ workspace, onChange, halted, ownerId = 
         })}
       </div>
       <p className="text-xs text-muted">Research queries are transmitted to the configured provider. These choices are saved with workspace settings and reconciled across signed-in devices. A missing legacy choice defaults to allowed for compatibility. Provider calls still require configured credentials, budget, rate limits and a clear stop state.</p>
-      <PermissionCenterPanel ownerId={ownerId} halted={halted} />
+      <PermissionCenterPanel ownerId={ownerId} halted={halted} onToggleStop={onToggleStop} />
     </section>
   );
 }
 
-export function PermissionCenterPanel({ ownerId, halted }: { ownerId: string; halted: boolean }) {
-  const storageKey = permissionCenterKey(ownerId);
-  const [center, setCenter] = useState<PermissionCenterState>(() => {
-    try {
-      const parsed = parsePermissionCenter(typeof localStorage !== "undefined" ? localStorage.getItem(storageKey) : null);
-      return { ...parsed, emergencyStopOn: halted };
-    } catch {
-      return createPermissionCenterState({ emergencyStopOn: halted });
-    }
-  });
+const DEFAULT_TARGETS: Record<PermissionActionKind, string> = {
+  file_read: "owner-flow-demo.txt",
+  file_write: "owner-flow-demo.txt",
+  file_delete: "owner-flow-demo.txt",
+  terminal: "printf hosted-ok",
+  provider_key: "openai-key",
+  pc_file: "Desktop\\adrian-proof.txt",
+  pc_mouse: "move 0,0",
+  pc_keyboard: "type desktop-ok",
+  pc_screen: "read approved-window",
+  pc_browser: "pointer 0,0",
+  background_mic: "record-after-tab-close",
+};
+
+export function PermissionCenterPanel({ ownerId, halted, onToggleStop }: { ownerId: string; halted: boolean; onToggleStop?: () => void }) {
+  const [center, setCenter] = useState<PermissionCenterState>(() => createPermissionCenterState({ emergencyStopOn: halted }));
+  const [haltState, setHaltState] = useState<"on" | "off" | "unknown">(halted ? "on" : "off");
+  const [requester, setRequester] = useState("build-engine");
+  const [kind, setKind] = useState<PermissionActionKind>("file_read");
+  const [target, setTarget] = useState(DEFAULT_TARGETS.file_read);
+  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [notice, setNotice] = useState("Every request records who asked, what they want, whether you approved that exact action, and whether the emergency stop is on.");
-  const synced: PermissionCenterState = { ...center, emergencyStopOn: halted };
-  const persist = (next: PermissionCenterState) => {
-    const withStop = { ...next, emergencyStopOn: halted };
-    setCenter(withStop);
-    try { localStorage.setItem(storageKey, serializePermissionCenter(withStop)); } catch { /* ignore storage quota errors */ }
+
+  const callApi = async (body?: Record<string, unknown>) => {
+    const token = getBearerToken();
+    const response = await fetch("/api/mind/permissions", {
+      method: body ? "POST" : "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { ...(body ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const data = (await response.json()) as {
+      ok?: boolean;
+      error?: string;
+      message?: string;
+      state?: PermissionCenterState;
+      haltState?: "on" | "off" | "unknown";
+    };
+    if (data.state) setCenter(data.state);
+    if (data.haltState) setHaltState(data.haltState);
+    if (!response.ok || data.ok === false) {
+      setNotice(data.error || "Permission Center refused the request. Nothing ran.");
+      return { ok: false, data };
+    }
+    setNotice(data.message || "Permission Center synced with the server.");
+    return { ok: true, data };
   };
-  const queueSample = (action: "file_read" | "pc_mouse", target: string, requester: string) => {
-    const created = requestPermission(synced, { requester, action, target, reason: "Permission Center review request." });
-    persist(created.state);
-    setNotice(`Logged request from ${requester}: ${created.record.exactAction}.`);
+
+  useEffect(() => {
+    let active = true;
+    setLoaded(false);
+    void callApi().finally(() => { if (active) setLoaded(true); });
+    return () => { active = false; };
+  }, [ownerId]);
+
+  const effectiveHalted = halted || haltState !== "off";
+  const mutate = async (body: Record<string, unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await callApi(body);
+    } catch {
+      setNotice("Permission Center could not reach the server. Nothing ran.");
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
     <section className="settings-card space-y-3 rounded-panel border border-line p-4" aria-labelledby="permission-center-title" data-testid="permission-center">
-      <div className="space-y-1">
-        <h3 id="permission-center-title" className="text-lg font-semibold">Permission Center</h3>
-        <p className="text-sm text-muted">Approve, deny, revoke, or limit exact requests. EVE cannot approve a permission, deny or revoke one, or press or clear the emergency stop.</p>
-        <p className="text-xs font-semibold text-muted" data-testid="permission-center-windows">{WINDOWS_PERMISSION_NOT_GRANTED}</p>
-        <p className="text-xs text-muted">Emergency stop state: {halted ? "ON — Approve and Run are disabled." : "OFF — owner approval still required for each exact action."}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h3 id="permission-center-title" className="text-lg font-semibold">Permission Center</h3>
+          <p className="text-sm text-muted">Unified server-backed gate for credentials, hosted file reads/writes/deletes, terminal commands, and paired PC proposals. EVE cannot approve, deny, revoke, limit, press, or clear the emergency stop.</p>
+          <p className="text-xs font-semibold text-muted" data-testid="permission-center-windows">{WINDOWS_PERMISSION_NOT_GRANTED}</p>
+          <p className="text-xs text-muted">Emergency stop state: {effectiveHalted ? "ON — Approve and Run are disabled." : "OFF — owner approval still required for each exact action."}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void mutate({ action: "stop", on: !effectiveHalted, actor: "owner" }).then(() => onToggleStop?.())} data-testid="permission-center-stop">
+            {effectiveHalted ? "Clear stop" : "Emergency stop"}
+          </button>
+          <button type="button" disabled={busy} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void callApi()}>
+            Refresh
+          </button>
+        </div>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => queueSample("file_read", "owner-flow-demo.txt", "build-engine")}>Queue hosted read request</button>
-        <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => queueSample("pc_mouse", "move 0,0", "eve")}>Queue refused mouse request</button>
-      </div>
-      <p className="text-xs text-muted" role="status">{notice}</p>
-      {synced.records.length === 0 ? (
+
+      <form
+        className="grid gap-2 rounded-panel border border-line p-3 text-xs md:grid-cols-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void mutate({ action: "request", requester, permissionAction: kind, target, reason: "Owner-queued Permission Center review request." });
+        }}
+      >
+        <label className="grid gap-1">
+          <span>Requester</span>
+          <input value={requester} onChange={(event) => setRequester(event.target.value)} className="min-h-10 rounded-panel border border-line bg-bg px-2 text-sm" />
+        </label>
+        <label className="grid gap-1">
+          <span>Action</span>
+          <select
+            value={kind}
+            onChange={(event) => {
+              const next = event.target.value as PermissionActionKind;
+              setKind(next);
+              setTarget(DEFAULT_TARGETS[next]);
+            }}
+            className="min-h-10 rounded-panel border border-line bg-bg px-2 text-sm"
+          >
+            <option value="file_read">Hosted file read</option>
+            <option value="file_write">Hosted file write</option>
+            <option value="file_delete">Hosted file delete</option>
+            <option value="terminal">Hosted terminal</option>
+            <option value="provider_key">AI Hub credential</option>
+            <option value="pc_file">Paired PC file proposal</option>
+            <option value="pc_mouse">PC mouse (refused)</option>
+            <option value="pc_keyboard">PC keyboard (refused)</option>
+            <option value="pc_screen">PC screen (refused)</option>
+            <option value="pc_browser">PC browser pointer (refused)</option>
+            <option value="background_mic">Background mic (refused)</option>
+          </select>
+        </label>
+        <label className="grid gap-1">
+          <span>Exact target</span>
+          <input value={target} onChange={(event) => setTarget(event.target.value)} className="min-h-10 rounded-panel border border-line bg-bg px-2 text-sm" />
+        </label>
+        <button type="submit" disabled={busy || !target.trim()} className="min-h-10 self-end rounded-panel border border-line px-3 text-sm font-semibold">
+          Queue request
+        </button>
+      </form>
+
+      <p className="text-xs text-muted" role="status">{loaded ? notice : "Loading Permission Center…"}</p>
+      {center.records.length === 0 ? (
         <p className="text-xs text-muted">No Permission Center requests logged yet.</p>
       ) : (
         <ul className="space-y-2" data-testid="permission-center-list">
-          {synced.records.map((record) => (
+          {center.records.slice(0, 25).map((record) => (
             <li key={record.id} className="space-y-2 rounded-panel border border-line p-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold">{record.requester} → {record.exactAction}</span>
@@ -285,36 +377,25 @@ export function PermissionCenterPanel({ ownerId, halted }: { ownerId: string; ha
               <p className="text-muted">Stop at request: {record.emergencyStopOnAtRequest ? "ON" : "OFF"} · Exact approval: {record.approvedExactAction ?? "none"} · Uses: {record.limit ? `${record.limit.usedCount}${record.limit.maxUses !== undefined ? `/${record.limit.maxUses}` : ""}` : "unlimited"} · Windows granted: No</p>
               <p className="text-muted">{record.reason}</p>
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={halted} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => {
-                  const res = approvePermission(synced, { id: record.id, actor: "owner", exactAction: record.exactAction });
-                  persist(res.state);
-                  setNotice(res.ok ? `Approved exact action: ${record.exactAction}.` : res.reason);
-                }}>Approve</button>
-                <button type="button" className="min-h-10 rounded-panel border border-line px-3" onClick={() => {
-                  const res = denyPermission(synced, { id: record.id, actor: "owner" });
-                  persist(res.state);
-                  setNotice(res.ok ? `Denied ${record.exactAction}. Nothing ran.` : res.reason);
-                }}>Deny</button>
-                <button type="button" className="min-h-10 rounded-panel border border-line px-3" onClick={() => {
-                  const res = revokePermission(synced, { id: record.id, actor: "owner" });
-                  persist(res.state);
-                  setNotice(res.ok ? `Revoked ${record.exactAction}. Future runs blocked.` : res.reason);
-                }}>Revoke</button>
-                <button type="button" disabled={halted} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => {
-                  const res = limitPermission(synced, { id: record.id, actor: "owner", limit: { maxUses: 1, readOnly: record.action === "file_read" } });
-                  persist(res.state);
-                  setNotice(res.ok ? `Limited ${record.exactAction} to 1 use.` : res.reason);
-                }}>Limit (1 use)</button>
-                <button type="button" disabled={halted} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => {
-                  void authorizeAndRun(synced, { id: record.id, exactAction: record.exactAction }, () => `Hosted check passed for ${record.exactAction}.`).then((outcome) => {
-                    persist(outcome.state);
-                    setNotice(outcome.ran ? outcome.value : outcome.reason);
-                  });
-                }}>Test gate</button>
+                <button type="button" disabled={busy || effectiveHalted} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void mutate({ action: "approve", actor: "owner", id: record.id, exactAction: record.exactAction })}>Approve</button>
+                <button type="button" disabled={busy} className="min-h-10 rounded-panel border border-line px-3" onClick={() => void mutate({ action: "deny", actor: "owner", id: record.id })}>Deny</button>
+                <button type="button" disabled={busy} className="min-h-10 rounded-panel border border-line px-3" onClick={() => void mutate({ action: "revoke", actor: "owner", id: record.id })}>Revoke</button>
+                <button type="button" disabled={busy || effectiveHalted} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void mutate({ action: "limit", actor: "owner", id: record.id, limit: { maxUses: 1, readOnly: record.action === "file_read" } })}>Limit (1 use)</button>
+                <button type="button" disabled={busy || effectiveHalted} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void mutate({ action: "execute", actor: "owner", id: record.id, exactAction: record.exactAction })}>Run approved action</button>
               </div>
             </li>
           ))}
         </ul>
+      )}
+      {center.events.length > 0 && (
+        <details className="rounded-panel border border-line p-2 text-xs">
+          <summary className="min-h-10 cursor-pointer py-2 font-semibold">Audit trail ({center.events.length} event{center.events.length === 1 ? "" : "s"})</summary>
+          <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto text-muted" data-testid="permission-center-events">
+            {[...center.events].reverse().slice(0, 40).map((event, idx) => (
+              <li key={`${event.at}-${idx}`}>{event.at} · {event.kind} · {event.actor} · stop={event.emergencyStopOn ? "ON" : "OFF"} · {event.detail}</li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );

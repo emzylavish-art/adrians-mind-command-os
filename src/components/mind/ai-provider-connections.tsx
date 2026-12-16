@@ -7,7 +7,7 @@ import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { OwnerRequestGate } from "@/lib/mind/owner-request-gate";
 import type { PublicAiProvider } from "@/lib/mind/ai-provider-config.server";
 import { normalizeEnvironmentCatalog, type EnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog";
-import { aiHubGuardrailsKey, defaultAiHubGuardrails, parseAiHubGuardrails, type AiHubGuardrails } from "@/lib/mind/ai-hub-policy";
+import { defaultAiHubGuardrails, parseAiHubGuardrails, type AiHubGuardrails, type ApprovedFallbackRule, type HubProviderStatus } from "@/lib/mind/ai-hub-policy";
 import { EnvironmentModelCatalogPanel } from "./environment-model-catalog";
 import { ProviderBrainNativeVaultSettings } from "./provider-brain-native-vault-settings";
 
@@ -76,16 +76,15 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   const [loading, setLoading] = useState(false);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [providerFilter, setProviderFilter] = useState<"all" | "chat" | "free" | "attention">("all");
-  const [guardrails, setGuardrails] = useState<AiHubGuardrails>(() => {
-    try {
-      return parseAiHubGuardrails(typeof localStorage !== "undefined" ? localStorage.getItem(aiHubGuardrailsKey(ownerId)) : null);
-    } catch {
-      return defaultAiHubGuardrails();
-    }
-  });
+  const [guardrails, setGuardrails] = useState<AiHubGuardrails>(() => defaultAiHubGuardrails());
+  const [hubProviders, setHubProviders] = useState<HubProviderStatus[]>([]);
+  const [ruleTaskType, setRuleTaskType] = useState("chat");
+  const [ruleFrom, setRuleFrom] = useState("grok");
+  const [ruleTo, setRuleTo] = useState("openai");
+  const [ruleConfidential, setRuleConfidential] = useState(false);
   const updateGuardrails = (next: AiHubGuardrails) => {
     setGuardrails(next);
-    try { localStorage.setItem(aiHubGuardrailsKey(ownerId), JSON.stringify(next)); } catch { /* ignore storage quota errors */ }
+    void run({ action: "guardrails", actor: "owner", guardrails: next }, "AI Hub routing and zero-spend guardrails saved on the server.");
   };
   const rowTrigger = useRef<HTMLButtonElement | null>(null);
   function openRowMenu(id: string, button: HTMLButtonElement) {
@@ -109,14 +108,18 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
     setRows(next);
     const catalogs = Array.isArray(data.environmentCatalogs) ? data.environmentCatalogs.flatMap(value => { const catalog = normalizeEnvironmentCatalog(value); return catalog ? [catalog] : []; }) : [];
     setEnvironmentCatalogs(catalogs);
+    if (data.hubGuardrails) setGuardrails(parseAiHubGuardrails(JSON.stringify(data.hubGuardrails)));
+    if (Array.isArray(data.hubProviders)) setHubProviders(data.hubProviders as HubProviderStatus[]);
     setLoadedOnce(true);
     onChange?.(next);
     return true;
   };
+  const loadRef = useRef(load);
+  loadRef.current = load;
   useEffect(() => {
     requests.current = new OwnerRequestGate(ownerId);
     const gate = requests.current;
-    void load().catch((error) => {
+    void loadRef.current().catch((error) => {
       if (gate.active) setNotice(error instanceof Error ? error.message : "Saved AI providers could not be loaded.");
     });
     return () => { gate.close(); };
@@ -192,21 +195,106 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
       <h3 className="font-semibold">Custom AI APIs and models</h3>
       <p className="mt-1 text-muted">Connect OpenAI-compatible, Anthropic or Gemini APIs, discover supported models, then choose a model from chat. Your key is encrypted on the server. Some providers require a manually entered model ID.</p>
       <ProviderBrainNativeVaultSettings ownerId={ownerId} />
-      <section className="mt-3 space-y-2 rounded-panel border border-line p-3 text-xs" aria-label="AI Hub guardrails" data-testid="ai-hub-guardrails">
+      <section className="mt-3 space-y-3 rounded-panel border border-line p-3 text-xs" aria-label="AI Hub guardrails" data-testid="ai-hub-guardrails">
         <p className="font-semibold">AI Hub routing and zero-spend guardrails</p>
         <p className="text-muted">A missing key is reported as unavailable. A model is not marked able to see, hear, or call tools unless a connection test shows that. Grok stays connected on the existing path. No credits are purchased automatically.</p>
         <label className="flex min-h-10 items-center justify-between gap-3">
           <span>Keep new paid providers in zero-spend until I opt in</span>
-          <input type="checkbox" checked={guardrails.zeroSpendByDefault} onChange={(event) => updateGuardrails({ ...guardrails, zeroSpendByDefault: event.target.checked })} className="size-4 shrink-0 accent-current" />
+          <input type="checkbox" disabled={loading} checked={guardrails.zeroSpendByDefault} onChange={(event) => updateGuardrails({ ...guardrails, zeroSpendByDefault: event.target.checked })} className="size-4 shrink-0 accent-current" />
         </label>
         <label className="flex min-h-10 items-center justify-between gap-3">
           <span>Allow provider fallback only under an owner-approved routing rule</span>
-          <input type="checkbox" checked={guardrails.requireApprovedFallbackRules} onChange={(event) => updateGuardrails({ ...guardrails, requireApprovedFallbackRules: event.target.checked })} className="size-4 shrink-0 accent-current" />
+          <input type="checkbox" disabled={loading} checked={guardrails.requireApprovedFallbackRules} onChange={(event) => updateGuardrails({ ...guardrails, requireApprovedFallbackRules: event.target.checked })} className="size-4 shrink-0 accent-current" />
         </label>
         <label className="flex min-h-10 items-center justify-between gap-3">
           <span>Block confidential text from falling back to another provider</span>
-          <input type="checkbox" checked={guardrails.blockConfidentialFallback} onChange={(event) => updateGuardrails({ ...guardrails, blockConfidentialFallback: event.target.checked })} className="size-4 shrink-0 accent-current" />
+          <input type="checkbox" disabled={loading} checked={guardrails.blockConfidentialFallback} onChange={(event) => updateGuardrails({ ...guardrails, blockConfidentialFallback: event.target.checked })} className="size-4 shrink-0 accent-current" />
         </label>
+        {hubProviders.length > 0 && (
+          <div className="space-y-2 border-t border-line pt-2" data-testid="ai-hub-status">
+            <p className="font-semibold">AI Hub router status</p>
+            <ul className="grid gap-2 md:grid-cols-2">
+              {hubProviders.map((hp) => {
+                const isOptedIn = guardrails.paidOptInProviders.includes(hp.id);
+                const isPaidToggleable = hp.id !== "grok" && hp.id !== "openrouter";
+                return (
+                  <li key={hp.id} className="space-y-1 rounded-panel border border-line p-2" data-testid={`hub-provider-${hp.id}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold">{hp.label}</span>
+                      <span className="rounded-full border border-line px-2 py-0.5 uppercase">{hp.status.replaceAll("_", " ")}</span>
+                    </div>
+                    <p className="text-muted">{hp.reason}</p>
+                    <p className="text-muted">Vision: {hp.capabilities.vision} · Audio: {hp.capabilities.audio} · Tools: {hp.capabilities.tools}</p>
+                    {isPaidToggleable && (
+                      <label className="flex min-h-8 items-center gap-2 pt-1">
+                        <input
+                          type="checkbox"
+                          disabled={loading}
+                          checked={isOptedIn}
+                          onChange={(event) => {
+                            const nextOptIn = event.target.checked
+                              ? [...new Set([...guardrails.paidOptInProviders, hp.id])]
+                              : guardrails.paidOptInProviders.filter((item) => item !== hp.id);
+                            updateGuardrails({ ...guardrails, paidOptInProviders: nextOptIn });
+                          }}
+                          className="size-4 shrink-0 accent-current"
+                        />
+                        <span>Opt in to paid usage (leaves zero-spend)</span>
+                      </label>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+        <div className="space-y-2 border-t border-line pt-2" data-testid="ai-hub-fallback-rules">
+          <p className="font-semibold">Owner-approved fallback routing rules ({guardrails.approvedFallbackRules.length})</p>
+          <div className="grid gap-2 md:grid-cols-4">
+            <input aria-label="Rule task type" value={ruleTaskType} onChange={(event) => setRuleTaskType(event.target.value)} placeholder="chat / build" className="min-h-9 rounded-panel border border-line bg-bg px-2" />
+            <input aria-label="Rule from provider" value={ruleFrom} onChange={(event) => setRuleFrom(event.target.value)} placeholder="from (grok)" className="min-h-9 rounded-panel border border-line bg-bg px-2" />
+            <input aria-label="Rule to provider" value={ruleTo} onChange={(event) => setRuleTo(event.target.value)} placeholder="to (openai)" className="min-h-9 rounded-panel border border-line bg-bg px-2" />
+            <button
+              type="button"
+              disabled={loading || !ruleTaskType.trim() || !ruleTo.trim()}
+              className="min-h-9 rounded-panel border border-line px-2 font-semibold"
+              onClick={() => {
+                const rule: ApprovedFallbackRule = {
+                  id: `rule-${Date.now()}`,
+                  taskType: ruleTaskType.trim(),
+                  ...(ruleFrom.trim() ? { fromProvider: ruleFrom.trim() } : {}),
+                  toProvider: ruleTo.trim(),
+                  approvedByOwner: true,
+                  allowConfidential: ruleConfidential,
+                };
+                updateGuardrails({ ...guardrails, approvedFallbackRules: [...guardrails.approvedFallbackRules, rule] });
+              }}
+            >
+              Approve rule
+            </button>
+          </div>
+          <label className="flex min-h-8 items-center gap-2">
+            <input type="checkbox" checked={ruleConfidential} onChange={(event) => setRuleConfidential(event.target.checked)} className="size-4 shrink-0 accent-current" />
+            <span>Allow confidential text on this fallback rule</span>
+          </label>
+          {guardrails.approvedFallbackRules.length > 0 && (
+            <ul className="space-y-1">
+              {guardrails.approvedFallbackRules.map((rule) => (
+                <li key={rule.id} className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-line px-2 py-1">
+                  <span>{rule.taskType}: {rule.fromProvider ?? "any"} → {rule.toProvider}{rule.allowConfidential ? " · confidential allowed" : " · confidential blocked"}</span>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    className="underline"
+                    onClick={() => updateGuardrails({ ...guardrails, approvedFallbackRules: guardrails.approvedFallbackRules.filter((item) => item.id !== rule.id) })}
+                  >
+                    Remove rule
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </section>
       <EnvironmentModelCatalogPanel catalogs={environmentCatalogs} busy={loading} onRefresh={provider => { void run({ action: "discover-environment", provider }, "Provider model metadata refreshed. No inference was run; your selected model was preserved."); }} />
       {kind === "openrouter" && <p className="mt-3 text-sm text-muted">Use a free model ID ending in :free. <a className="text-accent underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Manage OpenRouter API keys</a>. Free NVIDIA endpoints can retain data; use non-confidential, non-personal test prompts.</p>}
@@ -350,7 +438,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
         {rowMenu && rows.some((row) => row.id === rowMenu) ? (
           <ActionOverlay label={`Actions for ${rows.find((row) => row.id === rowMenu)?.label || "connection"}`} title={rows.find((row) => row.id === rowMenu)?.label || "Connection"} onClose={closeRowMenu}>
             <button type="button" disabled={loading} className="flex min-h-11 w-full items-center rounded-2xl px-3 text-left text-sm" onClick={() => { const id = rowMenu; closeRowMenu(); void run({ action: "discover", id }, "Connection tested and model catalogue refreshed. No paid inference was run."); }}>Test connection &amp; refresh models</button>
-            <button type="button" disabled={loading} className="flex min-h-11 w-full items-center rounded-2xl px-3 text-left text-sm" style={{ color: "rgb(248 113 113)" }} onClick={() => { const id = rowMenu; closeRowMenu(); void removeConnection(id); }}>Remove</button>
+            <button type="button" disabled={loading} className="flex min-h-11 w-full items-center rounded-2xl px-3 text-left text-sm" style={{ color: "rgb(248 113 113)" }} onClick={() => { const id = rowMenu; closeRowMenu(); void removeConnection(id); }}>Disconnect (remove)</button>
           </ActionOverlay>
         ) : null}
         {loadedOnce && rows.length === 0 && <p className="text-xs text-muted">No custom AI API is saved yet.</p>}

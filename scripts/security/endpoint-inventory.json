@@ -102,6 +102,25 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/build/acceptance.ts",
+      "path": "/api/mind/build/acceptance",
+      "methods": [
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Verified session/bearer owner scopes records and dispatch; origin guard and emergency stop precede the isolated 10-step hosted Build acceptance sequence.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/build/acceptance.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin",
+            "haltIsOn"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/build/browser.ts",
       "path": "/api/mind/build/browser",
       "methods": [
@@ -1465,6 +1484,25 @@
       "evidence": [
         {
           "file": "src/routes/api/mind/pc/status.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "src/routes/api/mind/permissions.ts",
+      "path": "/api/mind/permissions",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Unified owner-scoped Permission Center gate; origin guard precedes mutation, non-owner actors are refused, and Windows OS grants remain false.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/permissions.ts",
           "requires": [
             "requireUserId",
             "assertSameOrigin"

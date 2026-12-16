@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-92 routes · 136 HTTP method contracts · 74 RPC exports.
+94 routes · 139 HTTP method contracts · 74 RPC exports.
 
 ## Shared policies
 
@@ -33,6 +33,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/account-photo` | GET, POST | owner_origin | Reads bind to the verified account. Same-origin edits require the account and saved photo revision. Sources: `src/routes/api/mind/account-photo.ts` |
 | `/api/mind/account-profile` | GET, POST | owner_origin | Reads bind to the verified account. Same-origin edits require the owner, valid profile fields and current profile revision. Sources: `src/routes/api/mind/account-profile.ts` |
 | `/api/mind/agent` | POST | owner_fetch_metadata | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/lib/mind/agent-run.server.ts` |
+| `/api/mind/build/acceptance` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard and emergency stop precede the isolated 10-step hosted Build acceptance sequence. Sources: `src/routes/api/mind/build/acceptance.ts` |
 | `/api/mind/build/browser` | DELETE, GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/hosted/browser-route.server.ts` |
 | `/api/mind/build/cancel` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/routes/api/mind/build/cancel.ts` |
 | `/api/mind/build/capabilities` | GET | owner_read | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/phase4.server.ts` |
@@ -102,6 +103,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/pc/register` | DELETE, POST | mixed_owner_device | POST verifies owner+origin; DELETE verifies owner or explicit self-device token+origin before revocation. Sources: `src/routes/api/mind/pc/register.ts` |
 | `/api/mind/pc/result` | POST | paired_device | Agent token and exact device/job association required; job transitions preserve halt/cancel/outcome authority. Sources: `src/routes/api/mind/pc/result.ts` |
 | `/api/mind/pc/status` | GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/routes/api/mind/pc/status.ts` |
+| `/api/mind/permissions` | GET, POST | owner_origin | Unified owner-scoped Permission Center gate; origin guard precedes mutation, non-owner actors are refused, and Windows OS grants remain false. Sources: `src/routes/api/mind/permissions.ts` |
 | `/api/mind/provider-brain-vault` | GET, POST | owner_origin | Verified session/bearer owner inspects native desktop vault availability and performs owner-scoped read/write/remove operations; same-origin, rate limit and expectedOwnerId guards precede host bridge calls. Sources: `src/routes/api/mind/provider-brain-vault.ts` |
 | `/api/mind/providers` | GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Sources: `src/routes/api/mind/providers.ts` |
 | `/api/mind/queue-transfer` | POST | owner_origin | Authenticated same-origin transfer of held drafts inside the original owner and workspace scope. It confers no execution or connector permission. Sources: `src/routes/api/mind/queue-transfer.ts`, `src/lib/mind/queue-transfer.server.ts` |

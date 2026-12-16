@@ -32,6 +32,7 @@ import { Route as ApiMindHealthRouteImport } from './routes/api/mind/health'
 import { Route as ApiMindManagedBrowserRouteImport } from './routes/api/mind/managed-browser'
 import { Route as ApiMindMemoryPolicyRouteImport } from './routes/api/mind/memory-policy'
 import { Route as ApiMindNotificationsRouteImport } from './routes/api/mind/notifications'
+import { Route as ApiMindPermissionsRouteImport } from './routes/api/mind/permissions'
 import { Route as ApiMindProviderBrainVaultRouteImport } from './routes/api/mind/provider-brain-vault'
 import { Route as ApiMindProvidersRouteImport } from './routes/api/mind/providers'
 import { Route as ApiMindQueueTransferRouteImport } from './routes/api/mind/queue-transfer'
@@ -45,6 +46,7 @@ import { Route as ApiMindSharedChatsRouteImport } from './routes/api/mind/shared
 import { Route as ApiMindSkillsRouteImport } from './routes/api/mind/skills'
 import { Route as ApiMindTurnRouteImport } from './routes/api/mind/turn'
 import { Route as ApiMindUsageRouteImport } from './routes/api/mind/usage'
+import { Route as ApiMindBuildAcceptanceRouteImport } from './routes/api/mind/build/acceptance'
 import { Route as ApiMindBuildBrowserRouteImport } from './routes/api/mind/build/browser'
 import { Route as ApiMindBuildCancelRouteImport } from './routes/api/mind/build/cancel'
 import { Route as ApiMindBuildCapabilitiesRouteImport } from './routes/api/mind/build/capabilities'
@@ -229,6 +231,11 @@ const ApiMindNotificationsRoute = ApiMindNotificationsRouteImport.update({
   path: '/api/mind/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMindPermissionsRoute = ApiMindPermissionsRouteImport.update({
+  id: '/api/mind/permissions',
+  path: '/api/mind/permissions',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMindProviderBrainVaultRoute =
   ApiMindProviderBrainVaultRouteImport.update({
     id: '/api/mind/provider-brain-vault',
@@ -293,6 +300,11 @@ const ApiMindTurnRoute = ApiMindTurnRouteImport.update({
 const ApiMindUsageRoute = ApiMindUsageRouteImport.update({
   id: '/api/mind/usage',
   path: '/api/mind/usage',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindBuildAcceptanceRoute = ApiMindBuildAcceptanceRouteImport.update({
+  id: '/api/mind/build/acceptance',
+  path: '/api/mind/build/acceptance',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindBuildBrowserRoute = ApiMindBuildBrowserRouteImport.update({
@@ -671,6 +683,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
+  '/api/mind/permissions': typeof ApiMindPermissionsRoute
   '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
   '/api/mind/providers': typeof ApiMindProvidersRoute
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
@@ -684,6 +697,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/skills': typeof ApiMindSkillsRoute
   '/api/mind/turn': typeof ApiMindTurnRoute
   '/api/mind/usage': typeof ApiMindUsageRoute
+  '/api/mind/build/acceptance': typeof ApiMindBuildAcceptanceRoute
   '/api/mind/build/browser': typeof ApiMindBuildBrowserRoute
   '/api/mind/build/cancel': typeof ApiMindBuildCancelRoute
   '/api/mind/build/capabilities': typeof ApiMindBuildCapabilitiesRoute
@@ -777,6 +791,7 @@ export interface FileRoutesByTo {
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
+  '/api/mind/permissions': typeof ApiMindPermissionsRoute
   '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
   '/api/mind/providers': typeof ApiMindProvidersRoute
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
@@ -790,6 +805,7 @@ export interface FileRoutesByTo {
   '/api/mind/skills': typeof ApiMindSkillsRoute
   '/api/mind/turn': typeof ApiMindTurnRoute
   '/api/mind/usage': typeof ApiMindUsageRoute
+  '/api/mind/build/acceptance': typeof ApiMindBuildAcceptanceRoute
   '/api/mind/build/browser': typeof ApiMindBuildBrowserRoute
   '/api/mind/build/cancel': typeof ApiMindBuildCancelRoute
   '/api/mind/build/capabilities': typeof ApiMindBuildCapabilitiesRoute
@@ -884,6 +900,7 @@ export interface FileRoutesById {
   '/api/mind/managed-browser': typeof ApiMindManagedBrowserRoute
   '/api/mind/memory-policy': typeof ApiMindMemoryPolicyRoute
   '/api/mind/notifications': typeof ApiMindNotificationsRouteWithChildren
+  '/api/mind/permissions': typeof ApiMindPermissionsRoute
   '/api/mind/provider-brain-vault': typeof ApiMindProviderBrainVaultRoute
   '/api/mind/providers': typeof ApiMindProvidersRoute
   '/api/mind/queue-transfer': typeof ApiMindQueueTransferRoute
@@ -897,6 +914,7 @@ export interface FileRoutesById {
   '/api/mind/skills': typeof ApiMindSkillsRoute
   '/api/mind/turn': typeof ApiMindTurnRoute
   '/api/mind/usage': typeof ApiMindUsageRoute
+  '/api/mind/build/acceptance': typeof ApiMindBuildAcceptanceRoute
   '/api/mind/build/browser': typeof ApiMindBuildBrowserRoute
   '/api/mind/build/cancel': typeof ApiMindBuildCancelRoute
   '/api/mind/build/capabilities': typeof ApiMindBuildCapabilitiesRoute
@@ -992,6 +1010,7 @@ export interface FileRouteTypes {
     | '/api/mind/managed-browser'
     | '/api/mind/memory-policy'
     | '/api/mind/notifications'
+    | '/api/mind/permissions'
     | '/api/mind/provider-brain-vault'
     | '/api/mind/providers'
     | '/api/mind/queue-transfer'
@@ -1005,6 +1024,7 @@ export interface FileRouteTypes {
     | '/api/mind/skills'
     | '/api/mind/turn'
     | '/api/mind/usage'
+    | '/api/mind/build/acceptance'
     | '/api/mind/build/browser'
     | '/api/mind/build/cancel'
     | '/api/mind/build/capabilities'
@@ -1098,6 +1118,7 @@ export interface FileRouteTypes {
     | '/api/mind/managed-browser'
     | '/api/mind/memory-policy'
     | '/api/mind/notifications'
+    | '/api/mind/permissions'
     | '/api/mind/provider-brain-vault'
     | '/api/mind/providers'
     | '/api/mind/queue-transfer'
@@ -1111,6 +1132,7 @@ export interface FileRouteTypes {
     | '/api/mind/skills'
     | '/api/mind/turn'
     | '/api/mind/usage'
+    | '/api/mind/build/acceptance'
     | '/api/mind/build/browser'
     | '/api/mind/build/cancel'
     | '/api/mind/build/capabilities'
@@ -1204,6 +1226,7 @@ export interface FileRouteTypes {
     | '/api/mind/managed-browser'
     | '/api/mind/memory-policy'
     | '/api/mind/notifications'
+    | '/api/mind/permissions'
     | '/api/mind/provider-brain-vault'
     | '/api/mind/providers'
     | '/api/mind/queue-transfer'
@@ -1217,6 +1240,7 @@ export interface FileRouteTypes {
     | '/api/mind/skills'
     | '/api/mind/turn'
     | '/api/mind/usage'
+    | '/api/mind/build/acceptance'
     | '/api/mind/build/browser'
     | '/api/mind/build/cancel'
     | '/api/mind/build/capabilities'
@@ -1311,6 +1335,7 @@ export interface RootRouteChildren {
   ApiMindManagedBrowserRoute: typeof ApiMindManagedBrowserRoute
   ApiMindMemoryPolicyRoute: typeof ApiMindMemoryPolicyRoute
   ApiMindNotificationsRoute: typeof ApiMindNotificationsRouteWithChildren
+  ApiMindPermissionsRoute: typeof ApiMindPermissionsRoute
   ApiMindProviderBrainVaultRoute: typeof ApiMindProviderBrainVaultRoute
   ApiMindProvidersRoute: typeof ApiMindProvidersRoute
   ApiMindQueueTransferRoute: typeof ApiMindQueueTransferRoute
@@ -1324,6 +1349,7 @@ export interface RootRouteChildren {
   ApiMindSkillsRoute: typeof ApiMindSkillsRoute
   ApiMindTurnRoute: typeof ApiMindTurnRoute
   ApiMindUsageRoute: typeof ApiMindUsageRoute
+  ApiMindBuildAcceptanceRoute: typeof ApiMindBuildAcceptanceRoute
   ApiMindBuildBrowserRoute: typeof ApiMindBuildBrowserRoute
   ApiMindBuildCancelRoute: typeof ApiMindBuildCancelRoute
   ApiMindBuildCapabilitiesRoute: typeof ApiMindBuildCapabilitiesRoute
@@ -1556,6 +1582,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMindNotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mind/permissions': {
+      id: '/api/mind/permissions'
+      path: '/api/mind/permissions'
+      fullPath: '/api/mind/permissions'
+      preLoaderRoute: typeof ApiMindPermissionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/mind/provider-brain-vault': {
       id: '/api/mind/provider-brain-vault'
       path: '/api/mind/provider-brain-vault'
@@ -1645,6 +1678,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mind/usage'
       fullPath: '/api/mind/usage'
       preLoaderRoute: typeof ApiMindUsageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mind/build/acceptance': {
+      id: '/api/mind/build/acceptance'
+      path: '/api/mind/build/acceptance'
+      fullPath: '/api/mind/build/acceptance'
+      preLoaderRoute: typeof ApiMindBuildAcceptanceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mind/build/browser': {
@@ -2161,6 +2201,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindManagedBrowserRoute: ApiMindManagedBrowserRoute,
   ApiMindMemoryPolicyRoute: ApiMindMemoryPolicyRoute,
   ApiMindNotificationsRoute: ApiMindNotificationsRouteWithChildren,
+  ApiMindPermissionsRoute: ApiMindPermissionsRoute,
   ApiMindProviderBrainVaultRoute: ApiMindProviderBrainVaultRoute,
   ApiMindProvidersRoute: ApiMindProvidersRoute,
   ApiMindQueueTransferRoute: ApiMindQueueTransferRoute,
@@ -2174,6 +2215,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindSkillsRoute: ApiMindSkillsRoute,
   ApiMindTurnRoute: ApiMindTurnRoute,
   ApiMindUsageRoute: ApiMindUsageRoute,
+  ApiMindBuildAcceptanceRoute: ApiMindBuildAcceptanceRoute,
   ApiMindBuildBrowserRoute: ApiMindBuildBrowserRoute,
   ApiMindBuildCancelRoute: ApiMindBuildCancelRoute,
   ApiMindBuildCapabilitiesRoute: ApiMindBuildCapabilitiesRoute,

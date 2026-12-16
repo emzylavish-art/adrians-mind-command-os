@@ -1,31 +1,46 @@
 /**
  * Build Engine 10-step hosted acceptance sequence (Roadmap System 3, proof/build-order-roadmap.pdf):
- *  1. open_project   — open a test project in the isolated hosted workspace
- *  2. read_file      — read a file through the Permission Center gate
+ *  1. open_project    — open a test project in the isolated hosted workspace
+ *  2. read_file       — read a file through the Permission Center gate
  *  3. introduce_error — change the file to introduce a real build error
- *  4. run_build      — run the build and capture the non-zero failure
- *  5. find_error     — locate and verify the exact error that change introduced
- *  6. fix_file       — fix the introduced error through the Permission Center gate
- *  7. run_tests      — run tests against the fixed code and confirm pass
- *  8. launch_preview — launch a local ephemeral HTTP preview server
- *  9. verify_preview — fetch the preview URL and verify the rendered result
- * 10. save_project   — save the final verified receipt in the hosted workspace
+ *  4. run_build       — run the build and capture the non-zero failure
+ *  5. find_error      — locate and verify the exact error that change introduced
+ *  6. fix_file        — fix the introduced error through the Permission Center gate
+ *  7. run_tests       — run tests against the fixed code and confirm pass
+ *  8. launch_preview  — launch a local ephemeral HTTP preview server
+ *  9. verify_preview  — fetch the preview URL and verify the rendered result
+ * 10. save_project    — save the final verified receipt in the hosted workspace
+ *
+ * Also verifies:
+ *  - unified AI Hub router check (Grok route status + missing provider reported unavailable)
+ *  - denied file_delete action executes nothing (Permission Center proof)
+ *  - emergency stop blocks the sequence completely
  *
  * All file and terminal operations pass through the unified Permission Center
  * requiring exact owner approval per action and refusing while halted.
  */
 
 import http from "node:http";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
+import {
+  createRoadmapAiHubRouter,
+  defaultAiHubGuardrails,
+  evaluateHubProvider,
+  type AiHubGuardrails,
+  type HubProviderStatus,
+} from "./ai-hub-policy.ts";
+import { DryRunBrainAdapter } from "./provider-brain.ts";
+import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 import { runHostedFileOperation } from "./kimi/hosted-files.server.ts";
 import { createHostedTerminalApproval, runHostedTerminal } from "./kimi/hosted/shell.server.ts";
 import {
   approvePermission,
   authorizeAndRun,
   createPermissionCenterState,
+  denyPermission,
   requestPermission,
   type PermissionActionKind,
   type PermissionCenterState,
@@ -59,6 +74,10 @@ export interface BuildAcceptanceReport {
   detectedError: string;
   previewStatus: number;
   savedReceiptPath: string;
+  deniedDeleteChecked: boolean;
+  hubRoute: HubProviderStatus;
+  missingProviderCheck: HubProviderStatus;
+  permissionState: PermissionCenterState;
 }
 
 const INITIAL_SOURCE = `export function greeting(name = "Adrian") {\n  return "Hello, " + name + " — Build Engine ready";\n}\n`;
@@ -97,18 +116,76 @@ async function runGated<T>(
 
 export async function runBuildEngineAcceptanceSequence(options: {
   root?: string;
+  ownerId?: string;
   permissionState?: PermissionCenterState;
+  guardrails?: AiHubGuardrails;
   keepWorkspace?: boolean;
 } = {}): Promise<BuildAcceptanceReport> {
+  const ownerId = options.ownerId ?? "dev-user";
   const ownsRoot = !options.root;
   const root = options.root ?? join(tmpdir(), `adrian-build-acceptance-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
   let state = options.permissionState ?? createPermissionCenterState();
+  if (state.emergencyStopOn) {
+    throw new Error("Emergency stop is on. Build acceptance cannot run.");
+  }
+  const guardrails = options.guardrails ?? defaultAiHubGuardrails();
   const steps: BuildAcceptanceStepResult[] = [];
   let server: http.Server | null = null;
   let detectedError = "";
   let previewStatus = 0;
+  let deniedDeleteChecked = false;
   const savedReceiptPath = "build-acceptance-receipt.json";
   const prevWorkspace = process.env.ADRIAN_BUILD_WORKSPACE;
+
+  // Verify AI Hub routing policy without spending credits.
+  const hasXaiKey = Boolean(resolveXaiInferenceApiKey());
+  const hubRoute = evaluateHubProvider(
+    {
+      id: "grok",
+      label: "Grok (xAI)",
+      hasKey: hasXaiKey,
+      paid: false,
+      selectedModel: hasXaiKey ? "grok-4.20-0309-non-reasoning" : null,
+      testEvidence: null,
+    },
+    guardrails,
+  );
+  const missingProviderCheck = evaluateHubProvider(
+    {
+      id: "missing-provider",
+      label: "Unconfigured Provider",
+      hasKey: false,
+      paid: true,
+      selectedModel: null,
+      testEvidence: null,
+    },
+    guardrails,
+  );
+  // Instantiate the unified Roadmap AI Hub router and execute a dry-run route check.
+  const hubRuntime = createRoadmapAiHubRouter({
+    ownerId,
+    adapters: [
+      { id: "grok", adapter: new DryRunBrainAdapter({ dispatch: { ok: true, cost: 0, currency: "USD", rawResponse: { text: "hub-ok" } } }) },
+    ],
+    fallbacks: { read: ["grok"] },
+    currency: "USD",
+    dailyCeiling: 100,
+    guardrails,
+  });
+  await hubRuntime.wakeAll();
+  const hubCheck = await hubRuntime.router.dispatch({
+    id: `build-hub-check-${Date.now()}`,
+    ownerId,
+    taskType: "read",
+    prompt: "Verify unified AI Hub route for hosted Build Engine acceptance.",
+    providerId: "grok",
+    riskTier: "low",
+    sessionId: "build-acceptance",
+    policyVersion: 1,
+  });
+  if (hubCheck.status !== "completed") {
+    throw new Error(`AI Hub router check failed: ${hubCheck.reason ?? hubCheck.status}`);
+  }
 
   try {
     // 1. Open test project
@@ -116,7 +193,7 @@ export async function runBuildEngineAcceptanceSequence(options: {
     process.env.ADRIAN_BUILD_WORKSPACE = root;
     writeFileSync(join(root, "app.mjs"), INITIAL_SOURCE, "utf8");
     writeFileSync(join(root, "app.test.mjs"), TEST_SOURCE, "utf8");
-    steps.push({ step: "open_project", ok: true, detail: `Opened isolated hosted project at ${root}` });
+    steps.push({ step: "open_project", ok: true, detail: `Opened isolated hosted project (AI Hub route: ${hubRoute.status}; missing provider: ${missingProviderCheck.status}).` });
 
     // 2. Read file (gated via Permission Center)
     const readRes = await runGated(
@@ -133,6 +210,30 @@ export async function runBuildEngineAcceptanceSequence(options: {
     state = readRes.state;
     const initialRevision = readRes.value.revision;
     steps.push({ step: "read_file", ok: true, detail: "Read app.mjs through Permission Center and hosted file service." });
+
+    // Verify a denied file_delete action executes nothing and leaves app.mjs intact.
+    const delReq = requestPermission(state, {
+      requester: "build-engine",
+      action: "file_delete",
+      target: "app.mjs",
+      reason: "Acceptance proof: denied delete must do nothing.",
+    });
+    const delDenied = denyPermission(delReq.state, { id: delReq.record.id, actor: "owner", reason: "Denied during acceptance proof." });
+    if (!delDenied.ok) throw new Error(delDenied.reason);
+    let deleteExecuted = 0;
+    const delRun = await authorizeAndRun(
+      delDenied.state,
+      { id: delReq.record.id, exactAction: delReq.record.exactAction },
+      async () => {
+        deleteExecuted += 1;
+        return runHostedFileOperation({ operation: "delete", path: "app.mjs", confirm: true, expectedRevision: initialRevision }, "dev-user", { root });
+      },
+    );
+    if (delRun.ran || deleteExecuted !== 0 || !existsSync(join(root, "app.mjs"))) {
+      throw new Error("Denied file_delete ran or removed app.mjs.");
+    }
+    state = delRun.state;
+    deniedDeleteChecked = true;
 
     // 3. Change file to introduce an error
     const breakRes = await runGated(
@@ -241,6 +342,9 @@ export async function runBuildEngineAcceptanceSequence(options: {
         sequence: BUILD_ACCEPTANCE_STEPS,
         detectedError: detectedError.slice(0, 400),
         previewStatus,
+        deniedDeleteChecked,
+        hubRoute: { id: hubRoute.id, status: hubRoute.status },
+        missingProviderCheck: { id: missingProviderCheck.id, status: missingProviderCheck.status },
         verifiedAt: new Date().toISOString(),
         scope: "isolated-hosted-workspace",
       },
@@ -265,7 +369,18 @@ export async function runBuildEngineAcceptanceSequence(options: {
     state = saveRes.state;
     steps.push({ step: "save_project", ok: true, detail: `Saved ${savedReceiptPath} in the hosted workspace.` });
 
-    return { ok: true, workspace: root, steps, detectedError, previewStatus, savedReceiptPath };
+    return {
+      ok: true,
+      workspace: root,
+      steps,
+      detectedError,
+      previewStatus,
+      savedReceiptPath,
+      deniedDeleteChecked,
+      hubRoute,
+      missingProviderCheck,
+      permissionState: state,
+    };
   } finally {
     if (server) {
       await new Promise<void>((resolve) => server!.close(() => resolve()));

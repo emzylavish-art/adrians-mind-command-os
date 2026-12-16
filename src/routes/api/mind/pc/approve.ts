@@ -5,6 +5,7 @@ import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { consumePcApproval } from "@/lib/mind/pc-pairing/approvals";
 import { haltIsOn } from "@/lib/mind/halt.server";
+import { recordPermissionCenterEvent } from "@/lib/mind/permission-center.server";
 import { runOnPairedAgent } from "@/lib/mind/pc-pairing/run";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
@@ -27,6 +28,7 @@ export const Route = createFileRoute("/api/mind/pc/approve")({
         }
         try {
           if (await haltIsOn(userId)) {
+            await recordPermissionCenterEvent(userId, { requester: "pc-companion", action: "terminal", target: "halted-pc-approval", kind: "refused", actor: "system", status: "denied", emergencyStopOn: true, detail: "Emergency stop is on. Paired PC approval was not consumed." });
             return json({ ok: false, error: "Emergency stop is on. Approval was not consumed. Nothing ran." }, 403);
           }
         } catch {
@@ -49,6 +51,7 @@ export const Route = createFileRoute("/api/mind/pc/approve")({
         if (!consumed.ok) {
           return json({ ok: false, error: consumed.error }, 403);
         }
+        await recordPermissionCenterEvent(userId, { requester: consumed.record.agentLabel || "pc-companion", action: "terminal", target: consumed.record.command, kind: "approved", actor: "owner", status: "approved", emergencyStopOn: false, detail: `Owner approved exact paired PC command on ${consumed.record.agentLabel}.` });
         try {
           const result = await runOnPairedAgent({
             ownerId: userId,

@@ -4,6 +4,7 @@ import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { denyPcApproval } from "@/lib/mind/pc-pairing/approvals";
+import { recordPermissionCenterEvent } from "@/lib/mind/permission-center.server";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function json(body: unknown, status = 200) {
@@ -34,6 +35,7 @@ export const Route = createFileRoute("/api/mind/pc/deny")({
         if (!denied.ok) {
           return json({ ok: false, error: denied.error }, 403);
         }
+        await recordPermissionCenterEvent(userId, { requester: "pc-companion", action: "terminal", target: approvalId, kind: "denied", actor: "owner", status: "denied", detail: "Owner denied paired PC approval. Nothing ran." });
         return json({ ok: true, status: "denied", approvalId });
       },
     },

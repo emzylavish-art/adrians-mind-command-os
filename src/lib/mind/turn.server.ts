@@ -57,6 +57,7 @@ import { resolveDatabaseUrl } from "../env.server.ts";
 import { LOGIC_ROUTE_LABEL, resolveRequestedRoute, toAdapterMessages, type LogicRouteId } from "./logic-routes.ts";
 import { inspectLogicRoutes, runLogicRoute } from "./logic-route-adapter.server.ts";
 import { parseCustomProviderChoice, executeCustomChat, validateCustomProviderSelection, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
+import { checkAiHubFallbackPolicy, checkAiHubZeroSpendForProvider } from "./ai-hub-policy.server.ts";
 import { finishTurnReceipt, claimTurn, pruneTurnReceipts, turnOperationExpiry, readTurnReceipt } from "./turn-receipt.ts";
 import { readTurnRecovery, recoverableTurnResponse } from "./turn-recovery.ts";
 import { assertCurrentMemoryContext } from "./memory/dispatch-policy.server.ts";
@@ -116,6 +117,8 @@ export type TurnBody = {
   previousTier?: unknown;
   consultHelpers?: unknown;
   maxHelpers?: unknown;
+  fallbackFromProvider?: unknown;
+  confidential?: unknown;
   freeOnly?: unknown;
   temporary?: unknown;
   memoryPolicyRevision?: unknown;
@@ -631,11 +634,25 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   if (!environmentCatalogs) return json({ ok: false, error: "Current model catalogue evidence could not be read. No helper was called.", ...(!anyDispatched ? { dispatched: false } : {}) }, 503);
   let selectedCapabilities: ModelCapabilities | undefined;
   let customSelection: { model: string; imageInput: boolean } | undefined;
+  if (typeof body.fallbackFromProvider === "string" && body.fallbackFromProvider.trim() && typeof body.provider === "string" && body.provider.trim() && body.fallbackFromProvider.trim() !== body.provider.trim()) {
+    const fallbackAllowed = checkAiHubFallbackPolicy(userId, {
+      taskType: typeof body.composerMode === "string" && body.composerMode ? body.composerMode : "chat",
+      fromProvider: body.fallbackFromProvider.trim(),
+      toProvider: body.provider.trim(),
+      confidential: body.confidential === true,
+    });
+    if (!fallbackAllowed.allowed) return json({ ok: false, error: fallbackAllowed.reason, dispatched: false }, 403);
+  }
   if (typeof body.provider === "string" && body.provider.startsWith("custom:")) {
     const selected = parseCustomProviderChoice(body.provider);
     if (!selected.ok) return json({ ok: false, error: selected.error }, 400);
     const valid = await validateCustomProviderSelection(userId, selected, { freeOnly: body.freeOnly === true, options: { images: sanitizeAttachments(body.images), controls: controls.controls } });
     if (!valid.ok) return json({ ok: false, error: valid.error }, 400);
+    const isFree = selected.model.endsWith(":free");
+    if (!isFree) {
+      const spend = checkAiHubZeroSpendForProvider(userId, { id: `custom:${selected.id}`, paid: true });
+      if (!spend.allowed) return json({ ok: false, error: spend.reason, dispatched: false }, 403);
+    }
     selectedCapabilities = valid.capabilities;
     customSelection = { model: selected.model, imageInput: valid.capabilities?.imageInput === "supported" };
   }
