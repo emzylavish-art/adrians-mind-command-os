@@ -126,7 +126,7 @@ Blocked strictly on explicit owner approval or external environment access:
 
 ---
 
-## Cycles 3–7 System Evolution Wave (Branch `arena/53159b74-adrians-mind-command-os`, PR `#134`)
+## Cycles 3–8 System Evolution Wave (Branch `arena/53159b74-adrians-mind-command-os`, PR `#134`)
 
 Developed cleanly on branch while `main` (`b9471ae53a43b9d3217cd830ea86cb8250a72303`, PR `#133`) remains stable for Manus production promotion.
 
@@ -152,3 +152,8 @@ Developed cleanly on branch while `main` (`b9471ae53a43b9d3217cd830ea86cb8250a72
   - `os-network-banner.tsx` mounted in `__root.tsx`: event-driven offline/reconnect banner (zero polling), plus `Retry page` button on `errorComponent`.
   - `os-design-tokens.css`: wired previously unstyled `html[data-adrian-contrast="high"]` and `html[data-adrian-motion="reduce"]` toggles plus additional `daylight` overrides (`.text-red-300`, `.via-slate-900/60`).
   - `nexus-minimap.tsx`: made center hub an accessible `Return to Nexus overview` button with `data-current` indicator.
+- **Cycle 8 — Voice/MCP/Kimi Header Closure, Persistent A11y & 11/11 WAI-ARIA Tabs (`os-cycle8-a11y-security.test.ts`):**
+  - Security audit verified CSRF `decideFetchSite` in `turn.server.ts`, `no-store`+`nosniff` in `session-http.ts`, and `AbortSignal.timeout` across all voice callers (`stt.ts`, `tts-call.ts`, `provider-fallback.ts`, `whisper-flow/provider.ts`, `voice-cloning/*`).
+  - Closed the remaining 12 `no-store` server handlers missing `x-content-type-options: nosniff` (`voice/{http,call}.server.ts`, `limits.ts`, `mcp/builtin-server.ts`, `relay.ts`, `kimi/{account-workspace,acp.server,hosted-files.server,managed-inference.server,hosted/coding-search-bridge.server}.ts`, both SSE streams in `provider-response.ts`, and `turn-recovery.ts`).
+  - `os-shell-events.ts` + `os-command-palette.tsx`: persisted `adrian:os-contrast` & `adrian:os-motion` with mount hydration, added `Copy Current Page URL` and `Clear Recent Palette History` actions, and clarified `/personas` redirect subtitle.
+  - `frontier-observatory.tsx`: linked all `11/11` Frontier tabs via `aria-controls` + `id` + `aria-labelledby` `role="tabpanel"` wrappers (6 previously unwrapped).

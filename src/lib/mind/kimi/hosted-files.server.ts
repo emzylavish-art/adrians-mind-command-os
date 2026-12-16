@@ -16,7 +16,7 @@ function hasSymlink(root: string, path: string) {
   const parts = relative(root, path).split("/");
   return parts.some((_, index) => lstatSync(join(root, ...parts.slice(0, index + 1)), { throwIfNoEntry: false })?.isSymbolicLink());
 }
-function json(body: unknown, status = 200) { return Response.json(body, { status, headers: { "cache-control": "no-store" } }); }
+function json(body: unknown, status = 200) { return Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }); }
 
 export async function runHostedFileOperation(body: { operation?: unknown; path?: unknown; content?: unknown; query?: unknown; to?: unknown; confirm?: unknown; expectedContent?: unknown; expectedMissing?: unknown; expectedRevision?: unknown; workspace?: unknown; action?: unknown; expectedSnapshot?: unknown; cursor?: unknown; directory?: unknown; projectId?: unknown }, ownerId: string, deps: { root?: string; save?: typeof saveWorkspaceFile; rename?: typeof renameWorkspaceFile; forget?: typeof forgetWorkspaceFile; sql?: Sql } = {}): Promise<Response> {
   if (ownerId !== "dev-user") {

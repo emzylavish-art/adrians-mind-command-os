@@ -265,6 +265,7 @@ export function relayModelStream(input: {
     headers: {
       "content-type": "text/event-stream",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
     },
   });
 }

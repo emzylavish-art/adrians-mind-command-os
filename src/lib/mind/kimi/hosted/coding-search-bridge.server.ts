@@ -37,11 +37,11 @@ export async function ensureCodingSearchBridge(): Promise<{ ok: boolean; url: st
         }
         const result = await searchWithGrok(query);
         if (!result.ok) {
-          response.writeHead(502, { "content-type": "application/json" });
+          response.writeHead(502, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
           response.end(JSON.stringify({ search_results: [], error: result.error || "Search returned no sources." }));
           return;
         }
-        response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         response.end(JSON.stringify({
           search_results: result.citations.slice(0, 5).map((item) => ({
             title: item.title,
@@ -51,7 +51,7 @@ export async function ensureCodingSearchBridge(): Promise<{ ok: boolean; url: st
           })),
         }));
       })().catch(() => {
-        response.writeHead(502, { "content-type": "application/json" });
+        response.writeHead(502, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         response.end(JSON.stringify({ search_results: [] }));
       });
     });

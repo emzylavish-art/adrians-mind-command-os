@@ -124,6 +124,7 @@ export function mindRateLimitHeaders(retryAfterSec: number): Record<string, stri
   return {
     "content-type": "application/json",
     "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
     "retry-after": String(Math.max(1, Math.floor(retryAfterSec))),
   };
 }

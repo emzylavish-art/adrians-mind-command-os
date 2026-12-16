@@ -13,7 +13,7 @@ export function accountFilePath(input: unknown): string | null {
   return path;
 }
 function response(body: object, status = 200) {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  return Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 export type AccountFileRequest = {

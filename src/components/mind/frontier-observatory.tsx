@@ -299,6 +299,7 @@ export function FrontierObservatory({
             type="button"
             tabIndex={tab === t.id ? 0 : -1}
             aria-selected={tab === t.id}
+            aria-controls={`frontier-panel-${t.id}`}
             onClick={() => selectTab(t.id)}
             className={`min-h-10 rounded-panel px-3 text-xs font-medium transition ${
               tab === t.id ? "bg-white/10 text-fg ring-1 ring-line" : "text-muted hover:bg-white/5 hover:text-fg"
@@ -310,7 +311,7 @@ export function FrontierObservatory({
       </div>
 
       {tab === "signals" && (
-        <section role="tabpanel" aria-label="Signals and goals" className="space-y-4">
+        <section id="frontier-panel-signals" role="tabpanel" aria-labelledby="frontier-tab-signals" className="space-y-4">
           {rankedSignals.suppressedCount > 0 && (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-white/[0.02] px-3 py-2 text-xs text-muted">
               <span>{rankedSignals.suppressedCount} signal(s) snoozed or dismissed based on your feedback.</span>
@@ -371,7 +372,7 @@ export function FrontierObservatory({
       )}
 
       {tab === "graph" && (
-        <section role="tabpanel" aria-label="Knowledge graph" className="space-y-4">
+        <section id="frontier-panel-graph" role="tabpanel" aria-labelledby="frontier-tab-graph" className="space-y-4">
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <label htmlFor="frontier-focus" className="text-muted">Focus entity:</label>
             <select
@@ -419,10 +420,14 @@ export function FrontierObservatory({
         </section>
       )}
 
-      {tab === "blueprint" && <FrontierBlueprintPanel ws={ws} setWs={setWs} capturedNow={capturedNow} />}
+      {tab === "blueprint" && (
+        <section id="frontier-panel-blueprint" role="tabpanel" aria-labelledby="frontier-tab-blueprint">
+          <FrontierBlueprintPanel ws={ws} setWs={setWs} capturedNow={capturedNow} />
+        </section>
+      )}
 
       {tab === "twin" && (
-        <section role="tabpanel" aria-label="Digital twin simulator" className="space-y-4">
+        <section id="frontier-panel-twin" role="tabpanel" aria-labelledby="frontier-tab-twin" className="space-y-4">
           <div className="grid gap-3 rounded-panel border border-line p-4 md:grid-cols-3">
             <label className="text-xs">
               <span className="text-muted">Horizon: {horizonHours}h</span>
@@ -463,7 +468,7 @@ export function FrontierObservatory({
       )}
 
       {tab === "council" && (
-        <section role="tabpanel" aria-label="Decision council" className="grid gap-4 md:grid-cols-2">
+        <section id="frontier-panel-council" role="tabpanel" aria-labelledby="frontier-tab-council" className="grid gap-4 md:grid-cols-2">
           <div className="space-y-3 rounded-panel border border-line p-4 text-xs">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Evaluate Proposal (Deterministic Policy Council)</h2>
             <label className="block"><span className="text-muted">Title</span>
@@ -512,7 +517,7 @@ export function FrontierObservatory({
       )}
 
       {tab === "timeline" && (
-        <section role="tabpanel" aria-label="Universal timeline" className="space-y-4">
+        <section id="frontier-panel-timeline" role="tabpanel" aria-labelledby="frontier-tab-timeline" className="space-y-4">
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <input type="search" value={timelineSearch} onChange={(e) => setTimelineSearch(e.target.value)} placeholder="Search events…" className="min-h-9 rounded-panel border border-line bg-bg px-3 text-xs" />
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={onlyIssues} onChange={(e) => setOnlyIssues(e.target.checked)} /> Issues only</label>
@@ -548,11 +553,31 @@ export function FrontierObservatory({
         </section>
       )}
 
-      {tab === "lab" && <FrontierPhase3Lab ws={ws} />}
-      {tab === "science" && <FrontierScienceSpine ws={ws} />}
-      {tab === "workflows" && <FrontierWorkflowDag />}
-      {tab === "arena" && <FrontierArenaPanel />}
-      {tab === "sovereignty" && <FrontierSovereigntyPanel ws={ws} ownerId={ownerId} />}
+      {tab === "lab" && (
+        <section id="frontier-panel-lab" role="tabpanel" aria-labelledby="frontier-tab-lab">
+          <FrontierPhase3Lab ws={ws} />
+        </section>
+      )}
+      {tab === "science" && (
+        <section id="frontier-panel-science" role="tabpanel" aria-labelledby="frontier-tab-science">
+          <FrontierScienceSpine ws={ws} />
+        </section>
+      )}
+      {tab === "workflows" && (
+        <section id="frontier-panel-workflows" role="tabpanel" aria-labelledby="frontier-tab-workflows">
+          <FrontierWorkflowDag />
+        </section>
+      )}
+      {tab === "arena" && (
+        <section id="frontier-panel-arena" role="tabpanel" aria-labelledby="frontier-tab-arena">
+          <FrontierArenaPanel />
+        </section>
+      )}
+      {tab === "sovereignty" && (
+        <section id="frontier-panel-sovereignty" role="tabpanel" aria-labelledby="frontier-tab-sovereignty">
+          <FrontierSovereigntyPanel ws={ws} ownerId={ownerId} />
+        </section>
+      )}
     </div>
   );
 }

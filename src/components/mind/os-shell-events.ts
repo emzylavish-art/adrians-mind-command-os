@@ -5,6 +5,44 @@ export const OS_THEME_EVENT = "adrian:os-theme-change";
 
 export type OsThemeMode = "obsidian" | "graphite" | "daylight";
 export const OS_THEME_KEY = "adrian:os-theme";
+export const OS_CONTRAST_KEY = "adrian:os-contrast";
+export const OS_MOTION_KEY = "adrian:os-motion";
+
+export function applyOsContrast(mode: "high" | "normal"): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.adrianContrast = mode;
+  try {
+    localStorage.setItem(OS_CONTRAST_KEY, mode);
+  } catch {
+    // storage unavailable
+  }
+}
+
+export function applyOsMotion(mode: "reduce" | "auto"): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.adrianMotion = mode;
+  try {
+    localStorage.setItem(OS_MOTION_KEY, mode);
+  } catch {
+    // storage unavailable
+  }
+}
+
+export function hydrateOsAccessibility(): void {
+  if (typeof document === "undefined") return;
+  try {
+    const contrast = localStorage.getItem(OS_CONTRAST_KEY);
+    if (contrast === "high" || contrast === "normal") {
+      document.documentElement.dataset.adrianContrast = contrast;
+    }
+    const motion = localStorage.getItem(OS_MOTION_KEY);
+    if (motion === "reduce" || motion === "auto") {
+      document.documentElement.dataset.adrianMotion = motion;
+    }
+  } catch {
+    // storage unavailable
+  }
+}
 
 export function applyOsTheme(theme: OsThemeMode): void {
   if (typeof document === "undefined") return;
