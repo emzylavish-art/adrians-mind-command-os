@@ -8,26 +8,26 @@ export type NexusOperationEvidence={id:string;state:string;startedAt:string;fini
 export type NexusRecord = { id: string; world: string; name: string; state: NexusState; detail: string; at: string | null; href?: string; parent?: string; actions?: readonly NexusAction[]; controlVersion?:string; progress?:NexusProgress; facts?:readonly {label:string;value:string}[]; relatedIds?:readonly string[]; capabilities?:readonly string[]; runState?:string; source?:string; projectId?:string; agentId?:string; configuredProvider?:string; recordedProvider?:string; approvalState?:string; verificationState?:string; usage?:NexusUsageEvidence; operation?:NexusOperationEvidence; createdAt?:string|null; cost?:{actualMicros:number|null;reservedMicros:number|null;basis:string}; dispatchPolicy?:{paused:boolean;usedToday:number;dailyLimit:number}; heartbeat?:boolean; schedule?:{enabled:boolean;dueAt:string|null;review:boolean;environment:string} };
 export type NexusInventory = { records: NexusRecord[]; totals: Record<string, number>; readable: boolean; matches?:number; nextOffset?:number|null };
 export type NexusMetadataQuery={query:string;offset?:number;exactId?:string};
-export type NexusWorld = { id: string; name: string; description: string; href?: string; color: string };
+export type NexusWorld = { id: string; name: string; description: string; ring: 1 | 2 | 3; href?: string; color: string };
 export const NEXUS_WORLDS: readonly NexusWorld[] = [
-  { id: "agents", name: "Agents", description: "Saved bots, delegated runs and execution evidence", href: "/?section=agents", color: "#b49aff" },
-  { id: "models", name: "AI models", description: "Provider configuration and recorded model operations", href: "/?section=connected#owner-api-connect", color: "#7da8ff" },
-  { id: "connections", name: "Integrations", description: "OAuth grants, plugins, MCP and custom tools", href: "/?section=connected", color: "#61bbff" },
-  { id: "knowledge", name: "Knowledge", description: "Notion pages, projects and library records", href: "/?section=projects", color: "#65c7e0" },
-  { id: "chat", name: "Chat", description: "Retained conversations, not their private messages", href: "/?section=chat", color: "#8daaff" },
-  { id: "memory", name: "Memory", description: "Saved memory metadata and review scope", href: "/?section=memory", color: "#b7a5ef" },
-  { id: "automations", name: "Automations", description: "Scheduled jobs and the worker's observed state", href: "/?section=scheduled", color: "#f2bc70" },
-  { id: "build", name: "Build", description: "Build execution receipts; open the native workspace for jobs", href: "/?section=build", color: "#69d5cd" },
-  { id: "voice", name: "Voice", description: "Recorded speech operations; microphone readiness is device-specific", href: "/?section=settings&pane=voice", color: "#d79de9" },
-  { id: "browser", name: "Browser", description: "Saved browser session records; not a live browser screenshot", href: "/?section=settings&pane=browser", color: "#73b6f5" },
-  { id: "intelligence", name: "Intelligence", description: "Orchestration and research evidence", href: "/?section=code", color: "#9c93f3" },
-  { id: "trading", name: "Trading", description: "Paper-trading workspace; private desk authentication is separate and market/trade data is not inferred", href: "/?section=trading", color: "#5ad8af" },
-  { id: "media", name: "Media", description: "Saved image and video operation receipts; open Chat for creation controls", href: "/?section=chat", color: "#b9a2f9" },
-  { id: "social", name: "Social", description: "Social workspace access; publication must be independently verified", href: "/?section=social", color: "#edabce" },
-  { id: "finance", name: "Usage & spend", description: "Recorded usage; unmeasured costs must remain unknown", href: "/?section=settings&pane=usage", color: "#e9c67b" },
-  { id: "infrastructure", name: "Infrastructure", description: "Storage, deployment revision and development activity", color: "#9ba8c4" },
-  { id: "activity", name: "Activity", description: "Retained operation and audit evidence", href: "/?section=activity", color: "#94c5e9" },
-  { id: "controls", name: "Safety & controls", description: "Authoritative emergency control and native safety settings", href: "/?section=settings&pane=safety", color: "#fb8d9c" },
+  { id: "agents", ring: 1, name: "Agents", description: "Saved bots, delegated runs and execution evidence", href: "/?section=agents", color: "#b49aff" },
+  { id: "models", ring: 1, name: "AI models", description: "Provider configuration and recorded model operations", href: "/?section=connected#owner-api-connect", color: "#7da8ff" },
+  { id: "connections", ring: 1, name: "Integrations", description: "OAuth grants, plugins, MCP and custom tools", href: "/?section=connected", color: "#61bbff" },
+  { id: "knowledge", ring: 1, name: "Knowledge", description: "Notion pages, projects and library records", href: "/?section=projects", color: "#65c7e0" },
+  { id: "chat", ring: 1, name: "Chat", description: "Retained conversations, not their private messages", href: "/?section=chat", color: "#8daaff" },
+  { id: "memory", ring: 1, name: "Memory", description: "Saved memory metadata and review scope", href: "/?section=memory", color: "#b7a5ef" },
+  { id: "automations", ring: 2, name: "Automations", description: "Scheduled jobs and the worker's observed state", href: "/?section=scheduled", color: "#f2bc70" },
+  { id: "build", ring: 2, name: "Build", description: "Build execution receipts; open the native workspace for jobs", href: "/?section=build", color: "#69d5cd" },
+  { id: "voice", ring: 2, name: "Voice", description: "Recorded speech operations; microphone readiness is device-specific", href: "/?section=settings&pane=voice", color: "#d79de9" },
+  { id: "browser", ring: 2, name: "Browser", description: "Saved browser session records; not a live browser screenshot", href: "/?section=settings&pane=browser", color: "#73b6f5" },
+  { id: "intelligence", ring: 2, name: "Intelligence", description: "Orchestration and research evidence", href: "/?section=code", color: "#9c93f3" },
+  { id: "trading", ring: 2, name: "Trading", description: "Paper-trading workspace; private desk authentication is separate and market/trade data is not inferred", href: "/?section=trading", color: "#5ad8af" },
+  { id: "media", ring: 3, name: "Media", description: "Saved image and video operation receipts; open Chat for creation controls", href: "/?section=chat", color: "#b9a2f9" },
+  { id: "social", ring: 3, name: "Social", description: "Social workspace access; publication must be independently verified", href: "/?section=social", color: "#edabce" },
+  { id: "finance", ring: 3, name: "Usage & spend", description: "Recorded usage; unmeasured costs must remain unknown", href: "/?section=settings&pane=usage", color: "#e9c67b" },
+  { id: "infrastructure", ring: 3, name: "Infrastructure", description: "Storage, deployment revision and development activity", color: "#9ba8c4" },
+  { id: "activity", ring: 3, name: "Activity", description: "Retained operation and audit evidence", href: "/?section=activity", color: "#94c5e9" },
+  { id: "controls", ring: 3, name: "Safety & controls", description: "Authoritative emergency control and native safety settings", href: "/?section=settings&pane=safety", color: "#fb8d9c" },
 ];
 export const NEXUS_LIMIT = 80;
 export const NEXUS_REFRESH_MS = 20_000;
@@ -150,7 +150,7 @@ export function nexusHealthRuns<T extends {id:string;chatId?:string}>(payload:un
 export type NexusNode = NexusRecord & { kind: "core" | "world" | "record"; color: string; count?: number; preview?: boolean };
 export type NexusRelationship = { source:string; target:string };
 export type NexusScene = { nodes: NexusNode[]; links: { source: string; target: string; kind: "contains" | "relationship" }[] };
-const colors: Record<NexusState,string> = { observed:"#34d399",active:"#67e8f9",attention:"#fbbf24",unavailable:"#fb7185",unknown:"#94a3b8",saved:"#78a9ff" };
+const colors: Record<NexusState,string> = { observed:"#22D3EE",active:"#10B981",attention:"#F59E0B",unavailable:"#F43F5E",unknown:"#94A3B8",saved:"#22D3EE" };
 const priority: Record<NexusState,number> = { unavailable:5,attention:4,active:3,observed:2,saved:1,unknown:0 };
 export function nexusWorldState(rows: readonly NexusRecord[]): NexusState {
   return rows.reduce<NexusState>((best,r)=>priority[r.state]>priority[best]?r.state:best,"unknown");

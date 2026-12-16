@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
 import type { FinancialLedgerRow, FinancialSnapshot } from "@/lib/mind/financial-policy";
+import { FinancialControls } from "@/components/mind/financial-controls";
 import { buildDraftKey, parseBuildDraft } from "@/lib/mind/kimi/build-review";
 import { buildResultKey, parseBuildResult } from "@/lib/mind/kimi/build-result";
 import { applyNotionRecoveryCheck, visibleNotionCheck, type NotionRecoveryCheck } from "@/lib/mind/notion-recovery-check";
 import type { Chat, Workspace } from "@/lib/mind/types";
+import { NexusPersistenceControls } from "./dashboard-3d/nexus-persistence-controls";
+
+export function WorkspacePersistenceControls({ ownerId, onOpenSafety }: { ownerId: string; onOpenSafety: () => void }) {
+  return <NexusPersistenceControls compact ownerId={ownerId} onOpenSafety={onOpenSafety} includeFinancialControls={false} />;
+}
+
+export function WorkspaceFinancialControls({ ownerId }: { ownerId: string }) {
+  return <FinancialControls compact ownerId={ownerId} />;
+}
+
 
 type Destination = "account" | "models" | "connections" | "permissions" | "runs" | "scheduled" | "activity" | "voice" | "profile" | "dashboard" | "build" | "conversation" | "tools" | "skills";
 

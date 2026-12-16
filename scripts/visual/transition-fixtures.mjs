@@ -1239,23 +1239,54 @@ try {
     assert.ok(pairedReads >= 1);
     return { pairedSubmissions, pairedReads, exactJob: pairedRequest.jobKey, automaticRetry: false, fixture: true };
   });
-  await check(handoffPage, "provider-capability-inventory", async () => {
-    await navigate(handoffPage, "/?section=settings&pane=connections", "settings");
-    const inventory = handoffPage.getByRole("region", { name: "Provider capabilities" });
-    const xai = inventory.locator("details").filter({ has: handoffPage.getByText("xAI", { exact: true }) });
-    const gemini = inventory.locator("details").filter({ has: handoffPage.getByText("Gemini", { exact: true }) });
-    await xai.locator("summary").click();
+  // Provider settings get an independent browser context. The Work handoff tests
+  // intentionally mutate and reload workspace state; reusing that context here
+  // allowed those unrelated transitions to poison the settings hydration path.
+  const providerSettingsContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
+  await installVisualFixture(providerSettingsContext, origin, "chat-interrupted", { preserveOnReload: true, workspace: base });
+  const providerSettingsPage = await providerSettingsContext.newPage();
+  const providerErrors = [];
+  observations["provider-capability-inventory"] = { browserErrors: providerErrors };
+  providerSettingsPage.on("pageerror", error => providerErrors.push(error.message));
+  providerSettingsPage.on("console", message => { if (message.type() === "error") providerErrors.push(message.text().slice(0, 500)); });
+  startupPage = providerSettingsPage;
+  await check(providerSettingsPage, "provider-capability-inventory", async () => {
+    await providerSettingsPage.goto(origin + "/?section=settings&pane=connections", { waitUntil: "domcontentloaded" });
+    await providerSettingsPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="settings"]').waitFor();
+    await providerSettingsPage.locator("#settings-connections").waitFor({ state: "visible" });
+    const inventory = providerSettingsPage.getByRole("region", { name: "Provider capabilities", exact: true });
+    const xai = inventory.locator("details").filter({ hasText: "xAI" }).first();
+    const gemini = inventory.locator("details").filter({ hasText: "Gemini" }).first();
+    const xaiSummary = xai.locator("summary");
+    await xaiSummary.waitFor({ state: "visible" });
+    await xaiSummary.scrollIntoViewIfNeeded();
+    await xaiSummary.focus();
+    await providerSettingsPage.keyboard.press("Enter");
     await xai.getByText("Realtime audio", { exact: true }).waitFor();
-    await gemini.locator("summary").click();
+    const geminiSummary = gemini.locator("summary");
+    await geminiSummary.waitFor({ state: "visible" });
+    await geminiSummary.scrollIntoViewIfNeeded();
+    await geminiSummary.focus();
+    await providerSettingsPage.keyboard.press("Enter");
     await gemini.getByText("No confirmed answer receipt for this model.", { exact: true }).waitFor();
     assert.match(await gemini.locator("summary").innerText(), /Unavailable for Chat/);
-    return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0 };
+    return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0, isolatedContext: true, browserErrors: providerErrors };
   });
+  await providerSettingsContext.close();
   await check(handoffPage, "workspace-tool-pins-and-keyboard-focus", async () => {
+    // This transition follows several embedded-workspace journeys. Return to the
+    // canonical desktop home and reopen a collapsed rail before keyboard testing.
+    await handoffPage.setViewportSize({ width: 1440, height: 1000 });
+    // Reinitialize the workspace shell after the settings journey; shortcuts live
+    // inside that shell and should be tested after hydration, not against stale route state.
+    await handoffPage.goto(origin + "/?section=command", { waitUntil: "domcontentloaded" });
+    await handoffPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="command"]').waitFor();
     const rail = handoffPage.getByRole("navigation", { name: "Workspace shortcuts" });
     const customize = rail.getByRole("button", { name: "Customize shortcuts" });
+    await customize.waitFor({ state: "visible" });
     const dialog = handoffPage.getByRole("dialog", { name: "Customize shortcuts" });
-    await customize.press("Enter");
+    await customize.focus();
+    await handoffPage.keyboard.press("Enter");
     await dialog.getByRole("checkbox", { name: "Tools", exact: true }).check();
     await handoffPage.keyboard.press("Escape");
     assert.equal(await rail.getByRole("button", { name: "Go to Tools" }).count(), 0);

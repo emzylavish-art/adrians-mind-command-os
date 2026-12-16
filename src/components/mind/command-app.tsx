@@ -73,7 +73,7 @@ import { WorkspaceDialog as Overlay } from "./workspace-dialog";
 import type { NotionPage } from "@/lib/mind/notion";
 import { AccountPreferencesProvider, useAccountPreferences } from "./account-preferences-context";
 import { accountPreferenceKey } from "@/lib/mind/account-preferences";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import "./command-search.css";
 import "./command-voice-mode.css";
@@ -82,9 +82,9 @@ import "./visual-system.css";
 import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
-import { WorkspaceControlCenter, ToolPermissionSettings } from "./workspace-control-center";
-import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
+import { WorkspaceControlCenter, WorkspacePersistenceControls, WorkspaceFinancialControls, ToolPermissionSettings } from "./workspace-control-center";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
+import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import "./workspace-layout.css";
 import { getBearerToken, signOut } from "@/lib/auth/client";
 import { loadMcpWithHttpFallback } from "@/lib/mind/mcp-list-http";
@@ -1225,7 +1225,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setTaskSeconds(0);
     setNotice(blob ? "Recording stopped in this tab. It cannot continue after the browser is closed." : "Recording was already stopped.");
   }
-  const [surfaceMenu, setSurfaceMenu] = chromeMenus.bind("surface");
   const [controlsOpen, setControlsOpen] = chromeMenus.bind("controls");
   const [chatSettingsOpen, setChatSettingsOpen] = useState(false);
   const chatSettingsTrigger = useRef<HTMLButtonElement>(null);
@@ -1242,8 +1241,12 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     document.addEventListener("keydown", dismiss);
     return () => document.removeEventListener("keydown", dismiss);
   }, [view, chatSettingsOpen]);
-  const [surfaceAnchor, setSurfaceAnchor] = useState<DOMRect | null>(null);
   const controlsTrigger = useRef<HTMLButtonElement>(null);
+const controlsPopoverAnchor = useCallback(() => {
+  const trigger = controlsTrigger.current?.getBoundingClientRect();
+  const header = document.querySelector(".topbar")?.getBoundingClientRect();
+  return trigger && header ? new DOMRect(trigger.left, header.bottom, trigger.width, 0) : null;
+}, []);
   const [navMoreOpen, setNavMoreOpen] = chromeMenus.bind("nav-more");
   const [navMoreHold, setNavMoreHold] = useState(false);
   const [navMoreAnchor, setNavMoreAnchor] = useState<DOMRect | null>(null);
@@ -2499,11 +2502,10 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     return paletteFilter && paletteFilter !== "all" ? result.filter(hit => hit.view === paletteFilter) : result;
   }, [paletteOpen, paletteSearchIndex, deferredQuery, paletteFilter]);
 
-  type ChromeMenu = "palette" | "surface" | "bell" | "account" | "controls" | "nav";
+  type ChromeMenu = "palette" | "bell" | "account" | "controls" | "nav";
 
   function closeMenus(keep?: ChromeMenu) {
     if (keep !== "palette") setPaletteOpen(false);
-    if (keep !== "surface") setSurfaceMenu(false);
     if (keep !== "bell") setBellOpen(false);
     if (keep !== "account") setAccountOpen(false);
     if (keep !== "controls") setControlsOpen(false);
@@ -2536,6 +2538,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       if (report) { setActiveResearchId(report.id); setResearchReportQuestion(report.question); setResearchText(report.question); setResearchNote(report.summary); setResearchCitations(report.citations); setResearchSteps(report.steps); setResearchBand("search"); }
     }
     if (hit.view === "activity" && hit.ref) { setFocusAuditId(hit.ref); setActivityQuery(""); }
+    if (hit.view === "dashboard" && hit.ref) { const url = new URL(window.location.href); url.searchParams.set("nexusWorld", hit.ref); window.history.pushState(window.history.state, "", url.pathname + url.search + url.hash); window.dispatchEvent(new PopStateEvent("popstate")); }
     if (hit.view === "scheduled" && hit.ref) setCardFocus({ id: `schedule-${hit.ref}` });
     if (hit.view === "projects" && hit.ref) setShareProjectId(hit.ref);
     if (hit.view === "agents" && hit.ref) setShareBotId(hit.ref);
@@ -6800,15 +6803,7 @@ ${message.content}`;
       {showGlobalMicrophoneBanner({ taskRecording, dictating: dictation.phase === "recording", voiceListening, voiceMuted }) && <p role="status" className="fixed top-2 right-3 z-[180] rounded-panel bg-surface px-3 py-2 text-sm">Microphone in use</p>}
       <MenuMotion />
       {navOpen ? <button type="button" className="fixed inset-0 md:hidden" aria-label="Close menu" style={{ zIndex: 150, background: "transparent" }} onClick={() => setNavOpen(false)} /> : null}
-      <WorkspaceShortcuts key={draftOwner ?? "guest"} collapsed={railCollapsed} onToggle={() => setRailCollapsed(value => !value)} items={[
-        { id: "command", label: "Home", icon: Home, current: view === "command", open: () => setView("command") },
-        { id: "speak", label: "Speak", icon: Volume2, current: speakStageOpen, open: openSpeakStage },
-        { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, current: view === "dashboard", open: () => setView("dashboard") },
-        { id: "controls", label: "Control Center", icon: Settings, current: view === "controls", open: openControlCenter },
-        { id: "social", label: "Adrian Social", icon: MessageSquare, current: view === "social", open: openSocial },
-        ...[...NAV, ...MORE_NAV].map(item => ({ ...item, current: view === item.id, open: () => { setView(item.id); setNavOpen(false); closeMenus(); } })),
-      ]} />
-      <aside id="workspace-sidebar" data-collapsed={compactRail} ref={(node) => { navDrawerRef.current = node; pinRailFrame(node); }} onMouseDown={closeNavFromBackdrop} role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined} aria-label={navOpen ? "Workspace navigation" : undefined} className={`rail gpt-rail ${navOpen ? "nav-drawer-open flex" : "hidden"} fixed inset-0 z-40 w-full flex-col overflow-hidden md:static md:flex md:h-dvh ${compactRail ? "md:w-[4.5rem]" : "md:w-72"} md:shrink-0`}>
+      <aside id="workspace-sidebar" data-collapsed={compactRail} ref={(node) => { navDrawerRef.current = node; pinRailFrame(node); }} onMouseDown={closeNavFromBackdrop} role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined} aria-label={navOpen ? "Workspace navigation" : undefined} className={`rail gpt-rail ${navOpen ? "nav-drawer-open flex" : "hidden"} fixed inset-0 z-40 w-full flex-col overflow-hidden md:static md:flex md:h-dvh ${compactRail ? "md:w-[68px]" : "md:w-[240px]"} md:shrink-0`}>
         <div className="gpt-rail-head flex items-center gap-3 px-4 py-4">
           {!compactRail && (
             <p className="flex min-w-0 flex-1 items-center gap-2 text-2xl font-semibold tracking-tight">
@@ -6831,10 +6826,7 @@ ${message.content}`;
           <button ref={navCloseRef} type="button" className="grid size-11 place-items-center rounded-full bg-white/8 md:hidden" aria-label="Close menu" onClick={() => setNavOpen(false)}>
             <span className="icon-x" aria-hidden="true" />
           </button>
-          <button type="button" className="hidden size-11 place-items-center rounded-full bg-white/8 md:grid" aria-label="Collapse sidebar" onClick={() => {
-            setRailCollapsed(true);
-            requestAnimationFrame(() => document.getElementById("workspace-sidebar-visibility")?.focus());
-          }}>
+          <button type="button" className="hidden size-11 place-items-center rounded-full bg-white/8 md:grid" aria-label={compactRail ? "Open sidebar" : "Collapse sidebar"} title={compactRail ? "Open sidebar" : "Collapse sidebar"} aria-controls="workspace-sidebar" aria-expanded={!compactRail} onClick={() => setRailCollapsed(value => !value)}>
             <PanelLeft className="size-4" />
           </button>
         </div>
@@ -7041,6 +7033,19 @@ ${message.content}`;
             </div>
           )}
         </nav>
+        <WorkspaceShortcuts
+          inline
+          collapsed={compactRail}
+          onToggle={() => setRailCollapsed(value => !value)}
+          items={[
+            { id: "command", label: "Home", icon: Home, current: view === "command", open: () => { setView("command"); setNavOpen(false); } },
+            { id: "speak", label: "Speak", icon: Volume2, current: speakStageOpen, open: () => { openSpeakStage(); setNavOpen(false); } },
+            { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, current: view === "dashboard", open: () => { setView("dashboard"); setNavOpen(false); } },
+            { id: "controls", label: "Control Center", icon: Settings, current: view === "controls", open: () => { openControlCenter(); setNavOpen(false); } },
+            { id: "social", label: "Adrian Social", icon: MessageSquare, current: view === "social", open: openSocial },
+            ...[...NAV, ...MORE_NAV].map(item => ({ ...item, current: view === item.id, open: () => { setView(item.id); setNavOpen(false); closeMenus(); } })),
+          ]}
+        />
         <div className={`gpt-rail-foot shrink-0 bg-bg p-3 ${compactRail ? "flex flex-col items-center gap-2" : "flex items-center justify-between gap-3"}`}>
           <button
             type="button"
@@ -7078,66 +7083,10 @@ ${message.content}`;
          <button type="button" className="grid size-11 shrink-0 place-items-center rounded-panel border border-line md:hidden" aria-label="Open menu" onClick={openNav}>
            <Menu className="size-4" />
          </button>
-          <div className="surface-switch relative shrink-0">
-            <button
-              type="button"
-              className="surface-switch__button shrink-0 whitespace-nowrap"
-              aria-expanded={surfaceMenu}
-              aria-haspopup="menu"
-              aria-label={`Current surface: ${TITLES[view] ?? "Chat"}. Switch between Chat, Build, and Intelligence Layer`}
-              onClick={(event) => {
-                const next = !surfaceMenu;
-                closeMenus("surface");
-                setSurfaceAnchor(event.currentTarget.getBoundingClientRect());
-                setSurfaceMenu(next);
-              }}
-            >
-              <img className="adrian-mark" src="/brand/logo-mark.jpg" alt="" width={28} height={28} />
-              <span>{TITLES[view] ?? "Chat"}</span>
-              <span aria-hidden="true">▾</span>
-            </button>
-            {surfaceMenu ? (
-              <AnchoredCard anchor={surfaceAnchor} label="Places" onClose={() => setSurfaceMenu(false)} testId="surface-menu" width={440} align="start">
-                <MenuShelf width="100%" testId="places-shelf">
-                  <MenuCluster label="Talk">
-                    {([
-                      ["command", "Chat", "Conversation"],
-                      ["code", "Intelligence", "Coding conversation"],
-                    ] as const).map(([id, label, detail]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitem"
-                        className={`flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left ${view === id || (id === "command" && view === "chat") ? "bg-white/10" : ""}`}
-                        style={menuChip}
-                        onClick={() => { setView(id); setSurfaceMenu(false); setNavOpen(false); }}
-                      >
-                        <span className="text-sm">{label}</span>
-                        <span className="text-xs text-muted">{detail}</span>
-                      </button>
-                    ))}
-                  </MenuCluster>
-                  <MenuCluster label="Make">
-                    {([
-                      ["build", "Build", "Coding workspace"],
-                      ["intelligence", "Intelligence Layer", "Emma appears only here"],
-                    ] as const).map(([id, label, detail]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitem"
-                        className={`flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left ${view === id ? "bg-white/10" : ""}`}
-                        style={menuChip}
-                        onClick={() => { setView(id); setSurfaceMenu(false); setNavOpen(false); }}
-                      >
-                        <span className="text-sm">{label}</span>
-                        <span className="text-xs text-muted">{detail}</span>
-                      </button>
-                    ))}
-                  </MenuCluster>
-                </MenuShelf>
-              </AnchoredCard>
-            ) : null}
+          <div className="surface-breadcrumb hidden min-w-0 shrink-0 items-center gap-2 text-sm text-muted sm:flex" aria-label="Current location">
+            <span className="truncate">Adrian's Mind OS</span>
+            <span aria-hidden="true" className="text-muted/60">/</span>
+            <span className="max-w-40 truncate font-medium text-fg">{TITLES[view] ?? "Chat"}</span>
           </div>
           <div className="command-search relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
@@ -7169,8 +7118,9 @@ ${message.content}`;
             />
             <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted">{typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</span>
             {paletteOpen && (
-              <div id="command-palette" ref={finishMenu} className="command-palette floating-menu absolute z-30 mt-2 w-full" role="listbox" aria-label="Search results">
-                <label className="flex items-center gap-2 px-3 text-xs">Filter<select className="min-h-11 max-w-full bg-bg px-2" value={paletteFilter} onChange={(event) => { setPaletteFilter(event.target.value as typeof paletteFilter); setPaletteIndex(0); setPaletteLimit(50); }}><option value="all">All resources</option>{[["chat", "Chats"], ["projects", "Projects"], ["files", "Files"], ["memory", "Notes"], ["agents", "Agents"], ["runs", "Runs"], ["research", "Research"], ["scheduled", "Schedules"], ["connected", "Connections"], ["skills", "Skills"], ["activity", "Activity"]].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+              <>
+              <button type="button" className="fixed inset-0 z-[145] cursor-default bg-black/55 backdrop-blur-[2px]" aria-label="Close Spotlight search" onClick={() => { setPaletteOpen(false); searchRef.current?.focus(); }} /><div id="command-palette" ref={finishMenu} className="command-palette floating-menu fixed left-1/2 top-[12vh] z-[160] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2" role="listbox" aria-label="Spotlight search results">
+                <label className="flex items-center gap-2 px-3 text-xs">Filter<select className="min-h-11 max-w-full bg-bg px-2" value={paletteFilter} onChange={(event) => { setPaletteFilter(event.target.value as typeof paletteFilter); setPaletteIndex(0); setPaletteLimit(50); }}><option value="all">All resources</option>{[["dashboard", "Dashboard worlds"], ["chat", "Chats"], ["projects", "Projects"], ["files", "Files"], ["memory", "Notes"], ["agents", "Agents"], ["runs", "Runs"], ["research", "Research"], ["scheduled", "Schedules"], ["connected", "Connections"], ["skills", "Skills"], ["activity", "Activity"]].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
                 <p className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">{hits.length} results</p>
                 {palettePinKind(hits[paletteIndex]) && <button type="button" className="min-h-11 px-3 text-xs" aria-keyshortcuts="Alt+P" aria-pressed={selectedHitPinned} onClick={() => pinPaletteHit(hits[paletteIndex])}>{selectedHitPinned ? "Unpin" : "Pin"} selected result · Alt P</button>}
                 {hits.length === 0 && <p className="px-3 py-3 text-sm text-muted">No matches.</p>}
@@ -7207,7 +7157,7 @@ ${message.content}`;
                           openPaletteHit(hit);
                         }}
                       >
-                        <span className="min-w-0 truncate">{hit.label}{hit.excerpt && <small className="block truncate text-muted">{hit.excerpt}</small>}</span>
+                        <span className="min-w-0 truncate text-fg">{hit.label}{hit.excerpt && <small className="block truncate text-muted">{hit.excerpt}</small>}</span>
                         <span className="text-xs text-muted">{hit.meta}</span>
                       </button>
                       {kind && hit.ref ? <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-2 text-xs" aria-label={`${ws.pins.some((pin) => pin.kind === kind && pin.ref === hit.ref) ? "Unpin" : "Pin"} ${hit.label}`} onClick={() => pinPaletteHit(hit)}>{ws.pins.some((pin) => pin.kind === kind && pin.ref === hit.ref) ? "Unpin" : "Pin"}</button> : null}
@@ -7216,6 +7166,7 @@ ${message.content}`;
                 })}
                 {hits.length > paletteLimit ? <button type="button" className="min-h-11 w-full text-sm text-accent" onClick={() => setPaletteLimit((count) => count + 50)}>Show 50 more results</button> : null}
               </div>
+              </>
             )}
           </div>
           <div className="surface-switch relative shrink-0" data-testid="header-controls">
@@ -7253,7 +7204,7 @@ ${message.content}`;
               </button>
             ) : null}
             {controlsOpen ? (
-              <AnchoredCard anchor={null} trigger={controlsTrigger} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start">
+              <AnchoredCard anchor={null} trigger={controlsTrigger} positionAnchor={controlsPopoverAnchor} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start" maxHeight={440} scrollable={true}>
                 <div className="controls-shelf" data-testid="controls-shelf">
                 <MenuCluster label="Active model" wide>
                   <button
@@ -7287,71 +7238,70 @@ ${message.content}`;
                       onChooseLogic={selectProviderInChat}
                     /> : null}
                   </> : null}
-                </MenuCluster>
-                <MenuCluster label="Intelligence" wide>
-                  <button type="button" role="menuitem" className="flex min-h-12 w-full flex-col items-start justify-center rounded-2xl border border-accent/40 bg-accent/10 px-3 text-left" onClick={() => { setSettingsPane("connections"); setView("settings"); setControlsOpen(false); setNavOpen(false); }}>
-                    <span className="text-sm font-semibold">Open Intelligence &amp; Model Control Center</span>
-                    <span className="text-xs text-muted">Providers, grouped models, free-first routes, defaults and live evidence</span>
-                  </button>
-                  <button type="button" role="menuitem" className="mt-2 flex min-h-11 w-full items-center justify-between rounded-2xl px-3 text-left text-sm" style={menuChip} onClick={() => { chooseComposerEffort(composerEffort === "orchestrator" ? "auto" : "orchestrator"); setControlsOpen(false); }}>
-                    <span>Orchestrator mode</span><span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span>
-                  </button>
-                </MenuCluster>
-                <MenuCluster label="Plugins" wide>
-                  <button type="button" role="menuitem" className="flex min-h-11 w-full flex-col items-start justify-center rounded-2xl px-3 text-left" style={menuChip} onClick={() => { setView("connected"); setControlsOpen(false); setNavOpen(false); }}>
-                    <span className="text-sm">Open Plugins</span>
-                    <span className="text-xs text-muted">Services and tool connections stay separate from model controls</span>
-                  </button>
-                </MenuCluster>
-                <MenuCluster label="Control center" wide>
-                  <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={openControlCenter}>Open Control Center</button>
-                  <div className="grid w-full grid-cols-2 gap-1">
-                    {([
-                      ["dashboard", "Fleet graph"], ["runs", "Runs and approvals"],
-                      ["scheduled", "Schedules"], ["activity", "Activity and receipts"],
-                      ["skills", "Reusable skills"], ["agents", "Bots"],
-                      ["connected", "Plugins and connections"], ["settings", "Account and preferences"],
-                    ] as const).map(([destination, label]) => <button type="button" key={destination} className="flex min-h-11 items-center gap-2 rounded-panel px-2 text-left text-sm hover:bg-surface-2" onClick={() => { setView(destination); if (destination === "settings") setSettingsPane(null); closeMenus(); }}>
-                      <img alt="" className="size-5 rounded" src={navMark(destination)} />{label}
-                    </button>)}
-                  </div>
-                </MenuCluster>
-                <MenuCluster label="Share">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left"
-                    style={menuChip}
-                    onClick={() => {
-                      const search = writeShareSearch(window.location.search, shareWriteForView(view, {
-                        chat: activeId,
-                        project: shareProjectId,
-                        file: openFileId,
-                        bot: shareBotId,
-                      }), Object.keys(TITLES));
-                      const url = `${window.location.origin}${window.location.pathname}${search}${window.location.hash}`;
-                      void navigator.clipboard?.writeText(url).then(
-                        () => setNotice("Link copied. It opens this item on a device that already has it."),
-                        () => setNotice("Clipboard copy was blocked. The address bar has the link."),
-                      );
-                      setControlsOpen(false);
-                    }}
-                  >
-                    <span className="text-sm">Copy link</span>
-                    <span className="text-xs text-muted">Share this page</span>
-                  </button>
-                </MenuCluster>
-                <MenuCluster label="Connection">
-                  <p className="flex min-h-11 flex-col justify-center rounded-2xl px-3 text-left" style={menuChip} aria-label="Voice route Direct">
-                    <span className="text-sm">Direct</span>
-                    <span className="text-xs text-muted">Voice route</span>
-                  </p>
-                </MenuCluster>
-                <MenuCluster label="Install" wide>
-                  <a role="menuitem" className="flex min-h-11 items-center rounded-2xl px-3 text-sm" style={menuChip} href={PUBLIC_INSTALLER} data-testid="header-download-installer">Windows release · four parts</a>
-                  <p className="px-3 pb-2 text-xs text-muted" data-testid="installer-note">Unsigned Windows app. It contains this product, including Build. It does not control the mouse, keyboard, or browser.</p>
-                  <DesktopUpdateNote />
-                </MenuCluster>
+                <div className="grid w-full grid-cols-2 gap-1">
+  <button type="button" role="menuitem" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={() => { setSettingsPane("connections"); setView("settings"); setControlsOpen(false); setNavOpen(false); }}>Open Intelligence &amp; Model Control Center</button>
+  <button type="button" role="menuitem" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" style={menuChip} onClick={() => { chooseComposerEffort(composerEffort === "orchestrator" ? "auto" : "orchestrator"); setControlsOpen(false); }}><span>Orchestrator mode</span><span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span></button>
+</div></MenuCluster>
+                
+                {account && !account.isDevFallback && draftOwner ? (
+                  <MenuCluster label="Persistence Mode">
+                    <WorkspacePersistenceControls
+                      ownerId={draftOwner}
+                      onOpenSafety={() => {
+                        setControlsOpen(false);
+                        setView("dashboard");
+                        requestAnimationFrame(() => {
+                          const panel = document.querySelector('[data-testid="nexus-emergency-control"]');
+                          panel?.scrollIntoView({ block: "center" });
+                          panel?.querySelector("button")?.focus({ preventScroll: true });
+                        });
+                      }}
+                    />
+                  </MenuCluster>
+                ) : null}
+                {account && !account.isDevFallback && draftOwner ? (
+                  <MenuCluster label="Budget controls">
+                    <WorkspaceFinancialControls ownerId={draftOwner} />
+                  </MenuCluster>
+                ) : null}
+                
+                <MenuCluster label="Control center">
+  <div className="grid w-full grid-cols-2 gap-1">
+    <button type="button" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={openControlCenter}>Open Control Center</button>
+    <button type="button" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={() => {
+      const search = writeShareSearch(window.location.search, shareWriteForView(view, { chat: activeId, project: shareProjectId, file: openFileId, bot: shareBotId }), Object.keys(TITLES));
+      const url = `${window.location.origin}${window.location.pathname}${search}${window.location.hash}`;
+      void navigator.clipboard?.writeText(url).then(() => setNotice("Link copied. It opens this item on a device that already has it."), () => setNotice("Clipboard copy was blocked. The address bar has the link."));
+      setControlsOpen(false);
+    }}>Copy page link</button>
+  </div>
+  <div className="grid w-full grid-cols-2 gap-1">
+    {([
+      ["dashboard", "Dashboard · Fleet graph"], ["runs", "Runs and approvals"],
+      ["scheduled", "Schedules"], ["connected", "Plugins and connections"],
+    ] as const).map(([destination, label]) => <button type="button" key={destination} className="flex min-h-10 items-center gap-2 rounded-panel px-2 text-left text-xs hover:bg-surface-2" onClick={() => {
+        if (destination === "dashboard") {
+          const url = new URL(window.location.href);
+          const mapMode = url.searchParams.get("nexusMap") === "2d" ? "2d" : "3d";
+          url.searchParams.set("section", "dashboard");
+          url.searchParams.set("nexusWorld", "nexus");
+          url.searchParams.set("nexusState", "all");
+          url.searchParams.set("nexusList", "worlds");
+          url.searchParams.set("nexusMap", mapMode);
+          url.searchParams.set("nexusMode", mapMode === "2d" ? "2d" : "panels");
+          window.history.pushState({}, "", url);
+          setView("dashboard");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        } else setView(destination);
+        closeMenus();
+      }}>
+      <img alt="" className="size-5 shrink-0 rounded" src={navMark(destination)} />{label}
+    </button>)}
+  </div>
+</MenuCluster>
+                
+                
+                
                 </div>
               </AnchoredCard>
             ) : null}
@@ -9355,7 +9305,7 @@ ${message.content}`;
               {settingsPane === "keyboard" && <KeyboardSettings {...interfaceSettings}/>}
               {settingsPane === "bits" && <div ref={setBitsPanel}/>}
               {settingsPane === "sessions" && (account ? <SessionCenter key={account.id} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check sessions</Link>)}
-              {settingsPane === "usage" && (account ? <SpendingControls usage={ws.usage} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check usage</Link>)}
+              {settingsPane === "usage" && (account ? <SpendingControls ownerId={account.id} usage={ws.usage} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check usage</Link>)}
               {settingsPane === "archived" && <ArchiveSettings chats={ws.chats} ready={ready} onRestore={(id)=>runConversationAction("archive",[id])}/>}
               {settingsPane === "storage" && <StorageSettings ws={ws} ready={ready} onOpen={(kind)=>{setLibraryBand(kind);setLibraryProjectId(null);setView("files");}}/>}
               {settingsPane === "general" && <><AppearanceSettings {...interfaceSettings} light={theme==="light" || (theme==="system" && typeof window!=="undefined" && window.matchMedia("(prefers-color-scheme: light)").matches)}/><div className="settings-card rounded-panel p-4"><SendKey {...interfaceSettings}/></div></>}
@@ -9442,7 +9392,7 @@ ${message.content}`;
                   </fieldset>
                   <p className="text-sm text-muted">Add an OpenAI-compatible HTTPS endpoint below to use a phone model. Its model must appear in discovery or be set in the provider's settings.</p>
                 </section>
-                <SpendingControls usage={ws.usage} />
+                <SpendingControls ownerId={account?.id ?? ""} usage={ws.usage} />
                 <ProviderCapabilityInventory catalogs={environmentCatalogs} configured={{ ...liveProviders, grok: grokConfigured }} selected={effectiveProvider}
                   models={{ ...providerModels, grok: grokModel }} choices={providerOptions} custom={customAiProviders} usage={ws.usage} />
                 <ModelResponseSettings reasoningEnabled={supportsTierReasoning(grokModel || "")} />

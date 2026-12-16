@@ -206,7 +206,7 @@ export function ComposerMore({ children, testId, onOpen }: { children: ReactNode
 }
 
 /** Keep a fixed card inside the actual visual viewport, including the iOS keyboard. */
-export function placeNear(card: HTMLElement, anchor: DOMRect, width = 320, align: "start" | "end" = "end") {
+export function placeNear(card: HTMLElement, anchor: DOMRect, width = 320, align: "start" | "end" = "end", maxHeight = 512, scrollable = true) {
   const viewport = window.visualViewport;
   const margin = 12;
   const leftEdge = viewport?.offsetLeft ?? 0, topEdge = viewport?.offsetTop ?? 0;
@@ -217,7 +217,8 @@ export function placeNear(card: HTMLElement, anchor: DOMRect, width = 320, align
   card.style.setProperty("width", `${w}px`, "important");
   card.style.setProperty("max-width", `${w}px`, "important");
   card.style.setProperty("min-width", "0", "important");
-  card.style.setProperty("max-height", `${Math.max(0, Math.min(512, vh - margin * 2))}px`, "important");
+  card.style.setProperty("max-height", `${Math.max(0, Math.min(maxHeight, vh - margin * 2))}px`, "important");
+  card.style.setProperty("overflow-y", scrollable || card.scrollHeight > maxHeight ? "auto" : "hidden", "important");
   card.style.setProperty("overflow-x", "hidden", "important");
   card.style.setProperty("z-index", "1201", "important");
   card.style.setProperty("margin", "0", "important");
@@ -277,6 +278,7 @@ export function ModulePickerGroups({ items, selected, onChoose, consultation = f
 export function AnchoredCard({
   anchor,
   trigger,
+  positionAnchor,
   label,
   onClose,
   children,
@@ -285,9 +287,12 @@ export function AnchoredCard({
   align = "end",
   catcher = true,
   phase = "open",
+  maxHeight = 512,
+  scrollable = true,
 }: {
   anchor: DOMRect | null;
   trigger?: RefObject<HTMLButtonElement | null>;
+  positionAnchor?: () => DOMRect | null;
   label: string;
   onClose: () => void;
   children: ReactNode;
@@ -296,6 +301,8 @@ export function AnchoredCard({
   align?: "start" | "end";
   catcher?: boolean;
   phase?: "open" | "close";
+  maxHeight?: number;
+  scrollable?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -306,10 +313,11 @@ export function AnchoredCard({
     if (!node) return;
     finishMenu(node, phase);
     const position = () => {
-      const target = trigger?.current?.getBoundingClientRect() ?? anchor;
+      const target = positionAnchor?.() ?? trigger?.current?.getBoundingClientRect() ?? anchor;
       const viewport = window.visualViewport;
       const fallback = new DOMRect((viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) / 2, (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) / 2, 0, 0);
-      placeNear(node, target ?? fallback, width, align);
+      const allowScroll = scrollable || window.innerWidth < 600 || (window.visualViewport?.height ?? window.innerHeight) < maxHeight + 24;
+      placeNear(node, target ?? fallback, width, align, maxHeight, allowScroll);
     };
     position();
     const observer = trigger && typeof ResizeObserver !== "undefined" ? new ResizeObserver(position) : null;
@@ -324,7 +332,7 @@ export function AnchoredCard({
       window.visualViewport?.removeEventListener("resize", position);
       window.visualViewport?.removeEventListener("scroll", position);
     };
-  }, [anchor, align, width, trigger, phase]);
+  }, [anchor, align, width, trigger, positionAnchor, phase, maxHeight, scrollable]);
 
   useEffect(() => {
     const node = panel.current;

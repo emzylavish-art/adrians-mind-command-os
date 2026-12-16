@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-const DEFAULT_WIDTH = 272;
+const DEFAULT_WIDTH = 240;
 const MIN_WIDTH = 208;
 const MAX_WIDTH = 400;
 const KEY = "adrian.navigation.sidebar-width";
