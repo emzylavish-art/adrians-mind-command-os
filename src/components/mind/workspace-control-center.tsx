@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Database, Lock, Shield } from "lucide-react";
 import { getBearerToken } from "@/lib/auth/client";
 import type { FinancialLedgerRow, FinancialSnapshot } from "@/lib/mind/financial-policy";
 import { FinancialControls } from "@/components/mind/financial-controls";
@@ -218,4 +219,23 @@ export function ToolPermissionSettings({ workspace, onChange, halted }: {
       <p className="text-xs text-muted">Research queries are transmitted to the configured provider. These choices are saved with workspace settings and reconciled across signed-in devices. A missing legacy choice defaults to allowed for compatibility. Provider calls still require configured credentials, budget, rate limits and a clear stop state.</p>
     </section>
   );
+}
+
+
+export function EmergencyStopPanel({ halted, onToggle }: { halted: boolean; onToggle: () => void }) {
+  return <section className="flex flex-col gap-3 rounded-panel border border-accent/40 bg-surface p-4 md:flex-row md:items-center">
+    <Shield className="size-8 shrink-0 text-accent" />
+    <div className="min-w-0 flex-1">
+      <p className="font-semibold">Protected actions require your approval.</p>
+      <p className="text-sm text-muted">Deletes, replacements, and governance changes ask even in Automatic mode. Stop blocks them.</p>
+    </div>
+    <button type="button" className="inline-flex min-h-11 w-full items-center justify-center rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink md:w-auto" onClick={onToggle}>
+      {halted ? "Clear stop" : "Emergency stop"}
+    </button>
+    <div className="grid grid-cols-3 gap-2 text-center text-xs text-muted">
+      <span className="rounded-panel border border-line px-2 py-2"><Lock className="mx-auto mb-1 size-4 text-accent" />Owner control</span>
+      <span className="rounded-panel border border-line px-2 py-2"><Database className="mx-auto mb-1 size-4 text-info" />Data isolation</span>
+      <span className="rounded-panel border border-line px-2 py-2"><Shield className="mx-auto mb-1 size-4 text-ok" />Safe by default</span>
+    </div>
+  </section>;
 }

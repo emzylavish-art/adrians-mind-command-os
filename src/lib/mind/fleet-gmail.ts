@@ -4,7 +4,8 @@ import type { ExternalFleetOutcome, ExternalFleetRequest } from "./fleet-externa
 
 export type FleetAdapterDeps = {
   fetch: typeof fetch;
-  connection: (owner: string) => Promise<StoredConnection | null>;
+  connection: (owner: string, accountId?: string) => Promise<StoredConnection | null>;
+  accessToken?: (owner: string, accountId: string) => Promise<{ ok: true; token: string } | { ok: false; error: string }>;
   decrypt: (ciphertext: string) => string | null;
   env: Record<string, string | undefined>;
 };
@@ -20,14 +21,15 @@ async function boundedJson(response: Response): Promise<Record<string, unknown>>
 /** Fixed Gmail origin, no redirects, account identity and scope checks before an operation. */
 export async function executeFleetGmail(owner: string, request: ExternalFleetRequest, deps: FleetAdapterDeps): Promise<ExternalFleetOutcome> {
   const account = request.accountId ?? request.input?.accountId;
-  const connection = await deps.connection(owner);
+  const connection = await deps.connection(owner, typeof account === "string" ? account : undefined);
   if (!connection || connection.ownerId !== owner || connection.connector !== "gmail") return { ok: false, error: "Connect the selected Gmail account before running this step.", outcome: "not_sent" };
   if (!account || connection.accountLabel?.toLowerCase() !== account.toLowerCase() || !request.input?.connectionVersion || request.input.connectionVersion !== connection.connectedAt) return { ok: false, error: "The selected Gmail account or its grant changed. Review the current account and create a fresh authorization.", outcome: "not_sent" };
   const scopes = new Set((connection.scopes ?? "").split(/\s+/));
   const scope = request.action === "gmail_send" ? "https://www.googleapis.com/auth/gmail.send" : "https://www.googleapis.com/auth/gmail.readonly";
   if (!scopes.has(scope) && !scopes.has("https://mail.google.com/") && !scopes.has("https://www.googleapis.com/auth/gmail.modify")) return { ok: false, error: "The Gmail grant is missing this operation's permission. Reconnect with the required scope, then review again.", outcome: "not_sent" };
-  const token = deps.decrypt(connection.accessTokenEnc);
-  if (!token) return { ok: false, error: "The Gmail credential cannot be read. Reconnect this account.", outcome: "not_sent" };
+  const refreshed = deps.accessToken ? await deps.accessToken(owner, account) : null;
+  const token = refreshed ? (refreshed.ok ? refreshed.token : null) : deps.decrypt(connection.accessTokenEnc);
+  if (!token) return { ok: false, error: refreshed && !refreshed.ok ? refreshed.error : "The Gmail credential cannot be read. Reconnect this account.", outcome: "not_sent" };
   const headers = { authorization: `Bearer ${token}`, accept: "application/json", "content-type": "application/json" };
   const get = (path: string) => deps.fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers, redirect: "error", signal: AbortSignal.timeout(20_000) });
   try {

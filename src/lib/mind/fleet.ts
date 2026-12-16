@@ -1,10 +1,11 @@
 import { runLocalPlan, type LocalTool } from "./local-tools.ts";
-import { clockZone, nextClock, zoneIsValid } from "./schedule-clock.ts";
+import { clockDateParts, clockParts, clockZone, nextClock, zoneIsValid } from "./schedule-clock.ts";
+import { scheduleRecovery } from "./schedule-recovery.ts";
 import { scheduleOccurrences, type ScheduleTiming, type MissedSchedulePolicy } from "./schedule-policy.ts";
 import { normalizeBotModel } from "./bot-model.ts";
 import { normalizeBotKnowledge } from "./bot-model.ts";
 import type { ModelTier } from "./model-tiers.ts";
-import type { Workspace } from "./types.ts";
+import type { AuditEntry, Workspace } from "./types.ts";
 
 export const FLEET_TOOLS = [
   "list_projects",
@@ -201,6 +202,10 @@ export type MailboxAccount = {
 
 export type ScheduleJob = {
   id: string;
+  kind?: "agent" | "reminder";
+  reminderText?: string;
+  suggestionId?: string;
+  oneTime?: boolean;
   name: string;
   agentId: string | null;
   intervalMinutes: number;
@@ -222,6 +227,11 @@ export type ScheduleJob = {
   timeZone: string;
   clockHour: number | null;
   clockMinute: number | null;
+  clockWeekday?: number | null;
+  clockWeekdays?: number[] | null;
+  clockDayOfMonth?: number | null;
+  clockMonth?: number | null;
+  notificationMethod?: "in_app" | "push" | "email" | "both";
   leaseWorker: string | null;
   leaseUntil: string | null;
   lastStatus: "" | "ran" | "failed";
@@ -239,6 +249,8 @@ export type ScheduleJob = {
   workerId?: string;
   missedCount?: number;
   skippedCount?: number;
+  cancelledAt?: string;
+  archivedAt?: string;
 };
 
 export type PlanNeed = "none" | "search" | "browser" | "gmail" | "model";
@@ -634,6 +646,10 @@ export function readFleet(input: unknown): FleetShape {
       fleet.schedules.push({
         id: row.id,
         name: row.name.slice(0, 80),
+        kind: row.kind === "reminder" ? "reminder" : "agent",
+        reminderText: typeof row.reminderText === "string" ? row.reminderText.slice(0, 500) : undefined,
+        suggestionId: typeof row.suggestionId === "string" ? row.suggestionId.slice(0, 200) : undefined,
+        oneTime: row.oneTime === true,
         agentId: typeof row.agentId === "string" ? row.agentId : null,
         intervalMinutes: typeof row.intervalMinutes === "number" ? Math.min(10_080, Math.max(5, row.intervalMinutes)) : 1440,
         nextRunAt: typeof row.nextRunAt === "string" ? row.nextRunAt : stamp(),
@@ -653,6 +669,11 @@ export function readFleet(input: unknown): FleetShape {
         timeZone: typeof row.timeZone === "string" && row.timeZone ? row.timeZone.slice(0, 80) : "UTC",
         clockHour: typeof row.clockHour === "number" && Number.isFinite(row.clockHour) ? Math.min(23, Math.max(0, Math.floor(row.clockHour))) : null,
         clockMinute: typeof row.clockMinute === "number" && Number.isFinite(row.clockMinute) ? Math.min(59, Math.max(0, Math.floor(row.clockMinute))) : null,
+        clockWeekday: typeof row.clockWeekday === "number" && Number.isInteger(row.clockWeekday) && row.clockWeekday >= 0 && row.clockWeekday <= 6 ? row.clockWeekday : null,
+        clockWeekdays: Array.isArray(row.clockWeekdays) ? [...new Set(row.clockWeekdays.filter((day): day is number => typeof day === "number" && Number.isInteger(day) && day >= 0 && day <= 6))].slice(0, 7) : undefined,
+        clockDayOfMonth: typeof row.clockDayOfMonth === "number" && Number.isInteger(row.clockDayOfMonth) && row.clockDayOfMonth >= 1 && row.clockDayOfMonth <= 31 ? row.clockDayOfMonth : null,
+        clockMonth: typeof row.clockMonth === "number" && Number.isInteger(row.clockMonth) && row.clockMonth >= 1 && row.clockMonth <= 12 ? row.clockMonth : null,
+        notificationMethod: row.notificationMethod === "in_app" || row.notificationMethod === "push" || row.notificationMethod === "email" || row.notificationMethod === "both" ? row.notificationMethod : undefined,
         leaseWorker: typeof row.leaseWorker === "string" ? row.leaseWorker.slice(0, 80) : null,
         leaseUntil: typeof row.leaseUntil === "string" ? row.leaseUntil : null,
         lastStatus: row.lastStatus === "ran" || row.lastStatus === "failed" ? row.lastStatus : "",
@@ -943,9 +964,225 @@ export function addSchedule(ws: Workspace, name: string, agentId: string | null,
   return { ok: true, ws: { ...ws, schedules: [job, ...ws.schedules] } };
 }
 
+/** An approval-created reminder; it does not require an agent or model call. */
+export function addReminderSchedule(
+  ws: Workspace, name: string, dueAt: string, timeZone = "UTC", reminderText = "", suggestionId?: string, now = stamp(), recurrenceMinutes = 0, recurrenceDays: number[] = [],
+  recurrenceKind?: "once" | "interval" | "daily" | "weekly" | "selected_weekdays" | "monthly" | "yearly",
+  notificationMethod: "in_app" | "push" | "email" | "both" = "in_app",
+): { ok: true; ws: Workspace; job: ScheduleJob } | { ok: false; error: string } {
+  const title = name.trim().slice(0, 80);
+  const due = Date.parse(dueAt), current = Date.parse(now);
+  if (!title) return { ok: false, error: "Name the reminder." };
+  if (!Number.isFinite(due) || !Number.isFinite(current) || due <= current) return { ok: false, error: "Choose a future date and time." };
+  if (!zoneIsValid(timeZone)) return { ok: false, error: "Enter a valid time zone." };
+  if (!["in_app", "push", "email", "both"].includes(notificationMethod)) return { ok: false, error: "Choose a valid reminder notification method." };
+  const recurrence = recurrenceKind ?? (recurrenceMinutes === 0 ? "once" : recurrenceMinutes === 1440 ? "daily" : recurrenceMinutes === 10_080 ? (recurrenceDays.length ? "selected_weekdays" : "weekly") : "interval");
+  if (!["once", "interval", "daily", "weekly", "selected_weekdays", "monthly", "yearly"].includes(recurrence)
+    || (recurrence === "once" ? recurrenceMinutes !== 0
+      : recurrence === "interval" ? !Number.isInteger(recurrenceMinutes) || recurrenceMinutes < 5 || recurrenceMinutes > 10_080
+      : recurrence === "daily" ? recurrenceMinutes !== 1440
+      : recurrence === "weekly" || recurrence === "selected_weekdays" ? recurrenceMinutes !== 10_080
+      : recurrence === "monthly" || recurrence === "yearly" ? recurrenceMinutes !== 1440
+      : true)
+    || (recurrence === "selected_weekdays" ? !recurrenceDays.length || recurrenceDays.length > 7 || recurrenceDays.some(day => !Number.isInteger(day) || day < 0 || day > 6) || new Set(recurrenceDays).size !== recurrenceDays.length : recurrenceDays.length > 0)) {
+    return { ok: false, error: "Choose a supported reminder recurrence and valid weekdays." };
+  }
+  const existing = ws.schedules.find(item => item.kind === "reminder" && suggestionId && item.suggestionId === suggestionId);
+  if (existing) return { ok: true, ws, job: existing };
+  const equivalent = ws.schedules.find(item => item.kind === "reminder" && item.enabled && item.name.trim().toLowerCase() === title.toLowerCase() && Math.abs(Date.parse(item.nextRunAt) - due) < 10 * 60_000);
+  if (equivalent) return { ok: false, error: "An equivalent reminder already exists. Review the existing schedule instead of creating a duplicate." };
+  const conflict = ws.schedules.find(item => item.enabled && Number.isFinite(Date.parse(item.nextRunAt)) && Math.abs(Date.parse(item.nextRunAt) - due) < 5 * 60_000);
+  if (conflict) return { ok: false, error: "Another active schedule is due within five minutes. Choose a different time to avoid a schedule conflict." };
+  const calendarRecurrence = ["daily", "weekly", "selected_weekdays", "monthly", "yearly"].includes(recurrence);
+  const localClock = calendarRecurrence ? clockParts(new Date(due).toISOString(), timeZone) : null;
+  const localDate = calendarRecurrence ? clockDateParts(new Date(due).toISOString(), timeZone) : null;
+  if (recurrence === "selected_weekdays" && !recurrenceDays.includes(localClock!.weekday)) return { ok: false, error: "Choose a first date that falls on one of the selected weekdays." };
+  const selectedWeekdays = recurrence === "weekly" ? [localClock!.weekday] : recurrence === "selected_weekdays" ? [...recurrenceDays].sort((a, b) => a - b) : null;
+  const storedInterval = recurrence === "weekly" || recurrence === "selected_weekdays" ? 10_080 : recurrence === "monthly" || recurrence === "yearly" || recurrence === "daily" ? 1440 : recurrenceMinutes;
+  const job: ScheduleJob = {
+    id: nid("reminder"), kind: "reminder", oneTime: recurrenceMinutes === 0, name: title,
+    reminderText: reminderText.trim().slice(0, 500), suggestionId, agentId: null,
+    intervalMinutes: storedInterval || 1440, nextRunAt: new Date(due).toISOString(), lastRunAt: null,
+    enabled: true, lastError: "", lastAdmissionError: "", lastExecutionError: "",
+    timeZone, clockHour: localClock?.hour ?? null, clockMinute: localClock?.minute ?? null,
+    clockWeekday: selectedWeekdays?.length === 1 ? selectedWeekdays[0]! : null, clockWeekdays: selectedWeekdays,
+    clockDayOfMonth: recurrence === "monthly" || recurrence === "yearly" ? localDate!.day : null,
+    clockMonth: recurrence === "yearly" ? localDate!.month : null,
+    notificationMethod,
+    leaseWorker: null, leaseUntil: null,
+    lastStatus: "", timing: "fixed_rate", missedPolicy: "latest", resultDelivery: "runs",
+    overlapPolicy: "skip", executionTarget: "hosted-worker", occurrences: [],
+  };
+  return { ok: true, ws: { ...ws, schedules: [job, ...ws.schedules] }, job };
+}
+
+/** Edit an existing reminder without changing its identity or erasing delivery history. */
+export type ReminderScheduleEdit = {
+  name: string;
+  reminderText: string;
+  dueAt: string;
+  timeZone: string;
+  recurrenceMinutes: number;
+  recurrenceDays?: number[];
+  recurrenceKind: "once" | "interval" | "daily" | "weekly" | "selected_weekdays" | "monthly" | "yearly";
+  notificationMethod: "in_app" | "push" | "email" | "both";
+};
+
+export function updateReminderSchedule(
+  ws: Workspace,
+  id: string,
+  input: ReminderScheduleEdit,
+  now = stamp(),
+): { ok: true; ws: Workspace; job: ScheduleJob } | { ok: false; error: string } {
+  const existing = ws.schedules.find(item => item.id === id);
+  if (!existing || existing.kind !== "reminder") return { ok: false, error: "That reminder is no longer available." };
+  if (existing.cancelledAt || existing.archivedAt) return { ok: false, error: "Restore this reminder before editing it." };
+  const leaseUntil = Date.parse(existing.leaseUntil ?? "");
+  const current = Date.parse(now);
+  if (Number.isFinite(leaseUntil) && leaseUntil > current) return { ok: false, error: "This reminder is being processed. Wait for the current occurrence before editing it." };
+  const title = input.name.trim().slice(0, 80);
+  const due = Date.parse(input.dueAt);
+  if (!title) return { ok: false, error: "Name the reminder." };
+  if (!Number.isFinite(due) || !Number.isFinite(current) || due <= current) return { ok: false, error: "Choose a future date and time." };
+  if (!zoneIsValid(input.timeZone)) return { ok: false, error: "Enter a valid time zone." };
+  if (![ "in_app", "push", "email", "both" ].includes(input.notificationMethod)) return { ok: false, error: "Choose a valid reminder notification method." };
+  const recurrence = input.recurrenceKind;
+  const rawDays = input.recurrenceDays ?? [];
+  const days = [...new Set(rawDays)].sort((a,b) => a-b);
+  const minutes = input.recurrenceMinutes;
+  if (![ "once", "interval", "daily", "weekly", "selected_weekdays", "monthly", "yearly" ].includes(recurrence)
+    || (recurrence === "once" ? minutes !== 0
+      : recurrence === "interval" ? !Number.isInteger(minutes) || minutes < 5 || minutes > 10_080
+      : recurrence === "daily" ? minutes !== 1440
+      : recurrence === "weekly" || recurrence === "selected_weekdays" ? minutes !== 10_080
+      : recurrence === "monthly" || recurrence === "yearly" ? minutes !== 1440 : true)
+    || rawDays.length !== days.length
+    || (recurrence === "selected_weekdays" ? !days.length || days.length > 7 || days.some(day => !Number.isInteger(day) || day < 0 || day > 6)
+      : days.length > 0)) {
+    return { ok: false, error: "Choose a supported reminder recurrence and valid weekdays." };
+  }
+  const calendarRecurrence = [ "daily", "weekly", "selected_weekdays", "monthly", "yearly" ].includes(recurrence);
+  const localClock = calendarRecurrence ? clockParts(new Date(due).toISOString(), input.timeZone) : null;
+  const localDate = calendarRecurrence ? clockDateParts(new Date(due).toISOString(), input.timeZone) : null;
+  if (recurrence === "selected_weekdays" && !days.includes(localClock!.weekday)) return { ok: false, error: "Choose a first date that falls on one of the selected weekdays." };
+  const selectedWeekdays = recurrence === "weekly" ? [localClock!.weekday]
+    : recurrence === "selected_weekdays" ? days : null;
+  const storedInterval = recurrence === "weekly" || recurrence === "selected_weekdays" ? 10_080
+    : recurrence === "monthly" || recurrence === "yearly" || recurrence === "daily" ? 1440 : minutes;
+  const conflict = ws.schedules.find(item => item.id !== id && item.enabled && !item.cancelledAt && !item.archivedAt
+    && Number.isFinite(Date.parse(item.nextRunAt)) && Math.abs(Date.parse(item.nextRunAt) - due) < 5 * 60_000);
+  if (conflict) return { ok: false, error: "Another active schedule is due within five minutes. Choose a different time." };
+  const job: ScheduleJob = {
+    ...existing,
+    name: title,
+    reminderText: input.reminderText.trim().slice(0, 500),
+    nextRunAt: new Date(due).toISOString(),
+    timeZone: input.timeZone,
+    intervalMinutes: storedInterval || 1440,
+    oneTime: recurrence === "once",
+    clockHour: localClock?.hour ?? null,
+    clockMinute: localClock?.minute ?? null,
+    clockWeekday: selectedWeekdays?.length === 1 ? selectedWeekdays[0]! : null,
+    clockWeekdays: selectedWeekdays,
+    clockDayOfMonth: recurrence === "monthly" || recurrence === "yearly" ? localDate!.day : null,
+    clockMonth: recurrence === "yearly" ? localDate!.month : null,
+    notificationMethod: input.notificationMethod,
+    enabled: true,
+    lastError: "",
+    lastAdmissionError: "",
+    lastExecutionError: "",
+    recoveryPending: false,
+    recoveryApprovalFor: undefined,
+  };
+  return { ok: true, ws: { ...ws, schedules: ws.schedules.map(item => item.id === id ? job : item) }, job };
+}
+
+export type ScheduleRegistryCategory = "all" | "agent" | "reminder";
+export type ScheduleRegistryStatus = "all" | "active" | "upcoming" | "running" | "paused" | "completed" | "failed" | "requires_approval" | "cancelled" | "archived";
+export function filterScheduleRegistry(
+  schedules: readonly ScheduleJob[],
+  category: ScheduleRegistryCategory = "all",
+  status: ScheduleRegistryStatus = "all",
+  now = new Date().toISOString(),
+): ScheduleJob[] {
+  const nowMs = Date.parse(now);
+  return schedules.filter(job => {
+    const reminder = job.kind === "reminder";
+    if (category === "reminder" && !reminder) return false;
+    if (category === "agent" && reminder) return false;
+    const archived = Boolean(job.archivedAt);
+    const cancelled = Boolean(job.cancelledAt);
+    const failed = !archived && !cancelled && (job.lastStatus === "failed" || Boolean(job.lastAdmissionError || job.lastExecutionError || job.lastError));
+    const completed = !archived && !cancelled && reminder && job.oneTime === true && job.lastStatus === "ran";
+    const nextRun = Date.parse(job.nextRunAt);
+    const runningUntil = Date.parse(job.leaseUntil ?? "");
+    const running = Number.isFinite(nowMs) && Number.isFinite(runningUntil) && runningUntil > nowMs;
+    const upcoming = Number.isFinite(nowMs) && Number.isFinite(nextRun) && nextRun > nowMs && nextRun <= nowMs + 24 * 60 * 60_000;
+    const requiresApproval = job.recoveryPending === true || Boolean(job.recoveryApprovalFor);
+    if (status === "active" && (!job.enabled || failed || completed || archived || cancelled)) return false;
+    if (status === "upcoming" && (!job.enabled || failed || archived || cancelled || !upcoming)) return false;
+    if (status === "running" && !running) return false;
+    if (status === "paused" && (job.enabled || failed || completed || archived || cancelled)) return false;
+    if (status === "completed" && !completed) return false;
+    if (status === "failed" && !failed) return false;
+    if (status === "requires_approval" && (!requiresApproval || archived || cancelled)) return false;
+    if (status === "cancelled" && (!cancelled || archived)) return false;
+    if (status === "archived" && !archived) return false;
+    return true;
+  });
+}
+
+
+export function cancelSchedule(ws: Workspace, id: string, now = stamp()): Workspace {
+  const at = Number.isFinite(Date.parse(now)) ? new Date(Date.parse(now)).toISOString() : stamp();
+  return { ...ws, schedules: ws.schedules.map(job => job.id === id && !job.cancelledAt && !job.archivedAt
+    ? { ...job, enabled: false, cancelledAt: at, recoveryPending: false, recoveryApprovalFor: undefined }
+    : job) };
+}
+
+export function archiveSchedule(ws: Workspace, id: string, now = stamp()): Workspace {
+  const atMs = Date.parse(now);
+  const at = Number.isFinite(atMs) ? new Date(atMs).toISOString() : stamp();
+  return { ...ws, schedules: ws.schedules.map(job => {
+    if (job.id !== id || job.archivedAt) return job;
+    const leaseUntil = Date.parse(job.leaseUntil ?? "");
+    if (Number.isFinite(atMs) && Number.isFinite(leaseUntil) && leaseUntil > atMs) return job;
+    return { ...job, enabled: false, archivedAt: at, recoveryPending: false, recoveryApprovalFor: undefined };
+  }) };
+}
+
+export function restoreSchedule(ws: Workspace, id: string): Workspace {
+  return { ...ws, schedules: ws.schedules.map(job => job.id === id
+    ? { ...job, enabled: false, cancelledAt: undefined, archivedAt: undefined, recoveryPending: false, recoveryApprovalFor: undefined }
+    : job) };
+}
+
+/** Duplicate configuration only. A copy is always disabled and starts with a clean execution history. */
+export function duplicateSchedule(ws: Workspace, id: string, now = stamp()): Workspace {
+  const source = ws.schedules.find(job => job.id === id);
+  if (!source) return ws;
+  const atMs = Number.isFinite(Date.parse(now)) ? Date.parse(now) : Date.now();
+  const at = new Date(atMs).toISOString();
+  let nextRunAt = Number.isFinite(Date.parse(source.nextRunAt)) && Date.parse(source.nextRunAt) > atMs
+    ? source.nextRunAt : new Date(atMs + Math.max(5, source.intervalMinutes) * 60_000).toISOString();
+  if (source.clockHour != null) {
+    const zone = clockZone(source.timeZone);
+    if (zone.ok) nextRunAt = nextClock(at, zone.zone, source.clockHour, source.clockMinute ?? 0).at;
+  }
+  const copy: ScheduleJob = {
+    ...source, id: nid("job"), name: (source.name + " (copy)").slice(0, 80), enabled: false, nextRunAt,
+    suggestionId: undefined, lastRunAt: null, lastAttemptAt: undefined, lastQueuedRunId: undefined,
+    lastStatus: "", lastError: "", lastAdmissionError: "", lastExecutionError: "",
+    leaseWorker: null, leaseUntil: null, occurrences: [], missedOccurrences: 0, missedCount: 0, skippedCount: 0,
+    recoveryPending: false, recoveryApprovalFor: undefined, lastVerification: undefined,
+    workerHeartbeatAt: undefined, workerId: undefined, cancelledAt: undefined, archivedAt: undefined,
+  };
+  return { ...ws, schedules: [copy, ...ws.schedules] };
+}
+
 export function setScheduleEnabled(ws: Workspace, id: string, enabled: boolean, now = stamp(), runMissed = false): Workspace {
   return { ...ws, schedules: ws.schedules.map((job) => {
-    if (job.id !== id || job.enabled === enabled) return job;
+    if (job.id !== id || job.enabled === enabled || (enabled && (job.cancelledAt || job.archivedAt))) return job;
     let nextRunAt = job.nextRunAt;
     if (enabled && (!Number.isFinite(Date.parse(nextRunAt)) || !Number.isFinite(Date.parse(now)))) {
       return { ...job, enabled: false, lastAdmissionError: "The schedule has an invalid due time. Nothing was queued.", lastError: "The schedule has an invalid due time. Nothing was queued." };
@@ -1563,10 +1800,11 @@ export function reviewMissedSchedule(ws: Workspace, id: string, runLatest: boole
 export type ScheduleAdmissionOutcome = "queued" | "reconciled" | "rejected" | "deferred" | "review" | "skipped";
 export function runDueSchedules(ws: Workspace, now: string, environment: NonNullable<ScheduleJob["executionTarget"]> = "browser", report?: (outcome: ScheduleAdmissionOutcome) => void): Workspace {
   const nowMs = Date.parse(now);
-  const dueForTarget = (job: ScheduleJob) => job.enabled && (job.executionTarget ?? "browser") === environment &&
+  const dueForTarget = (job: ScheduleJob) => job.enabled && !job.cancelledAt && !job.archivedAt && (job.executionTarget ?? "browser") === environment &&
     (!Number.isFinite(Date.parse(job.nextRunAt)) || Date.parse(job.nextRunAt) <= nowMs);
   if (ws.halted || !Number.isFinite(nowMs) || !ws.schedules.some(dueForTarget)) return ws;
   let next = ws;
+  const reminderAudit: AuditEntry[] = [];
   const jobs = ws.schedules.map(job => {
     if (!dueForTarget(job)) return job;
     if (!Number.isFinite(Date.parse(job.nextRunAt))) {
@@ -1576,11 +1814,6 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     if (job.chatId && !next.chats.some(chat => chat.id === job.chatId && !chat.temporary && !chat.archived)) {
       report?.("rejected");
       return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "The scheduled conversation is unavailable.", lastError: "The scheduled conversation is unavailable." };
-    }
-    const agent = next.agents.find(item => item.id === job.agentId && !item.archived);
-    if (!agent) {
-      report?.("rejected");
-      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "That agent is not on this device. Nothing was queued.", lastError: "That agent is not on this device. Nothing was queued." };
     }
     if (job.clockHour != null && !clockZone(job.timeZone).ok) {
       report?.("rejected");
@@ -1596,6 +1829,26 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     if (recovery.needsReview) {
       report?.("review");
       return { ...job, enabled: false, recoveryPending: true, missedOccurrences: recovery.missed, lastAttemptAt: now, lastAdmissionError: "This schedule missed its time. Review the missed occurrence before resuming.", lastError: "This schedule missed its time. Review the missed occurrence before resuming." };
+    }
+    if (job.kind === "reminder") {
+      const dueAt = recovery.occurrences[0];
+      if (!dueAt) {
+        report?.("skipped");
+        const occurrence = { id: "reminder:" + job.id + ":" + job.nextRunAt, dueAt: job.nextRunAt, updatedAt: now, state: "skipped" as const, detail: "Skipped by the approved missed-reminder policy.", missedCount: recovery.missed };
+        return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "", lastError: "", occurrences: [...(job.occurrences ?? []), occurrence].slice(-100) };
+      }
+      const occurrence = { id: "reminder:" + job.id + ":" + dueAt, dueAt, updatedAt: now, state: "completed" as const, detail: job.reminderText || job.name, missedCount: recovery.missed };
+      reminderAudit.push({ id: nid("audit"), at: now, action: "schedule_reminder_due", target: job.id, result: job.reminderText || job.name });
+      report?.("queued");
+      const oneTime = job.oneTime !== false;
+      return { ...job, enabled: !oneTime, lastAttemptAt: now, lastRunAt: now, lastStatus: "ran" as const,
+        lastAdmissionError: "", lastExecutionError: "", lastError: "", nextRunAt: recovery.nextRunAt,
+        occurrences: [...(job.occurrences ?? []), occurrence].slice(-100) };
+    }
+    const agent = next.agents.find(item => item.id === job.agentId && !item.archived);
+    if (!agent) {
+      report?.("rejected");
+      return { ...job, enabled: false, lastAttemptAt: now, lastAdmissionError: "That agent is not on this device. Nothing was queued.", lastError: "That agent is not on this device. Nothing was queued." };
     }
     const occurrences = [...(job.occurrences ?? [])];
     const recoveredIds = new Set(recovery.occurrences.map(due => "scheduled:" + job.id + ":" + due));
@@ -1661,7 +1914,7 @@ export function runDueSchedules(ws: Workspace, now: string, environment: NonNull
     }
     return progress(recovery.nextRunAt, "");
   });
-  return { ...next, schedules: jobs };
+  return { ...next, schedules: jobs, ...(reminderAudit.length ? { audit: [...reminderAudit, ...next.audit].slice(0, 200) } : {}) };
 }
 
 export type FleetModelRequest = {

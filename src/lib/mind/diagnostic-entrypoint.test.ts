@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
+import { resolveMindProjectConfig } from "./isolation.ts";
 import ts from "typescript";
 
 const source = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
@@ -25,6 +26,7 @@ async function status(state: "on" | "off" | "unknown", configured: boolean) {
     createServerFn: () => ({ handler: (callback: () => unknown) => callback }),
     listEnvironmentModelCatalogs: async () => [], unavailableEnvironmentCatalogs: () => [],
     envCheck: () => ({ ok: true }),
+    resolveMindProjectConfig,
     describePersistence: () => ({ note: "Fixture configuration", backend: "fixture" }),
     resolveDatabaseUrl: () => undefined,
     selectProvider: () => ({ ok: false }),

@@ -1,4 +1,5 @@
-import type { Chat } from "@/lib/mind/types";
+import type { Chat, SavedConversationStyle } from "@/lib/mind/types";
+import type { CustomStyleDraft } from "@/lib/mind/personalities/custom-style";
 import type { PersonalityId } from "@/lib/mind/personalities";
 import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
@@ -42,31 +43,9 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
 import { stamp, LONG_TEXT_PASTE_THRESHOLD } from "./chat-presentation";
-import { ConversationComparison } from "./conversation-comparison";
+import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
-
-export function StagedTextActions({
-  name,
-  label = "Staged:",
-  onExport,
-  onRemove,
-}: {
-  name: string;
-  label?: string;
-  onExport: (format: "txt" | "pdf" | "copy" | "code") => void;
-  onRemove?: () => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="staged-long-text-actions">
-      <span>{label} {name}. Send includes the full text.</span>
-      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("txt")}>TXT</button>
-      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("pdf")}>PDF</button>
-      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("copy")}>Copy</button>
-      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("code")}>Code</button>
-      {onRemove ? <button type="button" className="min-h-9 text-accent" onClick={onRemove}>Remove</button> : null}
-    </div>
-  );
-}
+export { StagedTextActions, NotionPreviewPanel };
 
 /** Conversation surface isolated from account, persistence and service orchestration. */
 
@@ -84,6 +63,14 @@ export function ChatPane({
   onPersonalityChange,
   customPersonality,
   onCustomPersonalityChange,
+  styleLibrary,
+  onSaveCustomStyle,
+  onApplySavedStyle,
+  onDuplicateSavedStyle,
+  onDeleteSavedStyle,
+  onToggleSavedStyleFavorite,
+  onUpdateSavedStyle,
+  onImportSavedStyles,
   projectId,
   projectName,
   onClearProject,
@@ -194,6 +181,7 @@ export function ChatPane({
   onDoctor,
   providerChoices: choices,
   providerChoice,
+  activeModelLabel = "",
   onProvider,
   modelTier,
   tierCatalog = [],
@@ -220,6 +208,14 @@ export function ChatPane({
   onPersonalityChange: (personalityId: PersonalityId) => void;
   customPersonality: string;
   onCustomPersonalityChange: (value: string) => void;
+  styleLibrary: SavedConversationStyle[];
+  onSaveCustomStyle: (draft: CustomStyleDraft) => void;
+  onApplySavedStyle: (id: string) => void;
+  onDuplicateSavedStyle: (id: string) => void;
+  onDeleteSavedStyle: (id: string) => void;
+  onToggleSavedStyleFavorite: (id: string) => void;
+  onUpdateSavedStyle: (id: string, draft: CustomStyleDraft) => void;
+  onImportSavedStyles: (payload: unknown) => void;
   projectId: string | null;
   projectName: string | null;
   onClearProject: () => void;
@@ -330,6 +326,7 @@ export function ChatPane({
   onDoctor: () => void;
   providerChoices: { id: string; label: string; enabled: boolean; reason: string }[];
   providerChoice: string;
+  activeModelLabel?: string;
   onProvider: (id: string) => void;
   modelTier: ModelTier;
   tierCatalog?: readonly ModelTierCatalogRow[];
@@ -379,6 +376,15 @@ export function ChatPane({
   const routeLabel = choices.find((choice) => choice.id === routeId)?.label
     ?? logicRoutes.find((route) => route.id === routeId)?.label
     ?? "Selected module unavailable";
+  const directModelLabel = activeModelLabel.trim() || routeLabel;
+  const selectedOrchestrator = consultModules?.find((item) => item.id === consultModel && item.connected);
+  const isOrchestrating = composerEffort === "orchestrator" && !chatRoute.fromBot;
+  const executionModelLabel = isOrchestrating
+    ? selectedOrchestrator?.label || "Choose a connected model"
+    : directModelLabel;
+  const presentationRouteLabel = isOrchestrating
+    ? `Orchestrator · ${executionModelLabel}`
+    : directModelLabel;
   const needle = filter.trim().toLowerCase();
   const scoped = projectId ? chats.filter((chat) => chat.projectId === projectId) : chats;
   const visible = needle ? scoped.filter((chat) => chat.title.toLowerCase().includes(needle)) : scoped;
@@ -386,10 +392,24 @@ export function ChatPane({
     .map((label) => ({ label, items: visible.filter((chat) => chatBucket(chat) === label) }))
     .filter((group) => group.items.length > 0);
   const transcript = useRef<HTMLDivElement>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const turns = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const previousScrollTop = useRef(0);
   const lastScrollInput = useRef(-Infinity);
+  useEffect(() => {
+    const focusComposer = () => composerInput.current?.focus();
+    const stopGeneration = () => onStop();
+    const retryGeneration = () => onRetry();
+    window.addEventListener("mind:focus-composer", focusComposer);
+    window.addEventListener("mind:stop-generation", stopGeneration);
+    window.addEventListener("mind:retry-last-message", retryGeneration);
+    return () => {
+      window.removeEventListener("mind:focus-composer", focusComposer);
+      window.removeEventListener("mind:stop-generation", stopGeneration);
+      window.removeEventListener("mind:retry-last-message", retryGeneration);
+    };
+  }, [onStop, onRetry]);
   const [detached, setDetached] = useState(false);
   const chatId = active?.id;
   const [expandedHistory, setExpandedHistory] = useState<{ chatId?: string; count: number }>();
@@ -468,6 +488,13 @@ export function ChatPane({
       </aside>
       : null}
       <section className="flex min-w-0 flex-1 flex-col" data-browser-scope>
+        <div className="chat-route-indicator mx-3 mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-line px-3 py-2 text-xs" data-testid="active-routing-mode" data-mode={isOrchestrating ? "orchestrator" : "direct"} aria-live="polite">
+          <span className="font-semibold uppercase tracking-wider text-muted">Execution</span>
+          <strong className="text-accent">{isOrchestrating ? "Orchestrator" : "Direct"}</strong>
+          <span className="text-muted">·</span>
+          <span className="min-w-0 break-words font-semibold">{executionModelLabel}</span>
+          {isOrchestrating ? <span className="text-muted">{consultHelpers?.length ?? 0} helper modules selected</span> : null}
+        </div>
         {active?.branchFrom ? <p className="px-4 py-2 text-xs text-muted">Edited branch. <button type="button" className="min-h-9 px-2 underline" onClick={() => onPick(active.branchFrom!.chatId)}>Open source conversation</button></p> : null}
         <div className="chat-head px-4 pt-4" hidden={Boolean(active?.messages.length)}>
           <h2 className="font-display text-3xl font-bold">{active?.title || "AI Chat"}</h2>
@@ -489,24 +516,14 @@ export function ChatPane({
            <div className="mt-2">
              <ConversationStylePicker personalityId={personalityId} customPersonality={customPersonality} onChange={onPersonalityChange} onCustomStyleSelect={onCustomPersonalityChange} disabled={!active || busy} />
            </div>
-          {active && personalityId === "custom" && (
-            <div className="mt-2 max-w-xl space-y-1">
-              <label htmlFor="thread-custom-personality" className="text-xs font-semibold text-muted">Persona instructions</label>
-              <textarea
-                id="thread-custom-personality"
-                value={customPersonality}
-                onChange={(event) => onCustomPersonalityChange(event.target.value.slice(0, 800))}
-                maxLength={800}
-                rows={3}
-                disabled={busy}
-                placeholder="For example: concise, analytical, candid, and lightly humorous. Challenge weak assumptions respectfully."
-                className="w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm"
-                aria-describedby="thread-custom-personality-help"
-              />
-              <p id="thread-custom-personality-help" className="text-xs text-muted">Up to 800 characters. This changes tone and presentation only; it cannot change tools, access, approvals or safety rules.</p>
-              <p className="text-right text-[11px] tabular-nums text-muted">{customPersonality.length}/800</p>
-            </div>
-          )}
+           <ConversationStyleSettings
+             active={active} busy={busy} personalityId={personalityId} onPersonalityChange={onPersonalityChange}
+             customPersonality={customPersonality} onCustomPersonalityChange={onCustomPersonalityChange}
+             styleLibrary={styleLibrary} onSaveCustomStyle={onSaveCustomStyle} onApplySavedStyle={onApplySavedStyle}
+             onDuplicateSavedStyle={onDuplicateSavedStyle} onDeleteSavedStyle={onDeleteSavedStyle}
+             onToggleSavedStyleFavorite={onToggleSavedStyleFavorite} onUpdateSavedStyle={onUpdateSavedStyle}
+             onImportSavedStyles={onImportSavedStyles}
+           />
           {active && (
             <div className="mt-3 max-w-xl space-y-2 rounded-panel border border-line p-3" data-testid="persistent-chat-mode">
               <label className="flex items-center gap-2 text-sm font-medium">
@@ -545,8 +562,49 @@ export function ChatPane({
         </details>
         <div
           ref={transcript}
+          tabIndex={0}
+          role="region"
+          aria-label="Conversation history. Use arrow keys to scroll and Ctrl or Command plus End to jump to the latest message."
+          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Control+End Meta+End"
+          data-testid="conversation-scroll-area"
           data-following={!detached}
-          className="transcript-pane min-h-0 flex-1 overflow-auto p-4"
+          className="transcript-pane min-h-0 flex-1 overflow-auto p-4 focus-visible:outline focus-visible:outline-2"
+          onClick={(event) => {
+            const target = event.target;
+            if (target instanceof Element && target.closest("button, a, input, textarea, select, [contenteditable='true'], [role='menu'], [role='menuitem']")) return;
+            event.currentTarget.focus({ preventScroll: true });
+          }}
+          onWheel={(event) => {
+            const pane = event.currentTarget;
+            if (event.shiftKey && pane.scrollWidth > pane.clientWidth) {
+              event.preventDefault();
+              pane.scrollLeft += event.deltaY || event.deltaX;
+              noteScrollInput();
+            }
+          }}
+          onKeyDown={(event) => {
+            const target = event.target;
+            if (target instanceof Element && target.closest("button, a, input, textarea, select, [contenteditable='true'], [role='menu'], [role='menuitem'], [data-shortcut-capture='true']")) return;
+            const pane = event.currentTarget;
+            const step = 56;
+            if ((event.ctrlKey || event.metaKey) && event.key === "End") {
+              event.preventDefault();
+              following.current = true;
+              lastScrollInput.current = -Infinity;
+              setDetached(false);
+              pane.scrollTop = pane.scrollHeight;
+              previousScrollTop.current = pane.scrollTop;
+              savePosition(pane.scrollTop);
+            } else if (event.key === "ArrowUp") { pane.scrollTop -= step; event.preventDefault(); }
+            else if (event.key === "ArrowDown") { pane.scrollTop += step; event.preventDefault(); }
+            else if (event.key === "ArrowLeft" && pane.scrollWidth > pane.clientWidth) { pane.scrollLeft -= step; event.preventDefault(); }
+            else if (event.key === "ArrowRight" && pane.scrollWidth > pane.clientWidth) { pane.scrollLeft += step; event.preventDefault(); }
+            else if (event.key === "PageUp") { pane.scrollTop -= pane.clientHeight * 0.85; event.preventDefault(); }
+            else if (event.key === "PageDown") { pane.scrollTop += pane.clientHeight * 0.85; event.preventDefault(); }
+            else if (event.key === "Home") { pane.scrollTop = 0; event.preventDefault(); }
+            else if (event.key === "End") { pane.scrollTop = pane.scrollHeight; event.preventDefault(); }
+            else if (event.key === " ") { pane.scrollTop += pane.clientHeight * 0.85; event.preventDefault(); }
+          }}
           onWheelCapture={noteScrollInput}
           onTouchMoveCapture={noteScrollInput}
           onPointerDown={(event) => { if (event.target === event.currentTarget) noteScrollInput(); }}
@@ -572,7 +630,7 @@ export function ChatPane({
             savePosition(position.top);
           }}
         >
-        {detached && <div className="sticky top-0 z-10 h-0 pointer-events-none"><button type="button" className="jump-to-latest pointer-events-auto" onClick={() => {
+        {detached && <div className="jump-to-latest-anchor pointer-events-none"><button type="button" className="jump-to-latest pointer-events-auto" onClick={() => {
           following.current = true;
           lastScrollInput.current = -Infinity;
           setDetached(false);
@@ -589,7 +647,7 @@ export function ChatPane({
           {(!active || active.messages.length === 0) && !busy && (
             <div className="grid min-h-64 place-items-center text-center">
               <ChatEmptyHero
-                title={chatRoute.fromBot ? `${routeLabel} · ${chatRoute.modelTier}` : routeLabel}
+                title={chatRoute.fromBot ? `${presentationRouteLabel} · ${chatRoute.modelTier}` : presentationRouteLabel}
                 subtitle={active?.agentId ? "This conversation belongs to the bot." : undefined}
               />
             </div>
@@ -778,6 +836,7 @@ export function ChatPane({
           {voiceListening ? <div className="flex items-center gap-2"><VoiceLevelMeter level={voiceLevel} listening={voiceListening} /></div> : null}
         </div>
 
+        </div>
         {lastReply ? (
           <div className="next-guesses px-3 pb-1" data-testid="next-guesses">
             <button type="button" className="suggestion-chip shrink-0" onClick={() => setDraft("Go deeper on that")}>Go deeper</button>
@@ -785,7 +844,6 @@ export function ChatPane({
             {lastReply?.kind === "error" || lastReply?.content.startsWith("/imagine") ? null : <button type="button" className="suggestion-chip shrink-0" onClick={() => setDraft("Turn that into an image")}>Make an image</button>}
           </div>
         ) : null}
-        </div>
         <form
           className="floating-composer command-card composer-dock thread-composer p-3" data-composer="floating" data-expanded={composerExpanded ? "true" : "false"}
           data-mind-chat-composer
@@ -802,7 +860,7 @@ export function ChatPane({
             for (const file of files.slice(0, 4)) onAddImageFile(file);
           }}
         >
-          <button type="button" className="min-h-9 self-end rounded-full px-3 text-xs md:hidden" aria-expanded={composerExpanded} onClick={() => setComposerExpanded((value) => !value)}>{composerExpanded ? "Compact draft" : "Expand draft"}</button>
+          <button type="button" className="composer-expand-toggle min-h-9 self-end rounded-full px-3 text-xs md:hidden" aria-expanded={composerExpanded} onClick={() => setComposerExpanded((value) => !value)}>{composerExpanded ? "Compact draft" : "Expand draft"}</button>
           {canStop && (
             <div className="mb-2 flex justify-end">
               <button type="button" className="chat-pill min-h-11 border border-line px-3 text-sm" data-testid="stop-reply" onClick={onStop}>Stop this reply</button>
@@ -814,6 +872,8 @@ export function ChatPane({
           <div className="thread-draft">
           {onPickModule && (!active || active.messages.length === 0) ? <ModuleSuggestions draft={draft} onPick={onPickModule} /> : null}
           <textarea
+            ref={composerInput}
+            data-testid="chat-composer-input"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -1047,56 +1107,10 @@ export function ChatPane({
               {agentActivity.live ? "Live" : "Idle"}
             </span>
           </div>
-          <p className="mt-2 text-xs text-muted">{agentActivity.label}</p>
-          <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-2">
-            <div className={`h-full ${agentActivity.live ? "bg-accent" : agentActivity.percent > 0 ? "bg-ok" : "bg-transparent"}`} style={{ width: `${agentActivity.percent}%` }} />
-          </div>
-          <p className="mt-2 text-xs text-muted">
-            {agentActivity.total === 0
-              ? agentActivity.detail
-              : `Step ${agentActivity.step} of ${agentActivity.total}: ${agentActivity.detail}`}
-          </p>
         </section>
-        <section className="glass-panel rounded-panel p-3 text-sm" data-testid="recent-tasks">
-          <p className="font-semibold">Recent Tasks</p>
-          {recentTasks.length === 0 && <p className="mt-2 text-xs text-muted">No tasks yet. Actions you take show up here.</p>}
-          <ul className="mt-2 space-y-2">
-            {recentTasks.map((task) => (
-              <li key={task.id} className="flex items-start justify-between gap-2 text-xs">
-                <span className="min-w-0 truncate font-medium">{task.label}</span>
-                <span className="shrink-0 text-muted">{task.result}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <ChatRailStatusDetails agentActivity={agentActivity} recentTasks={recentTasks} />
         </details>
-        {connectedServices.some((item) => item.tone === "ok") || systemStatus.rows.some((row) => row.ok) ? (
-        <details className="rail-pack">
-          <summary>Connections</summary>
-          <section className="glass-panel rounded-panel p-3 text-sm" data-testid="connected-services-rail">
-          <p className="font-semibold">Connected Services</p>
-          <ul className="mt-2 space-y-2">
-            {connectedServices.filter((item) => item.tone === "ok").map((item) => (
-              <li key={item.name} className="flex items-center justify-between gap-2 text-xs">
-                <span>{item.name}</span>
-                <span className={item.tone === "ok" ? "text-ok" : item.tone === "danger" ? "text-danger" : "text-muted"}>{item.state}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-        <section className="glass-panel rounded-panel p-3 text-sm" data-testid="system-status-rail">
-          <p className="font-semibold">System Status</p>
-          <ul className="mt-2 space-y-2">
-            {systemStatus.rows.filter((row) => row.ok).map((row) => (
-              <li key={row.name} className="flex items-center justify-between gap-2 text-xs">
-                <span>{row.name}</span>
-                <span className={row.ok ? "text-ok" : "text-muted"}>{row.state}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-        </details>
-        ) : null}
+        <ChatConnectionsRail connectedServices={connectedServices} systemStatus={systemStatus} />
         <section className="glass-panel rounded-panel p-3 text-sm">
           <p className="font-semibold">{active?.title ?? "New session"}</p>
           <p className="text-xs text-muted">On this device · Memory {memoryChoice}</p>

@@ -48,7 +48,7 @@ test("AA006/007/008: actual location effects preserve first Back entry, Settings
     ready: true, applyingLocation: { current: false }, locationHistory: { current: "replace" },
     wsRef: { current: { chats: [{ id: "thread-a" }, { id: "thread-b" }], projects: [], files: [], agents: [] } },
     TITLES: { command: "Home", settings: "Settings", code: "Intelligence", chat: "Chat", files: "Library", connected: "Plugins", build: "Build" },
-    resolveShare, shareWriteForView, shareWriteDropsMissing, writeShareSearch, sameShareLocation, settingsPaneFromSearch, shareMissLabel, workLocation,
+    resolveShare, shareWriteForView, shareWriteDropsMissing, writeShareSearch, sameShareLocation, settingsPaneFromSearch, shareMissLabel, workLocation, readInterface: () => ({ defaultLandingPage: "command" }), preferenceStorage: {},
     requestAnimationFrame: (work) => frames.push(work),
     window: { location, addEventListener: (type, callback) => listeners.set(type, callback), removeEventListener: (type) => listeners.delete(type), history: { state: null, replaceState: (_s, _t, path) => { entries[index] = path; updateLocation(path); } } },
     router: { history: {
@@ -329,4 +329,171 @@ test("AA057: conflicting identity recovery explicitly ends both sessions and sur
   await Promise.resolve();
   assert.deepEqual(calls, [["/login", "both"]]);
   assert.deepEqual(errors, ["fixture sign-out unavailable"]);
+});
+
+
+test("AA058: Command Nexus keeps every world navigable when WebGL is unavailable", () => {
+  const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(canvas, /function NexusFallbackCanvas/);
+  assert.match(canvas, /NEXUS_WORLDS\.map\(world/);
+  assert.match(canvas, /setFocusRing/);
+  assert.match(canvas, /setOffset/);
+  assert.match(canvas, /onEnter\(world\.id\)/);
+  assert.match(canvas, /status==="unavailable"&&<>[\s\S]*NexusFallbackCanvas/);
+  assert.match(styles, /\.nexus-2d-canvas/);
+  assert.match(styles, /\.nexus-fallback-worlds/);
+});
+
+
+test("AA059: Command Nexus List mode renders a semantic telemetry table", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /graphics\?<div className="nexus-records"/);
+  assert.match(commandNexus, /<table className="nexus-telemetry-table">/);
+  assert.match(commandNexus, /<th scope="col">Evidence state<\/th>/);
+  assert.match(commandNexus, /<th scope="col">Last recorded<\/th>/);
+  assert.match(commandNexus, /data-testid=\{"nexus-enter-"\+row\.id\}/);
+  assert.match(styles, /\.nexus-telemetry-scroll/);
+  assert.match(styles, /\.nexus-telemetry-table/);
+});
+
+
+test("AA060: evidence filtering uses a dark, keyboard-dismissible menu instead of a native select", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /aria-haspopup="listbox"/);
+  assert.match(commandNexus, /aria-expanded=\{filterOpen\}/);
+  assert.match(commandNexus, /role="listbox"/);
+  assert.match(commandNexus, /role="option"/);
+  assert.match(commandNexus, /if\(e\.key==="Escape"\)setFilterOpen\(false\)/);
+  assert.match(styles, /\.nexus-select-menu/);
+  assert.doesNotMatch(commandNexus, /<select aria-label="Filter by evidence"/);
+});
+
+
+test("AA061: Operations chart exposes 6h, 12h and 24h controls with an SVG crosshair", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /setOpsWindow\(hours\)/);
+  assert.match(commandNexus, /aria-label="Operations chart time window"/);
+  assert.match(commandNexus, /className="nexus-operations-svg"/);
+  assert.match(commandNexus, /setOpsHover\(/);
+  assert.match(commandNexus, /strokeDasharray="4 4"/);
+  assert.match(styles, /\.nexus-operations-svg/);
+});
+
+
+test("AA062: Command Nexus restores and writes world, filter and view mode in URL state", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  assert.match(commandNexus, /searchParams\.get\("nexusWorld"\)/);
+  assert.match(commandNexus, /searchParams\.get\("nexusState"\)/);
+  assert.match(commandNexus, /searchParams\.get\("nexusView"\)/);
+  assert.match(commandNexus, /searchParams\.set\("nexusWorld",world\)/);
+  assert.match(commandNexus, /searchParams\.set\("nexusState",filter\)/);
+  assert.match(commandNexus, /searchParams\.set\("nexusView",graphics\?"spatial":"list"\)/);
+  assert.match(commandNexus, /addEventListener\("popstate",applyUrlState\)/);
+});
+
+
+test("AA063: Command Nexus applies the requested typography, radius and evidence border tokens", () => {
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(styles, /--nx-radius-panel:16px/);
+  assert.match(styles, /--nx-radius-control:10px/);
+  assert.match(styles, /--nx-radius-pill:9999px/);
+  assert.match(styles, /--nx-border-subtle:rgba\(255,255,255,\.08\)/);
+  assert.match(styles, /--nx-border-hover:rgba\(255,255,255,\.16\)/);
+  assert.match(styles, /--nx-border-active:#8b5cf6/);
+  assert.match(styles, /font-family:"Plus Jakarta Sans"/);
+  assert.match(styles, /font-variant-numeric:tabular-nums/);
+  assert.match(styles, /grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,215px\),1fr\)\)/);
+});
+
+
+test("AA064: the 2D topology fallback responds to live reduced-motion preference changes", () => {
+  const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
+  assert.match(canvas, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/);
+  assert.match(canvas, /motion\.addEventListener\?\.\("change",motionChange\)/);
+  assert.match(canvas, /motion\.removeEventListener\?\.\("change",motionChange\)/);
+  assert.match(canvas, /pulse=reduced\?0:Math\.sin/);
+});
+
+
+test("AA065: wide Command Nexus lays Operations and Operational Visibility in a full-width 7+5 evidence row", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /className="nexus-panel nexus-operations-panel"/);
+  assert.match(commandNexus, /className="nexus-panel nexus-coverage"/);
+  assert.match(styles, /@container nexus \(min-width:921px\)/);
+  assert.match(styles, /\.nexus-support-body>\.nexus-operations-panel\{grid-column:span 7;grid-row:1\}/);
+  assert.match(styles, /\.nexus-support-body>\.nexus-coverage\{grid-column:span 5;grid-row:1\}/);
+});
+
+
+test("AA066: desktop Command Nexus toolbar controls share a 34px height with mobile touch targets preserved", () => {
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(styles, /nexus-toolbar-actions>button[^}]*min-height:34px/);
+  assert.match(styles, /@container nexus \(max-width:700px\)[\s\S]*nexus-toolbar-actions>button[^}]*min-height:44px/);
+});
+
+
+test("AA067: Command Nexus toolbar controls have fixed desktop and mobile heights", () => {
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(styles, /nexus-toolbar-actions>button[^}]*height:34px;min-height:34px/);
+  assert.match(styles, /@container nexus \(max-width:700px\)[\s\S]*nexus-toolbar-actions>button[^}]*height:44px;min-height:44px/);
+});
+
+
+test("AA068: the all-world 2D canvas can be opened and dismissed without WebGL", () => {
+  const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(canvas, /data-testid="nexus-2d-map"/);
+  assert.match(canvas, /map2dOpen&&<[\s\S]*NexusFallbackCanvas scene=\{makeNexusScene\(records,"nexus"\)\}/);
+  assert.match(canvas, /map2dOpen\?"3D view":"2D map"/);
+  assert.match(canvas, /Return to 3D/);
+  assert.match(styles, /\.nexus-2d-overlay/);
+  assert.match(styles, /\.nexus-2d-overlay \.nexus-fallback-worlds/);
+});
+
+
+test("AA069: 2D topology exposes hover labels and full-screen expand/collapse", () => {
+  const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(canvas, /hover for a world label/);
+  assert.match(canvas, /nexus-2d-hover-pill/);
+  assert.match(canvas, /data-map-ready=\{ready\}/);
+  assert.match(canvas, /expanded\?" nexus-2d-expanded":""/);
+  assert.match(canvas, /expanded\?"Collapse":"Expand"/);
+  assert.match(styles, /\.nexus-2d-hover-pill/);
+  assert.match(styles, /\.nexus-2d-expanded\{position:fixed/);
+});
+
+
+test("AA070: Controls Bento exposes functional dashboard quick actions", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const canvas = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus-canvas.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /aria-haspopup="dialog" aria-controls="nexus-controls-popover" aria-expanded=\{controlsOpen\}/);
+  assert.match(commandNexus, /role="dialog" aria-label="Quick controls"/);
+  assert.match(commandNexus, /if\(e\.key==="Escape"\)setControlsOpen\(false\)/);
+  assert.match(commandNexus, /aria-label="Close controls"/);
+  assert.match(commandNexus, /2D constellation/);
+  assert.match(commandNexus, /setAnalysis\(true\)/);
+  assert.match(commandNexus, /setGraphics\(false\)/);
+  assert.match(commandNexus, /setSupportOpen\(true\);setExpanded\(false\);setControlsOpen\(false\);requestAnimationFrame\(\(\)=>requestAnimationFrame/);
+  assert.match(commandNexus, /setAnalysis\(false\);setGraphics\(true\);setControlsOpen\(false\);requestAnimationFrame/);
+  assert.match(commandNexus, /nexus:open-2d-map/);
+  assert.match(canvas, /addEventListener\("nexus:open-2d-map",open2d\)/);
+  assert.match(styles, /\.nexus-controls-popover/);
+  assert.match(styles, /\.nexus-controls-grid/);
+});
+
+
+test("AA071: System Weather arc reflects known evidence and remains empty without records", () => {
+  const commandNexus = readFileSync(new URL("../src/components/mind/command-nexus.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../src/components/mind/dashboard-3d/nexus.css", import.meta.url), "utf8");
+  assert.match(commandNexus, /evidenceTotal>0\?\(evidenceTotal-evidence\.unknown\)\/evidenceTotal:0/);
+  assert.match(commandNexus, /strokeDashoffset=\{157\.1\*\(1-evidenceCoverage\)\}/);
+  assert.match(commandNexus, /evidenceTotal\?Math\.round\(evidenceCoverage\*100\)\+"%":"—"/);
+  assert.match(styles, /\.nexus-weather-gauge/);
 });

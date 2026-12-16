@@ -36,7 +36,22 @@ try {
   }
   if (!ready) throw new Error("Local fixture server did not become ready.");
   execFileSync(process.execPath, ["scripts/check-auth-invariant.mjs", "--dev-url", origin], { env, stdio: "inherit" });
-  const child = spawn(process.execPath, [process.env.FIXTURE_SCRIPT ?? "scripts/visual/chat-layout.mjs"], { env: { ...env, BASE_URL: origin, BROWSER_EXECUTABLE_PATH: process.env.BROWSER_EXECUTABLE_PATH, BROWSER_ENGINE: process.env.BROWSER_ENGINE ?? "chromium", FIXTURE_QUICK: process.env.FIXTURE_QUICK ?? "false", FIXTURE_COUNTS: process.env.FIXTURE_COUNTS ?? "1,50,500,2000", FIXTURE_SERVICE_STATE: process.env.FIXTURE_SERVICE_STATE ?? "unavailable", VISUAL_ARTIFACT_DIR: directory }, stdio: "inherit" });
+  const childEnv = {
+    ...env,
+    BASE_URL: origin,
+    BROWSER_EXECUTABLE_PATH: process.env.BROWSER_EXECUTABLE_PATH,
+    BROWSER_ENGINE: process.env.BROWSER_ENGINE ?? "chromium",
+    FIXTURE_QUICK: process.env.FIXTURE_QUICK ?? "false",
+    FIXTURE_COUNTS: process.env.FIXTURE_COUNTS ?? "1,50,500,2000",
+    FIXTURE_SERVICE_STATE: process.env.FIXTURE_SERVICE_STATE ?? "unavailable",
+    VISUAL_ARTIFACT_DIR: directory,
+    ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
+    ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
+    ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
+    ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}),
+    ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}),
+  };
+  const child = spawn(process.execPath, [process.env.FIXTURE_SCRIPT ?? "scripts/visual/chat-layout.mjs"], { env: childEnv, stdio: "inherit" });
   process.exitCode = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", (code) => resolve(code ?? 1)); });
 } finally {
   if (server.exitCode === null) {

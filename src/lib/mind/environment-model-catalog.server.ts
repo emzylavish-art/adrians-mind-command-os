@@ -10,8 +10,8 @@ type CatalogRow = { provider: string; credential_fingerprint: string; state: str
 export type EnvironmentCatalogDeps = { sql?: Sql; env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; now?: () => number };
 const sqlFor = async (deps: EnvironmentCatalogDeps) => deps.sql ?? (await import("../db.ts")).getSql();
 function connection(provider: EnvironmentProvider, env: Record<string, string | undefined>, loadSecrets = true) {
-  const bases = { grok: "https://api.x.ai/v1", groq: "https://api.groq.com/openai/v1", openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com/v1", gemini: "https://generativelanguage.googleapis.com/v1beta", openrouter: "https://openrouter.ai/api/v1", ollama: "" };
-  const names = { groq: "GROQ_API_KEY", openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
+  const bases = { grok: "https://api.x.ai/v1", openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com/v1", gemini: "https://generativelanguage.googleapis.com/v1beta", openrouter: "https://openrouter.ai/api/v1", ollama: "" };
+  const names = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
   const xai = provider === "grok" ? loadSecrets ? resolveXaiInferenceApiKey(env) : readXaiApiKey(env) : null;
   const key = provider === "grok" ? xai?.ok ? xai.key : "" : provider === "ollama" ? "" : env[names[provider]]?.trim() || "";
   let base = bases[provider], supported = true;

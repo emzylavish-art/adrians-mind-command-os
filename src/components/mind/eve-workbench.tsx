@@ -47,6 +47,7 @@ type PaperclipView = {
 
 export function EveWorkbench({
   workspace,
+  ownerId: propOwnerId,
   onOpenChat,
   onOpenCode,
   onOpenDashboard,
@@ -67,6 +68,7 @@ export function EveWorkbench({
   onStopRecording,
 }: {
   workspace: Workspace;
+  ownerId?: string | null;
   onOpenChat: () => void;
   onOpenCode?: (text: string) => void;
   onOpenDashboard: () => void;
@@ -88,7 +90,7 @@ export function EveWorkbench({
 }) {
   const preferenceStorage = useAccountPreferences();
   const currentUser = useCurrentUser();
-  const ownerId = currentUser?.id ?? null;
+  const ownerId = propOwnerId !== undefined ? propOwnerId : (currentUser?.id ?? null);
   const runs = [...workspace.runs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const visibleRuns = runs.slice(0, 12);
   const events = [...workspace.runEvents].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 12);

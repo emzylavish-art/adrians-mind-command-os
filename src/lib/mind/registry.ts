@@ -21,6 +21,12 @@ export type Capability = {
 
 export const CAPABILITIES: Capability[] = [
   {
+    id: "hyperbrowser",
+    name: "Hyperbrowser hosted MCP",
+    status: "unconfigured",
+    why: "Hosted OAuth Streamable HTTP is available without a VPS. Connect an owner account to enable web search, fetch, crawl and extraction. Automatic agent access is limited to read-oriented web tools; browser tasks and interactive actions remain owner-approved.",
+  },
+  {
     id: "chat.grok",
     name: "Grok chat",
     status: "configured",

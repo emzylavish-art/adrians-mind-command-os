@@ -387,18 +387,36 @@ async function makeOwnerFolder(root: string, name: string): Promise<string> {
   return `Adrian created ${safe}.`;
 }
 
+const SAFE_PC_DIAGNOSTICS = new Set(["pwd", "whoami", "hostname"]);
+
 async function runOwnerCommand(root: string, platform: NodeJS.Platform, command: string): Promise<string> {
-  const executable = platform === "win32" ? "powershell.exe" : "bash";
-  const args = platform === "win32" ? ["-NoProfile", "-NonInteractive", "-Command", command] : ["-lc", command];
+  const selected = command.trim().toLowerCase();
+  if (!SAFE_PC_DIAGNOSTICS.has(selected) || command.trim() !== selected) {
+    return "Blocked: arbitrary shell commands are disabled. Only the read-only pwd, whoami, and hostname diagnostics are available. Nothing ran.";
+  }
+  let executable = selected;
+  let args: string[] = [];
+  if (platform === "win32") {
+    if (selected === "pwd") {
+      executable = "powershell.exe";
+      args = ["-NoProfile", "-NonInteractive", "-Command", "(Get-Location).Path"];
+    } else {
+      executable = selected === "whoami" ? "whoami.exe" : "hostname.exe";
+    }
+  }
   try {
-    const { stdout, stderr } = await execFileAsync(executable, args, { cwd: root, timeout: 20_000, windowsHide: true, maxBuffer: 200_000 });
-    const text = `${stdout || ""}${stderr || ""}`.trim();
-    return text ? `Adrian ran the command in ${root}:\n${text.slice(0, 4000)}` : `Adrian ran the command in ${root}. It returned no output.`;
+    const { stdout, stderr } = await execFileAsync(executable, args, {
+      cwd: root, timeout: 8_000, windowsHide: true, maxBuffer: 20_000,
+    });
+    const output = String(stdout || "") + String(stderr || "");
+    const trimmed = output.trim();
+    return trimmed
+      ? "Adrian ran the read-only diagnostic " + selected + " in " + root + ":\\n" + trimmed.slice(0, 2000)
+      : "Adrian ran the read-only diagnostic " + selected + " in " + root + ". It returned no output.";
   } catch {
-    return "Adrian could not finish that command. Nothing else was changed.";
+    return "The read-only diagnostic could not finish. Nothing else was changed.";
   }
 }
-
 async function clickPointer(platform: NodeJS.Platform, x: number, y: number): Promise<string> {
   if (platform !== "win32") return "This computer is not Windows. Nothing was clicked.";
   const script = `Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class AdrianClick { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, System.UIntPtr e); }'; [AdrianClick]::SetCursorPos(${x}, ${y}); [AdrianClick]::mouse_event(2,0,0,0,[System.UIntPtr]::Zero); [AdrianClick]::mouse_event(4,0,0,0,[System.UIntPtr]::Zero)`;

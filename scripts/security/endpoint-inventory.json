@@ -58,6 +58,28 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/account-profile.ts",
+      "path": "/api/mind/account-profile",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Reads bind to the verified account. Same-origin edits require the owner, valid profile fields and current profile revision.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/account-profile.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "searchParams.get(\"owner\") !== owner",
+            "body.owner !== owner",
+            "saveAccountProfile(sql, owner"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/agent.ts",
       "path": "/api/mind/agent",
       "methods": [
@@ -426,6 +448,27 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/hyperbrowser/key.ts",
+      "path": "/api/mind/hyperbrowser/key",
+      "methods": [
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Verified session/bearer owner manages a per-account encrypted Hyperbrowser API key; same-origin protection and rate limiting precede credential changes.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/hyperbrowser/key.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin",
+            "allowSharedMindRequest",
+            "saveOwnerHyperbrowserApiKey",
+            "removeOwnerHyperbrowserApiKey"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/kimi/browser.ts",
       "path": "/api/mind/kimi/browser",
       "methods": [
@@ -649,19 +692,11 @@
         {
           "file": "src/routes/api/mind/managed-browser.ts",
           "requires": [
-            "assertSameOrigin(request)",
             "requireUserId",
-            "parsed.body.owner !== owner",
-            "managedBrowserRequest(await getSql(), owner"
-          ]
-        },
-        {
-          "file": "src/lib/mind/managed-browser.server.ts",
-          "requires": [
-            "workerId(owner, id)",
-            "where user_id=$1 and session_id=$2",
-            "options.origins.has(target.origin)",
-            "pending=$3"
+            "assertSameOrigin",
+            "readOwnerHyperbrowserApiKey",
+            "managedBrowserConfig",
+            "managedBrowserRequest(sql, owner, parsed.body, options)"
           ]
         }
       ]

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {projectNexusWorkspace,makeNexusScene,nexusPath,NEXUS_LIMIT,NEXUS_WORLDS,NEXUS_REFRESH_MS,nexusHealthRuns} from "./nexus-data.ts";
+import {readFileSync} from "node:fs";
+import {projectNexusWorkspace,makeNexusScene,nexusPath,NEXUS_LIMIT,NEXUS_WORLDS,NEXUS_REFRESH_MS,nexusHealthRuns,publicDevelopmentRecords} from "./nexus-data.ts";
 test("projection excludes temporary conversations, credentials, raw messages, memory and run content",()=>{
  const input={chats:[{id:"a",title:"Project chat",messages:[{content:"DO_NOT_EXPOSE"}]},{id:"b",title:"Temporary",temporary:true}],memories:[{id:"m",scope:"global",text:"DO_NOT_EXPOSE"}],agents:[{id:"x",name:"Agent",instructions:"DO_NOT_EXPOSE"}],runs:[{id:"r",agentId:"x",state:"running",goal:"DO_NOT_EXPOSE",result:"DO_NOT_EXPOSE"}],apiKey:"DO_NOT_EXPOSE"};
  const data=projectNexusWorkspace(input,true);assert.equal(data.records.length,4);assert.ok(!JSON.stringify(data).includes("DO_NOT_EXPOSE"));assert.equal(data.records.find(r=>r.id==="run:r")?.state,"active");assert.deepEqual(nexusPath(data.records,"run:r"),["nexus","agents","agent:x","run:r"]);
@@ -64,4 +65,16 @@ test("the 18-world topology uses explicit source-defined ring assignments",()=>{
  assert.equal(NEXUS_WORLDS.find(world=>world.id==="knowledge")?.ring,1);
  assert.equal(NEXUS_WORLDS.find(world=>world.id==="automations")?.ring,2);
  assert.equal(NEXUS_WORLDS.find(world=>world.id==="media")?.ring,3);
+});
+
+test("public development telemetry projects commits but never static bots", () => {
+ const records = publicDevelopmentRecords({commits:[{sha:"a".repeat(40),subject:"Reviewed change",branch:"main",date:"2026-12-12T00:00:00.000Z"}]});
+ assert.equal(records.length,1);assert.equal(records[0]?.id,"commit:"+"a".repeat(40));assert.equal(records[0]?.world,"infrastructure");
+});
+
+test("owner-facing Command Nexus does not publish the static Grok/MCP development roster", () => {
+ const source=readFileSync(new URL("../../../components/mind/command-nexus.tsx",import.meta.url),"utf8");
+ assert.match(source,/publicDevelopmentRecords\(publicData\)/);
+ assert.doesNotMatch(source,/publicData\.bots/);
+ assert.doesNotMatch(source,/constellationEdges/);
 });

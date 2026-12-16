@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readBoundedAudioBody } from "./handy-http.mjs";
 
 const root = process.env.ADRIAN_ENGINE_ROOT;
 const cli = process.env.ADRIAN_TRANSCRIBE;
@@ -50,9 +51,21 @@ const server = createServer(async (request, response) => {
     response.end(JSON.stringify({ ok: false, google: false, error: "Not the Handy Whisper route." }));
     return;
   }
-  const chunks = [];
-  for await (const chunk of request) chunks.push(chunk);
-  const audio = Buffer.concat(chunks);
+  let audio;
+  try {
+    audio = await readBoundedAudioBody(request);
+  } catch (error) {
+    const tooLarge = error && typeof error === "object" && "statusCode" in error && error.statusCode === 413;
+    response.writeHead(tooLarge ? 413 : 400, { "content-type": "application/json" });
+    response.end(JSON.stringify({
+      ok: false,
+      text: "",
+      google: false,
+      speak: false,
+      error: tooLarge ? "The recording is too large. Use an audio clip no larger than 4 MB." : "The recording request could not be read.",
+    }));
+    return;
+  }
   const dir = await mkdtemp(join(tmpdir(), "handy-"));
   const raw = join(dir, "capture.bin");
   const wav = join(dir, "capture.wav");

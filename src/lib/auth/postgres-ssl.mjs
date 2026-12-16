@@ -43,6 +43,11 @@ export function withoutSslMode(connectionString) {
 export function supabasePostgresPoolOptions(connectionString) {
   return {
     connectionString: withoutSslMode(connectionString),
+    // Serverless instances must not each open the driver's default 10-client pool.
+    // Fail boundedly when the shared database is saturated or unreachable.
+    max: 3,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 5_000,
     ssl: { ca: SUPABASE_ROOT_2021_CA, rejectUnauthorized: true },
   };
 }

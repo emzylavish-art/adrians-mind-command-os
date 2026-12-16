@@ -1,4 +1,7 @@
 import { workflowKind } from "./workflow-skills.ts";
+import { emptyScheduleDiscovery, normalizeScheduleDiscovery } from "./schedule-intelligence.ts";
+import { normalizeSavedStyles } from "./personalities/style-library.ts";
+export { createSavedStyleHandlers } from "./personalities/style-library.ts";
 import { mergeUsageEntries } from "./usage-ledger.ts";
 import { readPdfEvidenceIndex } from "./pdf-evidence.ts";
 import { readExecutionEvidence } from "./execution-evidence.ts";
@@ -33,6 +36,7 @@ import type {
   UsageEntry,
   Workspace,
   WorkspaceJsonValue,
+  SkillSourceWatch,
 } from "./types";
 
 export const PROJECT_NAME_MAX = 80;
@@ -72,7 +76,7 @@ export function readWorkspaceRawForAccount(storage: Pick<Storage, "getItem">, us
 }
 
 export function emptyWorkspace(): Workspace {
-  return { version: 1, halted: false, chats: [], memories: [], projects: [], files: [], usage: [], audit: [], ...emptyFleet() };
+  return { version: 1, halted: false, chats: [], memories: [], projects: [], files: [], usage: [], audit: [], scheduleDiscovery: emptyScheduleDiscovery(), styleLibrary: [], skillSources: [], ...emptyFleet() };
 }
 
 /** Clears chats, notes, projects, files, and bots. The emergency stop stays as it was. */
@@ -91,6 +95,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function str(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
+}
+
+function normalizeSkillSources(value: unknown): SkillSourceWatch[] {
+  if (!Array.isArray(value)) return [];
+  const result: SkillSourceWatch[] = [];
+  const seen = new Set<string>();
+  for (const raw of value.slice(0, 48)) {
+    if (!isRecord(raw)) continue;
+    const repository = str(raw.repository).trim();
+    const path = str(raw.path).trim();
+    const parts = repository.split("/");
+    if (parts.length !== 2 || !parts.every(part => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(part))) continue;
+    if (!path || path.length > 180 || !/^[A-Za-z0-9._/-]+$/.test(path) || path.split("/").some(part => !part || part === "." || part === "..") || !/^skill\.md$/i.test(path.split("/").at(-1) ?? "")) continue;
+    const key = repository.toLowerCase() + ":" + path;
+    if (seen.has(key) || result.length >= 12) continue;
+    const importedCommit = /^[a-f0-9]{40}$/i.test(str(raw.importedCommit)) ? str(raw.importedCommit).toLowerCase() : "";
+    const latestCommit = /^[a-f0-9]{40}$/i.test(str(raw.latestCommit)) ? str(raw.latestCommit).toLowerCase() : null;
+    const status = ["unchecked", "up_to_date", "update_available", "error"].includes(str(raw.status)) ? raw.status as SkillSourceWatch["status"] : "unchecked";
+    const checked = str(raw.lastCheckedAt);
+    result.push({
+      id: str(raw.id, key).slice(0, 300), repository, path, importedCommit, autoCheck: raw.autoCheck !== false, draftId: /^draft-\d+$/.test(str(raw.draftId)) ? str(raw.draftId) : null, latestCommit,
+      latestLicense: /^[A-Za-z0-9.+-]{1,80}$/.test(str(raw.latestLicense)) ? str(raw.latestLicense) : null,
+      latestSourceUrl: /^https:\/\/github\.com\//.test(str(raw.latestSourceUrl)) ? str(raw.latestSourceUrl).slice(0, 500) : null,
+      latestContentHash: /^[a-f0-9]{64}$/i.test(str(raw.latestContentHash)) ? str(raw.latestContentHash).toLowerCase() : null,
+      pendingMarkdown: typeof raw.pendingMarkdown === "string" && raw.pendingMarkdown.length <= 20_000 ? raw.pendingMarkdown : null,
+      latestTitle: str(raw.latestTitle).slice(0, 64) || null,
+      latestSummary: str(raw.latestSummary).slice(0, 240) || null,
+      lastCheckedAt: Number.isFinite(Date.parse(checked)) ? new Date(checked).toISOString() : null,
+      status, lastError: str(raw.lastError).slice(0, 400),
+    });
+    seen.add(key);
+  }
+  return result;
 }
 
 export function changeChatMemory(ws: Workspace, chatId: string, memory: Chat["memory"]): Workspace {
@@ -118,6 +155,7 @@ export function workspaceForChat(ws: Workspace, chat: Chat): Workspace {
     ...ws,
     memories: memoriesForChat(ws, chat),
     chats: context ? ws.chats.filter((row) => row.id === chat.id) : [],
+    scheduleDiscovery: emptyScheduleDiscovery(), styleLibrary: [],
     projects: projectContext ? ws.projects.filter((row) => row.id === chat.projectId) : [],
     files: projectContext && chat.projectId ? ws.files.filter((row) => row.projectId === chat.projectId && !row.archived && !row.retrievalDisabled) : [],
     agents: [], connections: [], schedules: [],
@@ -157,6 +195,9 @@ export function normalizeWorkspace(input: unknown): Workspace {
   if (!isRecord(input)) return base;
   if (Array.isArray(input.recovery)) base.recovery = normalizeRecovery(input.recovery);
   base.halted = input.halted === true;
+  base.scheduleDiscovery = normalizeScheduleDiscovery(input.scheduleDiscovery);
+  base.styleLibrary = normalizeSavedStyles(input.styleLibrary);
+  base.skillSources = normalizeSkillSources(input.skillSources);
   if (isRecord(input.toolPermissions)) {
     const permissions = input.toolPermissions;
     base.toolPermissions = Object.fromEntries(["list_projects", "list_chats", "search_notes", "search_files", "list_project_tasks", "list_agents", "list_schedules", "research_web"].filter((key) => typeof permissions[key] === "boolean").map((key) => [key, permissions[key] as boolean]));
@@ -370,6 +411,8 @@ function normalizeChat(row: unknown): Chat | null {
     temporary: row.temporary === true,
     autonomy,
     personalityId: resolvePersonalityId(row.personalityId),
+    ...(typeof row.activeStyleId === "string" && row.activeStyleId.length <= 200 ? { activeStyleId: row.activeStyleId } : {}),
+    ...(Number.isSafeInteger(row.activeStyleVersion) && Number(row.activeStyleVersion) > 0 ? { activeStyleVersion: Number(row.activeStyleVersion) } : {}),
     ...(typeof row.personalityId === "string" && !isPersonalityId(row.personalityId)
       ? { personalityFallback: row.personalityId.slice(0, 80) }
       : typeof row.personalityFallback === "string" ? { personalityFallback: row.personalityFallback.slice(0, 80) } : {}),
@@ -604,7 +647,7 @@ export function updateChatPersonality(ws: Workspace, chatId: string, personality
   if (!chatId || !ws.chats.some((chat) => chat.id === chatId)) return ws;
   return {
     ...ws,
-    chats: ws.chats.map((chat) => chat.id === chatId ? { ...chat, personalityId: next, personalityFallback: undefined } : chat),
+    chats: ws.chats.map((chat) => chat.id === chatId ? { ...chat, personalityId: next, personalityFallback: undefined, activeStyleId: undefined, activeStyleVersion: undefined } : chat),
   };
 }
 

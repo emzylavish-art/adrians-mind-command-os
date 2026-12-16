@@ -117,6 +117,6 @@ export function endpointInventoryMarkdown(root = process.cwd()) {
   for (const row of inventory.functions) lines.push(`| \`${row.file}#${row.name}\` | ${row.method} | ${row.policy} | ${row.notes} |`);
   lines.push('', '## Verification boundary', '',
     'The inventory test checks the discovered handler surface against explicit policies and required guard call sites. Separate executable fixtures cover request isolation, OAuth state, owner continuity, device credential/job binding, durable halt and dispatch gates. Local-only key copy remains restricted to loopback and unavailable on hosted Vercel. Public manifest verification does not establish account or device authorization. OAuth callbacks retain their single-use state policy and must not be converted to an ordinary same-origin browser mutation.', '',
-    'Changes in this branch add missing origin checks to owner pairing mutations and the local PC action route, and add origin-only middleware to credential establishment/sign-out and local key copy. Device-only token routes and OAuth callbacks preserve their distinct guards.', '');
+    'Changes in this branch add missing origin checks to owner pairing mutations and the local PC action route, add origin-only middleware to credential establishment/sign-out and local key copy, and protect the owner-scoped Hyperbrowser API key route. Device-only token routes and OAuth callbacks preserve their distinct guards.', '');
   return lines.join('\n');
 }

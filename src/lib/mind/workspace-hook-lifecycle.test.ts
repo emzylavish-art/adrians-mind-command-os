@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { it } from "node:test";
 import ts from "typescript";
 import * as workspaceModule from "./workspace.ts";
+import * as scheduleIntelligence from "./schedule-intelligence.ts";
 import * as edits from "./workspace-edits.ts";
 import * as changes from "./workspace-changes.ts";
 import * as mediaLoader from "./workspace-media-loader.ts";
@@ -54,6 +55,7 @@ function mount(input: { workspace?: Workspace; load: () => Promise<{ ok: true; w
   const imports: Record<string, unknown> = {
     "./dashboard/nexus-notify": { notifyNexusChanged: () => {} },
     react, "./workspace": workspaceModule, "./workspace-edits": edits, "./sync": sync,
+    "./schedule-intelligence": scheduleIntelligence,
     "./media/attachment-integrity": attachments, "./workspace-checkpoint": checkpoints, "./save-error": saveErrors,
     "./media/blob-store": { accountImageStore: () => ({ ...createMemoryBlobStore(), clear: async () => {}, allowOwnedLegacyReferences: () => {} }) },
     "./use-composer-draft": { clearAccountDrafts: () => {} },
@@ -95,6 +97,30 @@ function mount(input: { workspace?: Workspace; load: () => Promise<{ ok: true; w
 }
 
 const ws = (ids: string[]): Workspace => ({ ...workspaceModule.emptyWorkspace(), chats: ids.map((id) => ({ id, title: id, memory: "off", temporary: false, autonomy: "ask", projectId: null, messages: [], retrievalLog: [] })) });
+it("indexes a newly saved user message immediately when proactive discovery is enabled", async () => {
+  const initial = ws(["commitment"]);
+  initial.scheduleDiscovery = {
+    ...scheduleIntelligence.emptyScheduleDiscovery(),
+    settings: { ...scheduleIntelligence.emptyScheduleDiscovery().settings, scope: "all", timeZone: "UTC" },
+  };
+  const app = mount({ workspace: initial, load: async () => ({ ok: true, workspace: initial, revision: "R1" }), save: async () => ({ ok: true, revision: "R2" }) });
+  app.render(); await app.settle();
+  const next = {
+    ...app.value.ws,
+    chats: app.value.ws.chats.map(chat => chat.id === "commitment" ? {
+      ...chat,
+      messages: [{ id: "message-1", role: "user" as const, content: "Remind me to follow up with the client tomorrow.", at: new Date(Date.now() - 60_000).toISOString() }],
+    } : chat),
+  };
+  app.value.setWs(next);
+  await app.settle();
+  const indexed = app.value.ws.scheduleDiscovery?.index.find(entry => entry.chatId === "commitment" && entry.messageId === "message-1");
+  assert.ok(indexed, "the saved user message should be indexed in the same workspace update");
+  assert.equal(indexed?.candidate?.category, "follow_up");
+  assert.ok(indexed?.candidate?.dueAt, "tomorrow should resolve against the message timestamp");
+  app.unmount();
+});
+
 
 it("C4 actual hook does not read guest storage or dispatch saves while auth is pending", async () => {
   let loads = 0; let saves = 0;

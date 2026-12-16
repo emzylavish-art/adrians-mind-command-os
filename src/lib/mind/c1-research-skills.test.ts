@@ -10,7 +10,7 @@ import { researchConfigFingerprint, assertResearchRetry } from "./research-servi
 import { researchFollowupContext, mergeResearchEvidence } from "./research-followup.ts";
 import { mergeSourceObservations } from "./research-evidence-merge.ts";
 import { loadSkillPreferences, saveSkillPreferences, skillPreferenceKey } from "./skill-preferences.ts";
-import { listInstructionMetadata, reviewedInstructionPreferences, selectReviewedInstructions } from "./skill-instructions.server.ts";
+import { clearInstructionCatalogCache, listInstructionMetadata, reviewedInstructionPreferences, selectReviewedInstructions } from "./skill-instructions.server.ts";
 import { planSkillUse } from "./skill-plan.ts";
 import { SKILLS, runSkill } from "./skills.ts";
 import { runLocalPlan } from "./local-tools.ts";
@@ -90,6 +90,7 @@ test("AA033 reviewed instruction identity is pinned and unavailable dependencies
     assert.equal(selectReviewedInstructions(preferences, catalog, "other-agent").length, 0);
     const selected = selectReviewedInstructions(preferences, catalog, "chat"); assert.equal(selected[0].body, catalog[0].body);
     await writeFile(path.join(root, "verify", "SKILL.md"), "Updated instructions with a different revision.");
+    clearInstructionCatalogCache();
     const changed = await listInstructionMetadata(root);
     assert.throws(() => selectReviewedInstructions(preferences, changed, "chat"), /changed/);
     assert.throws(() => selectReviewedInstructions(preferences, [], "chat"), /removed/);

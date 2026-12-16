@@ -40,6 +40,20 @@ class ProviderRouterTests(unittest.TestCase):
             with self.assertRaisesRegex(provider_router.ProviderError, "budget is exhausted"):
                 provider_router.generate("grok", [{"role": "user", "content": "hi"}])
 
+    def test_groq_is_blocked_until_owner_scoped_connection_adapter_exists(self):
+        with patch.dict(os.environ, {
+            "GROQ_API_KEY": "legacy-global-token",
+            "MIND_COMMAND_BUDGET_LIMIT_USD": "10",
+            "MIND_COMMAND_BUDGET_SPENT_USD": "0",
+        }, clear=True):
+            with self.assertRaisesRegex(provider_router.ProviderError, "Provider must be one of"):
+                provider_router.generate("groq", [{"role": "user", "content": "hi"}], model="llama-3.3-70b-versatile")
+
+    def test_legacy_groq_environment_key_is_not_exposed_as_a_provider(self):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "legacy-global-token"}, clear=True):
+            status = provider_router.provider_status()
+            self.assertNotIn("groq", status)
+
     def test_openrouter_response_is_parsed(self):
         response = MagicMock()
         response.read.return_value = json.dumps({

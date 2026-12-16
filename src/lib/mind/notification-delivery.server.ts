@@ -132,7 +132,9 @@ export async function mayDisplayScheduledPush(sql: Sql, owner: string, device: s
       and d.preference_revision=t.preference_revision
       and d.state in ('attempted','accepted','unknown') and d.attempted_at >= $4`, [owner, device, hash, new Date(now.getTime() - 310_000).toISOString()]);
   const prefs = deliveryPreferences(row?.preferences);
-  return Boolean(row && prefs && deliveryAllowed(row, prefs, now));
+  if (!row || !prefs || !deliveryAllowed(row, prefs, now, "push")) return false;
+  const currentNotice = (await targetNotices(sql, owner, prefs)).find(notice => digest(notice.id) === hash);
+  return Boolean(currentNotice && deliveryAllowed(currentNotice, prefs, now, "push"));
 }
 
 async function targetNotices(sql: Sql, owner: string, prefs: DeliveryPreferences) {
@@ -157,7 +159,7 @@ async function finishNotificationClaim(sql: Sql, target: Target, event: Workspac
       [target.id, target.user_id, target.channel, target.preference_revision],
     );
     let outcome: DeliveryOutcome = "rejected";
-    if (account && control?.halted === false && current && deliveryAllowed(event, prefs, at)) {
+    if (account && control?.halted === false && current && deliveryAllowed(event, prefs, at, target.channel)) {
       try {
         if (target.channel === "email" && transports.email && account.emailVerified && current.destination === account.email) {
           outcome = await transports.email.send(account.email, `adrian-${target.id}-${hash}`);
@@ -193,15 +195,18 @@ export async function runNotificationPass(sql: Sql, transports: NotificationTran
     if (!prefs) continue;
     const recent = await targetNotices(sql, target.user_id, prefs);
     const floor = Math.max(Date.parse(target.enabled_at), now.getTime() - DAY_MS);
-    const candidates = recent.filter(notice => {
+    const eligible = recent.filter(notice => {
       const at = Date.parse(notice.at);
-      return at > floor && at <= now.getTime() && deliveryAllowed(notice, prefs, now);
-    }).slice(0, 48).map(notice => ({ notice, hash: digest(notice.id) }));
-    if (!candidates.length) continue;
+      return at > floor && at <= now.getTime() && deliveryAllowed(notice, prefs, now, target.channel);
+    }).map(notice => ({ notice, hash: digest(notice.id) }));
+    if (!eligible.length) continue;
+    // Check receipts before applying the per-pass cap. Otherwise 48 already
+    // covered events at the head of the list can starve every later event.
     const covered = new Set((await sql.query<{ event_hash: string }>(
       "select event_hash from mind_notification_delivery where target_id=$1 and event_hash=any($2::text[])",
-      [target.id, candidates.map(candidate => candidate.hash)],
+      [target.id, eligible.map(candidate => candidate.hash)],
     )).map(row => row.event_hash));
+    const candidates = eligible.filter(candidate => !covered.has(candidate.hash)).slice(0, 48);
     for (const { notice, hash } of candidates) {
       if (covered.has(hash)) continue;
       // Serialize consent and preference changes with the claim, before contacting a provider.

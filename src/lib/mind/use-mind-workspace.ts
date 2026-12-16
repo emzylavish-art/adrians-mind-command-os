@@ -12,6 +12,7 @@ import { chooseServerSync } from "./sync";
 import { ACCOUNT_ATTACHMENT_ID, prepareAccountAttachments } from "./media/attachment-integrity";
 import type { Chat, Workspace } from "./types";
 import { accountWorkspaceKey, emptyWorkspace, mergeChatDeletionState, mergeMemoryState, loadWorkspaceForAccount, readWorkspaceRawForAccount, stampWorkspaceEdits } from "./workspace";
+import { refreshScheduleDiscovery, refreshScheduleDiscoveryForWorkspaceChanges, updateScheduleDiscoverySettings } from "./schedule-intelligence";
 import { parseWorkspaceDeferred } from "./workspace-loader";
 import { applyWorkspaceImagePatches, createWorkspaceMediaLoader, type WorkspaceMediaProgress } from "./workspace-media-loader";
 import { mergeWorkspaceEdits } from "./workspace-edits";
@@ -21,7 +22,7 @@ function hasContent(ws: Workspace) {
   return ws.chats.length + ws.memories.length + ws.projects.length + ws.files.length + (ws.deletedMemoryIds?.length ?? 0) + (ws.deletedChatIds?.length ?? 0) + ws.audit.length + ws.agents.length > 0;
 }
 
-export function useMindWorkspace(userId: string | null = "dev-user", email: string | null = null, authLoading = false) {
+export function useMindWorkspace(userId: string | null = "dev-user", email: string | null = null, authLoading = false, activeChatId?: string | null) {
   const scope = useMemo(() => {
     const empty = emptyWorkspace();
     const images = accountImageStore(userId, async (id) => {
@@ -36,10 +37,36 @@ export function useMindWorkspace(userId: string | null = "dev-user", email: stri
   const ready = loaded?.scope === scope;
   const ws = ready ? loaded.workspace : scope.empty;
   const setWs = useCallback((action: SetStateAction<Workspace>) => {
-    setLoaded((current) => current?.scope === scope
-      ? { scope, workspace: stampWorkspaceEdits(current.workspace, typeof action === "function" ? action(current.workspace) : action) }
-      : current);
+    setLoaded((current) => {
+      if (current?.scope !== scope) return current;
+      const next = typeof action === "function" ? action(current.workspace) : action;
+      // Reconcile schedule settings globally, but only re-index conversations whose
+      // user messages or scheduling metadata changed. Assistant streaming and unrelated
+      // workspace updates do not rescan every conversation history.
+      const indexed = refreshScheduleDiscoveryForWorkspaceChanges(current.workspace, next);
+      return { scope, workspace: stampWorkspaceEdits(current.workspace, indexed) };
+    });
   }, [scope]);
+  const scheduleIndexInitializedRef = useRef(false);
+  useEffect(() => {
+    if (!ready) {
+      scheduleIndexInitializedRef.current = false;
+      return;
+    }
+    const discovery = ws.scheduleDiscovery;
+    if (discovery?.settings.scope === "current_only" && activeChatId !== undefined) {
+      const desiredChatId = activeChatId ?? "";
+      if ((discovery.settings.currentChatId ?? "") !== desiredChatId) {
+        setWs(current => updateScheduleDiscoverySettings(current, { currentChatId: desiredChatId }));
+        return;
+      }
+    }
+    if (scheduleIndexInitializedRef.current) return;
+    scheduleIndexInitializedRef.current = true;
+    // Initial owner-workspace hydration is the one full index pass; later changes
+    // are reconciled incrementally by setWs above.
+    setWs(current => refreshScheduleDiscovery(current));
+  }, [ready, activeChatId, ws.scheduleDiscovery, ws.scheduleDiscovery?.settings.scope, ws.scheduleDiscovery?.settings.currentChatId, setWs]);
   const [syncNote, setSyncNote] = useState("Browser copy. Server copy has not been checked.");
   const [serverHeld, setServerHeld] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);

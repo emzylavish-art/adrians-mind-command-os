@@ -14,16 +14,17 @@ import type { TurnErrorCode } from "@/lib/mind/turn-error";
 import { DictationSettings } from "./dictation-settings";
 import { VOICE_PREFS, readVoicePreferences, defaultVoicePreferences, formatDictation, recordDictation, type VoicePreferences } from "@/lib/mind/voice-preferences";
 import { ChatBits } from "./chat-bits";
-import { AppearanceSettings, KeyboardSettings, ModeInstructionsSettings, SendKey, useInterfaceSettings } from "./interface-settings";
+import { AppearanceSettings, DefaultLandingPageSettings, KeyboardSettings, ModeInstructionsSettings, SendKey, useInterfaceSettings } from "./interface-settings";
+import { readInterface } from "@/lib/mind/interface-preferences";
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ComposerQueue, StagedTextActions } from "./chat-pane";
+import { ChatPane, ComposerQueue, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
-import { useViewScrollPosition } from "@/lib/mind/use-view-scroll-position";
+import { useViewScrollPosition, useWorkspaceViewHistory } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
@@ -68,7 +69,7 @@ import type { ResearchResult } from "@/lib/mind/research";
 import { useAccountPhoto, WorkspaceProfile } from "./workspace-profile";
 import { InboxNotificationSettings, NotificationInbox, useWorkspaceInbox } from "./notification-inbox";
 import { BackgroundNotifications } from "./background-notifications";
-import { ARCHIVE_CATEGORIES, selectArchiveCategories, type ArchiveCategory } from "@/lib/mind/workspace";
+import { ARCHIVE_CATEGORIES, selectArchiveCategories, type ArchiveCategory, deleteLocalFile, deleteProject, refreshBotChat, createSavedStyleHandlers } from "@/lib/mind/workspace";
 import { WorkspaceDialog as Overlay } from "./workspace-dialog";
 import type { NotionPage } from "@/lib/mind/notion";
 import { AccountPreferencesProvider, useAccountPreferences } from "./account-preferences-context";
@@ -82,9 +83,9 @@ import "./visual-system.css";
 import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
-import { WorkspaceControlCenter, WorkspacePersistenceControls, WorkspaceFinancialControls, ToolPermissionSettings } from "./workspace-control-center";
-import { WorkspaceShortcuts } from "./workspace-shortcuts";
+import { WorkspaceControlCenter, WorkspacePersistenceControls, WorkspaceFinancialControls, ToolPermissionSettings, EmergencyStopPanel } from "./workspace-control-center";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
+import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import "./workspace-layout.css";
 import { getBearerToken, signOut } from "@/lib/auth/client";
 import { loadMcpWithHttpFallback } from "@/lib/mind/mcp-list-http";
@@ -108,7 +109,6 @@ import {
   Folder,
   Home,
   Image,
-  Lock,
   LayoutDashboard,
   MessageSquare,
   Mic,
@@ -119,7 +119,6 @@ import {
   Search,
   Send,
   Settings,
-  Shield,
   Square,
   Video,
   CalendarClock,
@@ -180,6 +179,7 @@ import { formatMicCaptureError, VOICE_CONNECTION_DROPPED } from "@/lib/mind/voic
 import {
   keyboardEventTargets,
   keyboardPathHasOpenDialog,
+  isEditableKeyboardTarget,
   matchesVoiceToggleShortcut,
   voiceMicAriaLabel,
   VOICE_TOGGLE_SHORTCUT,
@@ -309,9 +309,9 @@ import { exportChat, prepareRegenerate, prepareRetry, renameChat, createEditedBr
 import { useComposerDraft } from "@/lib/mind/use-composer-draft";
 import { useMindWorkspace } from "@/lib/mind/use-mind-workspace";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
-import { effortForModelTier, effortModelTier, loadComposerEffort, resolveSendPath, saveComposerEffort, type ComposerModeId } from "@/lib/mind/composer-modes";
-import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
-import { planRouting, readRatings, readRoutingMode, readRoutingPanel, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
+import { COMPOSER_MODES, effortForModelTier, effortModelTier, loadComposerEffort, resolveSendPath, saveComposerEffort, type ComposerModeId } from "@/lib/mind/composer-modes";
+import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, resolveActiveModelDisplay, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
+import { planRouting, readRatings, readRoutingMode, readRoutingPanel, ROUTING_MODE_LABEL, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
 import { canSend } from "@/lib/mind/send-gate";
 import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedFile, type CuedMessage } from "@/lib/mind/message-cue";
 import { saveFailureMessage } from "@/lib/mind/save-error";
@@ -812,7 +812,8 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [settingsQuery, setSettingsQuery] = useState("");
   const [bitsPanel, setBitsPanel] = useState<HTMLDivElement | null>(null);
   const loopback = typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost");
-  const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null, false, activeId);
   const applyAccessibility = (value: AccessibilityPreferences) => { document.documentElement.style.setProperty("--mind-text-scale", String(value.textScale / 100)); document.documentElement.dataset.contrast = value.contrast; document.documentElement.dataset.readingSpacing = value.spacing; };
   useEffect(() => { applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY))); return () => { document.documentElement.style.removeProperty("--mind-text-scale"); delete document.documentElement.dataset.contrast; delete document.documentElement.dataset.readingSpacing; }; }, [preferenceStorage]);
   const router = useRouter();
@@ -956,6 +957,8 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setWorkspaceReturn((entry) => entry?.surface === next ? entry : null);
     setViewState(next);
   }
+  const [notice, setNotice] = useState<string | null>(null);
+  const viewHistory = useWorkspaceViewHistory(view, setView, setNotice, () => { setNavOpen(false); closeMenus(); });
   const [imagineEdit, setImagineEdit] = useState<{ image: string; source: EditableImage; chatId: string | null; draftScope: string; text: string; operationId: string; result?: ImageAttachment; returnFocus: HTMLElement | null } | null>(null);
   const [imagineEditError, setImagineEditError] = useState<string | null>(null);
   const [researchPending, setResearchPending] = useState(false);
@@ -1070,7 +1073,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       desktop.removeEventListener("change", closeAtDesktop);
       document.removeEventListener("keydown", onDrawerKeyDown, true);
     };
-  }, [navOpen]);
+  }, [navOpen, setNavOpen]);
   const openNav = (event: ReactMouseEvent<HTMLButtonElement>) => {
     navTriggerRef.current = event.currentTarget;
     closeMenus();
@@ -1105,7 +1108,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   });
   const [guide, setGuide] = useState<FirstStepsState>({ step: 0, dismissed: false });
   const [commandMode, setCommandMode] = useState<CommandMode>("ask");
-  const [activeId, setActiveId] = useState<string | null>(null);
   const [temporary, setTemporary] = useState(false);
   const draftOwner = account?.id ?? (loopback ? "dev-user" : null);
   const personalityKey = "amcos.default-style." + (draftOwner ?? "guest");
@@ -1311,7 +1313,6 @@ const controlsPopoverAnchor = useCallback(() => {
   const [videoStatus, setVideoStatus] = useState<{ chatId: string; text: string; failed?: boolean }>();
   const mcpInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     const warn = () => setNotice("This draft is available in this tab only. Browser storage could not save the latest change for reload.");
     const warnQueue = () => setNotice("Browser storage could not save the queue change. The saved queue has been kept.");
@@ -1563,7 +1564,7 @@ const controlsPopoverAnchor = useCallback(() => {
       applyingLocation.current = true;
       locationHistory.current = "push";
       const resolved = resolveShare(window.location.search, wsRef.current, known);
-      setViewState(resolved.view as View);
+      setViewState((["section", "pane", "chat", "project", "file", "bot", "agentId"].some(key => params.has(key)) ? resolved.view : readInterface(preferenceStorage).defaultLandingPage) as View);
       if (resolved.view === "build") setWorkTarget(workLocation(window.location.search));
       setSettingsPane(settingsPaneFromSearch(window.location.search));
       if (params.get("resume") === "speak") {
@@ -1732,6 +1733,11 @@ const controlsPopoverAnchor = useCallback(() => {
     setComposerEffort(mode);
     const resolved = resolveSendPath(mode);
     if (resolved.notice) setNotice(resolved.notice);
+    if (mode === "orchestrator" && !consultModules.some((item) => item.id === consultModel && item.connected)) {
+      const preferred = consultModules.find((item) => item.id === providerChoice && item.connected)
+        ?? consultModules.find((item) => item.connected);
+      if (preferred) chooseConsultModel(preferred.id);
+    }
     const tier = effortModelTier(mode);
     if (tier) {
       setLogicRoute(null);
@@ -2008,20 +2014,24 @@ const controlsPopoverAnchor = useCallback(() => {
   ].map((option) => {
     const catalog = catalogForProvider(environmentCatalogs, option.id);
     const selectedModel = option.id === "grok" ? grokModel : providerModels[option.id];
+    const label = option.id === "openrouter" && selectedModel ? `OpenRouter · ${selectedModel}` : option.label;
     if (catalog && option.id === "grok" && !selectedModel) {
       const automatic = tierCatalog.find(row => row.id === "Auto");
       return automatic && !["catalogued", "unverified"].includes(automatic.availability)
-        ? { ...option, enabled: false, reason: automatic.note } : option;
+        ? { ...option, enabled: false, reason: automatic.note } : { ...option, label };
     }
-    if (!catalog || !selectedModel) return option;
+    if (!catalog || !selectedModel) return label === option.label ? option : { ...option, label };
     const readiness = environmentModelReadiness(catalog, selectedModel);
-    return readiness.ok ? { ...option, reason: `${option.reason} ${readiness.availability === "catalogued" ? "Model is listed; inference is not verified." : "Model availability is unverified."}` }
-      : { ...option, enabled: false, reason: readiness.error };
+    return readiness.ok
+      ? { ...option, label, reason: `${option.reason} ${readiness.availability === "catalogued" ? "Model is listed; inference is not verified." : "Model availability is unverified."}` }
+      : { ...option, label, enabled: false, reason: readiness.error };
   });
   const effectiveRoute = routeForBotChat(active, { provider: providerChoice, modelTier });
   const effectiveProvider = effectiveRoute.fromBot ? effectiveRoute.provider : logicRoute ?? effectiveRoute.provider;
-  const researchFreeOnly = effectiveProvider === "openrouter" || effectiveProvider === "nemotron" || /(?:%3A|:)free$/i.test(effectiveProvider)
-    || /:free$/i.test(providerModels[effectiveProvider] || "");
+  const { researchFreeOnly, directControlsModelLabel, controlsModelLabel } = resolveActiveModelDisplay({
+    mode: composerEffort, consultModules, consultModel, effectiveProvider, grokModel,
+    modelTier: effectiveRoute.modelTier, providerOptions, logicRoutes, providerModels,
+  });
   const currentFreeOnly = useRef(researchFreeOnly);
   currentFreeOnly.current = researchFreeOnly;
   useEffect(() => {
@@ -2029,9 +2039,6 @@ const controlsPopoverAnchor = useCallback(() => {
     if (listenMintAbortRef.current || voiceSession.current) stopVoiceSession();
     if (speakAbortRef.current) interruptSpeakPlayback();
   }, [researchFreeOnly]);
-  const controlsModelLabel = effectiveProvider === "grok" ? grokModel ?? effectiveRoute.modelTier
-    : providerOptions.find((option) => option.id === effectiveProvider)?.label
-      ?? logicRoutes.find((option) => option.id === effectiveProvider)?.label ?? "Selected module unavailable";
   const currentVoiceStages = loadVoiceStages(preferenceStorage);
   const speakRouting = buildSpeakModelRouting({
     logicRoutes, providerOptions, catalogs: environmentCatalogs, effectiveProvider,
@@ -2337,14 +2344,6 @@ const controlsPopoverAnchor = useCallback(() => {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        const socialHost = keyboardEventTargets(event).some((node) => node instanceof Element && node.matches("[data-adrian-social]"));
-        if (socialHost || keyboardPathHasOpenDialog(event)) return;
-        event.preventDefault();
-        closeMenus("palette");
-        setPaletteOpen(true);
-        searchRef.current?.focus();
-      }
       if (event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof Element && event.target.closest("dialog[open]")) && !keyboardPathHasOpenDialog(event)) {
         if (speakStageOpenRef.current && !speakMinimized) {
           event.preventDefault();
@@ -2357,6 +2356,11 @@ const controlsPopoverAnchor = useCallback(() => {
           closeVoiceOverlayRef.current();
           return;
         }
+        if (busy && active && !isEditableKeyboardTarget(event.target, event)) {
+          event.preventDefault();
+          window.dispatchEvent(new Event("mind:stop-generation"));
+          return;
+        }
         closeMenus();
         setNavOpen(false);
       }
@@ -2367,7 +2371,7 @@ const controlsPopoverAnchor = useCallback(() => {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [speakMinimized]);
+  }, [speakMinimized, busy, active, closeMenus, setNavOpen]);
 
   useEffect(() => {
     const hold = createHoldToTalkController({
@@ -5647,7 +5651,13 @@ ${message.content}`;
             aborted: () => abort.signal.aborted || !current(),
             primary: () => observedStage("output", async () => {
               noteSpokenText(reply);
-              return speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
+              const spoken = await speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
+              if (spoken && typeof spoken === "object" && "ok" in spoken && spoken.ok) {
+                const audio = "audio" in spoken && typeof spoken.audio === "string" ? spoken.audio.trim() : "";
+                if (!audio) return { ok: false, error: "The provider returned no audio. Nothing was played." };
+                if ("provider" in spoken && typeof spoken.provider === "string" && spoken.provider) spokeProvider = spoken.provider;
+              }
+              return spoken as { ok: boolean; audio?: string; mime?: string; provider?: string; error?: string; model?: string; requestId?: string };
             }),
             onPrimaryProvider: (provider) => { spokeProvider = provider; },
             browserFallback: async () => {
@@ -6714,6 +6724,7 @@ ${message.content}`;
       catch { return false; }
     });
     const target = editor instanceof HTMLElement ? editor : event.target instanceof HTMLElement ? event.target : null;
+    if (editor && !["send", "queue", "background", "focusComposer"].includes(id)) return false;
     if (id === "send" || id === "queue" || id === "background") {
       const composer = target?.matches("textarea") ? target.closest<HTMLFormElement>("form[data-mind-chat-composer]") : null;
       if (!composer || !["command", "chat"].includes(view)) return false;
@@ -6724,7 +6735,35 @@ ${message.content}`;
     }
     const socialHost = elements.some((node) => node.matches("[data-adrian-social]"));
     if (editor && socialHost) return false;
+    if (id === "commandPalette" || id === "searchChats") {
+      closeMenus("palette"); setPaletteOpen(true); searchRef.current?.focus(); return true;
+    }
     if (id === "newChat") { openChat(); return true; }
+    if (id === "settings") { setSettingsPane(null); setView("settings"); setNavOpen(false); closeMenus(); return true; }
+    if (id === "toggleSidebar") { setRailCollapsed(value => !value); return true; }
+    if (id === "scheduleCentre") { setView("scheduled"); setNavOpen(false); closeMenus(); return true; }
+    if (id === "focusComposer") { window.dispatchEvent(new Event("mind:focus-composer")); return true; }
+    if (id === "modelPicker") { closeMenus(); setView(active ? "chat" : "command"); setControlsOpen(true); setModelRowsOpen(true); setNavOpen(false); return true; }
+    if (id === "retryGeneration") {
+      if (!active || busy) { setNotice("Retry is available after a response finishes in an open conversation."); return true; }
+      window.dispatchEvent(new Event("mind:retry-last-message")); return true;
+    }
+    if (id === "stopGeneration") {
+      if (!busy || !active) { setNotice("No response is currently running."); return true; }
+      window.dispatchEvent(new Event("mind:stop-generation")); return true;
+    }
+    if (id === "navigateBack") { viewHistory.back(); return true; }
+    if (id === "navigateForward") { viewHistory.forward(); return true; }
+    if (id === "fontIncrease" || id === "fontDecrease" || id === "fontReset") {
+      const current = readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY));
+      const levels = [100, 125, 150, 200] as const;
+      const index = Math.max(0, levels.indexOf(current.textScale));
+      const textScale = id === "fontReset" ? 100 : id === "fontIncrease" ? levels[Math.min(levels.length - 1, index + 1)] : levels[Math.max(0, index - 1)];
+      preferenceStorage.setItem(ACCESSIBILITY_KEY, JSON.stringify({ ...current, textScale }));
+      applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY)));
+      setNotice("Workspace text size: " + textScale + "%.");
+      return true;
+    }
     if (id === "branch") {
       if (!active?.messages.length || busy) { setNotice("Open a completed conversation to branch it."); return true; }
       const branchId = crypto.randomUUID();
@@ -6737,8 +6776,9 @@ ${message.content}`;
     }
     if (id === "documents") { setLibraryBand("files"); setView("files"); }
     else if (id === "build") setView("build");
-    else { setSettingsPane(id === "pets" ? "bits" : null); setView("settings"); }
-    setNavOpen(false); return true;
+    else if (id === "pets") { setSettingsPane("bits"); setView("settings"); }
+    else return false;
+    setNavOpen(false); closeMenus(); return true;
   };
   useEffect(() => {
     function handle(event: KeyboardEvent) {
@@ -7504,7 +7544,7 @@ ${message.content}`;
           </Suspense>}
           {view === "intelligence" && (
             <EveWorkbench
-              workspace={ws}
+              workspace={ws} ownerId={account?.id ?? null}
               personalityId={active?.personalityId ?? "assistant"}
               customPersonality={active?.customPersonality ?? ""}
               chatTitle={active?.title ?? ""}
@@ -7982,38 +8022,11 @@ ${message.content}`;
                 </Panel>
               </div>
 
-              <section className="flex flex-col gap-3 rounded-panel border border-accent/40 bg-surface p-4 md:flex-row md:items-center">
-                <Shield className="size-8 shrink-0 text-accent" />
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold">Protected actions require your approval.</p>
-                  <p className="text-sm text-muted">Deletes, replacements, and governance changes ask even in Automatic mode. Stop blocks them.</p>
-                </div>
-                <button
-                  type="button"
-                  className="inline-flex min-h-11 w-full items-center justify-center rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink md:w-auto"
-                  onClick={() => void toggleStop()}
-                >
-                  {ws.halted ? "Clear stop" : "Emergency stop"}
-                </button>
-                <div className="grid grid-cols-3 gap-2 text-center text-xs text-muted">
-                  <span className="rounded-panel border border-line px-2 py-2"><Lock className="mx-auto mb-1 size-4 text-accent" />Owner control</span>
-                  <span className="rounded-panel border border-line px-2 py-2"><Database className="mx-auto mb-1 size-4 text-info" />Data isolation</span>
-                  <span className="rounded-panel border border-line px-2 py-2"><Shield className="mx-auto mb-1 size-4 text-ok" />Safe by default</span>
-                </div>
-              </section>
+              <EmergencyStopPanel halted={ws.halted} onToggle={() => void toggleStop()} />
             </div>
           )}
 
-          {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && (
-            <section aria-label="Notion result" className="mx-auto w-full max-w-3xl rounded-panel border border-line bg-surface p-3">
-              <div className="flex items-center justify-between">
-                <strong>Notion preview</strong>
-                <button type="button" className="min-h-11 px-2" onClick={() => setNotionPreview(null)}>Dismiss</button>
-              </div>
-              <p className="text-sm text-muted">Visible here only. Copy any passage you want to include in your next message.</p>
-              <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words">{notionPreview.text}</pre>
-            </section>
-          )}
+          {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && <NotionPreviewPanel text={notionPreview.text} onDismiss={() => setNotionPreview(null)} />}
           {view === "chat" && (
             <ChatPane
               workspaceCards={operator.cardsForReceipt}
@@ -8031,6 +8044,7 @@ ${message.content}`;
               onPersonalityChange={(personalityId) => { if (active) setWs((prev) => updateChatPersonality(prev, active.id, personalityId)); }}
               customPersonality={active?.customPersonality ?? ""}
               onCustomPersonalityChange={(value) => { if (active) setWs((prev) => updateChatCustomPersonality(prev, active.id, value)); }}
+              {...createSavedStyleHandlers({ ws, activeChatId: active?.id ?? null, setWs, setNotice })}
               projectId={chatProjectId}
               projectName={ws.projects.find((project) => project.id === chatProjectId)?.name ?? null}
               onClearProject={() => setChatProjectId(null)}
@@ -8186,6 +8200,7 @@ ${message.content}`;
               }}
               providerChoices={providerOptions}
               providerChoice={effectiveProvider}
+              activeModelLabel={directControlsModelLabel}
               onProvider={(id) => {
                 if (isLogicRouteId(id)) {
                   const view = logicRoutes.find((item) => item.id === id);
@@ -8558,7 +8573,7 @@ ${message.content}`;
             <section className="page-shell">
               <div className="page-hero mb-4 flex items-center gap-3"><img src="/brand/marks/plugins.png" alt="" className="size-8 rounded-lg" /><div><h2 className="font-display text-3xl font-bold">Plugins &amp; connections</h2><p className="text-sm text-muted">Browse apps, authorize accounts and manage your AI providers.</p></div></div>
               {statusSignedIn === false ? <div className="sign-in-summary" role="status">Sign in to check your connections. <Link to="/login" search={{ next: loginReturnPath() }}>Sign in</Link></div> : null}
-              <ServiceBoard onChooseRemote={chooseDirectoryRemote} key={account?.id ?? "guest"}
+              <ServiceBoard owner={account?.id ?? null} halted={ws.halted} onChooseRemote={chooseDirectoryRemote} key={account?.id ?? "guest"}
                 temporaryDraft={(pluginOrigin === "chat" && active?.temporary) || (pluginOrigin === "command" && temporary)}
                 oauthReturnTo={pluginOrigin === "build" ? "/?section=build" : pluginOrigin === "chat" && active && !active.temporary ? `/?section=chat&chat=${encodeURIComponent(active.id)}` : pluginOrigin === "command" ? "/?section=command" : undefined}
                 providers={customAiProviders}
@@ -8729,7 +8744,7 @@ ${message.content}`;
                 default: setView(destination);
               }
             }} />}
-          {view === "scheduled" && <FleetPanel key="scheduled" mode="scheduled" ws={ws} setWs={setWs} initialAgentId={botDestinationId} />}
+          {view === "scheduled" && <FleetPanel key="scheduled" mode="scheduled" ws={ws} setWs={setWs} initialAgentId={botDestinationId} activeChatId={activeId} onAskAdrian={(prompt) => { setDraft(prompt); setView("chat"); }} />}
           {view === "tools" && <FleetPanel browserActivity={<BrowserActivity owner={draftOwner} halted={ws.halted} scope="tools" />} mode="tools" ws={ws} setWs={setWs} onFailure={(message, retry, surface) => reportFailure(message, surface === "mcp" ? "mcp_tool_failed" : "open_page_failed", surface === "mcp" ? "mcp:tools" : "browser", retry)} />}
           {view === "build" && (
             <section className="page-shell">
@@ -8898,7 +8913,7 @@ ${message.content}`;
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="skill-refresh" data-asked-permission="false" onClick={() => setSkillRefreshNonce((n) => n + 1)}>Refresh</button>
               </div>
               <p role="status" className="text-sm text-muted" data-testid="skill-refresh-status">{skillInventoryStatus}</p>
-              <LocalSkillsTools chats={account && view === "skills" ? ws.chats : []} skills={visibleSkillCatalog} enabledSkills={Object.fromEntries(visibleSkillCatalog.map((skill) => [skill.id, skill.kind !== "not-installed" && enabledSkills[skill.id] !== false]))} />
+              <LocalSkillsTools chats={account && view === "skills" ? ws.chats : []} skills={visibleSkillCatalog} enabledSkills={Object.fromEntries(visibleSkillCatalog.map((skill) => [skill.id, skill.kind !== "not-installed" && enabledSkills[skill.id] !== false]))} ownerKey={account?.id ?? null} accessToken={getBearerToken()} agents={ws.agents.map((agent) => ({ id: agent.id, name: agent.name }))} skillSources={ws.skillSources ?? []} onSkillSourcesChange={(next) => setWs((prev) => ({ ...prev, skillSources: next }))} />
               <input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Search skills" aria-label="Search skills" className="min-h-11 w-full rounded-panel border border-line bg-surface px-3 text-sm" />
               <nav className="flex flex-wrap gap-2" aria-label="Skill groups">
                 {([
@@ -9308,8 +9323,8 @@ ${message.content}`;
               {settingsPane === "usage" && (account ? <SpendingControls ownerId={account.id} usage={ws.usage} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check usage</Link>)}
               {settingsPane === "archived" && <ArchiveSettings chats={ws.chats} ready={ready} onRestore={(id)=>runConversationAction("archive",[id])}/>}
               {settingsPane === "storage" && <StorageSettings ws={ws} ready={ready} onOpen={(kind)=>{setLibraryBand(kind);setLibraryProjectId(null);setView("files");}}/>}
-              {settingsPane === "general" && <><AppearanceSettings {...interfaceSettings} light={theme==="light" || (theme==="system" && typeof window!=="undefined" && window.matchMedia("(prefers-color-scheme: light)").matches)}/><div className="settings-card rounded-panel p-4"><SendKey {...interfaceSettings}/></div></>}
-              {settingsPane === "profile" && account && <WorkspaceProfile key={account.id} account={account} workspace={ws} accountPhoto={profilePhoto} onBuild={() => setView("build")} />}
+              {settingsPane === "general" && <><DefaultLandingPageSettings {...interfaceSettings}/><AppearanceSettings {...interfaceSettings} light={theme==="light" || (theme==="system" && typeof window!=="undefined" && window.matchMedia("(prefers-color-scheme: light)").matches)}/><div className="settings-card rounded-panel p-4"><SendKey {...interfaceSettings}/></div></>}
+              {settingsPane === "profile" && account && <WorkspaceProfile key={account.id} account={account} workspace={ws} accountPhoto={profilePhoto} defaultPersonalityId={defaultPersonalityId} onDefaultPersonalityChange={setDefaultPersonalityId} onOpenGeneralSettings={() => { setSettingsPane("general"); setView("settings"); }} onBuild={() => setView("build")} />}
               {settingsPane === "personalization" && <label className="settings-card grid gap-2 rounded-panel p-4 text-sm">
                 Default style for new conversations
                 <select value={defaultPersonalityId} onChange={(event) => setDefaultPersonalityId(resolvePersonalityId(event.target.value))} className="min-h-11 rounded-panel border border-line bg-surface px-3">

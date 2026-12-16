@@ -24,6 +24,7 @@ import { Route as UnauthorizedRouteImport } from './routes/unauthorized'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiMindAccountPhotoRouteImport } from './routes/api/mind/account-photo'
+import { Route as ApiMindAccountProfileRouteImport } from './routes/api/mind/account-profile'
 import { Route as ApiMindAgentRouteImport } from './routes/api/mind/agent'
 import { Route as ApiMindDesktopUpdateRouteImport } from './routes/api/mind/desktop-update'
 import { Route as ApiMindDispatchPolicyRouteImport } from './routes/api/mind/dispatch-policy'
@@ -58,6 +59,7 @@ import { Route as ApiMindDashboardHealthRouteImport } from './routes/api/mind/da
 import { Route as ApiMindDashboardStatusRouteImport } from './routes/api/mind/dashboard/status'
 import { Route as ApiMindFleetExecuteRouteImport } from './routes/api/mind/fleet/execute'
 import { Route as ApiMindFleetHistoryRouteImport } from './routes/api/mind/fleet/history'
+import { Route as ApiMindHyperbrowserKeyRouteImport } from './routes/api/mind/hyperbrowser/key'
 import { Route as ApiMindKimiBrowserRouteImport } from './routes/api/mind/kimi/browser'
 import { Route as ApiMindKimiCancelRouteImport } from './routes/api/mind/kimi/cancel'
 import { Route as ApiMindKimiCapabilitiesRouteImport } from './routes/api/mind/kimi/capabilities'
@@ -184,6 +186,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
 const ApiMindAccountPhotoRoute = ApiMindAccountPhotoRouteImport.update({
   id: '/api/mind/account-photo',
   path: '/api/mind/account-photo',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindAccountProfileRoute = ApiMindAccountProfileRouteImport.update({
+  id: '/api/mind/account-profile',
+  path: '/api/mind/account-profile',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindAgentRoute = ApiMindAgentRouteImport.update({
@@ -355,6 +362,11 @@ const ApiMindFleetExecuteRoute = ApiMindFleetExecuteRouteImport.update({
 const ApiMindFleetHistoryRoute = ApiMindFleetHistoryRouteImport.update({
   id: '/api/mind/fleet/history',
   path: '/api/mind/fleet/history',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMindHyperbrowserKeyRoute = ApiMindHyperbrowserKeyRouteImport.update({
+  id: '/api/mind/hyperbrowser/key',
+  path: '/api/mind/hyperbrowser/key',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMindKimiBrowserRoute = ApiMindKimiBrowserRouteImport.update({
@@ -644,6 +656,7 @@ export interface FileRoutesByFullPath {
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
+  '/api/mind/account-profile': typeof ApiMindAccountProfileRoute
   '/api/mind/agent': typeof ApiMindAgentRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
@@ -678,6 +691,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/dashboard/status': typeof ApiMindDashboardStatusRoute
   '/api/mind/fleet/execute': typeof ApiMindFleetExecuteRoute
   '/api/mind/fleet/history': typeof ApiMindFleetHistoryRoute
+  '/api/mind/hyperbrowser/key': typeof ApiMindHyperbrowserKeyRoute
   '/api/mind/kimi/browser': typeof ApiMindKimiBrowserRoute
   '/api/mind/kimi/cancel': typeof ApiMindKimiCancelRoute
   '/api/mind/kimi/capabilities': typeof ApiMindKimiCapabilitiesRoute
@@ -747,6 +761,7 @@ export interface FileRoutesByTo {
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
+  '/api/mind/account-profile': typeof ApiMindAccountProfileRoute
   '/api/mind/agent': typeof ApiMindAgentRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
@@ -781,6 +796,7 @@ export interface FileRoutesByTo {
   '/api/mind/dashboard/status': typeof ApiMindDashboardStatusRoute
   '/api/mind/fleet/execute': typeof ApiMindFleetExecuteRoute
   '/api/mind/fleet/history': typeof ApiMindFleetHistoryRoute
+  '/api/mind/hyperbrowser/key': typeof ApiMindHyperbrowserKeyRoute
   '/api/mind/kimi/browser': typeof ApiMindKimiBrowserRoute
   '/api/mind/kimi/cancel': typeof ApiMindKimiCancelRoute
   '/api/mind/kimi/capabilities': typeof ApiMindKimiCapabilitiesRoute
@@ -851,6 +867,7 @@ export interface FileRoutesById {
   '/auth/callback': typeof AuthCallbackRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/mind/account-photo': typeof ApiMindAccountPhotoRoute
+  '/api/mind/account-profile': typeof ApiMindAccountProfileRoute
   '/api/mind/agent': typeof ApiMindAgentRoute
   '/api/mind/desktop-update': typeof ApiMindDesktopUpdateRoute
   '/api/mind/dispatch-policy': typeof ApiMindDispatchPolicyRoute
@@ -885,6 +902,7 @@ export interface FileRoutesById {
   '/api/mind/dashboard/status': typeof ApiMindDashboardStatusRoute
   '/api/mind/fleet/execute': typeof ApiMindFleetExecuteRoute
   '/api/mind/fleet/history': typeof ApiMindFleetHistoryRoute
+  '/api/mind/hyperbrowser/key': typeof ApiMindHyperbrowserKeyRoute
   '/api/mind/kimi/browser': typeof ApiMindKimiBrowserRoute
   '/api/mind/kimi/cancel': typeof ApiMindKimiCancelRoute
   '/api/mind/kimi/capabilities': typeof ApiMindKimiCapabilitiesRoute
@@ -956,6 +974,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
+    | '/api/mind/account-profile'
     | '/api/mind/agent'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
@@ -990,6 +1009,7 @@ export interface FileRouteTypes {
     | '/api/mind/dashboard/status'
     | '/api/mind/fleet/execute'
     | '/api/mind/fleet/history'
+    | '/api/mind/hyperbrowser/key'
     | '/api/mind/kimi/browser'
     | '/api/mind/kimi/cancel'
     | '/api/mind/kimi/capabilities'
@@ -1059,6 +1079,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
+    | '/api/mind/account-profile'
     | '/api/mind/agent'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
@@ -1093,6 +1114,7 @@ export interface FileRouteTypes {
     | '/api/mind/dashboard/status'
     | '/api/mind/fleet/execute'
     | '/api/mind/fleet/history'
+    | '/api/mind/hyperbrowser/key'
     | '/api/mind/kimi/browser'
     | '/api/mind/kimi/cancel'
     | '/api/mind/kimi/capabilities'
@@ -1162,6 +1184,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/api/auth/$'
     | '/api/mind/account-photo'
+    | '/api/mind/account-profile'
     | '/api/mind/agent'
     | '/api/mind/desktop-update'
     | '/api/mind/dispatch-policy'
@@ -1196,6 +1219,7 @@ export interface FileRouteTypes {
     | '/api/mind/dashboard/status'
     | '/api/mind/fleet/execute'
     | '/api/mind/fleet/history'
+    | '/api/mind/hyperbrowser/key'
     | '/api/mind/kimi/browser'
     | '/api/mind/kimi/cancel'
     | '/api/mind/kimi/capabilities'
@@ -1266,6 +1290,7 @@ export interface RootRouteChildren {
   AuthCallbackRoute: typeof AuthCallbackRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiMindAccountPhotoRoute: typeof ApiMindAccountPhotoRoute
+  ApiMindAccountProfileRoute: typeof ApiMindAccountProfileRoute
   ApiMindAgentRoute: typeof ApiMindAgentRoute
   ApiMindDesktopUpdateRoute: typeof ApiMindDesktopUpdateRoute
   ApiMindDispatchPolicyRoute: typeof ApiMindDispatchPolicyRoute
@@ -1300,6 +1325,7 @@ export interface RootRouteChildren {
   ApiMindDashboardStatusRoute: typeof ApiMindDashboardStatusRoute
   ApiMindFleetExecuteRoute: typeof ApiMindFleetExecuteRoute
   ApiMindFleetHistoryRoute: typeof ApiMindFleetHistoryRoute
+  ApiMindHyperbrowserKeyRoute: typeof ApiMindHyperbrowserKeyRoute
   ApiMindKimiBrowserRoute: typeof ApiMindKimiBrowserRoute
   ApiMindKimiCancelRoute: typeof ApiMindKimiCancelRoute
   ApiMindKimiCapabilitiesRoute: typeof ApiMindKimiCapabilitiesRoute
@@ -1458,6 +1484,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mind/account-photo'
       fullPath: '/api/mind/account-photo'
       preLoaderRoute: typeof ApiMindAccountPhotoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mind/account-profile': {
+      id: '/api/mind/account-profile'
+      path: '/api/mind/account-profile'
+      fullPath: '/api/mind/account-profile'
+      preLoaderRoute: typeof ApiMindAccountProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mind/agent': {
@@ -1696,6 +1729,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mind/fleet/history'
       fullPath: '/api/mind/fleet/history'
       preLoaderRoute: typeof ApiMindFleetHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mind/hyperbrowser/key': {
+      id: '/api/mind/hyperbrowser/key'
+      path: '/api/mind/hyperbrowser/key'
+      fullPath: '/api/mind/hyperbrowser/key'
+      preLoaderRoute: typeof ApiMindHyperbrowserKeyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mind/kimi/browser': {
@@ -2092,6 +2132,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthCallbackRoute: AuthCallbackRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiMindAccountPhotoRoute: ApiMindAccountPhotoRoute,
+  ApiMindAccountProfileRoute: ApiMindAccountProfileRoute,
   ApiMindAgentRoute: ApiMindAgentRoute,
   ApiMindDesktopUpdateRoute: ApiMindDesktopUpdateRoute,
   ApiMindDispatchPolicyRoute: ApiMindDispatchPolicyRoute,
@@ -2126,6 +2167,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindDashboardStatusRoute: ApiMindDashboardStatusRoute,
   ApiMindFleetExecuteRoute: ApiMindFleetExecuteRoute,
   ApiMindFleetHistoryRoute: ApiMindFleetHistoryRoute,
+  ApiMindHyperbrowserKeyRoute: ApiMindHyperbrowserKeyRoute,
   ApiMindKimiBrowserRoute: ApiMindKimiBrowserRoute,
   ApiMindKimiCancelRoute: ApiMindKimiCancelRoute,
   ApiMindKimiCapabilitiesRoute: ApiMindKimiCapabilitiesRoute,

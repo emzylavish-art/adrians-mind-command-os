@@ -20,7 +20,7 @@ export const Route = createFileRoute("/api/mind/oauth/$connector/disconnect")({
           const originCheck = assertSameOrigin(request);
           if (!originCheck.ok) return json({ ok: false, error: originCheck.error }, 403);
           const userId = await requireUserId(readBearerToken(request));
-          const status = await disconnectConnector(connector, { ownerId: userId, expectedConnectedAt: request.headers.get("x-connected-at") ?? undefined });
+          const status = await disconnectConnector(connector, { ownerId: userId, expectedConnectedAt: request.headers.get("x-connected-at") ?? undefined, accountId: request.headers.get("x-account-id") ?? undefined });
           return json({ ok: true, ...status });
         } catch (error) {
           const message = error instanceof Error ? error.message : "Unauthorized";

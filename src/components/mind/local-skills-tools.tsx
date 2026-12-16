@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   STORAGE_KEY, LIMITS, emptyLibrary, loadLibrary, serializeLibrary,
-  createDraft, reviseDraft, reviewDraft, suggestCuration,
+  createDraft, reviseDraft, reviewDraft, restoreDraftVersion, suggestCuration,
 } from "@/lib/mind/skill-library";
 import type { DraftContent, SkillLibrary } from "@/lib/mind/skill-library";
 import { decide, suggestSkills } from "@/lib/mind/decision-router";
@@ -10,19 +10,26 @@ import { SKILL_ACTIVATIONS_KEY, loadSkillActivations, validateSkillFixture, acti
 import type { Skill, Decision } from "@/lib/mind/decision-router";
 
 import { LEARN_WORKFLOWS_KEY, learnedWorkflows, learningEnabled, workflowMarkdown, type LearnedWorkflow } from "@/lib/mind/workflow-skills";
-import type { Chat } from "@/lib/mind/types";
+import type { Chat, SkillSourceWatch } from "@/lib/mind/types";
+import { InstructionLibrary } from "@/components/mind/instruction-library";
+import { GitHubSkillSourceWatch, type GitHubSkillImport } from "./github-skill-source-watch";
 
 type Props = {
   chats: readonly Chat[];
   skills: readonly Skill[];
   enabledSkills: Record<string, boolean>;
+  ownerKey: string | null;
+  accessToken?: string | null;
+  agents: { id: string; name: string }[];
+  skillSources: SkillSourceWatch[];
+  onSkillSourcesChange: (next: SkillSourceWatch[]) => void;
 };
 
 const blank: DraftContent = { title: "", summary: "", body: "" };
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Operation failed";
 
-export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props) {
+export default function LocalSkillsTools({ skills, enabledSkills, chats, ownerKey, accessToken, agents, skillSources, onSkillSourcesChange }: Props) {
   const storage = useAccountPreferences();
   const updates = useMemo(() => learnedWorkflows(chats), [chats]);
   const [learning, setLearning] = useState(false);
@@ -47,6 +54,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
   const [request, setRequest] = useState("");
   const [library, setLibrary] = useState<SkillLibrary>(emptyLibrary);
   const [loadedRaw, setLoadedRaw] = useState<string | null | undefined>();
+  const [savedUpstreamDraftVersions, setSavedUpstreamDraftVersions] = useState<string[]>([]);
   const [locked, setLocked] = useState(true);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState("");
@@ -68,6 +76,20 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
     useState<ReturnType<typeof suggestCuration> | null>(null);
 
   useEffect(() => {
+    setLibrary(emptyLibrary);
+    setLoadedRaw(undefined);
+    setSavedUpstreamDraftVersions([]);
+    setLocked(true);
+    setConflict(false);
+    setLibraryDirty(false);
+    setSelected("");
+    setContent(blank);
+    setEditorBaseline(blank);
+    setError("");
+    setNotice("");
+    setActivations([]);
+    setActivationBaseline(null);
+    if (!ownerKey) return;
     try {
       const raw = storage.getItem(STORAGE_KEY);
       const activationRaw = storage.getItem(SKILL_ACTIVATIONS_KEY);
@@ -80,11 +102,12 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
         return;
       }
       setLibrary(result.library);
+      setSavedUpstreamDraftVersions(result.library.drafts.flatMap(draft => draft.versions.map(version => draft.id + ":" + version.version)));
       setLocked(false);
     } catch (cause) {
       setError(`Storage unavailable: ${message(cause)}`);
     }
-  }, [storage]);
+  }, [storage, ownerKey]);
 
   function change(operation: () => SkillLibrary, successNotice = "Draft library changed in memory; select Save locally to persist it.") {
     if (locked) return;
@@ -119,6 +142,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
         const serialized = serializeLibrary(library);
         storage.setItem(STORAGE_KEY, serialized);
         setLoadedRaw(serialized);
+        setSavedUpstreamDraftVersions(library.drafts.flatMap(draft => draft.versions.map(version => draft.id + ":" + version.version)));
         setConflict(false);
         setLibraryDirty(false);
         setNotice(editorDirty
@@ -155,6 +179,48 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
   const full = !!target && target.versions.length >= LIMITS.versions;
   const fieldClass = "w-full rounded-panel border border-line bg-bg p-2";
 
+  function importUpstreamSkill(source: GitHubSkillImport): { draftId: string; version: number } | null {
+    const summary = (source.summary + " Source: " + source.sourceUrl + " · License " + source.license + " · Commit " + source.commitSha).slice(0, LIMITS.summary);
+    const draftContent: DraftContent = {
+      title: source.title.slice(0, LIMITS.title),
+      summary,
+      body: source.markdown,
+    };
+    const linked = source.draftId ? library.drafts.find(draft => draft.id === source.draftId) : undefined;
+    const existing = linked ?? library.drafts.find(draft => draft.versions.some(version =>
+      version.content.body === draftContent.body &&
+      version.content.summary.includes(source.commitSha) &&
+      version.content.summary.includes(source.sourceUrl)));
+    if (existing && existing.versions.some(version =>
+      version.content.body === draftContent.body &&
+      version.content.summary.includes(source.commitSha) &&
+      version.content.summary.includes(source.sourceUrl))) {
+      setNotice("This exact upstream commit is already present in the linked draft history.");
+      setSelected(existing.id);
+      const exact = existing.versions.find(version => version.content.body === draftContent.body && version.content.summary.includes(source.commitSha) && version.content.summary.includes(source.sourceUrl));
+      return { draftId: existing.id, version: exact?.version ?? existing.versions.at(-1)!.version };
+    }
+    try {
+      const next = existing
+        ? reviseDraft(library, existing.id, draftContent)
+        : createDraft(library, draftContent);
+      const draftId = existing?.id ?? next.drafts[next.drafts.length - 1].id;
+      change(() => next, existing
+        ? "Upstream update appended as a new inactive version of the existing draft. Save locally, then review and validate it before activation."
+        : "Upstream skill imported as an inactive draft. Save locally, then review and validate the exact version before activation.");
+      setSelected(draftId);
+      setContent(draftContent);
+      setEditorBaseline(draftContent);
+      if (libraryPanel.current) libraryPanel.current.open = true;
+      return { draftId, version: next.drafts.find(draft => draft.id === draftId)!.versions.at(-1)!.version };
+    } catch (cause) {
+      setError("Upstream skill was not imported: " + message(cause));
+      return null;
+    }
+  }
+
+
+
   function openWorkflow(draft: LearnedWorkflow) {
     if (locked || saving || editorDirty) return;
     const existing = library.drafts.find(item => item.versions.some(version =>
@@ -186,6 +252,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
   }
 
   return (<>
+    <InstructionLibrary ownerKey={ownerKey} accessToken={accessToken} agents={agents} />
     <section className="dense-card space-y-3" aria-label="Skill updates">
       <h2 className="font-semibold">Skill updates</h2>
       <label className="flex min-h-11 items-center gap-2">
@@ -197,6 +264,7 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
         }} /> Learn workflows from completed chats
       </label>
       <p className="text-sm text-muted">Eligible chats contribute procedure names when memory and history are enabled. Your prompts and retrieved content stay out of the skill.</p>
+      <GitHubSkillSourceWatch ownerKey={ownerKey} onImport={importUpstreamSkill} savedDraftVersions={savedUpstreamDraftVersions} watches={skillSources} onWatchesChange={onSkillSourcesChange} />
       {updates.length === 0 && <p className="text-sm text-muted">Completed workflows appear here as reusable drafts.</p>}
       {updates.map(item => <article key={item.id} className="space-y-2 rounded-panel border border-line p-3">
         <h3 className="font-semibold">{item.content.title}</h3>
@@ -306,6 +374,31 @@ export default function LocalSkillsTools({ skills, enabledSkills, chats }: Props
             </label>
           ))}
 
+          {target && <details className="rounded-panel border border-line p-3">
+            <summary className="cursor-pointer text-sm font-semibold">Version history · {target.versions.length} versions</summary>
+            <ol className="mt-3 space-y-3">
+              {target.versions.map(version => <li key={version.version} className="flex flex-wrap items-start justify-between gap-2 border-t border-line pt-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">v{version.version} · {version.status}</p>
+                  <p className="text-xs text-muted">{version.content.title} — {version.content.summary}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => {
+                    if (editorDirty && !window.confirm("Replace unappended editor text with this historical version?")) return;
+                    setContent(version.content); setEditorBaseline(version.content); setValidation(null); setActivationApproved(false);
+                    setNotice("Loaded historical v" + version.version + " into the editor. No version was changed yet.");
+                  }}>Load into editor</button>
+                  <button type="button" disabled={full || version.version === target.versions[target.versions.length - 1]?.version} className="min-h-9 rounded-panel border border-line px-2 text-xs" onClick={() => {
+                    try {
+                      const next = restoreDraftVersion(library, selected, version.version);
+                      change(() => next, "Restored v" + version.version + " as a new inactive draft version. Review and validate it before activation.");
+                      setContent(version.content); setEditorBaseline(version.content); setValidation(null); setActivationApproved(false);
+                    } catch (cause) { setError(message(cause)); }
+                  }}>Restore as new version</button>
+                </div>
+              </li>)}
+            </ol>
+          </details>}
           {editorDirty && <p role="status">Editor text has not been appended to the library. Saving now will save only library versions.</p>}
           {libraryDirty && <p role="status">Library changes are in memory and need an explicit save.</p>}
           <div className="local-skills-actions flex flex-wrap gap-3">

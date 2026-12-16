@@ -190,3 +190,16 @@ export function nexusPath(records: readonly NexusRecord[], destination: string):
   while(id&&parents.length<12&&!seen.has(id)){const parent=records.find(r=>r.id===id&&r.world===record.world);if(!parent)break;parents.unshift(parent.id);seen.add(parent.id);id=parent.parent;}
   return ["nexus",record.world,...parents,record.id];
 }
+
+export function publicDevelopmentRecords(input: {
+  commits: readonly { sha: string; subject: string; branch: string; date: string }[];
+}): NexusRecord[] {
+  return input.commits.slice(0, 25).map((commit) => ({
+    id: "commit:" + commit.sha,
+    world: "infrastructure",
+    name: commit.subject,
+    state: "saved",
+    detail: "Recorded development commit · " + commit.branch,
+    at: commit.date,
+  }));
+}

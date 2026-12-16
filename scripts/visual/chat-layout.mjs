@@ -206,6 +206,34 @@ for (const [width, height, rootPercent] of viewports) {
           assert(!(await skillDetails.evaluate((element) => element.open)), "Skills considered did not close.");
           await detailsToggle.click();
         }
+        const routeIndicator = page.locator("#chat-thread .chat-route-indicator");
+        const nextGuesses = page.locator("#chat-thread .next-guesses");
+        const transcriptPane = page.locator("#chat-thread .transcript-pane");
+        const threadSection = page.locator("#chat-thread > section");
+        const sectionBounds = await threadSection.boundingBox();
+        const transcriptBounds = await transcriptPane.boundingBox();
+        if (await nextGuesses.count()) {
+          const insideTranscript = await nextGuesses.evaluate((node) => Boolean(node.closest(".transcript-pane")));
+          assert(!insideTranscript, "Follow-up suggestions must stay outside the scrollable transcript.");
+        }
+        if (sectionBounds && sectionBounds.height <= 560) {
+          assert(!(await nextGuesses.isVisible()),
+            `Optional follow-up suggestions should hide when chat height is constrained (${sectionBounds.height}px) at ${width}x${height} with ${rootPercent}% text scale.`);
+        }
+        if (await routeIndicator.isVisible() && transcriptBounds) {
+          const routeBounds = await routeIndicator.boundingBox();
+          assert(routeBounds && routeBounds.y + routeBounds.height <= transcriptBounds.y + 1,
+            `Execution status must end before the transcript viewport at ${width}x${height} with ${rootPercent}% text scale.`);
+        }
+        if (width >= 768 && height >= 600 && rootPercent >= 200 && sectionBounds && sectionBounds.height <= 560) {
+          assert(transcriptBounds && transcriptBounds.height >= 120,
+            `Keep at least 120px of transcript viewport at enlarged text scale; got ${transcriptBounds?.height ?? "missing"}px.`);
+        }
+        if (await routeIndicator.isVisible() && await nextGuesses.isVisible()) {
+          const [routeBounds, suggestionBounds] = await Promise.all([routeIndicator.boundingBox(), nextGuesses.boundingBox()]);
+          assert(routeBounds && suggestionBounds && routeBounds.y + routeBounds.height <= suggestionBounds.y + 1,
+            `Execution status overlaps pinned follow-up suggestions at ${width}x${height} with ${rootPercent}% text scale.`);
+        }
         const composer = page.locator("form.thread-composer");
         const message = composer.getByRole("textbox", { name: "Message", exact: true });
         const interactionStart = performance.now();
@@ -336,10 +364,10 @@ for (const [width, height, rootPercent] of viewports) {
       if (page && !page.isClosed()) {
         const state = await page.evaluate(() => ({
           focus: document.activeElement?.outerHTML.slice(0, 500),
-          geometry: ["#chat-thread", "#chat-thread > section", ".thread-composer", ".thread-draft", ".thread-composer .composer-toolbar", ".thread-composer .composer-send", "main.main-stage", '[data-testid="failure-banner"]'].map((selector) => {
+          geometry: ["#chat-thread", "#chat-thread > section", "#chat-thread .chat-route-indicator", "#chat-thread .thread-chat-settings", "#chat-thread .transcript-pane", "#chat-thread .next-guesses", ".thread-composer", ".thread-draft", ".thread-composer .composer-toolbar", ".thread-composer .composer-send", "main.main-stage", '[data-testid="failure-banner"]'].map((selector) => {
             const element = document.querySelector(selector); if (!element) return { selector, missing: true };
             const box = element.getBoundingClientRect(); const style = getComputedStyle(element);
-            return { selector, x: box.x, y: box.y, width: box.width, height: box.height, scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, display: style.display, minHeight: style.minHeight, maxHeight: style.maxHeight, overflow: style.overflow, flex: style.flex, gridRows: style.gridTemplateRows };
+            return { selector, x: box.x, y: box.y, width: box.width, height: box.height, scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, display: style.display, position: style.position, minHeight: style.minHeight, maxHeight: style.maxHeight, marginTop: style.marginTop, marginBottom: style.marginBottom, overflow: style.overflow, flex: style.flex, order: style.order, transform: style.transform, zIndex: style.zIndex, gridRow: style.gridRow, gridRows: style.gridTemplateRows, lineHeight: style.lineHeight, parentDisplay: getComputedStyle(element.parentElement).display, parentFlex: getComputedStyle(element.parentElement).flex, parentGridRows: getComputedStyle(element.parentElement).gridTemplateRows };
           }),
           menus: [...document.querySelectorAll("details.composer-more")].map((node) => ({ open: node.open, childOpen: node.querySelector("[popover]")?.matches(":popover-open"), display: node.querySelector("[popover]") ? getComputedStyle(node.querySelector("[popover]")).display : null, html: node.outerHTML.slice(0, 600) })),
         })).catch(() => null);

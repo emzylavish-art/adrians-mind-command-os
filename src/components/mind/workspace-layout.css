@@ -7,6 +7,14 @@
   overflow: hidden !important;
 }
 
+/* Preserve the execution-status and follow-up rows at enlarged text scales.
+   The transcript must absorb constrained height; these siblings must not shrink
+   into one another and visually overlap. */
+#mind-workspace #chat-thread .chat-route-indicator,
+#mind-workspace #chat-thread .next-guesses {
+  flex: 0 0 auto !important;
+}
+
 #mind-workspace #chat-thread form.thread-composer {
   display: flex !important;
   flex-direction: column !important;
@@ -119,3 +127,83 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
 
 /* An inactive popover must not inherit the legacy inline-menu display rule. */
 #mind-workspace .composer-more__menu[popover]:not(:popover-open) { display: none !important; }
+
+
+/* Short landscape / 200% zoom: keep the transcript readable and Send reachable. */
+@media (max-height: 480px) {
+  #mind-workspace #chat-thread .transcript-pane {
+    min-height: 3.5rem !important;
+    flex: 1 1 3.5rem !important;
+  }
+  #mind-workspace #chat-thread .chat-route-indicator {
+    position: relative !important;
+    z-index: 0 !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer {
+    min-height: min(100%, 7rem) !important;
+    max-height: min(36vh, 7.5rem) !important;
+    overflow: auto !important;
+    z-index: 80 !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer .composer-expand-toggle {
+    display: none !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer > .thread-draft {
+    min-height: 2.75rem !important;
+    max-height: 3rem !important;
+    overflow-y: auto !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer > .composer-toolbar {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 4px !important;
+    min-height: 2.75rem !important;
+    height: 2.75rem !important;
+    max-height: 2.75rem !important;
+    margin-top: 4px !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+  }
+  #mind-workspace #chat-thread .legacy-composer-voice {
+    display: none !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer .composer-send {
+    flex: 0 0 auto !important;
+    margin-left: auto !important;
+  }
+  #mind-workspace #chat-thread form.thread-composer .composer-mic-dictate,
+  #mind-workspace #chat-thread form.thread-composer .gpt-voice {
+    flex: 0 0 auto !important;
+  }
+}
+
+/* Optional suggestions must not steal the transcript's only remaining space. */
+#mind-workspace #chat-thread > section {
+  container-name: chat-pane;
+  container-type: size;
+}
+@container chat-pane (max-height: 560px) {
+  #mind-workspace #chat-thread .next-guesses {
+    display: none !important;
+  }
+}
+
+/* At 200% text size on a desktop/tablet-height viewport, protect a useful
+   transcript viewport by compacting the status chip and capping the draft. */
+@media (min-width: 768px) and (min-height: 600px) {
+  @container chat-pane (max-height: 560px) {
+    #mind-workspace #chat-thread .chat-route-indicator {
+      margin-top: 4px !important;
+      padding-block: 4px !important;
+    }
+    #mind-workspace #chat-thread form.thread-composer {
+      max-height: min(52%, 280px) !important;
+      padding: 8px !important;
+    }
+    #mind-workspace #chat-thread .transcript-pane {
+      min-height: 7.5rem !important;
+      flex: 1 1 7.5rem !important;
+    }
+  }
+}

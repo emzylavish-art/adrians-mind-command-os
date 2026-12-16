@@ -192,6 +192,14 @@ export function reviseDraft(
 export function reviewDraft(library: SkillLibrary, id: string): SkillLibrary {
   return append(library, id, "reviewed-inactive");
 }
+
+/** Roll back by appending a new inactive draft version; historical versions remain immutable. */
+export function restoreDraftVersion(library: SkillLibrary, id: string, version: number): SkillLibrary {
+  const draft = library.drafts.find(item => item.id === id);
+  const source = draft?.versions.find(item => item.version === version);
+  if (!draft || !source) return fail("Unknown historical draft version");
+  return append(library, id, "draft", source.content);
+}
 export type CurationSuggestion = Readonly<{
   draftId: string;
   version: number;

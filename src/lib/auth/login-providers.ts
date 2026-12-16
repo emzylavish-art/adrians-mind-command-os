@@ -90,7 +90,7 @@ export function emailPasswordGate(supabaseConfigured: boolean): {
   return {
     ok: false,
     message:
-      "Email sign-in isn’t configured yet (needs SUPABASE_URL and SUPABASE_ANON_KEY on the server).",
+      "Email sign-in isn’t ready: configure Better Auth with durable storage, a canonical URL, and a signing secret, or set SUPABASE_URL and SUPABASE_ANON_KEY.",
   };
 }
 
@@ -144,14 +144,3 @@ export function dashboardLoginSearch(): { next: "/dashboard" } {
   return { next: "/dashboard" };
 }
 
-/** Owner-broker Google/X are usable only when real GROK_AUTH_* env is set. */
-export function isOwnerBrokerConfigured(env: {
-  VITE_AUTH_ENABLED?: string;
-  GROK_AUTH_CLIENT_ID?: string;
-  GROK_AUTH_CLIENT_SECRET?: string;
-}): boolean {
-  if ((env.VITE_AUTH_ENABLED ?? "").trim() === "false") return false;
-  const id = (env.GROK_AUTH_CLIENT_ID ?? "").trim();
-  const secret = (env.GROK_AUTH_CLIENT_SECRET ?? "").trim();
-  return Boolean(id && secret);
-}

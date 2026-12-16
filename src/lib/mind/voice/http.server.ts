@@ -92,10 +92,10 @@ async function reserveAudio(ownerId: string, context: MonetaryDispatchContext, d
   return reserved.ok ? reserved : { ok: false as const, response: json({ ok: false, error: reserved.error, approvalId: reserved.approvalId, dispatched: false }, reserved.status) };
 }
 
-function speechContext(request: Request, body: Record<string, unknown>, selected: { provider: "xai" | "openai" }, stage: "stt" | "tts", args: unknown) {
+function speechContext(request: Request, body: Record<string, unknown>, selected: { provider: "xai" | "openai" | "local-vps" }, stage: "stt" | "tts", args: unknown) {
   const provider = typeof body.provider === "string" && body.provider.startsWith("custom:") ? body.provider : selected.provider;
   // The xAI TTS contract has no model parameter. A monetary policy requires a separately priced model/session contract.
-  const model = stage === "stt" ? selected.provider === "xai" ? STT_MODEL : OPENAI_STT_MODEL : selected.provider === "openai" ? OPENAI_TTS_MODEL : "";
+  const model = stage === "stt" ? selected.provider === "xai" ? STT_MODEL : OPENAI_STT_MODEL : selected.provider === "openai" ? OPENAI_TTS_MODEL : selected.provider === "local-vps" ? "VoxCPM2" : "";
   return dispatchContext({ operationId: request.headers.get("x-mind-operation-id") || body.operationId, taskId: body.taskId ?? body.operationId, projectId: body.projectId,
     provider, model, stage, args, textOnly: false });
 }

@@ -10,7 +10,7 @@ import { notifyNexusChanged } from "@/lib/mind/dashboard/nexus-notify";
 import { isResourceAction,startsWork,type NexusAction } from "@/lib/mind/dashboard/nexus-actions";
 import { bucketOperationalTrend, type OperationalHealth } from "@/lib/mind/dashboard/operational-health";
 import type { HaltSnapshot } from "@/lib/mind/halt.server";
-import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath,nexusWorldState,type NexusInventory,type NexusRecord,type NexusState,type NexusRelationship } from "@/lib/mind/dashboard/nexus-data";
+import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath,nexusWorldState,publicDevelopmentRecords,type NexusInventory,type NexusRecord,type NexusState,type NexusRelationship } from "@/lib/mind/dashboard/nexus-data";
 import { useDashboardStatus } from "./dashboard-3d/use-dashboard-status";
 import { useWorkspaceGraph } from "./dashboard-3d/use-workspace-graph";
 import type { NexusCameraPose } from "@/lib/mind/dashboard/nexus-visual-model";
@@ -295,8 +295,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     for(const c of snapshot?.health?.components??[])rows.push({id:"runtime:"+c.id,world:healthWorld[c.id]??"infrastructure",name:c.label,source:"owner:operational-health",state:runtimeState[c.state]??"unknown",detail:c.detail+" · Basis: "+c.basis,at:c.lastVerifiedAt});
     for(const source of snapshot?.unavailable??[])rows.push({id:"unavailable:"+source,world:source.includes("connection")||source==="Connections"?"connections":"infrastructure",name:source,state:"unavailable",detail:"Source read failed; current state is unknown.",at:null});
     if(publicData){
-      for(const bot of publicData.bots)rows.push({id:"lane:"+bot.id,world:"infrastructure",name:bot.name,state:bot.health==="blocked"||bot.health==="stalled"?"attention":"saved",detail:"Development telemetry only: "+bot.reason,at:bot.lastActivityAt});
-      for(const c of publicData.commits.slice(0,25))rows.push({id:"commit:"+c.sha,world:"infrastructure",name:c.subject,state:"saved",detail:"Recorded development commit · "+c.branch,at:c.date});
+      rows.push(...publicDevelopmentRecords(publicData));
     }
     if(ownerId&&notion.scope&&notion.graph){
       for(const page of notion.graph.pages)rows.push({id:"notion:"+page.id,world:"knowledge",name:page.title||"Notion page",source:"owner:notion",state:"saved",detail:"Granted Notion "+page.kind+" metadata",at:page.lastEdited,href:"/?section=connected#connection-notion",parent:page.parentId?"notion:"+page.parentId:undefined});
@@ -316,10 +315,9 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   },[snapshot,publicData,ownerId,notion.scope,notion.graph,paperclip,selectedMetadata,destination]);
   const totals=useMemo(()=>{const result={...(snapshot?.inventory?.totals??{})};const initialIds=new Set(snapshot?.inventory?.records.map(r=>r.id)??[]);for(const r of records)if(!initialIds.has(r.id)&&r.id!==selectedMetadata?.record.id)result[r.world]=(result[r.world]??0)+1;return result;},[records,snapshot,selectedMetadata]);
   const relationships=useMemo<NexusRelationship[]>(()=>[
-    ...(publicData?.constellationEdges??[]).map(e=>({source:"lane:"+e.from,target:"lane:"+e.to})),
     ...(ownerId&&notion.scope&&notion.graph?notion.graph.edges.map(e=>({source:"notion:"+e.from,target:"notion:"+e.to})):[]),
     ...records.flatMap(r=>[...(r.parent?[{source:r.parent,target:r.id}]:[]),...(r.relatedIds??[]).map(id=>({source:id,target:r.id}))])
-  ],[publicData,ownerId,notion.scope,notion.graph,records]);
+  ],[ownerId,notion.scope,notion.graph,records]);
   const loadedSelection=records.some(r=>r.id===destination);
   const exactRequestKey=useRef("");
   useEffect(()=>{

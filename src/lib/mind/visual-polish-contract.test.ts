@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 
 const shell = readFileSync(new URL("../../components/mind/command-app.tsx", import.meta.url), "utf8");
 const chatPane = readFileSync(new URL("../../components/mind/chat-pane.tsx", import.meta.url), "utf8");
+const chatControls = readFileSync(new URL("../../components/mind/chat-controls.tsx", import.meta.url), "utf8");
+const routeDisplay = readFileSync(new URL("../../lib/mind/model-consult.ts", import.meta.url), "utf8");
 const app = [shell, chatPane].join("\n");
 const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8");
 const layout = readFileSync(new URL("../../components/mind/workspace-layout.css", import.meta.url), "utf8");
@@ -21,6 +23,9 @@ describe("visual polish contract", () => {
     }
     assert.match(css, /Visual polish lane[\s\S]*\.composer-toolbar \{[\s\S]*flex-wrap:\s*nowrap/);
     assert.match(css, /Visual polish lane[\s\S]*\.composer-send \{[\s\S]*position:\s*sticky/);
+    assert.match(css, /#mind-workspace #chat-thread \.composer-toolbar[\s\S]*flex-wrap:\s*wrap !important/);
+    assert.match(css, /#mind-workspace #chat-thread \.composer-toolbar[\s\S]*overflow-x:\s*hidden !important/);
+    assert.match(css, /#mind-workspace #chat-thread \.composer-toolbar > \.composer-queue[\s\S]*flex:\s*0 1 auto !important/);
   });
 
   it("names the command and chat fields and shows loading versus empty workspace panels", () => {
@@ -32,6 +37,22 @@ describe("visual polish contract", () => {
     assert.match(app, /data-testid="activity-empty"/);
     assert.match(css, /\.workspace-loading/);
     assert.match(css, /\.suggestion-chip[\s\S]*min-height:\s*2\.75rem/);
+  });
+
+  it("labels direct OpenRouter and Orchestrator routes accurately and exposes categorized module choices", () => {
+    assert.ok(shell.includes("resolveActiveModelDisplay"));
+    assert.ok(routeDisplay.includes('input.mode === "orchestrator"'));
+    assert.ok(routeDisplay.includes("Orchestrator ·"));
+    assert.ok(routeDisplay.includes("OpenRouter ·"));
+    assert.ok(routeDisplay.includes("directControlsModelLabel"));
+    assert.ok(chatPane.includes('data-testid="active-routing-mode"'));
+    assert.ok(chatPane.includes('isOrchestrating ? "Orchestrator" : "Direct"'));
+    assert.ok(chatControls.includes('data-testid="orchestrator-models"'));
+    assert.ok(chatControls.includes("Saved provider models"));
+    assert.ok(chatControls.includes("MCP tools"));
+    assert.ok(chatControls.includes("Connected services"));
+    assert.ok(chatControls.includes("AI model providers"));
+    assert.ok(chatControls.includes("Saved provider models"));
   });
 
   it("keeps search results keyboard-addressable without adding a send shortcut", () => {
