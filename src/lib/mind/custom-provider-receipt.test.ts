@@ -45,7 +45,7 @@ function customFixture(input: { dns?: boolean; credential?: string; row?: boolea
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const exports: { executeCustomChat?: typeof import("./ai-provider-config.server.ts").executeCustomChat } = {};
-  vm.runInNewContext(source, { exports, URL, AbortSignal, require: (name: string) => { if (!(name in imports)) throw Error(name); return imports[name]; } });
+  vm.runInNewContext(source, { exports, URL, AbortSignal, TextEncoder, TextDecoder, require: (name: string) => { if (!(name in imports)) throw Error(name); return imports[name]; } });
   return { call: () => exports.executeCustomChat!("owner", { id: "custom", model: "selected" }, [{ role: "user", content: "fixture" }]), get calls() { return calls; } };
 }
 

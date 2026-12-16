@@ -34,7 +34,7 @@ function compile(path: URL, imports: Record<string, unknown>) {
   runInNewContext(code, { module, exports: module.exports, require: (name: string) => {
     if (!(name in imports)) throw new Error(`Unexpected dependency ${name}`);
     return imports[name];
-  }, URL, AbortSignal, Headers, Request, Response, console });
+  }, URL, AbortSignal, Headers, Request, Response, console, TextEncoder, TextDecoder });
   return module.exports;
 }
 

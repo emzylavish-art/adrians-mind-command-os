@@ -285,7 +285,9 @@
       "src/lib/mind/xai-adapter.ts",
       "src/lib/mind/xai-search.test.ts",
       "src/lib/mind/xai-search.ts",
-      "src/lib/mind/c2-model-provider-contract.test.ts"
+      "src/lib/mind/c2-model-provider-contract.test.ts",
+      "src/lib/mind/c5-provider-recovery.test.ts",
+      "src/lib/mind/custom-provider-receipt.test.ts"
     ]
   },
   "verification": [
@@ -294,7 +296,8 @@
     "24 focused mail and voice tests passed",
     "Full suite running in Windows-compatible batches",
     "Vercel production connection verified, existing production bc972732",
-    "6 provider contract tests pass after supplying TextEncoder/TextDecoder in VM fixture"
+    "6 provider contract tests pass after supplying TextEncoder/TextDecoder in VM fixture",
+    "11 additional provider receipt and recovery tests passed"
   ],
   "risks": "Release incomplete. Older branch review remains. Windows test suite has platform restrictions and failures requiring classification. No production deployment of integration yet."
 }
