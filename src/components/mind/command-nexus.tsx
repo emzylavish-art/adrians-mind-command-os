@@ -1,4 +1,4 @@
-import { useCallback,useEffect,useMemo,useRef,useState } from "react";
+import { lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type ComponentProps } from "react";
 import { Activity,ArrowLeft,ArrowUpRight,Bot,Box,BrainCircuit,CalendarClock,ChartNoAxesCombined,ChevronDown,CircleAlert,Cloud,Code2,Database,Eye,FolderOpen,Globe,Layers3,Link2,List,Maximize2,MessageSquare,Mic,Minimize2,Network,RefreshCw,Search,ShieldAlert,Target,Wallet,Workflow,Image as ImageIcon,Server,Send, type LucideIcon } from "lucide-react";
 import { nexusEvidence, nexusHistoryBins, nexusFilter, nexusCoverage, nexusFreshness, nexusQueueSummary, type NexusFilter } from "@/lib/mind/dashboard/nexus-insights";
 import { advanceNexusTrail,isNexusWorld,nexusViewStorageKey,normalizeNexusView,unavailableSelection } from "@/lib/mind/dashboard/nexus-navigation";
@@ -14,7 +14,6 @@ import { NEXUS_WORLDS,NEXUS_REFRESH_MS,NEXUS_INVALIDATE,makeNexusScene,nexusPath
 import { useDashboardStatus } from "./dashboard-3d/use-dashboard-status";
 import { useWorkspaceGraph } from "./dashboard-3d/use-workspace-graph";
 import type { NexusCameraPose } from "@/lib/mind/dashboard/nexus-visual-model";
-import { NexusCanvas } from "./dashboard-3d/nexus-canvas";
 import { useNexusWatch } from "./dashboard-3d/use-nexus-watch";
 import { NexusAnalyticsPanel,NexusAnalyticsSummary } from "./dashboard-3d/nexus-analytics-panel";
 import { NexusIntegrityRing } from "./dashboard-3d/nexus-integrity-ring";
@@ -29,6 +28,11 @@ import { NEXUS_JUMP_EVENT } from "./os-shell-events";
 import { DEFAULT_ANALYSIS_FILTER,matchNexusAnalytics,type NexusAnalyticsFilter,type NexusAnalyticsInput,type DimensionId } from "@/lib/mind/dashboard/nexus-analytics";
 import { OsShellRail } from "./os-shell-rail";
 import "./dashboard-3d/nexus.css";
+/** The 3D scene is split out of the initial dashboard chunk; `three` itself already loads on demand inside the canvas. */
+const NexusCanvasChunk=lazy(()=>import("./dashboard-3d/nexus-canvas").then(module=>({default:module.NexusCanvas})));
+function NexusCanvas(props:ComponentProps<typeof NexusCanvasChunk>){
+ return <Suspense fallback={<div className="nexus-muted" role="status" style={{minHeight:"260px",display:"flex",alignItems:"center",justifyContent:"center"}}>Loading 3D scene…</div>}><NexusCanvasChunk {...props}/></Suspense>;
+}
 
 type Supplement={records:NexusRecord[];unavailable:string[];partial:string[]};
 type Snapshot={health:OperationalHealth|null;inventory:NexusInventory|null;control:HaltSnapshot|null;connections:DashboardConnection[];unavailable:string[];partial:string[];supplement:NexusRecord[];workspaceRevision:string|null;checkedAt:string};
