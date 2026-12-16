@@ -28,14 +28,27 @@ function ExplorePage() {
 
   if (isPending || !ownerId || loadedOwner !== ownerId) {
     return (
-      <main className="min-h-screen bg-bg p-6 text-fg">
-          <Link
-          to="/"
-          className="inline-flex min-h-11 items-center justify-center rounded-panel border border-line px-4 text-sm"
-        >
-          Back to Chat
-        </Link>
-        <p className="mt-4 text-sm text-muted">{!isPending && !ownerId ? "Sign in from Chat to open your account’s personas." : "Loading your local workspace…"}</p>
+      <main className="min-h-screen bg-bg text-fg">
+        <div className="mx-auto max-w-6xl px-4 py-4 md:px-6 space-y-4" role="status" aria-label="Loading personas">
+          <OsShellRail active="explore" />
+          {!isPending && !ownerId ? (
+            <div className="os-glass-card p-6 space-y-3">
+              <p className="text-sm text-muted">Sign in from Chat to open your account’s personas.</p>
+              <Link to="/" className="inline-flex min-h-10 items-center rounded-xl border border-line px-4 text-sm">
+                Back to Chat
+              </Link>
+            </div>
+          ) : (
+            <>
+              <div className="os-skeleton h-20 w-full" />
+              <div className="grid gap-3 md:grid-cols-3">
+                <div className="os-skeleton h-40 w-full" />
+                <div className="os-skeleton h-40 w-full" />
+                <div className="os-skeleton h-40 w-full" />
+              </div>
+            </>
+          )}
+        </div>
       </main>
     );
   }

@@ -44,6 +44,7 @@ export function PersonaDirectoryView({
   const [category, setCategory] = useState<PersonaCategoryId | "all">("official");
   const [query, setQuery] = useState("");
   const [note, setNote] = useState<string | null>(null);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
   const navigate = useNavigate();
   const latestWorkspace = useRef(ws);
   latestWorkspace.current = ws;
@@ -52,6 +53,12 @@ export function PersonaDirectoryView({
     () => buildPersonaDirectory({ agents: ws.agents, deployments: ws.deployments }),
     [ws.agents, ws.deployments],
   );
+  const compareCards = useMemo(
+    () => directory.cards.filter((c) => compareIds.includes(c.id)),
+    [directory.cards, compareIds],
+  );
+  const toggleCompare = (id: string) =>
+    setCompareIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur.slice(-1), id]));
   const visible = useMemo(
     () => filterPersonaDirectory(directory, { category, query }),
     [directory, category, query],
@@ -165,20 +172,44 @@ export function PersonaDirectoryView({
         </p>
       ) : null}
 
+      {compareCards.length > 0 && (
+        <section className="os-glass-card mb-4 p-4 space-y-3" aria-label="Side-by-side persona comparison">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Side-by-Side Comparison ({compareCards.length}/2)</h3>
+            <button type="button" className="text-xs text-muted hover:text-fg" onClick={() => setCompareIds([])}>
+              Clear
+            </button>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {compareCards.map((card) => (
+              <div key={card.id} className="rounded-xl border border-line bg-bg/50 p-3 space-y-1.5 text-xs">
+                <p className="font-semibold text-sm text-fg">{card.name}</p>
+                <p className="text-muted">{card.description}</p>
+                <p className="text-sky-300 font-mono text-[10px]">
+                  Tools ({card.tools.length}): {card.tools.join(", ") || "none"}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {empty ? (
         <div className="dense-card rounded-panel border border-line p-4 text-sm text-muted" data-testid="persona-empty">
           {query.trim() ? <><p>No results for “{query.trim()}” in this category.</p><button type="button" className="min-h-11 text-accent" onClick={() => setQuery("")}>Clear search</button> <button type="button" className="min-h-11 text-accent" onClick={() => setCategory("all")}>Search all categories</button></> : empty}
         </div>
       ) : (
         <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="persona-grid">
-          {visible.map((card) => (
-            <li key={card.id} className="glow-card rounded-panel border border-line/80 p-4">
+          {visible.map((card) => {
+            const compared = compareIds.includes(card.id);
+            return (
+            <li key={card.id} className="os-glass-card rounded-panel p-4 flex flex-col gap-3">
               <div className="flex items-start gap-3">
-                <img src={botAvatarSrc(card.name)} alt="" className="bot-avatar-img size-10" />
+                <img src={botAvatarSrc(card.name)} alt="" className="bot-avatar-img size-11 rounded-xl border border-line" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <p className="font-semibold">{card.name}</p>
-                    <span className="rounded-full border border-line px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted">
+                    <span className="rounded-full border border-sky-400/35 bg-sky-500/10 px-2 py-0.5 text-[10px] uppercase tracking-wide text-sky-200">
                       {card.badge}
                     </span>
                     <span className="rounded-full border border-line px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted">
@@ -186,21 +217,37 @@ export function PersonaDirectoryView({
                     </span>
                   </div>
                   <p className="mt-1 text-sm text-muted">{card.description}</p>
-                  <p className="mt-2 text-xs text-muted">
-                    {card.statusLabel}. Tools: {card.tools.join(", ") || "none"}.
-                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {card.tools.slice(0, 4).map((tool) => (
+                      <span key={tool} className="rounded-md border border-line px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                        {tool}
+                      </span>
+                    ))}
+                    {card.tools.length === 0 && <span className="text-[10px] text-muted">No tools declared</span>}
+                  </div>
                 </div>
               </div>
-              <button
-                type="button"
-                className="mt-3 min-h-11 w-full rounded-panel border border-line bg-accent px-3 text-sm font-semibold text-accent-ink"
-                onClick={() => openCard(card)}
-                data-testid={`persona-open-${card.id}`}
-              >
-                Save and open Chat
-              </button>
+              <div className="mt-auto flex gap-2">
+                <button
+                  type="button"
+                  className="min-h-11 flex-1 rounded-panel border border-line bg-accent px-3 text-sm font-semibold text-accent-ink"
+                  onClick={() => openCard(card)}
+                  data-testid={`persona-open-${card.id}`}
+                >
+                  Save and open Chat
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={compared}
+                  className={`min-h-11 rounded-panel border px-3 text-xs font-medium ${compared ? "border-sky-400/60 bg-sky-500/15 text-fg" : "border-line text-muted"}`}
+                  onClick={() => toggleCompare(card.id)}
+                >
+                  {compared ? "Comparing" : "Compare"}
+                </button>
+              </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 

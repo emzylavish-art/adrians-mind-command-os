@@ -1,16 +1,36 @@
 import type { ReactNode } from "react";
-import { Zap } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { Cpu, LayoutDashboard, Search, Sparkles, Zap } from "lucide-react";
+import { openOsCommandPalette } from "./os-shell-events";
 
-/** Calm Grok/ChatGPT-like empty chat surface (presentational). */
+/** Flagship aerospace empty chat surface (presentational, backward-compatible). */
 export function ChatEmptyHero(props: { title: string; subtitle?: string; children?: ReactNode }) {
   return (
-    <div className="chat-empty-hero" data-testid="chat-empty">
-      <span className="mx-auto grid size-16 place-items-center rounded-full bg-accent/20 text-accent shadow-[0_0_28px_rgb(124_92_255/0.45)]">
+    <div className="os-chat-hero" data-testid="chat-empty">
+      <span className="os-chat-hero-orb" aria-hidden="true">
         <Zap className="size-7" />
       </span>
-      <p className="chat-empty-title">{props.title}</p>
-      <p className="text-sm text-muted">{props.subtitle ?? "How can I help you today?"}</p>
-      <p className="text-xs text-muted">Nothing is sent until you press Send.</p>
+      <p className="os-chat-hero-title">{props.title}</p>
+      <p className="text-sm text-muted max-w-md">{props.subtitle ?? "How can I help you today?"}</p>
+      <div className="os-hero-links" role="group" aria-label="Quick OS navigation">
+        <Link to="/dashboard" className="os-hero-pill">
+          <LayoutDashboard size={12} aria-hidden="true" />
+          Command Nexus
+        </Link>
+        <Link to="/frontier" className="os-hero-pill">
+          <Sparkles size={12} aria-hidden="true" />
+          Frontier Spine
+        </Link>
+        <Link to="/memory" className="os-hero-pill">
+          <Cpu size={12} aria-hidden="true" />
+          Memory
+        </Link>
+        <button type="button" className="os-hero-pill" onClick={openOsCommandPalette}>
+          <Search size={12} aria-hidden="true" />
+          Omnibar ⌘K
+        </button>
+      </div>
+      <p className="text-[11px] text-muted opacity-80">Nothing is sent until you press Send.</p>
       {props.children}
     </div>
   );

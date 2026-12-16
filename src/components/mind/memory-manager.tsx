@@ -1,7 +1,10 @@
 import { useMemo, useRef, useState } from "react";
+import { AlertTriangle, Lock, Sparkles } from "lucide-react";
 import type { MemoryItem, MemoryScope, Workspace } from "@/lib/mind/types";
 import { addMemory, deleteMemory, reviseMemory } from "@/lib/mind/workspace";
 import { MEMORY_TEXT_MAX } from "@/lib/mind/memory/constants";
+import { detectWorkspaceContradictions } from "@/lib/mind/frontier/contradiction-detector";
+import { detectHighEntropyTokens } from "@/lib/mind/frontier/mdl-distiller";
 import {
   MemoryActionFailureBanner,
   onceRetry,
@@ -35,6 +38,8 @@ export function MemoryManagerView({
   onFailure?: (message: string, retry: () => void) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [scopeFilter, setScopeFilter] = useState<"all" | MemoryScope>("all");
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const searchInput = useRef<HTMLInputElement>(null);
   const [scope, setScope] = useState<MemoryScope>("global");
   const [draft, setDraft] = useState("");
@@ -46,14 +51,20 @@ export function MemoryManagerView({
     savedMemoryId: null,
   });
 
+  const contradictions = useMemo(
+    () => detectWorkspaceContradictions(ws, 8).filter((c) => !dismissedIds.includes(c.id)),
+    [ws, dismissedIds],
+  );
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return ws.memories
       .filter((item) => !item.archived)
+      .filter((item) => (scopeFilter === "all" ? true : item.scope === scopeFilter))
       .filter((item) => (!q ? true : item.text.toLowerCase().includes(q) || item.scope.includes(q)))
       .slice()
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
-  }, [ws.memories, query]);
+  }, [ws.memories, query, scopeFilter]);
 
   function applyAction(params: MemoryActionParams) {
     const snap = snapshotMemoryActionParams(params);
@@ -192,7 +203,67 @@ export function MemoryManagerView({
         />
       </div>
 
-      <div className="mb-3">
+      {contradictions.length > 0 && (
+        <section className="os-glass-card mb-4 p-4 space-y-3 border-amber-500/40" aria-label="Detected memory contradictions">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold flex items-center gap-2 text-amber-200">
+              <AlertTriangle size={15} aria-hidden="true" />
+              {contradictions.length} potential contradiction{contradictions.length > 1 ? "s" : ""} detected
+            </h2>
+            <span className="text-[11px] text-muted">1-click resolution</span>
+          </div>
+          <div className="grid gap-2">
+            {contradictions.slice(0, 3).map((alert) => (
+              <div key={alert.id} className="rounded-xl border border-amber-500/25 bg-bg/50 p-3 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-amber-200">{alert.polarityPair} · shared: {alert.sharedTerms.slice(0, 3).join(", ")}</strong>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-line px-2 py-1 text-muted hover:text-fg"
+                    onClick={() => setDismissedIds((cur) => [...cur, alert.id])}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <div className="grid gap-2 md:grid-cols-2">
+                  <div className="rounded-lg border border-line p-2 space-y-1">
+                    <p className="text-fg line-clamp-2">{alert.a.excerpt}</p>
+                    {alert.a.kind === "memory" && (
+                      <button
+                        type="button"
+                        className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200"
+                        onClick={() => {
+                          if (alert.b.kind === "memory") applyAction({ kind: "delete", id: alert.b.id });
+                          setDismissedIds((cur) => [...cur, alert.id]);
+                        }}
+                      >
+                        Keep A (remove B)
+                      </button>
+                    )}
+                  </div>
+                  <div className="rounded-lg border border-line p-2 space-y-1">
+                    <p className="text-fg line-clamp-2">{alert.b.excerpt}</p>
+                    {alert.b.kind === "memory" && (
+                      <button
+                        type="button"
+                        className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200"
+                        onClick={() => {
+                          if (alert.a.kind === "memory") applyAction({ kind: "delete", id: alert.a.id });
+                          setDismissedIds((cur) => [...cur, alert.id]);
+                        }}
+                      >
+                        Keep B (remove A)
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -200,8 +271,23 @@ export function MemoryManagerView({
           aria-label="Search notes"
           ref={searchInput}
           data-testid="memory-search"
-          className="min-h-11 w-full rounded-panel border border-line bg-bg px-3 text-sm"
+          className="min-h-11 flex-1 min-w-[200px] rounded-panel border border-line bg-bg px-3 text-sm"
         />
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by memory scope">
+          {(["all", "global", "project", "chat"] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={scopeFilter === s}
+              onClick={() => setScopeFilter(s)}
+              className={`min-h-9 rounded-full border px-3 text-xs capitalize ${
+                scopeFilter === s ? "border-sky-400/60 bg-sky-500/15 text-fg" : "border-line text-muted"
+              }`}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
       </div>
 
       {visible.length === 0 ? (
@@ -220,8 +306,11 @@ export function MemoryManagerView({
         </div>
       ) : (
         <ul className="space-y-2" data-testid="memory-list">
-          {visible.map((item) => (
-            <li key={item.id} className="rounded-panel border border-line bg-surface p-3 text-sm" data-testid="memory-row">
+          {visible.map((item) => {
+            const highEntropy = detectHighEntropyTokens(item.text);
+            const isExactLocked = highEntropy.length >= 2;
+            return (
+            <li key={item.id} className="os-glass-card rounded-panel border border-line p-3.5 text-sm" data-testid="memory-row">
               {editId === item.id ? (
                 <textarea
                   value={editText}
@@ -235,11 +324,27 @@ export function MemoryManagerView({
                   {item.text}
                 </p>
               )}
-              <p className="mt-1 text-xs text-muted" data-testid="memory-scope-label">
-                scope: {item.scope}
-                {item.projectId ? ` · project ${item.projectId}` : ""}
-                {item.chatId ? ` · chat ${item.chatId}` : ""} · {stamp(item.updatedAt || item.createdAt)}
-              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="memory-scope-label">
+                <span>
+                  scope: {item.scope}
+                  {item.projectId ? ` · project ${item.projectId}` : ""}
+                  {item.chatId ? ` · chat ${item.chatId}` : ""} · {stamp(item.updatedAt || item.createdAt)}
+                </span>
+                {isExactLocked ? (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-200"
+                    title={`MDL exact-fact tokens detected: ${highEntropy.slice(0, 4).join(", ")}`}
+                  >
+                    <Lock size={10} aria-hidden="true" />
+                    RAW-LOCK ({highEntropy.length})
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                    <Sparkles size={10} aria-hidden="true" />
+                    PROCEDURE
+                  </span>
+                )}
+              </div>
               <div className="mt-2 flex flex-wrap gap-2">
                 {editId === item.id ? (
                   <button
@@ -273,7 +378,8 @@ export function MemoryManagerView({
                 </button>
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </section>

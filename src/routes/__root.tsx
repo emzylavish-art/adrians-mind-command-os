@@ -3,6 +3,7 @@ import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { AppleMotionHost } from "@/components/mind/apple-motion-host";
 import { OsCommandPalette } from "@/components/mind/os-command-palette";
+import "@/components/mind/os-design-tokens.css";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({

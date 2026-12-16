@@ -1,0 +1,217 @@
+/* Unified Adrian's Mind OS Design Language — Shared Tokens, 3 Themes & Glass Primitives */
+
+:root,
+html[data-adrian-theme="obsidian"] {
+  --os-bg: #040712;
+  --os-bg-elevated: #0b1122;
+  --os-surface: rgba(14, 19, 40, 0.78);
+  --os-surface-strong: rgba(10, 15, 32, 0.92);
+  --os-border: rgba(148, 163, 255, 0.22);
+  --os-border-strong: rgba(125, 211, 252, 0.42);
+  --os-text: #f1f5f9;
+  --os-muted: #9aa9c4;
+  --os-cyan: #67e8f9;
+  --os-emerald: #34d399;
+  --os-amber: #fbbf24;
+  --os-rose: #fb7185;
+  --os-violet: #a78bfa;
+  --os-indigo: #818cf8;
+  --os-shadow: 0 18px 46px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --os-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html[data-adrian-theme="graphite"] {
+  --os-bg: #0d0e11;
+  --os-bg-elevated: #15171c;
+  --os-surface: rgba(24, 26, 32, 0.88);
+  --os-surface-strong: rgba(18, 20, 24, 0.96);
+  --os-border: rgba(255, 255, 255, 0.11);
+  --os-border-strong: rgba(255, 255, 255, 0.24);
+  --os-text: #f4f4f5;
+  --os-muted: #a1a1aa;
+  --color-bg: #0d0e11;
+  --color-surface: #15171c;
+  --color-surface-2: #1e2028;
+  --color-line: #2d3039;
+}
+
+html[data-adrian-theme="daylight"] {
+  --os-bg: #eef2f8;
+  --os-bg-elevated: #ffffff;
+  --os-surface: rgba(255, 255, 255, 0.88);
+  --os-surface-strong: #ffffff;
+  --os-border: rgba(15, 23, 42, 0.14);
+  --os-border-strong: rgba(37, 99, 235, 0.45);
+  --os-text: #0f172a;
+  --os-muted: #475569;
+  --os-cyan: #0284c7;
+  --os-emerald: #059669;
+  --os-amber: #b45309;
+  --os-rose: #e11d48;
+  --os-violet: #6d28d9;
+  --os-indigo: #4338ca;
+  --os-shadow: 0 12px 32px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --color-bg: #eef2f8;
+  --color-surface: #ffffff;
+  --color-surface-2: #e2e8f0;
+  --color-fg: #0f172a;
+  --color-muted: #475569;
+  --color-line: #cbd5e1;
+  --color-accent: #0f172a;
+  --color-accent-ink: #ffffff;
+}
+
+html[data-adrian-theme="daylight"] body {
+  background:
+    radial-gradient(ellipse 65% 45% at 85% -8%, rgba(99, 102, 241, 0.10), transparent 58%),
+    radial-gradient(ellipse 50% 40% at 8% 15%, rgba(14, 165, 233, 0.08), transparent 55%),
+    var(--os-bg);
+  color: var(--os-text);
+}
+
+html[data-adrian-theme="daylight"] .os-shell-rail {
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.92), rgba(241, 245, 249, 0.95));
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+}
+
+html[data-adrian-theme="daylight"] .os-shell-brand,
+html[data-adrian-theme="daylight"] .os-shell-link[data-active="true"] {
+  color: #0f172a;
+}
+
+html[data-adrian-theme="daylight"] .os-shell-link {
+  color: #475569;
+}
+
+/* Shared Glass Primitives */
+.os-glass-card {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid var(--os-border);
+  background: var(--os-surface);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  box-shadow: var(--os-shadow);
+  transition: border-color 160ms ease, transform 160ms ease;
+}
+
+.os-glass-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  border-radius: 16px 16px 0 0;
+  background: linear-gradient(90deg, transparent, rgba(125, 211, 252, 0.45), rgba(167, 139, 250, 0.35), transparent);
+  pointer-events: none;
+}
+
+/* Aerospace Shimmer Loading Skeleton */
+@keyframes os-shimmer {
+  0% { background-position: -220% 0; }
+  100% { background-position: 220% 0; }
+}
+
+.os-skeleton {
+  border-radius: 12px;
+  border: 1px solid var(--os-border);
+  background: linear-gradient(
+    90deg,
+    rgba(30, 41, 74, 0.42) 0%,
+    rgba(99, 102, 241, 0.22) 50%,
+    rgba(30, 41, 74, 0.42) 100%
+  );
+  background-size: 220% 100%;
+  animation: os-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Flagship Chat Empty Hero */
+.os-chat-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  border: 1px solid var(--os-border);
+  background:
+    radial-gradient(ellipse 70% 55% at 50% -10%, rgba(109, 91, 255, 0.24), transparent 65%),
+    radial-gradient(ellipse 45% 40% at 8% 90%, rgba(34, 211, 238, 0.12), transparent 65%),
+    var(--os-surface);
+  box-shadow: var(--os-shadow);
+  padding: clamp(20px, 4vw, 34px);
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.os-chat-hero-orb {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  border-radius: 22px;
+  display: grid;
+  place-items: center;
+  color: #e0f2fe;
+  background: radial-gradient(circle at 30% 25%, #8b5cf6, #312e81 65%, #0f172a);
+  border: 1px solid rgba(125, 211, 252, 0.5);
+  box-shadow: 0 0 38px rgba(109, 91, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.os-chat-hero-title {
+  margin: 0;
+  font-size: clamp(22px, 3vw, 29px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  background: linear-gradient(180deg, #ffffff 15%, #c7d2fe 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-adrian-theme="daylight"] .os-chat-hero-title {
+  background: linear-gradient(180deg, #0f172a 15%, #3730a3 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.os-hero-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.os-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--os-border);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--os-text);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 150ms ease, transform 150ms ease, background 150ms ease;
+}
+
+.os-hero-pill:hover {
+  border-color: var(--os-border-strong);
+  background: rgba(56, 189, 248, 0.14);
+  transform: translateY(-1px);
+}
+
+html[data-adrian-theme="daylight"] .os-hero-pill {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .os-skeleton { animation: none; }
+  .os-glass-card, .os-hero-pill { transition: none; }
+  .os-hero-pill:hover { transform: none; }
+}

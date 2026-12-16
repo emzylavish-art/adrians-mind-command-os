@@ -18,15 +18,15 @@ const PRESET_LABELS: Array<{ id: CameraPreset; key: string; label: string }> = [
   { id: "cinematic", key: "4", label: "Side" },
 ];
 const origin={x:0,y:0,z:0};
-export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositions,inspector}:{scene:NexusScene;records?:readonly NexusRecord[];onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,NexusCameraPose>>;inspector?:import("react").ReactNode}){
- const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),preview=useRef(onPreview),orbitRef=useRef(true),panRef=useRef(false),autoRef=useRef(false);
+export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositions,inspector,minimap,focusId}:{scene:NexusScene;records?:readonly NexusRecord[];onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,NexusCameraPose>>;inspector?:import("react").ReactNode;minimap?:import("react").ReactNode;focusId?:string|null}){
+ const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),preview=useRef(onPreview),orbitRef=useRef(true),panRef=useRef(false),autoRef=useRef(false),focusRef=useRef<string|null>(focusId??null);
  const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true),[branches,setBranches]=useState(true),[pan,setPan]=useState(false),[autoRotate,setAutoRotate]=useState(false),[motionReduced,setMotionReduced]=useState(false),[preset,setPreset]=useState<CameraPreset>("overview");
  const worldSeen=useRef(world);const effectivePage=worldSeen.current===world?page:0;
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const shownScene=useMemo(()=>nexusOverviewBranches(pageData.scene,records,size.width,branches&&world==="nexus"),[pageData.scene,records,size.width,branches,world]);
  const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":size.width<1150?"medium":"wide")+"#"+(branches&&size.width>=880?"branches":"plain");
  const view=useMemo<View>(()=>({scene:shownScene,key,world}),[shownScene,key,world]);
- const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;panRef.current=pan;autoRef.current=autoRotate;
+ const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;panRef.current=pan;autoRef.current=autoRotate;focusRef.current=focusId??null;
  const labels=useRef(new Map<string,HTMLElement>());
  const layoutCache=useRef(new Map<string,{ids:string;positions:Map<string,Vector>}>());
  const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean,pan:boolean)=>void;setPreset:(next:CameraPreset)=>void}|null>(null);
@@ -139,7 +139,8 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    gl.domElement.addEventListener("pointerdown",pointerDown);gl.domElement.addEventListener("pointerup",pointerUp);gl.domElement.addEventListener("pointercancel",pointerCancel);gl.domElement.addEventListener("pointermove",pointerMove);gl.domElement.addEventListener("pointerleave",leave);gl.domElement.addEventListener("webglcontextlost",lost,false);document.addEventListener("visibilitychange",visibility);media.addEventListener?.("change",motionChange);
    removeListeners=()=>{gl.domElement.removeEventListener("pointerdown",pointerDown);gl.domElement.removeEventListener("pointerup",pointerUp);gl.domElement.removeEventListener("pointercancel",pointerCancel);gl.domElement.removeEventListener("pointermove",pointerMove);gl.domElement.removeEventListener("pointerleave",leave);gl.domElement.removeEventListener("webglcontextlost",lost,false);document.removeEventListener("visibilitychange",visibility);media.removeEventListener?.("change",motionChange);orbitControl.removeEventListener("change",changed);orbitControl.removeEventListener("start",startOrbit);orbitControl.removeEventListener("end",endOrbit);};
    function rebuildEdges(v:View){
-    const signature=v.scene.links.map(l=>l.source+">"+l.target+":"+l.kind).join("|")+"#"+[...nodes].map(([id,n])=>id+":"+n.node.color+":"+n.mesh.position.toArray().map(x=>x.toFixed(3)).join(",")).join("|");
+    const activeFocus=focusRef.current??"";
+    const signature=activeFocus+"~"+v.scene.links.map(l=>l.source+">"+l.target+":"+l.kind).join("|")+"#"+[...nodes].map(([id,n])=>id+":"+n.node.color+":"+n.mesh.position.toArray().map(x=>x.toFixed(3)).join(",")).join("|");
     if(signature===edgeSignature){for(const m of motions){m.source=nodes.get(m.source.id)?.node??m.source;m.target=nodes.get(m.target.id)?.node??m.target;}return;}
     cleanEdges();edgeSignature=signature;const group=new T.Group();edges=group;worldScene.add(group);
     for(const link of v.scene.links){const a=nodes.get(link.source),b=nodes.get(link.target);if(!a||!b)continue;
@@ -148,9 +149,11 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
      if(from.distanceTo(to)<1)continue;
      const middle=from.clone().lerp(to,.5);if(v.world==="nexus")middle.z+=link.kind==="relationship"?9:3;else middle.y=-24;
      const curve=new T.QuadraticBezierCurve3(from,middle,to);
-     const tint=new T.Color(link.kind==="relationship"?"#b6a6ff":b.node.color),thin=b.node.preview;
-     const tube=new T.Mesh(new T.TubeGeometry(curve,16,thin?.30:link.kind==="relationship"?.67:.65,6,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:thin?.65:.95}));group.add(tube);
-     const outer=new T.Mesh(new T.TubeGeometry(curve,14,thin?.80:2.0,5,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:thin?.10:.19,depthWrite:false}));group.add(outer);
+     const isFocused=!activeFocus||link.source===activeFocus||link.target===activeFocus;
+     const tint=new T.Color(activeFocus&&isFocused?"#67e8f9":link.kind==="relationship"?"#b6a6ff":b.node.color),thin=b.node.preview;
+     const baseOpacity=thin?.65:.95;
+     const tube=new T.Mesh(new T.TubeGeometry(curve,16,activeFocus&&isFocused?.92:thin?.30:link.kind==="relationship"?.67:.65,6,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?baseOpacity:.14}));group.add(tube);
+     const outer=new T.Mesh(new T.TubeGeometry(curve,14,activeFocus&&isFocused?2.6:thin?.80:2.0,5,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?(thin?.12:.22):.03,depthWrite:false}));group.add(outer);
      if(link.kind==="relationship"){const particles=[0,1].map(()=>{const p=new T.Mesh(new T.SphereGeometry(1.8,8,6),new T.MeshBasicMaterial({color:0xdff8ff}));p.visible=false;group.add(p);return p;});motions.push({curve,particles,source:a.node,target:b.node});}
     }
    }
@@ -186,7 +189,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
   }).catch(()=>{if(!disposed){failed=true;cleanup();setStatus("unavailable");}});
   return()=>{disposed=true;saveCamera(previousKey);cleanup();};
  },[retry,viewPositions]);
- useEffect(()=>{controller.current?.paint(view);},[view]);
+ useEffect(()=>{controller.current?.paint(view);},[view,focusId]);
  // Labels mount after WebGL ready. A repaint makes the first projected targets visible.
  useEffect(()=>{if(status==="ready")controller.current?.paint(latest.current);},[status]);
  useEffect(()=>{
@@ -209,6 +212,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     <div ref={host} className={"nexus-canvas "+(!orbit?"nexus-orbit-off":"")} role="region" aria-label="360 degree interactive Command Nexus" data-testid="nexus-canvas"/>
     <div className="nexus-stage-hud" aria-hidden="true"><span>{shownScene.nodes.length} nodes</span><i>·</i><span>{shownScene.links.length} links</span><i>·</i><span>{preset.toUpperCase()}</span></div>
     {inspector}
+    {minimap}
     <span className="nexus-reticle-bl" aria-hidden="true"/>
     <span className="nexus-reticle-br" aria-hidden="true"/>
     {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={n.name+" · "+stateLabels[n.state]} aria-label={"Enter "+n.name} onFocus={()=>preview.current?.(n.id)} onPointerEnter={e=>{if(e.pointerType!=="touch")preview.current?.(n.id);}} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}

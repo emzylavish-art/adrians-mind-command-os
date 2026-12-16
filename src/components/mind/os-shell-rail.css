@@ -115,6 +115,10 @@
   color: #93c5fd;
 }
 
+.os-shell-theme-label {
+  text-transform: capitalize;
+}
+
 .os-shell-clock {
   font-size: 10px;
   font-weight: 600;
@@ -125,6 +129,29 @@
   border-radius: 999px;
   border: 1px solid rgba(148, 163, 255, 0.2);
   background: rgba(15, 23, 42, 0.55);
+}
+
+html[data-adrian-theme="daylight"] .os-shell-rail {
+  background: rgba(255, 255, 255, 0.92);
+  border-bottom-color: rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+html[data-adrian-theme="daylight"] .os-shell-link {
+  color: #475569;
+}
+
+html[data-adrian-theme="daylight"] .os-shell-link[data-active="true"] {
+  color: #0f172a;
+  background: rgba(14, 165, 233, 0.14);
+  border-color: rgba(14, 165, 233, 0.45);
+}
+
+html[data-adrian-theme="daylight"] .os-shell-cmdk,
+html[data-adrian-theme="daylight"] .os-shell-clock {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #0f172a;
 }
 
 @media (max-width: 640px) {

@@ -27,12 +27,18 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { NEXUS_JUMP_EVENT, OPEN_COMMAND_PALETTE_EVENT } from "./os-shell-events";
+import {
+  applyOsTheme,
+  FRONTIER_TAB_EVENT,
+  NEXUS_JUMP_EVENT,
+  OPEN_COMMAND_PALETTE_EVENT,
+  type OsThemeMode,
+} from "./os-shell-events";
 import "./os-command-palette.css";
 
 type PaletteItem = {
   id: string;
-  group: "Navigate" | "Command Nexus Worlds" | "System Controls";
+  group: "Recent" | "Navigate" | "Frontier Lab Tabs" | "Command Nexus Worlds" | "Themes & System";
   label: string;
   subtitle: string;
   keywords: string;
@@ -40,6 +46,8 @@ type PaletteItem = {
   Icon: LucideIcon;
   run: () => void;
 };
+
+const RECENT_KEY = "adrian:palette-recent-ids";
 
 export function OsCommandPalette() {
   const navigate = useNavigate();
@@ -64,15 +72,40 @@ export function OsCommandPalette() {
     [navigate],
   );
 
+  const jumpToFrontierTab = useCallback(
+    (tabId: string) => {
+      try {
+        sessionStorage.setItem("adrian:frontier-jump-tab", tabId);
+      } catch {
+        // storage unavailable
+      }
+      if (window.location.pathname === "/frontier") {
+        window.dispatchEvent(new CustomEvent(FRONTIER_TAB_EVENT, { detail: { tab: tabId } }));
+      } else {
+        void navigate({ to: "/frontier" });
+      }
+    },
+    [navigate],
+  );
+
+  const setTheme = useCallback((mode: OsThemeMode) => {
+    applyOsTheme(mode);
+  }, []);
+
   const items = useMemo<PaletteItem[]>(
     () => [
       { id: "nav-chat", group: "Navigate", label: "Command Chat", subtitle: "Primary dual-mode EVE workbench", keywords: "home chat command eve", shortcut: "G C", Icon: MessageSquare, run: () => void navigate({ to: "/" }) },
-      { id: "nav-dash", group: "Navigate", label: "Command Nexus", subtitle: "3D spatial topology, analytics & telemetry", keywords: "dashboard nexus 3d topology", shortcut: "G N", Icon: LayoutDashboard, run: () => void navigate({ to: "/dashboard" }) },
-      { id: "nav-frontier", group: "Navigate", label: "Frontier Observatory", subtitle: "8-tab intelligence lab & Scientific Spine", keywords: "frontier lab scientific spine ltl3 conformal dca", shortcut: "G F", Icon: Zap, run: () => void navigate({ to: "/frontier" }) },
-      { id: "nav-memory", group: "Navigate", label: "Memory Manager", subtitle: "Curated durable notes & policies", keywords: "memory notes knowledge", shortcut: "G M", Icon: Cpu, run: () => void navigate({ to: "/memory" }) },
-      { id: "nav-research", group: "Navigate", label: "Research Hub", subtitle: "Free-first social research references", keywords: "research tools mcp", Icon: Search, run: () => void navigate({ to: "/research" }) },
-      { id: "nav-explore", group: "Navigate", label: "Explore Personas", subtitle: "Browse & customize local persona templates", keywords: "explore personas templates", Icon: Users, run: () => void navigate({ to: "/explore" }) },
+      { id: "nav-dash", group: "Navigate", label: "Command Nexus", subtitle: "3D spatial topology, split deck & telemetry", keywords: "dashboard nexus 3d topology split", shortcut: "G N", Icon: LayoutDashboard, run: () => void navigate({ to: "/dashboard" }) },
+      { id: "nav-frontier", group: "Navigate", label: "Frontier Observatory", subtitle: "11-tab intelligence lab & Scientific Spine", keywords: "frontier lab scientific spine ltl3 conformal dca", shortcut: "G F", Icon: Zap, run: () => void navigate({ to: "/frontier" }) },
+      { id: "nav-memory", group: "Navigate", label: "Memory Manager", subtitle: "Contradiction resolver & RAW-LOCK durability", keywords: "memory notes knowledge contradiction", shortcut: "G M", Icon: Cpu, run: () => void navigate({ to: "/memory" }) },
+      { id: "nav-research", group: "Navigate", label: "Research Desk", subtitle: "Filterable references, reading queue & citations", keywords: "research tools mcp citations", Icon: Search, run: () => void navigate({ to: "/research" }) },
+      { id: "nav-explore", group: "Navigate", label: "Explore Personas", subtitle: "Browse, filter & compare local persona templates", keywords: "explore personas templates compare", Icon: Users, run: () => void navigate({ to: "/explore" }) },
       { id: "nav-gpt", group: "Navigate", label: "GPT Wrapper", subtitle: "Embedded workspace backup surface", keywords: "gpt wrapper", Icon: Compass, run: () => void navigate({ to: "/gpt-wrapper", search: { workspace: undefined } }) },
+
+      { id: "fr-workflows", group: "Frontier Lab Tabs", label: "Workflows DAG Builder", subtitle: "Interactive node graph with live LTL₃ dry-run", keywords: "workflow dag pipeline ltl3", Icon: Layers3, run: () => jumpToFrontierTab("workflows") },
+      { id: "fr-arena", group: "Frontier Lab Tabs", label: "Multi-Model Arena", subtitle: "BH-FDR statistical tie-break & eval scoring", keywords: "arena model compare fdr", Icon: ChartNoAxesCombined, run: () => jumpToFrontierTab("arena") },
+      { id: "fr-sovereignty", group: "Frontier Lab Tabs", label: "Sovereignty, Daily Brief & Backup", subtitle: "Flow map, Local-Only locks, TTS brief & AES-GCM", keywords: "sovereignty privacy brief backup tts encrypt", Icon: ShieldAlert, run: () => jumpToFrontierTab("sovereignty") },
+      { id: "fr-science", group: "Frontier Lab Tabs", label: "Scientific Spine Benchmarks", subtitle: "LTL₃, Causal Replay, Active Inference, ACI, DCA", keywords: "science spine ltl3 conformal aci dca", Icon: Sparkles, run: () => jumpToFrontierTab("science") },
 
       { id: "w-agents", group: "Command Nexus Worlds", label: "Agents World", subtitle: "Inspect queued, running & Paperclip agents", keywords: "world agents paperclip runs", Icon: Bot, run: () => jumpToWorld("agents") },
       { id: "w-models", group: "Command Nexus Worlds", label: "Models World", subtitle: "Configured providers & tier routing", keywords: "world models providers llm", Icon: BrainCircuit, run: () => jumpToWorld("models") },
@@ -91,11 +124,38 @@ export function OsCommandPalette() {
       { id: "w-controls", group: "Command Nexus Worlds", label: "Controls & Safety World", subtitle: "Emergency halt & guardrails", keywords: "world controls safety halt", Icon: ShieldAlert, run: () => jumpToWorld("controls") },
 
       {
+        id: "theme-obsidian",
+        group: "Themes & System",
+        label: "Theme: Obsidian Deep",
+        subtitle: "Rich space-black obsidian glass with cyan/violet accents",
+        keywords: "theme obsidian dark default",
+        Icon: Sparkles,
+        run: () => setTheme("obsidian"),
+      },
+      {
+        id: "theme-graphite",
+        group: "Themes & System",
+        label: "Theme: Graphite Studio",
+        subtitle: "Warm slate zinc workspace (Linear / Cursor inspired)",
+        keywords: "theme graphite zinc dark slate",
+        Icon: Contrast,
+        run: () => setTheme("graphite"),
+      },
+      {
+        id: "theme-daylight",
+        group: "Themes & System",
+        label: "Theme: Titanium Daylight",
+        subtitle: "High-legibility crisp light mode across OS shells",
+        keywords: "theme daylight light mode crisp",
+        Icon: Contrast,
+        run: () => setTheme("daylight"),
+      },
+      {
         id: "sys-contrast",
-        group: "System Controls",
+        group: "Themes & System",
         label: "Toggle High-Contrast HUD",
-        subtitle: "Switch between obsidian glass & crisp daylight contrast",
-        keywords: "contrast theme high daylight accessibility",
+        subtitle: "Boost borders & typography legibility",
+        keywords: "contrast high accessibility",
         Icon: Contrast,
         run: () => {
           const root = document.documentElement;
@@ -104,7 +164,7 @@ export function OsCommandPalette() {
       },
       {
         id: "sys-motion",
-        group: "System Controls",
+        group: "Themes & System",
         label: "Toggle Reduced Motion",
         subtitle: "Pause decorative orbits, pulses & smooth transitions",
         keywords: "motion reduce calm accessibility",
@@ -115,12 +175,45 @@ export function OsCommandPalette() {
         },
       },
     ],
-    [navigate, jumpToWorld],
+    [navigate, jumpToWorld, jumpToFrontierTab, setTheme],
   );
+
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    try {
+      const raw = sessionStorage.getItem(RECENT_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setRecentIds(parsed.filter((v): v is string => typeof v === "string").slice(0, 4));
+      }
+    } catch {
+      // storage unavailable
+    }
+  }, [open]);
+
+  const recordRun = useCallback((item: PaletteItem) => {
+    try {
+      const next = [item.id, ...recentIds.filter((id) => id !== item.id)].slice(0, 4);
+      sessionStorage.setItem(RECENT_KEY, JSON.stringify(next));
+      setRecentIds(next);
+    } catch {
+      // storage unavailable
+    }
+    setOpen(false);
+    setQuery("");
+    item.run();
+  }, [recentIds]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return items;
+    if (!q) {
+      const recents = recentIds
+        .map((id) => items.find((i) => i.id === id))
+        .filter((i): i is PaletteItem => Boolean(i))
+        .map((i) => ({ ...i, id: `recent:${i.id}`, group: "Recent" as const }));
+      return [...recents, ...items];
+    }
     return items.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
@@ -128,7 +221,7 @@ export function OsCommandPalette() {
         item.keywords.includes(q) ||
         item.group.toLowerCase().includes(q),
     );
-  }, [items, query]);
+  }, [items, query, recentIds]);
 
   useEffect(() => {
     setSelected(0);
@@ -153,10 +246,7 @@ export function OsCommandPalette() {
         setSelected((idx) => (filtered.length ? (idx - 1 + filtered.length) % filtered.length : 0));
       } else if (event.key === "Enter" && filtered[selected]) {
         event.preventDefault();
-        const item = filtered[selected];
-        setOpen(false);
-        setQuery("");
-        item.run();
+        recordRun(filtered[selected]);
       }
     };
     const onOpen = () => setOpen(true);
@@ -166,7 +256,7 @@ export function OsCommandPalette() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpen);
     };
-  }, [open, filtered, selected]);
+  }, [open, filtered, selected, recordRun]);
 
   useEffect(() => {
     if (open) {
@@ -176,7 +266,7 @@ export function OsCommandPalette() {
 
   if (!open) return null;
 
-  const groups: PaletteItem["group"][] = ["Navigate", "Command Nexus Worlds", "System Controls"];
+  const groups: PaletteItem["group"][] = ["Recent", "Navigate", "Frontier Lab Tabs", "Command Nexus Worlds", "Themes & System"];
 
   return (
     <div
@@ -199,7 +289,7 @@ export function OsCommandPalette() {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a route, Nexus world, or system control…"
+            placeholder="Jump to any route, Frontier lab tab, Nexus world, or theme…"
             aria-label="Search commands"
             maxLength={100}
           />
@@ -228,11 +318,7 @@ export function OsCommandPalette() {
                         className="os-cmd-item"
                         data-active={active ? "true" : "false"}
                         onMouseEnter={() => setSelected(globalIdx)}
-                        onClick={() => {
-                          setOpen(false);
-                          setQuery("");
-                          item.run();
-                        }}
+                        onClick={() => recordRun(item)}
                       >
                         <span className="os-cmd-icon">
                           <Icon size={15} aria-hidden="true" />
