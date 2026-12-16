@@ -65,23 +65,46 @@ export function FrontierObservatory({
   ownerId?: string | null;
 }) {
   const [tab, setTab] = useState<TabId>("signals");
+  const selectTab = (next: TabId) => {
+    setTab(next);
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", next);
+        window.history.replaceState(null, "", url.toString());
+      } catch {
+        // history unavailable
+      }
+    }
+  };
   useEffect(() => {
     const valid = new Set<string>(TABS.map((t) => t.id));
     try {
+      const fromUrl = new URLSearchParams(window.location.search).get("tab");
       const queued = sessionStorage.getItem("adrian:frontier-jump-tab");
       if (queued && valid.has(queued)) {
         sessionStorage.removeItem("adrian:frontier-jump-tab");
-        setTab(queued as TabId);
+        selectTab(queued as TabId);
+      } else if (fromUrl && valid.has(fromUrl)) {
+        setTab(fromUrl as TabId);
       }
     } catch {
-      // storage unavailable
+      // storage/history unavailable
     }
     const onTab = (e: Event) => {
       const next = (e as CustomEvent<{ tab?: string }>).detail?.tab;
-      if (next && valid.has(next)) setTab(next as TabId);
+      if (next && valid.has(next)) selectTab(next as TabId);
+    };
+    const onPopState = () => {
+      const fromUrl = new URLSearchParams(window.location.search).get("tab");
+      if (fromUrl && valid.has(fromUrl)) setTab(fromUrl as TabId);
     };
     window.addEventListener(FRONTIER_TAB_EVENT, onTab);
-    return () => window.removeEventListener(FRONTIER_TAB_EVENT, onTab);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener(FRONTIER_TAB_EVENT, onTab);
+      window.removeEventListener("popstate", onPopState);
+    };
   }, []);
   const [capturedNow] = useState(() => new Date().toISOString());
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -183,6 +206,39 @@ export function FrontierObservatory({
     setPausedScheduleIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   };
 
+  const exportSnapshotJson = () => {
+    const payload = {
+      schema: "adrians-mind-frontier-snapshot/v1",
+      capturedAt: capturedNow,
+      activeTab: tab,
+      graphStats: snapshot.graph.stats,
+      twin: {
+        horizonHours,
+        baselineRisk: twin.baseline.riskScore,
+        counterfactualRisk: twin.counterfactual.riskScore,
+        deltaRisk: twin.delta.riskScore,
+      },
+      signals: rankedSignals.visible.map((s) => ({
+        id: s.id,
+        severity: s.severity,
+        category: s.category,
+        title: s.title,
+        compositeScore: s.score.composite,
+      })),
+      suppressedSignalCount: rankedSignals.suppressedCount,
+      forecastCount: forecasts.length,
+      timelineTotalMatched: snapshot.timeline.totalMatched,
+      causalChainCount: snapshot.timeline.causalGroups.length,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `adrian-frontier-${capturedNow.slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
       <OsShellRail active="frontier" />
@@ -194,7 +250,15 @@ export function FrontierObservatory({
             Local knowledge graph, digital twin, blueprints, decision council, hybrid search, contradictions, evals, and encrypted backup. Temporary chats excluded; secrets redacted.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={exportSnapshotJson}
+            data-testid="frontier-export-json"
+            className="inline-flex min-h-10 items-center rounded-xl border border-sky-400/35 bg-sky-500/10 px-3 text-xs font-medium text-sky-200 hover:bg-sky-500/20"
+          >
+            Export JSON
+          </button>
           <Link to="/dashboard" className="inline-flex min-h-10 items-center rounded-xl border border-line px-3 text-xs hover:bg-white/5">Command Nexus</Link>
           <Link to="/" className="inline-flex min-h-10 items-center rounded-xl border border-line px-3 text-xs hover:bg-white/5">Back to Chat</Link>
         </div>
@@ -209,14 +273,33 @@ export function FrontierObservatory({
 
       <FrontierBriefBanner snapshot={snapshot} />
 
-      <div role="tablist" aria-label="Frontier views" className="flex flex-wrap gap-1 border-b border-line pb-2">
+      <div
+        role="tablist"
+        aria-label="Frontier views"
+        className="flex flex-wrap gap-1 border-b border-line pb-2"
+        onKeyDown={(e) => {
+          const idx = TABS.findIndex((t) => t.id === tab);
+          let nextId: TabId | null = null;
+          if (e.key === "ArrowRight") nextId = TABS[(idx + 1) % TABS.length].id;
+          else if (e.key === "ArrowLeft") nextId = TABS[(idx - 1 + TABS.length) % TABS.length].id;
+          else if (e.key === "Home") nextId = TABS[0].id;
+          else if (e.key === "End") nextId = TABS[TABS.length - 1].id;
+          if (nextId) {
+            e.preventDefault();
+            selectTab(nextId);
+            requestAnimationFrame(() => document.getElementById(`frontier-tab-${nextId}`)?.focus());
+          }
+        }}
+      >
         {TABS.map((t) => (
           <button
             key={t.id}
+            id={`frontier-tab-${t.id}`}
             role="tab"
             type="button"
+            tabIndex={tab === t.id ? 0 : -1}
             aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => selectTab(t.id)}
             className={`min-h-10 rounded-panel px-3 text-xs font-medium transition ${
               tab === t.id ? "bg-white/10 text-fg ring-1 ring-line" : "text-muted hover:bg-white/5 hover:text-fg"
             }`}

@@ -262,7 +262,7 @@ function json(body: unknown, status = 200, retryAfter?: string) {
   const responseBody = record?.ok === false ? { ...record, code: turnErrorCode(record.code, status) } : body;
   return new Response(JSON.stringify(responseBody), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store", "x-mind-primary-dispatched": "0", ...(retryAfter ? { "retry-after": retryAfter } : {}) },
+    headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-mind-primary-dispatched": "0", ...(retryAfter ? { "retry-after": retryAfter } : {}) },
   });
 }
 
@@ -292,7 +292,7 @@ function logicSse(input: {
   };
   const body = `event: delta\ndata: ${JSON.stringify({ text: input.text })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
   return new Response(body, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+    headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 }
 
@@ -510,7 +510,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const result=await readAuthorizedNativeConnector(userId,nativeRead,scope.workspaceId,request.signal,()=>{if(!anyDispatched)markDispatched();});
     if(!result.ok)return json({ok:false,provider:label,error:result.text},409);
     const done={text:result.text,provider:label,model:label+" API",usage:null,usedIds:[],requestId:null};
-    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store"}});
+    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store","x-content-type-options":"nosniff"}});
   }
   const savedRead=typeof body.text==="string"&&!sanitizeAttachments(body.images).length?savedReadIntent(body.text):null;
   if(savedRead){
@@ -521,7 +521,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const result=await runAuthorizedSavedRead(userId,savedRead,request.signal,()=>{if(!anyDispatched)markDispatched();});
     if(!result.ok)return json({ok:false,provider:result.label,error:result.text},409);
     const done={text:result.text,provider:result.label,model:"Saved connector",usage:null,usedIds:[],requestId:null};
-    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store"}});
+    return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store","x-content-type-options":"nosniff"}});
   }
   const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL;
   const { githubAction, recordGithubTokenRefusal, runGithubAction } = await import("./github-turn.ts");
@@ -537,7 +537,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       markDispatched();
       const result = await runGithubAction(action, grant.token, request.signal);
       const done = { ...result, model: "GitHub API", provider: "GitHub", usage: null, usedIds: [] };
-      return new Response("event: delta\ndata: " + JSON.stringify({text: result.text}) + "\n\nevent: done\ndata: " + JSON.stringify(done) + "\n\n", { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+      return new Response("event: delta\ndata: " + JSON.stringify({text: result.text}) + "\n\nevent: done\ndata: " + JSON.stringify(done) + "\n\n", { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     } catch (error) {
       await recordGithubTokenRefusal(userId, error).catch(() => undefined);
       const detail = error instanceof Error && /^(GitHub|Reconnect GitHub)/.test(error.message) ? error.message : "GitHub's response could not be verified.";
@@ -562,7 +562,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       markDispatched();
       const done = { text: local, model: "adrian-local", provider: "Adrian", usage: null, usedIds: [], requestId: null };
       const stream = `event: delta\ndata: ${JSON.stringify({ text: local })}\n\nevent: done\ndata: ${JSON.stringify(done)}\n\n`;
-      return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+      return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     }
   }
   if (body.freeOnly !== undefined && typeof body.freeOnly !== "boolean") return json({ ok: false, error: "Invalid free-only setting. Nothing was sent." }, 400);

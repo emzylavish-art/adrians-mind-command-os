@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Compass, Cpu, LayoutDashboard, MessageSquare, Palette, Search, Users, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
-import { applyOsTheme, openOsCommandPalette, readOsTheme, type OsThemeMode } from "./os-shell-events";
+import { applyOsTheme, openOsCommandPalette, OS_THEME_EVENT, OS_THEME_KEY, readOsTheme, type OsThemeMode } from "./os-shell-events";
 import "./os-shell-rail.css";
 
 const THEME_ORDER: OsThemeMode[] = ["obsidian", "graphite", "daylight"];
@@ -17,16 +17,21 @@ const ITEMS: Array<{
   key: OsRouteKey;
   to: "/" | "/dashboard" | "/frontier" | "/memory" | "/research" | "/personas" | "/explore";
   label: string;
+  shortcut: string;
   Icon: typeof LayoutDashboard;
 }> = [
-  { key: "chat", to: "/", label: "Command", Icon: MessageSquare },
-  { key: "dashboard", to: "/dashboard", label: "Nexus", Icon: LayoutDashboard },
-  { key: "frontier", to: "/frontier", label: "Frontier", Icon: Zap },
-  { key: "memory", to: "/memory", label: "Memory", Icon: Cpu },
-  { key: "research", to: "/research", label: "Research", Icon: Search },
-  { key: "personas", to: "/personas", label: "Personas", Icon: Users },
-  { key: "explore", to: "/explore", label: "Explore", Icon: Compass },
+  { key: "chat", to: "/", label: "Command", shortcut: "G C", Icon: MessageSquare },
+  { key: "dashboard", to: "/dashboard", label: "Nexus", shortcut: "G N", Icon: LayoutDashboard },
+  { key: "frontier", to: "/frontier", label: "Frontier", shortcut: "G F", Icon: Zap },
+  { key: "memory", to: "/memory", label: "Memory", shortcut: "G M", Icon: Cpu },
+  { key: "research", to: "/research", label: "Research", shortcut: "G R", Icon: Search },
+  { key: "personas", to: "/personas", label: "Personas", shortcut: "G P", Icon: Users },
+  { key: "explore", to: "/explore", label: "Explore", shortcut: "G E", Icon: Compass },
 ];
+
+function formatUtcClock(date: Date = new Date()): string {
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" }) + " UTC";
+}
 
 export function OsShellRail({ active }: { active: OsRouteKey }) {
   const [clock, setClock] = useState("");
@@ -35,13 +40,23 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
     const saved = readOsTheme();
     setTheme(saved);
     applyOsTheme(saved);
-    const format = () => {
-      const now = new Date();
-      setClock(now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) + " UTC");
+    const onTheme = (e: Event) => {
+      const next = (e as CustomEvent<{ theme?: OsThemeMode }>).detail?.theme;
+      if (next === "obsidian" || next === "graphite" || next === "daylight") setTheme(next);
     };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === OS_THEME_KEY) setTheme(readOsTheme());
+    };
+    const format = () => setClock(formatUtcClock());
     format();
     const id = window.setInterval(format, 30_000);
-    return () => window.clearInterval(id);
+    window.addEventListener(OS_THEME_EVENT, onTheme);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener(OS_THEME_EVENT, onTheme);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   const cycleTheme = () => {
@@ -58,7 +73,7 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
         <span className="os-shell-ver">OS</span>
       </div>
       <div className="os-shell-links" role="list">
-        {ITEMS.map(({ key, to, label, Icon }) => {
+        {ITEMS.map(({ key, to, label, shortcut, Icon }) => {
           const isCurrent = key === active;
           return (
             <Link
@@ -66,6 +81,7 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
               to={to}
               role="listitem"
               aria-current={isCurrent ? "page" : undefined}
+              title={`${label} (${shortcut})`}
               className="os-shell-link"
               data-active={isCurrent ? "true" : "false"}
               data-testid={`os-rail-${key}`}
