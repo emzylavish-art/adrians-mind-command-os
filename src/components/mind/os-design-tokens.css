@@ -210,6 +210,70 @@ html[data-adrian-theme="daylight"] .os-hero-pill {
   background: rgba(255, 255, 255, 0.9);
 }
 
+/* Theme-adaptive Frontier surface background */
+.os-frontier-bg {
+  background:
+    radial-gradient(ellipse 70% 40% at 50% -8%, rgba(99, 102, 241, 0.22), transparent 65%),
+    radial-gradient(ellipse 45% 35% at 10% 20%, rgba(56, 189, 248, 0.12), transparent 60%),
+    #050814;
+}
+
+html[data-adrian-theme="graphite"] .os-frontier-bg {
+  background:
+    radial-gradient(ellipse 70% 40% at 50% -8%, rgba(255, 255, 255, 0.045), transparent 65%),
+    #0d0e11;
+}
+
+html[data-adrian-theme="daylight"] .os-frontier-bg {
+  background:
+    radial-gradient(ellipse 65% 45% at 85% -8%, rgba(99, 102, 241, 0.10), transparent 58%),
+    radial-gradient(ellipse 50% 40% at 8% 15%, rgba(14, 165, 233, 0.08), transparent 55%),
+    #eef2f8;
+}
+
+html[data-adrian-theme="daylight"] .os-skeleton {
+  background: linear-gradient(90deg, rgba(203, 213, 225, 0.55) 0%, rgba(226, 232, 240, 0.9) 50%, rgba(203, 213, 225, 0.55) 100%);
+  background-size: 220% 100%;
+}
+
+/* High-contrast Titanium Daylight overrides for Frontier / OS accent text & badges */
+html[data-adrian-theme="daylight"] .text-sky-200,
+html[data-adrian-theme="daylight"] .text-sky-300,
+html[data-adrian-theme="daylight"] .text-cyan-200,
+html[data-adrian-theme="daylight"] .text-cyan-300 {
+  color: #0369a1 !important;
+}
+
+html[data-adrian-theme="daylight"] .text-emerald-200,
+html[data-adrian-theme="daylight"] .text-emerald-300 {
+  color: #047857 !important;
+}
+
+html[data-adrian-theme="daylight"] .text-amber-200,
+html[data-adrian-theme="daylight"] .text-amber-300 {
+  color: #b45309 !important;
+}
+
+html[data-adrian-theme="daylight"] .text-violet-100,
+html[data-adrian-theme="daylight"] .text-violet-200,
+html[data-adrian-theme="daylight"] .text-violet-300,
+html[data-adrian-theme="daylight"] .text-indigo-200 {
+  color: #5b21b6 !important;
+}
+
+html[data-adrian-theme="daylight"] .text-rose-200,
+html[data-adrian-theme="daylight"] .text-rose-300 {
+  color: #be123c !important;
+}
+
+html[data-adrian-theme="daylight"] .bg-rose-950\/35 {
+  background-color: rgba(254, 226, 226, 0.72) !important;
+}
+
+html[data-adrian-theme="daylight"] .border-white\/15 {
+  border-color: rgba(15, 23, 42, 0.2) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .os-skeleton { animation: none; }
   .os-glass-card, .os-hero-pill { transition: none; }

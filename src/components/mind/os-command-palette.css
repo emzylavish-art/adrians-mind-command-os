@@ -154,6 +154,83 @@
   color: #94a3b8;
 }
 
+html[data-adrian-theme="graphite"] .os-cmd-dialog {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: linear-gradient(155deg, rgba(24, 26, 32, 0.98), rgba(13, 14, 17, 0.99));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 32px 84px rgba(0, 0, 0, 0.72);
+}
+
+html[data-adrian-theme="graphite"] .os-cmd-foot {
+  background: rgba(15, 16, 20, 0.9);
+  border-top-color: rgba(255, 255, 255, 0.1);
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-backdrop {
+  background: rgba(15, 23, 42, 0.35);
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-dialog {
+  border-color: rgba(15, 23, 42, 0.16);
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 28px 72px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.7);
+  color: #0f172a;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-search {
+  border-bottom-color: rgba(15, 23, 42, 0.12);
+  color: #0284c7;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-search input {
+  color: #0f172a;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-search input::placeholder {
+  color: #64748b;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-search kbd,
+html[data-adrian-theme="daylight"] .os-cmd-kbd {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #334155;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-group-label {
+  color: #0369a1;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-item {
+  color: #0f172a;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-item[data-active="true"],
+html[data-adrian-theme="daylight"] .os-cmd-item:hover {
+  background: linear-gradient(120deg, rgba(14, 165, 233, 0.12), rgba(99, 102, 241, 0.12));
+  border-color: rgba(14, 165, 233, 0.38);
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-icon {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0369a1;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-copy strong {
+  color: #0f172a;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-copy small,
+html[data-adrian-theme="daylight"] .os-cmd-empty {
+  color: #475569;
+}
+
+html[data-adrian-theme="daylight"] .os-cmd-foot {
+  background: #f8fafc;
+  border-top-color: rgba(15, 23, 42, 0.1);
+  color: #475569;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .os-cmd-item {
     transition: none;

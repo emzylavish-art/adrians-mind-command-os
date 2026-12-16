@@ -35,27 +35,42 @@ function FrontierPage() {
 
   if (isPending || !ready) {
     return (
-      <main className="min-h-screen bg-bg p-6 text-fg">
-        <Link to="/" className="inline-flex min-h-11 items-center rounded-panel border border-line px-4 text-sm">
-          Back to Chat
-        </Link>
-        <p className="mt-4 text-sm text-muted">Loading local workspace intelligence…</p>
+      <main className="min-h-screen os-frontier-bg p-6 text-fg">
+        <div className="mx-auto max-w-6xl space-y-4">
+          <Link to="/" className="inline-flex min-h-10 items-center rounded-xl border border-line bg-surface px-4 text-xs font-medium">
+            ← Back to Command
+          </Link>
+          <div className="space-y-3" role="status" aria-label="Loading Frontier Intelligence Observatory">
+            <div className="os-skeleton h-12 w-full" />
+            <div className="os-skeleton h-28 w-full" />
+            <div className="grid gap-3 md:grid-cols-3">
+              <div className="os-skeleton h-32" />
+              <div className="os-skeleton h-32" />
+              <div className="os-skeleton h-32" />
+            </div>
+            <p className="text-xs text-muted">Loading local workspace intelligence…</p>
+          </div>
+        </div>
       </main>
     );
   }
 
   if (!user) {
     return (
-      <main className="min-h-screen bg-bg p-6 text-fg">
-        <Link to="/login" className="inline-flex min-h-11 items-center text-accent underline">
-          Sign in to open your Frontier Intelligence Observatory
-        </Link>
+      <main className="min-h-screen os-frontier-bg p-6 text-fg">
+        <div className="mx-auto max-w-3xl os-glass-card p-6 space-y-3">
+          <h1 className="text-lg font-bold">Frontier Intelligence Observatory</h1>
+          <p className="text-sm text-muted">Sign in to inspect your private knowledge graph, Digital Twin, Workflow DAG, Model Arena, and Scientific Spine.</p>
+          <Link to="/login" className="inline-flex min-h-11 items-center text-accent underline text-sm font-medium">
+            Sign in to open your Frontier Intelligence Observatory
+          </Link>
+        </div>
       </main>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(ellipse_70%_40%_at_50%_-8%,rgba(99,102,241,0.22),transparent_65%),radial-gradient(ellipse_45%_35%_at_10%_20%,rgba(56,189,248,0.12),transparent_60%),#050814] text-fg">
+    <main className="min-h-screen os-frontier-bg text-fg">
       <div className="mx-auto max-w-6xl px-4 py-6 md:px-6">
         <FrontierObservatory ws={ws} setWs={setWs} ownerId={user.id} />
       </div>
