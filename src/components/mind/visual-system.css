@@ -894,7 +894,7 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
     padding: 4px 8px !important;
   }
 
-  #mind-workspace .topbar :is(.header-speak-label, button[aria-label="Account menu for Adrian"] > span) {
+  #mind-workspace .topbar :is(.header-speak-label, button[aria-label$=" account menu"] > span) {
     display: none !important;
   }
 }
@@ -1277,4 +1277,62 @@ html[data-theme="light"] #mind-workspace #command-home .masthead {
   font-size: 0.875rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+
+/* Accessibility audit: keep small controls and metadata readable in both themes. */
+html .shell .main-stage select[aria-label="Work project"] {
+  color: var(--mind-copy) !important;
+}
+html .shell .main-stage .workspace-tabs > button {
+  color: var(--mind-copy) !important;
+}
+html .shell .main-stage .mt-2.text-xs,
+html .shell .main-stage li > p {
+  color: var(--mind-muted) !important;
+}
+html .shell .main-stage section[aria-label="Account"] > .mb-2.justify-between.gap-2 > h3,
+html .shell .main-stage section[aria-label="Preferences"] > .mb-2.justify-between.gap-2 > h3,
+html .shell .main-stage section[aria-label="Personalization"] > .mb-2.justify-between.gap-2 > h3 {
+  color: var(--mind-copy) !important;
+}
+html[data-theme="light"] .shell .main-stage button.border-accent.bg-accent.text-accent-ink {
+  background: #e2e8f0 !important;
+  color: #172033 !important;
+  opacity: 1 !important;
+}
+html[data-theme="light"] .shell .main-stage #new-project-button {
+  color: #ffffff !important;
+}
+
+
+/* WCAG 2.2 AA guardrails for controls affected by legacy theme overrides. */
+#mind-workspace [data-account-initial]::before {
+  content: attr(data-account-initial);
+}
+#mind-workspace .text-muted {
+  color: var(--mind-muted) !important;
+  opacity: 1 !important;
+}
+#mind-workspace li:has(> p.text-muted) {
+  opacity: 1 !important;
+}
+#mind-workspace .workspace-tabs > button[aria-pressed="false"] {
+  color: var(--mind-muted) !important;
+  opacity: 1 !important;
+}
+#mind-workspace select[aria-label="Work project"] {
+  color: var(--mind-muted) !important;
+}
+html[data-theme="light"] #mind-workspace .main-stage button.bg-accent,
+html[data-theme="light"] #mind-workspace .main-stage a.bg-accent {
+  background-color: var(--mind-accent) !important;
+  border-color: var(--mind-accent) !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+html[data-theme="light"] #mind-workspace .main-stage button:disabled {
+  color: var(--mind-muted) !important;
+  -webkit-text-fill-color: var(--mind-muted) !important;
+  opacity: 1 !important;
 }

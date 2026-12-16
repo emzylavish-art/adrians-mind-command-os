@@ -15,7 +15,13 @@ const env = {
   TMPDIR: process.env.TMPDIR ?? directory,
   ADRIAN_DATA_DIR: fixtureData,
   XAI_INFERENCE_ENV_FILE: resolve(directory, "no-provider-credentials.env"),
-  VITE_AUTH_ENABLED: process.env.FIXTURE_AUTH_ENABLED === "true" && process.env.FIXTURE_SCRIPT === "scripts/visual/nexus-owner-fixture.mjs" ? "true" : "false", NODE_OPTIONS: "--max-old-space-size=2048",
+  VITE_AUTH_ENABLED: process.env.FIXTURE_AUTH_ENABLED === "true" && ["scripts/visual/nexus-owner-fixture.mjs", "scripts/visual/audit.mjs"].includes(process.env.FIXTURE_SCRIPT ?? "") ? "true" : "false",
+  VISUAL_AUDIT_MODE: process.env.VISUAL_AUDIT_MODE ?? "report",
+  VISUAL_VIEWPORTS: process.env.VISUAL_VIEWPORTS ?? "",
+  VISUAL_FIXTURE_STATES: process.env.VISUAL_FIXTURE_STATES ?? "",
+  VISUAL_POLICY: process.env.VISUAL_POLICY ?? "",
+  VISUAL_BASELINE: process.env.VISUAL_BASELINE ?? "",
+  NODE_OPTIONS: "--max-old-space-size=2048",
 };
 const log = createWriteStream(resolve(directory, "server.log"));
 const server = spawn(process.execPath, ["scripts/with-app-env.mjs", "vite", "dev", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], { env, stdio: ["ignore", "pipe", "pipe"] });

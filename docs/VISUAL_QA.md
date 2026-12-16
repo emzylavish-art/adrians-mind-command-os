@@ -25,8 +25,8 @@ npm run visual:css-debt
 npm run visual:css
 ```
 
-`visual:audit` captures desktop and mobile screenshots after destination and
-theme checks, collects layout and axe evidence, and defaults to report mode.
+`visual:audit` captures desktop, tablet, standard-mobile and narrow-mobile screenshots after destination and
+theme checks, collects layout and axe evidence, and defaults to report mode. The candidate-browser workflow runs an isolated axe sweep across desktop, tablet and narrow-mobile layouts, both themes, and selected synthetic permission/error states.
 Its zero exit is not a visual release guarantee. Explicit release thresholds,
 revision-bound reviewed exceptions, baseline comparisons, and isolated synthetic
 functional states are described in [the verification guide](verification/README.md).

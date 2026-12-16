@@ -121,7 +121,7 @@ try {
   const savedPhoto = await (await context.request.get(photoRead)).json();
   assert.equal(typeof savedPhoto.revision, "string");
   assert.match(savedPhoto.dataUrl, /^data:image\/png;base64,/);
-  const avatar = page.getByRole("button", { name: /^Account menu for/ }).locator("img");
+  const avatar = page.locator('button[aria-controls="account-panel"]').locator("img");
   assert.equal(await avatar.getAttribute("src"), savedPhoto.dataUrl);
   assert.equal((await unrelated.request.get(photoRead)).status(), 409);
   assert.equal((await unrelated.request.post(photoPath, {
@@ -137,7 +137,7 @@ try {
   assert.equal(secondSignin.status(), 200);
   const secondPage = await second.newPage();
   await secondPage.goto(profilePath, { waitUntil: "domcontentloaded" });
-  assert.equal(await secondPage.getByRole("button", { name: /^Account menu for/ }).locator("img").getAttribute("src"), savedPhoto.dataUrl);
+  assert.equal(await secondPage.locator('button[aria-controls="account-panel"]').locator("img").getAttribute("src"), savedPhoto.dataUrl);
   secondPage.once("dialog", dialog => void dialog.accept());
   await secondPage.getByRole("button", { name: "Remove account photo" }).click();
   await secondPage.getByText("Account photo removed.", { exact: true }).waitFor();

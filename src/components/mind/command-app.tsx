@@ -792,7 +792,7 @@ export function CommandApp() {
 function CommandSession({ account, accountPending }: { account: ReturnType<typeof useCurrentUserState>["user"]; accountPending: boolean }) {
   const preferenceStorage = useAccountPreferences();
   const profilePhoto = useAccountPhoto(account?.isDevFallback ? null : account?.id ?? null);
-  const accountPhotoUrl = profilePhoto.photo?.dataUrl ?? account?.profileImageUrl;
+  const accountPhotoUrl = profilePhoto.photo ? profilePhoto.photo.dataUrl : account?.profileImageUrl;
   const interfaceSettings = useInterfaceSettings();
   const [dictationPrefs, setDictationPrefs] = useState(defaultVoicePreferences);
   const dictationPrefsRef = useRef(dictationPrefs);
@@ -7071,7 +7071,7 @@ ${message.content}`;
         </div>
       </aside>
 
-      <WorkspaceDivider collapsed={railCollapsed} />
+      <div role="region" aria-label="Workspace layout controls" className="contents"><WorkspaceDivider collapsed={railCollapsed} /></div>
       <main ref={pinMainColumn} className="main-stage page-enter flex min-h-0 min-w-0 flex-1 flex-col" inert={navOpen}>
         <h1 className="sr-only">Adrian’s Mind OS</h1>
         <header className="topbar flex flex-nowrap items-center gap-2 px-3 py-3 md:gap-3 md:px-5" ref={(node) => { if (view !== "chat" && view !== "command") node?.style.setProperty("overflow", "visible", "important"); else node?.style.removeProperty("overflow"); }}>
@@ -7386,9 +7386,10 @@ ${message.content}`;
           <button
             type="button"
             className="flex h-11 min-h-11 items-center gap-2 rounded-full border border-line px-2"
-            aria-label={`Account menu for ${accountLabel}`}
             aria-expanded={accountOpen}
+            aria-label={`Account menu for ${accountLabel}`}
             aria-controls="account-panel"
+            aria-haspopup="dialog"
             onClick={(event) => {
               const next = !accountOpen;
               closeMenus("account");
@@ -7396,7 +7397,7 @@ ${message.content}`;
               setAccountOpen(next);
             }}
           >
-            {accountPhotoUrl ? <img src={accountPhotoUrl} alt="" width={32} height={32} className="size-8 rounded-full object-cover" /> : <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-surface-2 font-semibold">{accountLabel.slice(0, 1).toUpperCase()}</span>}
+            {accountPhotoUrl ? <img src={accountPhotoUrl} alt="" width={32} height={32} className="size-8 rounded-full object-cover" /> : <span aria-hidden="true" data-account-initial={accountLabel.slice(0, 1).toUpperCase()} className="grid size-8 place-items-center rounded-full bg-surface-2 font-semibold"></span>}
             <span className="hidden max-w-32 truncate text-sm md:inline">{accountLabel}</span>
           </button>
         </header>
@@ -9232,7 +9233,7 @@ ${message.content}`;
                   { id: "build", label: "Build", detail: "Adrian Build workspace. A task edits files only when a hosted worker is configured or a paired computer is connected.", mark: "/brand/marks/build.png", open: () => setView("build") },
                   { id: "explore", label: "Explore", detail: "Filter local templates, save one, then open it in Chat.", mark: "/brand/marks/explore.png", open: () => window.location.assign("/explore") },
                   { id: "dashboard", label: "Dashboard", detail: "Opens the workspace map inside this app.", mark: "/brand/marks/activity.png", open: () => setView("dashboard") },
-                  { id: "research", label: "Research", detail: "Opens the free-first research website.", mark: "/brand/marks/research.png", open: () => window.location.assign("/research") },
+                  { id: "research-website", label: "Research website", detail: "Opens the free-first research website.", mark: "/brand/marks/research.png", open: () => window.location.assign("/research") },
                   { id: "social", label: "Adrian Social", detail: "Open accounts, drafts, and service controls.", mark: "/apps/social/assets/mark.jpg", open: openSocial },
                   { id: "gpt-wrapper", label: "GPT wrapper", detail: "Check the signed-in browser bridge and its reported model.", mark: "/brand/marks/gpt-wrapper.svg", open: () => window.location.assign("/gpt-wrapper") },
                   ].filter((item) => helpQuery.toLowerCase().trim().split(/\s+/).every((word) => `${item.label} ${item.detail}`.toLowerCase().includes(word)));

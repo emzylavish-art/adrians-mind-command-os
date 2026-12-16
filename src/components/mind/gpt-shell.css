@@ -122,12 +122,12 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
   .topbar > button[aria-label="Alerts"] {
     display: grid !important;
   }
-  .topbar > button[aria-label="Account menu"] {
+  .topbar > button[aria-label$=" account menu"] {
     display: flex !important;
     margin-left: auto !important;
     padding-inline: 0.35rem !important;
   }
-  .topbar > button[aria-label="Account menu"] span {
+  .topbar > button[aria-label$=" account menu"] span {
     display: none !important;
   }
   nav[aria-label="Primary"] {
@@ -3754,4 +3754,45 @@ html[data-theme="light"] .main-stage .gpt-home form .composer-toolbar button svg
 html[data-theme="light"] .main-stage .gpt-home form button:not(.queue-add, .queue-view) svg {
   color: #0f172a !important;
   stroke: #0f172a !important;
+}
+
+/* Evidence-backed accessibility corrections from the isolated 1440/768/320px axe sweep. */
+html[data-theme="light"] body #root .shell button[aria-pressed="true"].bg-accent.text-accent-ink:not(#new-project-button) {
+  color: #111827 !important;
+  -webkit-text-fill-color: #111827 !important;
+  background-color: #e4e9f1 !important;
+}
+html[data-theme="light"] body #root .shell #new-project-button {
+  background-color: #5b46ac !important;
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+}
+html[data-theme="light"] body #root .shell select[aria-label="Work project"] {
+  color: #111827 !important;
+  -webkit-text-fill-color: #111827 !important;
+}
+html[data-theme="light"] body #root .shell button.text-muted:disabled {
+  color: #3f4652 !important;
+  -webkit-text-fill-color: #3f4652 !important;
+}
+html:not([data-theme="light"]) body #root .shell[data-view="files"] li > p.text-muted {
+  color: #a3aec2 !important;
+}
+html:not([data-theme="light"]) body #root .shell[data-view="research"] .mt-2.text-sm.text-muted {
+  color: #9aa6ba !important;
+}
+body #root .shell summary {
+  min-height: 44px;
+  padding-block: 10px;
+  display: flex;
+  align-items: center;
+}
+body #root .shell .topbar > button[aria-label="Speak"] {
+  min-width: 48px;
+  min-height: 48px;
+}
+body #root .shell[data-view="research"] select {
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
 }

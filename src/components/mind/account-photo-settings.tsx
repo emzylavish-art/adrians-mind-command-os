@@ -35,6 +35,9 @@ export function useAccountPhoto(owner: string | null) {
       const saved = await requestPhoto(owner, controller.signal, changes);
       if (controller.signal.aborted) return false;
       setPhoto(saved);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("adrian:account-photo-updated", { detail: { owner, photo: saved } }));
+      }
       if (changes) setMessage(saved.dataUrl ? "Account photo saved." : "Account photo removed.");
       return true;
     } catch (error) {
@@ -49,6 +52,15 @@ export function useAccountPhoto(owner: string | null) {
         setWorking(false);
       }
     }
+  }, [owner]);
+
+  useEffect(() => {
+    const handle = (event: Event) => {
+      const detail = (event as CustomEvent<{ owner: string; photo: AccountPhoto }>).detail;
+      if (detail?.owner === owner && detail.photo) setPhoto(detail.photo);
+    };
+    window.addEventListener("adrian:account-photo-updated", handle);
+    return () => window.removeEventListener("adrian:account-photo-updated", handle);
   }, [owner]);
 
   useEffect(() => {

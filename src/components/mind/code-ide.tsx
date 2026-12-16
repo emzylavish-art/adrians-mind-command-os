@@ -112,6 +112,8 @@ function HighlightedEditor(props: { path: string; text: string; disabled: boolea
       }),
     });
     viewRef.current = view;
+    view.scrollDOM.tabIndex = 0;
+    view.scrollDOM.setAttribute("aria-label", "Workspace file editor scrolling area");
     const stopObservingTheme = observeCodeEditorTheme(document.documentElement, (light) => {
       view.dispatch({ effects: appearance.reconfigure(codeEditorTheme(light)) });
     });
@@ -263,7 +265,7 @@ export function CodeIde(props: {
       <section>
         <div className="code-ide-tabs" role="tablist" aria-label="Open files">
           {props.tabs.map(({ id, path, workspace, cwd }) => (
-            <div key={id} className="code-ide-tab" title={`${workspace} ${cwd || ""} ${path}`}>
+            <div key={id} className="code-ide-tab" role="presentation" title={`${workspace} ${cwd || ""} ${path}`}>
               <button type="button" role="tab" aria-selected={id === props.selectedId} onClick={() => props.onSelectTab(id)}>
                 {path.split("/").at(-1)}{props.dirty.includes(id) ? " •" : ""}
               </button>

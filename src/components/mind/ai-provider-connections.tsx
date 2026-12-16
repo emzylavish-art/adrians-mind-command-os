@@ -229,13 +229,13 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
       </form>
       <p className="mt-3 text-xs text-muted" role="status">{notice}</p>
       {!loadedOnce && <button type="button" disabled={loading} className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => void load().then((accepted) => { if (accepted) setNotice("Connections refreshed."); }).catch((error) => { if (requests.current.active) setNotice(error.message); })}>Retry refresh</button>}
-      <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Provider categories">
+      <nav className="mt-4 grid w-full min-w-0 grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Provider categories">
         {([
           ["all", "All providers"],
           ["chat", "Chat & Build"],
           ["free", "Free-first"],
           ["attention", "Needs setup"],
-        ] as const).map(([id, text]) => <button key={id} type="button" aria-pressed={providerFilter === id} className={`min-h-11 rounded-panel border px-2 text-xs ${providerFilter === id ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setProviderFilter(id)}>{text}</button>)}
+        ] as const).map(([id, text]) => <button key={id} type="button" aria-pressed={providerFilter === id} className={`w-full min-w-0 min-h-11 whitespace-normal rounded-panel border px-2 text-xs ${providerFilter === id ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setProviderFilter(id)}>{text}</button>)}
       </nav>
       <div className="mt-4 space-y-3">
         {rows.filter((row) => {

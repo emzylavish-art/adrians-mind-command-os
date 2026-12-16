@@ -134,6 +134,37 @@ jobs:
             ${{ runner.temp }}/webkit-layout/*.json
             ${{ runner.temp }}/webkit-layout/server.log
           if-no-files-found: error
+  browser-accessibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+      - run: npm ci
+      - name: Run isolated desktop, tablet and narrow-mobile axe audit
+        run: |
+          export BROWSER_EXECUTABLE_PATH="$(command -v google-chrome)"
+          test -x "$BROWSER_EXECUTABLE_PATH"
+          FIXTURE_SCRIPT=scripts/visual/audit.mjs node scripts/visual/run-c3-fixture.mjs
+          node -e 'const r=require(process.env.VISUAL_ARTIFACT_DIR + "/report.json"); const counts={}; for (const s of r.states) for (const v of s.axe.violations) counts[v.impact]=(counts[v.impact]||0)+v.nodes; console.log(JSON.stringify({states:r.states.length,failures:r.failures.length,axeNodeViolations:counts},null,2));'
+        env:
+          VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/visual-accessibility
+          VISUAL_AUDIT_MODE: report
+          VISUAL_VIEWPORTS: desktop,tablet,mobile,narrow-mobile
+          VISUAL_FIXTURE_STATES: plugins-connected,plugins-permission-denied,build-runtime-unavailable,build-revision-conflict,settings-save-failed,chat-interrupted,agent-blocked
+          FIXTURE_AUTH_ENABLED: "true"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-accessibility-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/visual-accessibility/*
+          if-no-files-found: error
   browser-zoom:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
