@@ -53,6 +53,7 @@ import { MemorySelectionDetails } from "@/components/mind/context-receipt";
 import { updateMemoryMetadata } from "@/lib/mind/memory/maintenance";
 import { selectMemoryContext } from "@/lib/mind/memory/relevant";
 import { SpendingControls } from "@/components/mind/spending-controls";
+import { ResourceSettings } from "@/components/mind/resource-settings";
 import { dismissRecovery, failureKindForAction, recoveryKind, readRecoveries, serializeRecoveries, upsertRecovery, type RecoveryEntry, saveRecovery, closeRecovery } from "@/lib/mind/recovery-inbox";
 import { SurfaceErrorBoundary } from "@/components/mind/surface-error-boundary";
 import { SessionCenter } from "@/components/mind/session-center";
@@ -9275,6 +9276,7 @@ ${message.content}`;
                       ["sessions", "Sessions and security", "Check this sign-in and revoke another device session", () => setSettingsPane("sessions")],
                       ["usage", "Provider usage and spending", "Token receipts, request limits and usage safeguards", () => setSettingsPane("usage")],
                     ] as const : []),
+                      ["resources", "Resource policy", "Control pre-dispatch provider calls, concurrency, tokens and cost estimates", () => setSettingsPane("resources")],
                     ...(!account ? [
                       ["sign-in", "Sign in", "Open your workspace", () => window.location.assign("/login?next=" + encodeURIComponent(loginReturnPath()))],
                       ["sign-up", "Sign up", "Owner email only", () => window.location.assign("/login?mode=sign-up&next=" + encodeURIComponent(loginReturnPath()))],
@@ -9357,6 +9359,7 @@ ${message.content}`;
               {settingsPane === "sessions" && (account ? <SessionCenter key={account.id} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check sessions</Link>)}
               {settingsPane === "usage" && (account ? <SpendingControls ownerId={account.id} usage={ws.usage} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check usage</Link>)}
               {settingsPane === "archived" && <ArchiveSettings chats={ws.chats} ready={ready} onRestore={(id)=>runConversationAction("archive",[id])}/>}
+              {settingsPane === "resources" && <ResourceSettings key={account?.id ?? "signed-out"} ownerKey={account && !account.isDevFallback ? account.id : null} accessToken={getBearerToken()} />}
               {settingsPane === "storage" && <StorageSettings ws={ws} ready={ready} onOpen={(kind)=>{setLibraryBand(kind);setLibraryProjectId(null);setView("files");}}/>}
               {settingsPane === "general" && <><DefaultLandingPageSettings {...interfaceSettings}/><AppearanceSettings {...interfaceSettings} light={theme==="light" || (theme==="system" && typeof window!=="undefined" && window.matchMedia("(prefers-color-scheme: light)").matches)}/><div className="settings-card rounded-panel p-4"><SendKey {...interfaceSettings}/></div></>}
               {settingsPane === "profile" && account && <WorkspaceProfile key={account.id} account={account} workspace={ws} accountPhoto={profilePhoto} defaultPersonalityId={defaultPersonalityId} onDefaultPersonalityChange={setDefaultPersonalityId} onOpenGeneralSettings={() => { setSettingsPane("general"); setView("settings"); }} onBuild={() => setView("build")} />}
