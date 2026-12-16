@@ -10,7 +10,7 @@ import { readAccountProfile, saveAccountProfile } from "@/lib/mind/account-profi
 const MAX_PROFILE_CHARS = 20_000;
 const revisionFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (body: object, status = 200) => Response.json(body, {
-  status, headers: { "cache-control": "private, no-store" },
+  status, headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
 });
 
 async function handle(request: Request) {
