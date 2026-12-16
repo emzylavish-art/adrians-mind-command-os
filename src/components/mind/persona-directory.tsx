@@ -1,5 +1,5 @@
 import { useAccountPreferences } from "./account-preferences-context";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   PERSONA_CATEGORIES,
@@ -47,7 +47,21 @@ export function PersonaDirectoryView({
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const navigate = useNavigate();
   const latestWorkspace = useRef(ws);
+  const searchRef = useRef<HTMLInputElement>(null);
   latestWorkspace.current = ws;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const editable = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+      if (!editable && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === "/") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const directory = useMemo(
     () => buildPersonaDirectory({ agents: ws.agents, deployments: ws.deployments }),
@@ -125,14 +139,28 @@ export function PersonaDirectoryView({
       </div>
 
       <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center">
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search personas"
-          aria-label="Search personas"
-          className="min-h-11 w-full flex-1 rounded-panel border border-line bg-bg px-3 text-sm"
-          data-testid="persona-search"
-        />
+        <div className="flex flex-1 items-center gap-2">
+          <input
+            ref={searchRef}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setQuery("");
+            }}
+            placeholder="Search personas (press /)"
+            aria-label="Search personas"
+            className="min-h-11 w-full flex-1 rounded-panel border border-line bg-bg px-3 text-sm"
+            data-testid="persona-search"
+          />
+          {query && (
+            <button type="button" onClick={() => setQuery("")} className="min-h-11 rounded-panel border border-line px-3 text-xs text-muted hover:text-fg">
+              Clear
+            </button>
+          )}
+        </div>
+        <span className="text-xs tabular-nums text-muted" data-testid="persona-count">
+          Showing {visible.length} of {directory.cards.length}
+        </span>
         <Link to="/" className="inline-flex min-h-11 items-center justify-center rounded-panel border border-line px-4 text-sm">
           Back to Chat
         </Link>
