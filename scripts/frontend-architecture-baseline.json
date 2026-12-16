@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "scope": "C3 AA-249/255/256 first conversation feature boundary. Limits are review signals; do not raise them automatically.",
+  "scope": "C3 AA-249/255/256 first conversation feature boundary. Limits are review signals; do not raise them automatically. Voice-output fallback and receipt persistence were extracted into speak-click.ts; the original 9176-line reviewed shell ceiling is retained.",
   "baseRevision": "18d5b9364e6bdcfec028eeccf56fe596946ed8ce",
   "sourceState": "Measured on the C3 implementation branch after conversation extraction and comparison mounting.",
   "files": {
