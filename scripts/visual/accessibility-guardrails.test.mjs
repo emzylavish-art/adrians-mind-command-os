@@ -94,7 +94,10 @@ test("production read-only mode blocks API, auth, server functions, mutations an
 test("Research workspace and Research website remain distinct destinations", () => {
   assert.ok(command.includes('id: "research-website", label: "Research website"'));
   assert.ok(workspaceNav.includes('label: "Research website"'));
-  assert.ok(intentCatalog.includes('link.href === "/research" ? []'));
+  assert.ok(
+    intentCatalog.includes('link.id === "research"') && intentCatalog.includes('`${routeSlug} website`'),
+    "intent catalog must disambiguate the /research website route alias from the in-app Research workspace",
+  );
 });
 
 test("visual transition screenshots wait for settled animations and paint", () => {
