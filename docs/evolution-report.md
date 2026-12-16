@@ -123,3 +123,32 @@ Blocked strictly on explicit owner approval or external environment access:
 - **Payments / Spending / Financial Policy:** `src/lib/mind/financial-policy.server.ts`, `src/lib/mind/dispatch-attempt.ts`, `src/lib/mind/voice/call.server.ts` (live; untouched in the evolution pass).
 - **KYC / Compliance / Trading Execution:** No separate unactivated KYC or live trading-execution modules found in scanned directories; any future additions remain gated.
 - **External / Repo-Level Items:** `52` Dependabot alerts on default branch (`1 critical, 15 high, 26 moderate, 10 low`; API returned `403`), **`26` open PRs (`#2`–`#124`, `11` drafts)**, **`1` open issue (`#48`)**, dual lockfiles (`package-lock.json` + `pnpm-lock.yaml`), `295` pre-existing ESLint warnings (breakdown above), `worker-health.ts` intentionally keeping `{ localOnly: true, hosted: false }` (`worker-loop.test.ts:33`), and sandbox-absent checks (live paid-LLM key, Chromium/Playwright, Handy live audio, `.grok/skills/og`, production Neon/Vercel `.env`).
+
+---
+
+## Cycles 3–7 System Evolution Wave (Branch `arena/53159b74-adrians-mind-command-os`, PR `#134`)
+
+Developed cleanly on branch while `main` (`b9471ae53a43b9d3217cd830ea86cb8250a72303`, PR `#133`) remains stable for Manus production promotion.
+
+- **Cycle 3 — API Defense-in-Depth Hardening (`excellence-cycle3.test.ts`):**
+  - `src/lib/mind/pairing/pairing.server.ts`: added `cache-control: no-store` and `x-content-type-options: nosniff` on all JSON responses.
+  - `src/lib/auth/popup.server.ts`: unified `done=1` token HTML through `completionResponse()` and enforced `no-store`, `pragma: no-cache`, `nosniff`, and `referrer-policy: no-referrer` on HTML plus `no-store` + `nosniff` on `400` responses.
+  - Added `x-content-type-options: nosniff` across all 13 remaining authenticated delegated API handlers (including JSON and all 5 SSE branches of `turn.server.ts` and video download in `imagine-http.ts`).
+- **Cycle 4 — OS Shell, Omnibar V3, Frontier & Nexus UX (`os-wave-evolution.test.ts`):**
+  - `os-shell-events.ts` + `os-shell-rail.tsx`: added live `OS_THEME_EVENT` cross-component sync, fixed `formatUtcClock()` to format actual UTC (`timeZone: "UTC"`), and added `G`-chord shortcut tooltips (`G C`, `G N`, `G F`, `G M`, `G R`, `G P`, `G E`).
+  - `os-command-palette.tsx`: added all 7 missing Frontier tabs (`11/11` jumpable via `⌘K`), `/personas` (`G P`), multi-token + subsequence fuzzy ranking (`scorePaletteMatch`), `Home`/`End` navigation, and `aria-activedescendant`.
+  - `frontier-observatory.tsx`: added `?tab=<id>` URL deep-linking with `popstate` sync, WAI-ARIA roving `tabIndex` + arrow/Home/End focus movement, and secret-free `Export JSON` snapshot download.
+  - `nexus-time-scrubber.tsx`: added keyboard replay controls (`Space`, `ArrowLeft`/`ArrowRight`, `Home`/`End`) and active event title readout.
+- **Cycle 5 — Living Secondary OS Surfaces (`os-cycle5-surfaces.test.ts`):**
+  - `src/routes/research.tsx`: added local custom reference creation (`https://`/`http://` validated, persisted in `localStorage`, removable), MD/JSON reading pack export, and `/` search shortcut (`Escape` clears).
+  - `src/components/mind/memory-manager.tsx`: added active/scope/conflict stats strip, MD/JSON export, and `/` search shortcut.
+  - `src/components/mind/persona-directory.tsx`: added `/` search shortcut, Clear button, and live `Showing X of Y` count.
+- **Cycle 6 — Frontier & Scientific Spine Evolution (`os-cycle6-frontier.test.ts`):**
+  - `frontier-workflow-dag.tsx`: added one-click `Test Unapproved Send` attack preset and JSON pipeline+verdict export.
+  - `frontier-arena-panel.tsx`: added custom model add/remove, `< 2` score validation warning, and JSON export.
+  - `frontier-sovereignty-panel.tsx`: added `speechSynthesis.cancel()` unmount cleanup and Markdown Daily Brief export.
+  - `nexus-science-strip.tsx`: wired Observatory link directly to the `science` tab.
+- **Cycle 7 — Global Resilience, Contrast & Motion (`os-cycle7-resilience.test.ts`):**
+  - `os-network-banner.tsx` mounted in `__root.tsx`: event-driven offline/reconnect banner (zero polling), plus `Retry page` button on `errorComponent`.
+  - `os-design-tokens.css`: wired previously unstyled `html[data-adrian-contrast="high"]` and `html[data-adrian-motion="reduce"]` toggles plus additional `daylight` overrides (`.text-red-300`, `.via-slate-900/60`).
+  - `nexus-minimap.tsx`: made center hub an accessible `Return to Nexus overview` button with `data-current` indicator.

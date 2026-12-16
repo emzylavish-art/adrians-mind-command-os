@@ -262,7 +262,8 @@ html[data-adrian-theme="daylight"] .text-indigo-200 {
 }
 
 html[data-adrian-theme="daylight"] .text-rose-200,
-html[data-adrian-theme="daylight"] .text-rose-300 {
+html[data-adrian-theme="daylight"] .text-rose-300,
+html[data-adrian-theme="daylight"] .text-red-300 {
   color: #be123c !important;
 }
 
@@ -270,8 +271,31 @@ html[data-adrian-theme="daylight"] .bg-rose-950\/35 {
   background-color: rgba(254, 226, 226, 0.72) !important;
 }
 
+html[data-adrian-theme="daylight"] .via-slate-900\/60 {
+  --tw-gradient-via: rgba(241, 245, 249, 0.88) !important;
+}
+
 html[data-adrian-theme="daylight"] .border-white\/15 {
   border-color: rgba(15, 23, 42, 0.2) !important;
+}
+
+/* Honor explicit high-contrast toggle from Command Palette */
+html[data-adrian-contrast="high"] .os-glass-card,
+html[data-adrian-contrast="high"] .os-shell-rail,
+html[data-adrian-contrast="high"] .os-cmd-dialog,
+html[data-adrian-contrast="high"] .nexus-panel {
+  border-width: 1.5px !important;
+  border-color: color-mix(in srgb, var(--fg, #e2e8f0) 65%, transparent) !important;
+}
+
+/* Honor explicit reduced-motion toggle from Command Palette */
+html[data-adrian-motion="reduce"] *,
+html[data-adrian-motion="reduce"] *::before,
+html[data-adrian-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
