@@ -64,6 +64,7 @@ export function FrontierBriefBanner({ snapshot }: { snapshot: FrontierSnapshot }
           </button>
         </div>
       </div>
+      {copied && <span role="status" className="sr-only">Executive voice brief copied to clipboard.</span>}
       <p className="mt-2 leading-relaxed text-fg/90">{brief.text}</p>
     </div>
   );
@@ -105,8 +106,48 @@ export function FrontierBlueprintPanel({
     });
   };
 
+  const exportBlueprintJson = () => {
+    const payload = {
+      schema: "adrians-mind-blueprint/v1",
+      capturedAt: capturedNow,
+      goal,
+      title: blueprint.title,
+      intervalMinutes: blueprint.intervalMinutes,
+      requiresApproval: blueprint.requiresApproval,
+      steps: blueprint.steps,
+      twinPreview: blueprint.twinPreview,
+      councilVerdict: blueprint.council.verdict,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `adrian-blueprint-${capturedNow.slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatus(`Exported "${blueprint.title}" blueprint JSON.`);
+  };
+
+  const copyBlueprintMarkdown = async () => {
+    const md = [
+      `# ${blueprint.title}`,
+      `- Cadence: ${blueprint.intervalMinutes} min`,
+      `- Approval required: ${blueprint.requiresApproval ? "yes" : "no"}`,
+      `- Twin risk: ${blueprint.twinPreview.baselineRisk} → ${blueprint.twinPreview.counterfactualRisk}/100`,
+      `- Council: ${blueprint.council.verdict}`,
+      "",
+      ...blueprint.steps.map((s, i) => `${i + 1}. **[${s.tool}]** ${s.title} — ${s.reason}`),
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(md);
+      setStatus("Copied blueprint Markdown steps to clipboard.");
+    } catch {
+      setStatus("Clipboard unavailable; use Export JSON instead.");
+    }
+  };
+
   return (
-    <section role="tabpanel" aria-label="Workflow blueprint generator" className="grid gap-4 md:grid-cols-2">
+    <div aria-label="Workflow blueprint generator" className="grid gap-4 md:grid-cols-2">
       <div className="space-y-3 rounded-2xl border border-line bg-white/[0.02] p-4 text-xs">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Workflow Blueprint Generator</h2>
         <label className="block">
@@ -155,16 +196,26 @@ export function FrontierBlueprintPanel({
           <div><span className="text-muted">Twin risk:</span> <span className="font-medium tabular-nums">{blueprint.twinPreview.baselineRisk} → {blueprint.twinPreview.counterfactualRisk}/100</span></div>
           <div><span className="text-muted">Council:</span> <span className="font-medium">{blueprint.council.verdict.replace(/_/g, " ")}</span></div>
         </div>
-        {setWs && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button type="button" onClick={exportBlueprintJson} data-testid="blueprint-export-json" className="min-h-8 rounded-lg border border-sky-400/35 bg-sky-500/10 px-2.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20">
+            Export JSON
+          </button>
+          <button type="button" onClick={() => void copyBlueprintMarkdown()} className="min-h-8 rounded-lg border border-line px-2.5 text-[11px] hover:bg-white/5">
+            Copy Markdown
+          </button>
+        </div>
+        {setWs ? (
           <div className="space-y-2 pt-1">
             <button type="button" onClick={savePausedDraft} className="min-h-9 w-full rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20">
               Save as paused Fleet draft
             </button>
             {status && <p role="status" className="text-[11px] text-emerald-300">{status}</p>}
           </div>
+        ) : (
+          status && <p role="status" className="text-[11px] text-emerald-300">{status}</p>
         )}
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -173,6 +224,7 @@ export function FrontierShortestPathTool({ graph, focusId }: { graph: WorkspaceK
   const effectiveTarget = targetId && graph.nodes.some((n) => n.id === targetId)
     ? targetId
     : graph.nodes.find((n) => n.id !== focusId)?.id ?? "";
+  const nodeLabelById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n.label])), [graph.nodes]);
   const result = useMemo(
     () => (focusId && effectiveTarget ? findShortestPath(graph, focusId, effectiveTarget) : null),
     [graph, focusId, effectiveTarget],
@@ -196,7 +248,7 @@ export function FrontierShortestPathTool({ graph, focusId }: { graph: WorkspaceK
       </div>
       {result?.found ? (
         <p className="mt-2 text-muted">
-          {result.nodeIds.length - 1} hop(s): <span className="text-fg">{result.nodeIds.join(" → ")}</span>
+          {result.nodeIds.length - 1} hop(s): <span className="text-fg">{result.nodeIds.map((id) => nodeLabelById.get(id) ?? id).join(" → ")}</span>
         </p>
       ) : (
         <p className="mt-2 text-muted">No connected path between those two entities in the active graph.</p>

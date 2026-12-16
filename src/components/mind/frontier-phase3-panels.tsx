@@ -75,8 +75,34 @@ export function FrontierPhase3Lab({ ws }: { ws: Workspace }) {
     setBackupStatus(res.ok ? "Restore drill PASSED: AES-GCM decryption & SHA-256 integrity verified." : `Restore drill FAILED: ${res.error}`);
   };
 
+  const exportLabReportJson = () => {
+    const payload = {
+      schema: "adrians-mind-lab-report/v1",
+      capturedAt: new Date().toISOString(),
+      indexedDocumentCount: docs.length,
+      nearDuplicateCount: duplicates.length,
+      contradictionCount: contradictions.length,
+      contradictions: contradictions.slice(0, 12).map((c) => ({
+        id: c.id,
+        polarityPair: c.polarityPair,
+        sharedTerms: c.sharedTerms,
+      })),
+      evalReport: evalReport
+        ? { passed: evalReport.passed, total: evalReport.total, avgScore: evalReport.avgScore }
+        : null,
+      backupPassphraseIncluded: false,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `adrian-lab-report-${payload.capturedAt.slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <section role="tabpanel" aria-label="Intelligence lab" className="grid gap-4 md:grid-cols-2">
+    <div aria-label="Intelligence lab" className="grid gap-4 md:grid-cols-2">
       <div className="space-y-3 rounded-2xl border border-line bg-white/[0.02] p-4 text-xs">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Hybrid Retrieval &amp; Duplicates</h2>
@@ -84,12 +110,21 @@ export function FrontierPhase3Lab({ ws }: { ws: Workspace }) {
             BM25 + Trigram · Vectors Ready
           </span>
         </div>
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Search ${docs.length} active memories & notes…`}
-          className="min-h-9 w-full rounded-lg border border-line bg-bg px-2.5 text-xs"
-        />
+        <div className="flex gap-2">
+          <input
+            type="search"
+            aria-label="Search active memories and notes"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={`Search ${docs.length} active memories & notes…`}
+            className="min-h-9 flex-1 rounded-lg border border-line bg-bg px-2.5 text-xs"
+          />
+          {query && (
+            <button type="button" onClick={() => setQuery("")} className="min-h-9 rounded-lg border border-line px-2.5 text-[11px] text-muted hover:bg-white/5 hover:text-fg">
+              Clear
+            </button>
+          )}
+        </div>
         {hybrid && (
           <ul className="space-y-1.5">
             {hybrid.results.length === 0 ? <li className="text-muted">No hybrid matches found.</li> : hybrid.results.slice(0, 6).map((r) => (
@@ -123,7 +158,10 @@ export function FrontierPhase3Lab({ ws }: { ws: Workspace }) {
       <div className="space-y-3 rounded-2xl border border-line bg-white/[0.02] p-4 text-xs">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Golden-Prompt Eval Harness</h2>
-          <button type="button" onClick={runSelfEval} className="min-h-8 rounded-lg border border-line px-2.5 text-[11px] hover:bg-white/5">Run sample suite</button>
+          <div className="flex gap-2">
+            <button type="button" onClick={runSelfEval} className="min-h-8 rounded-lg border border-line px-2.5 text-[11px] hover:bg-white/5">Run sample suite</button>
+            <button type="button" onClick={exportLabReportJson} data-testid="lab-export-json" className="min-h-8 rounded-lg border border-sky-400/35 bg-sky-500/10 px-2.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20">Export JSON</button>
+          </div>
         </div>
         <p className="text-muted">Deterministic local check for citations, secret redaction, route match, latency SLA, and cost budget (wire anonymized `0042` receipts for live regression tracking).</p>
         {evalReport && (
@@ -137,6 +175,8 @@ export function FrontierPhase3Lab({ ws }: { ws: Workspace }) {
         <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Encrypted Full-Brain Backup (AES-GCM-256)</h2>
         <input
           type="password"
+          autoComplete="new-password"
+          aria-label="Backup passphrase"
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
           placeholder="Backup passphrase (8+ characters)"
@@ -148,6 +188,6 @@ export function FrontierPhase3Lab({ ws }: { ws: Workspace }) {
         </div>
         {backupStatus && <p role="status" className="text-[11px] text-fg/85">{backupStatus}</p>}
       </div>
-    </section>
+    </div>
   );
 }

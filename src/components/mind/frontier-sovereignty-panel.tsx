@@ -95,7 +95,7 @@ export function FrontierSovereigntyPanel({ ws, ownerId }: Props) {
   };
 
   return (
-    <section role="tabpanel" aria-label="Privacy, Daily Brief and Data Sovereignty" className="space-y-4">
+    <div aria-label="Privacy, Daily Brief and Data Sovereignty" className="space-y-4">
       {/* Daily Command Brief + Audio Brief */}
       <article className="os-glass-card p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -260,6 +260,6 @@ export function FrontierSovereigntyPanel({ ws, ownerId }: Props) {
           {backupStatus && <p className="text-xs text-emerald-300" role="status">{backupStatus}</p>}
         </article>
       </div>
-    </section>
+    </div>
   );
 }

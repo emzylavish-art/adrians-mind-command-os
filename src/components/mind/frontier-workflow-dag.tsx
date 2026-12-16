@@ -121,7 +121,7 @@ export function FrontierWorkflowDag() {
   };
 
   return (
-    <section role="tabpanel" aria-label="Visual Workflow DAG Builder" className="space-y-4">
+    <div aria-label="Visual Workflow DAG Builder" className="space-y-4">
       <div className="os-glass-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-300">Shadow-Verified DAG Pipeline</p>
@@ -251,6 +251,6 @@ export function FrontierWorkflowDag() {
           })}
         </div>
       </div>
-    </section>
+    </div>
   );
 }

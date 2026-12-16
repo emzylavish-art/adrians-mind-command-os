@@ -62,7 +62,7 @@ export function FrontierArenaPanel() {
   };
 
   return (
-    <section role="tabpanel" aria-label="Multi-Model Comparison Arena" className="space-y-4">
+    <div aria-label="Multi-Model Comparison Arena" className="space-y-4">
       <div className="os-glass-card p-4 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -213,6 +213,6 @@ export function FrontierArenaPanel() {
           </table>
         </div>
       </div>
-    </section>
+    </div>
   );
 }
