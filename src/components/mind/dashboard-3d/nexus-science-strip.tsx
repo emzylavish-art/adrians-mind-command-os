@@ -80,7 +80,17 @@ export function NexusScienceStrip({ records }: { records: readonly NexusRecord[]
           >
             <Sparkles size={13} /> {open ? "Compact" : "Inspect"} <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform 160ms ease" }} />
           </button>
-          <Link to="/frontier" className="nexus-action nexus-science-link">
+          <Link
+            to="/frontier"
+            onClick={() => {
+              try {
+                sessionStorage.setItem("adrian:frontier-jump-tab", "science");
+              } catch {
+                // storage unavailable
+              }
+            }}
+            className="nexus-action nexus-science-link"
+          >
             Open Observatory <ArrowUpRight size={13} />
           </Link>
         </div>

@@ -1,4 +1,4 @@
-import { ArrowRight, Play, Plus, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowRight, Download, Play, Plus, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   createDefaultAdrianShield,
@@ -150,6 +150,36 @@ export function FrontierWorkflowDag() {
             className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-3 font-semibold"
           >
             <Plus size={13} /> Add step
+          </button>
+          <button
+            type="button"
+            onClick={() => setNodes((cur) => cur.filter((n) => n.kind !== "approval"))}
+            data-testid="dag-test-attack"
+            className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-rose-400/40 bg-rose-500/10 px-3 text-rose-200 hover:bg-rose-500/20"
+          >
+            <ShieldAlert size={12} /> Test Unapproved Send
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const payload = {
+                schema: "adrians-mind-workflow-dag/v1",
+                exportedAt: new Date().toISOString(),
+                blockedCount,
+                steps: nodes.map((n, i) => ({ ...n, verdict: dryRun[i] })),
+              };
+              const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `adrian-workflow-dag-${new Date().toISOString().slice(0, 10)}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            data-testid="dag-export-json"
+            className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-line px-3 hover:border-cyan-400/50"
+          >
+            <Download size={12} /> Export JSON
           </button>
           <button
             type="button"
