@@ -15,11 +15,12 @@
     "Every curated, publisher, component-library, and MCP-registry plugin card offers an explicit Connect or setup path (including Hyperbrowser native OAuth and Canva/Higgsfield published endpoints), dark monochrome SVG logos use a high-contrast light tile, and Vercel card copy reflects the published production OAuth client metadata."
   ],
   "implementation": {
-    "summary": "Merged PR #105 (4a103d2a), PR #102 (33d21942), and feat/provider-brain-blueprint (03b4cb0a) with origin/main fb6a8cce reconciled (ef0bb553). Extracted chat-rail-panels.tsx to satisfy chat-pane.tsx architecture budget without altering baseline limits; added nosniff headers on account-profile, hyperbrowser/key, and provider-brain-vault routes; wired multi-Gmail durable grant loading in owner-connections.ts; registered /api/mind/provider-brain-vault in endpoint-inventory.json and regenerated docs/verification/endpoint-security.md; tightened WKWebViewProviderVaultBridge constructor to fail closed when postMessage is missing; stabilized dailyDigest timestamp in provider-brain-persistence.test.ts; aligned voice-provider-settings.tsx copy with voice-settings-copy contract; restored remote TLS and loopback deployment warning in tools/voice-clone-server/README.md; synced src/routeTree.gen.ts with /api/mind/provider-brain-vault; and verified PR #103 abort guard at agent-connected-tools.server.ts:151. Follow-up CI fixes: added native/android/ProviderBrainVault/gradle.properties (android.useAndroidX=true) and Java/Kotlin JVM target 17 in both Android Gradle modules; removed stray nested .command-palette rule at src/styles.css:6351; scoped mobile composer-toolbar flex-wrap override to min-height: 481px so short/200%-zoom viewports stay on one scrollable row; and scoped fixed .jump-to-latest-anchor to min-height: 520px so it never overlays the composer at 200% zoom. Cross-checked both repository PDFs (proof/build-order-roadmap.pdf and proof/trust-boundary-brief.pdf via pypdf extraction) and closed remaining code-completable gaps: fixed owner-flow.tsx:120 trust-boundary contradiction (EVE cannot clear emergency stop) and added download-is-not-Windows-permission note; added checkStop() before runAdrianPc in turn.server.ts; added unified Permission Center (permission-center.ts + PermissionCenterPanel in workspace-control-center.tsx wired to Settings -> Safety with draftOwner isolation); added AI Hub policy (ai-hub-policy.ts + backwards-compatible zero-spend, approved fallback rule, and confidential isolation guards in ProviderRouter/ProviderBrainRuntime + UI guardrails card and explicit Test connection & refresh models label in ai-provider-connections.tsx); added Build Engine 10-step hosted acceptance sequence runner/test (build-acceptance.{ts,test.ts}); added proof/pdf-cross-check.md.",
+    "summary": "Merged PR #105 (4a103d2a), PR #102 (33d21942), and feat/provider-brain-blueprint (03b4cb0a) with origin/main fb6a8cce reconciled (ef0bb553). Extracted chat-rail-panels.tsx to satisfy chat-pane.tsx architecture budget without altering baseline limits; added nosniff headers on account-profile, hyperbrowser/key, and provider-brain-vault routes; wired multi-Gmail durable grant loading in owner-connections.ts; registered /api/mind/provider-brain-vault in endpoint-inventory.json and regenerated docs/verification/endpoint-security.md; tightened WKWebViewProviderVaultBridge constructor to fail closed when postMessage is missing; stabilized dailyDigest timestamp in provider-brain-persistence.test.ts; aligned voice-provider-settings.tsx copy with voice-settings-copy contract; restored remote TLS and loopback deployment warning in tools/voice-clone-server/README.md; synced src/routeTree.gen.ts with /api/mind/provider-brain-vault; and verified PR #103 abort guard at agent-connected-tools.server.ts:151. Follow-up CI fixes: added native/android/ProviderBrainVault/gradle.properties (android.useAndroidX=true) and Java/Kotlin JVM target 17 in both Android Gradle modules; removed stray nested .command-palette rule at src/styles.css:6351; scoped mobile composer-toolbar flex-wrap override to min-height: 481px so short/200%-zoom viewports stay on one scrollable row; and scoped fixed .jump-to-latest-anchor to min-height: 520px so it never overlays the composer at 200% zoom. Cross-checked both repository PDFs (proof/build-order-roadmap.pdf and proof/trust-boundary-brief.pdf via pypdf extraction) and closed remaining code-completable gaps: fixed owner-flow.tsx:120 trust-boundary contradiction (EVE cannot clear emergency stop) and added download-is-not-Windows-permission note; added checkStop() before runAdrianPc in turn.server.ts; added unified Permission Center (permission-center.ts + PermissionCenterPanel in workspace-control-center.tsx wired to Settings -> Safety with draftOwner isolation); added AI Hub policy (ai-hub-policy.ts + backwards-compatible zero-spend, approved fallback rule, and confidential isolation guards in ProviderRouter/ProviderBrainRuntime + UI guardrails card and explicit Test connection & refresh models label in ai-provider-connections.tsx); added Build Engine 10-step hosted acceptance sequence runner/test (build-acceptance.{ts,test.ts}); added proof/pdf-cross-check.md. Consolidated genuinely unmerged non-dashboard fixes from audited remote branches (dashboard/evolution-5h reserved for separate account): citation clipboard error alert and accessible labels in src/routes/research.tsx (fix/research-citation-clipboard-feedback-20261216); stable /chat deep-link alias in src/routes/chat.tsx and regenerated src/routeTree.gen.ts (production-gap/20261205-CHAT-ROUTE-ALIAS); PGlite parent directory bootstrap in src/lib/db.ts (repair/production-audit-2026-12-04-pglite); statusless framework 401/403 guard in mcp-list-http.ts and ARIA status role move from <li> to <p> in mcp-list-state.ts with tests (repair/production-audit-2026-12-03, excluding nexus-canvas/nexus.css/package-lock.json); internal vs external /research alias test in workspace-nav.test.ts (repair/research-nav-disambiguation-2026-12-14); and receipts route auth/owner/nosniff/payload regression suite in receipts-route.test.ts adapted to HEAD (repair/receipts-auth-401-handling-2026-12-14).",
     "files": [
       ".github/workflows/dashboard-verify.yml",
       ".github/workflows/provider-brain-tests.yml",
       ".github/workflows/voice-clone-server.yml",
+      ".gitignore",
       "desktop/engines/adrian-agents/runtime.mjs",
       "desktop/engines/adrian-agents/windows-acceptance.mjs",
       "desktop/engines/adrian-agents/windows-acceptance.test.mjs",
@@ -121,6 +122,7 @@
       "src/lib/auth/postgres-ssl.mjs",
       "src/lib/auth/preview.ts",
       "src/lib/auth/server.ts",
+      "src/lib/db.ts",
       "src/lib/env.server.ts",
       "src/lib/mind/account-profile.server.test.ts",
       "src/lib/mind/account-profile.server.ts",
@@ -136,12 +138,8 @@
       "src/lib/mind/ai-hub-router.ts",
       "src/lib/mind/build-acceptance.test.ts",
       "src/lib/mind/build-acceptance.ts",
-      "src/lib/mind/kimi/acp.server.ts",
-      "src/lib/mind/kimi/files.server.ts",
-      "src/lib/mind/kimi/hosted/acp-client.ts",
       "src/lib/mind/c1-research-skills.test.ts",
       "src/lib/mind/c5-provider-recovery.test.ts",
-      "src/lib/mind/usage-channels.test.ts",
       "src/lib/mind/connector-directory.test.ts",
       "src/lib/mind/connector-directory.ts",
       "src/lib/mind/connectors/c1-identity-contract.test.ts",
@@ -188,8 +186,15 @@
       "src/lib/mind/interface-preferences.ts",
       "src/lib/mind/isolation.test.ts",
       "src/lib/mind/isolation.ts",
+      "src/lib/mind/kimi/acp.server.ts",
+      "src/lib/mind/kimi/files.server.ts",
+      "src/lib/mind/kimi/hosted/acp-client.ts",
       "src/lib/mind/managed-browser.server.ts",
       "src/lib/mind/managed-browser.test.ts",
+      "src/lib/mind/mcp-list-http.test.ts",
+      "src/lib/mind/mcp-list-http.ts",
+      "src/lib/mind/mcp-list-state.test.ts",
+      "src/lib/mind/mcp-list-state.ts",
       "src/lib/mind/mcp/call-contract.ts",
       "src/lib/mind/mcp/http-dns-pin.test.ts",
       "src/lib/mind/mcp/http-dns-pin.ts",
@@ -235,6 +240,7 @@
       "src/lib/mind/provider-brain.ts",
       "src/lib/mind/provider-inventory.test.ts",
       "src/lib/mind/provider-inventory.ts",
+      "src/lib/mind/receipts-route.test.ts",
       "src/lib/mind/registry.ts",
       "src/lib/mind/schedule-calendar.test.ts",
       "src/lib/mind/schedule-calendar.ts",
@@ -263,6 +269,7 @@
       "src/lib/mind/store.ts",
       "src/lib/mind/turn.server.ts",
       "src/lib/mind/types.ts",
+      "src/lib/mind/usage-channels.test.ts",
       "src/lib/mind/usage-dispatch.test.ts",
       "src/lib/mind/use-mind-workspace.ts",
       "src/lib/mind/use-view-scroll-position.ts",
@@ -282,6 +289,7 @@
       "src/lib/mind/worker-pass.test.ts",
       "src/lib/mind/worker-pass.ts",
       "src/lib/mind/workspace-hook-lifecycle.test.ts",
+      "src/lib/mind/workspace-nav.test.ts",
       "src/lib/mind/workspace-profile-data.test.ts",
       "src/lib/mind/workspace-profile-data.ts",
       "src/lib/mind/workspace-shortcuts.test.ts",
@@ -303,6 +311,8 @@
       "src/routes/api/mind/provider-brain-vault.ts",
       "src/routes/api/mind/providers.ts",
       "src/routes/api/mind/skills.ts",
+      "src/routes/chat.tsx",
+      "src/routes/research.tsx",
       "src/styles.css",
       "team/manifest.json",
       "team/test_provider_router.py",
@@ -326,8 +336,7 @@
       "tools/voice-clone-server/tests/test_pocket_tts_backend.py",
       "tools/voice-clone-server/tests/test_qwen3_tts_backend.py",
       "tools/voice-clone-server/tests/test_voxcpm2_backend.py",
-      "vercel.json",
-      ".gitignore"
+      "vercel.json"
     ]
   },
   "verification": [
@@ -350,7 +359,8 @@
     "PDF cross-check implementation verified: permission-center.test.ts (6/6), ai-hub-policy.test.ts (5/5), build-acceptance.test.ts (2/2, full 10-step hosted sequence + HTTP 200 preview), owner-flow.test.ts (5/5), all 6 Provider Brain suites, computer-control/adrian-pc/speak-bot/accessibility-guardrails tests all pass; tsc --noEmit 0 errors; check:architecture ok (0 violations); check:auth ok; eslint on all edited files 0 errors (1 pre-existing exhaustive-deps warning at ai-provider-connections.tsx:123); npm run build passed in 7.25s.",
     "End-to-end PDF wiring verified (server-backed Permission Center + AI Hub guardrails + Build Engine 10-step API/UI + endpoint inventory 94 routes / 139 method contracts / 74 RPCs): typecheck 0 errors, check:architecture ok: true, check:auth ok, eslint 0 errors on all 24 touched files, 197/197 targeted tests pass (including permission-center.server, ai-hub-policy.server, build-acceptance, owner-flow, kimi/*, provider-brain*, turn*, endpoint-inventory AA060, adrian-audit-client-ui), npm run build passed (client 5.83s, ssr 7.34s), live HTTP proofs against 127.0.0.1:8080 passed (GET / 200, GET /api/mind/permissions 200 windowsPermissionGranted:false, GET /api/mind/providers 200 hubGuardrails+hubProviders, hostile Origin POST 403, EVE stop 403, EVE guardrails 403, owner stop blocks acceptance 403, acceptance 200 10/10 steps + previewStatus:200 + deniedDeleteChecked:true + 21 Permission Center events).",
     "No-loose-ends hardening & full suite pass: fixed mock maps in c5-provider-recovery.test.ts, usage-channels.test.ts, and usage-dispatch.test.ts; replaced void router in ai-hub-policy.server.ts with live ProviderRouter.dispatch; disabled Run approved action in PermissionCenterPanel until exact approval matches and marked ALWAYS_BLOCKED_WEB_ACTIONS blocked on website (only toggling owner stop when server succeeds); added mouse/keyboard/screen/browser refusal to desktop/engines/adrian-agents/runtime.mjs and mouse-refusal check to windows-acceptance.mjs (exit=2 BLOCKED off Windows); upgraded vite to 8.3.8 (GHSA-p4f5-76q4-ffq7 fixed, npm audit --package-lock-only 0 vulnerabilities). Full suite: shards 0-3 = 3698/3698 pass (0 fail, 1 skipped), scripts 392/392 pass (5 skipped), desktop 13/13 pass, python team 157/157 OK, check:auth agree (sign-in on), typecheck 0 errors, check:architecture ok, build client 6.78s / ssr 6.74s, live HTTP proofs for System 1 (denied file_write ran:false, approved write/read/delete/terminal hosted-ok, mismatch refused, pc_mouse 403) and System 3 (10 steps, previewStatus 200, deniedDeleteChecked true, missing XAI_API_KEY unavailable). Removed accidental Python __pycache__ .pyc files from git tracking in 82e13279. Split createRoadmapAiHubRouter out of browser-imported ai-hub-policy.ts into Node/server-only ai-hub-router.ts so provider-brain.ts node:* imports are completely removed from the client bundle (fixing runtime browser crash on vite dev).",
-    "Plugin Connect & dark-logo contrast audit: added Hyperbrowser to DirectoryOauthName/isNativeOauth, added Connect/setup buttons across Browserless, all 16 publisherConnectors (native OAuth for Hyperbrowser, published endpoints for Canva/Higgsfield, custom endpoint setup for the remaining 13), ComponentResults fallback, and RemoteResults fallback; updated Vercel card description and chooseDirectoryRemote notice; prefixed featured-/publisher- React keys; gave .connector-brand-mark a #f8fafc tile backdrop for crisp dark-mode SVG contrast; added __pycache__/ and *.pyc to .gitignore. Verified connector-directory/service-board/connection-board/oauth-board-action/providers-oauth/hyperbrowser-mcp tests, eslint (0 errors on 4 TS/TSX files), npm run typecheck, check:architecture, check:auth, and npm run build (6.53s)."
+    "Plugin Connect & dark-logo contrast audit: added Hyperbrowser to DirectoryOauthName/isNativeOauth, added Connect/setup buttons across Browserless, all 16 publisherConnectors (native OAuth for Hyperbrowser, published endpoints for Canva/Higgsfield, custom endpoint setup for the remaining 13), ComponentResults fallback, and RemoteResults fallback; updated Vercel card description and chooseDirectoryRemote notice; prefixed featured-/publisher- React keys; gave .connector-brand-mark a #f8fafc tile backdrop for crisp dark-mode SVG contrast; added __pycache__/ and *.pyc to .gitignore. Verified connector-directory/service-board/connection-board/oauth-board-action/providers-oauth/hyperbrowser-mcp tests, eslint (0 errors on 4 TS/TSX files), npm run typecheck, check:architecture, check:auth, and npm run build (6.53s).",
+    "Consolidated non-dashboard branch audit & integration verification (2026-12-16): 64/64 targeted tests passed (mcp-list-http 7, mcp-list-state 41, workspace-nav 2, receipts-route 7, migration-plan 7); 23/23 agent-connected-tools tests passed; 4/4 AA060 endpoint-inventory/security tests passed; 16/16 excellence-cycle3 and accessibility-guardrails tests passed; eslint 0 errors; tsc --noEmit 0 errors; check:architecture ok:true; check:auth passed; vite/nitro build succeeded in 6.70s registering /chat in routeTree.gen.ts; live dev server returned HTTP 200 for /chat and /research. Migrations verified: 51 SQL files (0001_auth.sql through 0043_frontier_intelligence_index.sql, migrations/auth/0001_auth.sql byte-identical; historical duplicate prefixes 0017-0021 preserved because _migrations keys on basename)."
   ],
   "risks": "Migrations 0038-0041 must be verified against the live production migration ledger and backed up before applying in production. .github/workflows/provider-brain-tests.yml triggers macOS/Android/Windows CI runners on PRs touching provider-brain/native paths. Unused pnpm-lock.yaml remains in the repo and may still trigger Dependabot alerts until owner authorizes removal or upgrade. Unrelated-history PRs (#66-#62, #50, #12, #9, #6, #2) remain held pending separate safety and owner-isolation review."
 }
