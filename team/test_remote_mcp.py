@@ -5,7 +5,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import remote_mcp
 
@@ -163,6 +163,101 @@ class RemoteMCPConfigTests(unittest.TestCase):
         with patch.object(remote_mcp, "_server", return_value=("https://example.com/mcp", None, config["servers"]["demo"])), patch.object(remote_mcp, "_rpc", side_effect=[{"ok": True}, {"tools": ["invalid"]}]), patch.object(remote_mcp, "_post"):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid tool descriptor"):
                 remote_mcp.list_tools("demo")
+
+
+    def test_post_rejects_oversized_request_before_network_dispatch(self):
+        payload = {"data": "x" * remote_mcp.MAX_REQUEST_BYTES}
+        with patch.object(remote_mcp.urllib.request, "build_opener") as opener:
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "request exceeded"):
+                remote_mcp._post("https://example.com/mcp", None, payload)
+            opener.assert_not_called()
+
+    def test_call_rejects_oversized_arguments_before_remote_discovery(self):
+        with patch.object(remote_mcp, "_server") as server:
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "arguments exceeded"):
+                remote_mcp.call_tool("demo", "read", {"data": "x" * remote_mcp.MAX_ARGUMENT_BYTES})
+            server.assert_not_called()
+
+    def test_tools_list_rejects_excessive_tool_count(self):
+        descriptor = self._descriptor()
+        tools = [dict(descriptor, name=f"read_{index}") for index in range(remote_mcp.MAX_TOOL_COUNT + 1)]
+        with patch.object(remote_mcp, "_rpc", side_effect=[{"ok": True}, {"tools": tools}]), patch.object(remote_mcp, "_post"):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "tool limit"):
+                remote_mcp._remote_tools("https://example.com/mcp", None, 5)
+
+    def test_tools_list_rejects_aggregate_descriptor_growth(self):
+        descriptor = self._descriptor(description="x" * 9_000)
+        tools = [dict(descriptor, name=f"read_{index}") for index in range(230)]
+        with patch.object(remote_mcp, "_rpc", side_effect=[{"ok": True}, {"tools": tools}]), patch.object(remote_mcp, "_post"):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "aggregate limit"):
+                remote_mcp._remote_tools("https://example.com/mcp", None, 5)
+
+    def test_post_rejects_deeply_nested_request_before_network_dispatch(self):
+        payload = {}
+        cursor = payload
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with patch.object(remote_mcp.urllib.request, "build_opener") as opener:
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "not valid JSON data"):
+                remote_mcp._post("https://example.com/mcp", None, payload)
+            opener.assert_not_called()
+
+    def test_call_rejects_deeply_nested_arguments_before_remote_discovery(self):
+        arguments = {}
+        cursor = arguments
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with patch.object(remote_mcp, "_server") as server:
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "valid JSON data"):
+                remote_mcp.call_tool("demo", "read", arguments)
+            server.assert_not_called()
+
+    def test_tool_descriptor_rejects_deeply_nested_schema(self):
+        schema = {"type": "object", "properties": {}}
+        cursor = schema["properties"]
+        for _ in range(1_500):
+            cursor["nested"] = {"type": "object", "properties": {}}
+            cursor = cursor["nested"]["properties"]
+        with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "not valid JSON data"):
+            remote_mcp._tool_fingerprint(self._descriptor(schema=schema))
+
+
+    def test_post_rejects_deeply_nested_response_json(self):
+        raw = b'{"nested":' * 1_500 + b'0' + b'}' * 1_500
+
+        class Response:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit):
+                return raw
+
+        opener = Mock()
+        opener.open.return_value = Response()
+        with patch.object(remote_mcp.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid JSON"):
+                remote_mcp._post("https://example.com/mcp", None, {})
+
+    def test_post_rejects_invalid_utf8_response(self):
+        class Response:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit):
+                return bytes((0xFF, 0xFE))
+
+        opener = Mock()
+        opener.open.return_value = Response()
+        with patch.object(remote_mcp.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid JSON"):
+                remote_mcp._post("https://example.com/mcp", None, {})
+
 
 if __name__ == "__main__":
     unittest.main()

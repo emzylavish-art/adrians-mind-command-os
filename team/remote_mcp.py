@@ -13,11 +13,17 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from json_bounds import validate_json_depth
+
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "team" / "remote_mcp.json"
 NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,80}$")
 MAX_RESPONSE = 2_000_000
+MAX_REQUEST_BYTES = 1_000_000
+MAX_ARGUMENT_BYTES = 256_000
 MAX_DESCRIPTOR_BYTES = 100_000
+MAX_TOOL_COUNT = 256
+MAX_TOOLSET_BYTES = 2_000_000
 FINGERPRINT_RE = re.compile(r"^[a-f0-9]{64}$")
 MIN_TIMEOUT = 1
 MAX_TIMEOUT = 120
@@ -54,9 +60,10 @@ def _tool_fingerprint(tool):
     if "outputSchema" in tool and not isinstance(tool["outputSchema"], dict):
         raise RemoteMCPError("Remote MCP tool outputSchema must be an object.")
     try:
+        validate_json_depth(tool, "Remote MCP tool descriptor")
         canonical = json.dumps(tool, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         encoded = canonical.encode("utf-8")
-    except (TypeError, ValueError, UnicodeError):
+    except (TypeError, ValueError, UnicodeError, RecursionError):
         raise RemoteMCPError("Remote MCP tool descriptor is not valid JSON data.") from None
     if len(encoded) > MAX_DESCRIPTOR_BYTES:
         raise RemoteMCPError("Remote MCP tool descriptor exceeded the 100 KB limit.")
@@ -84,9 +91,15 @@ def _remote_tools(url, token, timeout):
     if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
         raise RemoteMCPError("Remote MCP tools/list returned an invalid result.")
     tools = result["tools"]
+    if len(tools) > MAX_TOOL_COUNT:
+        raise RemoteMCPError(f"Remote MCP tools/list exceeded the {MAX_TOOL_COUNT}-tool limit.")
     fingerprints = {}
+    total_descriptor_bytes = 0
     for tool in tools:
         fingerprint = _tool_fingerprint(tool)
+        total_descriptor_bytes += len(json.dumps(tool, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8"))
+        if total_descriptor_bytes > MAX_TOOLSET_BYTES:
+            raise RemoteMCPError("Remote MCP tool descriptors exceeded the 2 MB aggregate limit.")
         name = tool["name"]
         if name in fingerprints:
             raise RemoteMCPError("Remote MCP tools/list contains duplicate tool names.")
@@ -144,7 +157,13 @@ def _server(name, config=None):
 
 def _post(url, token, payload, timeout=30, expected_id=None):
     timeout = _timeout(timeout)
-    body = json.dumps(payload).encode("utf-8")
+    try:
+        validate_json_depth(payload, "Remote MCP request")
+        body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError, RecursionError):
+        raise RemoteMCPError("Remote MCP request is not valid JSON data.") from None
+    if len(body) > MAX_REQUEST_BYTES:
+        raise RemoteMCPError("Remote MCP request exceeded the 1 MB limit.")
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -168,7 +187,8 @@ def _post(url, token, payload, timeout=30, expected_id=None):
         return None
     try:
         message = json.loads(raw)
-    except json.JSONDecodeError:
+        validate_json_depth(message, "Remote MCP response")
+    except (ValueError, UnicodeDecodeError, RecursionError):
         raise RemoteMCPError("Remote MCP returned invalid JSON.") from None
     if not isinstance(message, dict):
         raise RemoteMCPError("Remote MCP response must be a JSON object.")
@@ -220,6 +240,13 @@ def call_tool(server_name, tool_name, arguments, timeout=30):
         raise RemoteMCPError("Invalid remote tool name.")
     if not isinstance(arguments, dict):
         raise RemoteMCPError("Remote tool arguments must be a JSON object.")
+    try:
+        validate_json_depth(arguments, "Remote tool arguments")
+        argument_bytes = json.dumps(arguments, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError, RecursionError):
+        raise RemoteMCPError("Remote tool arguments must contain valid JSON data.") from None
+    if len(argument_bytes) > MAX_ARGUMENT_BYTES:
+        raise RemoteMCPError("Remote tool arguments exceeded the 256 KB limit.")
     url, token, entry = _server(server_name)
     allowed = entry.get("allowed_tools")
     if not isinstance(allowed, list) or tool_name not in allowed:

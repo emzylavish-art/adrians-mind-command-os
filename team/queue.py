@@ -12,7 +12,12 @@ import time
 import uuid
 from pathlib import Path
 
+from json_bounds import validate_json_depth
+
 DEFAULT_DB = Path(__file__).resolve().parent / "queue.sqlite3"
+MAX_PAYLOAD_BYTES = 1_000_000
+MAX_RESULT_BYTES = 2_000_000
+MAX_EVENT_DETAILS_BYTES = 64_000
 
 
 def connect(db_path):
@@ -82,10 +87,22 @@ def connect(db_path):
     return connection
 
 
+def _bounded_json(value, limit, label):
+    try:
+        validate_json_depth(value, label)
+        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, UnicodeError, RecursionError):
+        raise ValueError(f"{label} must contain valid JSON data") from None
+    if len(encoded.encode("utf-8")) > limit:
+        raise ValueError(f"{label} exceeded the {limit}-byte limit")
+    return encoded
+
+
 def record_event(conn, job_id, trace_id, event_type, details=None, created_at=None):
+    details_json = _bounded_json(details or {}, MAX_EVENT_DETAILS_BYTES, "event details")
     conn.execute(
         "INSERT INTO job_events(event_id,job_id,trace_id,event_type,details_json,created_at) VALUES(?,?,?,?,?,?)",
-        (uuid.uuid4().hex, job_id, trace_id, event_type, json.dumps(details or {}, sort_keys=True), created_at or time.time()),
+        (uuid.uuid4().hex, job_id, trace_id, event_type, details_json, created_at or time.time()),
     )
 
 
@@ -108,7 +125,7 @@ def enqueue(db_path, task, payload, max_attempts=3, idempotency_key=None, trace_
         raise ValueError("trace_id must be 1..128 printable characters")
     trace_id = trace_id or uuid.uuid4().hex
     task = task.strip()
-    payload_json = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    payload_json = _bounded_json(payload, MAX_PAYLOAD_BYTES, "queue payload")
     now = time.time()
     job_id = str(uuid.uuid4())
     with connect(db_path) as conn:
@@ -233,6 +250,7 @@ def finish(db_path, job_id, worker_id, result, claim_token=None):
     """
     if not isinstance(claim_token, str) or not claim_token:
         raise ValueError("claim_token is required")
+    result_json = _bounded_json(result, MAX_RESULT_BYTES, "queue result")
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         now = time.time()
@@ -242,7 +260,7 @@ def finish(db_path, job_id, worker_id, result, claim_token=None):
                WHERE id=? AND status='claimed' AND worker_id=? AND claim_token=?
                  AND lease_until >= ? AND attempts >= 1
                  AND attempts <= max_attempts AND cancelled_at IS NULL""",
-            (json.dumps(result), now, job_id, worker_id, claim_token, now),
+            (result_json, now, job_id, worker_id, claim_token, now),
         )
         if cursor.rowcount != 1:
             raise ValueError("job is not claimed by this worker")

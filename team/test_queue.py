@@ -354,5 +354,51 @@ class DurableQueueTests(unittest.TestCase):
             self.assertIsNone(conn.execute("SELECT claim_token FROM jobs WHERE id=?", (queued["id"],)).fetchone()[0])
 
 
+
+    def test_enqueue_rejects_oversized_payload_without_persisting_job(self):
+        with self.assertRaisesRegex(ValueError, "queue payload exceeded"):
+            agent_queue.enqueue(self.db, "oversized", {"data": "x" * agent_queue.MAX_PAYLOAD_BYTES})
+        self.assertEqual(agent_queue.list_jobs(self.db), [])
+
+    def test_finish_rejects_oversized_result_and_keeps_claim_live(self):
+        queued = agent_queue.enqueue(self.db, "bounded result", {})
+        claimed = agent_queue.claim(self.db, "worker-a")
+        with self.assertRaisesRegex(ValueError, "queue result exceeded"):
+            agent_queue.finish(self.db, queued["id"], "worker-a", {"data": "x" * agent_queue.MAX_RESULT_BYTES}, claimed["claim_token"])
+        current = agent_queue.get_job(self.db, queued["id"])
+        self.assertEqual(current["status"], "claimed")
+        self.assertEqual(current["worker_id"], "worker-a")
+
+    def test_finish_rejects_deeply_nested_result_and_keeps_claim_live(self):
+        queued = agent_queue.enqueue(self.db, "deeply nested result", {})
+        claimed = agent_queue.claim(self.db, "worker-a")
+        result = {}
+        cursor = result
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with self.assertRaisesRegex(ValueError, "valid JSON data"):
+            agent_queue.finish(self.db, queued["id"], "worker-a", result, claimed["claim_token"])
+        current = agent_queue.get_job(self.db, queued["id"])
+        self.assertEqual(current["status"], "claimed")
+        self.assertEqual(current["worker_id"], "worker-a")
+
+    def test_event_details_are_bounded(self):
+        queued = agent_queue.enqueue(self.db, "event size", {})
+        with agent_queue.connect(self.db) as conn:
+            with self.assertRaisesRegex(ValueError, "event details exceeded"):
+                agent_queue.record_event(conn, queued["id"], queued["trace_id"], "oversized", {"data": "x" * agent_queue.MAX_EVENT_DETAILS_BYTES})
+
+    def test_enqueue_rejects_deeply_nested_payload_without_persisting_job(self):
+        payload = {}
+        cursor = payload
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with self.assertRaisesRegex(ValueError, "valid JSON data"):
+            agent_queue.enqueue(self.db, "deeply nested", payload)
+        self.assertEqual(agent_queue.list_jobs(self.db), [])
+
+
 if __name__ == "__main__":
     unittest.main()
