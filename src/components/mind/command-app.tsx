@@ -4427,10 +4427,7 @@ ${message.content}`;
       if (!full.trim()) return;
       const queued = queuePersistentChatTask(wsRef.current, active, full);
       if (!queued.ok) { setError(queued.error); return; }
-      setWs(queued.workspace);
-      setDraft(""); setStaged(null); setPendingImages([]);
-      setNotice(`Persistent task queued: ${queued.runId}. Open Runs to monitor it.`);
-      return;
+      setWs(queued.workspace); setDraft(""); setStaged(null); setPendingImages([]); setNotice(`Persistent task queued: ${queued.runId}. Open Runs to monitor it.`); return;
     }
     if (full.length > MAX_CHAT_MESSAGE_TEXT_CHARS) {
       setError(`The message and attached text exceed the ${MAX_CHAT_MESSAGE_TEXT_CHARS.toLocaleString()}-character safe limit. The original draft remains available.`);
