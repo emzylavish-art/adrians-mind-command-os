@@ -33,6 +33,6 @@ export function stamp(iso: string) {
 
 export { ChatMessageSearch, useChatSearchNavigation } from "./chat-message-search";
 
-export { ChatToolActivity } from "./chat-tool-review";
+export { ChatToolActivity, ToolArguments } from "./chat-tool-review";
 export { ChatRetryReview, retryTargetMatches, type RetryReviewTarget } from "./chat-retry-review";
 export { ChatTranscriptReview, chatTranscriptText, requestTranscriptDownload } from "./chat-transcript-review";

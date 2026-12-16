@@ -14,6 +14,8 @@
     "files": [
       "src/components/mind/chat-empty-hero.tsx",
       "src/components/mind/chat-pane.tsx",
+      "src/components/mind/chat-presentation.ts",
+      "src/components/mind/chat-tool-review.tsx",
       "src/components/mind/command-app.tsx",
       "src/components/mind/gpt-shell.css",
       "src/lib/mind/agent-model-dispatch.test.ts",

@@ -43,7 +43,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ChatRetryReview, ChatTranscriptReview, type RetryReviewTarget } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ToolArguments, ChatRetryReview, ChatTranscriptReview, type RetryReviewTarget } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
@@ -392,8 +392,6 @@ export function ChatPane({
   const grokVerified = Boolean(active?.messages.some((message) => message.role === "assistant" && /^(grok|xai)$/i.test(message.provider ?? "")));
   const chatRoute = routeForBotChat(active, { provider: providerChoice, modelTier });
   const routeId = chatRoute.fromBot ? chatRoute.provider : logicRoute ?? chatRoute.provider;
-  const toolSchema = selectedTool?.inputSchema as { properties?: Record<string, { type: string }>; required?: string[] } | undefined;
-  const requiredFields = toolSchema?.required ?? [];
   const routeLabel = choices.find((choice) => choice.id === routeId)?.label
     ?? logicRoutes.find((route) => route.id === routeId)?.label
     ?? "Selected module unavailable";
@@ -877,22 +875,7 @@ export function ChatPane({
               <button type="button" className="chat-pill min-h-11 border border-line px-3 text-sm" data-testid="stop-reply" onClick={onStop}>Stop this reply</button>
             </div>
           )}
-          {selectedTool && (
-            <div className="mb-2 min-w-0 break-words text-sm" role="status">
-              {toolRunning ? "Calling tool…" : requiredFields.length ? "Enter a JSON object with the required fields below." : "Enter a JSON object or use empty arguments."}
-              {!toolRunning && !requiredFields.length && !draft.trim() && (
-                <button type="button" className="ml-2 min-h-11 rounded-panel border border-line px-3" onClick={() => setDraft("{}")}>Use empty arguments</button>
-              )}
-              {toolSchema?.properties && Object.keys(toolSchema.properties).length > 0 && (
-                <details className="mt-1">
-                  <summary className="cursor-pointer">Tool parameters</summary>
-                  {Object.entries(toolSchema.properties).map(([name, field]) => (
-                    <p key={name}>{name} · {field.type} · {requiredFields.includes(name) ? "required" : "optional"}</p>
-                  ))}
-                </details>
-              )}
-            </div>
-          )}
+          {selectedTool && <ToolArguments schema={selectedTool.inputSchema} running={toolRunning} draft={draft} onEmpty={() => setDraft("{}")} />}
           {notice && (cue.length > 0 || notice.startsWith("This draft is available in this tab only.") || notice.startsWith("The previous command is still being checked.")) && (
             <p className="mb-2 px-2 text-sm text-muted" role="status" data-testid="cue-notice">{notice}</p>
           )}

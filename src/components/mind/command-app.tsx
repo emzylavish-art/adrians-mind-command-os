@@ -678,6 +678,17 @@ function humanAction(action: string) {
 
 
 
+function validateToolDraft(text: string, hasImages: boolean) {
+  if (hasImages) return "Remove images before calling this tool. Enter its arguments as a JSON object.";
+  try {
+    const args: unknown = JSON.parse(text);
+    if (args && typeof args === "object" && !Array.isArray(args)) return null;
+  } catch {
+    // Invalid JSON is handled by the same guidance as a non-object value.
+  }
+  return "Enter the tool arguments as a JSON object. Use {} for a tool without required fields.";
+}
+
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -3351,27 +3362,15 @@ const controlsPopoverAnchor = useCallback(() => {
     const selectedProvider = savedRoute?.provider ?? options?.provider ?? botRoute.provider;
     const selectedTier = savedRoute?.tier ?? botRoute.modelTier;
     if (selectedProvider.startsWith("mcp:")) {
-      if (images.length) {
-        setError("Remove images before calling this tool. Enter its arguments as a JSON object.");
-        return null;
-      }
-      try {
-        const args: unknown = JSON.parse(text);
-        if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Expected an object");
-      } catch {
-        setError("Enter the tool arguments as a JSON object. Use {} for a tool without required fields.");
-        return null;
-      }
+      const invalidDraft = validateToolDraft(text, images.length > 0);
+      if (invalidDraft) { setError(invalidDraft); return null; }
       const chosen = discovered.find((item) => item.id === selectedProvider);
       if (!chosen?.usable) {
         reportFailure(chosen?.reason || "That MCP tool is not connected. Nothing was called and Grok was not substituted.", "model_unavailable", "mcp", null, "setup");
         return null;
       }
       const call = mcpToolCallText(selectedProvider, text);
-      if (!call.ok) {
-        reportFailure(call.error, "mcp_tool_failed", "mcp", null, "setup");
-        return null;
-      }
+      if (!call.ok) { reportFailure(call.error, "mcp_tool_failed", "mcp", null, "setup"); return null; }
       return (await askMcp(chat, call.text, false, undefined, undefined, text)) ?? null;
     }
     if (selectedProvider.startsWith("service:")) {
@@ -8007,11 +8006,7 @@ const controlsPopoverAnchor = useCallback(() => {
                       <button type="button" className="mt-2 min-h-11 text-accent" onClick={() => setView("tools")}>
                         Open Tools panel
                       </button>
-                      {toolResultStatus !== "idle" ? (
-                        <p className="mt-2 text-xs text-muted" role="status" aria-live="polite">
-                          {toolResultStatus === "running" ? "Calling tool…" : `Last tool call: ${toolResultStatus}`}
-                        </p>
-                      ) : null}
+                      {toolResultStatus !== "idle" && <p className="mt-2 text-xs text-muted" role="status">{toolResultStatus === "running" ? "Calling tool…" : `Last tool call: ${toolResultStatus}`}</p>}
                     </li>
                     <li>
                       <button type="button" className="min-h-11 text-accent" onClick={() => { setView("agents"); void checkRea(); }}>

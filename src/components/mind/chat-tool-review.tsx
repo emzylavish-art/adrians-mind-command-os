@@ -118,3 +118,23 @@ export function ChatToolActivity({ rows, now, onViewAudit }: { rows: ToolTimelin
     {shown < filtered.length && <button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setShown(count => count + PAGE_SIZE)}>Show more events ({filtered.length - shown} remaining)</button>}
   </section>;
 }
+export function ToolArguments({ schema, running, draft, onEmpty }: { schema: unknown; running?: boolean; draft: string; onEmpty: () => void }) {
+  const toolSchema = schema as { properties?: Record<string, { type: string }>; required?: string[] } | undefined;
+  const requiredFields = toolSchema?.required ?? [];
+  return (
+    <div className="mb-2 min-w-0 break-words text-sm" role="status">
+      {running ? "Calling tool…" : requiredFields.length ? "Enter a JSON object with the required fields below." : "Enter a JSON object or use empty arguments."}
+      {!running && !requiredFields.length && !draft.trim() && (
+        <button type="button" className="ml-2 min-h-11 rounded-panel border border-line px-3" onClick={onEmpty}>Use empty arguments</button>
+      )}
+      {toolSchema?.properties && Object.keys(toolSchema.properties).length > 0 && (
+        <details className="mt-1">
+          <summary className="cursor-pointer">Tool parameters</summary>
+          {Object.entries(toolSchema.properties).map(([name, field]) => (
+            <p key={name}>{name} · {field.type} · {requiredFields.includes(name) ? "required" : "optional"}</p>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
