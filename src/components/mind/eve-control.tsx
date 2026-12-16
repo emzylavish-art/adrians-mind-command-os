@@ -75,15 +75,17 @@ export function useEveControl(options: {
   github: (text: string, owner: string) => Promise<string>;
   web: (query: string) => Promise<string>;
   mcp: (text: string) => Promise<string>;
-  notion: (text: string, workspaceId?: string) => Promise<string>;
+  notion: (text: string, workspaceId?: string, chatId?: string) => Promise<string>;
   setting: (name: string, enabled: boolean) => void;
   notice: (message: string) => void;
 }) {
   const [credential, setCredential] = useState<CredentialRequest | null>(null);
   const credentialSaving = useRef(false);
+  const composerFlight = useRef<{ owner: typeof options.owner; token: object } | null>(null);
   const [selection, setSelection] = useState<{ owner: typeof options.owner; names: string[] } | null>(null);
   const live = useRef(options);
   live.current = options;
+  if (composerFlight.current && composerFlight.current.owner !== options.owner) composerFlight.current = null;
   async function runTool(action: NonNullable<ReturnType<typeof operatorTool>>, notionWorkspaceId?: string) {
     if (action.kind === "invalid") return action.message;
     const owner = options.owner;
@@ -133,10 +135,10 @@ export function useEveControl(options: {
       if (!operation?.compatible || !row.revision) return "Open Connections to refresh this tool.";
       const result = await callCustomConnectionFn({ data: { expectedOwnerId: owner, id: row.id, operation: operation.name, args: action.args, expectedRevision: row.revision } });
       return result.text;
-    } catch { return "The tool response could not be verified. Check its connection and try again."; }
+    } catch { return "The tool response could not be verified. The outcome may be unknown; check the connection and activity before retrying."; }
   }
 
-  async function execute(raw: string, scope?: { notionWorkspaceId?: string }): Promise<string | null> {
+  async function execute(raw: string, scope?: { notionWorkspaceId?: string; chatId?: string }): Promise<string | null> {
     const create = /^create (?:a )?tool ([a-z0-9][a-z0-9 -]{0,59}) (?:to|using) (.+)$/i.exec(raw.trim());
     const saved = /^(?:use|run) (?:saved|my) tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
     const forget = /^remove saved tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
@@ -145,7 +147,7 @@ export function useEveControl(options: {
     if (notionRequest) {
       if (options.halted) return "Emergency stop is on. Notion was not called.";
       if (!options.owner || options.owner === "dev-user") return "Sign in to use the owner-scoped Notion connection.";
-      return options.notion(raw, scope?.notionWorkspaceId);
+      return options.notion(raw, scope?.notionWorkspaceId, scope?.chatId);
     }
     const action = operatorTool(raw);
     if (create || saved || show || action || forget) {
@@ -264,6 +266,29 @@ export function useEveControl(options: {
     }
     return null;
   }
+  async function executeComposer(raw: string, scope?: { notionWorkspaceId?: string; chatId?: string }) {
+    const owner = options.owner;
+    if (composerFlight.current?.owner === owner) return { status: "busy" as const };
+    const token = {};
+    composerFlight.current = { owner, token };
+    try {
+      const receipt = await execute(raw, scope);
+      return live.current.owner === owner && composerFlight.current?.token === token ? { status: "result" as const, receipt } : { status: "stale" as const };
+    } catch {
+      return live.current.owner === owner && composerFlight.current?.token === token ? { status: "error" as const } : { status: "stale" as const };
+    } finally {
+      if (composerFlight.current?.token === token) composerFlight.current = null;
+    }
+  }
+
+  async function executeWork(raw: string): Promise<string | null> {
+    const attempt = await executeComposer(raw);
+    if (attempt.status === "result") return attempt.receipt;
+    if (attempt.status === "busy") return "The previous command is still being checked. Your task is unchanged.";
+    if (attempt.status === "error") return "The command outcome could not be confirmed. Check activity before retrying; your task is unchanged.";
+    return ""; // Stop the old owner's Work flow without displaying its result.
+  }
+
   async function save(secret: string, request = credential) {
     if (!request || live.current.halted || request.owner !== live.current.owner || !secret.trim() || credentialSaving.current) return;
     credentialSaving.current = true;
@@ -337,7 +362,7 @@ export function useEveControl(options: {
         if (target) { setSelection(null); options.open(target); }
       }}>{name}</button>)}</div> : null;
   }
-  return { execute, isToolRequest: (text: string) => Boolean(readDestination(text) || operatorTool(text) || (/\bnotion\b/i.test(text) && /\b(search|find|read|open|show|append|add|update|write)\b/i.test(text)) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
+  return { execute, executeComposer, executeWork, isToolRequest: (text: string) => Boolean(readDestination(text) || operatorTool(text) || (/\bnotion\b/i.test(text) && /\b(search|find|read|open|show|append|add|update|write)\b/i.test(text)) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
     {selection.names.map((name, index) => <button key={index} className="min-h-11 rounded-panel border border-line px-3" onClick={() => {
       const target = operatorDestination(name); setSelection(null); if (target) options.open(target);
     }}>{name}</button>)}

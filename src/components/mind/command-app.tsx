@@ -5,7 +5,7 @@ import { failureEnvelopeFromAction, type FailureDetails } from "@/lib/mind/failu
 import { memorySendRevision, checkMemorySendRevision } from "@/lib/mind/memory-send-policy";
 import { archiveReview, packMemoryOnly, unpackMemoryOnly, quarantineImportedMemory, unreviewedMemoryScopeIds } from "@/lib/mind/archive-review";
 import { applyExecutionUsage } from "@/lib/mind/execution-usage";
-import { speakWithBrowser } from "@/lib/mind/voice/stage-routing";
+import { readSavedSpeechPace, speakWithBrowser } from "@/lib/mind/voice/stage-routing";
 import { currentMemoryContext } from "@/lib/mind/context-permission";
 import { checkpointReply, completedHistory } from "@/lib/mind/partial-reply";
 import { ResearchEvidence, ResearchLibrary } from "@/components/mind/research-evidence";
@@ -19,10 +19,10 @@ import { readInterface } from "@/lib/mind/interface-preferences";
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ComposerQueue, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
+import { ChatPane, ComposerQueue, queueRemovalMatches, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
-import { stamp, PRODUCT_LOGO } from "./chat-presentation";
+import { stamp, PRODUCT_LOGO, savedMcpPresentation, retryTargetMatches, chatTranscriptText, requestTranscriptDownload } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
 import { useViewScrollPosition, useWorkspaceViewHistory } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
@@ -150,7 +150,7 @@ import { VoiceLevelMeter } from "@/components/mind/voice-level-meter";
 import { LiveVoiceBar } from "@/components/mind/live-voice-bar";
 const VoiceCloningStudioPage = lazy(() => import("@/components/mind/voice-cloning-studio/voice-cloning-studio").then((module) => ({ default: module.VoiceCloningStudioPage })));
 import { VoiceModeOverlay, type VoiceOverlayPhase } from "@/components/mind/voice-mode-overlay";
-import { SpeakStage } from "@/components/mind/speak-stage";
+import { SpeakStage, TaskCaptureNotice } from "@/components/mind/speak-stage";
 import { HUMAN_CODE_NOTE, HumanCodePanel, isIntelligenceThread } from "@/components/mind/human-code-panel";
 import { SpeakPanel } from "@/components/mind/surfaces/speak-panel";
 import { SharedFleet } from "@/components/mind/shared-fleet";
@@ -203,7 +203,7 @@ import { readStoredCharacterId } from "@/lib/mind/characters";
 import { noteSpokenText, readAvatarSession, setAvatarPresence } from "@/lib/mind/avatar/session";
 import { applyWorkbenchCommand } from "@/lib/mind/workbench-command";
 import { sharedAudioOutput } from "@/lib/mind/voice/audio-output";
-import { appendDictationText, blobToBase64, createDictationRecorder, type DictationRecorder } from "@/lib/mind/voice/dictation";
+import { appendDictationText, blobToBase64, createDictationRecorder, type DictationRecorder, type DictationSetupError } from "@/lib/mind/voice/dictation";
 import {
   createDictationMachine,
   DICTATION_SILENCE_PEAK,
@@ -342,7 +342,7 @@ import {
   type HonestFailureKind,
 } from "@/lib/mind/failure-states";
 import { eveAccessNotes } from "@/lib/mind/eve-access";
-import { createTaskRecorder, recordingEndsWithDocument, releaseTaskCapture } from "@/lib/mind/task-recording";
+import { createTaskRecorder, recordingEndsWithDocument, releaseTaskCapture, taskCaptureRecovery } from "@/lib/mind/task-recording";
 import { spokenPcCommand } from "@/lib/mind/computer-control";
 import {
   commandSendPlan,
@@ -647,6 +647,7 @@ function humanAction(action: string) {
     delete_chat: "Chat deleted",
     export: "Archive exported",
     export_chat: "Chat exported",
+    export_chat_request: "Chat download requested",
     rename_chat: "Chat renamed",
     workspace_lookup: "Workspace lookup",
     research_refused: "Research refused",
@@ -845,8 +846,9 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       preferenceStorage.setItem(VOICE_PREFS, JSON.stringify(next));
       setDictationPrefs(next); dictationPrefsRef.current = next;
       if (!next.enabled) {
-        serverDictationRef.current?.cancel(); serverDictationRef.current = null;
-        cancelBrowserDictation(false);
+        let failed = false; try { if (!stopServerDictation()) failed = true; } catch { failed = true; }
+        try { if (!cancelBrowserDictation(false)) failed = true; } catch { failed = true; }
+        if (failed) setNotice("Dictation was disabled, but microphone shutdown is unconfirmed. Check the device.");
       }
       window.dispatchEvent(new Event("adrian-dictation-preferences"));
     } catch { setError("Your browser could not save dictation settings."); }
@@ -1241,9 +1243,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   useEffect(() => {
     const end = (event: Event) => {
       if (!recordingEndsWithDocument(event)) return;
-      taskStream.current?.getTracks().forEach((track) => track.stop());
-      taskStream.current = null;
-      void taskRecorder.current.stop();
+      taskStream.current = releaseTaskCapture(taskStream.current, taskRecorder.current);
       setTaskRecording(false);
       setTaskSeconds(0);
     };
@@ -1256,18 +1256,18 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   }, []);
   function keepTaskRecording(stream: MediaStream) {
     interruptSpeakPlayback();
+    try { taskRecorder.current.start(stream); } catch (error) { releaseTaskCapture(stream, taskRecorder.current); throw error; }
     taskStream.current = stream;
-    taskRecorder.current.start(stream);
     setTaskRecording(true);
     setTaskSeconds(0);
   }
   async function stopTaskRecording() {
-    const blob = await taskRecorder.current.stop();
-    taskStream.current?.getTracks().forEach((track) => track.stop());
+    const stopped = taskCaptureRecovery.release(taskStream.current, taskRecorder.current);
     taskStream.current = null;
     setTaskRecording(false);
     setTaskSeconds(0);
-    setNotice(blob ? "Recording stopped in this tab. It cannot continue after the browser is closed." : "Recording was already stopped.");
+    const result = await stopped;
+    setNotice(result.ok ? "Recording stop requests were accepted. Check microphone indicators; physical silence is not confirmed." : "Recording shutdown could not be confirmed. Check microphone indicators and retry shutdown.");
   }
   const [controlsOpen, setControlsOpen] = chromeMenus.bind("controls");
   const [chatSettingsOpen, setChatSettingsOpen] = useState(false);
@@ -1319,8 +1319,10 @@ const controlsPopoverAnchor = useCallback(() => {
   const voiceActiveRef = useRef(false);
   const closeVoiceOverlayRef = useRef<() => void>(() => undefined);
   const sessionCallbacksRef = useRef({
-    cancelDictation: (_announce?: boolean): void => undefined,
-    stopVoiceSession: (): void => undefined,
+    pageStopFailed: false, claimedApprovals: new WeakSet<object>(),
+    serverCapture: { generation: 0, pending: false, interrupted: false },
+    cancelDictation: (_announce?: boolean): boolean | void => undefined,
+    stopVoiceSession: (): boolean | void => undefined,
     setFailure: (_change: RecoveryEntry | null | ((current: RecoveryEntry | null) => RecoveryEntry | null)): void => undefined,
   });
   const turnGen = useRef(0);
@@ -1746,9 +1748,9 @@ const controlsPopoverAnchor = useCallback(() => {
       const session = voiceSession.current;
       if (!session?.isCapturing) return;
       // Mic unplugged / device change while listening — stop cleanly, no stuck Listening.
-      sessionCallbacksRef.current.stopVoiceSession();
-      setError("The microphone changed or was removed. Voice capture stopped.");
-      setNotice("The microphone changed or was removed. Voice capture stopped.");
+      const stopped = sessionCallbacksRef.current.stopVoiceSession() !== false;
+      const message = stopped ? "The microphone changed or was removed. Voice stop was requested; device shutdown is not independently confirmed." : "The microphone changed or was removed. Voice shutdown could not be confirmed; check the device.";
+      setError(message); setNotice(message);
     };
     devices.addEventListener("devicechange", onDeviceChange);
     return () => devices.removeEventListener("devicechange", onDeviceChange);
@@ -1896,45 +1898,26 @@ const controlsPopoverAnchor = useCallback(() => {
   }
 
   function interruptSpeakPlayback() {
-    browserPlaybackAbort.current?.abort();
-    browserPlaybackAbort.current = null;
-    interruptMessageSpeak({
+    let browserAbortFailed = false; try { browserPlaybackAbort.current?.abort(); browserPlaybackAbort.current = null; } catch { browserAbortFailed = true; }
+    const stopped = interruptMessageSpeak({
       sharedAudio: sharedAudioOutput,
       abortSpeak: speakAbortRef.current,
       speechSynthesis: typeof window !== "undefined" ? window.speechSynthesis : null,
-    });
-    speakAbortRef.current = null;
+    }) && !browserAbortFailed;
+    if (stopped) speakAbortRef.current = null;
     setSpeakingMessageId(null);
     setSpeaking(false);
-    setAvatarPresence("interrupted");
+    setAvatarPresence("interrupted"); if (!stopped) setNotice("Audio shutdown could not be confirmed. Check your device audio before continuing."); return stopped;
   }
 
   useEffect(() => {
     const releaseVoice = () => {
-      window.clearTimeout(reconnectTimer.current);
-      interruptMessageSpeak({
-        sharedAudio: sharedAudioOutput,
-        abortSpeak: speakAbortRef.current,
-        speechSynthesis: typeof window !== "undefined" ? window.speechSynthesis : null,
-      });
-      listenMintAbortRef.current?.abort();
-      listenMintAbortRef.current = null;
-      voiceSession.current?.close();
-      voiceSession.current = null;
-      setVoiceListening(false);
-      setVoiceLevel(0);
-      setVoiceLiveTranscript("");
-      setSpeakingMessageId(null);
-    setSpeaking(false);
-      listenGuardRef.current.end();
-      clearStageTimeout();
-      voiceActiveRef.current = false;
-      speakQueueRef.current.active = null;
-      speakQueueRef.current.pending = null;
-      sessionCallbacksRef.current.cancelDictation(false);
-      overlayOpenRef.current = false;
-      setVoiceOverlayOpen(false);
-      setOverlayPhase("idle");
+      let failed = false;
+      try { if (sessionCallbacksRef.current.stopVoiceSession() === false) failed = true; } catch { failed = true; }
+      try { if (sessionCallbacksRef.current.cancelDictation(false) === false) failed = true; } catch { failed = true; }
+      try { if (!stopServerDictation()) failed = true; } catch { failed = true; }
+      if (failed) { sessionCallbacksRef.current.pageStopFailed = true; setNotice("Voice shutdown could not be confirmed. Check microphone and audio before continuing."); }
+      overlayOpenRef.current = false; setVoiceOverlayOpen(false); setOverlayPhase("idle");
     };
     const claimOneVoice = () => {
       browserPlaybackAbort.current?.abort();
@@ -1985,6 +1968,23 @@ const controlsPopoverAnchor = useCallback(() => {
     setNotionPreview(null);
     setNotionQuery(""); setNotionPages([]); setNotionNote(null);
   }, [draftOwner]);
+  useEffect(() => {
+    setNotion(null);
+    if (!ready) return;
+    let active = true, request = 0;
+    const load = (report = true) => {
+      const epoch = notionEpoch.current, sequence = ++request;
+      const current = () => active && epoch === notionEpoch.current && sequence === request && turnOwner.current === draftOwner;
+      void notionStatus().then((status) => { if (current()) setNotion((previous) => current() ? previous ?? status : previous); }).catch((caught) => {
+        if (!current()) return;
+        const text = caught instanceof Error ? `${caught.name} ${caught.message}` : String(caught ?? "");
+        if (/unauthorized|sign in/i.test(text)) { setNotion((previous) => current() ? previous ?? { state: "disconnected", detail: "Sign in is required. Notion is not connected until you sign in." } : previous); return; }
+        if (report) reportFailureRef.current("Notion status could not be read. Its connection state is unknown.", "notion_status_failed", "notion:status", () => { if (current()) load(false); });
+      });
+    };
+    load();
+    return () => { active = false; request++; };
+  }, [ready, draftOwner]);
   useEffect(() => { dismissNotionSelection(); setNotionPreview(null); }, [activeId, view]);
   function dismissNotionSelection() {
     notionSearchRequest.current.picker++;
@@ -2220,21 +2220,6 @@ const controlsPopoverAnchor = useCallback(() => {
     window.addEventListener("focus", loadMindStatus);
     const refreshVisibleMetadata = () => { if (document.visibilityState === "visible") loadMindStatus(); };
     document.addEventListener("visibilitychange", refreshVisibleMetadata);
-    notionStatus()
-      .then((status) => { if (active) setNotion(status); })
-      .catch((caught) => {
-        if (!active) return;
-        const text = caught instanceof Error ? `${caught.name} ${caught.message}` : String(caught ?? "");
-        if (/unauthorized|sign in/i.test(text)) {
-          setNotion({ state: "disconnected", detail: "Sign in is required. Notion is not connected until you sign in." });
-          return;
-        }
-        setNotion(null);
-        const message = "Notion status could not be read. Its connection state is unknown.";
-        reportFailureRef.current(message, "notion_status_failed", "notion:status", () => {
-          void notionStatus().then((status) => { if (active) setNotion(status); }).catch(() => undefined);
-        });
-      });
     const loadMcpLists = () => {
       if (!active) return;
       const loadRegistry = () => {
@@ -2426,8 +2411,8 @@ const controlsPopoverAnchor = useCallback(() => {
         void listenRef.current({ mode: "start" });
       },
       stop: () => {
-        stopVoiceSession();
-        setNotice("Voice capture stopped.");
+        const stopped = stopVoiceSession();
+        setNotice(stopped ? "Voice capture stop requested. Device shutdown is not independently confirmed." : "Voice shutdown could not be confirmed. Check the microphone and audio.");
       },
       isListening: () =>
         Boolean(
@@ -2773,24 +2758,25 @@ const controlsPopoverAnchor = useCallback(() => {
   }, []);
 
   function confirmPending() {
-    if (!pending) return;
+    if (!pending || sessionCallbacksRef.current.claimedApprovals.has(pending)) return; sessionCallbacksRef.current.claimedApprovals.add(pending);
     const decision = decide({
       autonomy: active?.autonomy ?? autonomy,
       kind: pending.kind,
-      halted: ws.halted,
+      halted: wsRef.current.halted,
       approvalToken: approvalTokenFor(pending.id),
       expectedToken: approvalTokenFor(pending.id),
     });
     if (decision.decision !== "allow") {
       setError(decision.reason);
       setPending(null);
+      pending.cancel?.();
       return;
     }
-    pending.run();
     setPending(null);
+    pending.run();
   }
 
-  function recordToolTurn(chat: Chat, text: string, reply: string, mutate?: (prev: Workspace) => Workspace, meta?: { tool: string; ok: boolean; action: "chat" | "voice" }, completedWorkflow?: WorkflowKind) {
+  function recordToolTurn(chat: Chat, text: string, reply: string, mutate?: (prev: Workspace) => Workspace, meta?: { tool: string; ok: boolean; action: "chat" | "voice" }, completedWorkflow?: WorkflowKind, includeUser = true) {
     if (turnOwner.current !== draftOwner || !wsRef.current.chats.some((item) => item.id === chat.id)) return;
     const at = new Date().toISOString();
     const userMsg = { id: crypto.randomUUID(), role: "user" as const, content: text, at };
@@ -2802,7 +2788,7 @@ const controlsPopoverAnchor = useCallback(() => {
       const base = mutate ? mutate(prev) : prev;
       const title = !current.messages.length && current.title === chat.title ? text.replace(/\s+/g, " ").slice(0, 48) : current.title;
       const chats = base.chats.map((item) => item.id === chat.id
-        ? { ...current, title, messages: [...current.messages, userMsg, { ...assistant, workflowKind: completedWorkflow && learningEnabled(preferenceStorage) ? captureWorkflow(chat, account?.id ?? null, completedWorkflow, current) : undefined }] }
+        ? { ...current, title, messages: [...current.messages, ...(includeUser ? [userMsg] : []), { ...assistant, workflowKind: completedWorkflow && learningEnabled(preferenceStorage) ? captureWorkflow(chat, account?.id ?? null, completedWorkflow, current) : undefined }] }
         : item);
       return pushAudit({ ...base, chats }, "tool_turn", meta?.tool ?? chat.id, meta ? `${meta.action} ${meta.ok ? "completed" : "failed"}` : "no model");
     });
@@ -2864,20 +2850,20 @@ const controlsPopoverAnchor = useCallback(() => {
         confirm: true,
         available: true,
         unavailableReason: "",
-        run: () => ({ ok: true, text: "Due schedules were queued on this device. No model was called." }),
+        run: () => ({ ok: true, text: "A local due-schedule check was requested. Eligible schedules may or may not be queued; check schedules and activity for results. No model was called." }),
       },
       {
         id: "notion",
         confirm: true,
         available: notion?.state === "connected",
-        unavailableReason: "Notion is not connected. Nothing was searched.",
+        unavailableReason: "Notion access is not confirmed. Nothing was searched.",
         run: () => ({ ok: false, text: "Notion was not called from this path." }),
       },
       {
         id: "realtime_voice",
         confirm: false,
         available: false,
-        unavailableReason: "No realtime voice provider is configured. Nothing was spoken.",
+        unavailableReason: "Realtime voice is not available through this tool. Nothing was spoken.",
         run: () => ({ ok: false, text: "" }),
       },
     ];
@@ -2945,16 +2931,19 @@ const controlsPopoverAnchor = useCallback(() => {
       }
       return await askMcp(chat, text) ?? "Check the MCP review or result in the conversation.";
     },
-    async notion(text, workspaceId) {
+    async notion(text, workspaceId, chatId) {
       if (!draftOwner || draftOwner === "dev-user") return "Sign in to use the owner-scoped Notion connection.";
-      let chat = active;
+      let chat = chatId ? wsRef.current.chats.find(item => item.id === chatId) ?? null : active;
+      if (chatId && !chat) return "The original conversation is no longer available. Notion was not called.";
       if (!chat) {
         const made = createChat(wsRef.current, { memory: memoryChoice, autonomy, temporary, projectId: projectChoice || null, personalityId: defaultPersonalityId });
         chat = made.chat;
         wsRef.current = { ...wsRef.current, chats: [made.chat, ...wsRef.current.chats] };
         setWs(prev => ({ ...prev, chats: [made.chat, ...prev.chats] }));
         setActiveId(chat.id);
+        setView("chat");
       }
+      recordToolTurn(chat, text, "Notion request started. Search results will appear here; page writes still require exact-page confirmation.");
       void askNotion(chat, text, false, null, workspaceId ?? chat.notionWorkspaceId);
       return "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation."; 
     },
@@ -3014,6 +3003,12 @@ const controlsPopoverAnchor = useCallback(() => {
           label: "Confirm this action",
           detail: turn.text,
           confirm: "This runs only the action you just asked for.",
+          cancel: () => {
+            if (turnOwner.current !== draftOwner || !wsRef.current.chats.some((item) => item.id === chat.id)) return;
+            const message = "Approval was not granted. Nothing ran.";
+            if (currentVoiceScope.current === JSON.stringify([draftOwner, "chat", chat.id])) observeToolEvent({ id: `denied-${toolId}`, toolId, status: "cancelled", text: message });
+            recordToolTurn(chat, text, message);
+          },
           run: () => {
             if (turnOwner.current !== draftOwner) return;
             setToolActivityScope(JSON.stringify([draftOwner, chat.id]));
@@ -3035,7 +3030,7 @@ const controlsPopoverAnchor = useCallback(() => {
                 settleIntent(chat, text, source, action);
               });
             }
-            setNotice("The confirmed action finished on this device. Hosted realtime is not connected.");
+            setNotice(again.status === "completed" ? (toolId === "run_due_schedules" ? "Local schedule check requested. Check schedules and activity for results; hosted execution is unconfirmed." : "The confirmed action finished on this device. Hosted realtime is not connected.") : again.text);
           },
         });
         return true;
@@ -3070,6 +3065,7 @@ const controlsPopoverAnchor = useCallback(() => {
       return true;
     }
     if (intent.kind === "notion") {
+      recordToolTurn(chat, text, "Notion request started. Search results will appear here; page writes still require exact-page confirmation.");
       void askNotion(chat, text);
       return true;
     }
@@ -3094,13 +3090,11 @@ const controlsPopoverAnchor = useCallback(() => {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (!wsRef.current.chats.some((item) => item.id === chat.id)) return;
-      setResearchCitations(result.citations);
-      setResearchReportQuestion(query);
       if (!result.ok) {
         const message = result.error;
         reportFailure(message, "research_failed", "search", null, "none", null, { operationId, subsystem: "research", stage: "response", operationKind: "generation", retryPolicy: "review", outcome: result.partial ? "partial" : "unknown", provider: result.route?.provider, bindings: { chatId: chat.id, reportId: result.persistence?.reportId, revision: result.route?.configurationRevision }, temporary: chat.temporary });
-        recordToolTurn(chat, query, result.error, undefined, { tool: "web_search", ok: false, action });
-        setResearchNote(result.error);
+        const partialSources = result.partial ? result.citations.map((item) => `- ${item.title} — ${item.url}`) : [];
+        recordToolTurn(chat, query, [message, ...(partialSources.length ? ["Partial sources returned:", ...partialSources] : [])].join("\n"), undefined, { tool: "web_search", ok: false, action });
         return;
       }
       const lines = [
@@ -3108,16 +3102,14 @@ const controlsPopoverAnchor = useCallback(() => {
         ...result.citations.map((item) => `- ${item.title} — ${item.url}`),
       ];
       recordToolTurn(chat, query, lines.join("\n"), undefined, { tool: "web_search", ok: true, action }, result.citations.length ? "web_search" : undefined);
-      setResearchNote(result.summary || "");
       setNotice(`Research kept ${result.citations.length} http(s) citation${result.citations.length === 1 ? "" : "s"}.`);
     } catch {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (!wsRef.current.chats.some((item) => item.id === chat.id)) return;
-      const message = "The search provider could not be reached. No citations were created.";
+      const message = "The search response could not be confirmed. Check research history before retrying; citations may have been saved.";
       reportFailure(message, "research_failed", "search", null, "none", null, { operationId, subsystem: "research", stage: "response", operationKind: "generation", retryPolicy: "review", outcome: "unknown", bindings: { chatId: chat.id }, temporary: chat.temporary });
       recordToolTurn(chat, query, message, undefined, { tool: "web_search", ok: false, action });
-      setResearchNote(message);
     }
   }
 
@@ -3138,13 +3130,14 @@ const controlsPopoverAnchor = useCallback(() => {
         const spaces = await listNotionWorkspaces();
         if (turnOwner.current !== draftOwner) return;
         setBusy(false);
-        if (epoch !== notionEpoch.current || !wsRef.current.chats.some((c) => c.id === chat.id)) return;
+        if (epoch !== notionEpoch.current || !wsRef.current.chats.some((c) => c.id === chat.id && !c.notionWorkspaceId)) return;
         const target = spaces.find((space) => space.active);
         if (!target) { setError("Choose a connected Notion workspace in Plugins before using Notion here."); return; }
         setPending({ id: target.id, kind: "notion-workspace", label: "Use Notion workspace",
           detail: `Use ${target.name} for Notion requests in this conversation?`, confirm: "Use workspace",
           run: () => {
-            setWs((prev) => ({ ...prev, chats: prev.chats.map((item) => item.id === chat.id ? { ...item, notionWorkspaceId: target.id } : item) }));
+            if (turnOwner.current !== draftOwner || epoch !== notionEpoch.current || !wsRef.current.chats.some((item) => item.id === chat.id && !item.notionWorkspaceId)) return;
+            setWs((prev) => turnOwner.current !== draftOwner || epoch !== notionEpoch.current ? prev : ({ ...prev, chats: prev.chats.map((item) => item.id === chat.id && !item.notionWorkspaceId ? { ...item, notionWorkspaceId: target.id } : item) }));
             void askNotion(chat, text, false, null, target.id);
           },
         });
@@ -3170,7 +3163,7 @@ const controlsPopoverAnchor = useCallback(() => {
           detail: result.error,
           confirm: "Append",
           run: () => {
-            void askNotion(chat, text, true, target.id, workspaceId, result.operationId);
+            if (turnOwner.current !== draftOwner) return; if (epoch !== notionEpoch.current) { setNotice("This Notion approval is no longer current. Nothing was sent by this approval; review the existing operation before preparing another."); return; } void askNotion(chat, text, true, target.id, workspaceId, result.operationId);
           },
         });
         return;
@@ -3182,7 +3175,7 @@ const controlsPopoverAnchor = useCallback(() => {
         const needsSetup = result.recovery === "reconnect" || result.recovery === "permissions" || result.recovery === "workspace_removed" || result.recovery === "page_unavailable";
         const retry = needsSetup ? null : () => { void askNotion(chat, text, false, pageId, workspaceId, savedId); };
         reportFailure(message, "notion_operation_failed", "notion", retry, needsSetup ? "setup" : result.needsConfirmation ? "none" : "retry");
-        recordToolTurn(chat, text, message, undefined, { tool: "notion", ok: false, action: "chat" });
+        recordToolTurn(chat, text, message, undefined, { tool: "notion", ok: false, action: "chat" }, undefined, false);
         return;
       }
       if (result.operationId ?? operationId) setWs((prev) => closeRecovery(prev, (result.operationId ?? operationId)!, "resolved"));
@@ -3191,12 +3184,13 @@ const controlsPopoverAnchor = useCallback(() => {
       if (lines.length && epoch === notionEpoch.current) {
         setNotionPreview({ owner: draftOwner, chatId: chat.id, text: lines.join("\n") });
       }
-      recordToolTurn(chat, text, writeReceipt || result.error || "Notion completed the request. Retrieved content is shown only in the current preview.", undefined, undefined, result.action === "read" && result.content ? "notion_read" : undefined);
+      recordToolTurn(chat, text, writeReceipt || result.error || "Notion completed the request. Retrieved content is shown only in the current preview.", undefined, undefined, result.action === "read" && result.content ? "notion_read" : undefined, false);
     } catch {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (cursor && !pickerIsCurrent()) return;
-      if (!wsRef.current.chats.some((item) => item.id === chat.id)) return;
+      const currentChat = wsRef.current.chats.find((item) => item.id === chat.id);
+      if (epoch !== notionEpoch.current || !currentChat || (workspaceId && currentChat.notionWorkspaceId !== workspaceId)) return;
       const message = confirmed && operationId ? "Notion's write response was lost. The outcome is uncertain. Check the existing operation; do not repeat the append." : "Notion could not be reached. No write was confirmed from this request.";
       const retry = () => {
         void askNotion(chat, text, false, pageId, workspaceId, operationId);
@@ -3964,18 +3958,12 @@ const controlsPopoverAnchor = useCallback(() => {
       setError(packed.error);
       return;
     }
-    const plain = active.messages.map((message) => {
-      const speaker = message.role === "user" ? "You" : [message.provider, message.model].filter(Boolean).join(" · ") || "Assistant";
-      return `${speaker}
-${message.content}`;
-    }).join("\n\n");
-    const blob = new Blob([textOnly ? plain : packed.json], { type: textOnly ? "text/plain;charset=utf-8" : "application/json" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = textOnly ? packed.filename.replace(/\.json$/, ".txt") : packed.filename;
-    link.click();
-    URL.revokeObjectURL(link.href);
-    setWs((prev) => pushAudit(prev, "export_chat", active.id, packed.filename));
+    const plain = textOnly ? chatTranscriptText(active) : "";
+    const filename = textOnly ? packed.filename.replace(/\.json$/, ".txt") : packed.filename;
+    const requested = requestTranscriptDownload(textOnly ? plain : packed.json, filename, textOnly ? "text/plain;charset=utf-8" : "application/json");
+    if (!requested) { setError("The transcript download could not be requested. Try again or review the text in Chat settings."); return; }
+    setNotice("Transcript download requested. Check browser downloads; saving is not confirmed here.");
+    setWs((prev) => pushAudit(prev, "export_chat_request", active.id, filename));
   }
 
   function runLookup(query: string) {
@@ -4047,11 +4035,16 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
+      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
+      if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
+      if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
+      if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
+      const receipt = attempt.receipt;
       if (receipt !== null) {
-        setDraft(""); setNotice(receipt);
-        if (active && !/\bmcp tools?\b/i.test(text) && !(/\bnotion\b/i.test(text) && /\b(search|find|read|open|show|append|add|update|write)\b/i.test(text))) recordToolTurn(active, text, receipt);
-        else if (!active && receipt && operator.isToolRequest(text) && turnOwner.current === draftOwner) {
+        setDraft(current => current === draft ? "" : current); setNotice(receipt);
+        const notionStarted = receipt === "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.";
+        if (active && !/\bmcp tools?\b/i.test(text) && !notionStarted) recordToolTurn(active, text, receipt);
+        else if (!active && !notionStarted && receipt && operator.isToolRequest(text) && turnOwner.current === draftOwner) {
           const source = wsRef.current;
           const { chat } = createChat(source, { memory: memoryChoice, autonomy, temporary, projectId: projectChoice || null, personalityId: defaultPersonalityId });
           wsRef.current = { ...source, chats: [chat, ...source.chats] };
@@ -4375,15 +4368,16 @@ ${message.content}`;
   }
 
   function restoreChatQueue(id: string) {
-    if (draft.trim() || staged || pendingImages.length) return;
+    if (draft.length || staged || pendingImages.length) return false;
     const row = readCue(queuedDrafts).find(item => item.id === id && !item.claimed);
-    if (!row || (!row.text.trim() && !hasCueAttachments(row.attachments))) return;
+    if (!row || (!row.text.trim() && !hasCueAttachments(row.attachments))) return false;
+    if (!setQueuedDrafts(previous => dropCued(readCue(previous), id))) return false;
     cueRef.current.delete(id);
-    if (!setQueuedDrafts(previous => dropCued(readCue(previous), id))) return;
     setDraft(row.text);
     setStaged(row.attachments?.file ?? null);
     setPendingImages(row.attachments?.images ?? []);
     if (row.attachmentsUnavailable) setNotice("Some saved attachments are unavailable. Review the recovered text and attach the files again before sending.");
+    return true;
   }
 
   async function sendInChat(hold = false) {
@@ -4415,10 +4409,14 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
+      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
+      if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
+      if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
+      if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
+      const receipt = attempt.receipt;
       if (receipt !== null) {
-        setDraft(""); setNotice(receipt);
-        if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
+        setDraft(current => current === draft ? "" : current); setNotice(receipt);
+        if (active && !/\bmcp tools?\b/i.test(text) && receipt !== "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.") recordToolTurn(active, text, receipt);
         return;
       }
     }
@@ -5095,12 +5093,15 @@ ${message.content}`;
       setImportChecking(false);
     }
   }
-
   function toggleStop() {
     return wsRef.current.halted && stopConfirmed ? clearEmergencyStop() : pressEmergencyStop();
   }
   async function pressEmergencyStop() {
-    stopVoiceSession();
+    let voiceStopFailed = false;
+    if (taskCaptureRecovery.blocked()) { taskStream.current = releaseTaskCapture(taskStream.current, taskRecorder.current); setTaskRecording(false); setTaskSeconds(0); voiceStopFailed = true; }
+    try { if (stopVoiceSession() === false) voiceStopFailed = true; } catch { voiceStopFailed = true; }
+    try { if (!cancelBrowserDictation(false)) voiceStopFailed = true; } catch { voiceStopFailed = true; } try { if (!stopServerDictation()) voiceStopFailed = true; } catch { voiceStopFailed = true; }
+    const voiceWarning = voiceStopFailed ? " Voice shutdown could not be confirmed; check the microphone and audio." : "";
     clearedStop.current = false;
     // Block same-frame sends before React publishes the halted state.
     wsRef.current = { ...wsRef.current, halted: true };
@@ -5112,9 +5113,9 @@ ${message.content}`;
         // Preserve the newer stop intent, then reassert it after the older
         // release settles so request ordering cannot leave the server released.
         stopSyncFlight.current.restop = true;
-        setStopSync({ owner, state: "pending", detail: "Local protection is active. A stop will be synchronized after the pending release settles." });
-        setNotice("Local stop is active. Waiting for the earlier release to settle before synchronizing the new stop.");
-      }
+        setStopSync({ owner, state: "pending", detail: `Local protection is active. A stop will be synchronized after the pending release settles.${voiceWarning}` });
+        setNotice(`Local stop is active. Waiting for the earlier release to settle before synchronizing the new stop.${voiceWarning}`);
+      } else if (voiceStopFailed) setNotice(`Local stop is active; server synchronization is pending.${voiceWarning}`);
       return;
     }
     const attempt = { owner, on: true };
@@ -5125,10 +5126,10 @@ ${message.content}`;
       const stopped = haltFleet(updated);
       return { ...stopped, schedules: stopped.schedules.map((job) => job.enabled ? { ...job, enabled: false } : job) };
     });
-    setStopSync({ owner, state: "pending", detail: "This browser blocks new work. Server stop and remote cancellation are awaiting confirmation." });
-    setNotice("Local stop is active. Schedules are paused in this browser. Server stop and remote cancellation are awaiting confirmation.");
+    setStopSync({ owner, state: "pending", detail: `This browser blocks new work. Server stop and remote cancellation are awaiting confirmation.${voiceWarning}` });
+    setNotice(`Local stop is active. Schedules are paused in this browser. Server stop and remote cancellation are awaiting confirmation.${voiceWarning}`);
     if (!owner) {
-      setStopSync({ owner, state: "unconfirmed", detail: "Local protection is active. Sign in to synchronize the server stop for your account." });
+      setStopSync({ owner, state: "unconfirmed", detail: `Local protection is active. Sign in to synchronize the server stop for your account.${voiceWarning}` });
       stopSyncFlight.current = null;
       return;
     }
@@ -5136,18 +5137,18 @@ ${message.content}`;
       const result = await setExecutionHalt({ data: { on: true, ownerId: owner || undefined } });
       if (turnOwner.current !== owner || stopSyncFlight.current !== attempt) return;
       if (!result.ok) {
-        setStopSync({ owner, state: "unconfirmed", detail: "Local protection remains active. The server stop is unconfirmed." });
+        setStopSync({ owner, state: "unconfirmed", detail: `Local protection remains active. The server stop is unconfirmed.${voiceWarning}` });
         setError(result.error);
         return;
       }
       const cancellation = result.cancellation;
       const detail = cancellation ? `Server stop confirmed. ${cancellation.cancelled} queued job(s) canceled; ${cancellation.pending} running job cancellation(s) awaiting runtime confirmation; ${cancellation.unknown} cancellation outcome(s) unconfirmed.` : "Server stop confirmed. Remote runtime termination has not been independently confirmed.";
-      setStopSync({ owner, state: "confirmed", detail });
+      setStopSync({ owner, state: "confirmed", detail: detail + voiceWarning });
       setError(null);
-      setNotice(detail);
+      setNotice(detail + voiceWarning);
     } catch {
       if (turnOwner.current !== owner || stopSyncFlight.current !== attempt) return;
-      setStopSync({ owner, state: "unconfirmed", detail: "The server did not confirm the stop. This browser continues blocking new work." });
+      setStopSync({ owner, state: "unconfirmed", detail: `The server did not confirm the stop. This browser continues blocking new work.${voiceWarning}` });
       setError("The server did not confirm the stop. Retry stop synchronization to keep local protection active.");
     } finally {
       if (stopSyncFlight.current === attempt) stopSyncFlight.current = null;
@@ -5429,8 +5430,8 @@ ${message.content}`;
       setNotice("That Intelligence thread is gone. Open a new one.");
       return false;
     }
-    const receipt = await operator.execute(text, { notionWorkspaceId: chat.notionWorkspaceId });
-    if (receipt !== null) { if (!/\bmcp tools?\b/i.test(text)) recordToolTurn(chat, text, receipt); setNotice(receipt); return true; }
+    const receipt = await operator.execute(text, { notionWorkspaceId: chat.notionWorkspaceId, chatId: chat.id });
+    if (receipt !== null) { if (!/\bmcp tools?\b/i.test(text) && receipt !== "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.") recordToolTurn(chat, text, receipt); setNotice(receipt); return true; }
     setActiveId(id);
     setView("code");
     setNotice("Intelligence is answering.");
@@ -5503,9 +5504,9 @@ ${message.content}`;
     const scope = pinnedSpeakScope?.owner === draftOwner ? pinnedSpeakScope : null;
     if (!options?.answerRequest) {
       const pinnedThread = wsRef.current.chats.find(item => item.id === (scope ? scope.chatId ?? liveThread.current?.id : activeId));
-      const receipt = await operator.execute(transcript, { notionWorkspaceId: pinnedThread?.notionWorkspaceId });
+      const receipt = await operator.execute(transcript, { notionWorkspaceId: pinnedThread?.notionWorkspaceId, chatId: pinnedThread?.id });
       if (receipt !== null) {
-        if (pinnedThread && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(pinnedThread, transcript, receipt);
+        if (pinnedThread && !/\bmcp tools?\b/i.test(transcript) && receipt !== "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.") recordToolTurn(pinnedThread, transcript, receipt);
         return { ok: true as const, text: receipt };
       }
     }
@@ -5569,6 +5570,7 @@ ${message.content}`;
   }
 
   async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false, browserReadAloud = false) {
+    if (taskCaptureRecovery.blocked() || (dictationRecRef.current && userStoppedDictationRef.current) || sessionCallbacksRef.current.serverCapture.pending || serverDictationRef.current) return { ok: false as const, error: "Dictation capture is active or shutdown is unconfirmed. Check the microphone before starting voice." };
     const captureBusy = () => {
       const session = voiceSession.current;
       const heldMic = session?.isCapturing && !session.isMuted && loadVoiceSettings(preferenceStorage).activation === "push_to_talk";
@@ -5600,6 +5602,7 @@ ${message.content}`;
     let browserReply = outputProvider === "browser" ? replay?.reply ?? "" : "";
     let browserFallbackActive = false;
     let muted = false;
+    let playbackInterrupted = false;
     const current = () => generation === speakGenRef.current && !abort.signal.aborted && turnOwner.current === draftOwner && !wsRef.current.halted;
     if (!speakStageOpenRef.current) {
       const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
@@ -5723,14 +5726,19 @@ ${message.content}`;
               const stop = () => playback.abort();
               abort.signal.addEventListener("abort", stop, { once: true });
               try {
-                await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume });
+                await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume, rate: sharedAudioOutput.getReadAloudRate(readSavedSpeechPace(preferenceStorage)) });
                 if (current()) {
                   voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
                   voiceReceipt = recordVoicePlayback(voiceReceipt, "played");
                   setNotice(browserFallbackActive ? "Browser speech fallback finished playing the reply." : "Browser speech finished playing the reply.");
                 }
               } catch (cause) {
+                const cancellationUnconfirmed = cause instanceof Error && cause.name === "SpeechCancellationUnconfirmed";
                 voiceReceipt = recordVoicePlayback(voiceReceipt, playback.signal.aborted ? "interrupted" : "failed");
+                if (cancellationUnconfirmed) {
+                  if (current()) setNotice(cause.message);
+                  throw cause;
+                }
                 if (playback.signal.aborted && current() && (voiceOutput.current.muted || !voiceOutput.current.volume)) { muted = true; setNotice("Reply saved. Speech output is muted."); }
                 else throw cause;
               } finally {
@@ -5742,17 +5750,17 @@ ${message.content}`;
             }
             window.speechSynthesis?.cancel();
             voiceSession.current?.interruptPlayback();
-            const pace = preferenceStorage.getItem("adrian-speak-rate");
             const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
             try {
-              await sharedAudioOutput.playMpegBase64(audio, {
-                rate: pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1,
+              const playback = await sharedAudioOutput.playMpegBase64(audio, {
+                rate: sharedAudioOutput.getReadAloudRate(readSavedSpeechPace(preferenceStorage)),
                 volume: Number.isFinite(volume) ? volume / 100 : 1,
               });
-              voiceReceipt = recordVoicePlayback(voiceReceipt, generation === speakGenRef.current && !abort.signal.aborted ? "played" : "interrupted");
+              playbackInterrupted = playback !== "ended" || generation !== speakGenRef.current || abort.signal.aborted;
+              voiceReceipt = recordVoicePlayback(voiceReceipt, playbackInterrupted ? "interrupted" : "played");
             } catch (cause) { voiceReceipt = recordVoicePlayback(voiceReceipt, abort.signal.aborted ? "interrupted" : "failed"); throw cause; }
             finally { persistVoiceEvidence(); }
-            if (current()) setNotice(spokeProvider ? `${spokeProvider} spoke this reply.` : "The reply was spoken.");
+            if (current()) setNotice(playbackInterrupted ? "Playback was interrupted. The reply remains available as text." : spokeProvider ? `${spokeProvider} spoke this reply.` : "The reply was spoken.");
           } finally {
             resumeMicrophone?.();
           }
@@ -5791,13 +5799,12 @@ ${message.content}`;
     setSpeakingMessageId(null);
     setSpeaking(false);
     if (!speechFailed && !wsRef.current.halted) setAvatarPresence("idle");
-    return speechFailed ? { ok: false as const, error: speechError || "The reply was not spoken." } : { ok: true as const, speech: muted ? "muted" as const : "played" as const };
+    return speechFailed ? { ok: false as const, error: speechError || "The reply was not spoken." } : playbackInterrupted ? { ok: false as const, error: "Playback was interrupted. The reply remains available as text." } : { ok: true as const, speech: muted ? "muted" as const : "played" as const };
   }
 
   useEffect(() => () => {
     if (voiceSession.current || listenMintAbortRef.current) sessionCallbacksRef.current.stopVoiceSession();
-    serverDictationRef.current?.cancel();
-    serverDictationRef.current = null;
+    stopServerDictation();
     auxiliaryHistory.current = null;
   }, [voiceScope]);
 
@@ -5835,22 +5842,28 @@ ${message.content}`;
     voiceActiveRef.current = false;
     speakQueueRef.current.active = null;
     speakQueueRef.current.pending = null;
-    voiceMutedRef.current = false;
-    interruptSpeakPlayback();
-    listenMintAbortRef.current?.abort();
-    listenMintAbortRef.current = null;
-    voiceSession.current?.close();
-    voiceSession.current = null;
-    setVoiceListening(false);
-    setVoiceMuted(false);
-    setVoiceLevel(0);
-    setVoiceLiveTranscript("");
+    let failed = false, sessionClosed = true;
+    try { if (interruptSpeakPlayback() === false) failed = true; } catch { failed = true; }
+    try { listenMintAbortRef.current?.abort(); listenMintAbortRef.current = null; } catch { failed = true; }
+    try { voiceSession.current?.close(); voiceSession.current = null; } catch { failed = true; sessionClosed = false; }
+    if (sessionClosed) { voiceMutedRef.current = false; setVoiceListening(false); setVoiceMuted(false); setVoiceLevel(0); setVoiceLiveTranscript(""); }
     listenGuardRef.current.end();
     bargeRef.current = createBargeInState();
     holdInterruptedRef.current = false;
+    if (failed) setNotice("Voice shutdown could not be confirmed. Check the microphone and audio before continuing.");
+    return !failed;
   }
   sessionCallbacksRef.current.stopVoiceSession = stopVoiceSession;
 
+  function stopPageCapture(): boolean {
+    let failed = sessionCallbacksRef.current.pageStopFailed;
+    if (taskCaptureRecovery.blocked()) { taskStream.current = releaseTaskCapture(taskStream.current, taskRecorder.current); setTaskRecording(false); setTaskSeconds(0); failed = true; }
+    try { if (!stopVoiceSession()) failed = true; } catch { failed = true; }
+    try { if (!cancelBrowserDictation(false)) failed = true; } catch { failed = true; }
+    try { if (!stopServerDictation()) failed = true; } catch { failed = true; }
+    sessionCallbacksRef.current.pageStopFailed = false;
+    return !failed;
+  }
   function setVoiceMicMuted(desired: boolean) {
     if (!desired && speakAbortRef.current) interruptSpeakPlayback();
     const decided = nextMuteState(voiceMutedRef.current, desired);
@@ -5969,35 +5982,25 @@ ${message.content}`;
     return next;
   }
 
-  function cancelBrowserDictation(announce = true) {
+  function cancelBrowserDictation(announce = true): boolean {
     const rec = dictationRecRef.current;
-    dictationRecRef.current = null;
     dictationBufferRef.current = "";
     userStoppedDictationRef.current = true;
-    try {
-      rec?.abort?.();
-    } catch {
-      /* ignore */
-    }
-    try {
-      rec?.stop();
-    } catch {
-      /* ignore */
-    }
+    let requested = !rec;
+    if (rec?.abort) { try { rec.abort(); requested = true; } catch { /* try stop separately */ } }
+    if (rec) { try { rec.stop(); requested = true; } catch { /* retain failed recognizer for retry */ } }
+    if (!requested) { setNotice("Browser dictation shutdown could not be confirmed. Check the microphone before continuing."); return false; }
+    if (dictationRecRef.current === rec) dictationRecRef.current = null;
     if (dictationRef.current.phase !== "idle") commitDictation({ type: "cancel" }, announce);
     setDictationLevel(0);
+    return true;
   }
-
   function stopBrowserDictation() {
     if (dictationRef.current.phase !== "recording") return;
     userStoppedDictationRef.current = true;
     const rec = dictationRecRef.current;
-    dictationRecRef.current = null;
-    try {
-      rec?.stop();
-    } catch {
-      /* ignore */
-    }
+    try { rec?.stop(); } catch { setNotice("Browser dictation shutdown could not be confirmed. Check the microphone before continuing."); return; }
+    if (dictationRecRef.current === rec) dictationRecRef.current = null;
     commitDictation({ type: "stop_begin" }, false);
     window.setTimeout(() => {
       if (dictationRef.current.phase !== "transcribing") return;
@@ -6018,13 +6021,15 @@ ${message.content}`;
   }
 
   function voiceCanStart() {
+    if (taskCaptureRecovery.blocked()) { setNotice("Microphone capture or shutdown is pending. Check the microphone before starting voice."); return false; }
+    if (sessionCallbacksRef.current.serverCapture.pending || serverDictationRef.current) { setNotice("Dictation capture is active or shutdown is unconfirmed. Check the microphone before starting voice."); return false; }
+    if (dictationRecRef.current && userStoppedDictationRef.current) { setNotice("Browser dictation shutdown is unconfirmed. Check the microphone before starting voice."); return false; }
     if (wsRef.current.halted) { setError("Emergency stop is on. Voice was not started."); return false; }
     const host = typeof window === "undefined" ? "" : window.location.hostname;
     const localPreview = host === "127.0.0.1" || host === "localhost";
     if (statusSignedIn !== true && !localPreview) { setVoiceSignInNotice(true); return false; }
     return true;
   }
-
   function startBrowserDictation() {
     if (!dictationPrefsRef.current.enabled) { setNotice("Dictation is off in Voice settings."); return; }
     if (!voiceCanStart()) return;
@@ -6065,6 +6070,7 @@ ${message.content}`;
     dictationBufferRef.current = "";
     userStoppedDictationRef.current = false;
     rec.onresult = (event) => {
+      if (userStoppedDictationRef.current && dictationRecRef.current === rec) return;
       let finalText = "";
       let interim = "";
       const results = event.results;
@@ -6086,6 +6092,7 @@ ${message.content}`;
       }
     };
     rec.onerror = (event) => {
+      if (userStoppedDictationRef.current && dictationRecRef.current === rec) return;
       const code = event.error || "";
       if (code === "no-speech" || code === "aborted") return;
       userStoppedDictationRef.current = true;
@@ -6105,7 +6112,10 @@ ${message.content}`;
       });
     };
     rec.onend = () => {
-      if (userStoppedDictationRef.current) return;
+      if (userStoppedDictationRef.current) {
+        if (dictationRecRef.current === rec) { dictationRecRef.current = null; commitDictation({ type: "cancel" }, false); setDictationLevel(0); }
+        return;
+      }
       if (dictationRef.current.phase !== "recording") return;
       stopBrowserDictation();
     };
@@ -6123,7 +6133,24 @@ ${message.content}`;
     }
   }
 
+  function stopServerDictation(): boolean {
+    const state = sessionCallbacksRef.current.serverCapture;
+    state.generation++; state.interrupted = state.pending || Boolean(serverDictationRef.current);
+    let failed = false;
+    const recorder = serverDictationRef.current; if (recorder) {
+      try { recorder.cancel(); } catch { failed = true; }
+      try { recorder.stream?.getTracks().forEach(track => { try { track.stop(); } catch { failed = true; } }); } catch { failed = true; }
+      if (!failed && serverDictationRef.current === recorder) serverDictationRef.current = null;
+    }
+    if (recorder && dictationRef.current.phase !== "idle") commitDictation({ type: "cancel" }, false);
+    if (failed || state.pending) { setNotice("Dictation capture shutdown is unconfirmed. Check the microphone before continuing."); return false; }
+    state.interrupted = false;
+    return true;
+  }
   function onDictationMic() {
+    const capture = sessionCallbacksRef.current.serverCapture;
+    if (capture.interrupted) { if (!stopServerDictation()) setNotice("Dictation capture shutdown is unconfirmed. Check the microphone before continuing."); return; }
+    if (capture.pending) { setNotice("Dictation capture is still starting. Wait before trying again."); return; }
     if (serverDictationRef.current) {
       void finishServerDictation();
       return;
@@ -6134,7 +6161,6 @@ ${message.content}`;
     }
     startBrowserDictation();
   }
-
   async function startServerDictation() {
     if (!dictationPrefsRef.current.enabled) return;
     const inputProvider = loadVoiceStages(preferenceStorage).inputProvider;
@@ -6148,38 +6174,45 @@ ${message.content}`;
       setNotice("End Speak before the mic. The mic only inserts words. It does not talk back.");
       return;
     }
+    const capture = sessionCallbacksRef.current.serverCapture;
+    if (capture.pending || serverDictationRef.current) { setNotice("Dictation capture is active or still starting. Check the microphone before retrying."); return; }
+    const generation = ++capture.generation, operationId = crypto.randomUUID(); capture.pending = true; capture.interrupted = false;
+    let recorder: (DictationRecorder & { captureOwner: string; captureScope: string; inputProvider: string; operationId: string; projectId: string | null }) | null = null;
     try {
       interruptSpeakPlayback();
-      const recorder = await createDictationRecorder();
-      if (!dictationPrefsRef.current.enabled || turnOwner.current !== draftOwner || currentVoiceScope.current !== voiceScope) { recorder.cancel(); return; }
-      serverDictationRef.current = Object.assign(recorder, { captureOwner: draftOwner, captureScope: voiceScope, inputProvider, operationId: crypto.randomUUID(), projectId: active?.projectId ?? null });
+      recorder = Object.assign(await createDictationRecorder(), { captureOwner: draftOwner, captureScope: voiceScope, inputProvider, operationId, projectId: active?.projectId ?? null });
+      serverDictationRef.current = recorder;
+      if (capture.generation !== generation || !dictationPrefsRef.current.enabled || turnOwner.current !== draftOwner || currentVoiceScope.current !== voiceScope) { stopServerDictation(); return; }
       await recorder.start();
-      if (serverDictationRef.current !== recorder || currentVoiceScope.current !== voiceScope) { recorder.cancel(); return; }
+      if (capture.generation !== generation || serverDictationRef.current !== recorder || turnOwner.current !== draftOwner || currentVoiceScope.current !== voiceScope) { if (!serverDictationRef.current) serverDictationRef.current = recorder; stopServerDictation(); return; }
       commitDictation({ type: "start" });
       dictationBaseRef.current = draftRef.current;
       setNotice(`Dictation input is ${inputProvider}. Speak, then press Mic again. Audio goes only to that selected input provider; the transcript is inserted without sending a chat message.`);
-    } catch {
-      if (turnOwner.current !== draftOwner || currentVoiceScope.current !== voiceScope) return;
-      serverDictationRef.current = null;
-      commitDictation({
-        type: "stop_error",
-        message: "This browser could not record. Nothing was transcribed.",
-      });
-      setNotice("This browser could not record. Nothing was transcribed. Nothing was sent. Speak was not opened.");
+    } catch (error) {
+      const current = capture.generation === generation && turnOwner.current === draftOwner && currentVoiceScope.current === voiceScope; if (!recorder && (error as DictationSetupError | null)?.cleanupRecorder) recorder = Object.assign((error as DictationSetupError).cleanupRecorder, { captureOwner: draftOwner, captureScope: voiceScope, inputProvider, operationId, projectId: active?.projectId ?? null });
+      if (recorder) { if (!serverDictationRef.current) serverDictationRef.current = recorder; stopServerDictation(); }
+      if (!current) return;
+      commitDictation({ type: "stop_error", message: "This browser could not record. Nothing was transcribed." });
+      setNotice(serverDictationRef.current ? "Recording failed and microphone shutdown is unconfirmed. Check the device." : "This browser could not record. Nothing was transcribed. Nothing was sent. Speak was not opened.");
+    } finally {
+      capture.pending = false;
+      if (capture.interrupted && !serverDictationRef.current) capture.interrupted = false;
     }
   }
-
   async function finishServerDictation() {
     const recorder = serverDictationRef.current;
     if (!recorder) {
       stopBrowserDictation();
       return;
     }
-    serverDictationRef.current = null;
+    const capture = sessionCallbacksRef.current.serverCapture, generation = capture.generation;
+    if (capture.pending) { setNotice("Dictation is still finishing. Wait before trying again."); return; }
+    capture.pending = true; const current = () => capture.generation === generation && turnOwner.current === recorder.captureOwner && currentVoiceScope.current === recorder.captureScope;
     commitDictation({ type: "stop_begin" }, false);
     try {
       const captured = await recorder.stop();
-      if (turnOwner.current !== recorder.captureOwner || currentVoiceScope.current !== recorder.captureScope) return;
+      if (!current()) return;
+      if (serverDictationRef.current === recorder) serverDictationRef.current = null;
       if (captured.blob.size < 32) {
         commitDictation({ type: "stop_empty" });
         setNotice("No words were caught. Press the mic, speak, then press it again.");
@@ -6187,7 +6220,7 @@ ${message.content}`;
       }
       const audioBase64 = await blobToBase64(captured.blob);
       const mime = captured.mime.split(";")[0] || "audio/webm";
-      if (turnOwner.current !== recorder.captureOwner || currentVoiceScope.current !== recorder.captureScope) return;
+      if (!current()) return;
       let body: { ok?: boolean; text?: string; error?: string; provider?: string };
       if (recorder.inputProvider === "handy") {
         const local = await detectWithHandy(audioBase64);
@@ -6203,7 +6236,7 @@ ${message.content}`;
         body = await response.json() as typeof body;
         if (!response.ok) body.ok = false;
       }
-      if (turnOwner.current !== recorder.captureOwner || currentVoiceScope.current !== recorder.captureScope) return;
+      if (!current()) return;
       const text = body.text?.trim() ?? "";
       if (body.ok && text) {
         commitDictation({ type: "stop_inserted", text });
@@ -6212,11 +6245,13 @@ ${message.content}`;
       }
       commitDictation({ type: "stop_error", message: body.error || "Nothing was transcribed." });
     } catch {
-      if (turnOwner.current !== recorder.captureOwner || currentVoiceScope.current !== recorder.captureScope) return;
+      const wasCurrent = current();
+      if (serverDictationRef.current === recorder) stopServerDictation();
+      if (!wasCurrent) return;
       commitDictation({ type: "stop_error", message: "Dictation could not finish. Nothing was inserted." });
-    }
+      if (serverDictationRef.current) setNotice("Dictation failed and microphone shutdown is unconfirmed. Check the device.");
+    } finally { capture.pending = false; if (capture.interrupted && !serverDictationRef.current) capture.interrupted = false; }
   }
-
   function closeVoiceOverlay() {
     overlayOpenRef.current = false;
     setVoiceOverlayOpen(false);
@@ -6226,10 +6261,9 @@ ${message.content}`;
     holdInterruptedRef.current = false;
     clearStageTimeout();
     bargeRef.current = createBargeInState();
-    stopVoiceSession();
-    setNotice("Voice mode closed. Realtime session stopped.");
+    const stopped = stopVoiceSession();
+    setNotice(stopped ? "Voice mode closed. Realtime stop was requested; remote shutdown is not independently confirmed." : "Voice mode closed, but voice shutdown could not be confirmed. Check the microphone and audio.");
   }
-
   function clearOverlayFlag() {
     overlayOpenRef.current = false;
     setVoiceOverlayOpen(false);
@@ -6298,11 +6332,13 @@ ${message.content}`;
   function closeSpeakStage() {
     if (liveThread.current?.scope === voiceScope && view === "chat") setActiveId(liveThread.current.id);
     liveThread.current = null;
-    interruptSpeakPlayback();
+    let playbackStopFailed = false;
+    try { interruptSpeakPlayback(); } catch { playbackStopFailed = true; }
     speakStageOpenRef.current = false;
     setSpeakStageOpen(false);
     setPinnedSpeakScope(null);
     if (!overlayOpenRef.current) void listen({ mode: "stop" });
+    if (playbackStopFailed) setNotice("Speak closed, but playback shutdown could not be confirmed. Check device audio.");
   }
 
   function interruptVoiceOverlay() {
@@ -6315,7 +6351,7 @@ ${message.content}`;
       setNotice(LIVE_VOICE_BUSY_MESSAGE);
       return;
     }
-    cancelBrowserDictation(false);
+    if (!cancelBrowserDictation(false)) return;
     setSpeakStageOpen(false);
     overlayOpenRef.current = true;
     setVoiceOverlayOpen(true);
@@ -6347,7 +6383,7 @@ ${message.content}`;
       setOverlayNotice(LIVE_VOICE_BUSY_MESSAGE);
       return;
     }
-    stopVoiceSession();
+    if (!stopVoiceSession()) { setOverlayNotice("Voice shutdown is unconfirmed. Check the microphone and audio before retrying."); return; }
     overlayOpenRef.current = true;
     setVoiceOverlayOpen(true);
     setOverlayError(null);
@@ -6373,12 +6409,13 @@ ${message.content}`;
       return;
     }
     if (action === "stop") {
-      stopVoiceSession();
+      const stopped = stopVoiceSession();
       listenGuardRef.current.end();
-      setNotice("Voice capture stopped.");
+      const message = stopped ? "Voice capture stop requested. Device and remote shutdown are not independently confirmed." : "Voice shutdown could not be confirmed. Check the microphone and audio.";
+      setNotice(message);
       if (overlayOpenRef.current) {
         setOverlayPhase("idle");
-        setOverlayNotice("Voice capture stopped.");
+        setOverlayNotice(message);
       }
       return;
     }
@@ -6741,14 +6778,7 @@ ${message.content}`;
     return item.text.toLowerCase().includes(memoryQuery.trim().toLowerCase());
   });
   const memoryBytes = ws.memories.reduce((sum, item) => sum + new TextEncoder().encode(item.text).length, 0);
-  const mcpBoard =
-    mcpSavedListState.status === "loading"
-      ? { state: "Checking", detail: "Loading MCP servers…" }
-      : mcpSavedListState.status === "error"
-        ? { state: "Unavailable", detail: mcpSavedListState.message }
-        : mcpServers.some((server) => server.state === "connected")
-          ? { state: "Connected", detail: `${mcpServers.filter((server) => server.state === "connected").length} MCP server answered. Tools are only the ones it returned.` }
-          : { state: "Not connected", detail: mcpServers.find((server) => server.error)?.error || "No MCP server has answered a handshake. Nothing is called." };
+  const mcpBoard = savedMcpPresentation(mcpSavedListState, mcpServers);
   closeVoiceOverlayRef.current = closeVoiceOverlay;
   sessionCallbacksRef.current.cancelDictation = cancelBrowserDictation;
   const shortcutHandler = useRef<(id: ShortcutAction, event: KeyboardEvent) => boolean>(() => false);
@@ -7069,7 +7099,7 @@ ${message.content}`;
                   setNavOpen(false);
                 }}
                 onAction={runConversationAction}
-                extras={(ids) => (ids.length === 1 && ids[0] === activeId ? [{ label: "Download text transcript", onPick: () => exportActive(true) }, { label: "Download transcript JSON with attachments", onPick: () => exportActive() }] : [])}
+                extras={(ids) => (ids.length === 1 && ids[0] === activeId ? [{ label: "Download text transcript", onPick: () => exportActive(true) }, { label: "Download transcript JSON (may contain attachment references)", onPick: () => exportActive() }] : [])}
               />
             </div>
           )}
@@ -7573,21 +7603,22 @@ ${message.content}`;
           <p role="status" data-testid="share-notice" className="mx-3 mb-2 rounded-panel border border-line px-3 py-2 text-sm text-muted">{notice}</p>
         ) : null}
         <div ref={(node) => { pageScrollRef.current = node; pinPageScroller(node, view !== "dashboard"); }} onScroll={rememberPageScroll} className={`min-h-0 flex-1 ${view === "chat" || view === "dashboard" || view === "intelligence" ? "overflow-hidden" : "overflow-auto pb-24"}`}>
-          {view === "trading" && <Suspense fallback={<p role="status" className="p-5">Loading Trading…</p>}><TradingWorkspace /></Suspense>}
-          {view === "social" && <Suspense fallback={<p role="status" className="p-5">Loading Adrian Social…</p>}>
+          {view === "trading" && <Suspense fallback={<div role="status" className="p-5"><span className="sr-only">Loading Trading…</span><div className="skeleton h-6 w-40" aria-hidden="true" /><div className="skeleton mt-4 h-32 w-full" aria-hidden="true" /></div>}><TradingWorkspace /></Suspense>}
+          {view === "social" && <Suspense fallback={<div role="status" className="p-5"><span className="sr-only">Loading Adrian Social…</span><div className="skeleton h-6 w-40" aria-hidden="true" /><div className="skeleton mt-4 h-32 w-full" aria-hidden="true" /></div>}>
             <SocialWorkspace key={account?.id ?? "signed-out"} ownerId={account?.id ?? null}
               onReturn={() => setView(workspaceReturn?.surface === "social" ? workspaceReturn.origin : "command")}
               returnHref={workspaceReturn?.surface === "social" ? undefined : socialLegacyReturn(locationSearch)}
             />
           </Suspense>}
           {view === "intelligence" && (
-            <EveWorkbench
+            <EveWorkbench key={account?.id ?? "signed-out"}
               workspace={ws} ownerId={account?.id ?? null}
               personalityId={active?.personalityId ?? "assistant"}
               customPersonality={active?.customPersonality ?? ""}
               chatTitle={active?.title ?? ""}
               onCommand={(command) => {
                 const result = applyWorkbenchCommand(wsRef.current, command);
+                wsRef.current = result.workspace;
                 setWs(result.workspace);
                 if (result.ok) {
                   setNotice(result.message);
@@ -7595,12 +7626,15 @@ ${message.content}`;
                 } else {
                   setError(result.message);
                 }
+                return { ok: result.ok, message: result.message };
               }}
               onToggleStop={() => { void toggleStop(); }}
               onPreviewVoice={(line) => { void speak(line); }}
               onTalk={openSpeakStage}
               onAsk={async (text, showAnswer) => {
+                const owner = turnOwner.current;
                 const turn = await speakChatTurn(text, { stay: true });
+                if (turnOwner.current !== owner) return { ok: false as const, error: "The account changed before the answer could be played." };
                 if (!turn.ok) return turn;
                 showAnswer(turn.text);
                 const spoken = await speak(turn.text, "replyReceipt" in turn ? turn.replyReceipt?.messageId : undefined).catch(() => undefined);
@@ -7665,7 +7699,7 @@ ${message.content}`;
                           scheduledChatIds={ws.schedules.flatMap((job) => job.chatId ? [job.chatId] : [])}
                          onOpen={(id) => { setActiveId(id); setView("chat"); }}
                          onAction={runConversationAction}
-                         extras={(ids) => (ids.length === 1 && ids[0] === activeId ? [{ label: "Download text transcript", onPick: () => exportActive(true) }, { label: "Download transcript JSON with attachments", onPick: () => exportActive() }] : [])}
+                         extras={(ids) => (ids.length === 1 && ids[0] === activeId ? [{ label: "Download text transcript", onPick: () => exportActive(true) }, { label: "Download transcript JSON (may contain attachment references)", onPick: () => exportActive() }] : [])}
                        />
                       </div>
                     ) : null}
@@ -7875,12 +7909,12 @@ ${message.content}`;
                       {voiceListening ? <Square className="size-4" /> : <Mic className="size-4" />}
                     </button></div>
 
-                    <ComposerQueue title="New chat queue" items={queuedRows} deviceTransfer={draftOwner && account && !account.isDevFallback && !draftPrivate ? { owner: draftOwner, scope: { kind: "home" }, receive: receiveDeviceCue } : undefined}
+                    <ComposerQueue scopeToken={draftScope} title="New chat queue" items={queuedRows} deviceTransfer={draftOwner && account && !account.isDevFallback && !draftPrivate ? { owner: draftOwner, scope: { kind: "home" }, receive: receiveDeviceCue } : undefined}
                       description="Keep drafts for future conversations. Move one to the composer when you want to review and send it."
                       canQueue={Boolean(draftOwner && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length))}
-                      canRestore={!draft.trim() && !staged && !pendingImages.length}
+                      canRestore={!draft.length && !staged && !pendingImages.length}
                       onQueue={() => addChatQueue(false)}
-                      onRemove={id => setQueuedDrafts(previous => dropCued(readCue(previous), id))}
+                      onRemove={expected => { let matched = false; const saved = setQueuedDrafts(previous => { const rows = readCue(previous); if (!queueRemovalMatches(expected, rows.find(row => row.id === expected.id))) return previous; matched = true; cueRef.current.delete(expected.id); return dropCued(rows, expected.id); }); return matched && saved; }}
                       onMove={(id, offset) => setQueuedDrafts(previous => moveCued(readCue(previous), id, offset))}
                       onEdit={(id, text) => setQueuedDrafts(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}
                       onRestore={restoreChatQueue} />
@@ -8067,6 +8101,7 @@ ${message.content}`;
           {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && <NotionPreviewPanel text={notionPreview.text} onDismiss={() => setNotionPreview(null)} />}
           {view === "chat" && (
             <ChatPane
+              key={JSON.stringify([draftOwner])}
               workspaceCards={operator.cardsForReceipt}
               shouldSubmit={(event) => submitOnKey(event, interfaceSettings.prefs.sendKey)}
               chatSettingsOpen={chatSettingsOpen}
@@ -8101,7 +8136,7 @@ ${message.content}`;
               cue={queuedRows.map(row => ({ ...row, paused: ws.halted || row.paused || !cueRef.current.has(row.id) }))}
               canQueue={Boolean(!active?.archived && draftOwner && selectionLoaded && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length))}
               onQueue={() => addChatQueue(turnChat?.chatId === active?.id && turnChat?.ownerId === draftOwner && turnInFlight.current)}
-              onDropCue={id => { cueRef.current.delete(id); setQueuedDrafts(previous => dropCued(readCue(previous), id)); }}
+              onDropCue={expected => { let matched = false; const saved = setQueuedDrafts(previous => { const rows = readCue(previous); if (!queueRemovalMatches(expected, rows.find(row => row.id === expected.id))) return previous; matched = true; cueRef.current.delete(expected.id); return dropCued(rows, expected.id); }); return matched && saved; }}
               onMoveCue={(id, offset) => setQueuedDrafts(previous => moveCued(readCue(previous), id, offset))}
               onEditCue={(id, text) => setQueuedDrafts(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim(), paused: true } : row))}
               onHoldCue={holdChatQueue}
@@ -8114,7 +8149,7 @@ ${message.content}`;
               revealMessageId={cardFocus?.id.startsWith("message-") ? cardFocus.id.slice(8) : undefined}
               readingPositions={chatReadingPositions.current}
               onRegenerate={regenerate}
-              onRetry={retryLast}
+              onRetry={(target) => { if (!target || retryTargetMatches(activeId, wsRef.current.chats.find(chat => chat.id === activeId)?.messages ?? [], target)) retryLast(); else setError("The conversation changed before retry. Review the latest request again."); }}
               onExport={exportActive}
               onExportStaged={(format) => void exportStagedLongText(staged, format, setError, setNotice)}
               onRemoveStaged={() => { setStaged(null); setNotice(null); setError(null); }}
@@ -8255,7 +8290,7 @@ ${message.content}`;
               connectedServices={connectedServicesRail({
                 grokConfigured,
                 notionState: notion?.state ?? null,
-                mcpConnected: mcpServers.some((server) => server.state === "connected"),
+                mcpConnected: mcpSavedListState.status === "ready" && mcpServers.some((server) => server.state === "connected"), mcpListStatus: mcpSavedListState.status,
               })}
               systemStatus={systemStatusRail({
                 grokConfigured,
@@ -8684,7 +8719,7 @@ ${message.content}`;
                 }}
               >
                 <h3 className="font-semibold">MCP server</h3>
-                <p className="mt-1 text-sm text-muted">The token stays on the server. Connected means the server answered initialize and tools/list.</p>
+                <p className="mt-1 text-sm text-muted">The token stays on the server. A saved ready status reflects stored tool definitions, not current reachability.</p>
                 <label className="mt-3 block text-sm">Connection name<input value={mcpLabel} onChange={(event) => setMcpLabel(event.target.value)} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3" /></label>
                 <label className="mt-3 block text-sm">Server URL<input type="url" required pattern="https://.+" title="Enter an HTTPS URL" value={mcpUrl} onChange={(event) => { setMcpUrl(event.target.value); setMcpToken(""); }} placeholder="https://example.com/mcp" aria-label="MCP server address" className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3" /></label>
                 <label className="mt-3 block text-sm">Access token (optional)<input value={mcpToken} onChange={(event) => setMcpToken(event.target.value)} type="password" autoComplete="off" className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3" /></label>
@@ -8693,8 +8728,8 @@ ${message.content}`;
                   {mcpSavedListState.status === "ready" && mcpServers.map((server) => (
                     <li tabIndex={-1} ref={focusConnection} id={`connection-${server.id}`} key={server.id} className="rounded-panel border border-line px-3 py-2 text-sm">
                       <span className="font-semibold">{server.label}</span>
-                      <span className="ml-2 text-muted">{server.host} · {server.state}</span>
-                      <p className="text-muted">{server.error || server.tools.map((tool) => tool.name).join(", ") || "No tools returned."}</p>
+                      <span className="ml-2 text-muted">{server.host} · {server.state === "connected" ? "Saved ready; reachability unverified" : server.state}</span>
+                      <p className="text-muted">{server.error || server.tools.map((tool) => tool.name).join(", ") || "No saved tool definitions reported."}</p>
                       <ul className="mt-2 space-y-1">
                         {server.tools.map((tool) => (
                           <li key={tool.name}>
@@ -8714,7 +8749,7 @@ ${message.content}`;
                       </button>
                     </li>
                   ))}
-                  <McpListStatusRows
+                  {mcpSavedListState.status === "ready" && mcpSavedListState.servers.length === 0 ? <li className="text-sm text-muted">No saved servers were reported; list completeness is unconfirmed.</li> : <McpListStatusRows
                     state={mcpSavedListState}
                     onRetry={() => mcpSavedRetryRef.current?.()}
                     onViewLog={() => {
@@ -8722,7 +8757,7 @@ ${message.content}`;
                       setActivityQuery("");
                       setNavOpen(false);
                     }}
-                  />
+                  />}
                 </ul>
               </form>
               </details>
@@ -8794,7 +8829,7 @@ ${message.content}`;
                 onFile: () => fileRef.current?.click(), onPhoto: () => imageInputRef.current?.click(), onCamera: () => setCameraOpen(true), onPlugins: browseComposerPlugins,
                 replaceAttachments: (attachments) => { setStaged(attachments?.file ?? null); setPendingImages(attachments?.images ?? []); },
                 removeFile: () => setStaged(null), removeImage: index => setPendingImages(current => current.filter((_, i) => i !== index)),
-              }} operatorCommand={operator.execute} plannerRef={buildPlanner} enabledSkills={enabledSkills} freeOnly={researchFreeOnly} key={draftOwner ?? "signed-out"} ownerId={draftOwner ?? undefined} deviceQueueEnabled={Boolean(account && !account.isDevFallback)} onDiscuss={(text) => handToHumanCode(text, "From Build")} onOpenSourceChat={(id) => {
+              }} operatorCommand={operator.executeWork} plannerRef={buildPlanner} enabledSkills={enabledSkills} freeOnly={researchFreeOnly} key={draftOwner ?? "signed-out"} ownerId={draftOwner ?? undefined} deviceQueueEnabled={Boolean(account && !account.isDevFallback)} onDiscuss={(text) => handToHumanCode(text, "From Build")} onOpenSourceChat={(id) => {
                 const source = wsRef.current.chats.find(chat => chat.id === id && !chat.temporary);
                 if (!source) { setNotice("This link points at a conversation that is no longer available."); return; }
                 setActiveId(source.id);
@@ -9745,13 +9780,13 @@ ${message.content}`;
         </Overlay>
       )}
       {pending && (
-        <Overlay labelledBy="approval-required-title" onDismiss={() => { pending.cancel?.(); setPending(null); }}>
+        <Overlay labelledBy="approval-required-title" onDismiss={() => { if (sessionCallbacksRef.current.claimedApprovals.has(pending)) return; sessionCallbacksRef.current.claimedApprovals.add(pending); setPending(null); pending.cancel?.(); }}>
           <h3 id="approval-required-title" className="font-display text-2xl font-bold">Approval required</h3>
           <p className="mt-2 text-sm font-semibold">{pending.label}</p>
           <p className="mt-1 text-sm text-muted">{pending.detail} Automatic mode does not approve this.</p>
           {pending.review && <pre tabIndex={0} aria-label="Exact action to approve" className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-panel border border-line p-3 text-xs">{JSON.stringify(pending.review, null, 2)}</pre>}
           <div className="mt-3 flex gap-2">
-            <button type="button" className="min-h-11 flex-1 rounded-panel border border-line" onClick={() => { pending.cancel?.(); setPending(null); }}>Deny</button>
+            <button type="button" className="min-h-11 flex-1 rounded-panel border border-line" onClick={() => { if (sessionCallbacksRef.current.claimedApprovals.has(pending)) return; sessionCallbacksRef.current.claimedApprovals.add(pending); setPending(null); pending.cancel?.(); }}>Deny</button>
             <button type="button" className="min-h-11 flex-1 rounded-panel bg-accent font-semibold text-accent-ink" onClick={confirmPending}>{pending.confirm}</button>
           </div>
         </Overlay>
@@ -9835,6 +9870,7 @@ ${message.content}`;
         onInterrupt={interruptVoiceOverlay}
         onRetry={overlayError && !speakCanRetry(presentVoiceCopy(overlayError)) ? undefined : () => void retryVoiceOverlay()}
       />
+      {!speakStageOpen && <TaskCaptureNotice />}
       <SpeakStage
         open={speakStageOpen}
         minimized={speakMinimized}
@@ -9846,6 +9882,7 @@ ${message.content}`;
         live={voiceListening}
         onClose={closeSpeakStage}
         onKeepRecording={keepTaskRecording}
+        canStartCapture={voiceCanStart}
         attachments={pendingImages.map((image) => ({ name: image.name || "image" }))}
         onAttachImage={addImageAttachment}
         onRemoveAttachment={(index) => setPendingImages((previous) => {
@@ -9856,8 +9893,8 @@ ${message.content}`;
         onHandCode={(text) => handToHumanCode(text, "From Speak")}
         onStyle={(style) => {
           const personalityId = speakStylePersonality(style);
-          if (activeId) setWs((prev) => updateChatPersonality(prev, activeId, personalityId));
-          setNotice(`${style} is saved as the personality. The voice name is separate.`);
+          if (active) setWs((prev) => updateChatPersonality(prev, active.id, personalityId));
+          setNotice(active ? `${style} personality selected for this chat. Workspace saving is separate; the voice name is separate.` : `${style} selected for Speak. No active chat was changed; the voice name is separate.`);
         }}
         onSignIn={() => { setSpeakStageOpen(false); window.location.assign("/login?next=" + encodeURIComponent(loginReturnPath(true))); }}
         recording={taskRecording}
@@ -9874,9 +9911,11 @@ ${message.content}`;
         selectedInputProvider={voiceInputLabel}
         selectedOutputProvider={voiceOutputLabel}
         onStopSelected={interruptSpeakPlayback}
+        onStopCapture={stopPageCapture}
+        onCleanupFailure={() => setNotice("Speak closed, but media shutdown could not be confirmed. Check the camera, microphone and audio.")}
         onOutputSettings={(muted, volume) => {
           voiceOutput.current = { muted, volume };
-          if (muted || volume === 0) browserPlaybackAbort.current?.abort();
+          if (muted || volume === 0) { browserPlaybackAbort.current?.abort(); return sharedAudioOutput.stopHtmlAudio(); } return true;
         }}
         onLive={() => {
           setSpeakCall((current) => ({ ...current, error: "" }));
@@ -9928,7 +9967,7 @@ ${message.content}`;
         stopOverlayMic={() => void listen({ mode: "stop" })}
         onUserTranscript={async (text) => {
           appendLiveTranscript("user", text);
-          const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
+          const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
           if (receipt && currentVoiceScope.current === voiceScope) {
             appendLiveTranscript("assistant", receipt, undefined, "local-tool", "workspace");
             setNotice(receipt);
@@ -9940,9 +9979,9 @@ ${message.content}`;
         onChatSend={async (text) => {
           const clipped = text.trim().slice(0, 8000);
           if (!clipped) return;
-          const receipt = await operator.execute(clipped);
+          const receipt = await operator.execute(clipped, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
           if (receipt !== null) {
-            if (active && !/\bmcp tools?\b/i.test(clipped)) recordToolTurn(active, clipped, receipt);
+            if (active && !/\bmcp tools?\b/i.test(clipped) && receipt !== "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.") recordToolTurn(active, clipped, receipt);
             setNotice(receipt);
             return;
           }

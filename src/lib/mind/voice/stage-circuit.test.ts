@@ -201,7 +201,7 @@ describe("legacy serverFn stage leases release on local throws", () => {
     const ts = (await import("typescript")).default;
     const source = readFileSync(new URL("../server.ts", import.meta.url), "utf8");
     const ttsFragment = source.slice(source.indexOf("export const speakText ="), source.indexOf("export const createVoiceClientSecret ="));
-    const sttFragment = source.slice(source.indexOf("export const transcribeDictation ="), source.indexOf("/**\n * MCP server list"));
+    const sttFragment = source.slice(source.indexOf("export const transcribeDictation ="), source.indexOf("export const refineDictationOptional ="));
     const voiceInput = await import("./voice-input.ts");
 
     let clock = 9_000_000;
@@ -256,7 +256,8 @@ test("xAI and OpenAI transcription body deadlines count as network failures", as
   let clock = 9_000_000;
   const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
   const timeoutReply = (async () => ({
-    ok: true, status: 200,
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
     text: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
   })) as unknown as typeof fetch;
   const run = async (owner: string, transcribe: () => Promise<{ ok: boolean; error?: string; code?: string; status?: number; retryAfterHeader?: string | null }>) => {
@@ -280,6 +281,10 @@ test("xAI and OpenAI transcription body deadlines count as network failures", as
     const controller = new AbortController();
     const normalizedAbort = (async () => ({
       ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
       text: async () => {
         controller.abort(new DOMException("The operation timed out", "TimeoutError"));
         throw new TypeError("The operation was aborted");

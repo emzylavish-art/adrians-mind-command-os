@@ -31,7 +31,7 @@ function ConnectionMark({ host, label }: { host?: string; label: string }) {
   const image = knownBrandLogo(host) || officialFaviconUrl(host);
   return image && !failed
     ? <img className="service-mark shrink-0 rounded-lg bg-white object-contain p-1" src={image} alt={`${label} logo`} width={36} height={36} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-    : <span className="service-mark connector-brand-mark-missing shrink-0" aria-label={`${label} publisher logo unavailable`} />;
+    : <span role="img" className="service-mark connector-brand-mark-missing shrink-0" aria-label={`${label} publisher logo unavailable`} />;
 }
 type Service = {
   name: string;
@@ -72,7 +72,7 @@ const SERVICES: Service[] = [
   { name: "Hyperbrowser", state: "Not connected", detail: "Connect a Hyperbrowser account to enable hosted web search, page extraction and approved cloud-browser tasks." },
   { name: "Gmail", state: "Not connected", detail: "No mailbox is connected. Nothing is read or sent." },
   { name: "Google Drive", state: "Not connected", detail: "No Drive connection. No files are listed." },
-  { name: "Google Docs", state: "Not connected", detail: "No Docs connection." },
+  { name: "Google Docs", state: "Status unavailable", detail: "Google Docs connection status is not checked here." },
   { name: "Google Calendar", state: "Not connected", detail: "No Calendar connection." },
   { name: "YouTube", state: "Not connected", detail: "No YouTube connection." },
   { name: "Slack", state: "Not connected", detail: "Slack is not configured." },
@@ -83,11 +83,11 @@ const SERVICES: Service[] = [
   // Do not duplicate it as a server-key-backed service row: that produced a stale
   // "Not connected" card beside a valid owner BYOK OpenRouter connection.
   { name: "Local model", state: "Not connected", detail: "No local runner is configured. It is not shown in the model selector." },
-  { name: "Web search", state: "Not configured", detail: "No search endpoint. No citations are created." },
+  { name: "Web search", state: "Status unavailable", detail: "Search configuration and live availability are not checked here." },
   { name: "Image and video", state: "Ready when the server key is set", detail: "Ask in chat with /imagine. The server uses the Grok image model. Nothing is generated until you ask." },
-  { name: "Voice", state: "Not configured", detail: "No speech key and no Grok model key. Nothing was started." },
-  { name: "MCP", state: "Not connected", detail: "No MCP server has answered a handshake. Nothing is called." },
-  { name: "Local computer", state: "Not paired", detail: "No HP laptop or phone is paired. No files are changed." },
+  { name: "Voice", state: "Status unavailable", detail: "Speech configuration and live availability are not checked here." },
+  { name: "MCP", state: "Status unavailable", detail: "Saved MCP server status has not been checked here." },
+  { name: "Local computer", state: "Status unavailable", detail: "Computer pairing status is not checked here." },
 ];
 
 type OauthStatus = OauthStatusPayload;
@@ -347,9 +347,9 @@ export function ServiceBoard({
     {(() => {
       const readyState = (state: string) => state === "Connected";
       const rows = services.filter((service) => catalogBand(service.name) !== "Models");
-      const unresolved = (state: string) => state === "Checking" || state === "Status unavailable" || state.includes("review access");
+      const unresolved = (state: string) => state === "Checking" || state === "Status unavailable" || state === "Sign in required" || state === "No ready server reported" || state.includes("review access");
       const connected = rows.filter((service) => (readyState(service.state) || oauthByName[service.name]?.state === "connected") && catalogBand(service.name) !== "Models");
-      const configured = rows.filter(service => !connected.includes(service) && ["Key present", "API token present"].includes(service.state));
+      const configured = rows.filter(service => !connected.includes(service) && ["Key present", "API token present", "Saved ready"].includes(service.state));
       const waiting = rows.filter((service) => !connected.includes(service) && !configured.includes(service) && !unresolved(service.state));
       const needsSetupCount = waiting.filter((service) => !["Off", "Setup unavailable"].includes(service.state)).length;
       const needle = catalogQuery.trim().toLowerCase();
@@ -391,7 +391,7 @@ export function ServiceBoard({
             <div id="owner-service-board" className="service-board plugin-links plugin-connections-scroll">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
-                <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><span className="plugin-link__state" data-state={/connected|ready|active/i.test(server.state)?"connected":/error|unavailable|revoked|expired/i.test(server.state)?"error":"setup"}>{server.state} · {server.tools.length} supported tools</span></div></div>
+                <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><span className="plugin-link__state" data-state={/error|failed|unavailable|revoked|expired/i.test(server.state)?"error":"setup"}>{server.state === "connected" ? "Saved ready · reachability unverified" : server.state} · {server.tools.length} saved tool definitions</span></div></div>
                 <button className="min-h-11 text-accent" onClick={() => openSavedRow("connection-" + server.id)}>Review tools</button>
               </article>)}
             </div>
@@ -404,7 +404,7 @@ export function ServiceBoard({
             if (action === "unavailable") return <span className="text-xs text-muted">{status?.detail || "Setup unavailable"}</span>;
             return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy !== null} onClick={() => connectOauth(name)}>{action === "reconnect" ? "Reconnect" : "Connect"}</button>;
           }} />}</div>
-          {configured.length > 0 && <section className="intelligence-group" aria-label="Configured but not verified"><h3>Configured · awaiting verification</h3><p className="text-sm text-muted">Credentials or tokens are present. This is not proof of a successful live connection.</p><div className="service-board plugin-links">{configured.filter(matchesSearch).map(renderService)}</div></section>}
+          {configured.length > 0 && <section className="intelligence-group" aria-label="Configured but not verified"><h3>Configured · awaiting verification</h3><p className="text-sm text-muted">Configuration is saved. This is not proof of a successful live connection.</p><div className="service-board plugin-links">{configured.filter(matchesSearch).map(renderService)}</div></section>}
           {owner && owner !== "dev-user" && <section className="intelligence-group" aria-label="Hyperbrowser cloud browser" data-testid="hyperbrowser-cloud-browser">
             <h3>Hyperbrowser cloud browser</h3>
             <p className="mb-3 text-sm text-muted">Connect your Hyperbrowser API key to use hosted browser sessions without running a browser worker or VPS. Account authorization and live session health are shown separately.</p>
@@ -432,10 +432,10 @@ export function ServiceBoard({
           </section>
           <section className="intelligence-group" aria-label="Not connected">
             <h3>Not connected</h3>
-            <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" aria-expanded={showWaiting} onClick={() => setShowWaiting((open) => !open)}>
+            {connected.length > 0 && !needle && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" aria-expanded={showWaiting} onClick={() => setShowWaiting((open) => !open)}>
               {showWaiting ? "Hide services that are not connected" : `Show ${waiting.length} services that are not connected`}
-            </button>
-            {showWaiting || needle ? (
+            </button>}
+            {showWaiting || needle || connected.length === 0 ? (
               <div className="mt-3 space-y-3">
 
                 {bands.length === 0 && !connected.some(matchesSearch) && !checking.length && !foundProviders.length && !foundMcp.length && !matchesSearch(grok) ? <p className="text-sm text-muted">No saved or built-in service matches that search.</p> : bands.map((band) => (

@@ -50,6 +50,16 @@ export function voiceStagePlan(input: {
   };
 }
 
+/** Read the existing Speak pace without changing its account-owned persistence contract. */
+export function readSavedSpeechPace(storage: Pick<Storage, "getItem">): number {
+  try {
+    const pace = storage.getItem("adrian-speak-rate");
+    return pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1;
+  } catch {
+    return 1;
+  }
+}
+
 /** Playback is a separate stage; rejection must not resend the already committed answer. */
 export function speakWithBrowser(input: {
   text: string;
@@ -65,7 +75,7 @@ export function speakWithBrowser(input: {
   return new Promise((resolve, reject) => {
     const utterance = input.makeUtterance ? input.makeUtterance(input.text) : new SpeechSynthesisUtterance(input.text);
     utterance.volume = Math.max(0, Math.min(1, input.volume ?? 1));
-    utterance.rate = Math.max(0.5, Math.min(2, input.rate ?? 1));
+    utterance.rate = Math.max(0.5, Math.min(3, input.rate ?? 1));
     let settled = false;
     const finish = (error?: Error) => {
       if (settled) return;
@@ -76,10 +86,18 @@ export function speakWithBrowser(input: {
       if (error) reject(error);
       else resolve();
     };
-    const abort = () => { synthesis.cancel(); finish(new DOMException("Speech canceled", "AbortError")); };
+    const abort = () => {
+      try { synthesis.cancel(); finish(new DOMException("Speech canceled", "AbortError")); }
+      catch {
+        const error = new Error("Browser speech cancellation could not be confirmed. Check your device audio before continuing.");
+        error.name = "SpeechCancellationUnconfirmed";
+        finish(error);
+      }
+    };
     utterance.onend = () => finish();
     utterance.onerror = () => finish(new Error("Browser speech could not play. The text reply is still saved."));
     input.signal.addEventListener("abort", abort, { once: true });
+    if (input.signal.aborted) { abort(); return; }
     try { synthesis.speak(utterance); } catch { finish(new Error("Browser speech could not start. The text reply is still saved.")); }
   });
 }

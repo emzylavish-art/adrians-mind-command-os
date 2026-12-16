@@ -187,7 +187,7 @@ test("C5 AA016 exact review and cancellation stay attached to the originating dr
   assert.match(mcp, /JSON\.stringify\(\[draftOwner, chat\.id, chat\.temporary\]\)/);
   assert.match(mcp, /setDraftInScope\(scope/);
   assert.match(app, /aria-label="Exact action to approve"/);
-  assert.match(app, /pending\.cancel\?\.\(\); setPending\(null\)/);
+  assert.match(app, /claimedApprovals\.add\(pending\); setPending\(null\); pending\.cancel\?\.\(\)/);
 });
 
 
@@ -214,6 +214,15 @@ test("C5 AA003 rendered Plugins badges distinguish sign-in, unavailable and a co
     }).ServiceBoard;
     const html = renderToStaticMarkup(React.createElement(component, { grokConfigured: null, onSetup: () => undefined, owner: "owner-a", halted: false }));
     assert.match(html, /data-testid="hyperbrowser-cloud-browser"/);
+    for (const name of ["Google Docs", "Web search", "Voice", "MCP", "Local computer"]) {
+      const card = [...html.matchAll(/<article\b[\s\S]*?<\/article>/g)].map(match => match[0]).find(value => value.includes(`>${name}</p>`));
+      assert.ok(card, `missing ${name} card`);
+      assert.match(card, /Status unavailable/, `${name} has no status evidence`);
+    }
+    stateIndex = 0;
+    const keyed = renderToStaticMarkup(React.createElement(component, { grokConfigured: true, onSetup: () => undefined, owner: "owner-a", halted: false }));
+    const voice = [...keyed.matchAll(/<article\b[\s\S]*?<\/article>/g)].map(match => match[0]).find(value => value.includes(">Voice</p>"));
+    assert.ok(voice); assert.match(voice, /Key present/);
     const notion = html.slice(html.indexOf('id="connection-notion"')).split("</article>")[0];
     const stateBadge = [...notion.matchAll(/<span\b([^>]*)>([^<]*)<\/span>/g)]
       .find((match) => /class="[^"]*\bplugin-link__state\b[^"]*"/.test(match[1] ?? ""));

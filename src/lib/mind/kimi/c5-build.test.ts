@@ -12,8 +12,9 @@ const resetBody = source.slice(source.indexOf("    toolAttempt.current?.abort();
 function mountedHandlers(fetcher: typeof fetch) {
   const body = ts.transpileModule(`
     let props = { selectedId: "A", selected: "A.ts", text: "alpha", busy: false };
-    const toolAttempt = { current: null }, selection = { current: { id: "A", text: "alpha" } };
-    let debugAllowed = true; const breakLine = 1;
+    let cursor = 5;
+    let toolScope = "A"; let debugAllowed = true; const breakLine = 1;
+    const toolAttempt = { current: null }, selection = { current: { scope: toolScope, text: "alpha", cursor, breakLine } };
     const state = { completions: [], notice: "", debug: "", busy: false };
     const setToolBusy = value => { state.busy = value; };
     const setToolNotice = value => { state.notice = value; };
@@ -21,7 +22,8 @@ function mountedHandlers(fetcher: typeof fetch) {
     const setDebugText = value => { state.debug = value; };
     ${toolBody}
     return { complete: () => runTool("complete"), debug: () => runTool("debug"), state,
-      select(id, text) { ${resetBody} props = { ...props, selectedId: id, selected: id + ".ts", text }; selection.current = { id, text }; },
+      select(id, text) { ${resetBody} cursor = text.length; props = { ...props, selectedId: id, selected: id + ".ts", text }; toolScope = id; selection.current = { scope: toolScope, text, cursor, breakLine }; },
+      move(position) { cursor = position; selection.current.cursor = position; },
       disableDebug() { debugAllowed = false; }
     };
   `, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
@@ -37,6 +39,53 @@ test("C5 actual Complete handler rejects an old file response after a new select
   pending[1](Response.json({ ok: true, completions: ["beta"] })); await second;
   pending[0](Response.json({ ok: true, completions: ["alpha"] })); await first;
   assert.deepEqual(h.state.completions, ["beta"]);
+});
+test("C5 completion uses the cursor position and ignores a late response after it moves", async () => {
+  let finish!: (response: Response) => void;
+  let sent: { line: number; column: number } | undefined;
+  const h = mountedHandlers(((_url, init) => { sent = JSON.parse(String(init?.body)); return new Promise((resolve) => { finish = resolve; }); }) as typeof fetch);
+  h.select("B", "alpha\nbeta"); h.move(2);
+  const pending = h.complete();
+  assert.deepEqual([sent?.line, sent?.column], [1, 2]);
+  h.move(8);
+  finish(Response.json({ ok: true, completions: ["alpha"] })); await pending;
+  assert.deepEqual(h.state.completions, []);
+  assert.match(h.state.notice, /cursor or breakpoint changed/);
+});
+
+test("C5 completion handler clears old results and reports empty or malformed responses", async () => {
+  const replies = [
+    Response.json({ ok: true, completions: ["alpha"] }),
+    Response.json({ ok: true, completions: [] }),
+    Response.json({ ok: true, completions: [123] }),
+    Response.json({ ok: false, error: "Completion unavailable." }, { status: 503 }),
+  ];
+  const h = mountedHandlers((async () => replies.shift()!) as typeof fetch);
+  await h.complete(); assert.deepEqual(h.state.completions, ["alpha"]);
+  await h.complete(); assert.deepEqual(h.state.completions, []); assert.match(h.state.notice, /No completions returned/);
+  await h.complete(); assert.deepEqual(h.state.completions, []); assert.match(h.state.notice, /could not be verified/);
+  await h.complete(); assert.deepEqual(h.state.completions, []); assert.match(h.state.notice, /Completion unavailable/);
+});
+
+test("C5 Debug handler does not claim a pause for a malformed result", async () => {
+  const h = mountedHandlers((async () => Response.json({ ok: true })) as typeof fetch);
+  await h.debug();
+  assert.equal(h.state.debug, "");
+  assert.match(h.state.notice, /response could not be verified/);
+});
+test("C5 Debug validates locals before presenting a historical breakpoint report", async () => {
+  for (const locals of [[null], [{ name: "value" }], [{ name: 7, value: "x" }]]) {
+    const h = mountedHandlers((async () => Response.json({ ok: true, pausedLine: 3, locals })) as typeof fetch);
+    await h.debug();
+    assert.equal(h.state.debug, "");
+    assert.match(h.state.notice, /response could not be verified/);
+    assert.match(h.state.notice, /Check the runtime before retrying/);
+  }
+  const h = mountedHandlers((async () => Response.json({ ok: true, pausedLine: 3, locals: [{ name: "x", value: "1" }] })) as typeof fetch);
+  await h.debug();
+  assert.match(h.state.debug, /Breakpoint reported at line 3/);
+  assert.match(h.state.debug, /Current debugger session status is unconfirmed/);
+  assert.doesNotMatch(h.state.debug, /^Paused at/);
 });
 test("C5 actual Debug handler clears pending on failure and refuses unavailable runtime", async () => {
   let calls = 0;
@@ -62,6 +111,7 @@ test("C5 actual emergency-stop handler retries activation without releasing loca
     const turnOwner = { current: "owner-A" }; const stopSyncFlight = { current: null }; const clearedStop = { current: false };
     const turnAbort = { current: null }, agentAbort = { current: null };
     const readExecutionControl = async () => ({ state: "on", revision: "fixture" });
+    const taskCaptureRecovery = { blocked: () => false };
     const stopVoiceSession = () => {}; const pushAudit = (ws) => ws; const haltFleet = (ws) => ws;
     const state = { sync: null, notice: "", error: null }; let stopConfirmed = false;
     const setWs = (fn) => { wsRef.current = fn(wsRef.current); }; const setError = (value) => { state.error = value; };
@@ -97,6 +147,7 @@ test("C5 a new emergency stop survives an older pending release and reasserts th
     const turnOwner = { current: "owner-A" }; const stopSyncFlight = { current: null }; const clearedStop = { current: false };
     const turnAbort = { current: null }, agentAbort = { current: null };
     const readExecutionControl = async () => ({ state: "on", revision: "fixture" });
+    const taskCaptureRecovery = { blocked: () => false };
     const stopVoiceSession = () => {}; const pushAudit = (ws) => ws; const haltFleet = (ws) => ws;
     const state = { sync: null, notice: "", error: null, published: [] }; let stopConfirmed = false;
     const setWs = (fn) => { wsRef.current = fn(wsRef.current); state.published.push(wsRef.current.halted); };
@@ -140,7 +191,7 @@ test("C5 actual Build handler distinguishes saved execution, verified save and f
     const ownerKey = props.ownerId; const pendingSource = { current: undefined }; const pendingSourceKey = "pending"; const lastJobKey = "last";
     const mounted = {current:true}; const selectedFile = "f"; const preferenceStorage = { getItem: () => null }; const collectAccountSkillApplications = () => [];
     const companion = { onlineAgentIds: ["fixture-pc"] }; const active = false;
-    const submittingBuild = { current: false }, pollSequence = { current: 0 };
+    const submittingBuild = { current: false }, pollSequence = { current: 0 }, sessionCloseFlight = { current: false }, sessionCloseReview = { current: false };
     const buffersRef = { current: { f: { workspace: "fixture-pc", cwd: "/fixture", path: "a.ts", saved: "revision A", draft: "revision B" } } };
     const state = { notice: "", receipt: null }; const setExecutionChoice = () => {}; const setLoading = () => {}; const setEvents = () => {};
     const setNotice = (value) => { state.notice = value; }; const setExecutionReceipt = (value) => { state.receipt = value; };

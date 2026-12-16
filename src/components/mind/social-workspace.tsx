@@ -24,6 +24,13 @@ export default function SocialWorkspace({ onReturn, returnHref, ownerId = null }
       const panel = template.querySelector<HTMLElement>("[data-adrian-social]");
       if (!panel) throw new Error();
       panel.removeAttribute("data-standalone");
+      const workspace = panel.querySelector<HTMLElement>("main#workspace");
+      if (workspace) {
+        const embeddedWorkspace = document.createElement("div");
+        for (const attribute of workspace.attributes) embeddedWorkspace.setAttribute(attribute.name, attribute.value);
+        embeddedWorkspace.append(...workspace.childNodes);
+        workspace.replaceWith(embeddedWorkspace);
+      }
       for (const asset of panel.querySelectorAll("img[src], a[href]")) {
         const attribute = asset instanceof HTMLImageElement ? "src" : "href";
         const value = asset.getAttribute(attribute);
@@ -42,7 +49,7 @@ export default function SocialWorkspace({ onReturn, returnHref, ownerId = null }
       // the host so the app styles itself (currentcolor keeps per-element
       // colors working inside the shadow root).
       style.textContent = ":host{position:relative;display:block;min-height:70dvh;overflow:auto;transform:translateZ(0);-webkit-text-fill-color:currentColor;font-weight:450}\n:host .sidebar{position:absolute}\n@media(max-width:800px){:host .sidebar{position:relative}}\n"
-        + (await cssResult.text()).replaceAll(":root", ":host").replaceAll("body{", ":host{");
+        + (await cssResult.text()).replaceAll(":root", ":host").replaceAll("body{", ":host{").replace(/\bmain(?=\s*\{)/g, "#workspace");
       shadow.append(style, ...panel.childNodes);
       const script = document.createElement("script");
       script.src = directory + "app.js";

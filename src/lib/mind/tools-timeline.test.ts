@@ -89,3 +89,22 @@ describe("chat rail binding", () => {
     assert.equal(status.rows.find((row) => row.name === "Database URL")?.state, "Not configured");
   });
 });
+
+it("MCP rail distinguishes list state from a connection result", () => {
+  const mcp = (status: "loading" | "ready" | "unauthenticated" | "error", connected: boolean) => connectedServicesRail({ grokConfigured: null, mcpConnected: connected, mcpListStatus: status }).find(item => item.name === "MCP");
+  assert.deepEqual(mcp("loading", true), { name: "MCP", state: "Checking saved servers", tone: "muted" });
+  assert.equal(mcp("error", true)?.state, "Status unavailable");
+  assert.equal(mcp("unauthenticated", true)?.state, "Sign in to check");
+  assert.equal(mcp("ready", false)?.state, "No ready server reported");
+  assert.equal(mcp("ready", true)?.state, "Saved ready; reachability unverified");
+  assert.equal(mcp("ready", true)?.tone, "muted");
+});
+
+it("Notion rail reports setup without claiming live access or interpreting missing status as disconnection", () => {
+  const notion = (state: string | null) => connectedServicesRail({ grokConfigured: null, mcpConnected: false, notionState: state }).find(item => item.name === "Notion");
+  assert.deepEqual(notion("connected"), { name: "Notion", state: "Setup reported; access unverified", tone: "muted" });
+  assert.equal(notion("disconnected")?.state, "Disconnected");
+  assert.equal(notion("unconfigured")?.state, "Not configured");
+  assert.equal(notion(null)?.state, "Status unavailable");
+  assert.equal(notion("unexpected")?.state, "Status unavailable");
+});

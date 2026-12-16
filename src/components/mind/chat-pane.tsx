@@ -5,7 +5,7 @@ import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
 import { type CuedMessage } from "@/lib/mind/message-cue";
 import { ComposerQueue } from "./composer-queue";
-export { ComposerQueue };
+export { ComposerQueue, queueRemovalMatches } from "./composer-queue";
 import { type ConversationAction } from "@/lib/mind/conversation-actions";
 import { type DictationMachineState } from "@/lib/mind/voice/dictation-machine";
 import { type Autonomy } from "@/lib/mind/policy";
@@ -16,7 +16,7 @@ import { type LogicRouteId, type LogicRoutePublic } from "@/lib/mind/logic-route
 import { type ImageAttachment } from "@/lib/mind/media";
 import type { GrokImagineModel } from "@/lib/mind/media/imagine-shared";
 import { type ModelTier, type ModelTierCatalogRow } from "@/lib/mind/model-tiers";
-import { agentActivityFromTimeline, connectedServicesRail, elapsedMs, formatElapsed, recentTasksFromAudit, systemStatusRail, timelineCounts, toolTimelineLogo, type ToolTimelineRow } from "@/lib/mind/tools-timeline";
+import { agentActivityFromTimeline, connectedServicesRail, recentTasksFromAudit, systemStatusRail, type ToolTimelineRow } from "@/lib/mind/tools-timeline";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ComposerBar, type ComposerModelId, DictationPill as PreviewDictationPill, LiveSpeakControl, LiveVoiceBar as PresentationalLiveVoiceBar, VoiceModeStage } from "@/components/mind/voice-ui";
 import { routeForBotChat } from "@/lib/mind/bot-model";
@@ -27,7 +27,7 @@ import { ConversationSections } from "@/components/mind/conversation-sections";
 import { MemoryChatToggle } from "@/components/mind/memory-chat-toggle";
 import { ChatMediaGallery } from "@/components/mind/media/chat-media-gallery";
 import { ChatEmptyHero } from "@/components/mind/chat-empty-hero";
-import { AnswerTabs, MessageBody, RunActivity } from "@/components/mind/message-body";
+import { AnswerTabs, MessageBody } from "@/components/mind/message-body";
 import { ContextReceiptDetails } from "@/components/mind/context-receipt";
 import { VoiceStageReceipt } from "@/components/mind/voice-stage-receipt";
 import { replyActions, replyCapabilityLines, replyHasSources, replySourceLinks } from "@/lib/mind/reply-actions";
@@ -43,10 +43,21 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ChatRetryReview, ChatTranscriptReview, type RetryReviewTarget } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
+
+/** Suggestions never replace an existing draft. */
+function FollowUpSuggestions({ draft, allowImage, onPick }: { draft: string; allowImage: boolean; onPick: (value: string) => void }) {
+  const occupied = draft.length > 0;
+  const suggestions = [{ label: "Go deeper", value: "Go deeper on that" }, { label: "Make it shorter", value: "Make that shorter" }, ...(allowImage ? [{ label: "Make an image", value: "Turn that into an image" }] : [])];
+  return <div className="next-guesses px-3 pb-1" data-testid="next-guesses" role="region" aria-label="Follow-up suggestions" tabIndex={occupied ? 0 : undefined}>
+    {suggestions.map(({ label, value }) => <button key={value} type="button" className="suggestion-chip shrink-0 disabled:opacity-50" disabled={occupied}
+      title={occupied ? "Clear your draft to use a suggestion." : undefined} onClick={() => { if (!occupied) onPick(value); }}>{label}</button>)}
+    {occupied && <span className="shrink-0 self-center px-2 text-xs text-muted">Clear your draft to use a suggestion.</span>}
+  </div>;
+}
 
 /** Conversation surface isolated from account, persistence and service orchestration. */
 
@@ -237,11 +248,11 @@ export function ChatPane({
   deviceQueue?: QueueTransferBinding;
   canQueue: boolean;
   onQueue: () => void;
-  onDropCue: (id: string) => void;
-  onMoveCue: (id: string, offset: -1 | 1) => void;
-  onEditCue: (id: string, text: string) => void;
+  onDropCue: (expected: CuedMessage) => boolean;
+  onMoveCue: (id: string, offset: -1 | 1) => boolean;
+  onEditCue: (id: string, text: string) => boolean;
   onHoldCue: () => void;
-  onRestoreCue: (id: string) => void;
+  onRestoreCue: (id: string) => boolean;
   canStop: boolean;
   onStop: () => void;
   onRename: (title: string) => void;
@@ -250,7 +261,7 @@ export function ChatPane({
   revealMessageId?: string;
   readingPositions: ChatReadingPositions;
   onRegenerate: () => void;
-  onRetry: () => void;
+  onRetry: (target?: RetryReviewTarget) => void;
   onExport: (textOnly?: boolean) => void;
   onExportStaged: (format: "txt" | "pdf" | "copy" | "code") => void;
   onRemoveStaged?: () => void;
@@ -352,8 +363,7 @@ export function ChatPane({
   const [context, setContext] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [copyError, setCopyError] = useState<string | null>(null);
+  const { copiedReply, copyError, copyReply } = useChatReplyCopy(active?.id);
   const [dismissedMessages, setDismissedMessages] = useState<Set<string>>(() => new Set());
   const [chromeNote, setChromeNote] = useState(
     "Voice chrome preview. Dictate uses this chat’s microphone. Speak, the live bar, and voice mode do not connect a provider.",
@@ -421,7 +431,8 @@ export function ChatPane({
   const messageCount = expandedHistory?.chatId === chatId && expandedHistory
     ? expandedHistory.count
     : (chatId && readingPositions.get(chatId)?.count) || INITIAL_MESSAGE_WINDOW;
-  const renderedMessages = useMemo(() => messageWindow(active?.messages ?? [], messageCount, revealMessageId), [active?.messages, messageCount, revealMessageId]);
+  const { target: searchTarget, openResult: openSearchResult } = useChatSearchNavigation({ chatId, revealMessageId, messages: active?.messages ?? [], transcript, following, previousScrollTop, setDetached, setDismissedMessages, savePosition });
+  const renderedMessages = useMemo(() => messageWindow(active?.messages ?? [], messageCount, searchTarget ?? revealMessageId), [active?.messages, messageCount, searchTarget, revealMessageId]);
 
   function savePosition(top: number, count = messageCount) {
     if (chatId) readingPositions.set(chatId, { top, following: following.current, count });
@@ -486,7 +497,7 @@ export function ChatPane({
               scheduledChatIds={scheduledChatIds}
               onOpen={onPick}
               onAction={onConversationAction}
-              extras={(ids) => (active && ids.length === 1 && ids[0] === active.id ? [{ label: "Download text transcript", onPick: () => onExport(true) }, { label: "Download transcript JSON with attachments", onPick: () => onExport(false) }] : [])}
+              extras={(ids) => (active && ids.length === 1 && ids[0] === active.id ? [{ label: "Download text transcript", onPick: () => onExport(true) }, { label: "Download transcript JSON (may contain attachment references)", onPick: () => onExport(false) }] : [])}
             />
           )}
         </div>
@@ -516,7 +527,21 @@ export function ChatPane({
         </div>
         <details id="thread-chat-settings" className="thread-chat-settings" open={chatSettingsOpen}>
            <summary onClick={(event) => { event.preventDefault(); onChatSettingsToggle(!chatSettingsOpen); }}>Chat settings</summary>
+            <ChatConnectionsRail connectedServices={connectedServices} systemStatus={systemStatus} />
+            <details className="rail-pack">
+              <summary>Tool and workspace activity</summary>
+              <section className="glass-panel rounded-panel p-3 text-sm" data-testid="agent-activity-live">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold">Tool activity in this chat</p>
+                  <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase text-muted">
+                    {toolTimeline.length ? toolActivityLabel(toolTimeline.map((row) => row.status)) : "Idle"}
+                  </span>
+                </div>
+              </section>
+              <div data-testid="chat-activity-detail"><ChatRailStatusDetails agentActivity={agentActivity} recentTasks={recentTasks} /></div>
+            </details>
             <p className="text-sm text-muted">Only a configured provider can be selected. Another provider is not substituted.</p>
+            {active && <ChatTranscriptReview key={active.id} chat={active} />}
             <ConversationComparison chats={chats} activeId={active?.id} onOpen={onPick} />
            <div className="mt-2">
              <ConversationStylePicker personalityId={personalityId} customPersonality={customPersonality} onChange={onPersonalityChange} onCustomStyleSelect={onCustomPersonalityChange} disabled={!active || busy} />
@@ -565,6 +590,7 @@ export function ChatPane({
             </div>
           )}
         </details>
+        {active?.messages.length ? <ChatMessageSearch key={active.id} messages={active.messages} onOpen={openSearchResult} /> : null}
         <div
           ref={transcript}
           tabIndex={0}
@@ -678,7 +704,7 @@ export function ChatPane({
             return (
             <article key={msg.id} id={"message-" + msg.id} tabIndex={-1} className={`turn w-full max-w-none px-1 py-2 text-sm ${msg.role === "user" ? "turn-user" : "turn-assistant"}`}>
               <p className="mb-1 text-xs text-muted">{msg.role === "user" ? "You" : [msg.provider, msg.model].filter(Boolean).join(" · ") || "Assistant · model unreported"} · {stamp(msg.at)}</p>
-              {msg.partialReply ? <details className="mb-3 rounded-panel border border-line p-3" open><summary>Incomplete response · not included as a completed answer</summary><MessageBody text={msg.partialReply} /><button type="button" className="min-h-11 px-3 text-xs" onClick={() => { void navigator.clipboard?.writeText(msg.partialReply!).then(() => setCopiedId(msg.id)).catch(() => setCopyError("Copy failed. Select the text and copy it manually.")); }}>{copiedId === msg.id ? "Copied incomplete response" : "Copy incomplete response"}</button></details> : null}
+              {msg.partialReply ? <details className="mb-3 rounded-panel border border-line p-3" open><summary>Incomplete response · not included as a completed answer</summary><MessageBody text={msg.partialReply} /><button type="button" className="min-h-11 px-3 text-xs" onClick={() => { void copyReply(msg.id, "partial", msg.partialReply!); }}>{copiedReply?.id === msg.id && copiedReply.kind === "partial" ? "Copied incomplete response" : "Copy incomplete response"}</button></details> : null}
               {msg.delivery && !(busy && msg.delivery === "submitted" && last?.id === msg.id) && (
                 <p className="mb-1 text-xs text-muted" role="status">
                   {msg.deliveryRoute && <span>Requested {msg.deliveryRoute.provider} · {msg.deliveryRoute.model ?? msg.deliveryRoute.tier}. </span>}
@@ -729,7 +755,7 @@ export function ChatPane({
               <div className="mt-2 flex flex-wrap items-center gap-2" role="toolbar" aria-label="Reply actions">
                 {msg.kind === "error" ? (
                   <>
-                    <button type="button" className="min-h-11 rounded-full px-3 text-xs" onClick={onRetry}>Retry</button>
+                    <ChatRetryReview key={`${active?.id}:${msg.id}`} chatId={active?.id ?? ""} messages={active?.messages ?? []} errorId={msg.id} busy={busy} halted={halted} onRetry={onRetry} />
                     <button type="button" className="min-h-11 rounded-full px-3 text-xs" onClick={() => onViewAudit(null)}>View log</button>
                     <button type="button" className="min-h-11 rounded-full px-3 text-xs" onClick={() => setDismissedMessages((current) => new Set([...current, msg.id]))}>Dismiss</button>
                   </>
@@ -738,15 +764,9 @@ export function ChatPane({
                 <button
                   type="button"
                   className="min-h-11 rounded-full px-3 text-xs"
-                  onClick={() => {
-                    setCopyError(null);
-                    if (!navigator.clipboard) { setCopyError("Clipboard is unavailable. Select the text and copy it manually."); return; }
-                    void navigator.clipboard.writeText(msg.content).then(() => {
-                      setCopiedId(msg.id);
-                    }).catch(() => { setCopiedId(null); setCopyError("Copy failed. Select the text and copy it manually."); });
-                  }}
+                  onClick={() => { void copyReply(msg.id, "message", msg.content); }}
                 >
-                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">{copiedId === msg.id ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}{copiedId === msg.id ? "Copied" : "Copy"}</span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">{copiedReply?.id === msg.id && copiedReply.kind === "message" ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}{copiedReply?.id === msg.id && copiedReply.kind === "message" ? "Copied" : "Copy"}</span>
                 </button>
                 {msg.role === "assistant" && (
                   <button type="button" className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs" onClick={() => (speaking && speakingMessageId === msg.id ? onStopSpeak?.() : onSpeak(msg.content, msg.id))}>
@@ -807,23 +827,7 @@ export function ChatPane({
             </article>
             );
           })}
-          {toolTimeline.length > 0 && (
-            <div className="w-full max-w-none rounded-panel border border-line bg-surface p-3" data-testid="executing-tools">
-              {(() => {
-                const counts = timelineCounts(toolTimeline);
-                return (
-                  <p className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                    <span className={`inline-block size-2 rounded-full ${counts.failed ? "bg-danger" : counts.running ? "bg-accent" : "bg-ok"}`} />
-                    Executing tools ({counts.done}/{counts.total})
-                  </p>
-                );
-              })()}
-              <RunActivity label="Tool activity" rows={toolTimeline.map(row => ({
-                id: row.id, label: row.name, detail: row.text, state: row.status, meta: formatElapsed(elapsedMs(row, timelineNowMs)),
-                logo: toolTimelineLogo(row.toolId), receipt: row.auditId ? () => onViewAudit(row.auditId) : undefined,
-              }))} />
-            </div>
-          )}
+          {toolTimeline.length > 0 && <div data-testid="executing-tools"><ChatToolActivity key={active?.id} rows={toolTimeline} now={timelineNowMs} onViewAudit={onViewAudit} /></div>}
           {browserActivity}
           {error && <p className="rounded-panel border border-line bg-surface px-3 py-2 text-sm text-danger" role="status">{error}</p>}
           {videoStatus && <p data-testid="video-operation-status" role="status" className={`rounded-panel border border-line bg-surface px-3 py-2 text-sm ${videoStatus.failed ? "text-danger" : "text-muted"}`}>{videoStatus.text}</p>}
@@ -843,11 +847,7 @@ export function ChatPane({
 
         </div>
         {lastReply ? (
-          <div className="next-guesses px-3 pb-1" data-testid="next-guesses">
-            <button type="button" className="suggestion-chip shrink-0" onClick={() => setDraft("Go deeper on that")}>Go deeper</button>
-            <button type="button" className="suggestion-chip shrink-0" onClick={() => setDraft("Make that shorter")}>Make it shorter</button>
-            {lastReply?.kind === "error" || lastReply?.content.startsWith("/imagine") ? null : <button type="button" className="suggestion-chip shrink-0" onClick={() => setDraft("Turn that into an image")}>Make an image</button>}
-          </div>
+          <FollowUpSuggestions draft={draft} onPick={setDraft} allowImage={lastReply.kind !== "error" && !lastReply.content.startsWith("/imagine")} />
         ) : null}
         <form
           className="floating-composer command-card composer-dock thread-composer p-3" data-composer="floating" data-expanded={composerExpanded ? "true" : "false"}
@@ -871,7 +871,7 @@ export function ChatPane({
               <button type="button" className="chat-pill min-h-11 border border-line px-3 text-sm" data-testid="stop-reply" onClick={onStop}>Stop this reply</button>
             </div>
           )}
-          {notice && (cue.length > 0 || notice.startsWith("This draft is available in this tab only.")) && (
+          {notice && (cue.length > 0 || notice.startsWith("This draft is available in this tab only.") || notice.startsWith("The previous command is still being checked.")) && (
             <p className="mb-2 px-2 text-sm text-muted" role="status" data-testid="cue-notice">{notice}</p>
           )}
           <div className="thread-draft">
@@ -999,9 +999,9 @@ export function ChatPane({
               {speaking ? "Stop" : "Read aloud"}
             </button></div>
 
-            <ComposerQueue title="Chat queue" items={cue} deviceTransfer={deviceQueue} canQueue={canQueue}
+            <ComposerQueue scopeToken={JSON.stringify([active?.id, active?.temporary])} title="Chat queue" items={cue} deviceTransfer={deviceQueue} canQueue={canQueue}
               description="Waiting messages follow a successful reply in this conversation. Held messages return to the composer for review."
-              canRestore={!draft.trim() && pendingImages.length === 0 && !stagedName}
+              canRestore={!draft.length && pendingImages.length === 0 && !stagedName}
               onQueue={onQueue} onRemove={onDropCue} onMove={onMoveCue} onEdit={onEditCue} onPause={onHoldCue} onRestore={onRestoreCue} />
             <button type={busy ? "button" : "submit"} onClick={busy ? onStop : undefined} disabled={halted || (!busy && !draft.trim() && pendingImages.length === 0 && !stagedName)} className="composer-send min-h-11 min-w-16 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50">{busy ? "Stop" : "Send"}</button>
             <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Mic" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>
@@ -1109,19 +1109,6 @@ export function ChatPane({
           <p className="mt-2 text-xs text-muted">Off means this chat cannot read or save notes.</p>
         </section>
         </details>
-        <details className="rail-pack">
-          <summary>Activity</summary>
-          <section className="glass-panel rounded-panel p-3 text-sm" data-testid="agent-activity-live">
-          <div className="flex items-center justify-between gap-2">
-            <p className="font-semibold">Agent Activity</p>
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${agentActivity.live ? "bg-ok/20 text-ok" : "bg-surface-2 text-muted"}`}>
-              {agentActivity.live ? "Live" : "Idle"}
-            </span>
-          </div>
-        </section>
-        <ChatRailStatusDetails agentActivity={agentActivity} recentTasks={recentTasks} />
-        </details>
-        <ChatConnectionsRail connectedServices={connectedServices} systemStatus={systemStatus} />
         <section className="glass-panel rounded-panel p-3 text-sm">
           <p className="font-semibold">{active?.title ?? "New session"}</p>
           <p className="text-xs text-muted">On this device · Memory {memoryChoice}</p>

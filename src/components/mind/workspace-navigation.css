@@ -136,3 +136,13 @@
    Hide the duplicate pinned-shortcut block so it cannot consume the footer,
    cover the real navigation, or push Settings out of view. */
 #workspace-sidebar .workspace-shortcuts-inline { display: none !important; }
+
+/* The shared rail highlight uses theme-aware colors; legacy nav rules must not
+   force dark icon/text paint onto the dark highlighted background. */
+#mind-workspace > .rail nav button[aria-current="page"] :is(span, svg, svg *) {
+  color: var(--mind-copy) !important;
+  stroke: currentColor !important;
+}
+#mind-workspace > .rail nav button[aria-current="page"] :is(svg, svg *) {
+  fill: none !important;
+}

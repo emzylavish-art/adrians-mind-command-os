@@ -19,6 +19,9 @@ export const PRODUCT_LOGO: Record<string, string> = {
   docs: "/brand/logos/docs.svg",
 };
 
+export { savedMcpPresentation } from "./mcp-presentation";
+export { useChatReplyCopy } from "./use-chat-reply-copy";
+export { toolActivityLabel, unambiguousToolReceiptIds } from "./tool-activity-label";
 export { LONG_TEXT_PASTE_THRESHOLD } from "@/lib/mind/long-text-capture";
 
 export function stamp(iso: string) {
@@ -27,3 +30,9 @@ export function stamp(iso: string) {
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
+
+export { ChatMessageSearch, useChatSearchNavigation } from "./chat-message-search";
+
+export { ChatToolActivity } from "./chat-tool-review";
+export { ChatRetryReview, retryTargetMatches, type RetryReviewTarget } from "./chat-retry-review";
+export { ChatTranscriptReview, chatTranscriptText, requestTranscriptDownload } from "./chat-transcript-review";

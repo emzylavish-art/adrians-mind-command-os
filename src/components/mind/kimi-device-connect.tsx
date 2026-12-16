@@ -13,7 +13,7 @@ const CURATED = [
 function PluginLogo({ image, source, label }: { image?: string; source?: string; label: string }) {
   const [failed, setFailed] = useState(false);
   const src = image || componentPublisherImage(source);
-  if (!src || failed) return <span className="service-mark connector-brand-mark-missing shrink-0" aria-label={`${label} publisher logo unavailable`} />;
+  if (!src || failed) return <span role="img" className="service-mark connector-brand-mark-missing shrink-0" aria-label={`${label} publisher logo unavailable`} />;
   return <img className="service-mark shrink-0 rounded-lg bg-white object-contain p-1" src={src} alt={`${label} logo`} width={36} height={36} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
 const PLUGIN_TABS = ["added", "official", "curated", "custom"] as const;
