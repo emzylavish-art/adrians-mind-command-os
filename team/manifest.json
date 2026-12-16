@@ -60,14 +60,20 @@
       "id": "research",
       "role": "Research Specialist",
       "capabilities": [
+        "deep_external_research",
         "source_research",
+        "postmortem_analysis",
+        "cve_triage",
+        "mcp_security_research",
         "evidence_collection",
-        "citation"
+        "citation",
+        "notion_synthesis"
       ],
       "status": "adapter_required",
       "entrypoint": "team/agents/research.md",
       "requires": [
-        "configured_search_provider"
+        "configured_search_provider",
+        "notion_write_connector"
       ]
     },
     {
@@ -221,6 +227,63 @@
       "entrypoint": "team/manus_adapter.py",
       "requires": [
         "local_controlled_computer_or_explicit_manus_credential"
+      ]
+    },
+    {
+      "id": "production-auditor",
+      "role": "Production Experience Auditor & Repair Operator",
+      "capabilities": [
+        "production_inventory",
+        "visual_accessibility_audit",
+        "evidence_collection",
+        "safe_branch_implementation",
+        "regression_tests",
+        "github_push",
+        "draft_pr"
+      ],
+      "status": "adapter_required",
+      "entrypoint": "team/agents/production-auditor.md",
+      "requires": [
+        "authorized_production_browser_runtime",
+        "repository_write_access",
+        "test_runner",
+        "independent_verifier"
+      ]
+    },
+    {
+      "id": "production-implementer",
+      "role": "Production Improvement Implementer",
+      "capabilities": [
+        "evidence_backed_implementation",
+        "targeted_refactoring",
+        "regression_tests",
+        "github_push",
+        "draft_pr"
+      ],
+      "status": "adapter_required",
+      "entrypoint": "team/agents/production-implementer.md",
+      "requires": [
+        "completed_audit_evidence",
+        "repository_write_access",
+        "test_runner"
+      ]
+    },
+    {
+      "id": "independent-verifier",
+      "role": "Independent Production Verifier",
+      "capabilities": [
+        "read_only_verification",
+        "exact_sha_review",
+        "test_execution",
+        "browser_regression_verification"
+      ],
+      "status": "adapter_required",
+      "entrypoint": "team/agents/independent-verifier.md",
+      "requires": [
+        "fresh_context",
+        "read_only_repository_access",
+        "browser_runtime",
+        "test_runner"
       ]
     }
   ],
@@ -387,7 +450,7 @@
         "capabilities": "string[]",
         "context": "object"
       },
-      "safety": "Reads verified agent prompt files only; does not execute model inference or external actions."
+      "safety": "Reads the verified specialist prompt; for the engineering specialist it also injects the complete canonical APEX_ENGINEERING.md contract and cites it as evidence. Does not execute model inference or external actions."
     },
     {
       "id": "mcp.remote",
@@ -446,7 +509,7 @@
         "page_size": "integer (optional)",
         "timeout_seconds": "integer (optional)"
       },
-      "safety": "Requires NOTION_API_KEY from environment. Read actions only retrieve/search. append-text is a write action and requires explicit invocation. Never log or persist token."
+      "safety": "Requires NOTION_API_KEY or NOTION_TOKEN from environment. Read actions only retrieve/search. append-text is a write action and requires explicit invocation. Never log or persist token."
     },
     {
       "id": "team.orchestrator",

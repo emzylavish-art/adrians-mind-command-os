@@ -1,0 +1,54 @@
+name: APEX engineering gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apex-engineering-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apex-engineering-gate:
+    name: apex-engineering-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify APEX contract and task record against changed engineering files
+        if: github.event_name == 'pull_request'
+        run: node scripts/apex-guard.mjs --base "origin/${{ github.base_ref }}"
+      - name: Verify APEX contract on protected branch
+        if: github.event_name == 'push'
+        run: |
+          if [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            echo "Initial branch creation: compare against Git empty tree."
+            node scripts/apex-guard.mjs --base "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+          else
+            node scripts/apex-guard.mjs --base "${{ github.event.before }}"
+          fi
+      - name: Verify APEX contract for manual dispatch
+        if: github.event_name == 'workflow_dispatch'
+        run: node scripts/apex-guard.mjs --base "origin/main"
+      - name: Verify bootstrap and hook syntax plus package scripts
+        run: |
+          bash -n tools/bootstrap/install-github-workspace.sh
+          sh -n .githooks/pre-commit
+          node -e 'const p = JSON.parse(require("node:fs").readFileSync("package.json", "utf8")); if (p.scripts["apex:guard"] !== "node scripts/apex-guard.mjs --staged" || !p.scripts["apex:install-hook"]) process.exit(1)'
+      - name: Verify host-native APEX skill discovery entry points
+        run: npm run apex:skill:check
+      - name: Test the APEX gate itself
+        run: node --test scripts/apex-guard.test.mjs

@@ -12,6 +12,18 @@ This repository is the implementation source for Adrian's Mind Command OS and it
 - No code changes to production/main or deployment of consequential changes without owner authorization and successful validation. Work in a focused branch/preview where appropriate.
 - Do not report a tool, agent, provider, or deployment as active merely because its name appears in a registry, manifest, prompt, or source file. State evidence and limitations.
 
+## Mandatory APEX engineering gate
+
+Before any coding task, read `APEX_ENGINEERING.md`, frame the mission, and create/update a task record under `.apex/records/`. Every code, configuration, migration, hook, or workflow change must be listed in that record. In Codespaces the pre-commit hook runs `node scripts/apex-guard.mjs --staged` and blocks commits without a valid record. Run `npm run apex:guard` before committing. Pull requests run the `apex-engineering-gate` GitHub Actions check; repository administrators must make that exact check required in branch protection/rulesets for it to block merges. Hooks are local controls and can be bypassed; the required remote check is the merge enforcement boundary.
+
+## Automatic APEX skill discovery — all engineering tools
+
+Before any coding-related action or tool invocation—including GitHub repository/PR/commit operations, website editing, CI/CD, deployment configuration, agents, MCP, databases, integrations or infrastructure—load the host-native APEX skill at `.agents/skills/apex-engineering/SKILL.md`. Do not wait for the user to say “use APEX.” It is the default operating skill for engineering work in this repository.
+
+Host discovery entry points are maintained for Codex/compatible Agent Skills (`.agents/skills/`), Claude Code (`.claude/skills/`), Gemini CLI (`.gemini/skills/`), GitHub Copilot (`.github/instructions/`), Cursor (`.cursor/rules/`), Windsurf (`.windsurf/rules/`) and Cline (`.clinerules/`). Always read the portable skill and canonical `APEX_ENGINEERING.md`; host wrappers must point to the same contract. The skill applies to tool use and website operations as well as source edits. Run `npm run apex:skill:check` to verify discovery entry points.
+
+This repository can supply discoverable instructions to compatible agents, but cannot force a disconnected or arbitrary hosted model to load or obey them. If a host has no skill loader, provide `AGENTS.md` and `APEX_ENGINEERING.md` as context. Tool access and authorization remain host-controlled.
+
 ## Discover and use the team
 
 1. Read `team/manifest.json` for the canonical agent/tool contract and readiness states.
@@ -54,3 +66,21 @@ python -m unittest discover -s team -p 'test_*.py'
 ```
 
 CI is the authoritative repository test gate. A passing unit test does not prove a hosted provider, remote MCP endpoint, live app session, or external account is connected.
+
+
+## APEX engineering identity (mandatory)
+
+All AI coding assistants and agents working in this repository must operate under the canonical **APEX Engineering Identity and Execution Contract** in `APEX_ENGINEERING.md`. Read it before implementation; it supplements rather than replaces this repository guide.
+
+- Host-specific instruction files (Claude, Copilot, Cursor, Gemini and compatible runners) point to the same canonical contract to reduce instruction drift.
+- Frame non-trivial tasks with goal, constraints, known/unknown facts, source of truth, scope and acceptance criteria.
+- Inspect actual repository state before edits; preserve existing work and use focused branches.
+- Implement the smallest complete in-scope change, then run relevant tests and independently review the exact final commit.
+- Report exact files, commands/check outcomes, unverified items, risks, status and next action.
+- Never invent tool capability or test success. Repository instructions do not grant credentials, permissions, background execution or production authority.
+- Preserve all existing project-specific safeguards above. In particular, do not deploy or merge without explicit owner authorization; do not touch the forbidden Supabase projects; never commit secrets.
+
+
+## APEX V3 — autonomous execution and anti-loop protocol (mandatory)
+
+Before substantial engineering work, read `APEX_AUTONOMOUS_EXECUTION_V3.md` in addition to `APEX_ENGINEERING.md` and the portable skill at `.agents/skills/apex-engineering/SKILL.md`. V3 is the execution-control layer: maintain an evidence-backed mission record and next action; track task states; detect and interrupt repetitive reasoning/tool/implementation/delegation/waiting loops; diagnose before retrying; check idempotency and partial effects; recover using a materially improved strategy; checkpoint unfinished work; and verify every acceptance criterion before claiming completion. It extends APEX V1/V2 and does not replace the APEX identity or override project safety, authorization, no-merge/no-deploy or host-capability boundaries. All host-specific skill entry points must lead to this same canonical protocol.

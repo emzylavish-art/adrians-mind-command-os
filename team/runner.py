@@ -3,12 +3,27 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+APEX_SKILL = ROOT / ".agents" / "skills" / "apex-engineering" / "SKILL.md"
+APEX_CONTRACT = ROOT / "APEX_ENGINEERING.md"
+APEX_V3 = ROOT / "APEX_AUTONOMOUS_EXECUTION_V3.md"
+APEX_AGENT_IDS = {"engineering", "production-auditor", "production-implementer", "independent-verifier"}
+APEX_CAPABILITIES = {
+    "coding", "refactoring", "implementation", "tests", "ci",
+    "safe_branch_implementation", "evidence_backed_implementation",
+    "targeted_refactoring", "read_only_verification", "exact_sha_review",
+    "test_execution", "github_push", "draft_pr",
+}
+APEX_TASK_PATTERN = re.compile(
+    r"\b(code|coding|implement|implementation|debug|refactor|github|repository|pull request|commit|website|browser|tooling|ci/cd|deployment config|infrastructure|mcp|database|integration)\b",
+    re.IGNORECASE,
+)
 MANIFEST = ROOT / "team" / "manifest.json"
 ROUTER = ROOT / "team" / "router.py"
 
@@ -79,7 +94,7 @@ def invoke(tool_id, payload, manifest):
             return envelope("blocked", result=result, evidence=["tools/notion/controller.py"],
                             limitations=["Notion request was not successful. Check token permissions and integration sharing."])
         return envelope("ready", result, ["tools/notion/controller.py"],
-                        ["Notion access requires NOTION_API_KEY and page/database sharing. append-text is a write operation and only runs when explicitly requested."])
+                        ["Notion access requires NOTION_API_KEY or NOTION_TOKEN and page/database sharing. append-text is a write operation and only runs when explicitly requested."])
 
     if tool_id == "visual.audit":
         action = payload.get("action", "audit")
@@ -187,11 +202,37 @@ def invoke(tool_id, payload, manifest):
                 "blocked", evidence=[f"team/manifest.json#agents/{agent_id}"],
                 limitations=[f"No verified prompt file exists for {agent_id}; source/identity may be unresolved."],
             )
+        prompt_text = prompt_path.read_text(encoding="utf-8")
+        evidence = [str(prompt_path.relative_to(ROOT))]
+        task_text = payload.get("task", "")
+        capabilities = set(payload.get("capabilities", [])) if isinstance(payload.get("capabilities", []), list) else set()
+        engineering_context = (
+            agent_id in APEX_AGENT_IDS
+            or bool(capabilities.intersection(APEX_CAPABILITIES))
+            or (isinstance(task_text, str) and bool(APEX_TASK_PATTERN.search(task_text)))
+        )
+        if engineering_context:
+            if not APEX_SKILL.is_file() or not APEX_CONTRACT.is_file() or not APEX_V3.is_file():
+                return envelope(
+                    "blocked", evidence=evidence,
+                    limitations=["Mandatory APEX skill, APEX_ENGINEERING.md, or APEX_AUTONOMOUS_EXECUTION_V3.md is missing; engineering prompt resolution is blocked."],
+                )
+            prompt_text += "\n\n---\n\n# MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)\n\n"
+            prompt_text += APEX_SKILL.read_text(encoding="utf-8")
+            prompt_text += "\n\n---\n\n# Canonical APEX Engineering Identity and Execution Contract\n\n"
+            prompt_text += APEX_CONTRACT.read_text(encoding="utf-8")
+            prompt_text += "\n\n---\n\n# Mandatory APEX V3 Autonomous Execution and Anti-Loop Protocol (AUTO-INJECTED)\n\n"
+            prompt_text += APEX_V3.read_text(encoding="utf-8")
+            evidence.extend([
+                str(APEX_SKILL.relative_to(ROOT)),
+                str(APEX_CONTRACT.relative_to(ROOT)),
+                str(APEX_V3.relative_to(ROOT)),
+            ])
         return envelope(
             "ready",
             {"agent_id": agent_id, "role": agent.get("role"), "declared_status": agent.get("status"),
-             "prompt": prompt_path.read_text(encoding="utf-8"), "requires": agent.get("requires", [])},
-            [str(prompt_path.relative_to(ROOT))],
+             "prompt": prompt_text, "requires": agent.get("requires", [])},
+            evidence,
             ["Prompt resolution does not execute an LLM agent or connect required external runtimes."]
         )
 

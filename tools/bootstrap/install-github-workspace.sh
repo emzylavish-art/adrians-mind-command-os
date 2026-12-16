@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+
 TOOLS_ROOT="${MIND_COMMAND_TOOLS_ROOT:-$ROOT/.tools}"
 UPSTREAM_ROOT="$ROOT/upstream"
 LOG_ROOT="$TOOLS_ROOT/logs"
@@ -9,6 +10,15 @@ mkdir -p "$UPSTREAM_ROOT" "$LOG_ROOT"
 
 log() { printf '\n[%s] %s\n' "$(date -u +%FT%TZ)" "$*"; }
 warn() { printf '[WARN] %s\n' "$*" >&2; }
+
+# Install the repository APEX pre-commit guard for every Codespaces coding session.
+if [[ -d "$ROOT/.githooks" && -f "$ROOT/.githooks/pre-commit" ]]; then
+  git -C "$ROOT" config core.hooksPath .githooks
+  chmod +x "$ROOT/.githooks/pre-commit"
+  log "APEX engineering pre-commit gate installed (core.hooksPath=.githooks)"
+else
+  warn "APEX hook files are missing; run npm run apex:install-hook after restoring them."
+fi
 
 clone_or_update() {
   local id="$1" url="$2" target="$UPSTREAM_ROOT/$1"

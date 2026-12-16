@@ -104,7 +104,9 @@ The currently declared repository-native callable tools are:
 - Model routing should respect owner overrides, capability/cost constraints, configured budgets and stop behavior. If the required route is unavailable, return blocked/partial truthfully rather than silently switching behavior.
 - External sends, publishing, production mutations, credential/permission changes, destructive operations, and merges require explicit authorization. Production/main requires the agreed checks.
 - The intended product spans web, desktop, and later mobile; browser and local-device abilities are separate adapters and must not be marked ready without real access paths.
-- Continuous observation of the deployed website is a distinct observer worker: it may inspect and report findings, but cannot directly mutate production. Findings should be converted into scoped tasks with evidence and an owner.
+- Continuous observation of the deployed website remains a read-only observer. The Production Experience Auditor is different: it audits and fixes evidence-backed issues on a feature branch by default, then runs tests and pushes; neither role mutates production.
+- The Production Improvement Implementer is an optional specialist for larger or parallel evidence-backed tasks, not a mandatory handoff after every audit. The Independent Production Verifier is fresh-context and read-only.
+- The Deep External Research Specialist targets 40–50 minutes when runtime permits, prioritises CVEs/postmortems/incident reports for agents, SaaS/cloud, MCP, databases, queues, schedulers, OAuth and deployments, and produces concise Notion briefs only when the write connector is actually available.
 - Voice, screen/camera, local PC control, semantic RAG, Notion live writes, and other provider/host capabilities must be reported as connected only after an implementation and verification. Existing browser speech, prompt docs, or local-only DB do not prove realtime or cloud capability.
 
 ## CI and verification
@@ -132,3 +134,17 @@ Example (replace with an actual endpoint and exact tools; do not commit secrets)
 ```
 
 Use `mcp.remote` through the runner/MCP: action `list` discovers filtered tools; action `call` invokes only a tool in the configured allowlist. This bridge is a reusable transport client, not proof that any vendor MCP endpoint, model provider, or Notion integration is connected. Tests cover disabled endpoints, HTTPS enforcement, environment-only credentials, and tool allowlists.
+
+
+## APEX engineering identity
+
+`APEX_ENGINEERING.md` is the canonical engineering identity and execution contract for AI coding assistants. The root `AGENTS.md` and host-specific instruction files require it to be read before substantial work. The `team.agent.resolve` runtime also appends the complete contract to the Engineering specialist prompt and returns `APEX_ENGINEERING.md` as evidence, so the internal engineering agent receives the full policy rather than only a reminder to read it. It defines scope locking, source-of-truth inspection, architecture-aware implementation, security, root-cause debugging, testing, Git/release boundaries, agent coordination, evidence standards and the mandatory completion report.
+
+Host instruction files:
+- `AGENTS.md`: repository-wide compatible agent contract.
+- `CLAUDE.md`: Claude Code entrypoint.
+- `.github/copilot-instructions.md`: GitHub Copilot repository instructions.
+- `.cursor/rules/apex-engineering.mdc`: always-applied Cursor project rule.
+- `GEMINI.md`: Gemini CLI entrypoint.
+
+These files point to one canonical contract to minimize drift. They do not grant tools, credentials, permissions or capabilities the host does not possess.
