@@ -1,4 +1,4 @@
-import { lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type ComponentProps } from "react";
+import { lazy,memo,Suspense,useCallback,useEffect,useMemo,useRef,useState,type ComponentProps } from "react";
 import { Activity,ArrowLeft,ArrowUpRight,Bot,Box,BrainCircuit,CalendarClock,ChartNoAxesCombined,ChevronDown,CircleAlert,Cloud,Code2,Database,Eye,FolderOpen,Globe,Layers3,Link2,List,Maximize2,MessageSquare,Mic,Minimize2,Network,RefreshCw,Search,ShieldAlert,Target,Wallet,Workflow,Image as ImageIcon,Server,Send, type LucideIcon } from "lucide-react";
 import { nexusEvidence, nexusHistoryBins, nexusFilter, nexusCoverage, nexusFreshness, nexusQueueSummary, type NexusFilter } from "@/lib/mind/dashboard/nexus-insights";
 import { advanceNexusTrail,isNexusWorld,nexusViewStorageKey,normalizeNexusView,unavailableSelection } from "@/lib/mind/dashboard/nexus-navigation";
@@ -199,6 +199,15 @@ function PublicIntro(){
  </section>;
 }
 
+/** One directory row, memoized so preview hovers and freshness ticks don't
+ * re-render up to a hundred rows. Props are structurally typed: every row
+ * source (scene nodes, records, metadata hits) satisfies it. */
+type DirectoryRow={id:string;world:string;name:string;state:NexusState;count?:number};
+const RecordRow=memo(function RecordRow({row,onSelect}:{row:DirectoryRow;onSelect:(id:string)=>void}){
+ const Icon=worldIcon(row.world);
+ return <button type="button" className="nexus-record" onClick={()=>onSelect(row.id)} data-testid={"nexus-enter-"+row.id}><span className="nexus-record-icon"><Icon size={19}/></span><span className="nexus-record-copy"><span className="nexus-record-title">{row.name}</span><small><i className="nexus-indicator" style={{background:colors[row.state]}}/>{stateNames[row.state]}{"count" in row&&typeof row.count==="number"?" · "+row.count+" records":""}</small></span><ArrowUpRight size={13} aria-hidden="true" className="nexus-record-arrow"/></button>;
+});
+
 function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{ownerId:string|null;localBridge?:NexusLocalBridge;sessionEpoch?:string|null}){
   const {snapshot,busy,refresh,identityRejected}=useNexusSnapshot(verifiedOwnerId);
   const ownerId=identityRejected?null:verifiedOwnerId;
@@ -320,7 +329,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const preview=useMemo(()=>{if(!previewId)return null;const direct=scene.nodes.find(n=>n.id===previewId);if(direct)return direct;const record=records.find(n=>n.id===previewId);return record?{...record,kind:"record" as const,color:colors[record.state]}:null;},[previewId,scene,records]);
   const previewRecords=preview?.kind==="world"?records.filter(r=>r.world===preview.id&&!r.id.startsWith("feature:")).slice(0,5):preview?records.filter(r=>r.parent===preview.id||r.relatedIds?.includes(preview.id)).slice(0,5):[];
   useEffect(()=>setPreviewId(null),[current]);
-  const navigate=(id:string)=>{const found=metadataCurrent?.records.find(row=>row.id===id);const catalog=found?[...records,found]:records;const p=nexusPath(catalog,id);const next=p[p.length-1];if(found&&metadataCurrent&&!records.some(row=>row.id===id)){setSelectedMetadata({record:found,revision:metadataCurrent.revision});if(metadataCurrent.revision!==snapshot?.workspaceRevision)refresh();}else if(next!==selectedMetadata?.record.id)setSelectedMetadata(null);if(next===current&&!missing)return;setNavigation(prev=>advanceNexusTrail(prev,p));setAnalysisDimension(null);setQuery("");if(!analysis)setFilter("all");setVisited(true);};
+  const navigate=useCallback((id:string)=>{const found=metadataCurrent?.records.find(row=>row.id===id);const catalog=found?[...records,found]:records;const p=nexusPath(catalog,id);const next=p[p.length-1];if(found&&metadataCurrent&&!records.some(row=>row.id===id)){setSelectedMetadata({record:found,revision:metadataCurrent.revision});if(metadataCurrent.revision!==snapshot?.workspaceRevision)refresh();}else if(next!==selectedMetadata?.record.id)setSelectedMetadata(null);if(next===current&&!missing)return;setNavigation(prev=>advanceNexusTrail(prev,p));setAnalysisDimension(null);setQuery("");if(!analysis)setFilter("all");setVisited(true);},[metadataCurrent,records,snapshot?.workspaceRevision,selectedMetadata,current,missing,analysis,refresh]);
   const back=useCallback(()=>{setNavigation(prev=>prev.length>1?prev.slice(0,-1):["nexus"]);setAnalysisDimension(null);setQuery("");if(!analysis)setFilter("all");setVisited(true);},[analysis]);
   useEffect(()=>{if(visited)heading.current?.focus({preventScroll:true});},[current,visited]);
   useEffect(()=>{const handler=(event:KeyboardEvent)=>{if(event.key==="Escape"&&navigation.length>1&&!(event.target instanceof HTMLInputElement)&&!(event.target instanceof HTMLTextAreaElement)&&!document.querySelector("[data-nexus-review]")&&!document.querySelector("[data-testid='os-command-palette']"))back();};document.addEventListener("keydown",handler);return()=>document.removeEventListener("keydown",handler);},[navigation.length,back]);
@@ -384,7 +393,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   const opsBins=nexusHistoryBins(snapshot?.health?.history??[],snapshot?.health?.generatedAt);
   const renderRecords=()=> <section className="nexus-panel nexus-record-panel" aria-label="World directory"><div className="nexus-panel-head"><h2><Network size={16}/>{query?"Search results":isRoot?"Explore worlds":"World directory"}</h2><span className="nexus-small">{filtered.length} shown</span></div>{query&&ownerId&&<p className="nexus-muted" role="status">{metadataBusy?"Searching retained metadata…":metadataError|| (metadataCurrent?metadataCurrent.matches+" retained saved-metadata matches · private bodies excluded"+(metadataCurrent.records.length>=200&&metadataCurrent.matches>200?" · Narrow search for further matches.":""):"Search at least two characters for retained metadata.")}</p>}
     {!isRoot&&!query&&<p className="nexus-muted">{(totals[current]??0)>filtered.length?totals[current]+" retained source records · ":""}Up to 48 objects in 3D. Open native controls for complete history.</p>}
-    <div className="nexus-records">{filtered.map(row=>{const Icon=worldIcon(row.world);return <button type="button" className="nexus-record" key={row.id} onClick={()=>navigate(row.id)} data-testid={"nexus-enter-"+row.id}><span className="nexus-record-icon"><Icon size={19}/></span><span className="nexus-record-copy"><span className="nexus-record-title">{row.name}</span><small><i className="nexus-indicator" style={{background:colors[row.state]}}/>{stateNames[row.state]}{"count" in row&&typeof row.count==="number"?" · "+row.count+" records":""}</small></span><ArrowUpRight size={13} aria-hidden="true" className="nexus-record-arrow"/></button>})}</div>
+    <div className="nexus-records">{filtered.map(row=><RecordRow key={row.id} row={row} onSelect={navigate}/>)}</div>
     {query&&metadataCurrent?.nextOffset!=null&&<button type="button" disabled={metadataBusy} onClick={()=>void moreMetadata()}>Load more saved matches</button>}
     {!filtered.length&&<div className="nexus-empty-state"><p className="nexus-muted">{query||filter!=="all"?"No loaded records match.":"No additional records available from current sources. Open the native workspace for unsupported or unmeasured data."}</p>{(query||filter!=="all")&&<div className="nexus-buttons"><span className="nexus-small">Try</span>{["agents","finance","build"].map(term=><button type="button" key={term} onClick={()=>{setQuery(term);setFilter("all");}}>{term}</button>)}</div>}</div>}
   </section>;
