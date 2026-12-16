@@ -241,6 +241,7 @@ export function createNexusArt(){
    for(let i=0;i<24;i++){const a=i*Math.PI/12,rIn=radius*1.40,rOut=radius*(i%6===0?1.56:i%3===0?1.49:1.45);const tickGeo=new T.BufferGeometry().setFromPoints([new T.Vector3(Math.cos(a)*rIn,Math.sin(a)*rIn*.82,-16),new T.Vector3(Math.cos(a)*rOut,Math.sin(a)*rOut*.82,-16)]);group.add(new T.Line(tickGeo,new T.LineBasicMaterial({color:i%6===0?0xe0f2fe:i%3===0?0x7dd3fc:0x6366f1,transparent:true,opacity:i%6===0?.55:i%3===0?.38:.18})));}
    // Volumetric translucent backdrop ring disc echoing the holographic orbital plane.
    const haloDisc=new T.Mesh(new T.RingGeometry(radius*.66,radius*1.44,72),new T.MeshBasicMaterial({color:0x4f46e5,transparent:true,opacity:.045,side:T.DoubleSide,depthWrite:false}));haloDisc.scale.y=.82;haloDisc.position.z=-19;group.add(haloDisc);
+   const horizonRim=new T.Mesh(new T.RingGeometry(radius*1.44,radius*1.58,96),new T.MeshBasicMaterial({color:0x67e8f9,transparent:true,opacity:.055,blending:T.AdditiveBlending,side:T.DoubleSide,depthWrite:false}));horizonRim.scale.y=.82;horizonRim.position.z=-18;group.add(horizonRim);
    const nearPoints:number[]=[];const farPoints:number[]=[];const random=rand(913);
    for(let i=0;i<300;i++){const a=random()*Math.PI*2,r=95+random()*175;nearPoints.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
    for(let i=0;i<180;i++){const a=random()*Math.PI*2,r=140+random()*240;farPoints.push(Math.cos(a)*r,Math.sin(a)*r*.88,-105-random()*90);}

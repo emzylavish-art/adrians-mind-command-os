@@ -36,9 +36,31 @@ import {
 } from "./os-shell-events";
 import "./os-command-palette.css";
 
+const RESEARCH_LABELS: Record<string, string> = {
+  site: "Adrian Research Hosted Workbench",
+  repo: "emzylavish-art/adrian-research",
+  pr4: "Research PR #4 Reference",
+  "mcp-port": "Local MCP Port Isolation Rule (8766)",
+};
+
+const CHORD_ROUTES: Record<string, "/" | "/dashboard" | "/frontier" | "/memory" | "/research" | "/explore"> = {
+  c: "/",
+  n: "/dashboard",
+  f: "/frontier",
+  m: "/memory",
+  r: "/research",
+  e: "/explore",
+};
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
 type PaletteItem = {
   id: string;
-  group: "Recent" | "Navigate" | "Frontier Lab Tabs" | "Command Nexus Worlds" | "Themes & System";
+  group: "Recent" | "Pinned Research" | "Navigate" | "Frontier Lab Tabs" | "Command Nexus Worlds" | "Themes & System";
   label: string;
   subtitle: string;
   keywords: string;
@@ -98,8 +120,8 @@ export function OsCommandPalette() {
       { id: "nav-dash", group: "Navigate", label: "Command Nexus", subtitle: "3D spatial topology, split deck & telemetry", keywords: "dashboard nexus 3d topology split", shortcut: "G N", Icon: LayoutDashboard, run: () => void navigate({ to: "/dashboard" }) },
       { id: "nav-frontier", group: "Navigate", label: "Frontier Observatory", subtitle: "11-tab intelligence lab & Scientific Spine", keywords: "frontier lab scientific spine ltl3 conformal dca", shortcut: "G F", Icon: Zap, run: () => void navigate({ to: "/frontier" }) },
       { id: "nav-memory", group: "Navigate", label: "Memory Manager", subtitle: "Contradiction resolver & RAW-LOCK durability", keywords: "memory notes knowledge contradiction", shortcut: "G M", Icon: Cpu, run: () => void navigate({ to: "/memory" }) },
-      { id: "nav-research", group: "Navigate", label: "Research Desk", subtitle: "Filterable references, reading queue & citations", keywords: "research tools mcp citations", Icon: Search, run: () => void navigate({ to: "/research" }) },
-      { id: "nav-explore", group: "Navigate", label: "Explore Personas", subtitle: "Browse, filter & compare local persona templates", keywords: "explore personas templates compare", Icon: Users, run: () => void navigate({ to: "/explore" }) },
+      { id: "nav-research", group: "Navigate", label: "Research Desk", subtitle: "Filterable references, reading queue & citations", keywords: "research tools mcp citations", shortcut: "G R", Icon: Search, run: () => void navigate({ to: "/research" }) },
+      { id: "nav-explore", group: "Navigate", label: "Explore Personas", subtitle: "Browse, filter & compare local persona templates", keywords: "explore personas templates compare", shortcut: "G E", Icon: Users, run: () => void navigate({ to: "/explore" }) },
       { id: "nav-gpt", group: "Navigate", label: "GPT Wrapper", subtitle: "Embedded workspace backup surface", keywords: "gpt wrapper", Icon: Compass, run: () => void navigate({ to: "/gpt-wrapper", search: { workspace: undefined } }) },
 
       { id: "fr-workflows", group: "Frontier Lab Tabs", label: "Workflows DAG Builder", subtitle: "Interactive node graph with live LTL₃ dry-run", keywords: "workflow dag pipeline ltl3", Icon: Layers3, run: () => jumpToFrontierTab("workflows") },
@@ -179,6 +201,9 @@ export function OsCommandPalette() {
   );
 
   const [recentIds, setRecentIds] = useState<string[]>([]);
+  const [pinnedResearchIds, setPinnedResearchIds] = useState<string[]>([]);
+  const chordRef = useRef<number>(0);
+
   useEffect(() => {
     if (!open) return;
     try {
@@ -187,6 +212,13 @@ export function OsCommandPalette() {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) setRecentIds(parsed.filter((v): v is string => typeof v === "string").slice(0, 4));
       }
+      const qRaw = localStorage.getItem("adrian:research-reading-queue");
+      if (qRaw) {
+        const parsed = JSON.parse(qRaw);
+        if (Array.isArray(parsed)) setPinnedResearchIds(parsed.filter((v): v is string => typeof v === "string" && v in RESEARCH_LABELS));
+      } else {
+        setPinnedResearchIds([]);
+      }
     } catch {
       // storage unavailable
     }
@@ -194,7 +226,8 @@ export function OsCommandPalette() {
 
   const recordRun = useCallback((item: PaletteItem) => {
     try {
-      const next = [item.id, ...recentIds.filter((id) => id !== item.id)].slice(0, 4);
+      const rawId = item.id.startsWith("recent:") ? item.id.slice(7) : item.id;
+      const next = [rawId, ...recentIds.filter((id) => id !== rawId)].slice(0, 4);
       sessionStorage.setItem(RECENT_KEY, JSON.stringify(next));
       setRecentIds(next);
     } catch {
@@ -205,23 +238,36 @@ export function OsCommandPalette() {
     item.run();
   }, [recentIds]);
 
+  const allItems = useMemo<PaletteItem[]>(() => {
+    const pinnedItems: PaletteItem[] = pinnedResearchIds.map((id) => ({
+      id: `pin-research:${id}`,
+      group: "Pinned Research",
+      label: RESEARCH_LABELS[id],
+      subtitle: "Saved in your local Research Desk reading queue",
+      keywords: `pinned research queue ${RESEARCH_LABELS[id].toLowerCase()}`,
+      Icon: Search,
+      run: () => void navigate({ to: "/research" }),
+    }));
+    return [...pinnedItems, ...items];
+  }, [items, pinnedResearchIds, navigate]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
       const recents = recentIds
-        .map((id) => items.find((i) => i.id === id))
+        .map((id) => allItems.find((i) => i.id === id))
         .filter((i): i is PaletteItem => Boolean(i))
         .map((i) => ({ ...i, id: `recent:${i.id}`, group: "Recent" as const }));
-      return [...recents, ...items];
+      return [...recents, ...allItems];
     }
-    return items.filter(
+    return allItems.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
         item.subtitle.toLowerCase().includes(q) ||
         item.keywords.includes(q) ||
         item.group.toLowerCase().includes(q),
     );
-  }, [items, query, recentIds]);
+  }, [allItems, query, recentIds]);
 
   useEffect(() => {
     setSelected(0);
@@ -234,7 +280,23 @@ export function OsCommandPalette() {
         setOpen((prev) => !prev);
         return;
       }
-      if (!open) return;
+      if (!open) {
+        if (event.metaKey || event.ctrlKey || event.altKey || isEditableTarget(event.target)) return;
+        const key = event.key.toLowerCase();
+        const now = Date.now();
+        if (key === "g") {
+          chordRef.current = now;
+          return;
+        }
+        if (chordRef.current && now - chordRef.current <= 1000 && key in CHORD_ROUTES) {
+          chordRef.current = 0;
+          event.preventDefault();
+          void navigate({ to: CHORD_ROUTES[key] });
+          return;
+        }
+        chordRef.current = 0;
+        return;
+      }
       if (event.key === "Escape") {
         event.preventDefault();
         setOpen(false);
@@ -256,7 +318,7 @@ export function OsCommandPalette() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpen);
     };
-  }, [open, filtered, selected, recordRun]);
+  }, [open, filtered, selected, recordRun, navigate]);
 
   useEffect(() => {
     if (open) {
@@ -266,7 +328,7 @@ export function OsCommandPalette() {
 
   if (!open) return null;
 
-  const groups: PaletteItem["group"][] = ["Recent", "Navigate", "Frontier Lab Tabs", "Command Nexus Worlds", "Themes & System"];
+  const groups: PaletteItem["group"][] = ["Recent", "Pinned Research", "Navigate", "Frontier Lab Tabs", "Command Nexus Worlds", "Themes & System"];
 
   return (
     <div

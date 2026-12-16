@@ -11,7 +11,7 @@ type CandidateModel = {
 
 const INITIAL_MODELS: CandidateModel[] = [
   { name: "Tier1-Local", tier: "Local ~300 MB", costPer1k: "$0.000", scoresCsv: "0.71, 0.74, 0.69, 0.72, 0.73, 0.70" },
-  { name: "Tier2-7B", tier: "Local 4-bit", costPer1k: "$0.000", scoresCsv: "0.73, 0.75, 0.70, 0.74, 0.72, 0.74" },
+  { name: "Tier2-7B", tier: "Local 4-bit", costPer1k: "$0.000", scoresCsv: "0.72, 0.75, 0.68, 0.73, 0.71, 0.72" },
   { name: "Tier3-Cloud", tier: "Frontier BYOK", costPer1k: "$0.006", scoresCsv: "0.88, 0.90, 0.87, 0.91, 0.89, 0.90" },
 ];
 
