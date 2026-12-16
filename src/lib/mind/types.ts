@@ -143,6 +143,7 @@ export type Chat = {
   botRevision?: number;
   documentSources?: { fileId: string; revision: string; name: string; messageId?: string }[];
   contextPolicy?: ChatContextPolicy;
+  persistentMode?: { enabled: boolean; durationHours: 1 | 2 | 4 | 8; checkInMinutes: 15 | 30 | 60; maxModelCalls: number };
 };
 
 export type MemoryScope = "global" | "project" | "chat";

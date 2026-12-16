@@ -18,6 +18,8 @@ import {
   delegationGoals,
   deployAgent,
   enqueueRun,
+  enqueuePersistentRun,
+  resumeRun,
   gmailConnectAttempt,
   haltFleet,
   pauseRun,
@@ -326,7 +328,11 @@ describe("C5 pinned fleet contracts", () => {
     const queued = enqueueRun(ws, ws.agents[0].id, "A bounded answer", NOW);
     assert.equal(queued.ok, true);
     if (!queued.ok) return;
-    const claim = claimFleetModelStep(queued.ws, queued.run.id, "operation-1", NOW);
+    const requested = tickFleet(queued.ws, { now: NOW, workerId: "approval-fixture" });
+    const pending = requested.runs.find(run => run.id === queued.run.id)?.pendingApproval;
+    assert.ok(pending);
+    const approved = approveRunAction(requested, queued.run.id, pending!.id, NOW);
+    const claim = claimFleetModelStep(approved, queued.run.id, "operation-1", NOW);
     assert.equal(claim.ok, true);
     if (!claim.ok) return;
     assert.equal(claim.request.provider, "gemini");
@@ -428,4 +434,54 @@ it("keeps a bot's Telegram username and knowledge links when edited and reloaded
   const cleared = editBot(updated.ws, updated.agent.id, { ...draft, tools: [...draft.tools], telegramUsername: "" });
   assert(cleared.ok);
   assert.equal(cleared.agent.telegramUsername, "");
+});
+
+describe("persistent run policy", () => {
+  it("queues an explicitly opted-in hosted task with a fixed deadline, check-in and free-only model ceiling", () => {
+    const made = addAgentFromTemplate(emptyWorkspace(), "Documents", NOW);
+    assert.ok(made.ok);
+    if (!made.ok) return;
+    made.ws.agents[0]!.tools = ["list_projects"];
+    const queued = enqueuePersistentRun(made.ws, made.agent.id, "List projects", { durationHours: 2, checkInMinutes: 15, maxModelCalls: 2 }, "chat-persistent", NOW);
+    assert.equal(queued.ok, true);
+    if (!queued.ok) return;
+    assert.equal(queued.run.executionTarget, "hosted-worker");
+    assert.equal(queued.run.executionRuntime, "scheduled-local");
+    assert.equal(queued.run.chatId, "chat-persistent");
+    assert.equal(queued.run.persistent?.enabled, true);
+    assert.equal(queued.run.persistent?.freeOnly, true);
+    assert.equal(queued.run.persistent?.maxModelCalls, 2);
+    assert.equal(queued.run.persistent?.deadlineAt, "2026-04-01T14:00:00.000Z");
+    assert.equal(queued.run.persistent?.nextCheckInAt, "2026-04-01T12:15:00.000Z");
+    const browser = tickFleet(queued.ws, { now: LATER, workerId: "browser", environment: "browser" });
+    assert.equal(browser.runs[0]?.step, 0, "browser execution must not steal a hosted persistent task");
+    const hosted = tickFleet(queued.ws, { now: LATER, workerId: "hosted", runtime: "scheduled-local", environment: "hosted-worker" });
+    assert.ok(hosted.runs[0]!.step > 0 || hosted.runs[0]!.state === "completed");
+  });
+
+  it("pauses at owner check-in and only resets the next check-in when the owner resumes", () => {
+    const made = addAgentFromTemplate(emptyWorkspace(), "Documents", NOW);
+    assert.ok(made.ok);
+    if (!made.ok) return;
+    made.ws.agents[0]!.tools = ["list_projects"];
+    const queued = enqueuePersistentRun(made.ws, made.agent.id, "List projects", { durationHours: 2, checkInMinutes: 15 }, undefined, NOW);
+    assert.ok(queued.ok);
+    if (!queued.ok) return;
+    const paused = { ...queued.ws, runs: queued.ws.runs.map(run => run.id === queued.run.id ? { ...run, state: "paused" as const, persistent: { ...run.persistent!, pauseReason: "owner_check_in" as const } } : run) };
+    const resumed = resumeRun(paused, queued.run.id, "2026-04-01T12:20:00.000Z");
+    assert.equal(resumed.runs[0]?.state, "queued");
+    assert.equal(resumed.runs[0]?.persistent?.pauseReason, undefined);
+    assert.equal(resumed.runs[0]?.persistent?.nextCheckInAt, "2026-04-01T12:35:00.000Z");
+    assert.equal(resumed.runs[0]?.persistent?.deadlineAt, queued.run.persistent?.deadlineAt, "resume must not extend the original duration cap");
+  });
+
+  it("rejects invalid persistent policy values and delegation plans", () => {
+    const made = addAgentFromTemplate(emptyWorkspace(), "Documents", NOW);
+    assert.ok(made.ok);
+    if (!made.ok) return;
+    made.ws.agents[0]!.tools = ["list_projects"];
+    assert.equal(enqueuePersistentRun(made.ws, made.agent.id, "List projects", { durationHours: 3 as 2, checkInMinutes: 15 }, undefined, NOW).ok, false);
+    made.ws.agents[0]!.tools = ["delegate", "list_projects"];
+    assert.equal(enqueuePersistentRun(made.ws, made.agent.id, "Delegate a project review", { durationHours: 2, checkInMinutes: 15 }, undefined, NOW).ok, false);
+  });
 });

@@ -249,8 +249,8 @@ import { explainRejectedImageFile } from "@/components/mind/media/accept-image-f
 import { imageDownloadName } from "@/lib/mind/media/chat-gallery";
 import { fileToDownscaledDataUrl } from "@/components/mind/media/downscale";
 import { historyTextForImages, parseImagineCommand, toImageAttachments, type ImageAttachment } from "@/lib/mind/media";
-import { haltFleet, enqueueRun, runDueSchedules, togglePin } from "@/lib/mind/fleet";
-import { tickFleet } from "@/lib/mind/fleet";
+import { haltFleet, enqueueRun, runDueSchedules, tickFleet, togglePin } from "@/lib/mind/fleet";
+import { queuePersistentChatTask } from "@/lib/mind/persistent-chat";
 import { createBotFromSpeech, parseCreateBot } from "@/lib/mind/speak-bot";
 import { interpretCommand, type CommandMode } from "@/lib/mind/intent";
 import { notionSearchIssue, retainActivity } from "@/lib/mind/connection-attention";
@@ -4421,6 +4421,17 @@ ${message.content}`;
     }
     const attached = file ? `\n\nAttached file ${file.name}:\n${file.text}` : "";
     const full = `${text || (images.length ? "Describe the attached image." : "Read the attached file.")}${attached}`;
+    if (active.persistentMode?.enabled) {
+      if (!active.agentId || active.temporary || active.archived) { setError("Persistent Mode requires an active saved bot chat."); return; }
+      if (file || images.length) { setError("Persistent tasks currently accept text only. Turn Persistent Mode off to send attachments."); return; }
+      if (!full.trim()) return;
+      const queued = queuePersistentChatTask(wsRef.current, active, full);
+      if (!queued.ok) { setError(queued.error); return; }
+      setWs(queued.workspace);
+      setDraft(""); setStaged(null); setPendingImages([]);
+      setNotice(`Persistent task queued: ${queued.runId}. Open Runs to monitor it.`);
+      return;
+    }
     if (full.length > 8000) {
       setError("The message and attached text exceed the 8,000-character limit. Shorten them before sending.");
       return;
@@ -8063,6 +8074,8 @@ ${message.content}`;
                 if (!open) chatSettingsTrigger.current?.focus({ preventScroll: true });
               }}
               active={active}
+              persistentMode={active?.persistentMode ?? { enabled: false, durationHours: 2, checkInMinutes: 30, maxModelCalls: 4 }}
+              onPersistentModeChange={(next) => { if (active) setWs(prev => ({ ...prev, chats: prev.chats.map(chat => chat.id === active.id ? { ...chat, persistentMode: next } : chat) })); }}
               chats={ws.chats}
               personalityId={active?.personalityId ?? "assistant"}
               onPersonalityChange={(personalityId) => { if (active) setWs((prev) => updateChatPersonality(prev, active.id, personalityId)); }}

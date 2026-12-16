@@ -53,6 +53,8 @@ export function ChatPane({
   chatSettingsOpen,
   onChatSettingsToggle,
   active,
+  persistentMode,
+  onPersistentModeChange,
   chats,
   personalityId,
   onPersonalityChange,
@@ -184,6 +186,8 @@ export function ChatPane({
   chatSettingsOpen: boolean;
   onChatSettingsToggle: (open: boolean) => void;
   active: Chat | null;
+  persistentMode: NonNullable<Chat["persistentMode"]>;
+  onPersistentModeChange: (next: NonNullable<Chat["persistentMode"]>) => void;
   chats: Chat[];
   personalityId: PersonalityId;
   onPersonalityChange: (personalityId: PersonalityId) => void;
@@ -474,6 +478,36 @@ export function ChatPane({
               />
               <p id="thread-custom-personality-help" className="text-xs text-muted">Up to 800 characters. This changes tone and presentation only; it cannot change tools, access, approvals or safety rules.</p>
               <p className="text-right text-[11px] tabular-nums text-muted">{customPersonality.length}/800</p>
+            </div>
+          )}
+          {active && (
+            <div className="mt-3 max-w-xl space-y-2 rounded-panel border border-line p-3" data-testid="persistent-chat-mode">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={persistentMode.enabled} disabled={busy || halted || active.temporary || active.archived || !active.agentId}
+                  onChange={event => onPersistentModeChange({ ...persistentMode, enabled: event.target.checked })} />
+                Persistent Mode
+              </label>
+              <p className="text-xs text-muted">Queues this bot chat as a durable hosted task. It continues only while the hosted worker is online. Model steps require exact approval and free-only dispatch; browser, Gmail and paid model actions remain paused for owner review.</p>
+              {!active.agentId && <p className="text-xs text-muted">Open a saved bot chat from Agents to enable Persistent Mode.</p>}
+              {persistentMode.enabled && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <label className="text-xs text-muted">Duration
+                    <select className="mt-1 w-full rounded border border-line bg-bg p-2 text-sm text-fg" value={persistentMode.durationHours} onChange={event => onPersistentModeChange({ ...persistentMode, durationHours: Number(event.target.value) as 1 | 2 | 4 | 8 })}>
+                      {[1,2,4,8].map(value => <option key={value} value={value}>{value} hour{value > 1 ? "s" : ""}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs text-muted">Owner check-in
+                    <select className="mt-1 w-full rounded border border-line bg-bg p-2 text-sm text-fg" value={persistentMode.checkInMinutes} onChange={event => onPersistentModeChange({ ...persistentMode, checkInMinutes: Number(event.target.value) as 15 | 30 | 60 })}>
+                      {[15,30,60].map(value => <option key={value} value={value}>{value} minutes</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs text-muted">Model-call limit
+                    <select className="mt-1 w-full rounded border border-line bg-bg p-2 text-sm text-fg" value={persistentMode.maxModelCalls} onChange={event => onPersistentModeChange({ ...persistentMode, maxModelCalls: Number(event.target.value) })}>
+                      {[1,2,4,6,8].map(value => <option key={value} value={value}>{value} calls</option>)}
+                    </select>
+                  </label>
+                </div>
+              )}
             </div>
           )}
           {active && (

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, addSchedule, enqueueRun, type ScheduleJob } from "./fleet.ts";
+import { addAgentFromTemplate, addSchedule, enqueueRun, enqueuePersistentRun, type ScheduleJob } from "./fleet.ts";
 import type { Workspace } from "./types.ts";
-import { claimSchedules, runLocalSchedulePass, runWorkerPass } from "./worker-pass.ts";
+import { claimSchedules, runLocalSchedulePass, runWorkerPass, runPersistentAgentPass } from "./worker-pass.ts";
 import { emptyWorkspace } from "./workspace.ts";
 
 function job(partial: Partial<ScheduleJob> & Pick<ScheduleJob, "id" | "name" | "nextRunAt">): ScheduleJob {
@@ -33,7 +33,7 @@ function db(initial: { userId: string; ws: Workspace }[]) {
     if (text.includes("on conflict (user_id) do nothing") && !snaps.has(String(values[0]))) snaps.set(String(values[0]), "{}");
     return [];
   }) as Sql;
-  sql.query = async () => [];
+  sql.query = async <T = Record<string, unknown>>(text: string) => (text.includes("select halted from mind_control") ? [{ halted: false }] : []) as T[];
   sql.transaction = async (fn) => fn(sql);
   return { sql, snaps };
 }
@@ -157,3 +157,82 @@ it("C5 hosted worker dispatch is explicit, secret-authorized, and bounded", asyn
   assert.equal(unsupported.status, 405);
   assert.equal(passes, 2);
 });
+
+describe("hosted persistent agent pass", () => {
+  it("advances only opted-in hosted runs and checkpoints local progress", async () => {
+    const now = "2026-04-01T12:00:00.000Z";
+    const made = addAgentFromTemplate(emptyWorkspace(), "Documents", now);
+    if (!made.ok) throw Error(made.error);
+    made.ws.agents[0]!.tools = ["list_projects"];
+    const persistent = enqueuePersistentRun(made.ws, made.agent.id, "List projects", { durationHours: 2, checkInMinutes: 30 }, undefined, now);
+    if (!persistent.ok) throw Error(persistent.error);
+    const ordinary = enqueueRun(persistent.ws, made.agent.id, "List projects", now);
+    if (!ordinary.ok) throw Error(ordinary.error);
+    const { sql, snaps } = db([{ userId: "persistent-owner", ws: ordinary.ws }]);
+    const result = await runPersistentAgentPass(sql, "2026-04-01T12:00:30.000Z", "hosted-worker", async () => "off");
+    assert.equal(result.owners, 1);
+    assert.equal(result.ran, 1);
+    const saved = JSON.parse(snaps.get("persistent-owner")!) as Workspace;
+    const persistentRun = saved.runs.find(run => run.id === persistent.run.id)!;
+    const ordinaryRun = saved.runs.find(run => run.id === ordinary.run.id)!;
+    assert.ok(persistentRun.step > 0);
+    assert.equal(persistentRun.persistent?.lastCheckpointAt, "2026-04-01T12:00:30.000Z");
+    assert.equal(persistentRun.workerId, null);
+    assert.equal(ordinaryRun.step, 0);
+    assert.equal(ordinaryRun.state, "queued");
+  });
+
+  it("pauses at owner check-in and hard duration limits without dispatching a tool", async () => {
+    const now = "2026-04-01T12:30:00.000Z";
+    const made = addAgentFromTemplate(emptyWorkspace(), "Documents", now);
+    if (!made.ok) throw Error(made.error);
+    made.ws.agents[0]!.tools = ["list_projects"];
+    const persistent = enqueuePersistentRun(made.ws, made.agent.id, "List projects", { durationHours: 1, checkInMinutes: 15 }, undefined, now);
+    if (!persistent.ok) throw Error(persistent.error);
+    const due = { ...persistent.ws, runs: persistent.ws.runs.map(run => run.id === persistent.run.id ? {
+      ...run, persistent: { ...run.persistent!, nextCheckInAt: "2026-04-01T12:29:00.000Z" },
+    } : run) };
+    const { sql, snaps } = db([{ userId: "checkin-owner", ws: due }]);
+    const result = await runPersistentAgentPass(sql, now, "hosted-worker", async () => "off");
+    assert.equal(result.checkInsDue, 1);
+    const saved = JSON.parse(snaps.get("checkin-owner")!) as Workspace;
+    assert.equal(saved.runs[0]?.state, "paused");
+    assert.equal(saved.runs[0]?.persistent?.pauseReason, "owner_check_in");
+    assert.equal(saved.runs[0]?.step, 0);
+  });
+
+
+  it("never dispatches a model step until the owner grants the exact approval", async () => {
+    const now = "2026-04-01T12:00:00.000Z";
+    const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", now);
+    if (!made.ok) throw Error(made.error);
+    made.ws.agents[0]!.tools = ["model"];
+    made.ws.agents[0]!.chatProvider = "gemini";
+    const persistent = enqueuePersistentRun(made.ws, made.agent.id, "Draft a bounded answer", { durationHours: 1, checkInMinutes: 15 }, undefined, now);
+    if (!persistent.ok) throw Error(persistent.error);
+    const { sql, snaps } = db([{ userId: "model-owner", ws: persistent.ws }]);
+    const result = await runPersistentAgentPass(sql, "2026-04-01T12:00:30.000Z", "hosted-worker", async () => "off");
+    assert.equal(result.modelsDispatched, 0);
+    const saved = JSON.parse(snaps.get("model-owner")!) as Workspace;
+    assert.equal(saved.runs[0]?.state, "waiting_approval");
+    assert.equal(saved.runs[0]?.pendingApproval?.tool, "model");
+    assert.equal(saved.runs[0]?.pendingApproval?.state, "requested");
+    assert.equal(saved.runs[0]?.stepResults?.length, 0);
+  });
+
+  it("honors emergency stop and never starts persistent work while halted", async () => {
+    const now = "2026-04-01T12:00:00.000Z";
+    const made = addAgentFromTemplate(emptyWorkspace(), "Documents", now);
+    if (!made.ok) throw Error(made.error);
+    made.ws.agents[0]!.tools = ["list_projects"];
+    const persistent = enqueuePersistentRun(made.ws, made.agent.id, "List projects", { durationHours: 1, checkInMinutes: 15 }, undefined, now);
+    if (!persistent.ok) throw Error(persistent.error);
+    const halted = { ...persistent.ws, halted: true };
+    const { sql, snaps } = db([{ userId: "halted-owner", ws: halted }]);
+    await runPersistentAgentPass(sql, now, "hosted-worker", async () => "off");
+    const saved = JSON.parse(snaps.get("halted-owner")!) as Workspace;
+    assert.equal(saved.runs[0]?.state, "canceled");
+    assert.equal(saved.runs[0]?.step, 0);
+  });
+});
+

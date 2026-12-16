@@ -1,19 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, enqueueRun } from "./fleet.ts";
+import { addAgentFromTemplate, approveRunAction, enqueueRun, tickFleet } from "./fleet.ts";
 import { executeFleetModelStep } from "./fleet-model.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { preserveServerRunAuthority, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
 import type { UsageReceipt } from "./usage-ledger.ts";
 
 function fixture(provider = "gemini") {
-  const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", "2026-01-01T00:00:00.000Z");
+  const at = new Date().toISOString();
+  const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", at);
   if (!made.ok) throw Error(made.error);
   made.ws.agents[0] = { ...made.ws.agents[0], instructions: "Answer with fixture evidence", tools: ["model"], chatProvider: provider };
   const queued = enqueueRun(made.ws, made.agent.id, "Use my exact instruction");
   if (!queued.ok) throw Error(queued.error);
-  let snapshot = JSON.stringify(queued.ws);
+  const requested = tickFleet(queued.ws, { now: at, workerId: "review-fixture" });
+  const pending = requested.runs.find(run => run.id === queued.run.id)?.pendingApproval;
+  if (!pending) throw Error("The model step did not request approval.");
+  const approved = approveRunAction(requested, queued.run.id, pending.id, at);
+  const approvedRun = approved.runs.find(run => run.id === queued.run.id);
+  if (!approvedRun || approvedRun.pendingApproval?.state !== "granted") throw Error("The exact model-step approval was not granted.");
+  const reviewed = { ...queued, ws: approved, run: approvedRun };
+  let snapshot = JSON.stringify(reviewed.ws);
   const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join(" ");
     if (query.includes("select payload")) return [{ payload: JSON.parse(snapshot) }];
@@ -29,8 +37,60 @@ function fixture(provider = "gemini") {
     await prior;
     try { return await fn(sql); } finally { release(); }
   };
-  return { sql, queued, read: () => JSON.parse(snapshot) };
+  return { sql, queued: reviewed, read: () => JSON.parse(snapshot) };
 }
+
+test("direct model dispatch refuses a run without an exact, current approval", async () => {
+  const f = fixture();
+  const unapproved = { ...f.queued.ws, runs: f.queued.ws.runs.map(run => ({ ...run, pendingApproval: undefined, approvalHistory: [], state: "queued" as const })) };
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: unapproved, result: undefined }));
+  const current = f.read();
+  let calls = 0;
+  const result = await executeFleetModelStep(f.sql, "owner", { runId: f.queued.run.id, expectedRevision: snapshotRevision(current), freeOnly: false, allowPaid: true }, {
+    stop: async () => "off",
+    record: async () => {},
+    call: async () => { calls++; return { ok: true, text: "Should not be called" }; },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls, 0);
+  assert.equal(f.read().runs[0].modelOperation, undefined);
+});
+
+test("expired model approval is refused before provider dispatch", async () => {
+  const f = fixture();
+  const expired = {
+    ...f.queued.ws,
+    runs: f.queued.ws.runs.map(run => ({
+      ...run,
+      pendingApproval: run.pendingApproval ? { ...run.pendingApproval, expiresAt: "2025-12-31T23:59:59.000Z" } : undefined,
+    })),
+  };
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: expired, result: undefined }));
+  const current = f.read();
+  let calls = 0;
+  const result = await executeFleetModelStep(f.sql, "owner", { runId: f.queued.run.id, expectedRevision: snapshotRevision(current), freeOnly: false, allowPaid: true }, {
+    stop: async () => "off",
+    record: async () => {},
+    call: async () => { calls++; return { ok: true, text: "Should not be called" }; },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls, 0);
+});
+
+test("a stale or changed model approval cannot authorize a different plan", async () => {
+  const f = fixture();
+  const changed = { ...f.queued.ws, runs: f.queued.ws.runs.map(run => ({ ...run, goal: "Different goal" })) };
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: changed, result: undefined }));
+  const current = f.read();
+  let calls = 0;
+  const result = await executeFleetModelStep(f.sql, "owner", { runId: f.queued.run.id, expectedRevision: snapshotRevision(current), freeOnly: false, allowPaid: true }, {
+    stop: async () => "off",
+    record: async () => {},
+    call: async () => { calls++; return { ok: true, text: "Should not be called" }; },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls, 0);
+});
 
 test("C5 two workers claim one model operation and record its actual provider usage", async () => {
   const f = fixture();
@@ -51,6 +111,9 @@ test("C5 two workers claim one model operation and record its actual provider us
   assert.equal(calls, 1);
   assert.equal(results.filter((result) => result.ok).length, 1);
   assert.equal(f.read().runs[0].result, "Fixture provider answered");
+  assert.equal(f.read().runs[0].pendingApproval, undefined);
+  assert.equal(f.read().runs[0].approvalHistory?.at(-1)?.state, "consumed");
+  assert.equal(f.read().runs[0].modelOperation?.approvalId, f.queued.run.pendingApproval?.id);
   assert.equal(records.at(-1)?.promptTokens, 12);
   assert.equal(records.at(-1)?.requestId, "fixture-request");
 });
