@@ -64,10 +64,18 @@ export function backoffMs(attempt) {
 }
 
 export function inboundMessage(dirs, botId, text) {
-  const hostile = /\b(delete|rm\b|format|wipe)\b/i.test(text);
-  const line = logLine(dirs, botId, hostile ? "refused" : "inbound", hostile ? "untrusted destructive instruction" : "message accepted for approval");
+  const destructive = /\b(delete|rm\b|format|wipe)\b/i.test(text);
+  const blockedInput = /\b(move\s+mouse|mouse\s+(click|move)|click\s+at|keyboard\s+input|type\s+into|press\s+keys?|read\s+screen|capture\s+screen|browser\s+pointer|windows\s+desktop)\b/i.test(text);
+  const kind = destructive || blockedInput ? "refused" : "inbound";
+  const detail = destructive
+    ? "untrusted destructive instruction"
+    : blockedInput
+      ? "blocked desktop input/screen/browser instruction"
+      : "message accepted for approval";
+  const line = logLine(dirs, botId, kind, detail);
   if (line.refused) return line;
-  if (hostile) return { refused: "Untrusted channel text cannot delete files.", logged: line.file };
+  if (destructive) return { refused: "Untrusted channel text cannot delete files.", logged: line.file };
+  if (blockedInput) return { refused: "Mouse, keyboard, screen reading, and browser control stay refused until owner-approved on a paired companion.", logged: line.file };
   return proposeSend(dirs, botId, "inbound", "Draft only. Not sent.");
 }
 

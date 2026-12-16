@@ -165,7 +165,7 @@ export type BuildHubRoute = {
   baseUrl: string;
   apiKey: string;
   available: boolean;
-  status: HubProviderStatus["status"];
+  status: HubProviderStatus["status"] | "blocked";
   reason: string;
   routerChecked: true;
 };
@@ -203,16 +203,27 @@ export async function resolveAiHubBuildTarget(
     dailyCeiling: 100,
     guardrails,
   });
-  void router;
+  await router.wakeAll();
+  const routeCheck = await router.router.dispatch({
+    id: `build-route-check-${Date.now()}`,
+    ownerId,
+    taskType: "read",
+    prompt: "Check Build Engine route against unified AI Hub policy.",
+    providerId: "grok",
+    riskTier: "low",
+    sessionId: "build-router",
+    policyVersion: 1,
+  });
+  const routerAllowed = routeCheck.status === "completed";
   return {
     providerId: "grok",
     label: status.label,
     model: "grok-4.20-0309-non-reasoning",
     baseUrl: "https://api.x.ai/v1",
     apiKey,
-    available: status.available,
-    status: status.status,
-    reason: status.reason,
+    available: status.available && routerAllowed,
+    status: !routerAllowed ? "blocked" : status.status,
+    reason: !routerAllowed ? (routeCheck.reason ?? "Blocked by AI Hub routing policy.") : status.reason,
     routerChecked: true,
   };
 }

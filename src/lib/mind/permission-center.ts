@@ -91,7 +91,7 @@ export type PermissionMutationResult =
 export const WINDOWS_PERMISSION_NOT_GRANTED =
   "Windows has not granted this permission. The website cannot grant OS permissions.";
 
-const ALWAYS_BLOCKED_WEB_ACTIONS: ReadonlySet<PermissionActionKind> = new Set([
+export const ALWAYS_BLOCKED_WEB_ACTIONS: ReadonlySet<PermissionActionKind> = new Set([
   "pc_mouse",
   "pc_keyboard",
   "pc_screen",

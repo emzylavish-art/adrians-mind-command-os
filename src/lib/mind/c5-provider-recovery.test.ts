@@ -131,6 +131,14 @@ test("C5 AA013 actual provider route rejects a stale form owner before any mutat
     "@/lib/mind/rate-limit.server": { allowSharedMindRequest: () => true },
     "@/lib/mind/environment-model-catalog.server": { listEnvironmentModelCatalogs: async () => [] },
     "@/lib/mind/halt.server": { readHaltState: () => "off" },
+    "@/lib/mind/ai-hub-policy.server": {
+      loadAiHubGuardrails: () => ({ version: 1, zeroSpendByDefault: true, paidOptInProviders: [], requireApprovedFallbackRules: true, blockConfidentialFallback: true, approvedFallbackRules: [] }),
+      buildHubProviderStatuses: () => [],
+      saveAiHubGuardrails: async () => ({ ok: true, guardrails: { version: 1, zeroSpendByDefault: true, paidOptInProviders: [], requireApprovedFallbackRules: true, blockConfidentialFallback: true, approvedFallbackRules: [] } }),
+    },
+    "@/lib/mind/permission-center.server": {
+      recordPermissionCenterEvent: async () => {},
+    },
     "@/lib/mind/ai-provider-config.server": {
       listAiProviders: async () => [],
       saveAiProvider: async () => { mutations++; return { ok: true, provider: { id: "new" } }; },

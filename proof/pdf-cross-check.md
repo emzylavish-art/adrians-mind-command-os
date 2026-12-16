@@ -51,9 +51,18 @@ The original PDFs and matching `.md` files remain untouched.
 
 | Requirement | Code / Guard | Test / Verification | Status |
 |---|---|---|---|
-| Separate companion (not website pretending to move mouse); owner exact approval; emergency stop refuses; mouse/keyboard/screen/browser stay refused | `desktop/engines/adrian-agents/`, `src/lib/mind/computer-control.ts`, `src/lib/mind/adrian-pc.server.ts`, `src/lib/mind/permission-center.ts` | `src/lib/mind/computer-control.test.ts`, `src/lib/mind/adrian-pc.test.ts`, `src/lib/mind/permission-center.test.ts` | Implemented & tested |
+| Separate companion (not website pretending to move mouse); owner exact approval; emergency stop refuses; mouse/keyboard/screen/browser stay refused | `desktop/engines/adrian-agents/{runtime,windows-acceptance}.mjs`, `src/lib/mind/computer-control.ts`, `src/lib/mind/adrian-pc.server.ts`, `src/lib/mind/permission-center.ts`, `src/components/mind/workspace-control-center.tsx` (`Run approved action` disabled until exact approval; `ALWAYS_BLOCKED_WEB_ACTIONS` badge + disabled Approve/Limit/Run) | `src/lib/mind/computer-control.test.ts`, `src/lib/mind/adrian-pc.test.ts`, `src/lib/mind/permission-center.test.ts`, `desktop/engines/adrian-agents/*.test.mjs` (`13/13`, incl. `mouse-refusal`), live HTTP `403` on `pc_mouse` | Implemented & tested |
 | Closing Adrian window never described as keeping a PC task alive | `src/lib/mind/speak-bot.ts`, `src/lib/mind/adrian-pc.server.ts` (`"No worker stays up after the app closes."`) | `src/lib/mind/adrian-pc.test.ts`, `src/lib/mind/speak-bot.test.ts` | Implemented & tested |
-| Live paired Windows PC proof (one approved file/terminal action + one refused mouse request) | Requires physical paired Windows PC & owner execution approval | External hardware gate (`proof/build-order-roadmap.pdf`) | Hardware / pairing gated (NOT claimed done) |
+| Live paired Windows PC proof (one approved file/terminal action + one refused mouse request) | `desktop/engines/adrian-agents/windows-acceptance.mjs` reports `BLOCKED` off Windows (`exit=2`, all 6 checks incl. `mouse-refusal`) | Requires physical paired Windows PC & owner execution approval | Hardware / pairing gated (NOT claimed done) |
+
+### Full Verification Summary (2026-12-16)
+
+- All 4 source test shards: **3,698/3,698 pass, 0 fail, 1 skipped** (`0`: 823/823, `1`: 967/967, `2`: 1,030/1,030, `3`: 878/879).
+- Scripts suite: **392/392 pass, 0 fail, 5 skipped**. Desktop companion suite (`desktop/engines/adrian-agents/*.test.mjs`): **13/13 pass**. Python team suite: **157/157 OK**.
+- `npm run typecheck`: exit 0. `npm run check:architecture`: `ok: true`. `npm run check:auth`: dev and build agree (`sign-in on`).
+- `npm audit --package-lock-only`: **0 vulnerabilities** (`vite@8.3.8` fixes `GHSA-p4f5-76q4-ffq7`).
+- `npm run build`: client 6.78s, SSR 6.74s, exit 0.
+- Live HTTP proof on `http://127.0.0.1:8080`: denied `file_write` (`ran: false`), approved `file_write` (`ran: true`), approved `file_read` (`"live-hosted-proof"`), mismatched action refused (`ran: false`), approved `file_delete` (`ran: true`), approved `terminal` (`"hosted-ok"`), `pc_mouse` approve refused (`403`), Build 10-step acceptance (`10` steps, `previewStatus: 200`, `deniedDeleteChecked: true`), missing `XAI_API_KEY` + missing provider (`"unavailable"`).
 
 ### Explicitly Held After These Four (per PDF)
 

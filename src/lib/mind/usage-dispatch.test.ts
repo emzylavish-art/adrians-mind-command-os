@@ -221,6 +221,8 @@ test("C5 actual orchestration records two helpers and one primary without losing
       assertCurrentMemoryContext: async () => ({ ok: true }), assertOwnerMemoryDispatch: async () => ({ ok: true }),
       turnErrorCode, parseModelControls: () => ({ ok: true, controls: {} }), listEnvironmentModelCatalogs: async () => [],
       validateCustomProviderSelection: async () => ({ ok: true, capabilities: { imageInput: "unsupported" } }),
+      checkAiHubFallbackPolicy: () => ({ allowed: true, reason: "Fixture allows primary." }),
+      checkAiHubZeroSpendForProvider: () => ({ allowed: true, reason: "Fixture allows primary." }),
       hasContextValue: (value: unknown) => Array.isArray(value) ? value.length > 0 : typeof value === "string" ? value.trim().length > 0 : value && typeof value === "object" ? Object.keys(value).length > 0 : Boolean(value),
       // This fixture isolates helper/primary accounting; provider tool dispatch is covered by agent-specific tests.
       validateCustomAgentProviderSelection: async () => ({ ok: false, error: "Agent tool capability is not part of this accounting fixture." }),

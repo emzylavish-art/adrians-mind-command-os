@@ -7,6 +7,7 @@ import { buildDraftKey, parseBuildDraft } from "@/lib/mind/kimi/build-review";
 import { buildResultKey, parseBuildResult } from "@/lib/mind/kimi/build-result";
 import { applyNotionRecoveryCheck, visibleNotionCheck, type NotionRecoveryCheck } from "@/lib/mind/notion-recovery-check";
 import {
+  ALWAYS_BLOCKED_WEB_ACTIONS,
   WINDOWS_PERMISSION_NOT_GRANTED,
   createPermissionCenterState,
   type PermissionActionKind,
@@ -288,13 +289,15 @@ export function PermissionCenterPanel({ ownerId, halted, onToggleStop }: { owner
   }, [ownerId]);
 
   const effectiveHalted = halted || haltState !== "off";
-  const mutate = async (body: Record<string, unknown>) => {
-    if (busy) return;
+  const mutate = async (body: Record<string, unknown>): Promise<boolean> => {
+    if (busy) return false;
     setBusy(true);
     try {
-      await callApi(body);
+      const outcome = await callApi(body);
+      return outcome.ok;
     } catch {
       setNotice("Permission Center could not reach the server. Nothing ran.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -310,7 +313,13 @@ export function PermissionCenterPanel({ ownerId, halted, onToggleStop }: { owner
           <p className="text-xs text-muted">Emergency stop state: {effectiveHalted ? "ON — Approve and Run are disabled." : "OFF — owner approval still required for each exact action."}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void mutate({ action: "stop", on: !effectiveHalted, actor: "owner" }).then(() => onToggleStop?.())} data-testid="permission-center-stop">
+          <button
+            type="button"
+            disabled={busy}
+            className="min-h-11 rounded-panel border border-line px-3 text-sm"
+            onClick={() => void mutate({ action: "stop", on: !effectiveHalted, actor: "owner" }).then((ok) => { if (ok) onToggleStop?.(); })}
+            data-testid="permission-center-stop"
+          >
             {effectiveHalted ? "Clear stop" : "Emergency stop"}
           </button>
           <button type="button" disabled={busy} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void callApi()}>
@@ -368,23 +377,27 @@ export function PermissionCenterPanel({ ownerId, halted, onToggleStop }: { owner
         <p className="text-xs text-muted">No Permission Center requests logged yet.</p>
       ) : (
         <ul className="space-y-2" data-testid="permission-center-list">
-          {center.records.slice(0, 25).map((record) => (
-            <li key={record.id} className="space-y-2 rounded-panel border border-line p-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold">{record.requester} → {record.exactAction}</span>
-                <span className="rounded-full border border-line px-2 py-0.5 uppercase">{record.status}</span>
-              </div>
-              <p className="text-muted">Stop at request: {record.emergencyStopOnAtRequest ? "ON" : "OFF"} · Exact approval: {record.approvedExactAction ?? "none"} · Uses: {record.limit ? `${record.limit.usedCount}${record.limit.maxUses !== undefined ? `/${record.limit.maxUses}` : ""}` : "unlimited"} · Windows granted: No</p>
-              <p className="text-muted">{record.reason}</p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={busy || effectiveHalted} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void mutate({ action: "approve", actor: "owner", id: record.id, exactAction: record.exactAction })}>Approve</button>
-                <button type="button" disabled={busy} className="min-h-10 rounded-panel border border-line px-3" onClick={() => void mutate({ action: "deny", actor: "owner", id: record.id })}>Deny</button>
-                <button type="button" disabled={busy} className="min-h-10 rounded-panel border border-line px-3" onClick={() => void mutate({ action: "revoke", actor: "owner", id: record.id })}>Revoke</button>
-                <button type="button" disabled={busy || effectiveHalted} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void mutate({ action: "limit", actor: "owner", id: record.id, limit: { maxUses: 1, readOnly: record.action === "file_read" } })}>Limit (1 use)</button>
-                <button type="button" disabled={busy || effectiveHalted} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void mutate({ action: "execute", actor: "owner", id: record.id, exactAction: record.exactAction })}>Run approved action</button>
-              </div>
-            </li>
-          ))}
+          {center.records.slice(0, 25).map((record) => {
+            const osBlocked = ALWAYS_BLOCKED_WEB_ACTIONS.has(record.action);
+            const exactApproved = record.status === "approved" && record.approvedExactAction === record.exactAction && !osBlocked;
+            return (
+              <li key={record.id} className="space-y-2 rounded-panel border border-line p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">{record.requester} → {record.exactAction}</span>
+                  <span className="rounded-full border border-line px-2 py-0.5 uppercase">{osBlocked ? "blocked on website" : record.status}</span>
+                </div>
+                <p className="text-muted">Stop at request: {record.emergencyStopOnAtRequest ? "ON" : "OFF"} · Exact approval: {record.approvedExactAction ?? "none"} · Uses: {record.limit ? `${record.limit.usedCount}${record.limit.maxUses !== undefined ? `/${record.limit.maxUses}` : ""}` : "unlimited"} · Windows granted: No</p>
+                <p className="text-muted">{record.reason}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={busy || effectiveHalted || osBlocked} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void mutate({ action: "approve", actor: "owner", id: record.id, exactAction: record.exactAction })}>Approve</button>
+                  <button type="button" disabled={busy} className="min-h-10 rounded-panel border border-line px-3" onClick={() => void mutate({ action: "deny", actor: "owner", id: record.id })}>Deny</button>
+                  <button type="button" disabled={busy} className="min-h-10 rounded-panel border border-line px-3" onClick={() => void mutate({ action: "revoke", actor: "owner", id: record.id })}>Revoke</button>
+                  <button type="button" disabled={busy || effectiveHalted || osBlocked} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void mutate({ action: "limit", actor: "owner", id: record.id, limit: { maxUses: 1, readOnly: record.action === "file_read" } })}>Limit (1 use)</button>
+                  <button type="button" disabled={busy || effectiveHalted || !exactApproved} className="min-h-10 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void mutate({ action: "execute", actor: "owner", id: record.id, exactAction: record.exactAction })}>Run approved action</button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
       {center.events.length > 0 && (
