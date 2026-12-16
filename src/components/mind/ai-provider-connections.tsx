@@ -8,6 +8,7 @@ import { OwnerRequestGate } from "@/lib/mind/owner-request-gate";
 import type { PublicAiProvider } from "@/lib/mind/ai-provider-config.server";
 import { normalizeEnvironmentCatalog, type EnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog";
 import { EnvironmentModelCatalogPanel } from "./environment-model-catalog";
+import { ProviderBrainNativeVaultSettings } from "./provider-brain-native-vault-settings";
 
 type PublicRow = PublicAiProvider;
 type ProviderKind = "openai" | "xai" | "openrouter" | "anthropic" | "gemini" | "groq" | "compatible";
@@ -178,6 +179,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
     <section id="owner-api-connect" className="settings-card adrian-layer rounded-panel p-4 text-sm" aria-label="Custom AI API providers" data-testid="custom-ai-providers">
       <h3 className="font-semibold">Custom AI APIs and models</h3>
       <p className="mt-1 text-muted">Connect OpenAI-compatible, Anthropic or Gemini APIs, discover supported models, then choose a model from chat. Your key is encrypted on the server. Some providers require a manually entered model ID.</p>
+      <ProviderBrainNativeVaultSettings ownerId={ownerId} />
       <EnvironmentModelCatalogPanel catalogs={environmentCatalogs} busy={loading} onRefresh={provider => { void run({ action: "discover-environment", provider }, "Provider model metadata refreshed. No inference was run; your selected model was preserved."); }} />
       {kind === "openrouter" && <p className="mt-3 text-sm text-muted">Use a free model ID ending in :free. <a className="text-accent underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Manage OpenRouter API keys</a>. Free NVIDIA endpoints can retain data; use non-confidential, non-personal test prompts.</p>}
       <div className="provider-identity mt-4" aria-live="polite">

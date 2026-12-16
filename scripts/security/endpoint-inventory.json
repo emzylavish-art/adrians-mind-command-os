@@ -1473,6 +1473,27 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/provider-brain-vault.ts",
+      "path": "/api/mind/provider-brain-vault",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Verified session/bearer owner inspects native desktop vault availability and performs owner-scoped read/write/remove operations; same-origin, rate limit and expectedOwnerId guards precede host bridge calls.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/provider-brain-vault.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin(request)",
+            "allowSharedMindRequest",
+            "input.expectedOwnerId !== ownerId"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/providers.ts",
       "path": "/api/mind/providers",
       "methods": [
