@@ -197,8 +197,8 @@ def invoke(tool_id, payload, manifest):
 
     if tool_id == "team.queue":
         operation = payload.get("action", payload.get("operation"))
-        if operation not in {"enqueue", "claim", "complete", "fail", "list"}:
-            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, complete, fail, or list."])
+        if operation not in {"enqueue", "claim", "renew", "complete", "fail", "list", "cancel", "check", "dead_letters", "replay", "events"}:
+            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, renew, complete, fail, list, cancel, check, dead_letters, replay, or events."])
         db_path = str(payload.get("db", ROOT / "team" / "queue.sqlite3"))
         command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, operation]
         if operation == "enqueue":
@@ -209,6 +209,16 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--task", task, "--payload", json.dumps(data)])
             if "max_attempts" in payload:
                 command.extend(["--max-attempts", str(payload["max_attempts"])])
+            if "trace_id" in payload:
+                trace_id = payload["trace_id"]
+                if not isinstance(trace_id, str) or not trace_id.strip() or len(trace_id) > 128 or any(ord(char) < 32 for char in trace_id):
+                    return envelope("blocked", limitations=["trace_id must be 1..128 printable characters."])
+                command.extend(["--trace-id", trace_id])
+            if "idempotency_key" in payload:
+                key = payload["idempotency_key"]
+                if not isinstance(key, str) or not key.strip() or len(key) > 255 or any(ord(char) < 32 for char in key):
+                    return envelope("blocked", limitations=["idempotency_key must be 1..255 printable characters."])
+                command.extend(["--idempotency-key", key])
         elif operation == "claim":
             worker = payload.get("worker", payload.get("worker_id"))
             if not isinstance(worker, str) or not worker.strip():
@@ -216,7 +226,7 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--worker", worker])
             if "lease_seconds" in payload:
                 command.extend(["--lease-seconds", str(payload["lease_seconds"])])
-        elif operation in {"complete", "fail"}:
+        elif operation in {"renew", "complete", "fail"}:
             job_id, worker = payload.get("id", payload.get("job_id")), payload.get("worker", payload.get("worker_id"))
             if not all(isinstance(value, str) and value.strip() for value in (job_id, worker)):
                 return envelope("blocked", limitations=[f"{operation} requires job_id and worker_id."])
@@ -224,7 +234,10 @@ def invoke(tool_id, payload, manifest):
             if not isinstance(claim_token, str) or not claim_token:
                 return envelope("blocked", limitations=[f"{operation} requires claim_token."])
             command.extend(["--id", job_id, "--worker", worker, "--claim-token", claim_token])
-            if operation == "complete":
+            if operation == "renew":
+                if "lease_seconds" in payload:
+                    command.extend(["--lease-seconds", str(payload["lease_seconds"])])
+            elif operation == "complete":
                 result_data = payload.get("result", {})
                 if not isinstance(result_data, dict):
                     return envelope("blocked", limitations=["complete result must be a JSON object."])
@@ -234,6 +247,27 @@ def invoke(tool_id, payload, manifest):
                 if not isinstance(error, str) or not error.strip():
                     return envelope("blocked", limitations=["fail requires a non-empty error string."])
                 command.extend(["--error", error])
+        elif operation in {"cancel", "check", "replay"}:
+            job_id = payload.get("id", payload.get("job_id"))
+            if not isinstance(job_id, str) or not job_id.strip():
+                return envelope("blocked", limitations=[f"{operation} requires job_id."])
+            command.extend(["--id", job_id])
+            if operation == "cancel":
+                reason = payload.get("reason", "Cancelled by operator")
+                if not isinstance(reason, str) or not reason.strip():
+                    return envelope("blocked", limitations=["cancel reason must be a non-empty string."])
+                command.extend(["--reason", reason])
+        elif operation == "dead_letters":
+            command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, "dead-letters", "--limit", str(payload.get("limit", 100))]
+        elif operation == "events":
+            job_id, trace_id = payload.get("job_id", payload.get("id")), payload.get("trace_id")
+            if not job_id and not trace_id:
+                return envelope("blocked", limitations=["events requires job_id or trace_id."])
+            command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, "events", "--limit", str(payload.get("limit", 100))]
+            if job_id:
+                command.extend(["--job-id", str(job_id)])
+            if trace_id:
+                command.extend(["--trace-id", str(trace_id)])
         else:
             if payload.get("status"):
                 command.extend(["--status", str(payload["status"])])
@@ -268,10 +302,14 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--db", str(payload["db"])])
         if "lease_seconds" in payload:
             command.extend(["--lease-seconds", str(payload["lease_seconds"])])
+        task_timeout = payload.get("task_timeout_seconds", 900)
+        if not isinstance(task_timeout, int) or isinstance(task_timeout, bool) or not 1 <= task_timeout <= 86400:
+            return envelope("blocked", limitations=["task_timeout_seconds must be an integer from 1 to 86400."])
+        command.extend(["--task-timeout-seconds", str(task_timeout)])
         try:
             completed = subprocess.run(
                 command, cwd=ROOT, capture_output=True, text=True,
-                timeout=int(payload.get("timeout_seconds", 150)), check=False,
+                timeout=int(payload.get("timeout_seconds", task_timeout + 15)), check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             return envelope("blocked", limitations=[f"Worker invocation failed: {exc}"])

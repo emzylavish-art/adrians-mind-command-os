@@ -27,7 +27,7 @@ This repository is the implementation source for Adrian's Mind Command OS and it
 - `security.scan`: defensive heuristic static scan of authorized source; human review required.
 - `knowledge.search`: offline lexical retrieval over local Markdown/text.
 - `team.health`: repository-declared readiness and entrypoint check.
-- `team.queue`: SQLite task enqueue/claim/complete/fail/list.
+- `team.queue`: SQLite task enqueue/claim/lease-renewal/complete/fail/list/cancel/check/dead-letter/replay/events; supports idempotency keys, trace IDs, and append-only event history.
 - `team.worker`: at most one queued task through the worker allowlist.
 - `team.agent.resolve`: specialist prompt resolution.
 - `model.generate`: explicit Grok/xAI, OpenRouter, or Ollama inference via `team/provider_router.py`; paid routes require budget preflight and secrets are environment-only.

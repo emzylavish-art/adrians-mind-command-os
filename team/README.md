@@ -70,9 +70,11 @@ it does not launch model agents or invent adapters for unresolved tools.
 
 ## Durable local task queue
 
-`team/queue.py` provides a SQLite-backed queue with atomic worker claims, leases,
-attempt counts, retry handling, and worker-identity checks. It stores task payloads
-as data; it never executes them.
+`team/queue.py` provides a SQLite-backed queue with atomic worker claims, renewable
+leases, bounded exponential retry backoff, attempt counts, and claim-token fencing.
+It stores task payloads as data; it never executes them. Delivery remains at-least-once:
+side-effecting tools must use idempotency keys or reconciliation because a crash can
+occur after an external action but before completion is persisted.
 
 ```bash
 python team/queue.py enqueue --task "inventory repository" --payload '{"path":"."}'
@@ -81,7 +83,7 @@ python team/queue.py list
 ```
 
 The shared runner and MCP server expose this as `team.queue` with actions
-`enqueue`, `claim`, `complete`, `fail`, and `list`. For isolated tests, pass a
+`enqueue`, `claim`, `renew`, `complete`, `fail`, `list`, `cancel`, `check`, `dead_letters`, and `replay`. For isolated tests, pass a
 temporary `db` path. Do not put secrets into queued payloads. A worker must apply
 authorization, tool policy, and any required human approval before external actions.
 
@@ -108,3 +110,8 @@ prompt content.
 See [CLIENTS.md](CLIENTS.md) for MCP client configuration examples and the distinction
 between stdio and hosted HTTP transports. See [REMOTE_MCP.md](REMOTE_MCP.md) for
 container setup, authentication requirements, and hosting limitations.
+
+Queue submissions can include a stable idempotency key to deduplicate client retries after uncertain responses. Replays with a different task or payload are rejected. This deduplicates enqueue records only; workers and external side effects remain at-least-once.
+
+
+The `team.queue` runner and MCP adapter expose enqueue, claim, lease renewal, completion, failure, listing, durable cancellation, dead-letter listing, explicit replay, and trace-filtered event history. Enqueue accepts an optional `idempotency_key` for retry-safe queue-record creation.

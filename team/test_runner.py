@@ -94,6 +94,72 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(claimed["result"]["status"], "claimed")
             self.assertEqual(claimed["result"]["payload"], {"k": "v"})
 
+    def test_queue_idempotency_is_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            payload = {"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "stable job",
+                "payload": {"value": 1}, "idempotency_key": "runner-stable-key",
+            }}
+            code, first = call(payload)
+            self.assertEqual(code, 0)
+            code, replay = call(payload)
+            self.assertEqual(code, 0)
+            self.assertEqual(first["result"]["id"], replay["result"]["id"])
+            code, conflict = call({**payload, "input": {**payload["input"], "payload": {"value": 2}}})
+            self.assertEqual(code, 0)
+            self.assertEqual(conflict["status"], "blocked")
+
+    def test_queue_renew_is_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            _, queued = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "renewable", "payload": {},
+            }})
+            _, claimed = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "claim", "db": db, "worker": "renew-test", "lease_seconds": 30,
+            }})
+            _, renewed = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "renew", "db": db, "id": queued["result"]["id"],
+                "worker": "renew-test", "claim_token": claimed["result"]["claim_token"],
+                "lease_seconds": 60,
+            }})
+            self.assertEqual(renewed["status"], "ready", renewed)
+            self.assertGreaterEqual(renewed["result"]["lease_until"], claimed["result"]["lease_until"])
+
+    def test_queue_cancel_and_dead_letter_controls_are_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            _, queued = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "cancel me", "payload": {},
+            }})
+            _, cancelled = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "cancel", "db": db, "id": queued["result"]["id"], "reason": "operator stop",
+            }})
+            self.assertEqual(cancelled["status"], "ready", cancelled)
+            self.assertEqual(cancelled["result"]["status"], "cancelled")
+            _, checked = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "check", "db": db, "id": queued["result"]["id"],
+            }})
+            self.assertEqual(checked["result"]["status"], "cancelled")
+            _, filtered = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "list", "db": db, "status": "cancelled",
+            }})
+            self.assertEqual(filtered["result"][0]["id"], queued["result"]["id"])
+
+    def test_queue_trace_id_and_event_history_are_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            _, queued = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "traced via runner", "payload": {}, "trace_id": "runner-trace-1",
+            }})
+            self.assertEqual(queued["result"]["trace_id"], "runner-trace-1")
+            _, events = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "events", "db": db, "trace_id": "runner-trace-1",
+            }})
+            self.assertEqual(events["status"], "ready", events)
+            self.assertEqual(events["result"][0]["event_type"], "enqueued")
+
     def test_knowledge_search_executes(self):
         code, result = call({
             "operation": "invoke",

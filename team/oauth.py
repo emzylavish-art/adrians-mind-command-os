@@ -12,6 +12,9 @@ import hashlib
 import hmac
 import secrets
 import time
+import re
+import threading
+from functools import wraps
 from dataclasses import dataclass
 from urllib.parse import urlencode, urlparse
 
@@ -44,6 +47,15 @@ def _safe_redirect(uri: str) -> bool:
     return bool(parsed.scheme and parsed.netloc and parsed.fragment == "")
 
 
+def _synchronized(method):
+    """Serialize mutations and reads of the in-memory OAuth grant store."""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapped
+
+
 class OAuthManager:
     """In-memory OAuth state suitable for one Worker instance or local tests."""
 
@@ -57,11 +69,13 @@ class OAuthManager:
         self.access_ttl = max(60, int(access_ttl))
         self.refresh_ttl = max(self.access_ttl, 30 * 24 * 60 * 60)
         self.secret = (secret or secrets.token_urlsafe(32)).encode("utf-8")
+        self._lock = threading.RLock()
         self.clients: dict[str, Client] = {}
         self.codes: dict[str, dict] = {}
         self.tokens: dict[str, dict] = {}
         self.revoked: set[str] = set()
 
+    @_synchronized
     def register_client(self, client_id: str, redirect_uris: list[str] | tuple[str, ...], *, public: bool = True):
         if not client_id or not redirect_uris or any(not _safe_redirect(uri) for uri in redirect_uris):
             raise OAuthError("invalid_client_metadata", "A client id and valid redirect URIs are required.")
@@ -88,6 +102,7 @@ class OAuthManager:
             "bearer_methods_supported": ["header"],
         }
 
+    @_synchronized
     def authorize(self, params: dict, *, subject: str, now: int | None = None) -> str:
         now = int(time.time() if now is None else now)
         client_id = params.get("client_id", "")
@@ -97,8 +112,9 @@ class OAuthManager:
             raise OAuthError("invalid_request", "Unknown client or redirect URI.")
         if params.get("response_type") != "code":
             raise OAuthError("unsupported_response_type", "Only response_type=code is supported.")
-        if params.get("code_challenge_method") != "S256" or not params.get("code_challenge"):
-            raise OAuthError("invalid_request", "PKCE S256 is required.")
+        challenge = params.get("code_challenge", "")
+        if params.get("code_challenge_method") != "S256" or not isinstance(challenge, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge):
+            raise OAuthError("invalid_request", "PKCE S256 with a 43-character base64url challenge is required.")
         scopes = tuple(filter(None, str(params.get("scope", "")).split()))
         if not scopes or any(scope != "mind.tools" for scope in scopes):
             raise OAuthError("invalid_scope", "Only the mind.tools scope is supported.")
@@ -113,6 +129,7 @@ class OAuthManager:
             query["state"] = params["state"]
         return redirect_uri + ("&" if "?" in redirect_uri else "?") + urlencode(query)
 
+    @_synchronized
     def exchange(self, params: dict, *, now: int | None = None) -> dict:
         now = int(time.time() if now is None else now)
         grant_type = params.get("grant_type", "authorization_code")
@@ -143,6 +160,8 @@ class OAuthManager:
         if params.get("client_id") != record["client_id"] or params.get("redirect_uri") != record["redirect_uri"]:
             raise OAuthError("invalid_grant", "Client or redirect URI does not match authorization code.")
         verifier = params.get("code_verifier", "")
+        if not isinstance(verifier, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier):
+            raise OAuthError("invalid_grant", "PKCE verifier must contain 43..128 unreserved ASCII characters.")
         if _b64(hashlib.sha256(verifier.encode("ascii")).digest()) != record["challenge"]:
             raise OAuthError("invalid_grant", "PKCE verification failed.")
         access = secrets.token_urlsafe(48)
@@ -156,6 +175,7 @@ class OAuthManager:
         return {"access_token": access, "token_type": "Bearer", "expires_in": self.access_ttl,
                 "scope": record["scope"], "refresh_token": refresh}
 
+    @_synchronized
     def validate(self, token: str, *, scope: str = "mind.tools", audience: str | None = None,
                  now: int | None = None) -> dict:
         now = int(time.time() if now is None else now)
@@ -168,6 +188,7 @@ class OAuthManager:
             raise OAuthError("insufficient_scope", "Access token does not grant the requested scope.", 403)
         return {"sub": record["subject"], "client_id": record["client_id"], "scope": record["scope"], "aud": record["aud"]}
 
+    @_synchronized
     def revoke(self, token: str) -> None:
         token_hash = _hash(token)
         self.revoked.add(token_hash)

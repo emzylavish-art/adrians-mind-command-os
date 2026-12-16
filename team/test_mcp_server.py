@@ -92,6 +92,65 @@ class MCPServerTests(unittest.TestCase):
             self.assertEqual(result["result"]["status"], "queued")
             self.assertNotIn("claim_token", result["result"])
 
+    def test_queue_idempotency_is_declared_and_enforced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "queue.sqlite3")
+            messages = [
+                {"jsonrpc": "2.0", "id": 30, "method": "tools/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "enqueue", "db": db,
+                    "task": "stable", "payload": {"x": 1}, "idempotency_key": "mcp-stable"},
+                }},
+                {"jsonrpc": "2.0", "id": 32, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "enqueue", "db": db,
+                    "task": "stable", "payload": {"x": 1}, "idempotency_key": "mcp-stable"},
+                }},
+            ]
+            responses = rpc(messages)
+            tool = next(t for t in responses[0]["result"]["tools"] if t["name"] == "team.queue")
+            self.assertIn("idempotency_key", tool["inputSchema"]["properties"])
+            first = json.loads(responses[1]["result"]["content"][0]["text"])
+            replay = json.loads(responses[2]["result"]["content"][0]["text"])
+            self.assertEqual(first["result"]["id"], replay["result"]["id"])
+
+    def test_queue_cancel_contract_is_exposed_through_mcp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "queue.sqlite3")
+            responses = rpc([
+                {"jsonrpc": "2.0", "id": 40, "method": "tools/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 41, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "enqueue", "db": db, "task": "cancel via MCP", "payload": {}},
+                }},
+            ])
+            spec = next(t for t in responses[0]["result"]["tools"] if t["name"] == "team.queue")
+            self.assertIn("cancel", spec["inputSchema"]["properties"]["action"]["enum"])
+            self.assertIn("dead_letters", spec["inputSchema"]["properties"]["action"]["enum"])
+            queued = json.loads(responses[1]["result"]["content"][0]["text"])
+            cancelled = rpc([{"jsonrpc": "2.0", "id": 42, "method": "tools/call", "params": {
+                "name": "team.queue", "arguments": {"action": "cancel", "db": db, "id": queued["result"]["id"], "reason": "operator stop"},
+            }}])
+            result = json.loads(cancelled[0]["result"]["content"][0]["text"])
+            self.assertEqual(result["result"]["status"], "cancelled")
+
+    def test_queue_trace_and_events_are_exposed_through_mcp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "queue.sqlite3")
+            responses = rpc([
+                {"jsonrpc": "2.0", "id": 50, "method": "tools/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 51, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "enqueue", "db": db, "task": "mcp trace", "payload": {}, "trace_id": "mcp-trace-1"},
+                }},
+                {"jsonrpc": "2.0", "id": 52, "method": "tools/call", "params": {
+                    "name": "team.queue", "arguments": {"action": "events", "db": db, "trace_id": "mcp-trace-1"},
+                }},
+            ])
+            spec = next(t for t in responses[0]["result"]["tools"] if t["name"] == "team.queue")
+            self.assertIn("events", spec["inputSchema"]["properties"]["action"]["enum"])
+            queued = json.loads(responses[1]["result"]["content"][0]["text"])
+            self.assertEqual(queued["result"]["trace_id"], "mcp-trace-1")
+            events = json.loads(responses[2]["result"]["content"][0]["text"])
+            self.assertEqual(events["result"][0]["event_type"], "enqueued")
+
     def test_call_knowledge_search(self):
         responses = rpc([{
             "jsonrpc": "2.0", "id": 11, "method": "tools/call",

@@ -54,22 +54,63 @@ def normalize_request(payload):
     return {"operation": "invoke", "tool_id": tool_id, "input": input_data}
 
 
-def execute(request):
-    completed = subprocess.run(
+def execute(request, heartbeat=None, heartbeat_interval=30, timeout_seconds=900):
+    """Run the isolated runner with lease heartbeats and a hard execution deadline."""
+    if not isinstance(timeout_seconds, int) or isinstance(timeout_seconds, bool) or not 1 <= timeout_seconds <= 86400:
+        raise ValueError("timeout_seconds must be between 1 and 86400")
+    deadline = time.monotonic() + timeout_seconds
+    process = subprocess.Popen(
         [sys.executable, str(RUNNER)],
-        input=json.dumps(request), capture_output=True, text=True,
-        cwd=ROOT, check=False,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, cwd=ROOT,
     )
+    sent_input = False
     try:
-        result = json.loads(completed.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(completed.stderr.strip() or "Runner returned invalid JSON") from exc
-    if completed.returncode or result.get("status") not in {"ready", "partial"}:
-        raise RuntimeError(json.dumps(result))
-    return result
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                process.terminate()
+                try:
+                    process.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+                raise TimeoutError(f"Task exceeded its {timeout_seconds}-second execution deadline.")
+            try:
+                stdout, stderr = process.communicate(
+                    input=None if sent_input else json.dumps(request),
+                    timeout=max(0.1, min(float(max(1, heartbeat_interval)), remaining)),
+                )
+                sent_input = True
+                break
+            except subprocess.TimeoutExpired:
+                sent_input = True
+                if heartbeat is None:
+                    continue
+                try:
+                    heartbeat()
+                except Exception as exc:
+                    process.terminate()
+                    try:
+                        process.communicate(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.communicate()
+                    raise RuntimeError("Queue lease lost while runner was executing; child process terminated.") from exc
+        try:
+            result = json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(stderr.strip() or "Runner returned invalid JSON") from exc
+        if process.returncode or result.get("status") not in {"ready", "partial"}:
+            raise RuntimeError(json.dumps(result))
+        return result
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
 
 
-def process_one(db, worker_id, lease_seconds):
+def process_one(db, worker_id, lease_seconds, task_timeout_seconds=900):
     job = queue_call(db, "claim", ["--worker", worker_id, "--lease-seconds", str(lease_seconds)])
     if job is None:
         return {"status": "idle"}
@@ -78,13 +119,33 @@ def process_one(db, worker_id, lease_seconds):
         if isinstance(payload, str):
             payload = json.loads(payload)
         request = normalize_request(payload)
-        result = execute(request)
+        heartbeat_interval = max(1, lease_seconds // 3)
+        def heartbeat():
+            current = queue_call(db, "check", ["--id", job["id"]])
+            if current is None or current.get("status") == "cancelled":
+                raise RuntimeError("Job cancellation requested; child process must stop.")
+            return queue_call(db, "renew", [
+                "--id", job["id"], "--worker", worker_id,
+                "--claim-token", job["claim_token"],
+                "--lease-seconds", str(lease_seconds),
+            ])
+        current = queue_call(db, "check", ["--id", job["id"]])
+        if current is None or current.get("status") == "cancelled":
+            return {"status": "cancelled", "job_id": job["id"]}
+        result = execute(request, heartbeat=heartbeat, heartbeat_interval=heartbeat_interval,
+                         timeout_seconds=task_timeout_seconds)
         done = queue_call(db, "complete", [
             "--id", job["id"], "--worker", worker_id,
             "--claim-token", job["claim_token"], "--result", json.dumps(result)
         ])
         return {"status": "succeeded", "job_id": job["id"], "result": done.get("result")}
     except Exception as exc:
+        try:
+            current = queue_call(db, "check", ["--id", job["id"]])
+            if current is not None and current.get("status") == "cancelled":
+                return {"status": "cancelled", "job_id": job["id"], "reason": current.get("cancel_reason")}
+        except Exception:
+            pass
         try:
             failed = queue_call(db, "fail", [
                 "--id", job["id"], "--worker", worker_id,
@@ -101,6 +162,7 @@ def main():
     parser.add_argument("--db", default=str(ROOT / "team" / "queue.sqlite3"))
     parser.add_argument("--worker-id", required=True)
     parser.add_argument("--lease-seconds", type=int, default=120)
+    parser.add_argument("--task-timeout-seconds", type=int, default=900)
     parser.add_argument("--once", action="store_true", help="Process at most one job and exit.")
     parser.add_argument("--poll-seconds", type=float, default=2.0, help="Idle polling interval in loop mode.")
     parser.add_argument("--max-jobs", type=int, default=0, help="Optional job limit; 0 means no limit.")
@@ -109,12 +171,14 @@ def main():
         parser.error("--worker-id cannot be empty")
     if args.lease_seconds < 5 or args.lease_seconds > 3600:
         parser.error("--lease-seconds must be 5..3600")
+    if args.task_timeout_seconds < 1 or args.task_timeout_seconds > 86400:
+        parser.error("--task-timeout-seconds must be 1..86400")
     if args.poll_seconds < 0.2:
         parser.error("--poll-seconds must be at least 0.2")
     processed = 0
     try:
         while True:
-            outcome = process_one(args.db, args.worker_id, args.lease_seconds)
+            outcome = process_one(args.db, args.worker_id, args.lease_seconds, args.task_timeout_seconds)
             print(json.dumps(outcome, indent=2), flush=True)
             if outcome["status"] == "idle":
                 if args.once:

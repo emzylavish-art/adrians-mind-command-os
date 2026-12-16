@@ -336,15 +336,21 @@
       "status": "ready",
       "entrypoint": "python3 team/queue.py",
       "input_schema": {
-        "action": "enqueue|claim|complete|fail|list",
+        "action": "enqueue|claim|renew|complete|fail|list|cancel|check|dead_letters|replay|events",
         "task": "string",
         "payload": "object",
         "worker": "string",
         "id": "string",
-        "claim_token": "string (required for complete/fail)",
+        "claim_token": "string (required for renew/complete/fail)",
         "result": "object",
         "error": "string",
-        "db": "string"
+        "db": "string",
+        "idempotency_key": "string (optional, 1..255 printable characters; enqueue only)",
+        "cancel": "durable cancellation request by job_id; running worker terminates its child at the next heartbeat",
+        "dead_letters": "list exhausted jobs awaiting operator replay",
+        "replay": "requeue one active dead letter by job_id, resetting attempts",
+        "trace_id": "string (optional, 1..128 printable characters; generated when omitted)",
+        "events": "list append-only job events by job_id or trace_id"
       },
       "safety": "SQLite local queue; stores payloads only and never executes queued task data; worker must apply policy and approvals."
     },
@@ -361,7 +367,8 @@
         "worker_id": "string",
         "db": "string",
         "lease_seconds": "integer",
-        "timeout_seconds": "integer"
+        "timeout_seconds": "integer",
+        "task_timeout_seconds": "integer (1..86400; default 900)"
       },
       "safety": "One-shot queue consumer; dispatches only allowlisted local tools; rejects arbitrary commands and code payloads."
     },
@@ -597,7 +604,7 @@
     },
     {
       "id": "rea-reverse-engineer-anything",
-      "name": "REA \u2014 Reverse Engineer Anything",
+      "name": "REA — Reverse Engineer Anything",
       "category": "agent-workflow",
       "agent": "rea",
       "status": "implemented",
