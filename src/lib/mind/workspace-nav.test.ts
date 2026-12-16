@@ -15,8 +15,8 @@ describe("workspace-nav", () => {
     assert.ok(dashboard, "Dashboard workspace route link missing");
     assert.equal(dashboard.label, "Dashboard");
     assert.equal(dashboard.href, "/dashboard");
-    assert.ok(research, "Research workspace route link missing");
-    assert.equal(research.label, "Research");
+    assert.ok(research, "Research website workspace route link missing");
+    assert.equal(research.label, "Research website");
     assert.equal(research.href, "/research");
     assert.ok(social, "Social workspace route link missing");
     assert.equal(social.label, "Social");

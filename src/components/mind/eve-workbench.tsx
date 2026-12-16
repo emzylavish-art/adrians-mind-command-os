@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
+import { useCurrentUser } from "@/lib/auth/use-current-user";
 import { Activity, ArrowUpRight, Bot, CircleAlert, Clock3, FileText, Globe2, ShieldCheck } from "lucide-react";
 import { readStoredFraming, writeStoredFraming } from "@/components/mind/avatar/digital-human";
 import { EveTurn } from "@/components/mind/eve-turn";
@@ -86,6 +87,8 @@ export function EveWorkbench({
   onStopRecording?: () => void;
 }) {
   const preferenceStorage = useAccountPreferences();
+  const currentUser = useCurrentUser();
+  const ownerId = currentUser?.id ?? null;
   const runs = [...workspace.runs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const visibleRuns = runs.slice(0, 12);
   const events = [...workspace.runEvents].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 12);
@@ -131,8 +134,19 @@ export function EveWorkbench({
 
   useEffect(() => {
     let canceled = false;
-    void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "list" }) })
-      .then((response) => (response.ok ? response.json() : null))
+    setReceipts([]);
+    if (!ownerId) return () => { canceled = true; };
+    void fetch("/api/mind/receipts", {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ operation: "list" }),
+    })
+      .then((response) => {
+        if (response.status === 401 || response.status === 403) return null;
+        return response.ok ? response.json() : null;
+      })
       .then((body: { ok?: boolean; receipts?: Array<{ id: string; state: string; action: string; detail: string }> } | null) => {
         if (!canceled && body?.ok !== false && Array.isArray(body?.receipts)) setReceipts(body.receipts);
       })
@@ -140,7 +154,7 @@ export function EveWorkbench({
     return () => {
       canceled = true;
     };
-  }, []);
+  }, [ownerId]);
 
   useEffect(() => {
     let canceled = false;

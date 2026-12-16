@@ -126,7 +126,7 @@ Blocked strictly on explicit owner approval or external environment access:
 
 ---
 
-## Cycles 3–12 System Evolution Wave (Branch `arena/53159b74-adrians-mind-command-os`, PR `#134`)
+## Cycles 3–13 System Evolution & Production Consolidation (Branch `arena/53159b74-adrians-mind-command-os`, PR `#134`)
 
 Developed cleanly on branch while `main` (`b9471ae53a43b9d3217cd830ea86cb8250a72303`, PR `#133`) remains stable for Manus production promotion.
 
@@ -175,3 +175,8 @@ Developed cleanly on branch while `main` (`b9471ae53a43b9d3217cd830ea86cb8250a72
   - `hybrid-retrieval.ts`: `MAX_DUPLICATE_SCAN = 250` cap, empty-map filtering, and deterministic tie-breaker sorting.
   - `contradiction-detector.ts`: `MAX_CONTRADICTION_SCAN = 200` cap, bounded `limit`, and deterministic `sharedTerms` sort.
   - `signal-feedback.ts`: prototype-safe `sanitizeFeedbackRecords()` on `localStorage` load plus `Object.create(null)` / `Object.hasOwn` guards in `applySignalFeedback()`.
+- **Cycle 13 — Production Consolidation for One-Shot Release (`receipts-cycle13.test.ts`, `docs/manus-one-shot-release.md`):**
+  - Merged latest `origin/main` (`e72f067`, including PR `#135` stale-session login fix) cleanly with zero conflicts.
+  - `src/components/mind/eve-workbench.tsx`: folded in PR `#107` client fix (using `useCurrentUser()`, skipping `/api/mind/receipts` when signed out, `credentials: "include"`, `cache: "no-store"`, clearing state on owner change) without modifying locked `command-app.tsx`.
+  - `src/lib/mind/workspace-nav.ts` + `src/lib/intent/catalog.ts`: folded in PR `#108` (`Research website` label and reserved bare `"research"` alias for the in-app Research workspace).
+  - Authored `docs/manus-one-shot-release.md` mapping every open PR (`#2`–`#136`), lockfile audit findings (`npm audit` = `0`), and a 3-step Manus production promotion sequence.

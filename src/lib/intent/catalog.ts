@@ -32,10 +32,14 @@ export function buildIntentCatalog(): CatalogIntent[] {
   }
 
   for (const link of WORKSPACE_ROUTE_LINKS) {
+    const routeSlug = link.href.replace(/^\//, "");
+    const aliases = link.id === "research"
+      ? [link.label, `${routeSlug} website`, `open ${link.label}`, `go to ${link.label}`]
+      : [link.label, routeSlug, `go to ${link.label}`, `open ${link.label}`];
     rows.push({
       id: `route:${link.href}`,
       label: `Open ${link.label}`,
-      aliases: [link.label, link.href.replace(/^\//, ""), `go to ${link.label}`, `open ${link.label}`],
+      aliases,
       action: { type: "route", href: link.href },
     });
   }
