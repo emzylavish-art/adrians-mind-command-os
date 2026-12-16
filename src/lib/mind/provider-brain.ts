@@ -62,6 +62,8 @@ export interface BrainTask {
   paid?: boolean;
   estimatedCost?: number;
   currency?: string;
+  /** Marks sensitive payloads that must never fall back to another provider without explicit owner approval. */
+  confidential?: boolean;
   metadata?: Record<string, unknown>;
 }
 
@@ -841,7 +843,12 @@ export class ProviderRouter {
   #killSwitch?: KillSwitch;
   #queue: BrainTask[] = [];
   #paid = new Set<string>();
-  constructor(input: { ownerId: string; brains: BrainModule[]; fallbacks: Record<string, string[]>; costCircuitBreaker: CostCircuitBreaker; permissions?: PermissionPolicyEngine; deadLetters?: DeadLetterQueue; approvals?: ApprovalLedger; audit?: CompressedAuditLog; killSwitch?: KillSwitch; paidProviders?: string[] }) {
+  #paidOptIn = new Set<string>();
+  #enforceZeroSpendByDefault = false;
+  #approvedFallbackRules: Array<{ id: string; taskType: string; fromProvider?: string; toProvider: string; approvedByOwner: boolean; allowConfidential?: boolean }> = [];
+  #requireApprovedFallbackRules = false;
+  #blockConfidentialFallbackWithoutApproval = false;
+  constructor(input: { ownerId: string; brains: BrainModule[]; fallbacks: Record<string, string[]>; costCircuitBreaker: CostCircuitBreaker; permissions?: PermissionPolicyEngine; deadLetters?: DeadLetterQueue; approvals?: ApprovalLedger; audit?: CompressedAuditLog; killSwitch?: KillSwitch; paidProviders?: string[]; paidOptInProviders?: string[]; enforceZeroSpendByDefault?: boolean; approvedFallbackRules?: Array<{ id: string; taskType: string; fromProvider?: string; toProvider: string; approvedByOwner: boolean; allowConfidential?: boolean }>; requireApprovedFallbackRules?: boolean; blockConfidentialFallbackWithoutApproval?: boolean }) {
     if (!input.ownerId.trim()) throw new Error("ProviderRouter requires an authenticated owner context");
     this.#ownerId = input.ownerId;
     this.#brains = new Map(input.brains.map(brain => [brain.id, brain]));
@@ -853,6 +860,11 @@ export class ProviderRouter {
     this.#audit = input.audit ?? new CompressedAuditLog();
     this.#killSwitch = input.killSwitch;
     this.#paid = new Set(input.paidProviders ?? []);
+    this.#paidOptIn = new Set(input.paidOptInProviders ?? []);
+    this.#enforceZeroSpendByDefault = Boolean(input.enforceZeroSpendByDefault);
+    this.#approvedFallbackRules = input.approvedFallbackRules ? [...input.approvedFallbackRules] : [];
+    this.#requireApprovedFallbackRules = Boolean(input.requireApprovedFallbackRules);
+    this.#blockConfidentialFallbackWithoutApproval = Boolean(input.blockConfidentialFallbackWithoutApproval);
   }
   get deadLetters(): DeadLetterQueue { return this.#deadLetters; }
   get approvals(): ApprovalLedger { return this.#approvals; }
@@ -908,11 +920,36 @@ export class ProviderRouter {
     let blockReason: string | undefined;
     for (const providerId of candidates) {
       if (options.skipProviders?.includes(providerId)) continue;
+      const isFallback = Boolean(task.providerId && providerId !== task.providerId);
+      if (isFallback && (this.#requireApprovedFallbackRules || (task.confidential && this.#blockConfidentialFallbackWithoutApproval))) {
+        const matchingRules = this.#approvedFallbackRules.filter(rule =>
+          rule.approvedByOwner &&
+          rule.taskType === task.taskType &&
+          rule.toProvider === providerId &&
+          (!rule.fromProvider || rule.fromProvider === task.providerId),
+        );
+        if (task.confidential && this.#blockConfidentialFallbackWithoutApproval) {
+          if (!matchingRules.some(rule => rule.allowConfidential === true)) {
+            blockReason = `Confidential text cannot fall back to ${providerId} without an owner-approved rule allowing confidential routing.`;
+            this.#audit.append({ taskId: task.id, providerId, kind: "fallback-blocked-policy", payload: { reason: "confidential-fallback-blocked", fromProvider: task.providerId ?? null } });
+            continue;
+          }
+        } else if (this.#requireApprovedFallbackRules && !matchingRules.length) {
+          blockReason = `No owner-approved routing rule permits fallback to ${providerId} for ${task.taskType}.`;
+          this.#audit.append({ taskId: task.id, providerId, kind: "fallback-blocked-policy", payload: { reason: "fallback-rule-required", fromProvider: task.providerId ?? null } });
+          continue;
+        }
+      }
       const brain = this.#brains.get(providerId);
       if (!brain || brain.sessionState !== "alive") continue;
       const map = brain.capabilityMap;
       if (typeof map.usage.remainingPercent === "number" && map.usage.remainingPercent < 20) continue;
       const paid = this.#paid.has(providerId);
+      if (paid && this.#enforceZeroSpendByDefault && !this.#paidOptIn.has(providerId)) {
+        blockReason = `Provider ${providerId} is in zero-spend mode until you explicitly opt in. No credits were purchased.`;
+        this.#audit.append({ taskId: task.id, providerId, kind: "zero-spend-blocked", payload: { taskType: task.taskType } });
+        continue;
+      }
       const quote = await brain.estimateCost({ ...task, providerId });
       if (paid && !quote) { blockReason = `Provider ${providerId} did not provide a pre-dispatch cost estimate.`; continue; }
       const estimate = quote ?? { amount: 0, currency: this.#cost.currency };
@@ -1711,6 +1748,11 @@ export class ProviderBrainRuntime {
     currency: string;
     dailyCeiling: number;
     paidProviders?: string[];
+    paidOptInProviders?: string[];
+    enforceZeroSpendByDefault?: boolean;
+    approvedFallbackRules?: Array<{ id: string; taskType: string; fromProvider?: string; toProvider: string; approvedByOwner: boolean; allowConfidential?: boolean }>;
+    requireApprovedFallbackRules?: boolean;
+    blockConfidentialFallbackWithoutApproval?: boolean;
     permissionPolicy?: PermissionPolicy;
     timeZone?: string;
     now?: () => number;
@@ -1727,7 +1769,7 @@ export class ProviderBrainRuntime {
     this.permissions = new PermissionPolicyEngine(input.permissionPolicy ?? structuredClone(DEFAULT_PERMISSION_POLICY));
     this.cost = new CostCircuitBreaker({ currency: input.currency, dailyCeiling: input.dailyCeiling, now: input.now, timeZone: input.timeZone });
     this.killSwitch = new KillSwitch(this.audit, this.deadLetters);
-    this.router = new ProviderRouter({ ownerId: input.ownerId, brains: this.brains, fallbacks: input.fallbacks, costCircuitBreaker: this.cost, permissions: this.permissions, deadLetters: this.deadLetters, audit: this.audit, killSwitch: this.killSwitch, paidProviders: input.paidProviders });
+    this.router = new ProviderRouter({ ownerId: input.ownerId, brains: this.brains, fallbacks: input.fallbacks, costCircuitBreaker: this.cost, permissions: this.permissions, deadLetters: this.deadLetters, audit: this.audit, killSwitch: this.killSwitch, paidProviders: input.paidProviders, paidOptInProviders: input.paidOptInProviders, enforceZeroSpendByDefault: input.enforceZeroSpendByDefault, approvedFallbackRules: input.approvedFallbackRules, requireApprovedFallbackRules: input.requireApprovedFallbackRules, blockConfidentialFallbackWithoutApproval: input.blockConfidentialFallbackWithoutApproval });
     this.scheduler = new BrainScheduler(this.router);
     this.executor = new ProviderExecutor(this.router, this.killSwitch, undefined, { now: input.now, initialSequence: input.sharedSequence, vaultDeltaHandler: input.vaultDeltaHandler });
     this.provisionalReviews = new ProvisionalReviewLedger();

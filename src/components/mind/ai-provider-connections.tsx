@@ -7,6 +7,7 @@ import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { OwnerRequestGate } from "@/lib/mind/owner-request-gate";
 import type { PublicAiProvider } from "@/lib/mind/ai-provider-config.server";
 import { normalizeEnvironmentCatalog, type EnvironmentModelCatalog } from "@/lib/mind/environment-model-catalog";
+import { aiHubGuardrailsKey, defaultAiHubGuardrails, parseAiHubGuardrails, type AiHubGuardrails } from "@/lib/mind/ai-hub-policy";
 import { EnvironmentModelCatalogPanel } from "./environment-model-catalog";
 import { ProviderBrainNativeVaultSettings } from "./provider-brain-native-vault-settings";
 
@@ -75,6 +76,17 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   const [loading, setLoading] = useState(false);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [providerFilter, setProviderFilter] = useState<"all" | "chat" | "free" | "attention">("all");
+  const [guardrails, setGuardrails] = useState<AiHubGuardrails>(() => {
+    try {
+      return parseAiHubGuardrails(typeof localStorage !== "undefined" ? localStorage.getItem(aiHubGuardrailsKey(ownerId)) : null);
+    } catch {
+      return defaultAiHubGuardrails();
+    }
+  });
+  const updateGuardrails = (next: AiHubGuardrails) => {
+    setGuardrails(next);
+    try { localStorage.setItem(aiHubGuardrailsKey(ownerId), JSON.stringify(next)); } catch { /* ignore storage quota errors */ }
+  };
   const rowTrigger = useRef<HTMLButtonElement | null>(null);
   function openRowMenu(id: string, button: HTMLButtonElement) {
     rowTrigger.current = button;
@@ -180,6 +192,22 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
       <h3 className="font-semibold">Custom AI APIs and models</h3>
       <p className="mt-1 text-muted">Connect OpenAI-compatible, Anthropic or Gemini APIs, discover supported models, then choose a model from chat. Your key is encrypted on the server. Some providers require a manually entered model ID.</p>
       <ProviderBrainNativeVaultSettings ownerId={ownerId} />
+      <section className="mt-3 space-y-2 rounded-panel border border-line p-3 text-xs" aria-label="AI Hub guardrails" data-testid="ai-hub-guardrails">
+        <p className="font-semibold">AI Hub routing and zero-spend guardrails</p>
+        <p className="text-muted">A missing key is reported as unavailable. A model is not marked able to see, hear, or call tools unless a connection test shows that. Grok stays connected on the existing path. No credits are purchased automatically.</p>
+        <label className="flex min-h-10 items-center justify-between gap-3">
+          <span>Keep new paid providers in zero-spend until I opt in</span>
+          <input type="checkbox" checked={guardrails.zeroSpendByDefault} onChange={(event) => updateGuardrails({ ...guardrails, zeroSpendByDefault: event.target.checked })} className="size-4 shrink-0 accent-current" />
+        </label>
+        <label className="flex min-h-10 items-center justify-between gap-3">
+          <span>Allow provider fallback only under an owner-approved routing rule</span>
+          <input type="checkbox" checked={guardrails.requireApprovedFallbackRules} onChange={(event) => updateGuardrails({ ...guardrails, requireApprovedFallbackRules: event.target.checked })} className="size-4 shrink-0 accent-current" />
+        </label>
+        <label className="flex min-h-10 items-center justify-between gap-3">
+          <span>Block confidential text from falling back to another provider</span>
+          <input type="checkbox" checked={guardrails.blockConfidentialFallback} onChange={(event) => updateGuardrails({ ...guardrails, blockConfidentialFallback: event.target.checked })} className="size-4 shrink-0 accent-current" />
+        </label>
+      </section>
       <EnvironmentModelCatalogPanel catalogs={environmentCatalogs} busy={loading} onRefresh={provider => { void run({ action: "discover-environment", provider }, "Provider model metadata refreshed. No inference was run; your selected model was preserved."); }} />
       {kind === "openrouter" && <p className="mt-3 text-sm text-muted">Use a free model ID ending in :free. <a className="text-accent underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Manage OpenRouter API keys</a>. Free NVIDIA endpoints can retain data; use non-confidential, non-personal test prompts.</p>}
       <div className="provider-identity mt-4" aria-live="polite">
@@ -321,7 +349,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
         ))}
         {rowMenu && rows.some((row) => row.id === rowMenu) ? (
           <ActionOverlay label={`Actions for ${rows.find((row) => row.id === rowMenu)?.label || "connection"}`} title={rows.find((row) => row.id === rowMenu)?.label || "Connection"} onClose={closeRowMenu}>
-            <button type="button" disabled={loading} className="flex min-h-11 w-full items-center rounded-2xl px-3 text-left text-sm" onClick={() => { const id = rowMenu; closeRowMenu(); void run({ action: "discover", id }, "Model catalogue refreshed."); }}>Refresh models</button>
+            <button type="button" disabled={loading} className="flex min-h-11 w-full items-center rounded-2xl px-3 text-left text-sm" onClick={() => { const id = rowMenu; closeRowMenu(); void run({ action: "discover", id }, "Connection tested and model catalogue refreshed. No paid inference was run."); }}>Test connection &amp; refresh models</button>
             <button type="button" disabled={loading} className="flex min-h-11 w-full items-center rounded-2xl px-3 text-left text-sm" style={{ color: "rgb(248 113 113)" }} onClick={() => { const id = rowMenu; closeRowMenu(); void removeConnection(id); }}>Remove</button>
           </ActionOverlay>
         ) : null}

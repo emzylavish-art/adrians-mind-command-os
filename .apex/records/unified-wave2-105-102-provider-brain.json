@@ -14,7 +14,7 @@
     "Live local routes (/, /dashboard, /explore, /research, /frontier, /memory, /gpt-wrapper, /login, /api/mind/dashboard/status) return HTTP 200 and protected routes return 307/401/400 with nosniff"
   ],
   "implementation": {
-    "summary": "Merged PR #105 (4a103d2a), PR #102 (33d21942), and feat/provider-brain-blueprint (03b4cb0a) with origin/main fb6a8cce reconciled (ef0bb553). Extracted chat-rail-panels.tsx to satisfy chat-pane.tsx architecture budget without altering baseline limits; added nosniff headers on account-profile, hyperbrowser/key, and provider-brain-vault routes; wired multi-Gmail durable grant loading in owner-connections.ts; registered /api/mind/provider-brain-vault in endpoint-inventory.json and regenerated docs/verification/endpoint-security.md; tightened WKWebViewProviderVaultBridge constructor to fail closed when postMessage is missing; stabilized dailyDigest timestamp in provider-brain-persistence.test.ts; aligned voice-provider-settings.tsx copy with voice-settings-copy contract; restored remote TLS and loopback deployment warning in tools/voice-clone-server/README.md; synced src/routeTree.gen.ts with /api/mind/provider-brain-vault; and verified PR #103 abort guard at agent-connected-tools.server.ts:151. Follow-up CI fixes: added native/android/ProviderBrainVault/gradle.properties (android.useAndroidX=true) and Java/Kotlin JVM target 17 in both Android Gradle modules; removed stray nested .command-palette rule at src/styles.css:6351; scoped mobile composer-toolbar flex-wrap override to min-height: 481px so short/200%-zoom viewports stay on one scrollable row; and scoped fixed .jump-to-latest-anchor to min-height: 520px so it never overlays the composer at 200% zoom.",
+    "summary": "Merged PR #105 (4a103d2a), PR #102 (33d21942), and feat/provider-brain-blueprint (03b4cb0a) with origin/main fb6a8cce reconciled (ef0bb553). Extracted chat-rail-panels.tsx to satisfy chat-pane.tsx architecture budget without altering baseline limits; added nosniff headers on account-profile, hyperbrowser/key, and provider-brain-vault routes; wired multi-Gmail durable grant loading in owner-connections.ts; registered /api/mind/provider-brain-vault in endpoint-inventory.json and regenerated docs/verification/endpoint-security.md; tightened WKWebViewProviderVaultBridge constructor to fail closed when postMessage is missing; stabilized dailyDigest timestamp in provider-brain-persistence.test.ts; aligned voice-provider-settings.tsx copy with voice-settings-copy contract; restored remote TLS and loopback deployment warning in tools/voice-clone-server/README.md; synced src/routeTree.gen.ts with /api/mind/provider-brain-vault; and verified PR #103 abort guard at agent-connected-tools.server.ts:151. Follow-up CI fixes: added native/android/ProviderBrainVault/gradle.properties (android.useAndroidX=true) and Java/Kotlin JVM target 17 in both Android Gradle modules; removed stray nested .command-palette rule at src/styles.css:6351; scoped mobile composer-toolbar flex-wrap override to min-height: 481px so short/200%-zoom viewports stay on one scrollable row; and scoped fixed .jump-to-latest-anchor to min-height: 520px so it never overlays the composer at 200% zoom. Cross-checked both repository PDFs (proof/build-order-roadmap.pdf and proof/trust-boundary-brief.pdf via pypdf extraction) and closed remaining code-completable gaps: fixed owner-flow.tsx:120 trust-boundary contradiction (EVE cannot clear emergency stop) and added download-is-not-Windows-permission note; added checkStop() before runAdrianPc in turn.server.ts; added unified Permission Center (permission-center.ts + PermissionCenterPanel in workspace-control-center.tsx wired to Settings -> Safety with draftOwner isolation); added AI Hub policy (ai-hub-policy.ts + backwards-compatible zero-spend, approved fallback rule, and confidential isolation guards in ProviderRouter/ProviderBrainRuntime + UI guardrails card and explicit Test connection & refresh models label in ai-provider-connections.tsx); added Build Engine 10-step hosted acceptance sequence runner/test (build-acceptance.{ts,test.ts}); added proof/pdf-cross-check.md.",
     "files": [
       ".github/workflows/dashboard-verify.yml",
       ".github/workflows/provider-brain-tests.yml",
@@ -87,6 +87,7 @@
       "src/components/mind/managed-browser-settings.tsx",
       "src/components/mind/menu-material.tsx",
       "src/components/mind/openclaw-local-agent.tsx",
+      "src/components/mind/owner-flow.tsx",
       "src/components/mind/provider-brain-native-vault-settings.tsx",
       "src/components/mind/provider-capability-inventory.tsx",
       "src/components/mind/reminder-schedule-editor.tsx",
@@ -122,6 +123,10 @@
       "src/lib/mind/agent-connected-tools.server.test.ts",
       "src/lib/mind/agent-connected-tools.server.ts",
       "src/lib/mind/agent-run.server.ts",
+      "src/lib/mind/ai-hub-policy.test.ts",
+      "src/lib/mind/ai-hub-policy.ts",
+      "src/lib/mind/build-acceptance.test.ts",
+      "src/lib/mind/build-acceptance.ts",
       "src/lib/mind/c1-research-skills.test.ts",
       "src/lib/mind/c5-provider-recovery.test.ts",
       "src/lib/mind/connector-directory.test.ts",
@@ -186,8 +191,11 @@
       "src/lib/mind/notifications.test.ts",
       "src/lib/mind/notifications.ts",
       "src/lib/mind/oauth-board-action.ts",
+      "src/lib/mind/owner-flow.test.ts",
       "src/lib/mind/palette-index.test.ts",
       "src/lib/mind/palette.ts",
+      "src/lib/mind/permission-center.test.ts",
+      "src/lib/mind/permission-center.ts",
       "src/lib/mind/personalities/custom-style.test.ts",
       "src/lib/mind/personalities/custom-style.ts",
       "src/lib/mind/personalities/index.ts",
@@ -315,7 +323,8 @@
     "Live local routes: /, /dashboard, /explore, /research, /frontier, /memory, /gpt-wrapper, /login, /api/mind/dashboard/status HTTP 200; /personas & /social HTTP 307; /api/mind/dashboard/health & /api/mind/account-profile HTTP 401; /api/mind/hyperbrowser/key POST invalid body HTTP 400 (all API routes nosniff + no-store)",
     "npm run apex:skill:check -> Verified 11 required entry points",
     "Gaps remaining: live DB migration ledger/checksums for 0038-0043 not accessible from sandbox; GitHub branch-protection and Dependabot alerts endpoints returned HTTP 403; browser-accessibility/Playwright/native iOS-Android-Rust builds run in GitHub CI; voice-clone-server Python tests require numpy in venv; external provider/OAuth/Hyperbrowser/VPS/5090 credentials remain activation gates",
-    "styles.css brace balance 1363/1363; npm run build passed in 6.08s; accessibility-guardrails + fixture-states 16/16 pass; eslint on 16 Provider Brain files 0 errors."
+    "styles.css brace balance 1363/1363; npm run build passed in 6.08s; accessibility-guardrails + fixture-states 16/16 pass; eslint on 16 Provider Brain files 0 errors.",
+    "PDF cross-check implementation verified: permission-center.test.ts (6/6), ai-hub-policy.test.ts (5/5), build-acceptance.test.ts (2/2, full 10-step hosted sequence + HTTP 200 preview), owner-flow.test.ts (5/5), all 6 Provider Brain suites, computer-control/adrian-pc/speak-bot/accessibility-guardrails tests all pass; tsc --noEmit 0 errors; check:architecture ok (0 violations); check:auth ok; eslint on all edited files 0 errors (1 pre-existing exhaustive-deps warning at ai-provider-connections.tsx:123); npm run build passed in 7.25s."
   ],
   "risks": "Migrations 0038-0041 must be verified against the live production migration ledger and backed up before applying in production. .github/workflows/provider-brain-tests.yml triggers macOS/Android/Windows CI runners on PRs touching provider-brain/native paths. Unused pnpm-lock.yaml remains in the repo and may still trigger Dependabot alerts until owner authorizes removal or upgrade. Unrelated-history PRs (#66-#62, #50, #12, #9, #6, #2) remain held pending separate safety and owner-isolation review."
 }

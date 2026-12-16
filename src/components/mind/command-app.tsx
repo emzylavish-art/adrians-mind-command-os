@@ -9332,7 +9332,7 @@ ${message.content}`;
                 </select>
               </label>}
               {settingsPane === "personalization" && <><ModeInstructionsSettings key={draftOwner ?? "guest"} /><AccessibilitySettings onChange={applyAccessibility} /></>}
-              {settingsPane === "safety" && <ToolPermissionSettings workspace={ws} onChange={setWs} halted={ws.halted} />}
+              {settingsPane === "safety" && <ToolPermissionSettings workspace={ws} onChange={setWs} halted={ws.halted} ownerId={draftOwner ?? "guest"} />}
               {settingsPane === "browser" && <CloudBrowserSettings key={draftOwner ?? "signed-out"} owner={draftOwner} halted={ws.halted} />}
               {settingsPane === "notifications" && <div className="space-y-3">
                 <InboxNotificationSettings preferences={notificationPreferences} change={changeNotificationPreferences} browser={browserNotices} />

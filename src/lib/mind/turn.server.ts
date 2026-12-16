@@ -549,6 +549,8 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     }
   }
   if (localOwner && adrianPcEnabled() && typeof body.text === "string" && body.text.trim()) {
+    const halted = await checkStop();
+    if (halted) return halted;
     const pc = await runAdrianPc({ text: body.text, halted: false });
     if (pc.ran) {
       markDispatched();

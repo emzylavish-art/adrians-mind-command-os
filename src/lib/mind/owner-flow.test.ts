@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { CANNOT_RUN, DESKTOP_ACTIONS, HOSTED_ACTIONS, canRunApproved, canRunDesktop, exactAction, exactDesktopAction, recordingContinuesAfterTabClose } from "./owner-flow.ts";
 import { recordingEndsWithDocument } from "./task-recording.ts";
@@ -6,6 +7,13 @@ import { recordingEndsWithDocument } from "./task-recording.ts";
 describe("owner flow", () => {
   it("offers only the four hosted actions", () => {
     assert.deepEqual(HOSTED_ACTIONS.map((item) => item.id), ["file_read", "file_write", "file_delete", "terminal"]);
+  });
+
+  it("keeps EVE unable to clear the emergency stop in UI copy", () => {
+    const source = readFileSync(new URL("../../components/mind/owner-flow.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /EVE can press Clear/i);
+    assert.match(source, /EVE cannot clear it/i);
+    assert.match(source, /download is not a permission Windows has granted/i);
   });
 
   it("refuses a run until that action is approved", () => {
