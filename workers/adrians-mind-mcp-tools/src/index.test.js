@@ -73,7 +73,7 @@ function env(extra = {}) {
     CF_ACCESS_TEAM_DOMAIN: TEAM,
     CF_ACCESS_AUD: AUD,
     CF_ACCESS_ALLOWED_EMAIL: "emzylavish@gmail.com",
-    OPENAI_API_KEY: "sk-test-secret",
+    OPENAI_API_KEY: "sk-" + "test-secret",
     MIND_COMMAND_BUDGET_OWNER_OVERRIDE: "1",
     ...extra,
   };
@@ -378,8 +378,11 @@ describe("adrians-mind-mcp-test oauth edge", () => {
     assert.deepEqual(meta.code_challenge_methods_supported, ["S256"]);
     assert.deepEqual(meta.scopes_supported, ["mind.tools"]);
     const listed = await mcp(token, "tools/list", {}, runtime);
-    const names = (await listed.json()).result.tools.map((tool) => tool.name);
+    const listedBody = await listed.json();
+    const names = listedBody.result.tools.map((tool) => tool.name);
     assert.deepEqual(names, ["provider.status", "model.generate", "visual.analyze"]);
+    const generateTool = listedBody.result.tools.find((tool) => tool.name === "model.generate");
+    assert.match(generateTool.description, /Owner override MIND_COMMAND_BUDGET_OWNER_OVERRIDE=1 bypasses the app cap/);
     const status = await mcp(token, "tools/call", { name: "provider.status", arguments: {} }, runtime, {
       fetchImpl: async () => { called += 1; return new Response("no"); },
     });

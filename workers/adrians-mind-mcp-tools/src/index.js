@@ -27,7 +27,7 @@ export function toolSpecs() {
     },
     {
       name: "model.generate",
-      description: "Routes Astra, then Sol, then Luna through POST https://api.openai.com/v1/chat/completions. Requires an OAuth access token with mind.tools. Owner override MIND_COMMAND_BUDGET_OWNER_OVERRIDE=1 does not pause the app cap. Provider allowance stays unknown.",
+      description: "Routes Astra, then Sol, then Luna through POST https://api.openai.com/v1/chat/completions. Requires an OAuth access token with mind.tools. Owner override MIND_COMMAND_BUDGET_OWNER_OVERRIDE=1 bypasses the app cap. Provider allowance stays unknown.",
       inputSchema: {
         type: "object",
         properties: {

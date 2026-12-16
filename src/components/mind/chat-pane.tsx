@@ -41,9 +41,32 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD } from "./chat-presentation";
 import { ConversationComparison } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
+
+export function StagedTextActions({
+  name,
+  label = "Staged:",
+  onExport,
+  onRemove,
+}: {
+  name: string;
+  label?: string;
+  onExport: (format: "txt" | "pdf" | "copy" | "code") => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="staged-long-text-actions">
+      <span>{label} {name}. Send includes the full text.</span>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("txt")}>TXT</button>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("pdf")}>PDF</button>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("copy")}>Copy</button>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("code")}>Code</button>
+      {onRemove ? <button type="button" className="min-h-9 text-accent" onClick={onRemove}>Remove</button> : null}
+    </div>
+  );
+}
 
 /** Conversation surface isolated from account, persistence and service orchestration. */
 
@@ -94,6 +117,9 @@ export function ChatPane({
   onRegenerate,
   onRetry,
   onExport,
+  onExportStaged,
+  onRemoveStaged,
+  onCaptureLongTextPaste,
   onDelete,
   onDeleteChat: _onDeleteChat,
   onDeleteSection: _onDeleteSection,
@@ -227,6 +253,9 @@ export function ChatPane({
   onRegenerate: () => void;
   onRetry: () => void;
   onExport: (textOnly?: boolean) => void;
+  onExportStaged: (format: "txt" | "pdf" | "copy" | "code") => void;
+  onRemoveStaged?: () => void;
+  onCaptureLongTextPaste: (text: string) => boolean;
   onDelete: () => void;
   onDeleteChat?: (id: string, title: string) => void;
   onDeleteSection?: (label: string, ids: string[]) => void;
@@ -796,12 +825,16 @@ export function ChatPane({
             onPaste={(event) => {
               const items = Array.from(event.clipboardData?.items ?? []);
               const imageItems = items.filter((item) => item.type.startsWith("image/"));
-              if (imageItems.length === 0) return;
-              event.preventDefault();
-              for (const item of imageItems.slice(0, 4)) {
-                const file = item.getAsFile();
-                if (file) onAddImageFile(file);
+              if (imageItems.length > 0) {
+                event.preventDefault();
+                for (const item of imageItems.slice(0, 4)) {
+                  const file = item.getAsFile();
+                  if (file) onAddImageFile(file);
+                }
+                return;
               }
+              const pasted = event.clipboardData?.getData("text/plain") ?? "";
+              if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && onCaptureLongTextPaste(pasted)) event.preventDefault();
             }}
             placeholder={`Message (${active?.botTier ?? modelTier})...`}
             aria-label="Message"
@@ -811,7 +844,7 @@ export function ChatPane({
           {active?.botKnowledge ? <p className="mt-1 text-xs text-muted">This chat sends its copied bot note. Saved memory stays off.</p> : null}
           {active?.botProvider || active?.botTier ? <p className="mt-1 text-xs text-muted">This chat uses {active.botProvider ?? "Chat’s provider"} · {active.botTier ?? "Chat’s tier"}. The picker above is not changed.</p> : null}
           <AttachmentChips images={pendingImages} onRemove={onRemoveImage} onEditImagine={(image) => onEditImagine(image.dataUrl)} />
-          {stagedName && <p className="text-xs text-muted">Staged: {stagedName}. Send includes it. Analyze runs REA on it.</p>}
+          {stagedName && <StagedTextActions name={stagedName} label="Staged:" onExport={onExportStaged} onRemove={onRemoveStaged} />}
           {context && active?.memory === "on" && !active.temporary && !active.agentId && onConversationRecallChange && (
             <label className="flex items-center gap-2 px-2 py-1 text-sm">
               <input type="checkbox" disabled={busy || halted || active.contextPolicy?.history === false}

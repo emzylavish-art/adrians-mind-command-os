@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createChatTurnPreflight, checkTurnSize, takeToken, consumeMindRateLimit, resetMindRateLimitsForTests } from "./limits.ts";
+import { createChatTurnPreflight, checkTurnSize, takeToken, consumeMindRateLimit, resetMindRateLimitsForTests, MAX_CHAT_MESSAGE_TEXT_CHARS } from "./limits.ts";
 
 describe("mind request limits", () => {
   it("retains a long-window quota when a short-window request prunes stale buckets", () => {
@@ -21,7 +21,9 @@ describe("mind request limits", () => {
 
   it("rejects oversized turns", () => {
     assert.equal(checkTurnSize({ text: "ok", history: [], memoryContext: [] }).ok, true);
-    assert.equal(checkTurnSize({ text: "x".repeat(8001), history: [], memoryContext: [] }).ok, false);
+    assert.equal(checkTurnSize({ text: "x".repeat(8001), history: [], memoryContext: [] }).ok, true);
+    assert.equal(checkTurnSize({ text: "x".repeat(MAX_CHAT_MESSAGE_TEXT_CHARS), history: [], memoryContext: [] }).ok, true);
+    assert.equal(checkTurnSize({ text: "x".repeat(MAX_CHAT_MESSAGE_TEXT_CHARS + 1), history: [], memoryContext: [] }).ok, false);
     assert.equal(checkTurnSize({ text: "ok", history: Array.from({ length: 13 }, () => ({ content: "a" })), memoryContext: [] }).ok, true);
     assert.equal(checkTurnSize({ text: "ok", history: [{ content: "x".repeat(20000) }], memoryContext: [] }).ok, true);
     assert.equal(checkTurnSize({ text: "ok", history: Array.from({ length: 10001 }, () => ({ content: "a" })), memoryContext: [] }).ok, false);

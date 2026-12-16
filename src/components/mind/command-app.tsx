@@ -18,7 +18,7 @@ import { AppearanceSettings, KeyboardSettings, ModeInstructionsSettings, SendKey
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ComposerQueue } from "./chat-pane";
+import { ChatPane, ComposerQueue, StagedTextActions } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO } from "./chat-presentation";
@@ -28,8 +28,8 @@ import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
-import { retrieveProjectPassages } from "@/lib/mind/knowledge";
-import { effectiveContextPolicy } from "@/lib/mind/memory/context-policy";
+import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES, MAX_CHAT_MESSAGE_TEXT_CHARS, LONG_TEXT_PASTE_THRESHOLD, captureAndStageLongTextPaste, exportStagedLongText } from "@/lib/mind/knowledge";
+import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
 import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
 import { loadMindCopy, readExecutionControl } from "@/lib/mind/server";
@@ -4076,8 +4076,8 @@ ${message.content}`;
     });
     const attached = file ? `\n\nAttached file ${file.name}:\n${file.text}` : "";
     const full = `${text || (images.length ? "Describe the attached image." : "")}${attached}`;
-    if (full.length > 8000) {
-      setError("The message and attached text exceed the 8,000-character limit. Shorten them before sending.");
+    if (full.length > MAX_CHAT_MESSAGE_TEXT_CHARS) {
+      setError(`The message and attached text exceed the ${MAX_CHAT_MESSAGE_TEXT_CHARS.toLocaleString()}-character safe limit. The original draft remains available.`);
       return;
     }
     setDraft("");
@@ -4432,8 +4432,8 @@ ${message.content}`;
       setNotice(`Persistent task queued: ${queued.runId}. Open Runs to monitor it.`);
       return;
     }
-    if (full.length > 8000) {
-      setError("The message and attached text exceed the 8,000-character limit. Shorten them before sending.");
+    if (full.length > MAX_CHAT_MESSAGE_TEXT_CHARS) {
+      setError(`The message and attached text exceed the ${MAX_CHAT_MESSAGE_TEXT_CHARS.toLocaleString()}-character safe limit. The original draft remains available.`);
       return;
     }
     setDraft("");
@@ -7719,6 +7719,10 @@ ${message.content}`;
                   <textarea
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
+                    onPaste={(event) => {
+                      const pasted = event.clipboardData?.getData("text/plain") ?? "";
+                      if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && captureAndStageLongTextPaste(pasted, staged, (file) => setStaged(file), setError, setNotice)) event.preventDefault();
+                    }}
                     onKeyDown={(event) => {
                       if (submitOnKey(event.nativeEvent, interfaceSettings.prefs.sendKey)) {
                         event.preventDefault();
@@ -7740,9 +7744,7 @@ ${message.content}`;
                   {notice ? (
                     <p className="composer-notice attachment-feedback mt-2 text-sm text-muted" role="status" data-testid="composer-notice">{presentVoiceCopy(notice)}</p>
                   ) : null}
-                  {staged && (
-                    <div className="attachment-feedback flex flex-wrap items-center gap-2 text-xs text-muted"><span>Attached: {staged.name}</span><button type="button" className="min-h-11 text-accent" onClick={() => { setStaged(null); setNotice(null); }}>Remove attachment</button></div>
-                  )}
+                  {staged && <StagedTextActions name={staged.name} label="Attached:" onExport={(format) => void exportStagedLongText(staged, format, setError, setNotice)} onRemove={() => { setStaged(null); setNotice(null); }} />}
                   <div className="composer-toolbar mt-2 flex flex-wrap items-center gap-2">
                     <ComposerMore testId="home-composer-more-menu" onOpen={() => { setContextOpen(false); setToolsOpen(false); }}>
                         <MenuCluster label="Files">
@@ -8114,6 +8116,9 @@ ${message.content}`;
               onRegenerate={regenerate}
               onRetry={retryLast}
               onExport={exportActive}
+              onExportStaged={(format) => void exportStagedLongText(staged, format, setError, setNotice)}
+              onRemoveStaged={() => { setStaged(null); setNotice(null); setError(null); }}
+              onCaptureLongTextPaste={(text) => captureAndStageLongTextPaste(text, staged, (file) => setStaged(file), setError, setNotice)}
               onDelete={() => {
                 if (!active) return;
                 requestProtected("delete", `delete-chat:${active.id}`, `Delete “${active.title}”`, "The transcript is removed. Saved notes stay until you delete them.", "Approve delete", () => {
