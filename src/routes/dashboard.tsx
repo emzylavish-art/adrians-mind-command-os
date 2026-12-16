@@ -3,7 +3,13 @@ import { AgentCommandCenter } from "@/components/mind/agent-command-center";
 
 /** Public read-only dashboard. Account-scoped connections remain inside the signed-in workspace. */
 export const Route = createFileRoute("/dashboard")({
-  component: AgentCommandCenter,
+  /** Standalone route supplies the page's single main landmark; the embedded
+   * shell (command-app) already provides its own, so this wrapper only exists here. */
+  component: () => (
+    <main className="h-full min-h-0">
+      <AgentCommandCenter />
+    </main>
+  ),
   head: () => ({
     meta: [
       { title: "Adrian's Mind · Dashboard" },
