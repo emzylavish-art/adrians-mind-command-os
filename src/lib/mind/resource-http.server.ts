@@ -8,7 +8,7 @@ import { readJsonObjectBody } from "./request-body.ts";
 import { withFailureEnvelope } from "./failure-envelope.ts";
 
 export async function handleResourcePolicy(request: Request): Promise<Response> {
-  const respond = (value: unknown, status = 200) => Response.json(withFailureEnvelope(value, { subsystem: "storage", status, operationKind: request.method === "GET" ? "read" : "write" }), { status, headers: { "cache-control": "no-store" } });
+  const respond = (value: unknown, status = 200) => Response.json(withFailureEnvelope(value, { subsystem: "storage", status, operationKind: request.method === "GET" ? "read" : "write" }), { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   if (decideFetchSite({ site: request.headers.get("sec-fetch-site"), mode: request.headers.get("sec-fetch-mode"), dest: request.headers.get("sec-fetch-dest"), method: request.method }) === "block") return respond({ ok: false, error: "Cross-site request blocked." }, 403);
   let owner: string;
   try {

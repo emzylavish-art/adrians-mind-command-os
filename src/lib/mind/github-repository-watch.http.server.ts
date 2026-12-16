@@ -12,7 +12,7 @@ const MAX_BODY = 180_000;
 export async function handleGithubRepositoryWatch(request: Request): Promise<Response> {
   const json = (value: unknown, status = 200) => Response.json(value, {
     status,
-    headers: { "cache-control": "no-store" },
+    headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
   const origin = assertSameOrigin(request);

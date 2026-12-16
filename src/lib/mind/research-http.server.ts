@@ -7,7 +7,7 @@ import { editResearchMetadata, listResearchReports, readResearchReport, research
 import { withFailureEnvelope } from "./failure-envelope.ts";
 
 export async function handleResearchLibrary(request: Request): Promise<Response> {
-  const json = (value: unknown, status = 200) => Response.json(withFailureEnvelope(value, { subsystem: "research", status, operationKind: request.method === "GET" ? "read" : "write" }), { status, headers: { "cache-control": "no-store" } });
+  const json = (value: unknown, status = 200) => Response.json(withFailureEnvelope(value, { subsystem: "research", status, operationKind: request.method === "GET" ? "read" : "write" }), { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   let owner: string;
   try { owner = await requireUserId(readBearerToken(request)); }
   catch (error) {

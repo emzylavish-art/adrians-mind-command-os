@@ -33,12 +33,25 @@ export async function handleAuthPopupRequest(request: Request, deps?: AuthPopupD
   const done = url.searchParams.get("done") === "1";
   const transactionId = url.searchParams.get("transactionId") ?? "";
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(transactionId)) {
-    return new Response("Invalid sign-in transaction", { status: 400, headers: { "cache-control": "no-store" } });
+    return new Response("Invalid sign-in transaction", {
+      status: 400,
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
   }
 
   if (url.searchParams.get("wait") === "1") {
     return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Preparing sign-in</title><body><p>Preparing sign-in. Keep this window open.</p></body></html>`, {
-      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        pragma: "no-cache",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+      },
     });
   }
 
@@ -62,21 +75,18 @@ export async function handleAuthPopupRequest(request: Request, deps?: AuthPopupD
       token,
       ...(errored ? { error: url.searchParams.get("error") ?? "sign_in_failed" } : {}),
     };
-    return new Response(completionHtml(message), {
-      status: 200,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        // Never cache a page that embeds a session token.
-        "cache-control": "no-store",
-      },
-    });
+    return completionResponse(message);
   }
 
   const providerId = url.searchParams.get("providerId")?.trim();
   if (!providerId) {
     return new Response("Missing providerId", {
       status: 400,
-      headers: { "content-type": "text/plain; charset=utf-8" },
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      },
     });
   }
 
@@ -142,6 +152,9 @@ function completionResponse(message: PopupMessage): Response {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
+      pragma: "no-cache",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
     },
   });
 }

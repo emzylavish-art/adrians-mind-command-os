@@ -5,7 +5,7 @@ import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { closeCodingBrowser, codingBrowserFrame, codingBrowserStatus, ensureCodingBrowser } from "./web-browser.server";
 
-const headers = { "cache-control": "no-store" };
+const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 export async function handleCodingBrowser(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (request.method !== "GET") {

@@ -8,7 +8,7 @@ export async function readTurnRecovery(sql: Sql, owner: string, operation: strin
     where user_id = ${owner} and operation_id = ${operation} and expires_at > now() and responded = true
   `;
   if (!row?.response_body || !row.response_status || !row.response_type) return null;
-  return new Response(row.response_body, { status: row.response_status, headers: { "content-type": row.response_type, "cache-control": "no-store", "x-mind-recovered": "true" } });
+  return new Response(row.response_body, { status: row.response_status, headers: { "content-type": row.response_type, "cache-control": "no-store", "x-content-type-options": "nosniff", "x-mind-recovered": "true" } });
 }
 
 /** Saves only a fully delivered response under the existing owner and 24h expiry. */

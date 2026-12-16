@@ -6,7 +6,7 @@ import { assertSameOrigin } from "../../connectors/oauth-csrf";
 import { probeKimiAcp } from "./acp-client.ts";
 
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 export async function handleKimiRuntime(request: Request): Promise<Response> {
