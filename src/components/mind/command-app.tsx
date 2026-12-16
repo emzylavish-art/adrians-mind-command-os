@@ -5243,6 +5243,9 @@ ${message.content}`;
     setMcpToken("");
     setView("connected");
     setCardFocus({ id: "owner-mcp-connect" });
+    setNotice(url
+      ? `${label} endpoint loaded below. Add your token if required and press Save to connect.`
+      : `Enter your ${label} HTTPS MCP endpoint and token below to connect your account. Nothing is connected until the server responds.`);
   }
 
   async function saveConnectedMcp() {

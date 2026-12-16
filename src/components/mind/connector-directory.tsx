@@ -55,7 +55,7 @@ function RemoteResults({ query, choose, updatedSince }: { query: string; choose?
         {item.repository && <a href={item.repository} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent" data-testid="publisher-source-link">View source on GitHub ↗</a>}
         {!item.accountUrl && item.website && <p className="text-xs text-muted">The registry does not publish a dedicated sign-in URL for this server. Use the official publisher site to sign in or create an account before completing setup here.</p>}
         {item.endpoints.length > 0 && choose ? item.endpoints.map(url => <button key={url} type="button" className="block min-h-11 w-full rounded-panel border border-line px-3 text-left" onClick={() => choose(item.title, url)}>Set up endpoint <span className="block break-all text-xs text-muted">{url}</span></button>) :
-          <p className="text-xs text-muted">See the publisher’s installation requirements.</p>}
+          <div className="space-y-1">{choose && <button type="button" className="min-h-11 font-semibold text-accent" aria-label={`Connect ${item.title}`} onClick={() => choose(item.title, "")}>Connect custom endpoint</button>}<p className="text-xs text-muted">See the publisher’s installation requirements.</p></div>}
       </div>
     </details>)}
     {state === "loading" && <p role="status" className="text-sm text-muted">Loading servers…</p>}
@@ -180,6 +180,7 @@ function ComponentResults({query,choose,openProvider,oauthAction}: {query:string
       {row.setup?.kind==="oauth"&&oauthAction(row.setup.name)}
       {row.setup?.kind==="provider"&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="provider")openProvider(row.setup.name)}}>Set up API key</button>}
       {row.setup?.kind==="remote"&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="remote")choose(row.setup.name,row.setup.endpoint)}}>Set up connection</button>}
+      {!row.setup&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" aria-label={`Connect ${row.title}`} onClick={()=>choose(row.title,"")}>Connect</button>}
       <a href={row.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-sm text-accent">View component source ↗</a></div>
     </article>)}</div>
     <PageControls page={page.page} pageCount={page.pageCount} onPage={next=>setPaging({query:deferredQuery,category,supportedOnly,page:next})}/>
@@ -267,7 +268,7 @@ function modelSetupName(name: string): DirectoryModelName | null {
   return ["Gemini", "OpenRouter", "Nemotron", "Claude", "Grok", "Groq"].includes(name) ? name as DirectoryModelName : null;
 }
 function isNativeOauth(name: string): name is DirectoryOauthName {
-  return ["Vercel", "GitHub", "Notion", "Gmail", "Google Drive", "Google Calendar", "YouTube"].includes(name);
+  return ["Vercel", "GitHub", "Notion", "Gmail", "Google Drive", "Google Calendar", "YouTube", "Hyperbrowser"].includes(name);
 }
 export function ConnectorDirectory({ query, choose, openProvider, oauthAction }: { query: string; choose?: RemoteSetup; openProvider: (name: DirectoryModelName) => void; oauthAction: (name: DirectoryOauthName) => ReactNode }) {
   const [mode, setMode] = useState<BrowseMode>("Featured");
@@ -294,21 +295,23 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
         {categories.map(name => <button type="button" key={name} aria-pressed={category === name} className={`min-w-0 min-h-11 whitespace-normal rounded-full border border-line px-3 py-2 text-center text-sm ${category === name ? "bg-accent text-accent-ink" : ""}`} onClick={() => setCategory(name)}>{name}</button>)}
       </div>
       <div className="connector-catalog-grid">
-        {featured.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 flex-col items-start gap-3">
+        {featured.map(item => <article key={`featured-${item.title}`} className="connector-catalog-card flex min-w-0 flex-col items-start gap-3">
           <BrandImage src={item.logo.startsWith("https://") ? item.logo : `/brand/logos/${item.logo}.svg`} label={item.title} />
           <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
               {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
               {modelSetupName(item.title) && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => { const name = modelSetupName(item.title); if (name) openProvider(name); }}>Set up API key</button>}
               {isNativeOauth(item.title) && oauthAction(item.title)}
+              {!item.endpoint && !modelSetupName(item.title) && !isNativeOauth(item.title) && choose && <button className="min-h-11 font-semibold text-accent" type="button" aria-label={`Connect ${item.title}`} onClick={() => choose(item.title, "")}>Connect</button>}
               <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Account and provider links</summary>{"accountUrl" in item && typeof item.accountUrl === "string" && item.accountUrl.length > 0 && <a href={item.accountUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent">Create account / Sign in ↗</a>}<a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
             </div>
           </div>
         </article>)}
-        {publishers.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
+        {publishers.map(item => <article key={`publisher-${item.title}`} className="connector-catalog-card flex min-w-0 items-start gap-3">
           <BrandImage src={item.logo} label={item.title} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
           <p className="mt-1 text-xs text-muted">{item.endpoint ? "Endpoint published · provider authorization required" : "Discovery only · adapter, bridge, or account setup required"}</p>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            {isNativeOauth(item.title) ? oauthAction(item.title) : choose ? <button type="button" className="min-h-11 font-semibold text-accent" aria-label={`Connect ${item.title}`} onClick={() => choose(item.title, item.endpoint)}>Connect</button> : null}
             {item.accountUrl && <a className="inline-flex min-h-11 items-center font-semibold text-accent" href={item.accountUrl} target="_blank" rel="noreferrer">Create account / Sign in ↗</a>}
             {item.website && <a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Open publisher site ↗</a>}
             {item.repository && <a className="inline-flex min-h-11 items-center text-accent" href={item.repository} target="_blank" rel="noreferrer">View source on GitHub ↗</a>}

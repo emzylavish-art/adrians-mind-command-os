@@ -7543,9 +7543,9 @@ nav[aria-label="Settings sections"] > .intelligence-group ~ .settings-search-emp
   width: 2.8rem;
   height: 2.8rem;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--line) 72%, var(--accent) 28%);
+  border: 1px solid color-mix(in srgb, var(--line) 45%, white 55%);
   border-radius: 0.9rem;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--surface) 72%, white 8%), color-mix(in srgb, var(--surface) 88%, var(--accent) 12%));
+  background: #f8fafc;
 }
 .main-stage [aria-label="Connector directory"] .connector-brand-mark img {
   display: block;

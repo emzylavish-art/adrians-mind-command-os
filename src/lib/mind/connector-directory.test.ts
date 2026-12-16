@@ -200,3 +200,21 @@ test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable wi
  assert.match(ui,/"Browser automation"/);
  assert.match(ui,/Discovery only · adapter, bridge, or account setup required/);
 });
+
+test("every curated and publisher plugin card offers an explicit Connect or setup path",()=>{
+ const ui=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
+ const css=readFileSync(new URL("../../styles.css",import.meta.url),"utf8");
+ const vercel=curatedConnectors.find(item=>item.title==="Vercel");
+ assert.ok(vercel);
+ assert.doesNotMatch(vercel.description,/requires an OAuth client/i);
+ assert.match(ui,/isNativeOauth\(name: string\)[\s\S]*"Hyperbrowser"/);
+ assert.match(ui,/!item\.endpoint && !modelSetupName\(item\.title\) && !isNativeOauth\(item\.title\) && choose/);
+ assert.match(ui,/isNativeOauth\(item\.title\) \? oauthAction\(item\.title\) : choose \? <button[^>]*onClick=\{\(\) => choose\(item\.title, item\.endpoint\)\}>Connect<\/button>/);
+ assert.match(ui,/Connect custom endpoint/);
+ assert.match(ui,/!row\.setup&&choose&&<button[^>]*onClick=\{\(\)=>choose\(row\.title,""\)\}>Connect<\/button>/);
+ assert.match(ui,/key=\{`featured-\$\{item\.title\}`\}/);
+ assert.match(ui,/key=\{`publisher-\$\{item\.title\}`\}/);
+ assert.match(css,/\.connector-brand-mark\s*\{[\s\S]*?background:\s*#f8fafc;/);
+ assert.ok(curatedConnectors.length>=18);
+ assert.ok(publisherConnectors.length>=16);
+});
