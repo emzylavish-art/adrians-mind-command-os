@@ -23,6 +23,28 @@ export function signalFeedbackKey(ownerId: string | null): string {
   return `adrians-mind:frontier-signal-feedback:v1:${ownerId ?? "anon"}`;
 }
 
+const VALID_ACTIONS = new Set<SignalFeedbackAction>(["accepted", "snoozed", "dismissed"]);
+
+function sanitizeFeedbackRecords(raw: unknown): Record<string, SignalFeedbackRecord> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const clean: Record<string, SignalFeedbackRecord> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const rec = value as Partial<SignalFeedbackRecord>;
+    if (typeof rec.signalId !== "string" || typeof rec.category !== "string" || typeof rec.updatedAt !== "string") continue;
+    if (typeof rec.action !== "string" || !VALID_ACTIONS.has(rec.action as SignalFeedbackAction)) continue;
+    clean[key] = {
+      signalId: rec.signalId,
+      category: rec.category,
+      action: rec.action as SignalFeedbackAction,
+      updatedAt: rec.updatedAt,
+      ...(typeof rec.snoozeUntil === "string" ? { snoozeUntil: rec.snoozeUntil } : {}),
+    };
+  }
+  return clean;
+}
+
 export function loadSignalFeedback(ownerId: string | null): SignalFeedbackStore {
   if (typeof window === "undefined") return emptySignalFeedback();
   try {
@@ -32,7 +54,7 @@ export function loadSignalFeedback(ownerId: string | null): SignalFeedbackStore 
     if (parsed.version !== 1 || !parsed.records || typeof parsed.records !== "object") {
       return emptySignalFeedback();
     }
-    return { version: 1, records: parsed.records };
+    return { version: 1, records: sanitizeFeedbackRecords(parsed.records) };
   } catch {
     return emptySignalFeedback();
   }
@@ -84,10 +106,11 @@ export function applySignalFeedback(
 } {
   const parsedNow = Date.parse(now);
   const nowMs = Number.isFinite(parsedNow) ? parsedNow : Date.now();
-  const categoryBias: Record<string, number> = {};
+  const categoryBias: Record<string, number> = Object.create(null);
   for (const rec of Object.values(store.records)) {
     const delta = rec.action === "accepted" ? 6 : rec.action === "dismissed" ? -8 : -2;
-    categoryBias[rec.category] = Math.max(-24, Math.min(18, (categoryBias[rec.category] ?? 0) + delta));
+    const prev = Object.hasOwn(categoryBias, rec.category) ? categoryBias[rec.category] : 0;
+    categoryBias[rec.category] = Math.max(-24, Math.min(18, prev + delta));
   }
 
   const visible: PredictiveOpportunity[] = [];
@@ -95,7 +118,7 @@ export function applySignalFeedback(
   let suppressedCount = 0;
 
   for (const opp of opportunities) {
-    const rec = store.records[opp.id];
+    const rec = Object.hasOwn(store.records, opp.id) ? store.records[opp.id] : undefined;
     if (rec?.action === "dismissed") {
       suppressedCount++;
       continue;

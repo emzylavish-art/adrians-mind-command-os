@@ -1,5 +1,6 @@
-import { Microscope, ShieldCheck, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { Download, Microscope, ShieldCheck, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { buildCausalBenchmarkTraces } from "@/lib/mind/frontier/causal-replay";
 import { diagnoseRunWithCausalReplay } from "@/lib/mind/frontier/live-runtime";
 
@@ -19,6 +20,32 @@ export function NexusCausalDrawer({ onClose }: Props) {
   const activeTrace = traces[selectedIdx] ?? traces[0];
   const diagnosis = useMemo(() => diagnoseRunWithCausalReplay(activeTrace), [activeTrace]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const exportJson = () => {
+    const payload = {
+      schema: "adrians-mind-causal-replay/v1",
+      syntheticBenchmark: true,
+      exportedAt: new Date().toISOString(),
+      traceId: activeTrace?.id ?? null,
+      traceKind: activeTrace?.kind ?? null,
+      report: diagnosis.report ?? null,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `adrian-causal-${activeTrace?.id ?? "trace"}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <section
       className="nexus-panel nexus-causal-drawer"
@@ -30,9 +57,34 @@ export function NexusCausalDrawer({ onClose }: Props) {
           <Microscope size={16} />
           Causal Replay Post-Mortem · SCM do(·) &amp; Antithetic Shapley
         </h2>
-        <button type="button" className="nexus-icon-button" aria-label="Close Causal Replay panel" onClick={onClose}>
-          <X size={15} />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="nexus-pulse-btn"
+            onClick={exportJson}
+            data-testid="causal-export-json"
+            title="Export sandboxed causal attribution report as JSON"
+          >
+            <Download size={12} aria-hidden="true" />
+            <span>JSON</span>
+          </button>
+          <Link
+            to="/frontier"
+            onClick={() => {
+              try {
+                sessionStorage.setItem("adrian:frontier-jump-tab", "science");
+              } catch {
+                // storage unavailable
+              }
+            }}
+            className="nexus-pulse-btn"
+          >
+            Science Spine
+          </Link>
+          <button type="button" className="nexus-icon-button" aria-label="Close Causal Replay panel" onClick={onClose}>
+            <X size={15} />
+          </button>
+        </div>
       </div>
       <p className="nexus-muted">
         <ShieldCheck size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />

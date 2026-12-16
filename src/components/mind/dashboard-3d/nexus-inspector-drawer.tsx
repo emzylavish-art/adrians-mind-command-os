@@ -1,4 +1,5 @@
-import { ArrowUpRight, Pin, X } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Pin, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { NexusNode, NexusRecord, NexusState } from "@/lib/mind/dashboard/nexus-data";
 
 const STATE_LABELS: Record<NexusState, string> = {
@@ -41,7 +42,37 @@ export function NexusInspectorDrawer({
   onEnter,
   onTogglePin,
 }: Props) {
+  const [copied, setCopied] = useState(false);
   const color = STATE_COLORS[node.state];
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const copyNodeJson = async () => {
+    const payload = {
+      id: node.id,
+      name: node.name,
+      kind: node.kind,
+      world: node.world,
+      state: node.state,
+      recordedAt: node.at ?? null,
+      detail: node.detail,
+      neighborCount: neighbors.length,
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   return (
     <aside
       className="nexus-inspector-drawer"
@@ -101,6 +132,10 @@ export function NexusInspectorDrawer({
         <button type="button" className="nexus-primary" onClick={() => onEnter(node.id)}>
           Enter {node.kind === "world" ? "world" : "record"}
           <ArrowUpRight size={14} />
+        </button>
+        <button type="button" onClick={() => void copyNodeJson()} data-testid="inspector-copy-json">
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+          {copied ? "Copied" : "JSON"}
         </button>
         {canPin && (
           <button

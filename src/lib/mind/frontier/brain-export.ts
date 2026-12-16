@@ -82,6 +82,12 @@ export async function verifyAndDecryptBrainBackup(
     if (backup.format !== "adrians-mind-encrypted-backup-v1") {
       return { ok: false, error: "Unsupported backup format." };
     }
+    if (backup.algorithm !== "AES-GCM-256/PBKDF2-SHA256" || backup.iterations !== 210_000) {
+      return { ok: false, error: "Unsupported backup cipher parameters." };
+    }
+    if (typeof passphrase !== "string" || passphrase.trim().length < 8) {
+      return { ok: false, error: "Passphrase must be at least 8 characters." };
+    }
     const salt = base64ToBytes(backup.saltBase64);
     const iv = base64ToBytes(backup.ivBase64);
     const cipher = base64ToBytes(backup.ciphertextBase64);

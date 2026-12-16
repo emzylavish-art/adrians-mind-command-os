@@ -81,7 +81,11 @@ export function NexusPulseRibbon({
           <i className="nexus-pulse-dot" />
           {watchMode === "connected" ? "STREAM LIVE" : watchMode === "connecting" ? "SYNCING" : "POLL 20S"}
         </span>
-        <div className="nexus-pulse-meter" aria-label="Loaded evidence composition">
+        <div
+          className="nexus-pulse-meter"
+          role="img"
+          aria-label={`Loaded evidence composition: ${STATE_ORDER.map(({ key, label }) => `${label} ${evidence[key] ?? 0}`).join(", ")}`}
+        >
           {STATE_ORDER.map(({ key, label, color }) => {
             const count = evidence[key] ?? 0;
             if (count <= 0) return null;

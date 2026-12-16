@@ -126,7 +126,7 @@ Blocked strictly on explicit owner approval or external environment access:
 
 ---
 
-## Cycles 3–8 System Evolution Wave (Branch `arena/53159b74-adrians-mind-command-os`, PR `#134`)
+## Cycles 3–12 System Evolution Wave (Branch `arena/53159b74-adrians-mind-command-os`, PR `#134`)
 
 Developed cleanly on branch while `main` (`b9471ae53a43b9d3217cd830ea86cb8250a72303`, PR `#133`) remains stable for Manus production promotion.
 
@@ -157,3 +157,21 @@ Developed cleanly on branch while `main` (`b9471ae53a43b9d3217cd830ea86cb8250a72
   - Closed the remaining 12 `no-store` server handlers missing `x-content-type-options: nosniff` (`voice/{http,call}.server.ts`, `limits.ts`, `mcp/builtin-server.ts`, `relay.ts`, `kimi/{account-workspace,acp.server,hosted-files.server,managed-inference.server,hosted/coding-search-bridge.server}.ts`, both SSE streams in `provider-response.ts`, and `turn-recovery.ts`).
   - `os-shell-events.ts` + `os-command-palette.tsx`: persisted `adrian:os-contrast` & `adrian:os-motion` with mount hydration, added `Copy Current Page URL` and `Clear Recent Palette History` actions, and clarified `/personas` redirect subtitle.
   - `frontier-observatory.tsx`: linked all `11/11` Frontier tabs via `aria-controls` + `id` + `aria-labelledby` `role="tabpanel"` wrappers (6 previously unwrapped).
+- **Cycle 9 — Direct API Route Header Contract (`src/lib/mind/api-headers-contract.test.ts`):**
+  - Audited every direct `new Response`/`Response.json` route under `src/routes/api/**` (excluding `desktop-update.ts` intentional CORS update feed) and locked `no-store` + `x-content-type-options: nosniff` in an automated contract test.
+- **Cycle 10 — Deep Frontier Panels & Graph SVG (`os-cycle10-frontier-deep.test.ts`):**
+  - Removed duplicate nested `role="tabpanel"` wrappers across all 6 child Frontier panels (`arena`, `phase2`, `phase3`, `science`, `sovereignty`, `workflow-dag`) so exactly 11 tabpanels exist.
+  - `frontier-phase2-panels.tsx`: added Blueprint JSON export (`adrians-mind-blueprint/v1`), Copy Markdown steps, `role="status"` copy confirmation, and human-readable node labels in Shortest Causal Path.
+  - `frontier-phase3-panels.tsx`: added secret/passphrase-free Lab Report JSON export (`adrians-mind-lab-report/v1`), `type="search"` + Clear button, and `autoComplete="new-password"`.
+  - `frontier-science-panels.tsx`: added Scientific Spine JSON export (`adrians-mind-science-spine/v1`).
+  - `frontier-graph-svg.tsx`: added zoom controls (`−`, `100%`, `+`, `Reset`), `aria-pressed` node state, and honest `+N more omitted` indicator when >27 nodes exist.
+- **Cycle 11 — Command Nexus Drawers & OS Shortcuts Dialog (`os-cycle11-nexus-shell.test.ts`):**
+  - `os-shell-rail.tsx`: added global `?` Keyboard Shortcuts modal (rail trigger button + keyboard `?` / `Escape`).
+  - `nexus-causal-drawer.tsx`: added `Escape` close, JSON export (`adrians-mind-causal-replay/v1`), and direct link to Frontier `science` tab.
+  - `nexus-inspector-drawer.tsx`: added `Escape` close and `Copy JSON` node metadata button.
+  - `nexus-pulse-ribbon.tsx`: added descriptive `role="img"` evidence composition label.
+- **Cycle 12 — Pure Frontier Intelligence Engine Hardening (`cycle12-edge-cases.test.ts`):**
+  - `brain-export.ts`: fail-closed validation of `algorithm`, `iterations` (`210_000`), and passphrase length on decrypt.
+  - `hybrid-retrieval.ts`: `MAX_DUPLICATE_SCAN = 250` cap, empty-map filtering, and deterministic tie-breaker sorting.
+  - `contradiction-detector.ts`: `MAX_CONTRADICTION_SCAN = 200` cap, bounded `limit`, and deterministic `sharedTerms` sort.
+  - `signal-feedback.ts`: prototype-safe `sanitizeFeedbackRecords()` on `localStorage` load plus `Object.create(null)` / `Object.hasOwn` guards in `applySignalFeedback()`.
