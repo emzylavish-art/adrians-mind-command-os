@@ -147,13 +147,41 @@ for (const [width, height, rootPercent] of viewports) {
         const navigationMs = performance.now() - startedAt;
         assert.equal(await page.locator("article.turn").count(), Math.min(count, 100), "The initial transcript render must stay bounded.");
         await page.waitForFunction((percent) => Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize) - 16 * percent / 100) < 0.1, rootPercent);
-        const settingsTrigger = page.getByRole("button", { name: "Chat settings", exact: true });
+        const settingsTrigger = page.getByTestId("open-chat-settings");
         await settingsTrigger.click();
+        await page.waitForFunction(() => document.querySelector("[data-testid=open-chat-settings]")?.getAttribute("aria-expanded") === "true");
         const settings = page.locator("#thread-chat-settings[open]");
-        await settings.getByLabel("Conversation style", { exact: true }).waitFor();
+        const styleTrigger = settings.getByRole("button", { name: /^(?:Conversation )?[Ss]tyle:/ });
+        await styleTrigger.waitFor();
+        await styleTrigger.click();
+        const styleDialog = page.getByRole("dialog", { name: "Style Library", exact: true });
+        await styleDialog.waitFor();
+        if (count === counts[0]) {
+          await styleDialog.getByRole("button", { name: "Create style", exact: true }).click();
+          await styleDialog.getByLabel("Style name", { exact: true }).fill("Fixture style");
+          await styleDialog.getByLabel("Category", { exact: true }).fill("Fixture QA");
+          await styleDialog.getByLabel("Personality instructions", { exact: true }).fill("Use clear, testable explanations for this visual fixture.");
+          await styleDialog.getByLabel("Task behaviour", { exact: true }).fill("State the expected result and one verification step.");
+          await styleDialog.getByRole("button", { name: "Save style", exact: true }).click();
+          await styleDialog.getByRole("button", { name: "Fixture QA", exact: true }).waitFor();
+          await styleDialog.getByRole("button", { name: "Add Fixture style to favourites", exact: true }).click();
+          await styleDialog.getByRole("button", { name: "Favourites", exact: true }).click();
+          await styleDialog.getByRole("button", { name: "Fixture style", exact: true }).first().click();
+          await styleDialog.waitFor({ state: "hidden" });
+          const customInstructions = settings.getByLabel("Persona instructions", { exact: true });
+          await customInstructions.waitFor();
+          const appliedInstructions = await customInstructions.inputValue();
+          assert(appliedInstructions.includes("testable explanations"), "Saved custom style was not applied to the active conversation.");
+          assert(appliedInstructions.length <= 800, "Applied custom style exceeded the conversation instruction limit.");
+          await styleTrigger.click();
+          await styleDialog.waitFor();
+        }
         await page.keyboard.press("Escape");
+        await styleDialog.waitFor({ state: "hidden" });
+        assert(await styleTrigger.evaluate((element) => document.activeElement === element), "Style Library trigger lost focus on Escape.");
+        await settingsTrigger.click();
+        await page.waitForFunction(() => document.querySelector("[data-testid=open-chat-settings]")?.getAttribute("aria-expanded") === "false");
         await settings.waitFor({ state: "hidden" });
-        assert(await settingsTrigger.evaluate((element) => document.activeElement === element), "Chat settings lost focus on Escape.");
         // Larger saved text may make the bounded header scroll. Every displayed
         // action must remain reachable in that region, not just the Send row.
         const headerActions = page.locator("header.topbar > button, header.topbar [data-testid='header-controls'] > button, header.topbar .surface-switch > button");

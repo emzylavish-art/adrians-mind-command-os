@@ -1,5 +1,5 @@
 import type { Chat } from "@/lib/mind/types";
-import { CONVERSATIONAL_PERSONALITIES, type PersonalityId } from "@/lib/mind/personalities";
+import type { PersonalityId } from "@/lib/mind/personalities";
 import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
 import { type CuedMessage } from "@/lib/mind/message-cue";
@@ -43,6 +43,7 @@ import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelT
 
 import { stamp } from "./chat-presentation";
 import { ConversationComparison } from "./conversation-comparison";
+import { ConversationStylePicker } from "./conversation-style-picker";
 
 /** Conversation surface isolated from account, persistence and service orchestration. */
 
@@ -452,16 +453,13 @@ export function ChatPane({
             </div>
           </details>
         </div>
-        <details id="thread-chat-settings" className="thread-chat-settings" open={chatSettingsOpen} onToggle={(event) => onChatSettingsToggle(event.currentTarget.open)}>
-           <summary>Chat settings</summary>
+        <details id="thread-chat-settings" className="thread-chat-settings" open={chatSettingsOpen}>
+           <summary onClick={(event) => { event.preventDefault(); onChatSettingsToggle(!chatSettingsOpen); }}>Chat settings</summary>
             <p className="text-sm text-muted">Only a configured provider can be selected. Another provider is not substituted.</p>
             <ConversationComparison chats={chats} activeId={active?.id} onOpen={onPick} />
-           <div className="mt-2 flex flex-wrap items-center gap-2">
-           <label htmlFor="thread-personality" className="text-xs font-semibold text-muted">Conversation style</label>
-           <select id="thread-personality" value={personalityId} onChange={(event) => onPersonalityChange(event.target.value as PersonalityId)} className="min-h-10 rounded-panel border border-line bg-surface px-3 text-sm" disabled={!active || busy}>
-             {CONVERSATIONAL_PERSONALITIES.map((profile) => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
-           </select>
-          </div>
+           <div className="mt-2">
+             <ConversationStylePicker personalityId={personalityId} customPersonality={customPersonality} onChange={onPersonalityChange} onCustomStyleSelect={onCustomPersonalityChange} disabled={!active || busy} />
+           </div>
           {active && personalityId === "custom" && (
             <div className="mt-2 max-w-xl space-y-1">
               <label htmlFor="thread-custom-personality" className="text-xs font-semibold text-muted">Persona instructions</label>
@@ -870,12 +868,9 @@ export function ChatPane({
                   <button type="button" className="min-h-11 rounded-panel border border-line/80 bg-white/5 px-3 text-sm" style={menuChip} onClick={onDelete} disabled={!active}>Delete</button>
                   <button type="button" className="min-h-11 rounded-panel border border-line/80 bg-white/5 px-3 text-sm" style={menuChip} onClick={() => onMemoryChange(memoryChoice === "on" ? "off" : "on")} disabled={!active || busy || halted} aria-label={memoryChoice === "on" ? "Memory on for this chat" : "Don't use memory for this chat"}>{memoryChoice === "on" ? "Memory on" : "Memory off"}</button>
                   <ComposerEffortControl mode={composerEffort} onChoose={onComposerEffort} consultModules={consultModules} consultModel={consultModel} onConsultModel={onConsultModel} consultHelpers={consultHelpers} onConsultHelper={onConsultHelper} />
-                  <label className="inline-flex min-h-11 items-center gap-2 text-xs text-muted" style={{ flex: "1 1 12rem", maxWidth: "100%" }}>
-                    Style
-                    <select aria-label="Conversation style" value={personalityId} disabled={!active || busy} onChange={(event) => onPersonalityChange(event.target.value as PersonalityId)} className="min-h-11 rounded-panel border border-line bg-transparent px-2 text-sm text-fg">
-                      {CONVERSATIONAL_PERSONALITIES.map((profile) => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
-                    </select>
-                  </label>
+                  <div className="min-w-0 flex-1">
+                    <ConversationStylePicker personalityId={personalityId} customPersonality={customPersonality} onChange={onPersonalityChange} onCustomStyleSelect={onCustomPersonalityChange} disabled={!active || busy} compact />
+                  </div>
                 </MenuCluster>
             </ComposerMore>
             <div className="legacy-composer-voice"><VoiceLevelMeter level={voiceLevel} listening={voiceListening} />
