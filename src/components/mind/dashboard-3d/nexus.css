@@ -15,6 +15,8 @@
 .nexus-status-pill[data-connected=true]{border-color:#27614f;color:#a0f3c8;background:#113126}
 .nexus-live-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#aab3d1;box-shadow:0 0 8px #a4b0df88;flex:none}
 .nexus-status-pill[data-connected=true] .nexus-live-dot{background:#4de5a6;box-shadow:0 0 9px #4de5a6}
+.nexus-status-pill.nexus-attention-pill{background:#3b2c1c;border-color:#71532d;color:#ffd38d;cursor:pointer}
+.nexus-status-pill.nexus-attention-pill:hover{border-color:#fbbf24;background:#4a3822}
 .nexus-tag[data-state=attention]{background:#3b2c1c;border-color:#71532d;color:#ffd38d}
 .nexus-tag[data-state=observed]{background:#12362e;border-color:#2c6554;color:#a2f2d0}
 .nexus-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:0 0 3px;border-bottom:1px solid #242844}

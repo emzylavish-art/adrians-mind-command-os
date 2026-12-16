@@ -3,6 +3,11 @@
   "compilerOptions": {
     "incremental": false
   },
-  "files": ["src/components/mind/command-nexus.tsx"],
+  "files": [
+    "src/components/mind/command-nexus.tsx",
+    "src/components/mind/command-nexus-wiring.test.ts",
+    "src/lib/mind/dashboard/relative-time.ts",
+    "src/lib/mind/dashboard/relative-time.test.ts"
+  ],
   "include": []
 }

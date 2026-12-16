@@ -2,6 +2,7 @@ import { lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type Compon
 import { Activity,ArrowLeft,ArrowUpRight,Bot,Box,BrainCircuit,CalendarClock,ChartNoAxesCombined,ChevronDown,CircleAlert,Cloud,Code2,Database,Eye,FolderOpen,Globe,Layers3,Link2,List,Maximize2,MessageSquare,Mic,Minimize2,Network,RefreshCw,Search,ShieldAlert,Target,Wallet,Workflow,Image as ImageIcon,Server,Send, type LucideIcon } from "lucide-react";
 import { nexusEvidence, nexusHistoryBins, nexusFilter, nexusCoverage, nexusFreshness, nexusQueueSummary, type NexusFilter } from "@/lib/mind/dashboard/nexus-insights";
 import { advanceNexusTrail,isNexusWorld,nexusViewStorageKey,normalizeNexusView,unavailableSelection } from "@/lib/mind/dashboard/nexus-navigation";
+import { nexusRelativeDelay,nexusRelativeTime } from "@/lib/mind/dashboard/relative-time";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { getBearerToken } from "@/lib/auth/client";
 import { ownerConnections,nexusCommand,searchNexusMetadata,type DashboardConnection } from "@/lib/mind/dashboard/owner-connections";
@@ -169,6 +170,35 @@ function RecordCommands({record,ownerId,revision,control,local,onReceipt,command
   {notice&&<p className="nexus-muted" role="status">{notice}</p>}</div>;
 }
 
+/** Ticking freshness label: relative age between polls, absolute time on hover.
+ * Wakes only when the text can change, so it never churns per-second all day. */
+function FreshnessTicker({checkedAt,busy,sourceUnavailable,freshness}:{checkedAt:string|null;busy:boolean;sourceUnavailable:boolean;freshness:"unmeasured"|"recent"|"older"|"stale"}){
+ const [now,setNow]=useState(()=>Date.now());
+ useEffect(()=>{
+  if(!checkedAt)return;
+  let timer:ReturnType<typeof setTimeout>|null=null;
+  const schedule=()=>{timer=setTimeout(()=>{setNow(Date.now());schedule();},nexusRelativeDelay(checkedAt));};
+  schedule();
+  return()=>{if(timer)clearTimeout(timer);};
+ },[checkedAt]);
+ const title=checkedAt&&Number.isFinite(Date.parse(checkedAt))?new Date(checkedAt).toLocaleString():undefined;
+ const label=sourceUnavailable?"Sources need review":busy?"Checking sources":checkedAt?"Last check "+nexusRelativeTime(checkedAt,now):"No verified snapshot";
+ return <span className="nexus-freshness" data-freshness={sourceUnavailable?"stale":freshness} title={title}>{label}</span>;
+}
+
+/** Signed-out orientation: explains what the public map is before the wall of states.
+ * Static copy only — no metrics, no invented activity, no implied account data. */
+function PublicIntro(){
+ return <section className="nexus-panel nexus-public-intro" data-testid="nexus-public-intro" aria-labelledby="nexus-public-intro-title">
+  <p className="nexus-kicker">ADRIAN'S MIND OS · PUBLIC VIEW</p>
+  <h2 id="nexus-public-intro-title">Welcome to Command Nexus</h2>
+  <p className="nexus-muted">The public operations map of Adrian's Mind OS: saved connections, workspace evidence and system status arranged as an explorable spatial scene. Every state comes from a retained record — missing data stays unknown instead of being invented.</p>
+  <div className="nexus-capabilities"><span className="nexus-small">What this view contains</span><div><span>Spatial world map</span><span>Evidence-backed states</span><span>Development telemetry</span></div></div>
+  <p className="nexus-muted">Sign in to load your private account records, analytics, reviewed commands and emergency controls.</p>
+  <div className="nexus-buttons"><a className="nexus-action nexus-primary" href="/login?next=%2Fdashboard">Sign in to unlock operations</a><a className="nexus-action" href="/">Open the native workspace</a></div>
+ </section>;
+}
+
 function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{ownerId:string|null;localBridge?:NexusLocalBridge;sessionEpoch?:string|null}){
   const {snapshot,busy,refresh,identityRejected}=useNexusSnapshot(verifiedOwnerId);
   const ownerId=identityRejected?null:verifiedOwnerId;
@@ -295,6 +325,23 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   useEffect(()=>{if(visited)heading.current?.focus({preventScroll:true});},[current,visited]);
   useEffect(()=>{const handler=(event:KeyboardEvent)=>{if(event.key==="Escape"&&navigation.length>1&&!(event.target instanceof HTMLInputElement)&&!(event.target instanceof HTMLTextAreaElement)&&!document.querySelector("[data-nexus-review]")&&!document.querySelector("[data-testid='os-command-palette']"))back();};document.addEventListener("keydown",handler);return()=>document.removeEventListener("keydown",handler);},[navigation.length,back]);
   useEffect(()=>{
+   /** "/" focuses the dashboard search — GitHub/Notion/Grafana quick-search pattern.
+    * Guarded against dialogs, editable targets and chords so it never steals typing. */
+   const handler=(event:KeyboardEvent)=>{
+    if(event.key!=="/"||event.metaKey||event.ctrlKey||event.altKey||event.repeat||event.defaultPrevented)return;
+    const target=event.target;
+    if(target instanceof HTMLInputElement||target instanceof HTMLTextAreaElement||target instanceof HTMLSelectElement||(target instanceof HTMLElement&&target.isContentEditable))return;
+    if(document.querySelector("[role=\"dialog\"][aria-modal=\"true\"]")||document.querySelector("[data-testid='os-command-palette']")||document.querySelector("[data-nexus-review]"))return;
+    const input=document.querySelector<HTMLInputElement>(".nexus-search");
+    if(!input)return;
+    event.preventDefault();
+    input.focus();
+    input.select();
+   };
+   document.addEventListener("keydown",handler);
+   return()=>document.removeEventListener("keydown",handler);
+  },[]);
+  useEffect(()=>{
     const jump=(worldId:string)=>{if(!isNexusWorld(worldId))return;setNavigation(prev=>advanceNexusTrail(prev,["nexus",worldId]));setAnalysis(false);setQuery("");setVisited(true);};
     try{const queued=sessionStorage.getItem("adrian:nexus-jump-world");if(queued){sessionStorage.removeItem("adrian:nexus-jump-world");jump(queued);}}catch{/* storage unavailable */}
     const onJump=(e:Event)=>{const id=(e as CustomEvent<{worldId?:string}>).detail?.worldId;if(id)jump(id);};
@@ -343,7 +390,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
   </section>;
   return <section className="nexus-root" data-testid="command-nexus" data-world={current} data-contrast={highContrast?"high":"normal"} data-density={denseHud?"compact":"comfortable"}><div className="nexus-frame">
     <OsShellRail active="dashboard" />
-    <header className="nexus-header"><div className="nexus-heading"><div className="nexus-emblem"><RootIcon size={26} strokeWidth={1.8}/></div><div><div className="nexus-kicker">ADRIAN'S MIND OS / COMMAND NEXUS 3.0</div><h1 ref={heading} tabIndex={-1}>{isRoot?"Command Nexus":root.name+" World"}</h1><p className="nexus-muted">{isRoot?"Spatial topology, verified evidence & live scientific safety spine.":root.detail}</p></div></div><div className="nexus-head-status"><NexusIntegrityRing evidence={evidence}/><span className="nexus-status-pill" data-connected={watchMode==="connected"}><span className="nexus-live-dot"/>{updateLabel}</span><span className="nexus-small">{ownerId?"Private account view":identityRejected?"Account verification required":"Public development view"}</span>{commandPending&&<span className="nexus-status-pill" role="status"><span className="nexus-live-dot"/>Command pending</span>}{ownerId&&<span className="nexus-freshness" data-freshness={sourceUnavailable?"stale":freshness}>{sourceUnavailable?"Sources need review":busy?"Checking sources":snapshot?"Last check "+fmt(snapshot.checkedAt):"No verified snapshot"}</span>}</div></header>
+    <header className="nexus-header"><div className="nexus-heading"><div className="nexus-emblem"><RootIcon size={26} strokeWidth={1.8}/></div><div><div className="nexus-kicker">ADRIAN'S MIND OS / COMMAND NEXUS 3.0</div><h1 ref={heading} tabIndex={-1}>{isRoot?"Command Nexus":root.name+" World"}</h1><p className="nexus-muted">{isRoot?"Spatial topology, verified evidence & live scientific safety spine.":root.detail}</p></div></div><div className="nexus-head-status"><NexusIntegrityRing evidence={evidence}/><span className="nexus-status-pill" data-connected={watchMode==="connected"}><span className="nexus-live-dot"/>{updateLabel}</span>{attention.length>0&&<button type="button" className="nexus-status-pill nexus-attention-pill" data-testid="nexus-attention-pill" aria-label={attention.length+" loaded records need review. Filter the world directory to attention."} onClick={()=>{setFilter("attention");requestAnimationFrame(()=>{const panel=document.querySelector(".nexus-record-panel");if(panel instanceof HTMLElement)panel.scrollIntoView({block:"center"});});}}><CircleAlert size={13} aria-hidden="true"/>{attention.length} need review</button>}<span className="nexus-small">{ownerId?"Private account view":identityRejected?"Account verification required":"Public development view"}</span>{commandPending&&<span className="nexus-status-pill" role="status"><span className="nexus-live-dot"/>Command pending</span>}{ownerId&&<FreshnessTicker checkedAt={snapshot?.checkedAt??null} busy={busy} sourceUnavailable={sourceUnavailable} freshness={freshness}/>}</div></header>
     <div className="nexus-toolbar"><nav className="nexus-crumbs" aria-label="World navigation">{path.length>1&&<button type="button" className="nexus-back" onClick={back} data-testid="nexus-back"><ArrowLeft size={16}/> Back</button>}{path.map((id,i)=><span key={id}>{i>0?<span className="nexus-slash">/</span>:null}{i===path.length-1?<strong>{id==="nexus"?"Nexus":missing?"Record unavailable":root.name}</strong>:<button type="button" onClick={()=>navigate(id)}>{id==="nexus"?"Nexus":NEXUS_WORLDS.find(w=>w.id===id)?.name??records.find(r=>r.id===id)?.name??"Record"}</button>}</span>)}</nav>
       <label className="nexus-search-wrap"><Search size={16}/><input className="nexus-search" aria-label="Search worlds and records" placeholder="Search worlds, agents, tools…" maxLength={120} value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label="Clear search" onClick={()=>setQuery("")}>×</button>}</label>
       <div className="nexus-buttons nexus-toolbar-actions"><label className="nexus-select"><span className="sr-only">Filter by evidence</span><select aria-label="Filter by evidence" value={filter} onChange={e=>setFilter(e.target.value as NexusFilter)}><option value="all">All states</option><option value="attention">Attention</option><option value="active">Recorded active</option><option value="observed">Observed</option><option value="saved">Saved</option><option value="unknown">Unverified</option></select></label><button type="button" disabled={busy||fleet.refreshing} onClick={()=>{refresh();void fleet.refresh();if(ownerId)notion.refresh();}}><RefreshCw size={16}/>{busy||fleet.refreshing?"Checking…":"Refresh"}</button>{ownerId&&<div className="nxa-mode" role="group" aria-label="Dashboard mode"><button type="button" aria-pressed={!analysis&&!splitDeck} onClick={()=>{setAnalysis(false);setSplitDeck(false);}}><Network size={15}/> Spatial</button><button type="button" aria-pressed={splitDeck} onClick={()=>{setAnalysis(false);setSplitDeck(true);setExpanded(false);}}><Layers3 size={15}/> Split</button><button type="button" aria-pressed={analysis} onClick={()=>{setAnalysis(true);setSplitDeck(false);setExpanded(false);}}><ChartNoAxesCombined size={15}/> Analytics</button></div>}<button type="button" aria-pressed={!graphics} onClick={()=>{setAnalysis(false);setSplitDeck(false);setGraphics(v=>!v);}}>{graphics?<List size={16}/>:<Network size={16}/>} {graphics?"List mode":"3D mode"}</button><button type="button" aria-pressed={supportOpen} onClick={()=>{setExpanded(false);setSupportOpen(v=>!v);}}><Layers3 size={16}/> Panels</button>{graphics&&!analysis&&<button type="button" aria-pressed={expanded} onClick={()=>setExpanded(v=>!v)} title={expanded?"Restore panels":"Expand 3D scene"} aria-label={expanded?"Restore panels":"Expand 3D scene"}>{expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>}{ownerId&&<button type="button" className="nexus-stop" onClick={()=>{setExpanded(false);setSupportOpen(true);requestAnimationFrame(()=>{safetyRef.current?.scrollIntoView({block:"center"});safetyRef.current?.querySelector("button")?.focus({preventScroll:true});});}}><ShieldAlert size={16}/> Safety</button>}</div>
@@ -356,6 +403,7 @@ function NexusWorkspace({ownerId:verifiedOwnerId,localBridge,sessionEpoch}:{owne
     {(analysisFilter.provider||analysisFilter.project||analysisFilter.agent)&&<div className="nxa-filter-notice">Analytical entity filters are linked to the spatial scene. Global search can still find any authorized record. <button type="button" onClick={()=>setAnalysisFilter({...DEFAULT_ANALYSIS_FILTER,state:filter})}>Clear entity filters</button></div>}
     <div className="nexus-grid" data-expanded={expanded&&graphics&&!analysis} data-support={supportOpen} data-analysis={analysis} data-split={splitDeck}>
       <div className="nexus-main">
+        {!ownerId&&isRoot&&!query&&<PublicIntro/>}
         {query&&renderRecords()}
         {analysis&&ownerId?<NexusAnalyticsPanel input={analyticInput} preferredDimension={analysisDimension} onDimension={setAnalysisDimension} onFilter={f=>{setAnalysisFilter(f);setFilter(f.state as NexusFilter);}} onNavigate={navigate} onSpatial={()=>{setAnalysis(false);setSplitDeck(false);}}/>:splitDeck&&ownerId?<div className="nexus-split-deck">{graphics&&<NexusCanvas scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions} focusId={previewId} minimap={<NexusMinimap nodes={scene.nodes} currentWorld={current} onSelect={navigate}/>} inspector={preview&&preview.id!==current?<NexusInspectorDrawer node={preview} neighbors={previewRecords} pinned={favorites.includes(preview.id)} canPin={preview.kind==="world"} onClose={()=>setPreviewId(null)} onEnter={navigate} onTogglePin={toggleFavorite}/>:null}/>}<div className="nexus-split-analytics"><NexusAnalyticsPanel input={analyticInput} preferredDimension={analysisDimension} onDimension={setAnalysisDimension} onFilter={f=>{setAnalysisFilter(f);setFilter(f.state as NexusFilter);}} onNavigate={navigate} onSpatial={()=>setSplitDeck(false)}/></div></div>:graphics&&<NexusCanvas scene={visualScene} records={filteredRecords} world={current} onEnter={navigate} onPreview={setPreviewId} viewPositions={positions} focusId={previewId} minimap={<NexusMinimap nodes={scene.nodes} currentWorld={current} onSelect={navigate}/>} inspector={!analysis&&preview&&preview.id!==current?<NexusInspectorDrawer node={preview} neighbors={previewRecords} pinned={favorites.includes(preview.id)} canPin={preview.kind==="world"} onClose={()=>setPreviewId(null)} onEnter={navigate} onTogglePin={toggleFavorite}/>:null}/> }
         {!analysis&&<NexusTimeScrubber records={records} onCutoffChange={setTimeCutoff}/>}
