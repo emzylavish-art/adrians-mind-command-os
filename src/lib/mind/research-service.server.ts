@@ -52,7 +52,9 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
     try {
       if (init?.signal?.aborted || await haltIsOn(owner)) throw new Error("Research stopped before search dispatch.");
       dispatched = true;
-      const response = await fetch(url, init);
+      const timeoutSignal = AbortSignal.timeout(30_000);
+      const boundedSignal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+      const response = await fetch(url, { ...init, signal: boundedSignal });
       await settleResourceOperation(reservation, { outcome: response.ok ? "succeeded" : "unknown", requestId: response.headers.get("x-request-id") }).catch(() => {});
       return response;
     } catch (error) {

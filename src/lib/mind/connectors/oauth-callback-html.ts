@@ -12,6 +12,8 @@ export function escapeHtml(value: string): string {
 
 const CALLBACK_SECURITY_HEADERS: Record<string, string> = {
   "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "pragma": "no-cache",
   "x-content-type-options": "nosniff",
   "content-security-policy":
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",

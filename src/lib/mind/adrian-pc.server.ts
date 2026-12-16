@@ -167,6 +167,7 @@ export async function readScreenshotWithGrok(png: Buffer, apiKey: string, model 
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(45_000),
     });
   } catch {
     return "The screen was captured. The connected vision model could not be reached. Nothing was invented.";

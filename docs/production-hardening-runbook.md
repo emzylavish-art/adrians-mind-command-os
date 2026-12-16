@@ -1,8 +1,8 @@
 # Adrian's Mind OS — Production Hardening & Roadmap Execution Runbook
 
-Last updated: `2026-12-15` · Branch: `arena/53159b74-adrians-mind-command-os`
+Last updated: `2026-12-16` · Branch: `arena/53159b74-adrians-mind-command-os`
 
-This runbook records **exact remaining external/manual operations** that cannot be executed from a sandbox without production DB credentials, GitHub Security API permissions, or live third-party OAuth tokens — alongside the **verified live engineering work already completed in PR #129 and this wave**.
+This runbook records **exact remaining external/manual operations** that cannot be executed from a sandbox without production DB credentials, GitHub Security API permissions, or live third-party OAuth tokens — alongside the **verified engineering waves shipped in PRs #129, #130, #131, #132, and Cycle 2 hardening**.
 
 ---
 
@@ -13,6 +13,8 @@ The following additive migrations exist in `migrations/` and pass CI `migration-
 1. `migrations/0037_hosted_worker_heartbeat.sql`
 2. `migrations/0042_router_classifications.sql` *(unlocks live Conformal/ACI calibration & drift alerts over real traffic)*
 3. `migrations/0043_frontier_intelligence_index.sql` *(unlocks persistent graph edges, owner signal feedback & golden eval runs)*
+
+Repository-wide RLS audit (`migrations/*.sql`): **16 migration files enable RLS with `0` `CREATE POLICY` statements** (`0010`, `0013`, `0024`, `0025`, `0026`, `0027`, `0028`, `0029`, `0030`, `0031`, `0033`, `0034`, `0035`, `0037`, `0042`, `0043`). This is intentional default-deny against anonymous PostgREST/Supabase roles when server routes connect via a DB owner/service role; verify your production connection role and add explicit owner-scoped policies if any table is queried through a restricted role.
 
 ### Apply Command (run with production `DATABASE_URL`)
 ```bash
@@ -53,7 +55,8 @@ WHERE table_schema = 'public'
 
 ## 2. Dependabot Security Triage (52 Alerts on Default Branch)
 
-GitHub's push banner reported **52 open vulnerabilities** (`1 critical`, `15 high`, `26 moderate`, `10 low`) on `main`. The sandbox GitHub integration returns `HTTP 403` on `/dependabot/alerts`, so triage directly at:
+- **Lockfile status (`package-lock.json`):** `semver 6.3.1 → 6.3.2` (`GHSA-rfgr-cjwv-66j6`, moderate ReDoS) was patched in PR `#132` (`9190a7a`). `npm audit --package-lock-only` now reports **`0` vulnerabilities** and CI `dependency-audit-diagnostic` passes.
+- **GitHub Security banner:** Push output still reports **52 open alerts** (`1 critical`, `15 high`, `26 moderate`, `10 low`) on `main`. The sandbox GitHub integration returns `HTTP 403` on `/dependabot/alerts`, so verify whether those reflect non-npm manifests, older snapshot alerts, or ignored advisories directly at:
 `https://github.com/emzylavish-art/adrians-mind-command-os/security/dependabot`
 
 Recommended single-PR triage workflow:
