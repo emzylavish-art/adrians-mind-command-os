@@ -36,7 +36,7 @@ test("Build read aloud reports empty, truncated, and failed playback states", as
   }
   visit(file);
   assert.ok(node);
-  const code = ts.transpileModule(`const target = ${node.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const code = ts.transpileModule(`const props = {}; const target = ${node.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const notices = [];
   const utterances = [];
   const fakeWindow = { speechSynthesis: { cancel() {}, speak(item) { utterances.push(item); } }, dispatchEvent() {} };
