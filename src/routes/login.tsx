@@ -19,6 +19,7 @@ import {
   type LoginCallbackFailureKind,
   type LoginProviderId,
 } from "@/lib/auth/login-providers";
+import { resolveLoginEntryView } from "@/lib/auth/login-entry-state";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { SignInGuide } from "@/components/mind/first-steps";
 
@@ -217,18 +218,21 @@ function LoginEntry() {
     setRecoveryToken("");
     setPasswordRecovery(false);
   }} />;
-  if (session.isPending || authenticated || session.error) {
+  const entryView = resolveLoginEntryView({
+    isPending: session.isPending,
+    authenticated,
+    sessionError: session.error,
+  });
+  if (entryView !== "form") {
     return <main className="grid min-h-screen place-items-center bg-bg p-4"><AuthCard>
-      {session.error ? <><p role="alert">{session.error}</p>
-        <button className="min-h-11 underline" type="button" onClick={session.retry}>Retry account check</button>
-        <a href="/dashboard" className="block min-h-11 underline">Open account recovery</a></> :
-        authenticated ? <><AuthBrand title="Signed in" subtitle={search.error ? loginErrorBannerFromSearch(search.error) ?? "Your existing session is active." : "Opening your workspace…"} />
-          <a className="mt-3 block min-h-11 underline" href={next}>Continue to workspace</a></> :
-          <p role="status">Checking your account…</p>}
+      {entryView === "signed-in" ? <><AuthBrand title="Signed in" subtitle={search.error ? loginErrorBannerFromSearch(search.error) ?? "Your existing session is active." : "Opening your workspace…"} />
+        <a className="mt-3 block min-h-11 underline" href={next}>Continue to workspace</a></> :
+        <p role="status">Checking your account…</p>}
     </AuthCard></main>;
   }
   return <Login authenticatorChallenge={authenticatorChallenge} setAuthenticatorChallenge={setAuthenticatorChallenge}
-    openRecovery={recoveryConfigured ? () => setPasswordRecovery(true) : undefined} />;
+    openRecovery={recoveryConfigured ? () => setPasswordRecovery(true) : undefined}
+    sessionError={session.error} retrySession={session.retry} />;
 }
 
 function PasswordRecovery({ token, back }: { token: string; back: () => void }) {
@@ -278,10 +282,12 @@ function PasswordRecovery({ token, back }: { token: string; back: () => void }) 
   </AuthCard></main>;
 }
 
-function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery }: {
+function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery, sessionError, retrySession }: {
   authenticatorChallenge: boolean;
   setAuthenticatorChallenge: (pending: boolean) => void;
   openRecovery?: () => void;
+  sessionError?: string | null;
+  retrySession?: () => void;
 }) {
   const data = Route.useLoaderData();
   const search = Route.useSearch();
@@ -494,6 +500,16 @@ function Login({ authenticatorChallenge, setAuthenticatorChallenge, openRecovery
           title={mode === "sign-in" ? "Sign in" : "Create account"}
           subtitle="Grok, voice, REA, and the server copy run only for the signed-in owner."
         />
+        {sessionError ? (
+          <div role="status" className="mt-5 rounded-panel border border-line p-4 text-sm leading-relaxed text-muted">
+            <p className="font-medium text-fg">Previous session could not be verified</p>
+            <p className="mt-1.5">{sessionError} Start a fresh sign-in below.</p>
+            <div className="mt-3 flex flex-wrap gap-4">
+              <button className="min-h-11 underline" type="button" onClick={retrySession}>Retry account check</button>
+              <a href="/dashboard" className="min-h-11 underline">Open account recovery</a>
+            </div>
+          </div>
+        ) : null}
         <SignInGuide />
 
         {"checkFailed" in data ? (
