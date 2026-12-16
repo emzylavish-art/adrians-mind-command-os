@@ -143,13 +143,18 @@ export function rankHybridDocuments(
   };
 }
 
+const MAX_DUPLICATE_SCAN = 250;
+
 /** Find near-duplicate active memories so institutional truth stays crisp. */
 export function findNearDuplicateMemories(
   docs: readonly HybridDocument[],
   threshold = 0.72,
 ): Array<{ aId: string; bId: string; similarity: number }> {
   const safeThreshold = Number.isFinite(threshold) ? Math.max(0.4, Math.min(0.99, threshold)) : 0.72;
-  const tris = docs.map((d) => ({ id: d.id, map: trigramCounts(d.text) }));
+  const tris = docs
+    .slice(0, MAX_DUPLICATE_SCAN)
+    .map((d) => ({ id: d.id, map: trigramCounts(d.text) }))
+    .filter((entry) => entry.map.size > 0);
   const pairs: Array<{ aId: string; bId: string; similarity: number }> = [];
   for (let i = 0; i < tris.length; i++) {
     for (let j = i + 1; j < tris.length; j++) {
@@ -159,5 +164,7 @@ export function findNearDuplicateMemories(
       }
     }
   }
-  return pairs.sort((a, b) => b.similarity - a.similarity).slice(0, 25);
+  return pairs
+    .sort((a, b) => b.similarity - a.similarity || a.aId.localeCompare(b.aId) || a.bId.localeCompare(b.bId))
+    .slice(0, 25);
 }

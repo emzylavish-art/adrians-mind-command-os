@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { runMountedSpeak } from "../src/lib/mind/voice/speak-click.ts";
+import { runMountedSpeak, runSpeakOutputStage, persistSpeakVoiceEvidence } from "../src/lib/mind/voice/speak-click.ts";
 import { speakWithBrowser } from "../src/lib/mind/voice/stage-routing.ts";
 import { resolveVoiceMode } from "../src/lib/mind/voice/errors.ts";
 
@@ -54,7 +54,7 @@ function fixture(overrides = {}) {
     draftOwner: "owner-a", turnOwner: { current: "owner-a" }, wsRef: { current: { chats: [], halted: false } },
     voiceOutput: { current: { muted: false, volume: 0.35 } },
     setSpeaking: (value) => { state.speaking = value; }, setAvatarPresence: () => {},
-    runMountedSpeak,
+    runMountedSpeak, runSpeakOutputStage, persistSpeakVoiceEvidence,
     captureSpeakUtterance: async () => { calls.captures++; return { ok: true, audioBase64: "fixture", mime: "audio/webm" }; },
     previewPathPrefix: () => null, getBearerToken: () => null, sanitizeAudioFilename: () => "fixture.webm",
     fetch: async (_url, options) => { calls.transcriptions.push(JSON.parse(options.body)); return Response.json({ ok: true, text: "fixture question", provider: "OpenAI" }); },

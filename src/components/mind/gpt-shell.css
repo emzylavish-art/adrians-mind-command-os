@@ -122,12 +122,12 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
   .topbar > button[aria-label="Alerts"] {
     display: grid !important;
   }
-  .topbar > button[aria-label="Account menu"] {
+  .topbar > button[aria-label$=" account menu"] {
     display: flex !important;
     margin-left: auto !important;
     padding-inline: 0.35rem !important;
   }
-  .topbar > button[aria-label="Account menu"] span {
+  .topbar > button[aria-label$=" account menu"] span {
     display: none !important;
   }
   nav[aria-label="Primary"] {
@@ -3720,3 +3720,79 @@ html[data-theme="light"] .plugin-catalog .plugin-link:hover {
   box-shadow: 0 12px 25px rgb(42 34 68 / 10%), inset 0 1px 0 #fff;
 }
 
+
+/* Keep labelled More-menu actions readable; the icon-only toolbar rule must not
+   erase labels in this nested popover. */
+.main-stage .gpt-home form .composer-more__menu button,
+.main-stage .gpt-home form .composer-more__menu [role="menuitem"],
+.composer-more__menu button,
+.composer-more__menu [role="menuitem"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: .5rem !important;
+  width: auto !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
+  height: auto !important;
+  padding: .55rem .75rem !important;
+  overflow: visible !important;
+  color: var(--color-fg, #f4f4f5) !important;
+  font-size: .875rem !important;
+  line-height: 1.4 !important;
+  text-align: left;
+  white-space: normal;
+}
+
+/* The home composer previously hard-coded white SVGs, making controls disappear
+   on a light surface. Inherit the active theme's foreground instead. */
+.main-stage .gpt-home form .composer-toolbar button svg,
+.main-stage .gpt-home form button:not(.queue-add, .queue-view) svg {
+  color: var(--color-fg, #f4f4f5) !important;
+  stroke: currentColor !important;
+}
+html[data-theme="light"] .main-stage .gpt-home form .composer-toolbar button svg,
+html[data-theme="light"] .main-stage .gpt-home form button:not(.queue-add, .queue-view) svg {
+  color: #0f172a !important;
+  stroke: #0f172a !important;
+}
+
+/* Evidence-backed accessibility corrections from the isolated 1440/768/320px axe sweep. */
+html[data-theme="light"] body #root .shell button[aria-pressed="true"].bg-accent.text-accent-ink:not(#new-project-button) {
+  color: #111827 !important;
+  -webkit-text-fill-color: #111827 !important;
+  background-color: #e4e9f1 !important;
+}
+html[data-theme="light"] body #root .shell #new-project-button {
+  background-color: #5b46ac !important;
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+}
+html[data-theme="light"] body #root .shell select[aria-label="Work project"] {
+  color: #111827 !important;
+  -webkit-text-fill-color: #111827 !important;
+}
+html[data-theme="light"] body #root .shell button.text-muted:disabled {
+  color: #3f4652 !important;
+  -webkit-text-fill-color: #3f4652 !important;
+}
+html:not([data-theme="light"]) body #root .shell[data-view="files"] li > p.text-muted {
+  color: #a3aec2 !important;
+}
+html:not([data-theme="light"]) body #root .shell[data-view="research"] .mt-2.text-sm.text-muted {
+  color: #9aa6ba !important;
+}
+body #root .shell summary {
+  min-height: 44px;
+  padding-block: 10px;
+  display: flex;
+  align-items: center;
+}
+body #root .shell .topbar > button[aria-label="Speak"] {
+  min-width: 48px;
+  min-height: 48px;
+}
+body #root .shell[data-view="research"] select {
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+}

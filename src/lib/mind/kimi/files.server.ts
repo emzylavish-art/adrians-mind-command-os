@@ -15,7 +15,7 @@ const MAX_PATH = 1_000;
 const MAX_CONTENT = 1_000_000;
 const OPERATIONS = new Set(["list", "read", "write", "search", "rename", "delete"]);
 function json(body: unknown, status = 200) {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  return Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 async function ownerIdFromRequest(request: Request): Promise<string> {

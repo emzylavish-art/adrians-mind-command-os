@@ -41,6 +41,7 @@ export type SpeakRetryParams = {
   inputProvider?: string;
   answerProvider?: string;
   outputProvider?: string;
+  outputFallbackProvider?: "browser" | null;
   voiceStages?: VoiceStagesReceipt;
   projectId?: string | null;
   replyTarget?: { chatId: string; messageId: string };
@@ -201,6 +202,7 @@ export function snapshotSpeakRetryParams(input: {
   inputProvider?: string;
   answerProvider?: string;
   outputProvider?: string;
+  outputFallbackProvider?: "browser" | null;
   voiceStages?: VoiceStagesReceipt;
   projectId?: string | null;
   replyTarget?: { chatId: string; messageId: string };
@@ -224,6 +226,7 @@ export function snapshotSpeakRetryParams(input: {
     ...(typeof input.inputProvider === "string" ? { inputProvider: input.inputProvider } : {}),
     ...(typeof input.answerProvider === "string" ? { answerProvider: input.answerProvider } : {}),
     ...(typeof input.outputProvider === "string" ? { outputProvider: input.outputProvider } : {}),
+    ...(input.outputFallbackProvider === "browser" || input.outputFallbackProvider === null ? { outputFallbackProvider: input.outputFallbackProvider } : {}),
     ...(normalizeVoiceStagesReceipt(input.voiceStages) ? { voiceStages: normalizeVoiceStagesReceipt(input.voiceStages)! } : {}),
     ...(input.projectId === null || typeof input.projectId === "string" && input.projectId.length <= 160 ? { projectId: input.projectId } : {}),
     ...(input.replyTarget && typeof input.replyTarget.chatId === "string" && typeof input.replyTarget.messageId === "string" ? { replyTarget: { ...input.replyTarget } } : {}),

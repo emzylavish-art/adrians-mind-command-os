@@ -5,6 +5,7 @@
 import { createElement } from "react";
 import { VOICE_SIGN_IN_REQUIRED } from "./errors.ts";
 import { speakCanRetry } from "./speak-failures.ts";
+import { shouldUseBrowserSpeechFallback } from "./provider-selection.ts";
 import {
   classifySpeakFailure,
   runSpeakAction,
@@ -43,6 +44,20 @@ export async function withSessionTimeout<T>(work: () => Promise<T>, ms = SPEAK_S
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+
+
+export function persistSpeakVoiceEvidence(input: {
+  isOwnerCurrent: () => boolean;
+  persistReceipt: () => void;
+  target?: { chatId: string; messageId: string };
+  receipt: import("./stage-receipts.ts").VoiceStagesReceipt;
+  updateMessage: (target: { chatId: string; messageId: string }, receipt: import("./stage-receipts.ts").VoiceStagesReceipt) => void;
+}): void {
+  if (!input.isOwnerCurrent()) return;
+  try { input.persistReceipt(); } catch { /* Keep the in-memory message receipt when browser storage is unavailable. */ }
+  if (input.target) input.updateMessage(input.target, input.receipt);
 }
 
 export type SpeakPhase = "off" | "getting_session" | "listening" | "processing" | "speaking" | "error";
@@ -164,10 +179,68 @@ export function dismissSpeak(gen: SpeakGeneration, ui: SpeakUiState): SpeakUiSta
   };
 }
 
+export async function runSpeechOutputWithFallback<T>(input: {
+  primaryProvider: string;
+  fallbackProvider: "browser" | null | undefined;
+  freeOnly: boolean | (() => boolean);
+  aborted: boolean | (() => boolean);
+  primary: () => Promise<T>;
+  browserFallback: () => Promise<T>;
+}): Promise<{ result: T; usedFallback: boolean }> {
+  try {
+    return { result: await input.primary(), usedFallback: false };
+  } catch (cause) {
+    const freeOnly = typeof input.freeOnly === "function" ? input.freeOnly() : input.freeOnly;
+    const aborted = typeof input.aborted === "function" ? input.aborted() : input.aborted;
+    if (!shouldUseBrowserSpeechFallback({
+      primaryProvider: input.primaryProvider,
+      fallbackProvider: input.fallbackProvider,
+      freeOnly,
+      aborted,
+    })) throw cause;
+    return { result: await input.browserFallback(), usedFallback: true };
+  }
+}
+
+
+/** Run the selected speech provider and only use the explicitly enabled browser fallback. */
+export async function runSpeakOutputStage(input: {
+  primaryProvider: string;
+  fallbackProvider: "browser" | null | undefined;
+  freeOnly: () => boolean;
+  aborted: () => boolean;
+  primary: () => Promise<unknown>;
+  onPrimaryProvider: (provider: string) => void;
+  browserFallback: () => Promise<unknown>;
+}): Promise<unknown> {
+  const { result } = await runSpeechOutputWithFallback({
+    primaryProvider: input.primaryProvider,
+    fallbackProvider: input.fallbackProvider,
+    freeOnly: input.freeOnly,
+    aborted: input.aborted,
+    primary: async () => {
+      const response = await input.primary();
+      if (response && typeof response === "object" && "ok" in response && response.ok) {
+        const audio = "audio" in response && typeof response.audio === "string" ? response.audio.trim() : "";
+        if (!audio) return { ok: false, error: "The provider returned no audio. Nothing was played." };
+        if ("provider" in response && typeof response.provider === "string" && response.provider) input.onPrimaryProvider(response.provider);
+      }
+      return response;
+    },
+    browserFallback: input.browserFallback,
+  });
+  if (result && typeof result === "object" && "ok" in result && result.ok) return result;
+  const error = result && typeof result === "object" && "error" in result && typeof result.error === "string"
+    ? result.error
+    : "The selected speech provider did not return audio.";
+  throw new Error(error);
+}
+
 export type SpeakMountedInput = {
   inputProvider?: string;
   answerProvider?: string;
   outputProvider?: string;
+  outputFallbackProvider?: "browser" | null;
   text: string;
   messageId: string;
   voiceId: string;
@@ -181,13 +254,14 @@ export type SpeakMountedInput = {
 
 /** What command-app speak() runs. Failures go through classifySpeakFailure and reportFailure. */
 export async function runMountedSpeak(input: SpeakMountedInput): Promise<{ ok: boolean; params: SpeakRetryParams }> {
+  const outputFallbackProvider = input.outputFallbackProvider !== undefined ? input.outputFallbackProvider : input.replay?.outputFallbackProvider ?? null;
   const params = input.replay
-    ? snapshotSpeakRetryParams(input.replay)
+    ? snapshotSpeakRetryParams({ ...input.replay, outputFallbackProvider })
     : snapshotSpeakRetryParams({
         text: input.text,
         messageId: input.messageId,
         voiceId: input.voiceId,
-        inputProvider: input.inputProvider, answerProvider: input.answerProvider, outputProvider: input.outputProvider,
+        inputProvider: input.inputProvider, answerProvider: input.answerProvider, outputProvider: input.outputProvider, outputFallbackProvider,
         chatCommitted: input.text.length > 0,
         reply: input.text.length > 0 ? input.text : null,
       });

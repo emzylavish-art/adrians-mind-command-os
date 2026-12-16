@@ -30,10 +30,41 @@ docker run --rm -p 8080:8080 \
 - Default port: `8080`
 - Authentication: `Authorization: Bearer <token>`
 
-The transport returns JSON-RPC JSON responses and HTTP 202 for notifications. It is
+The transport returns JSON-RPC JSON responses and HTTP 202 for notifications. The remote client rejects HTTP redirects rather than forwarding bearer credentials to a potentially different host; configure the final HTTPS MCP endpoint directly. It is
 stateless and does not implement the optional GET/SSE stream or server-initiated
 notifications. Connect only MCP clients that support the JSON POST transport. Use
 TLS at the hosting platform/reverse proxy. Set a strong secret and rotate it if exposed.
+
+## Remote tool descriptor approval
+
+A server's explicit allowed_tools name list is not sufficient approval: a server can
+change a tool description or argument schema while keeping the same name. Every
+advertised descriptor is therefore fingerprinted using canonical JSON and SHA-256.
+The fingerprint covers the complete descriptor, including description, input/output
+schemas, annotations and metadata. A descriptor over 100 KB or with an invalid
+object input schema is rejected.
+
+1. Configure the final HTTPS endpoint and secret environment variables.
+2. Run python team/remote_mcp.py list --server n8n-mcp and review each tool's
+   complete descriptor and displayed fingerprint out of band.
+3. Only after human review, add the tool name to allowed_tools and copy its exact
+   64-character fingerprint into approved_tool_fingerprints in team/remote_mcp.json.
+4. Every call re-fetches tools/list and compares the current fingerprint with the
+   reviewed value before sending tools/call. A new, missing, or changed descriptor
+   is blocked. Reapproval requires another explicit review and a deliberate config
+   update; the client never auto-approves a changed tool.
+
+Example (replace the sample fingerprint only with the value produced by the reviewed
+endpoint):
+
+```json
+{
+  "allowed_tools": ["read_status"],
+  "approved_tool_fingerprints": {
+    "read_status": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
+```
 
 ## Deployment status
 

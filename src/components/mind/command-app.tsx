@@ -18,7 +18,7 @@ import { AppearanceSettings, KeyboardSettings, ModeInstructionsSettings, SendKey
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ComposerQueue } from "./chat-pane";
+import { ChatPane, ComposerQueue, StagedTextActions } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO } from "./chat-presentation";
@@ -28,8 +28,8 @@ import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
-import { retrieveProjectPassages } from "@/lib/mind/knowledge";
-import { effectiveContextPolicy } from "@/lib/mind/memory/context-policy";
+import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES, MAX_CHAT_MESSAGE_TEXT_CHARS, LONG_TEXT_PASTE_THRESHOLD, captureAndStageLongTextPaste, exportStagedLongText } from "@/lib/mind/knowledge";
+import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
 import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
 import { loadMindCopy, readExecutionControl } from "@/lib/mind/server";
@@ -170,7 +170,7 @@ import { sanitizeAudioFilename } from "@/lib/mind/voice/voice-input";
 import { captureSpeakUtterance } from "@/lib/mind/voice/capture-utterance";
 import { snapshotSpeakRetryParams, speakRetryLabel, type SpeakRetryParams } from "@/lib/mind/voice/speak-action";
 import { createVoiceStagesReceipt, recordVoiceStage, recordVoicePlayback, storeVoiceReceipt, type VoiceStagesReceipt } from "@/lib/mind/voice/stage-receipts";
-import { runMountedSpeak } from "@/lib/mind/voice/speak-click";
+import { runMountedSpeak, runSpeakOutputStage, persistSpeakVoiceEvidence } from "@/lib/mind/voice/speak-click";
 import { speakCanRetry } from "@/lib/mind/voice/speak-failures";
 import { interruptMessageSpeak } from "@/lib/mind/voice/speak-control";
 import { withSessionTimeout } from "@/lib/mind/voice/session-timeout";
@@ -249,8 +249,8 @@ import { explainRejectedImageFile } from "@/components/mind/media/accept-image-f
 import { imageDownloadName } from "@/lib/mind/media/chat-gallery";
 import { fileToDownscaledDataUrl } from "@/components/mind/media/downscale";
 import { historyTextForImages, parseImagineCommand, toImageAttachments, type ImageAttachment } from "@/lib/mind/media";
-import { haltFleet, enqueueRun, runDueSchedules, togglePin } from "@/lib/mind/fleet";
-import { tickFleet } from "@/lib/mind/fleet";
+import { haltFleet, enqueueRun, runDueSchedules, tickFleet, togglePin } from "@/lib/mind/fleet";
+import { queuePersistentChatTask } from "@/lib/mind/persistent-chat";
 import { createBotFromSpeech, parseCreateBot } from "@/lib/mind/speak-bot";
 import { interpretCommand, type CommandMode } from "@/lib/mind/intent";
 import { notionSearchIssue, retainActivity } from "@/lib/mind/connection-attention";
@@ -792,7 +792,7 @@ export function CommandApp() {
 function CommandSession({ account, accountPending }: { account: ReturnType<typeof useCurrentUserState>["user"]; accountPending: boolean }) {
   const preferenceStorage = useAccountPreferences();
   const profilePhoto = useAccountPhoto(account?.isDevFallback ? null : account?.id ?? null);
-  const accountPhotoUrl = profilePhoto.photo?.dataUrl ?? account?.profileImageUrl;
+  const accountPhotoUrl = profilePhoto.photo ? profilePhoto.photo.dataUrl : account?.profileImageUrl;
   const interfaceSettings = useInterfaceSettings();
   const [dictationPrefs, setDictationPrefs] = useState(defaultVoicePreferences);
   const dictationPrefsRef = useRef(dictationPrefs);
@@ -4076,8 +4076,8 @@ ${message.content}`;
     });
     const attached = file ? `\n\nAttached file ${file.name}:\n${file.text}` : "";
     const full = `${text || (images.length ? "Describe the attached image." : "")}${attached}`;
-    if (full.length > 8000) {
-      setError("The message and attached text exceed the 8,000-character limit. Shorten them before sending.");
+    if (full.length > MAX_CHAT_MESSAGE_TEXT_CHARS) {
+      setError(`The message and attached text exceed the ${MAX_CHAT_MESSAGE_TEXT_CHARS.toLocaleString()}-character safe limit. The original draft remains available.`);
       return;
     }
     setDraft("");
@@ -4421,8 +4421,16 @@ ${message.content}`;
     }
     const attached = file ? `\n\nAttached file ${file.name}:\n${file.text}` : "";
     const full = `${text || (images.length ? "Describe the attached image." : "Read the attached file.")}${attached}`;
-    if (full.length > 8000) {
-      setError("The message and attached text exceed the 8,000-character limit. Shorten them before sending.");
+    if (active.persistentMode?.enabled) {
+      if (!active.agentId || active.temporary || active.archived) { setError("Persistent Mode requires an active saved bot chat."); return; }
+      if (file || images.length) { setError("Persistent tasks currently accept text only. Turn Persistent Mode off to send attachments."); return; }
+      if (!full.trim()) return;
+      const queued = queuePersistentChatTask(wsRef.current, active, full);
+      if (!queued.ok) { setError(queued.error); return; }
+      setWs(queued.workspace); setDraft(""); setStaged(null); setPendingImages([]); setNotice(`Persistent task queued: ${queued.runId}. Open Runs to monitor it.`); return;
+    }
+    if (full.length > MAX_CHAT_MESSAGE_TEXT_CHARS) {
+      setError(`The message and attached text exceed the ${MAX_CHAT_MESSAGE_TEXT_CHARS.toLocaleString()}-character safe limit. The original draft remains available.`);
       return;
     }
     setDraft("");
@@ -5530,6 +5538,7 @@ ${message.content}`;
     const stages = loadVoiceStages(preferenceStorage);
     const inputProvider = replay?.inputProvider ?? stages.inputProvider;
     const outputProvider = replay?.outputProvider ?? (browserReadAloud ? "browser" : stages.outputProvider);
+    const outputFallbackProvider = outputProvider === "browser" ? null : replay && "outputFallbackProvider" in replay ? replay.outputFallbackProvider ?? null : stages.outputFallbackProvider;
     if (currentFreeOnly.current && (!(text || replay?.reply) || outputProvider !== "browser")) { setError("Free-only mode is on. Cloud voice requires a billable provider. Browser dictation is still available when supported."); return { ok: false as const, error: "Free-only mode is on. Cloud voice requires a billable provider. Browser dictation is still available when supported." }; }
     interruptSpeakPlayback();
     const generation = ++speakGenRef.current;
@@ -5545,6 +5554,7 @@ ${message.content}`;
     const stageRecovery: { retry: (() => void) | null } = { retry: null };
     let spokeProvider = "";
     let browserReply = outputProvider === "browser" ? replay?.reply ?? "" : "";
+    let browserFallbackActive = false;
     let muted = false;
     const current = () => generation === speakGenRef.current && !abort.signal.aborted && turnOwner.current === draftOwner && !wsRef.current.halted;
     if (!speakStageOpenRef.current) {
@@ -5559,23 +5569,19 @@ ${message.content}`;
     let replyTarget = originalTarget;
     const previousReceipt = originalTarget ? wsRef.current.chats.find((chat) => chat.id === originalTarget.chatId)?.messages.find((message) => message.id === originalTarget.messageId)?.voiceStages : undefined;
     const voiceProjectId = replay && "projectId" in replay ? replay.projectId : wsRef.current.chats.find((chat) => chat.id === (originalTarget?.chatId ?? activeId))?.projectId ?? null;
-    const attempt = replay ?? snapshotSpeakRetryParams({ projectId: voiceProjectId, text, messageId, voiceId, inputProvider, outputProvider, answerProvider, chatCommitted: text.length > 0, reply: text.length > 0 ? text : null });
+    const attempt = replay ?? snapshotSpeakRetryParams({ projectId: voiceProjectId, text, messageId, voiceId, inputProvider, outputProvider, outputFallbackProvider, answerProvider, chatCommitted: text.length > 0, reply: text.length > 0 ? text : null });
     const newVoiceReceipt = createVoiceStagesReceipt({ operationId: attempt.correlationId, inputProvider, answerProvider, outputProvider, readAloud: text.length > 0 });
     let voiceReceipt: VoiceStagesReceipt = replay?.voiceStages ?? (previousReceipt && text ? { ...newVoiceReceipt, input: previousReceipt.input, answer: previousReceipt.answer } : newVoiceReceipt);
-    const persistVoiceEvidence = () => {
-      if (turnOwner.current !== draftOwner) return;
-      try { storeVoiceReceipt(preferenceStorage, voiceReceipt); window.dispatchEvent(new Event("adrian-voice-receipts-change")); } catch { /* The saved message still carries its receipt when browser preferences are unavailable. */ }
-      const target = replyTarget;
-      if (!target) return;
-      const receipt = voiceReceipt;
-      setWs((current) => ({ ...current, chats: current.chats.map((chat) => chat.id === target.chatId ? { ...chat, messages: chat.messages.map((message) => message.id === target.messageId ? { ...message, voiceStages: receipt } : message) } : chat) }));
-    };
+    const persistVoiceEvidence = () => persistSpeakVoiceEvidence({
+      isOwnerCurrent: () => turnOwner.current === draftOwner, persistReceipt: () => { storeVoiceReceipt(preferenceStorage, voiceReceipt); window.dispatchEvent(new Event("adrian-voice-receipts-change")); },
+      target: replyTarget, receipt: voiceReceipt, updateMessage: (target, receipt) => setWs((current) => ({ ...current, chats: current.chats.map((chat) => chat.id === target.chatId ? { ...chat, messages: chat.messages.map((message) => message.id === target.messageId ? { ...message, voiceStages: receipt } : message) } : chat) })),
+    });
     const observedStage = async <T extends { ok?: boolean; provider?: unknown; model?: unknown; requestId?: unknown }>(stage: "input" | "answer" | "output", action: () => Promise<T>): Promise<T> => {
       try { const result = await action(); voiceReceipt = recordVoiceStage(voiceReceipt, stage, { ...result, ok: result.ok === true }); persistVoiceEvidence(); return result; }
       catch (cause) { voiceReceipt = recordVoiceStage(voiceReceipt, stage, { ok: false }); persistVoiceEvidence(); throw cause; }
     };
     const mounted = await runMountedSpeak({
-      inputProvider, outputProvider, answerProvider,
+      inputProvider, outputProvider, outputFallbackProvider, answerProvider,
       text,
       messageId,
       voiceId,
@@ -5628,18 +5634,28 @@ ${message.content}`;
           }
           return result;
         }),
-        synthesize: (reply, voice) => {
-          if (voiceOutput.current.muted || !voiceOutput.current.volume) { muted = true; return Promise.resolve({ ok: true, audio: "muted" }); }
-          if (outputProvider === "browser") { browserReply = reply; return Promise.resolve({ ok: true, audio: "browser-speech" }); }
-          return observedStage("output", async () => {
-          noteSpokenText(reply);
-          const spoken = await speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
-          if (spoken && typeof spoken === "object" && "ok" in spoken && spoken.ok) {
-            const audio = "audio" in spoken && typeof spoken.audio === "string" ? spoken.audio.trim() : "";
-            if (!audio) return { ok: false, error: "The provider returned no audio. Nothing was played." };
-            if ("provider" in spoken && typeof spoken.provider === "string" && spoken.provider) spokeProvider = spoken.provider;
-          }
-          return spoken;
+        synthesize: async (reply, voice) => {
+          if (voiceOutput.current.muted || !voiceOutput.current.volume) { muted = true; return { ok: true, audio: "muted" }; }
+          if (outputProvider === "browser") { spokeProvider = "Browser speech"; browserReply = reply; return { ok: true, audio: "browser-speech" }; }
+          return runSpeakOutputStage({
+            primaryProvider: outputProvider,
+            fallbackProvider: outputFallbackProvider,
+            freeOnly: () => currentFreeOnly.current,
+            aborted: () => abort.signal.aborted || !current(),
+            primary: () => observedStage("output", async () => {
+              noteSpokenText(reply);
+              return speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
+            }),
+            onPrimaryProvider: (provider) => { spokeProvider = provider; },
+            browserFallback: async () => {
+              browserFallbackActive = true;
+              spokeProvider = "Browser speech fallback";
+              browserReply = reply;
+              voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
+              persistVoiceEvidence();
+              setNotice("The selected speech provider failed. Using your enabled browser speech fallback for this reply.");
+              return { ok: true, audio: "browser-speech-fallback" };
+            },
           });
         },
         play: async (audio) => {
@@ -5651,7 +5667,7 @@ ${message.content}`;
           if (captureBusy()) throw Error("Microphone in use. The reply is available as text.");
           const resumeMicrophone = voiceSession.current?.pauseForReadAloud();
           try {
-            if (outputProvider === "browser") {
+            if (outputProvider === "browser" || browserFallbackActive) {
               const playback = new AbortController();
               browserPlaybackAbort.current = playback;
               const stop = () => playback.abort();
@@ -5661,7 +5677,7 @@ ${message.content}`;
                 if (current()) {
                   voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
                   voiceReceipt = recordVoicePlayback(voiceReceipt, "played");
-                  setNotice("Browser speech finished playing the reply.");
+                  setNotice(browserFallbackActive ? "Browser speech fallback finished playing the reply." : "Browser speech finished playing the reply.");
                 }
               } catch (cause) {
                 voiceReceipt = recordVoicePlayback(voiceReceipt, playback.signal.aborted ? "interrupted" : "failed");
@@ -7055,7 +7071,7 @@ ${message.content}`;
         </div>
       </aside>
 
-      <WorkspaceDivider collapsed={railCollapsed} />
+      <div role="region" aria-label="Workspace layout controls" className="contents"><WorkspaceDivider collapsed={railCollapsed} /></div>
       <main ref={pinMainColumn} className="main-stage page-enter flex min-h-0 min-w-0 flex-1 flex-col" inert={navOpen}>
         <h1 className="sr-only">Adrian’s Mind OS</h1>
         <header className="topbar flex flex-nowrap items-center gap-2 px-3 py-3 md:gap-3 md:px-5" ref={(node) => { if (view !== "chat" && view !== "command") node?.style.setProperty("overflow", "visible", "important"); else node?.style.removeProperty("overflow"); }}>
@@ -7370,9 +7386,10 @@ ${message.content}`;
           <button
             type="button"
             className="flex h-11 min-h-11 items-center gap-2 rounded-full border border-line px-2"
-            aria-label={`Account menu for ${accountLabel}`}
             aria-expanded={accountOpen}
+            aria-label={`Account menu for ${accountLabel}`}
             aria-controls="account-panel"
+            aria-haspopup="dialog"
             onClick={(event) => {
               const next = !accountOpen;
               closeMenus("account");
@@ -7380,7 +7397,7 @@ ${message.content}`;
               setAccountOpen(next);
             }}
           >
-            {accountPhotoUrl ? <img src={accountPhotoUrl} alt="" width={32} height={32} className="size-8 rounded-full object-cover" /> : <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-surface-2 font-semibold">{accountLabel.slice(0, 1).toUpperCase()}</span>}
+            {accountPhotoUrl ? <img src={accountPhotoUrl} alt="" width={32} height={32} className="size-8 rounded-full object-cover" /> : <span aria-hidden="true" data-account-initial={accountLabel.slice(0, 1).toUpperCase()} className="grid size-8 place-items-center rounded-full bg-surface-2 font-semibold"></span>}
             <span className="hidden max-w-32 truncate text-sm md:inline">{accountLabel}</span>
           </button>
         </header>
@@ -7700,6 +7717,10 @@ ${message.content}`;
                   <textarea
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
+                    onPaste={(event) => {
+                      const pasted = event.clipboardData?.getData("text/plain") ?? "";
+                      if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && captureAndStageLongTextPaste(pasted, staged, (file) => setStaged(file), setError, setNotice)) event.preventDefault();
+                    }}
                     onKeyDown={(event) => {
                       if (submitOnKey(event.nativeEvent, interfaceSettings.prefs.sendKey)) {
                         event.preventDefault();
@@ -7721,9 +7742,7 @@ ${message.content}`;
                   {notice ? (
                     <p className="composer-notice attachment-feedback mt-2 text-sm text-muted" role="status" data-testid="composer-notice">{presentVoiceCopy(notice)}</p>
                   ) : null}
-                  {staged && (
-                    <div className="attachment-feedback flex flex-wrap items-center gap-2 text-xs text-muted"><span>Attached: {staged.name}</span><button type="button" className="min-h-11 text-accent" onClick={() => { setStaged(null); setNotice(null); }}>Remove attachment</button></div>
-                  )}
+                  {staged && <StagedTextActions name={staged.name} label="Attached:" onExport={(format) => void exportStagedLongText(staged, format, setError, setNotice)} onRemove={() => { setStaged(null); setNotice(null); }} />}
                   <div className="composer-toolbar mt-2 flex flex-wrap items-center gap-2">
                     <ComposerMore testId="home-composer-more-menu" onOpen={() => { setContextOpen(false); setToolsOpen(false); }}>
                         <MenuCluster label="Files">
@@ -8055,6 +8074,8 @@ ${message.content}`;
                 if (!open) chatSettingsTrigger.current?.focus({ preventScroll: true });
               }}
               active={active}
+              persistentMode={active?.persistentMode ?? { enabled: false, durationHours: 2, checkInMinutes: 30, maxModelCalls: 4 }}
+              onPersistentModeChange={(next) => { if (active) setWs(prev => ({ ...prev, chats: prev.chats.map(chat => chat.id === active.id ? { ...chat, persistentMode: next } : chat) })); }}
               chats={ws.chats}
               personalityId={active?.personalityId ?? "assistant"}
               onPersonalityChange={(personalityId) => { if (active) setWs((prev) => updateChatPersonality(prev, active.id, personalityId)); }}
@@ -8093,6 +8114,9 @@ ${message.content}`;
               onRegenerate={regenerate}
               onRetry={retryLast}
               onExport={exportActive}
+              onExportStaged={(format) => void exportStagedLongText(staged, format, setError, setNotice)}
+              onRemoveStaged={() => { setStaged(null); setNotice(null); setError(null); }}
+              onCaptureLongTextPaste={(text) => captureAndStageLongTextPaste(text, staged, (file) => setStaged(file), setError, setNotice)}
               onDelete={() => {
                 if (!active) return;
                 requestProtected("delete", `delete-chat:${active.id}`, `Delete “${active.title}”`, "The transcript is removed. Saved notes stay until you delete them.", "Approve delete", () => {
@@ -9209,7 +9233,7 @@ ${message.content}`;
                   { id: "build", label: "Build", detail: "Adrian Build workspace. A task edits files only when a hosted worker is configured or a paired computer is connected.", mark: "/brand/marks/build.png", open: () => setView("build") },
                   { id: "explore", label: "Explore", detail: "Filter local templates, save one, then open it in Chat.", mark: "/brand/marks/explore.png", open: () => window.location.assign("/explore") },
                   { id: "dashboard", label: "Dashboard", detail: "Opens the workspace map inside this app.", mark: "/brand/marks/activity.png", open: () => setView("dashboard") },
-                  { id: "research", label: "Research", detail: "Opens the free-first research website.", mark: "/brand/marks/research.png", open: () => window.location.assign("/research") },
+                  { id: "research-website", label: "Research website", detail: "Opens the free-first research website.", mark: "/brand/marks/research.png", open: () => window.location.assign("/research") },
                   { id: "social", label: "Adrian Social", detail: "Open accounts, drafts, and service controls.", mark: "/apps/social/assets/mark.jpg", open: openSocial },
                   { id: "gpt-wrapper", label: "GPT wrapper", detail: "Check the signed-in browser bridge and its reported model.", mark: "/brand/marks/gpt-wrapper.svg", open: () => window.location.assign("/gpt-wrapper") },
                   ].filter((item) => helpQuery.toLowerCase().trim().split(/\s+/).every((word) => `${item.label} ${item.detail}`.toLowerCase().includes(word)));

@@ -1,24 +1,66 @@
 export const OPEN_COMMAND_PALETTE_EVENT = "adrian:open-command-palette";
 export const NEXUS_JUMP_EVENT = "adrian:nexus-jump";
 export const FRONTIER_TAB_EVENT = "adrian:frontier-tab";
+export const OS_THEME_EVENT = "adrian:os-theme-change";
 
 export type OsThemeMode = "obsidian" | "graphite" | "daylight";
-const THEME_KEY = "adrian:os-theme";
+export const OS_THEME_KEY = "adrian:os-theme";
+export const OS_CONTRAST_KEY = "adrian:os-contrast";
+export const OS_MOTION_KEY = "adrian:os-motion";
+
+export function applyOsContrast(mode: "high" | "normal"): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.adrianContrast = mode;
+  try {
+    localStorage.setItem(OS_CONTRAST_KEY, mode);
+  } catch {
+    // storage unavailable
+  }
+}
+
+export function applyOsMotion(mode: "reduce" | "auto"): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.adrianMotion = mode;
+  try {
+    localStorage.setItem(OS_MOTION_KEY, mode);
+  } catch {
+    // storage unavailable
+  }
+}
+
+export function hydrateOsAccessibility(): void {
+  if (typeof document === "undefined") return;
+  try {
+    const contrast = localStorage.getItem(OS_CONTRAST_KEY);
+    if (contrast === "high" || contrast === "normal") {
+      document.documentElement.dataset.adrianContrast = contrast;
+    }
+    const motion = localStorage.getItem(OS_MOTION_KEY);
+    if (motion === "reduce" || motion === "auto") {
+      document.documentElement.dataset.adrianMotion = motion;
+    }
+  } catch {
+    // storage unavailable
+  }
+}
 
 export function applyOsTheme(theme: OsThemeMode): void {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.adrianTheme = theme;
   try {
-    localStorage.setItem(THEME_KEY, theme);
+    localStorage.setItem(OS_THEME_KEY, theme);
   } catch {
     // storage unavailable
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(OS_THEME_EVENT, { detail: { theme } }));
   }
 }
 
 export function readOsTheme(): OsThemeMode {
   if (typeof document === "undefined") return "obsidian";
   try {
-    const saved = localStorage.getItem(THEME_KEY);
+    const saved = localStorage.getItem(OS_THEME_KEY);
     if (saved === "graphite" || saved === "daylight" || saved === "obsidian") return saved;
   } catch {
     // storage unavailable

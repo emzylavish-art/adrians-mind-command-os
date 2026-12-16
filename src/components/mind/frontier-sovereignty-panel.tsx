@@ -27,6 +27,11 @@ export function FrontierSovereigntyPanel({ ws, ownerId }: Props) {
     } catch {
       // storage unavailable
     }
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
   }, [lockKey]);
 
   const toggleProjectLock = (id: string) => {
@@ -90,7 +95,7 @@ export function FrontierSovereigntyPanel({ ws, ownerId }: Props) {
   };
 
   return (
-    <section role="tabpanel" aria-label="Privacy, Daily Brief and Data Sovereignty" className="space-y-4">
+    <div aria-label="Privacy, Daily Brief and Data Sovereignty" className="space-y-4">
       {/* Daily Command Brief + Audio Brief */}
       <article className="os-glass-card p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -98,14 +103,33 @@ export function FrontierSovereigntyPanel({ ws, ownerId }: Props) {
             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-300">Evidence-Grounded Audio &amp; Text Brief</p>
             <h2 className="text-base font-bold">Daily Command Brief</h2>
           </div>
-          <button
-            type="button"
-            onClick={toggleSpeak}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200"
-          >
-            {speaking ? <Square size={12} /> : <Volume2 size={13} />}
-            {speaking ? "Stop audio" : "Play brief (local TTS)"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const md = `# Adrian's Mind OS — Daily Command Brief (${new Date().toISOString().slice(0, 10)})\n\n${briefText}\n\n- Open tasks: ${openTasks}\n- Active/queued runs: ${activeRuns}\n- Contradictions: ${contradictions.length}\n- Local-Only locks: ${lockedIds.length}\n`;
+                const blob = new Blob([md], { type: "text/markdown" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `adrian-daily-brief-${new Date().toISOString().slice(0, 10)}.md`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              data-testid="brief-download-md"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-line px-3 text-xs font-medium hover:border-emerald-400/50"
+            >
+              <Download size={12} /> Download MD
+            </button>
+            <button
+              type="button"
+              onClick={toggleSpeak}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200"
+            >
+              {speaking ? <Square size={12} /> : <Volume2 size={13} />}
+              {speaking ? "Stop audio" : "Play brief (local TTS)"}
+            </button>
+          </div>
         </div>
         <p className="text-sm text-fg/90 leading-relaxed">{briefText}</p>
         <div className="grid gap-2 sm:grid-cols-4 text-xs">
@@ -236,6 +260,6 @@ export function FrontierSovereigntyPanel({ ws, ownerId }: Props) {
           {backupStatus && <p className="text-xs text-emerald-300" role="status">{backupStatus}</p>}
         </article>
       </div>
-    </section>
+    </div>
   );
 }

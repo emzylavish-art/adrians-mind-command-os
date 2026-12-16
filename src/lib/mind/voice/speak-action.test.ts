@@ -70,6 +70,17 @@ describe("runSpeakAction retry", () => {
     assert.equal(retry.params.transcript, "weather please");
   });
 
+  it("preserves the opt-in output fallback in the exact retry snapshot", () => {
+    const snapshot = snapshotSpeakRetryParams({ text: "saved reply", outputProvider: "openai", outputFallbackProvider: "browser", chatCommitted: true, reply: "saved reply" });
+    assert.equal(snapshot.outputFallbackProvider, "browser");
+    assert.equal(snapshotSpeakRetryParams(snapshot).outputFallbackProvider, "browser");
+  });
+
+  it("preserves an explicit no-fallback choice in the retry snapshot", () => {
+    const snapshot = snapshotSpeakRetryParams({ text: "saved reply", outputProvider: "openai", outputFallbackProvider: null, chatCommitted: true, reply: "saved reply" });
+    assert.equal(snapshot.outputFallbackProvider, null);
+  });
+
   it("does not replay an ambiguous input result or thrown input failure", async () => {
     for (const throws of [false, true]) {
       let transcribes = 0;

@@ -27,6 +27,11 @@ def make_handler(token, manifest, oauth=None):
     class MCPHandler(BaseHTTPRequestHandler):
         server_version = "MindCommandMCP/0.1"
 
+        def setup(self):
+            super().setup()
+            # Bound slow/incomplete request bodies so clients cannot pin a worker thread.
+            self.connection.settimeout(15)
+
         def _send(self, status, payload=None, content_type="application/json", headers=None):
             body = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
             self.send_response(status)
@@ -81,15 +86,31 @@ def make_handler(token, manifest, oauth=None):
         def _form_body(self):
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/x-www-form-urlencoded":
+                self.close_connection = True
                 self._send(415, {"error": "Content-Type must be application/x-www-form-urlencoded."})
                 return None
+            content_lengths = self.headers.get_all("Content-Length", [])
+            if self.headers.get("Transfer-Encoding") is not None:
+                self.close_connection = True
+                self._send(400, {"error": "Transfer-Encoding is not supported."})
+                return
+            if len(content_lengths) > 1 or any("," in value for value in content_lengths):
+                self.close_connection = True
+                self._send(400, {"error": "Multiple Content-Length headers are not allowed."})
+                return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 1 or length > MAX_BODY_BYTES:
                     raise ValueError("Invalid form body length.")
-                raw = self.rfile.read(length).decode("utf-8")
+                raw_body = self.rfile.read(length)
+                if len(raw_body) != length:
+                    self.close_connection = True
+                    self._send(400, {"error": "invalid_request", "error_description": "Incomplete form body."})
+                    return None
+                raw = raw_body.decode("utf-8")
                 return {key: values[-1] for key, values in parse_qs(raw, keep_blank_values=True).items()}
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, UnicodeDecodeError, TimeoutError, OSError):
+                self.close_connection = True
                 self._send(400, {"error": "invalid_request", "error_description": "Invalid form body."})
                 return None
 
@@ -112,6 +133,7 @@ def make_handler(token, manifest, oauth=None):
                 self._send(200, {})
                 return
             if path != "/mcp":
+                self.close_connection = True
                 self._send(404, {"error": "Not found."})
                 return
             auth = self.headers.get("Authorization", "")
@@ -124,23 +146,44 @@ def make_handler(token, manifest, oauth=None):
                 except OAuthError:
                     authorized = False
             if not authorized:
+                self.close_connection = True
                 self._send(401, {"error": "Unauthorized."}, headers={"WWW-Authenticate": 'Bearer realm="mind-mcp"'})
+                return
+            content_lengths = self.headers.get_all("Content-Length", [])
+            if self.headers.get("Transfer-Encoding") is not None:
+                self.close_connection = True
+                self._send(400, {"error": "Transfer-Encoding is not supported."})
+                return
+            if len(content_lengths) > 1 or any("," in value for value in content_lengths):
+                self.close_connection = True
+                self._send(400, {"error": "Multiple Content-Length headers are not allowed."})
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
+                self.close_connection = True
                 self._send(400, {"error": "Invalid Content-Length."})
                 return
             if length < 1 or length > MAX_BODY_BYTES:
+                self.close_connection = True
                 self._send(413 if length > MAX_BODY_BYTES else 400,
                            {"error": "Request body must be 1..1000000 bytes."})
                 return
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json":
+                self.close_connection = True
                 self._send(415, {"error": "Content-Type must be application/json."})
                 return
             try:
-                message = json.loads(self.rfile.read(length))
+                try:
+                    raw_body = self.rfile.read(length)
+                except (TimeoutError, OSError):
+                    self.close_connection = True
+                    return
+                if len(raw_body) != length:
+                    self.close_connection = True
+                    return
+                message = json.loads(raw_body)
                 validate_jsonrpc(message)
                 response = handle(message, manifest)
             except json.JSONDecodeError as exc:
@@ -163,19 +206,34 @@ def make_handler(token, manifest, oauth=None):
     return MCPHandler
 
 
+def create_oauth_manager_from_env():
+    """Build OAuth only for local development; production needs durable shared state."""
+    issuer = os.environ.get("MCP_OAUTH_ISSUER", "")
+    if not issuer:
+        return None
+    if os.environ.get("MCP_ENV") != "development":
+        raise RuntimeError(
+            "The bundled OAuthManager stores grants in process memory and is development-only. "
+            "Use the durable KV-backed OAuth Worker or configure MCP_AUTH_TOKEN."
+        )
+    manager = OAuthManager(
+        issuer,
+        audience=os.environ.get("MCP_OAUTH_AUDIENCE"),
+        secret=os.environ.get("MCP_OAUTH_SECRET"),
+    )
+    client_id = os.environ.get("MCP_OAUTH_CLIENT_ID", "")
+    redirect_uris = [uri for uri in os.environ.get("MCP_OAUTH_REDIRECT_URIS", "").split(",") if uri]
+    if client_id and redirect_uris:
+        manager.register_client(client_id, redirect_uris)
+    return manager
+
+
 def main():
     token = os.environ.get("MCP_AUTH_TOKEN", "")
     manifest = runner.load_manifest()
     host = os.environ.get("MCP_HOST", "0.0.0.0")
     port = int(os.environ.get("MCP_PORT", "8080"))
-    oauth = None
-    issuer = os.environ.get("MCP_OAUTH_ISSUER", "")
-    if issuer:
-        oauth = OAuthManager(issuer, audience=os.environ.get("MCP_OAUTH_AUDIENCE"), secret=os.environ.get("MCP_OAUTH_SECRET"))
-        client_id = os.environ.get("MCP_OAUTH_CLIENT_ID", "")
-        redirect_uris = [uri for uri in os.environ.get("MCP_OAUTH_REDIRECT_URIS", "").split(",") if uri]
-        if client_id and redirect_uris:
-            oauth.register_client(client_id, redirect_uris)
+    oauth = create_oauth_manager_from_env()
     handler = make_handler(token, manifest, oauth=oauth)
     server = ThreadingHTTPServer((host, port), handler)
     try:

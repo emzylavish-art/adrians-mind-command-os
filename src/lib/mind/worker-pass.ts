@@ -3,8 +3,10 @@ import { haltFleet, runDueSchedules, scheduleOwnerId, tickFleet, type AgentRun, 
 import { clockZone } from "./schedule-clock.ts";
 import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
-import { updateOwnerWorkspace } from "./store.ts";
+import { readSnapshot, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
+import { runFleetModelStepForUser } from "./fleet-model.server.ts";
 import type { AuditEntry } from "./types.ts";
+import { normalizeWorkspace } from "./workspace.ts";
 
 export type WorkerPass = {
   owners: number; ran: number; skipped: number; failed: number; recovered: number;
@@ -173,6 +175,114 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
     summary.ran += result.ran;
     summary.failed += result.failed;
     for (const outcome of Object.keys(admission) as ScheduleAdmissionOutcome[]) admission[outcome] += result.admission[outcome];
+  }
+  return summary;
+}
+
+
+export type PersistentWorkerPass = WorkerPass & { modelsDispatched: number; checkInsDue: number; expired: number };
+
+/**
+ * Hosted persistent-run pass. Only explicitly opted-in runs are considered.
+ * Local workspace tools may advance; model steps require an exact owner grant
+ * and are restricted to verified free pricing. Browser/mail actions are never
+ * dispatched by this worker.
+ */
+export async function runPersistentAgentPass(sql: Sql, now: string, workerId: string, readStop = readHaltState): Promise<PersistentWorkerPass> {
+  if (!sql.transaction) throw new Error("Persistent execution requires transactional shared storage.");
+  const owners = await sql<{ user_id: string }>`select user_id from mind_snapshot`;
+  const summary: PersistentWorkerPass = { owners: owners.length, ran: 0, failed: 0, skipped: 0, recovered: 0, modelsDispatched: 0, checkInsDue: 0, expired: 0 };
+  for (const owner of owners) {
+    const stop = await readStop(owner.user_id);
+    if (stop === "unknown") { summary.skipped++; continue; }
+    const pass = await updateOwnerWorkspace(sql, owner.user_id, async (current, _raw, tx) => {
+      await tx.query("insert into mind_control(user_id,halted) values($1,false) on conflict do nothing", [owner.user_id]);
+      const [control] = await tx.query<{ halted: boolean }>("select halted from mind_control where user_id=$1 for update", [owner.user_id]);
+      if (typeof control?.halted !== "boolean") throw new Error("The persistent worker could not confirm the account stop.");
+      if (current.halted || stop === "on" || control.halted) {
+        const stopped = haltFleet({ ...current, halted: true }, now);
+        return { workspace: stopped, result: { changed: true, skipped: 1, checkInsDue: 0, expired: 0, ran: 0, failed: 0 } };
+      }
+      const terminal = new Set(["completed", "failed", "canceled"]);
+      let checkInsDue = 0, expired = 0;
+      const eligible = current.runs.map(run => {
+        const policy = run.persistent;
+        if (!policy?.enabled || run.executionTarget !== "hosted-worker" || terminal.has(run.state)) return run;
+        const deadline = Date.parse(policy.deadlineAt);
+        const checkIn = Date.parse(policy.nextCheckInAt);
+        if (!Number.isFinite(deadline) || deadline <= Date.parse(now)) {
+          expired++;
+          return { ...run, state: "paused" as const, workerId: null, leaseUntil: null,
+            persistent: { ...policy, pauseReason: "duration_limit" as const, lastCheckpointAt: now },
+            error: "Persistent duration limit reached. Resume only after reviewing the remaining work.", updatedAt: now };
+        }
+        if (!Number.isFinite(checkIn) || checkIn <= Date.parse(now)) {
+          checkInsDue++;
+          return { ...run, state: "paused" as const, workerId: null, leaseUntil: null,
+            persistent: { ...policy, pauseReason: "owner_check_in" as const, lastCheckpointAt: now },
+            error: "Owner check-in is due. Review progress before resuming.", updatedAt: now };
+        }
+        const modelCount = run.stepResults?.filter(result => result.tool === "model" && result.status === "success").length ?? policy.modelCallsUsed;
+        if (run.plan[run.step]?.tool === "model" && modelCount >= policy.maxModelCalls) {
+          return { ...run, state: "paused" as const, workerId: null, leaseUntil: null,
+            persistent: { ...policy, modelCallsUsed: modelCount, pauseReason: "model_call_limit" as const, lastCheckpointAt: now },
+            error: "Persistent model-call limit reached. Review the task before authorizing more calls.", updatedAt: now };
+        }
+        return { ...run, persistent: { ...policy, modelCallsUsed: modelCount } };
+      });
+      const active = eligible.filter(run => run.persistent?.enabled && run.executionTarget === "hosted-worker" && !terminal.has(run.state) && run.state !== "paused");
+      const beforeById = new Map(active.map(run => [run.id, run]));
+      const stepped = tickFleet({ ...current, runs: active }, { workerId, now, runtime: "scheduled-local", environment: "hosted-worker" });
+      const byId = new Map(stepped.runs.map(run => [run.id, run]));
+      const ran = stepped.runs.filter(run => {
+        const before = beforeById.get(run.id);
+        return !!before && (run.step > before.step || run.state === "completed" && before.state !== "completed");
+      }).length;
+      const failed = stepped.runs.filter(run => run.state === "failed" && beforeById.get(run.id)?.state !== "failed").length;
+      const runs = eligible.map(run => {
+        const changed = byId.get(run.id);
+        if (!changed) return run;
+        return { ...changed, workerId: null, leaseUntil: null,
+          persistent: changed.persistent ? { ...changed.persistent, lastCheckpointAt: now } : undefined };
+      });
+      const changed = runs.some(run => JSON.stringify(run) !== JSON.stringify(current.runs.find(old => old.id === run.id)));
+      const mergedRuns = current.runs.map(run => runs.find(item => item.id === run.id) ?? run);
+      return { workspace: changed ? { ...current, runs: mergedRuns } : undefined,
+        result: { changed, skipped: 0, checkInsDue, expired, ran, failed } };
+    });
+    if (!pass.changed) summary.skipped += pass.skipped;
+    summary.checkInsDue += pass.checkInsDue;
+    summary.expired += pass.expired;
+    summary.ran += pass.ran ?? 0;
+    summary.failed += pass.failed ?? 0;
+
+    // Model execution is a separate, bounded provider operation. It is allowed
+    // only after the owner granted the exact pending model step; free-only is
+    // enforced again by the financial/provider dispatch layer.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const raw = await readSnapshot(sql, owner.user_id);
+      if (!raw) break;
+      const ws = normalizeWorkspace(raw);
+      const run = ws.runs.find(item => item.persistent?.enabled && item.executionTarget === "hosted-worker"
+        && ["queued", "waiting_external"].includes(item.state)
+        && item.plan[item.step]?.tool === "model"
+        && item.pendingApproval?.tool === "model" && item.pendingApproval.state === "granted");
+      if (!run) break;
+      const result = await runFleetModelStepForUser(owner.user_id, {
+        runId: run.id, expectedRevision: snapshotRevision(raw), freeOnly: true, allowPaid: false,
+      });
+      if (!result.ok) { summary.failed++; break; }
+      summary.modelsDispatched++;
+      summary.ran++;
+      await updateOwnerWorkspace(sql, owner.user_id, current => ({
+        workspace: { ...current, runs: current.runs.map(item => item.id === run.id && item.persistent
+          ? { ...item, persistent: { ...item.persistent,
+              modelCallsUsed: item.stepResults?.filter(step => step.tool === "model" && step.status === "success").length ?? item.persistent.modelCallsUsed,
+              lastCheckpointAt: now } }
+          : item) },
+        result: undefined,
+      }));
+    }
   }
   return summary;
 }

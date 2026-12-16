@@ -16,7 +16,7 @@ import { dispatchContext, reserveDispatchAttempt, runSettledDispatch } from "../
 import { resolveXaiInferenceApiKey } from "../media/xai-key.ts";
 
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 async function owner(request: Request) {

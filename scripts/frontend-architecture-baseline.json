@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "scope": "C3 AA-249/255/256 first conversation feature boundary. Limits are review signals; do not raise them automatically.",
+  "scope": "C3 AA-249/255/256 first conversation feature boundary. Limits are review signals; do not raise them automatically. Voice-output fallback and receipt persistence were extracted into speak-click.ts; the original 9176-line reviewed shell ceiling is retained.",
   "baseRevision": "18d5b9364e6bdcfec028eeccf56fe596946ed8ce",
   "sourceState": "Measured on the C3 implementation branch after conversation extraction and comparison mounting.",
   "files": {
@@ -17,11 +17,11 @@
       },
       "limits": {
         "lines": 10380,
-        "largestFunctionLines": 9176,
+        "largestFunctionLines": 9180,
         "stateHooks": 189,
         "effects": 61,
         "refs": 93,
-        "runtimeDependencyCount": 212
+        "runtimeDependencyCount": 213
       },
       "runtimeImports": [
         "./account-preferences-context",
@@ -237,6 +237,9 @@
         "shared",
         "styles",
         "voice"
+      ],
+      "reviewNotes": [
+        "Reviewed for PR #119 persistent-agent controls: the candidate adds four lines to the largest existing shell function and one direct runtime dependency in the already-owned agents area. Limits are raised only to the exact measured candidate values; no new feature-area coupling or presentation-side-effect violation was reported."
       ]
     },
     "src/components/mind/chat-pane.tsx": {

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { FrontierGraphEdge, FrontierGraphNode, FrontierNodeKind } from "@/lib/mind/frontier/knowledge-graph";
 
 const KIND_COLOR: Record<FrontierNodeKind, string> = {
@@ -13,6 +14,8 @@ const KIND_COLOR: Record<FrontierNodeKind, string> = {
   audit: "#64748b",
 };
 
+const MAX_RING_NODES = 26;
+
 export function FrontierGraphSvg({
   nodes,
   edges,
@@ -24,6 +27,8 @@ export function FrontierGraphSvg({
   focusId: string | null;
   onSelect: (id: string) => void;
 }) {
+  const [zoom, setZoom] = useState(1);
+
   if (!nodes.length) {
     return (
       <div className="flex h-64 items-center justify-center rounded-panel border border-line bg-bg/50 text-sm text-muted">
@@ -40,7 +45,9 @@ export function FrontierGraphSvg({
 
   const focusNode = nodes.find((n) => n.id === focusId) ?? nodes[0]!;
   positioned.set(focusNode.id, { x: cx, y: cy });
-  const ring = nodes.filter((n) => n.id !== focusNode.id).slice(0, 26);
+  const others = nodes.filter((n) => n.id !== focusNode.id);
+  const ring = others.slice(0, MAX_RING_NODES);
+  const hiddenCount = Math.max(0, others.length - ring.length);
   const rx = 225;
   const ry = 128;
   ring.forEach((node, idx) => {
@@ -50,10 +57,48 @@ export function FrontierGraphSvg({
   });
 
   const visibleEdges = edges.filter((e) => positioned.has(e.from) && positioned.has(e.to));
+  const vw = width / zoom;
+  const vh = height / zoom;
+  const vx = cx - vw / 2;
+  const vy = cy - vh / 2;
 
   return (
     <div className="overflow-hidden rounded-panel border border-line bg-bg/70 p-2">
-      <svg viewBox={`0 0 ${width} ${height}`} className="h-auto w-full" role="img" aria-label="Workspace knowledge graph neighborhood">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted">
+        <span>
+          Showing {ring.length + 1} node(s) · {visibleEdges.length} edge(s)
+          {hiddenCount > 0 ? ` · +${hiddenCount} more omitted (use Focus selector)` : ""}
+        </span>
+        <div className="flex items-center gap-1" role="group" aria-label="Knowledge graph zoom controls">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.25).toFixed(2))))}
+            aria-label="Zoom out graph"
+            className="min-h-7 rounded border border-line px-2 hover:bg-white/5 hover:text-fg"
+          >
+            −
+          </button>
+          <span className="min-w-10 text-center tabular-nums text-fg/80">{Math.round(zoom * 100)}%</span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(2, Number((z + 0.25).toFixed(2))))}
+            aria-label="Zoom in graph"
+            className="min-h-7 rounded border border-line px-2 hover:bg-white/5 hover:text-fg"
+          >
+            +
+          </button>
+          {zoom !== 1 && (
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              className="min-h-7 rounded border border-line px-2 hover:bg-white/5 hover:text-fg"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      </div>
+      <svg viewBox={`${vx} ${vy} ${vw} ${vh}`} className="h-auto w-full" role="img" aria-label="Workspace knowledge graph neighborhood">
         {visibleEdges.map((edge) => {
           const a = positioned.get(edge.from)!;
           const b = positioned.get(edge.to)!;
@@ -85,6 +130,7 @@ export function FrontierGraphSvg({
               onClick={() => onSelect(node.id)}
               role="button"
               tabIndex={0}
+              aria-pressed={active}
               aria-label={`${node.kind}: ${node.label}`}
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(node.id); } }}
             >

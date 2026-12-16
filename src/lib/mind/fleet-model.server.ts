@@ -31,10 +31,21 @@ async function fleetClaimStillAuthorized(sql: Sql, owner: string, request: Fleet
     const run = ws.runs.find((item) => item.id === request.runId);
     if (!run || ws.halted || run.state !== "waiting_external" || run.modelOperation?.id !== request.operationId
       || run.modelOperation.state !== "claimed" || run.modelOperation.provider !== request.provider
-      || fleetClaimBinding(run) !== binding) return { result: false };
-    // Reuse the original authorization and note selection on a temporary copy.
-    // Do not persist the reconstructed claim or mutate the owner's workspace.
-    const reviewed = claimFleetModelStep({ ...ws, runs: ws.runs.map((item) => item.id === run.id ? { ...item, modelOperation: undefined } : item) }, run.id, request.operationId, now);
+      || run.modelOperation.approvalId !== request.approvalId || fleetClaimBinding(run) !== binding) return { result: false };
+    const consumedGrant = run.approvalHistory?.find(grant => grant.id === request.approvalId && grant.state === "consumed");
+    if (!consumedGrant || consumedGrant.tool !== "model" || consumedGrant.stepId !== run.plan[run.step]?.id) return { result: false };
+    // Revalidate the exact one-use approval against the current agent and run.
+    // Reconstruct only the consumed grant on a temporary copy; do not persist it.
+    const reviewed = claimFleetModelStep({
+      ...ws,
+      runs: ws.runs.map(item => item.id === run.id ? {
+        ...item,
+        state: "queued" as const,
+        pendingApproval: { ...consumedGrant, state: "granted" as const },
+        approvalHistory: item.approvalHistory?.filter(grant => grant.id !== consumedGrant.id),
+        modelOperation: undefined,
+      } : item),
+    }, run.id, request.operationId, now);
     return { result: reviewed.ok && JSON.stringify(reviewed.request) === JSON.stringify(request) };
   });
 }

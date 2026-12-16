@@ -9,7 +9,7 @@ export async function handleSessionIdentity(
   request: Request,
   resolve: (bearer?: string) => Promise<SessionIdentity | null>,
 ): Promise<Response> {
-  const headers = { "content-type": "application/json", "cache-control": "no-store" };
+  const headers = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" };
   if (request.method !== "GET") return new Response(JSON.stringify({ status: "unavailable", error: "Method not allowed." }), { status: 405, headers });
   try {
     const user = await resolve(readBearerToken(request));

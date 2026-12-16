@@ -35,7 +35,7 @@ export function buildSpeakModelRouting(input: {
   modelTier: string;
   grokModel: string | null;
   providerModels: Record<string, string>;
-  voiceStages: { inputProvider: string; outputProvider: string };
+  voiceStages: { inputProvider: string; outputProvider: string; outputFallbackProvider?: "browser" | null };
   grokConfigured: boolean | null;
   liveProviders: { openai?: boolean };
   customProviders: readonly { id: string; label: string; host: string; hasKey: boolean; status: string }[];
@@ -122,9 +122,12 @@ export function buildSpeakModelRouting(input: {
   const inputLabel = input.voiceStages.inputProvider === "handy"
     ? "Local Handy"
     : speechProviders.find((choice) => choice.id === input.voiceStages.inputProvider)?.label ?? input.voiceStages.inputProvider;
-  const outputLabel = input.voiceStages.outputProvider === "browser"
+  const primaryOutputLabel = input.voiceStages.outputProvider === "browser"
     ? "Browser speech"
     : speechProviders.find((choice) => choice.id === input.voiceStages.outputProvider)?.label ?? input.voiceStages.outputProvider;
+  const outputLabel = input.voiceStages.outputProvider !== "browser" && input.voiceStages.outputFallbackProvider === "browser"
+    ? `${primaryOutputLabel} · browser fallback`
+    : primaryOutputLabel;
 
   return { modelChoices, selectedModel, inputLabel, outputLabel };
 }

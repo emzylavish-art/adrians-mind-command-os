@@ -3,6 +3,7 @@ import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { AppleMotionHost } from "@/components/mind/apple-motion-host";
 import { OsCommandPalette } from "@/components/mind/os-command-palette";
+import { OsNetworkBanner } from "@/components/mind/os-network-banner";
 import "@/components/mind/os-design-tokens.css";
 import appCss from "../styles.css?url";
 
@@ -52,7 +53,16 @@ export const Route = createRootRoute({
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Adrian&apos;s Mind</p>
         <h1 className="mt-3 font-display text-2xl font-bold">This page could not finish</h1>
         <p className="mt-2 text-sm leading-relaxed text-muted">The page stopped. No internal path or stack is shown. Return home and try the action again.</p>
-        <Link to="/" className="mt-5 inline-flex min-h-11 items-center justify-center rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink">Return to Adrian&apos;s Mind</Link>
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex min-h-11 items-center justify-center rounded-panel border border-line px-4 text-sm font-semibold text-fg hover:bg-surface-2"
+          >
+            Retry page
+          </button>
+          <Link to="/" className="inline-flex min-h-11 items-center justify-center rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink">Return to Adrian&apos;s Mind</Link>
+        </div>
       </section>
     </main>
   ),
@@ -67,6 +77,7 @@ export const Route = createRootRoute({
         <AppleMotionHost />
         <AuthProvider>
           <OsCommandPalette />
+          <OsNetworkBanner />
           <Outlet />
         </AuthProvider>
         <Scripts />

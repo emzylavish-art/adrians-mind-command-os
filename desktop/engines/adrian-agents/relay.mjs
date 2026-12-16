@@ -2,10 +2,23 @@ import { compareAndSet, freshOwnership, heartbeat, missed, renewLease, telegramN
 
 export function readRelayEnv(env = process.env) {
   const url = env.SUPABASE_URL || env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || "";
-  const key = env.SUPABASE_SERVICE_ROLE_KEY || "";
+  // Prefer the new non-JWT secret key. The legacy service_role key remains supported
+  // during Supabase's staged migration, but must still be sent as a bearer JWT.
+  const secretKey = env.SUPABASE_SECRET_KEY || "";
+  const legacyServiceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const key = secretKey || legacyServiceRoleKey;
+  const keyType = secretKey ? "secret" : legacyServiceRoleKey ? "legacy_service_role" : null;
   const allowed = env.ADRIAN_TELEGRAM_USER_ID || "";
   if (!url || !key) return { refused: "Supabase is not configured. Outbound stays stopped." };
-  return { url: url.replace(/\/$/, ""), key, allowed };
+  return { url: url.replace(/\/$/, ""), key, keyType, allowed };
+}
+
+function relayHeaders(gate, extra = {}) {
+  return {
+    ...extra,
+    apikey: gate.key,
+    ...(gate.keyType === "legacy_service_role" ? { Authorization: `Bearer ${gate.key}` } : {}),
+  };
 }
 
 const readFailure = { refused: "The ownership row could not be read. Stop outbound." };
@@ -27,7 +40,7 @@ export async function readOwnership(fetchImpl, env) {
   if (gate.refused) return gate;
   try {
     const response = await fetchImpl(`${gate.url}/rest/v1/mind_failover_ownership?id=eq.1&select=*`, {
-      headers: { apikey: gate.key, Authorization: `Bearer ${gate.key}` },
+      headers: relayHeaders(gate),
     });
     if (!response.ok) return readFailure;
     const rows = await response.json();
@@ -44,17 +57,14 @@ async function persistOwnership(fetchImpl, gate, current, expectedEpoch, next, n
   if (updated.refused) return updated;
   const stored = {
     owner: updated.owner, epoch: updated.epoch, lease_expires: updated.lease_expires,
-    flap_until: updated.flapUntil, paused: updated.paused, going_down: updated.goingDown ?? false,
+    flap_until: updated.flapUntil, paused: updated.paused, going_down: updated.going_down ?? false,
   };
   // Existing rows are fenced in the mutation itself. Bootstrap competes on the primary key.
   const predicate = current ? `?id=eq.1&epoch=eq.${current.epoch}&owner=eq.${current.owner}` : "";
   try {
     const response = await fetchImpl(`${gate.url}/rest/v1/mind_failover_ownership${predicate}`, {
       method: current ? "PATCH" : "POST",
-      headers: {
-        apikey: gate.key, Authorization: `Bearer ${gate.key}`,
-        "Content-Type": "application/json", Prefer: "return=representation",
-      },
+      headers: relayHeaders(gate, { "Content-Type": "application/json", Prefer: "return=representation" }),
       body: JSON.stringify(current ? stored : { id: 1, ...stored }),
     });
     if (!response.ok) return writeFailure;

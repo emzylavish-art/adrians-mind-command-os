@@ -32,22 +32,27 @@ function entityTerms(text: string): Set<string> {
   return out;
 }
 
+const MAX_CONTRADICTION_SCAN = 200;
+
 /** Detect likely contradictory rules/facts across active memories and workspace text notes. */
 export function detectWorkspaceContradictions(ws: Workspace, limit = 16): ContradictionAlert[] {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(100, Math.floor(limit))) : 16;
   const items: Array<{ id: string; kind: "memory" | "file"; text: string; terms: Set<string> }> = [];
   for (const m of ws.memories) {
+    if (items.length >= MAX_CONTRADICTION_SCAN) break;
     if (m.archived || !m.text.trim()) continue;
     items.push({ id: m.id, kind: "memory", text: m.text, terms: entityTerms(m.text) });
   }
   for (const f of ws.files) {
+    if (items.length >= MAX_CONTRADICTION_SCAN) break;
     const content = f.text?.trim();
     if (!content) continue;
     items.push({ id: f.id, kind: "file", text: `${f.name} ${content.slice(0, 600)}`, terms: entityTerms(`${f.name} ${content.slice(0, 600)}`) });
   }
 
   const alerts: ContradictionAlert[] = [];
-  for (let i = 0; i < items.length && alerts.length < limit; i++) {
-    for (let j = i + 1; j < items.length && alerts.length < limit; j++) {
+  for (let i = 0; i < items.length && alerts.length < safeLimit; i++) {
+    for (let j = i + 1; j < items.length && alerts.length < safeLimit; j++) {
       const a = items[i]!;
       const b = items[j]!;
       const shared: string[] = [];
@@ -55,6 +60,7 @@ export function detectWorkspaceContradictions(ws: Workspace, limit = 16): Contra
         if (b.terms.has(term)) shared.push(term);
       }
       if (shared.length < 2) continue;
+      shared.sort((x, y) => x.localeCompare(y));
 
       for (const rule of POLARITY_RULES) {
         const aPos = rule.pos.test(a.text);

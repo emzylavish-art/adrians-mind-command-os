@@ -29,7 +29,7 @@ function mediaJson(body: unknown, status = 200, subsystem: "image" | "video" = "
   const subject = body && typeof body === "object" && "kind" in body && body.kind === "video" ? "video" : subsystem;
   return new Response(JSON.stringify(withFailureEnvelope(body, { subsystem: subject, status, operationKind })), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 }
 const json = mediaJson;
@@ -193,7 +193,7 @@ async function handleOwnerVideo(userId: string, record: Record<string, unknown>)
     if (record.action === "download") {
       const result = await downloadOwnedVideo(userId, typeof record.operationId === "string" ? record.operationId : "", store);
       if (!result.ok) return json(result, result.status);
-      return new Response(new Uint8Array(result.bytes).buffer, { headers: { "content-type": result.mime, "cache-control": "no-store", "content-disposition": 'attachment; filename="adrian-video.' + (result.mime === "video/mp4" ? "mp4" : "webm") + '"' } });
+      return new Response(new Uint8Array(result.bytes).buffer, { headers: { "content-type": result.mime, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-disposition": 'attachment; filename="adrian-video.' + (result.mime === "video/mp4" ? "mp4" : "webm") + '"' } });
     }
     if (record.action === "status") {
       const result = await pollVideoJob(userId, { operationId: typeof record.operationId === "string" ? record.operationId : undefined, requestId: typeof record.requestId === "string" ? record.requestId : undefined }, { store, status: readOwnerVideo });

@@ -10,6 +10,53 @@ test("a missing Supabase key stops the PC", async () => {
   assert.equal(readRelayEnv({ VITE_SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "secret" }).refused, undefined);
 });
 
+test("the desktop relay prefers the new Supabase secret key and does not send it as a bearer JWT", async () => {
+  const env = {
+    SUPABASE_URL: "https://example.supabase.co",
+    SUPABASE_SECRET_KEY: "sb_secret_test-only",
+    SUPABASE_SERVICE_ROLE_KEY: "legacy-service-role",
+  };
+  const gate = readRelayEnv(env);
+  assert.equal(gate.key, "sb_secret_test-only");
+  assert.equal(gate.keyType, "secret");
+
+  let stored = null;
+  const requests = [];
+  const fetchImpl = async (_url, options = {}) => {
+    requests.push(options);
+    if (!options.method) return { ok: true, json: async () => stored ? [stored] : [] };
+    stored = JSON.parse(options.body);
+    return { ok: true, json: async () => [stored] };
+  };
+  const beat = await pcBeat(fetchImpl, env, 5000, 5000, "ok");
+  assert.equal(beat.stopped, false);
+  assert.ok(requests.length >= 2);
+  for (const request of requests) {
+    assert.equal(request.headers.apikey, "sb_secret_test-only");
+    assert.equal("Authorization" in request.headers, false);
+  }
+});
+
+test("legacy service_role remains supported with its JWT bearer header", async () => {
+  const env = { SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "legacy-service-role" };
+  const gate = readRelayEnv(env);
+  assert.equal(gate.keyType, "legacy_service_role");
+  let stored = null;
+  const requests = [];
+  const fetchImpl = async (_url, options = {}) => {
+    requests.push(options);
+    if (!options.method) return { ok: true, json: async () => stored ? [stored] : [] };
+    stored = JSON.parse(options.body);
+    return { ok: true, json: async () => [stored] };
+  };
+  const beat = await pcBeat(fetchImpl, env, 5000, 5000, "ok");
+  assert.equal(beat.stopped, false);
+  for (const request of requests) {
+    assert.equal(request.headers.apikey, "legacy-service-role");
+    assert.equal(request.headers.Authorization, "Bearer legacy-service-role");
+  }
+});
+
 test("a configured relay renews the lease and Telegram stays a human notice", async () => {
   const env = { SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "secret", ADRIAN_TELEGRAM_USER_ID: "9" };
   let stored = null;

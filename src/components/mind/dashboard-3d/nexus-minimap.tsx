@@ -35,7 +35,23 @@ export function NexusMinimap({ nodes, currentWorld, onSelect }: Props) {
         <circle cx={center} cy={center} r={14} fill="none" stroke="rgba(148,163,255,0.14)" strokeWidth="0.8" />
         <line x1={center} y1={5} x2={center} y2={size - 5} stroke="rgba(125,211,252,0.14)" strokeWidth="0.7" />
         <line x1={5} y1={center} x2={size - 5} y2={center} stroke="rgba(125,211,252,0.14)" strokeWidth="0.7" />
-        <circle cx={center} cy={center} r={4.5} fill={currentWorld === "nexus" ? "#c4b5fd" : "#67e8f9"} />
+        <g
+          className="nexus-minimap-blip"
+          role="button"
+          tabIndex={0}
+          aria-label="Return to Nexus overview"
+          onClick={() => onSelect("nexus")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onSelect("nexus");
+            }
+          }}
+        >
+          <title>Nexus overview</title>
+          <circle cx={center} cy={center} r={6} fill="transparent" />
+          <circle cx={center} cy={center} r={4.5} fill={currentWorld === "nexus" ? "#c4b5fd" : "#67e8f9"} />
+        </g>
         {worlds.map((node, idx) => {
           const angle = (idx / Math.max(1, worlds.length)) * Math.PI * 2 - Math.PI / 2;
           const x = center + Math.cos(angle) * ringR;
@@ -47,6 +63,7 @@ export function NexusMinimap({ nodes, currentWorld, onSelect }: Props) {
             <g
               key={node.id}
               className="nexus-minimap-blip"
+              data-current={isCurrent ? "true" : "false"}
               role="button"
               tabIndex={0}
               aria-label={`Jump to ${worldMeta?.name ?? node.name}`}

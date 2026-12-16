@@ -28,15 +28,80 @@ class DurableQueueTests(unittest.TestCase):
         self.assertEqual(completed["status"], "succeeded")
         self.assertEqual(agent_queue.decode_job(completed)["result"], {"files": 4})
 
-    def test_failure_requeues_then_terminal_after_attempt_limit(self):
+    def test_enqueue_idempotency_returns_existing_job_for_same_request(self):
+        first = agent_queue.enqueue(
+            self.db, "send notification", {"channel": "ops", "message": "ready"},
+            idempotency_key="notification-2026-01",
+        )
+        retry = agent_queue.enqueue(
+            self.db, "send notification", {"message": "ready", "channel": "ops"},
+            idempotency_key="notification-2026-01",
+        )
+        self.assertEqual(first["id"], retry["id"])
+        with agent_queue.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+
+    def test_enqueue_idempotency_rejects_key_reuse_with_different_payload(self):
+        agent_queue.enqueue(self.db, "send notification", {"message": "first"}, idempotency_key="same-key")
+        with self.assertRaisesRegex(ValueError, "different task or payload"):
+            agent_queue.enqueue(self.db, "send notification", {"message": "second"}, idempotency_key="same-key")
+        with self.assertRaisesRegex(ValueError, "different task or payload"):
+            agent_queue.enqueue(self.db, "delete record", {"message": "first"}, idempotency_key="same-key")
+        with agent_queue.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+
+    def test_enqueue_idempotency_key_is_validated(self):
+        for key in ("", "  ", "x" * 256, "bad\nkey", 42):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    agent_queue.enqueue(self.db, "task", {}, idempotency_key=key)
+
+    def test_failure_requeues_with_backoff_then_terminal_after_attempt_limit(self):
         queued = agent_queue.enqueue(self.db, "retry task", {}, max_attempts=2)
-        first = agent_queue.claim(self.db, "worker-a")
-        requeued = agent_queue.fail(self.db, queued["id"], "worker-a", "transient", first["claim_token"])
+        with patch.object(agent_queue.time, "time", return_value=1000.0):
+            first = agent_queue.claim(self.db, "worker-a")
+            requeued = agent_queue.fail(self.db, queued["id"], "worker-a", "transient", first["claim_token"])
         self.assertEqual(requeued["status"], "queued")
-        second = agent_queue.claim(self.db, "worker-b")
-        self.assertEqual(second["attempts"], 2)
-        failed = agent_queue.fail(self.db, queued["id"], "worker-b", "final error", second["claim_token"])
+        self.assertEqual(requeued["available_at"], 1002.0)
+        with patch.object(agent_queue.time, "time", return_value=1001.0):
+            self.assertIsNone(agent_queue.claim(self.db, "worker-b"))
+        with patch.object(agent_queue.time, "time", return_value=1002.0):
+            second = agent_queue.claim(self.db, "worker-b")
+            self.assertEqual(second["attempts"], 2)
+            failed = agent_queue.fail(self.db, queued["id"], "worker-b", "final error", second["claim_token"])
         self.assertEqual(failed["status"], "failed")
+
+    def test_retry_backoff_does_not_starve_newer_ready_jobs(self):
+        with patch.object(agent_queue.time, "time", return_value=1000.0):
+            old = agent_queue.enqueue(self.db, "poison task", {}, max_attempts=3)
+            first = agent_queue.claim(self.db, "worker-a")
+            agent_queue.fail(self.db, old["id"], "worker-a", "transient", first["claim_token"])
+            fresh = agent_queue.enqueue(self.db, "fresh task", {})
+            claimed = agent_queue.claim(self.db, "worker-b")
+        self.assertEqual(claimed["id"], fresh["id"])
+
+    def test_renew_extends_only_current_live_claim(self):
+        queued = agent_queue.enqueue(self.db, "long running", {})
+        with patch.object(agent_queue.time, "time", return_value=1000.0):
+            claimed = agent_queue.claim(self.db, "worker-a", lease_seconds=5)
+        with patch.object(agent_queue.time, "time", return_value=1003.0):
+            renewed = agent_queue.renew(self.db, queued["id"], "worker-a", claimed["claim_token"], 10)
+        self.assertEqual(renewed["lease_until"], 1013.0)
+        with patch.object(agent_queue.time, "time", return_value=1013.001):
+            with self.assertRaisesRegex(ValueError, "no longer owned"):
+                agent_queue.renew(self.db, queued["id"], "worker-a", claimed["claim_token"], 10)
+
+    def test_stale_claim_cannot_renew_after_reclaim(self):
+        queued = agent_queue.enqueue(self.db, "stale heartbeat", {}, max_attempts=3)
+        with patch.object(agent_queue.time, "time", return_value=1000.0):
+            first = agent_queue.claim(self.db, "worker-a", lease_seconds=5)
+        with patch.object(agent_queue.time, "time", return_value=1006.0):
+            second = agent_queue.claim(self.db, "worker-b", lease_seconds=5)
+        with patch.object(agent_queue.time, "time", return_value=1007.0):
+            with self.assertRaises(ValueError):
+                agent_queue.renew(self.db, queued["id"], "worker-a", first["claim_token"], 30)
+            renewed = agent_queue.renew(self.db, queued["id"], "worker-b", second["claim_token"], 30)
+        self.assertEqual(renewed["worker_id"], "worker-b")
 
     def test_worker_cannot_complete_another_workers_job(self):
         queued = agent_queue.enqueue(self.db, "secure task", {})
@@ -172,7 +237,10 @@ class DurableQueueTests(unittest.TestCase):
                 VALUES('legacy-1','preserve','{}','queued',10,10);
             """)
         with agent_queue.connect(self.db) as conn:
-            self.assertIn("claim_token", {row[1] for row in conn.execute("PRAGMA table_info(jobs)")})
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+            self.assertIn("claim_token", columns)
+            self.assertIn("available_at", columns)
+            self.assertIn("idempotency_key", columns)
             self.assertEqual(conn.execute("SELECT task FROM jobs WHERE id='legacy-1'").fetchone()[0], "preserve")
         with agent_queue.connect(self.db) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs WHERE id='legacy-1'").fetchone()[0], 1)
@@ -224,6 +292,54 @@ class DurableQueueTests(unittest.TestCase):
         with agent_queue.connect(self.db) as conn:
             self.assertEqual(conn.execute("SELECT claim_token FROM jobs WHERE id=?", (queued["id"],)).fetchone()[0], claimed["claim_token"])
 
+    def test_durable_cancel_marks_queued_and_claimed_jobs_and_excludes_them(self):
+        queued = agent_queue.enqueue(self.db, "cancel before claim", {})
+        cancelled = agent_queue.cancel(self.db, queued["id"], "operator stop")
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertEqual(agent_queue.check_job(self.db, queued["id"])["status"], "cancelled")
+        self.assertIsNone(agent_queue.claim(self.db, "worker-a"))
+        claimed_job = agent_queue.enqueue(self.db, "cancel during run", {})
+        claimed = agent_queue.claim(self.db, "worker-a")
+        cancelled_claim = agent_queue.cancel(self.db, claimed_job["id"], "stop active task")
+        self.assertEqual(cancelled_claim["status"], "cancelled")
+        with self.assertRaisesRegex(ValueError, "not claimed"):
+            agent_queue.finish(self.db, claimed_job["id"], "worker-a", {}, claimed["claim_token"])
+        self.assertEqual(agent_queue.list_jobs(self.db, status="cancelled")[0]["id"], claimed_job["id"])
+
+    def test_final_failure_enters_dead_letter_and_can_be_replayed_once(self):
+        queued = agent_queue.enqueue(self.db, "poison job", {}, max_attempts=1)
+        claimed = agent_queue.claim(self.db, "worker-a")
+        failed = agent_queue.fail(self.db, queued["id"], "worker-a", "permanent failure", claimed["claim_token"])
+        self.assertEqual(failed["status"], "failed")
+        dead = agent_queue.list_dead_letters(self.db)
+        self.assertEqual([row["id"] for row in dead], [queued["id"]])
+        replayed = agent_queue.replay_dead_letter(self.db, queued["id"])
+        self.assertEqual(replayed["status"], "queued")
+        self.assertEqual(replayed["attempts"], 0)
+        self.assertEqual(agent_queue.list_dead_letters(self.db), [])
+        with self.assertRaisesRegex(ValueError, "not an active dead letter"):
+            agent_queue.replay_dead_letter(self.db, queued["id"])
+
+    def test_trace_id_and_structured_events_cover_job_lifecycle(self):
+        queued = agent_queue.enqueue(self.db, "traceable task", {}, trace_id="trace-abc-123")
+        self.assertEqual(queued["trace_id"], "trace-abc-123")
+        claimed = agent_queue.claim(self.db, "worker-a")
+        agent_queue.renew(self.db, queued["id"], "worker-a", claimed["claim_token"], 60)
+        agent_queue.finish(self.db, queued["id"], "worker-a", {"ok": True}, claimed["claim_token"])
+        events = agent_queue.list_events(self.db, trace_id="trace-abc-123")
+        self.assertEqual([event["event_type"] for event in events],
+                         ["enqueued", "claimed", "lease_renewed", "completed"])
+        self.assertTrue(all(event["trace_id"] == "trace-abc-123" for event in events))
+        self.assertEqual(events[0]["details"]["task"], "traceable task")
+
+    def test_trace_id_validation_and_legacy_migration(self):
+        for trace_id in ("", "bad\ntrace", "x" * 129):
+            with self.assertRaises(ValueError):
+                agent_queue.enqueue(self.db, "bad trace", {}, trace_id=trace_id)
+        legacy = agent_queue.enqueue(self.db, "legacy trace", {})
+        self.assertTrue(legacy["trace_id"])
+        self.assertEqual(agent_queue.list_events(self.db, job_id=legacy["id"])[0]["event_type"], "enqueued")
+
     def test_expired_final_lease_becomes_failed(self):
         queued = agent_queue.enqueue(self.db, "last attempt", {}, max_attempts=1)
         claimed = agent_queue.claim(self.db, "worker-a", lease_seconds=5)
@@ -236,6 +352,52 @@ class DurableQueueTests(unittest.TestCase):
         self.assertNotIn("claim_token", final)
         with agent_queue.connect(self.db) as conn:
             self.assertIsNone(conn.execute("SELECT claim_token FROM jobs WHERE id=?", (queued["id"],)).fetchone()[0])
+
+
+
+    def test_enqueue_rejects_oversized_payload_without_persisting_job(self):
+        with self.assertRaisesRegex(ValueError, "queue payload exceeded"):
+            agent_queue.enqueue(self.db, "oversized", {"data": "x" * agent_queue.MAX_PAYLOAD_BYTES})
+        self.assertEqual(agent_queue.list_jobs(self.db), [])
+
+    def test_finish_rejects_oversized_result_and_keeps_claim_live(self):
+        queued = agent_queue.enqueue(self.db, "bounded result", {})
+        claimed = agent_queue.claim(self.db, "worker-a")
+        with self.assertRaisesRegex(ValueError, "queue result exceeded"):
+            agent_queue.finish(self.db, queued["id"], "worker-a", {"data": "x" * agent_queue.MAX_RESULT_BYTES}, claimed["claim_token"])
+        current = agent_queue.get_job(self.db, queued["id"])
+        self.assertEqual(current["status"], "claimed")
+        self.assertEqual(current["worker_id"], "worker-a")
+
+    def test_finish_rejects_deeply_nested_result_and_keeps_claim_live(self):
+        queued = agent_queue.enqueue(self.db, "deeply nested result", {})
+        claimed = agent_queue.claim(self.db, "worker-a")
+        result = {}
+        cursor = result
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with self.assertRaisesRegex(ValueError, "valid JSON data"):
+            agent_queue.finish(self.db, queued["id"], "worker-a", result, claimed["claim_token"])
+        current = agent_queue.get_job(self.db, queued["id"])
+        self.assertEqual(current["status"], "claimed")
+        self.assertEqual(current["worker_id"], "worker-a")
+
+    def test_event_details_are_bounded(self):
+        queued = agent_queue.enqueue(self.db, "event size", {})
+        with agent_queue.connect(self.db) as conn:
+            with self.assertRaisesRegex(ValueError, "event details exceeded"):
+                agent_queue.record_event(conn, queued["id"], queued["trace_id"], "oversized", {"data": "x" * agent_queue.MAX_EVENT_DETAILS_BYTES})
+
+    def test_enqueue_rejects_deeply_nested_payload_without_persisting_job(self):
+        payload = {}
+        cursor = payload
+        for _ in range(1_500):
+            cursor["nested"] = {}
+            cursor = cursor["nested"]
+        with self.assertRaisesRegex(ValueError, "valid JSON data"):
+            agent_queue.enqueue(self.db, "deeply nested", payload)
+        self.assertEqual(agent_queue.list_jobs(self.db), [])
 
 
 if __name__ == "__main__":

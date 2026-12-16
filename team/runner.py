@@ -3,12 +3,27 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+APEX_SKILL = ROOT / ".agents" / "skills" / "apex-engineering" / "SKILL.md"
+APEX_CONTRACT = ROOT / "APEX_ENGINEERING.md"
+APEX_V3 = ROOT / "APEX_AUTONOMOUS_EXECUTION_V3.md"
+APEX_AGENT_IDS = {"engineering", "production-auditor", "production-implementer", "independent-verifier"}
+APEX_CAPABILITIES = {
+    "coding", "refactoring", "implementation", "tests", "ci",
+    "safe_branch_implementation", "evidence_backed_implementation",
+    "targeted_refactoring", "read_only_verification", "exact_sha_review",
+    "test_execution", "github_push", "draft_pr",
+}
+APEX_TASK_PATTERN = re.compile(
+    r"\b(code|coding|implement|implementation|debug|refactor|github|repository|pull request|commit|website|browser|tooling|ci/cd|deployment config|infrastructure|mcp|database|integration)\b",
+    re.IGNORECASE,
+)
 MANIFEST = ROOT / "team" / "manifest.json"
 ROUTER = ROOT / "team" / "router.py"
 
@@ -79,7 +94,7 @@ def invoke(tool_id, payload, manifest):
             return envelope("blocked", result=result, evidence=["tools/notion/controller.py"],
                             limitations=["Notion request was not successful. Check token permissions and integration sharing."])
         return envelope("ready", result, ["tools/notion/controller.py"],
-                        ["Notion access requires NOTION_API_KEY and page/database sharing. append-text is a write operation and only runs when explicitly requested."])
+                        ["Notion access requires NOTION_API_KEY or NOTION_TOKEN and page/database sharing. append-text is a write operation and only runs when explicitly requested."])
 
     if tool_id == "visual.audit":
         action = payload.get("action", "audit")
@@ -187,18 +202,44 @@ def invoke(tool_id, payload, manifest):
                 "blocked", evidence=[f"team/manifest.json#agents/{agent_id}"],
                 limitations=[f"No verified prompt file exists for {agent_id}; source/identity may be unresolved."],
             )
+        prompt_text = prompt_path.read_text(encoding="utf-8")
+        evidence = [str(prompt_path.relative_to(ROOT))]
+        task_text = payload.get("task", "")
+        capabilities = set(payload.get("capabilities", [])) if isinstance(payload.get("capabilities", []), list) else set()
+        engineering_context = (
+            agent_id in APEX_AGENT_IDS
+            or bool(capabilities.intersection(APEX_CAPABILITIES))
+            or (isinstance(task_text, str) and bool(APEX_TASK_PATTERN.search(task_text)))
+        )
+        if engineering_context:
+            if not APEX_SKILL.is_file() or not APEX_CONTRACT.is_file() or not APEX_V3.is_file():
+                return envelope(
+                    "blocked", evidence=evidence,
+                    limitations=["Mandatory APEX skill, APEX_ENGINEERING.md, or APEX_AUTONOMOUS_EXECUTION_V3.md is missing; engineering prompt resolution is blocked."],
+                )
+            prompt_text += "\n\n---\n\n# MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)\n\n"
+            prompt_text += APEX_SKILL.read_text(encoding="utf-8")
+            prompt_text += "\n\n---\n\n# Canonical APEX Engineering Identity and Execution Contract\n\n"
+            prompt_text += APEX_CONTRACT.read_text(encoding="utf-8")
+            prompt_text += "\n\n---\n\n# Mandatory APEX V3 Autonomous Execution and Anti-Loop Protocol (AUTO-INJECTED)\n\n"
+            prompt_text += APEX_V3.read_text(encoding="utf-8")
+            evidence.extend([
+                str(APEX_SKILL.relative_to(ROOT)),
+                str(APEX_CONTRACT.relative_to(ROOT)),
+                str(APEX_V3.relative_to(ROOT)),
+            ])
         return envelope(
             "ready",
             {"agent_id": agent_id, "role": agent.get("role"), "declared_status": agent.get("status"),
-             "prompt": prompt_path.read_text(encoding="utf-8"), "requires": agent.get("requires", [])},
-            [str(prompt_path.relative_to(ROOT))],
+             "prompt": prompt_text, "requires": agent.get("requires", [])},
+            evidence,
             ["Prompt resolution does not execute an LLM agent or connect required external runtimes."]
         )
 
     if tool_id == "team.queue":
         operation = payload.get("action", payload.get("operation"))
-        if operation not in {"enqueue", "claim", "complete", "fail", "list"}:
-            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, complete, fail, or list."])
+        if operation not in {"enqueue", "claim", "renew", "complete", "fail", "list", "cancel", "check", "dead_letters", "replay", "events"}:
+            return envelope("blocked", limitations=["Queue operation must be enqueue, claim, renew, complete, fail, list, cancel, check, dead_letters, replay, or events."])
         db_path = str(payload.get("db", ROOT / "team" / "queue.sqlite3"))
         command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, operation]
         if operation == "enqueue":
@@ -209,6 +250,16 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--task", task, "--payload", json.dumps(data)])
             if "max_attempts" in payload:
                 command.extend(["--max-attempts", str(payload["max_attempts"])])
+            if "trace_id" in payload:
+                trace_id = payload["trace_id"]
+                if not isinstance(trace_id, str) or not trace_id.strip() or len(trace_id) > 128 or any(ord(char) < 32 for char in trace_id):
+                    return envelope("blocked", limitations=["trace_id must be 1..128 printable characters."])
+                command.extend(["--trace-id", trace_id])
+            if "idempotency_key" in payload:
+                key = payload["idempotency_key"]
+                if not isinstance(key, str) or not key.strip() or len(key) > 255 or any(ord(char) < 32 for char in key):
+                    return envelope("blocked", limitations=["idempotency_key must be 1..255 printable characters."])
+                command.extend(["--idempotency-key", key])
         elif operation == "claim":
             worker = payload.get("worker", payload.get("worker_id"))
             if not isinstance(worker, str) or not worker.strip():
@@ -216,7 +267,7 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--worker", worker])
             if "lease_seconds" in payload:
                 command.extend(["--lease-seconds", str(payload["lease_seconds"])])
-        elif operation in {"complete", "fail"}:
+        elif operation in {"renew", "complete", "fail"}:
             job_id, worker = payload.get("id", payload.get("job_id")), payload.get("worker", payload.get("worker_id"))
             if not all(isinstance(value, str) and value.strip() for value in (job_id, worker)):
                 return envelope("blocked", limitations=[f"{operation} requires job_id and worker_id."])
@@ -224,7 +275,10 @@ def invoke(tool_id, payload, manifest):
             if not isinstance(claim_token, str) or not claim_token:
                 return envelope("blocked", limitations=[f"{operation} requires claim_token."])
             command.extend(["--id", job_id, "--worker", worker, "--claim-token", claim_token])
-            if operation == "complete":
+            if operation == "renew":
+                if "lease_seconds" in payload:
+                    command.extend(["--lease-seconds", str(payload["lease_seconds"])])
+            elif operation == "complete":
                 result_data = payload.get("result", {})
                 if not isinstance(result_data, dict):
                     return envelope("blocked", limitations=["complete result must be a JSON object."])
@@ -234,6 +288,27 @@ def invoke(tool_id, payload, manifest):
                 if not isinstance(error, str) or not error.strip():
                     return envelope("blocked", limitations=["fail requires a non-empty error string."])
                 command.extend(["--error", error])
+        elif operation in {"cancel", "check", "replay"}:
+            job_id = payload.get("id", payload.get("job_id"))
+            if not isinstance(job_id, str) or not job_id.strip():
+                return envelope("blocked", limitations=[f"{operation} requires job_id."])
+            command.extend(["--id", job_id])
+            if operation == "cancel":
+                reason = payload.get("reason", "Cancelled by operator")
+                if not isinstance(reason, str) or not reason.strip():
+                    return envelope("blocked", limitations=["cancel reason must be a non-empty string."])
+                command.extend(["--reason", reason])
+        elif operation == "dead_letters":
+            command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, "dead-letters", "--limit", str(payload.get("limit", 100))]
+        elif operation == "events":
+            job_id, trace_id = payload.get("job_id", payload.get("id")), payload.get("trace_id")
+            if not job_id and not trace_id:
+                return envelope("blocked", limitations=["events requires job_id or trace_id."])
+            command = [sys.executable, str(ROOT / "team" / "queue.py"), "--db", db_path, "events", "--limit", str(payload.get("limit", 100))]
+            if job_id:
+                command.extend(["--job-id", str(job_id)])
+            if trace_id:
+                command.extend(["--trace-id", str(trace_id)])
         else:
             if payload.get("status"):
                 command.extend(["--status", str(payload["status"])])
@@ -268,10 +343,14 @@ def invoke(tool_id, payload, manifest):
             command.extend(["--db", str(payload["db"])])
         if "lease_seconds" in payload:
             command.extend(["--lease-seconds", str(payload["lease_seconds"])])
+        task_timeout = payload.get("task_timeout_seconds", 900)
+        if not isinstance(task_timeout, int) or isinstance(task_timeout, bool) or not 1 <= task_timeout <= 86400:
+            return envelope("blocked", limitations=["task_timeout_seconds must be an integer from 1 to 86400."])
+        command.extend(["--task-timeout-seconds", str(task_timeout)])
         try:
             completed = subprocess.run(
                 command, cwd=ROOT, capture_output=True, text=True,
-                timeout=int(payload.get("timeout_seconds", 150)), check=False,
+                timeout=int(payload.get("timeout_seconds", task_timeout + 15)), check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             return envelope("blocked", limitations=[f"Worker invocation failed: {exc}"])

@@ -83,18 +83,67 @@ export function FrontierScienceSpine({ ws }: { ws: Workspace }) {
     ], { lambda });
   }, [lambda, targetUncertainty]);
 
+  const [scienceExportStatus, setScienceExportStatus] = useState<string | null>(null);
+  const exportScienceJson = () => {
+    const payload = {
+      schema: "adrians-mind-science-spine/v1",
+      capturedAt: new Date().toISOString(),
+      syntheticBenchmarkReport: {
+        temporalCatchRateLtl3Pct: report.temporal.attackCatchRateLtl3Pct,
+        temporalCatchRatePointInTimePct: report.temporal.attackCatchRatePointInTimePct,
+        avgDecisionUs: report.temporal.avgDecisionUs,
+        causalPocAccuracyPct: report.causal.singlePointAccuracyPocPct,
+        causalJointAndAccuracyPct: report.causal.jointAndShapleyAccuracyPct,
+        aciPostCoveragePct: report.conformal.aciPostCoveragePct,
+        staticPostCoveragePct: report.conformal.staticPostCoveragePct,
+        immuneBenignFalseQuarantines: report.immune.benignFalseQuarantinesDca,
+        qdCellsFilled: report.qd.mapElitesCellsFilled,
+      },
+      liveWorkspaceTelemetry: {
+        shieldContractsLoaded: live.shield.contractsLoaded,
+        shieldEventsReplayed: live.shield.eventsReplayed,
+        memoryHighEntropyCount: live.memoryAudit.highEntropyCount,
+        activeMemories: live.memoryAudit.activeMemories,
+        trustLedgerAgents: live.trustLedger.length,
+        epistemicRecommendedKind: live.epistemic.recommended.kind,
+      },
+      activeTraceId: activeTrace.id,
+      activeTraceDecisionCount: traceReplay.decisions.length,
+      explicitRejectionsCount: report.rejections.length,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `adrian-science-spine-${payload.capturedAt.slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setScienceExportStatus("Exported Scientific Spine benchmark & live telemetry JSON.");
+  };
+
   return (
-    <section role="tabpanel" aria-label="Unknown unknowns scientific spine" className="space-y-5">
+    <div aria-label="Unknown unknowns scientific spine" className="space-y-5">
       <div className="rounded-2xl border border-indigo-400/25 bg-gradient-to-br from-indigo-500/12 via-slate-950/70 to-cyan-500/8 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-300">Unknown Unknowns · 7-Module Verification Spine</p>
             <h2 className="mt-1 text-base font-semibold text-fg">Deterministic Scientific Benchmarks &amp; Live Workspace Telemetry</h2>
           </div>
-          <span className="rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-semibold text-emerald-200">
-            $0 LLM Spend · Pure TypeScript
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={exportScienceJson}
+              data-testid="science-export-json"
+              className="min-h-8 rounded-lg border border-sky-400/35 bg-sky-500/10 px-2.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20"
+            >
+              Export JSON
+            </button>
+            <span className="rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-semibold text-emerald-200">
+              $0 LLM Spend · Pure TypeScript
+            </span>
+          </div>
         </div>
+        {scienceExportStatus && <p role="status" className="mt-1.5 text-[11px] text-emerald-300">{scienceExportStatus}</p>}
         <p className="mt-2 text-xs text-muted">
           Benchmark cards run reproducible deterministic synthetic experiments (clearly labeled). Live cards read strictly from your actual workspace records — zero fabricated Brier scores, uptime ratios, or synthetic receipts.
         </p>
@@ -359,6 +408,6 @@ export function FrontierScienceSpine({ ws }: { ws: Workspace }) {
           ))}
         </div>
       </div>
-    </section>
+    </div>
   );
 }

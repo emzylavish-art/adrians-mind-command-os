@@ -52,7 +52,46 @@ export function NexusTimeScrubber({ records, onCutoffChange }: Props) {
   const isLive = cursor >= timeline.length && !playing;
 
   return (
-    <div className="nexus-scrubber" role="region" aria-label="Timestamped evidence replay scrubber" data-testid="nexus-time-scrubber">
+    <div
+      className="nexus-scrubber"
+      role="region"
+      tabIndex={0}
+      aria-label="Timestamped evidence replay scrubber (Space play/pause, arrows step, Home/End jump)"
+      data-testid="nexus-time-scrubber"
+      onKeyDown={(e) => {
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement) return;
+        if (e.key === " ") {
+          e.preventDefault();
+          if (playing) setPlaying(false);
+          else {
+            if (cursor >= timeline.length) setCursor(1);
+            setPlaying(true);
+          }
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          setPlaying(false);
+          const next = Math.max(1, activeIndex - 1);
+          setCursor(next);
+          onCutoffChange(timeline[next - 1]?.at ?? null);
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          setPlaying(false);
+          const next = Math.min(timeline.length, activeIndex + 1);
+          setCursor(next);
+          onCutoffChange(next >= timeline.length ? null : timeline[next - 1]?.at ?? null);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          setPlaying(false);
+          setCursor(1);
+          onCutoffChange(timeline[0]?.at ?? null);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          setPlaying(false);
+          setCursor(timeline.length);
+          onCutoffChange(null);
+        }
+      }}
+    >
       <div className="nexus-scrubber-left">
         <button
           type="button"
@@ -107,11 +146,15 @@ export function NexusTimeScrubber({ records, onCutoffChange }: Props) {
         />
       </div>
 
-      <div className="nexus-scrubber-readout">
+      <div
+        className="nexus-scrubber-readout"
+        title={activeItem ? `${activeItem.name} (${activeItem.state})` : "Live evidence stream"}
+      >
         <Clock size={11} aria-hidden="true" />
         <span>
           {isLive ? "LIVE" : `${activeIndex}/${timeline.length}`} ·{" "}
           {activeItem ? new Date(activeItem.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}
+          {!isLive && activeItem ? ` · ${activeItem.name.slice(0, 22)}` : ""}
         </span>
       </div>
     </div>

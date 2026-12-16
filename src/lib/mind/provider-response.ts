@@ -23,7 +23,7 @@ export function providerResponse<T extends { ok: boolean; error?: string }>(work
       finally { signal.removeEventListener("abort", stop); if (!closed) { closed = true; stream.close(); } }
     },
     cancel() { closed = true; controller.abort(); signal.removeEventListener("abort", stop); },
-  }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 /** Deliver completed helper receipts before starting the primary; a later failure cannot erase their usage. */
@@ -66,5 +66,5 @@ export function consultationResponse(work: () => Promise<Response>, completed: C
       } finally { finish(); }
     },
     cancel() { closed = true; if (stop) signal.removeEventListener("abort", stop); void reader?.cancel().catch(() => undefined); },
-  }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }

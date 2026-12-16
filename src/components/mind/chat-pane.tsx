@@ -1,5 +1,5 @@
 import type { Chat } from "@/lib/mind/types";
-import { CONVERSATIONAL_PERSONALITIES, type PersonalityId } from "@/lib/mind/personalities";
+import type { PersonalityId } from "@/lib/mind/personalities";
 import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
 import { type CuedMessage } from "@/lib/mind/message-cue";
@@ -41,8 +41,32 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD } from "./chat-presentation";
 import { ConversationComparison } from "./conversation-comparison";
+import { ConversationStylePicker } from "./conversation-style-picker";
+
+export function StagedTextActions({
+  name,
+  label = "Staged:",
+  onExport,
+  onRemove,
+}: {
+  name: string;
+  label?: string;
+  onExport: (format: "txt" | "pdf" | "copy" | "code") => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="staged-long-text-actions">
+      <span>{label} {name}. Send includes the full text.</span>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("txt")}>TXT</button>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("pdf")}>PDF</button>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("copy")}>Copy</button>
+      <button type="button" className="min-h-9 text-accent" onClick={() => onExport("code")}>Code</button>
+      {onRemove ? <button type="button" className="min-h-9 text-accent" onClick={onRemove}>Remove</button> : null}
+    </div>
+  );
+}
 
 /** Conversation surface isolated from account, persistence and service orchestration. */
 
@@ -53,6 +77,8 @@ export function ChatPane({
   chatSettingsOpen,
   onChatSettingsToggle,
   active,
+  persistentMode,
+  onPersistentModeChange,
   chats,
   personalityId,
   onPersonalityChange,
@@ -91,6 +117,9 @@ export function ChatPane({
   onRegenerate,
   onRetry,
   onExport,
+  onExportStaged,
+  onRemoveStaged,
+  onCaptureLongTextPaste,
   onDelete,
   onDeleteChat: _onDeleteChat,
   onDeleteSection: _onDeleteSection,
@@ -184,6 +213,8 @@ export function ChatPane({
   chatSettingsOpen: boolean;
   onChatSettingsToggle: (open: boolean) => void;
   active: Chat | null;
+  persistentMode: NonNullable<Chat["persistentMode"]>;
+  onPersistentModeChange: (next: NonNullable<Chat["persistentMode"]>) => void;
   chats: Chat[];
   personalityId: PersonalityId;
   onPersonalityChange: (personalityId: PersonalityId) => void;
@@ -222,6 +253,9 @@ export function ChatPane({
   onRegenerate: () => void;
   onRetry: () => void;
   onExport: (textOnly?: boolean) => void;
+  onExportStaged: (format: "txt" | "pdf" | "copy" | "code") => void;
+  onRemoveStaged?: () => void;
+  onCaptureLongTextPaste: (text: string) => boolean;
   onDelete: () => void;
   onDeleteChat?: (id: string, title: string) => void;
   onDeleteSection?: (label: string, ids: string[]) => void;
@@ -448,16 +482,13 @@ export function ChatPane({
             </div>
           </details>
         </div>
-        <details id="thread-chat-settings" className="thread-chat-settings" open={chatSettingsOpen} onToggle={(event) => onChatSettingsToggle(event.currentTarget.open)}>
-           <summary>Chat settings</summary>
+        <details id="thread-chat-settings" className="thread-chat-settings" open={chatSettingsOpen}>
+           <summary onClick={(event) => { event.preventDefault(); onChatSettingsToggle(!chatSettingsOpen); }}>Chat settings</summary>
             <p className="text-sm text-muted">Only a configured provider can be selected. Another provider is not substituted.</p>
             <ConversationComparison chats={chats} activeId={active?.id} onOpen={onPick} />
-           <div className="mt-2 flex flex-wrap items-center gap-2">
-           <label htmlFor="thread-personality" className="text-xs font-semibold text-muted">Conversation style</label>
-           <select id="thread-personality" value={personalityId} onChange={(event) => onPersonalityChange(event.target.value as PersonalityId)} className="min-h-10 rounded-panel border border-line bg-surface px-3 text-sm" disabled={!active || busy}>
-             {CONVERSATIONAL_PERSONALITIES.map((profile) => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
-           </select>
-          </div>
+           <div className="mt-2">
+             <ConversationStylePicker personalityId={personalityId} customPersonality={customPersonality} onChange={onPersonalityChange} onCustomStyleSelect={onCustomPersonalityChange} disabled={!active || busy} />
+           </div>
           {active && personalityId === "custom" && (
             <div className="mt-2 max-w-xl space-y-1">
               <label htmlFor="thread-custom-personality" className="text-xs font-semibold text-muted">Persona instructions</label>
@@ -474,6 +505,36 @@ export function ChatPane({
               />
               <p id="thread-custom-personality-help" className="text-xs text-muted">Up to 800 characters. This changes tone and presentation only; it cannot change tools, access, approvals or safety rules.</p>
               <p className="text-right text-[11px] tabular-nums text-muted">{customPersonality.length}/800</p>
+            </div>
+          )}
+          {active && (
+            <div className="mt-3 max-w-xl space-y-2 rounded-panel border border-line p-3" data-testid="persistent-chat-mode">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={persistentMode.enabled} disabled={busy || halted || active.temporary || active.archived || !active.agentId}
+                  onChange={event => onPersistentModeChange({ ...persistentMode, enabled: event.target.checked })} />
+                Persistent Mode
+              </label>
+              <p className="text-xs text-muted">Queues this bot chat as a durable hosted task. It continues only while the hosted worker is online. Model steps require exact approval and free-only dispatch; browser, Gmail and paid model actions remain paused for owner review.</p>
+              {!active.agentId && <p className="text-xs text-muted">Open a saved bot chat from Agents to enable Persistent Mode.</p>}
+              {persistentMode.enabled && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <label className="text-xs text-muted">Duration
+                    <select className="mt-1 w-full rounded border border-line bg-bg p-2 text-sm text-fg" value={persistentMode.durationHours} onChange={event => onPersistentModeChange({ ...persistentMode, durationHours: Number(event.target.value) as 1 | 2 | 4 | 8 })}>
+                      {[1,2,4,8].map(value => <option key={value} value={value}>{value} hour{value > 1 ? "s" : ""}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs text-muted">Owner check-in
+                    <select className="mt-1 w-full rounded border border-line bg-bg p-2 text-sm text-fg" value={persistentMode.checkInMinutes} onChange={event => onPersistentModeChange({ ...persistentMode, checkInMinutes: Number(event.target.value) as 15 | 30 | 60 })}>
+                      {[15,30,60].map(value => <option key={value} value={value}>{value} minutes</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs text-muted">Model-call limit
+                    <select className="mt-1 w-full rounded border border-line bg-bg p-2 text-sm text-fg" value={persistentMode.maxModelCalls} onChange={event => onPersistentModeChange({ ...persistentMode, maxModelCalls: Number(event.target.value) })}>
+                      {[1,2,4,6,8].map(value => <option key={value} value={value}>{value} calls</option>)}
+                    </select>
+                  </label>
+                </div>
+              )}
             </div>
           )}
           {active && (
@@ -764,12 +825,16 @@ export function ChatPane({
             onPaste={(event) => {
               const items = Array.from(event.clipboardData?.items ?? []);
               const imageItems = items.filter((item) => item.type.startsWith("image/"));
-              if (imageItems.length === 0) return;
-              event.preventDefault();
-              for (const item of imageItems.slice(0, 4)) {
-                const file = item.getAsFile();
-                if (file) onAddImageFile(file);
+              if (imageItems.length > 0) {
+                event.preventDefault();
+                for (const item of imageItems.slice(0, 4)) {
+                  const file = item.getAsFile();
+                  if (file) onAddImageFile(file);
+                }
+                return;
               }
+              const pasted = event.clipboardData?.getData("text/plain") ?? "";
+              if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && onCaptureLongTextPaste(pasted)) event.preventDefault();
             }}
             placeholder={`Message (${active?.botTier ?? modelTier})...`}
             aria-label="Message"
@@ -779,7 +844,7 @@ export function ChatPane({
           {active?.botKnowledge ? <p className="mt-1 text-xs text-muted">This chat sends its copied bot note. Saved memory stays off.</p> : null}
           {active?.botProvider || active?.botTier ? <p className="mt-1 text-xs text-muted">This chat uses {active.botProvider ?? "Chat’s provider"} · {active.botTier ?? "Chat’s tier"}. The picker above is not changed.</p> : null}
           <AttachmentChips images={pendingImages} onRemove={onRemoveImage} onEditImagine={(image) => onEditImagine(image.dataUrl)} />
-          {stagedName && <p className="text-xs text-muted">Staged: {stagedName}. Send includes it. Analyze runs REA on it.</p>}
+          {stagedName && <StagedTextActions name={stagedName} label="Staged:" onExport={onExportStaged} onRemove={onRemoveStaged} />}
           {context && active?.memory === "on" && !active.temporary && !active.agentId && onConversationRecallChange && (
             <label className="flex items-center gap-2 px-2 py-1 text-sm">
               <input type="checkbox" disabled={busy || halted || active.contextPolicy?.history === false}
@@ -836,12 +901,9 @@ export function ChatPane({
                   <button type="button" className="min-h-11 rounded-panel border border-line/80 bg-white/5 px-3 text-sm" style={menuChip} onClick={onDelete} disabled={!active}>Delete</button>
                   <button type="button" className="min-h-11 rounded-panel border border-line/80 bg-white/5 px-3 text-sm" style={menuChip} onClick={() => onMemoryChange(memoryChoice === "on" ? "off" : "on")} disabled={!active || busy || halted} aria-label={memoryChoice === "on" ? "Memory on for this chat" : "Don't use memory for this chat"}>{memoryChoice === "on" ? "Memory on" : "Memory off"}</button>
                   <ComposerEffortControl mode={composerEffort} onChoose={onComposerEffort} consultModules={consultModules} consultModel={consultModel} onConsultModel={onConsultModel} consultHelpers={consultHelpers} onConsultHelper={onConsultHelper} />
-                  <label className="inline-flex min-h-11 items-center gap-2 text-xs text-muted" style={{ flex: "1 1 12rem", maxWidth: "100%" }}>
-                    Style
-                    <select aria-label="Conversation style" value={personalityId} disabled={!active || busy} onChange={(event) => onPersonalityChange(event.target.value as PersonalityId)} className="min-h-11 rounded-panel border border-line bg-transparent px-2 text-sm text-fg">
-                      {CONVERSATIONAL_PERSONALITIES.map((profile) => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
-                    </select>
-                  </label>
+                  <div className="min-w-0 flex-1">
+                    <ConversationStylePicker personalityId={personalityId} customPersonality={customPersonality} onChange={onPersonalityChange} onCustomStyleSelect={onCustomPersonalityChange} disabled={!active || busy} compact />
+                  </div>
                 </MenuCluster>
             </ComposerMore>
             <div className="legacy-composer-voice"><VoiceLevelMeter level={voiceLevel} listening={voiceListening} />

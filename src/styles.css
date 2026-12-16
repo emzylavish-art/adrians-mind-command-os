@@ -1517,6 +1517,7 @@ html[data-theme="light"] .flex.items-center.gap-3.border-b.border-line {
   border-color: rgb(255 255 255 / 0.12) !important;
 }
 .min-h-0.flex-1.overflow-auto ul.mt-4.space-y-2 > li.text-sm.text-muted {
+  color: #aab4c5;
   text-align: center;
   min-height: 7.5rem;
   padding: 1.75rem 1.25rem;
@@ -1569,6 +1570,7 @@ html[data-theme="light"] .min-h-0.flex-1.overflow-auto .glow-card.mt-4.grid.gap-
 }
 html[data-theme="light"] .min-h-0.flex-1.overflow-auto ul.mt-4.space-y-2 > li.text-sm.text-muted {
   background: #fafafa;
+  color: #475569 !important;
   border-color: rgb(9 9 11 / 0.14);
 }
 
@@ -7349,6 +7351,10 @@ html[data-theme="light"] .shell .main-stage .bg-accent.text-accent-ink {
   background: #111827 !important;
   color: #ffffff !important;
 }
+html[data-theme="light"] .shell .main-stage button.bg-accent.text-accent-ink[aria-pressed="true"] {
+  background: #111827 !important;
+  color: #ffffff !important;
+}
 html[data-theme="light"] .shell [data-testid="kimi-connection"] button[role="tab"],
 html[data-theme="light"] .shell [data-testid="kimi-connection"] .plugin-link,
 html[data-theme="light"] .shell [data-testid="kimi-connection"] .plugin-link :is(a, p, span) {
@@ -8049,4 +8055,21 @@ html[data-theme="light"] .dash3d-chart-card .dash3d-muted {
 }
 html[data-theme="light"] .dash3d-chart-card svg line {
   stroke: rgb(63 63 70 / 0.32) !important;
+}
+
+
+/* Audit repair: prevent the fixed four-column connector catalogue from shrinking
+   cards into unreadable 120px tiles beside the right rail. Auto-fill keeps cards
+   at a usable minimum and naturally selects fewer columns in narrow containers. */
+.main-stage [aria-label="Connector directory"] .connector-catalog-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)) !important;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card {
+  min-width: 0;
+  min-height: 10.75rem;
+}
+.main-stage [aria-label="Connector directory"] .connector-catalog-card h3,
+.main-stage [aria-label="Connector directory"] .connector-catalog-card h5 {
+  overflow-wrap: anywhere;
+  word-break: normal;
 }

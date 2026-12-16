@@ -54,8 +54,10 @@ export const VISUAL_FIXTURES = {
     await page.locator('.cm-content[contenteditable="true"]').fill("reviewed fixture edit");
     await page.getByRole("button", { name: "Save reviewed file", exact: true }).click();
   } },
-  "settings-save-failed": { path: "/?section=settings&pane=data", destination: "Settings", expectedText: "Fixture persistence failure: previous account policy preserved.", action: async (page) => {
-    await page.getByRole("button", { name: "Save account limits", exact: true }).click();
+  "settings-save-failed": { path: "/?section=settings&pane=usage", destination: "Settings", expectedText: "Fixture persistence failure: previous account policy preserved.", action: async (page) => {
+    await page.getByRole("button", { name: "Refresh account policy", exact: true }).click();
+    await page.getByRole("button", { name: "Save request policy", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Save request policy", exact: true }).click();
   } },
   "chat-interrupted": { path: "/?section=chat&chat=fixture-chat", destination: "Chat fixture", expectedText: "Synthetic interrupted reply; completion is unverified.", workspace: () => ({ ...blank(), chats: [{ id: "fixture-chat", title: "Synthetic interrupted conversation", memory: "off", temporary: false, autonomy: "ask", projectId: null, retrievalLog: [], messages: [{ id: "fixture-message", role: "assistant", content: "Synthetic interrupted reply; completion is unverified.", at, delivery: "stopped", provider: "fixture", model: "not-a-live-model" }] }] }) },
   "agent-blocked": { path: "/?section=runs", destination: "Runs", expectedText: "Synthetic blocked task", workspace: () => {
@@ -67,7 +69,9 @@ export function fixtureResponse(name, method, pathname, body = {}, providerModel
   const fixture = VISUAL_FIXTURES[name];
   if (!fixture) throw new Error("Unknown visual fixture.");
   if (method === "GET" && pathname === "/api/auth/get-session") return json({ user: { id: "fixture-owner", name: "Synthetic fixture owner", email: "fixture@example.invalid", emailVerified: false }, session: { id: "fixture-session", userId: "fixture-owner", expiresAt: "2099-01-01T00:00:00.000Z" } });
-  if (method === "GET" && pathname.startsWith("/_serverFn/")) {
+  // TanStack server-function RPCs are POST requests in the app. Intercept the
+  // endpoint for every method so no RPC can escape to a real service.
+  if (pathname.startsWith("/_serverFn/")) {
     let exported = "";
     try { exported = JSON.parse(Buffer.from(pathname.split("/").at(-1), "base64url").toString("utf8")).export || ""; } catch { /* Unknown RPC stays refused. */ }
     const rpc = (result) => json({ result, context: {} });
@@ -87,6 +91,10 @@ export function fixtureResponse(name, method, pathname, body = {}, providerModel
   if (method === "GET" && pathname === "/api/mind/build/capabilities") return json({ ok: true, capabilities: [], runtimes: [accountRuntime] });
   if (method === "GET" && pathname === "/api/mind/pc/status") return json({ ok: true, agents: [], onlineAgentIds: [], detail: "Synthetic offline devices." });
   if (method === "GET" && pathname === "/api/mind/providers") return json({ ok: true, providers: [] });
+  if (pathname === "/api/mind/dispatch-policy") {
+    if (method === "GET") return json({ ok: true, policy: { paused: false, dailyLimit: 1000, usedToday: 0, revision: 1 } });
+    if (method === "POST") return json({ ok: false, error: "Fixture persistence failure: previous account policy preserved." }, 503);
+  }
   if (pathname === "/api/mind/resources") {
     if (method === "GET") return json({ ok: true, revision: 1, policy: { freeOnly: true, maxCallsPerDay: 10, maxConcurrent: 1, maxTokensPerDay: 10000, maxDailyUsdMicros: 0, maxCallUsdMicros: 0, allowUnknownCost: false, prices: {} }, operations: [] });
     return json({ ok: false, error: "Fixture persistence failure: previous account policy preserved." }, 503);

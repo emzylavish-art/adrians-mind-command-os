@@ -39,11 +39,23 @@ async function navigate(page, path, view) {
   await page.evaluate((next) => { history.pushState(null, "", next); dispatchEvent(new PopStateEvent("popstate")); }, path);
   await page.locator(`#mind-workspace[data-view="${view}"]`).waitFor({ state: "visible" });
 }
+async function waitForVisualSettled(page) {
+  await page.waitForFunction(() => {
+    const runningTransitions = document.getAnimations().filter((animation) => {
+      const timing = animation.effect?.getComputedTiming?.();
+      return timing && Number.isFinite(timing.endTime) && animation.playState === "running";
+    });
+    return runningTransitions.length === 0;
+  }, undefined, { timeout: 5000 });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
 async function check(page, id, run) {
   try {
     const detail = await run();
+    await waitForVisualSettled(page);
     const screenshot = `transition-${id}.png`; await page.screenshot({ path: resolve(output, screenshot), fullPage: false });
-    report.checks.push({ id, status: "passed", detail: detail || null, observations: observations[id] || null, screenshot });
+    report.checks.push({ id, status: "passed", detail: detail || null, observations: observations[id] || null, screenshot, visualSettled: true });
     console.log(`PASS ${id}`);
   } catch (error) {
     const screenshot = `transition-${id}-failed.png`; await page.screenshot({ path: resolve(output, screenshot), fullPage: false }).catch(() => {});
@@ -197,6 +209,30 @@ try {
     assert.equal(await draft.inputValue(), "Review this attachment before sending");
     assert.equal(await page.evaluate(() => window.__syntheticTurn.started), 4);
     return { attachedFollowUpHeld: true, composerRestored: true, additionalRequests: 0 };
+  });
+  await check(page, "chat-composer-long-text-capture-and-remove", async () => {
+    const composer = page.locator("form.thread-composer");
+    const draft = composer.getByRole("textbox", { name: "Message", exact: true });
+    const oldImage = composer.getByRole("button", { name: "Remove chat-follow-up.png", exact: true });
+    if (await oldImage.count()) await oldImage.click();
+    await draft.fill("");
+    const source = "Chat composer long prompt 🧠\n" + "Preserve every line and Unicode character 🚀.\n".repeat(260);
+    const prevented = await draft.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, source);
+    assert.equal(prevented, true, "Chat composer must capture long text before default paste");
+    assert.equal(await draft.inputValue(), "");
+    const staged = composer.getByTestId("staged-long-text-actions");
+    await staged.waitFor({ state: "visible" });
+    await staged.getByText(/Send includes the full text/).waitFor();
+    await staged.getByRole("button", { name: "Remove", exact: true }).click();
+    await staged.waitFor({ state: "detached" });
+    assert.equal(await draft.inputValue(), "", "Removing the staged text must leave the draft unchanged");
+    return { chatComposerCapture: true, longTextNotDuplicated: true, stagedRemoval: true, requestsSent: 0 };
   });
   await check(page, "build-buffer-symbol-and-dependency", async () => {
     await navigate(page, "/?section=build", "build");
@@ -420,9 +456,11 @@ try {
     const activity = queuePage.getByTestId("browser-activity");
     await queuePage.evaluate(() => {
       window.browserOpenRequests = [];
+      window.browserOpenOriginal = window.open;
       window.open = (...args) => { window.browserOpenRequests.push(args); return null; };
     });
-    await activity.getByRole("button", { name: "Browser", exact: true }).click();
+    try {
+      await activity.getByRole("button", { name: "Browser", exact: true }).click();
     const website = queuePage.getByRole("dialog", { name: "Open a website" });
     const address = website.getByRole("textbox", { name: "Website address" });
     await address.fill("https://example.com/review");
@@ -448,6 +486,12 @@ try {
     await image.waitFor();
     assert.equal(buildSubmissions, 0);
     return { personalBrowserHandoff: true, returnedReceipt: true, screenshotReviewed: true, projectIsolation: true, actualExternalRequests: 0 };
+    } finally {
+      await queuePage.evaluate(() => {
+        if (typeof window.browserOpenOriginal === "function") window.open = window.browserOpenOriginal;
+        delete window.browserOpenOriginal;
+      });
+    }
   });
   await check(queuePage, "work-approved-plan-follow-up", async () => {
     const domain = queuePage.getByTestId("build-workspace");
@@ -581,6 +625,57 @@ try {
       explicitApproval: true, followUpRequests: 1, cancelledDraftHeld: true, revertedBranchStillInvalidatesApproval: true,
       uncertainReceiptCheckedWithoutReplay: true, lateBackgroundDraftHeld: true, confirmedProject: attempt.projectId, buildSubmissions,
     };
+  });
+  await check(queuePage, "home-long-text-capture-export-and-remove", async () => {
+    await queueContext.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    await navigate(queuePage, "/?section=command", "command");
+    const homeComposer = queuePage.getByTestId("home-command");
+    await homeComposer.waitFor({ state: "visible" });
+    await homeComposer.fill("");
+    const source = "<script>fixture must stay text-only</script>\nPrompt 🚀\n" + "Preserve whitespace, Unicode 🧠, and fenced-code markers ``` exactly.\n".repeat(260);
+    assert.ok(source.length > 8_000);
+    const prevented = await homeComposer.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, source);
+    assert.equal(prevented, true, "A long paste must be captured before it enters the composer");
+    assert.equal(await homeComposer.inputValue(), "", "The large paste must not remain duplicated in the composer");
+    const actions = queuePage.getByTestId("staged-long-text-actions");
+    await actions.waitFor({ state: "visible" });
+    await actions.getByText(/Send includes the full text/).waitFor();
+
+    const downloadPromise = queuePage.waitForEvent("download");
+    await actions.getByRole("button", { name: "TXT", exact: true }).click();
+    const download = await downloadPromise;
+    assert.match(download.suggestedFilename(), /^pasted-prompt-.*\.txt$/);
+    const stream = await download.createReadStream();
+    assert.ok(stream);
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    assert.equal(Buffer.concat(chunks).toString("utf8"), source, "TXT export must preserve every source character");
+
+    await actions.getByRole("button", { name: "Copy", exact: true }).click();
+    assert.equal(await queuePage.evaluate(() => navigator.clipboard.readText()), source, "Copy must preserve the plain text exactly");
+    await actions.getByRole("button", { name: "Code", exact: true }).click();
+    const code = await queuePage.evaluate(() => navigator.clipboard.readText());
+    assert.ok(code.startsWith("````text\n") && code.endsWith("\n````"), "Code export must use a safe fence longer than embedded triple backticks");
+    assert.ok(code.includes(source));
+
+    const popupPromise = queuePage.waitForEvent("popup");
+    await actions.getByRole("button", { name: "PDF", exact: true }).click();
+    const printPreview = await popupPromise;
+    await printPreview.waitForLoadState("domcontentloaded");
+    assert.equal(await printPreview.locator("pre").textContent(), source, "PDF print view must contain the complete original text");
+    assert.equal(await printPreview.locator("script").count(), 0, "Pasted markup must not become executable HTML in the print view");
+    await printPreview.close();
+
+    await actions.getByRole("button", { name: "Remove", exact: true }).click();
+    await actions.waitFor({ state: "detached" });
+    assert.equal(await homeComposer.inputValue(), "", "Removing the staged file must not inject its contents back into the draft");
+    return { threshold: 8_000, losslessUnicodeAndWhitespace: true, txtDownload: true, plainCopy: true, fencedCodeCopy: true, safePdfPrintView: true, removeWithoutDraftDuplication: true, externalCalls: 0 };
   });
   report.queueTransport = queueTransport.summary(); await queueContext.close();
 
@@ -1255,6 +1350,7 @@ try {
       await phone.getByRole("button", { name: new RegExp(`^(?:✓ )?${theme === "light" ? "Light" : "Dark"}$`) }).click();
       await phone.waitForFunction((expected) => document.documentElement.dataset.theme === expected, theme);
       assert.equal(await phone.evaluate(() => localStorage.getItem("amcos.theme.v1")), theme);
+      await waitForVisualSettled(phone);
       await phone.screenshot({ path: resolve(output, `transition-mobile-${theme}.png`), fullPage: false });
     }
     return { themes: ["light", "dark"], savedLocally: true };

@@ -28,8 +28,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  applyOsContrast,
+  applyOsMotion,
   applyOsTheme,
   FRONTIER_TAB_EVENT,
+  hydrateOsAccessibility,
   NEXUS_JUMP_EVENT,
   OPEN_COMMAND_PALETTE_EVENT,
   type OsThemeMode,
@@ -43,14 +46,34 @@ const RESEARCH_LABELS: Record<string, string> = {
   "mcp-port": "Local MCP Port Isolation Rule (8766)",
 };
 
-const CHORD_ROUTES: Record<string, "/" | "/dashboard" | "/frontier" | "/memory" | "/research" | "/explore"> = {
+const CHORD_ROUTES: Record<string, "/" | "/dashboard" | "/frontier" | "/memory" | "/research" | "/personas" | "/explore"> = {
   c: "/",
   n: "/dashboard",
   f: "/frontier",
   m: "/memory",
   r: "/research",
+  p: "/personas",
   e: "/explore",
 };
+
+function scorePaletteMatch(query: string, label: string, subtitle: string, keywords: string, group: string): number {
+  const haystack = `${label} ${subtitle} ${keywords} ${group}`.toLowerCase();
+  const l = label.toLowerCase();
+  if (l === query) return 1000;
+  if (l.startsWith(query)) return 750;
+  if (l.includes(query)) return 550;
+  const tokens = query.split(/\s+/).filter(Boolean);
+  if (tokens.length > 1 && tokens.every((t) => haystack.includes(t))) {
+    return 400 + tokens.reduce((sum, t) => sum + (l.includes(t) ? 20 : 5), 0);
+  }
+  if (haystack.includes(query)) return 300;
+  // Ordered subsequence fallback (e.g. "wfdag" -> "Workflows DAG")
+  let qi = 0;
+  for (let i = 0; i < l.length && qi < query.length; i += 1) {
+    if (l[i] === query[qi]) qi += 1;
+  }
+  return qi === query.length ? 120 : 0;
+}
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -121,13 +144,21 @@ export function OsCommandPalette() {
       { id: "nav-frontier", group: "Navigate", label: "Frontier Observatory", subtitle: "11-tab intelligence lab & Scientific Spine", keywords: "frontier lab scientific spine ltl3 conformal dca", shortcut: "G F", Icon: Zap, run: () => void navigate({ to: "/frontier" }) },
       { id: "nav-memory", group: "Navigate", label: "Memory Manager", subtitle: "Contradiction resolver & RAW-LOCK durability", keywords: "memory notes knowledge contradiction", shortcut: "G M", Icon: Cpu, run: () => void navigate({ to: "/memory" }) },
       { id: "nav-research", group: "Navigate", label: "Research Desk", subtitle: "Filterable references, reading queue & citations", keywords: "research tools mcp citations", shortcut: "G R", Icon: Search, run: () => void navigate({ to: "/research" }) },
-      { id: "nav-explore", group: "Navigate", label: "Explore Personas", subtitle: "Browse, filter & compare local persona templates", keywords: "explore personas templates compare", shortcut: "G E", Icon: Users, run: () => void navigate({ to: "/explore" }) },
+      { id: "nav-personas", group: "Navigate", label: "Personas & Router", subtitle: "Opens Explore directory (local persona templates & filters)", keywords: "personas router initiative profiles", shortcut: "G P", Icon: Users, run: () => void navigate({ to: "/personas" }) },
+      { id: "nav-explore", group: "Navigate", label: "Explore Personas", subtitle: "Browse, filter & compare local persona templates", keywords: "explore personas templates compare", shortcut: "G E", Icon: Compass, run: () => void navigate({ to: "/explore" }) },
       { id: "nav-gpt", group: "Navigate", label: "GPT Wrapper", subtitle: "Embedded workspace backup surface", keywords: "gpt wrapper", Icon: Compass, run: () => void navigate({ to: "/gpt-wrapper", search: { workspace: undefined } }) },
 
+      { id: "fr-signals", group: "Frontier Lab Tabs", label: "Signals & Goals", subtitle: "Prioritized opportunities, snooze feedback & 14d velocity", keywords: "signals goals anomalies forecast velocity", Icon: Zap, run: () => jumpToFrontierTab("signals") },
+      { id: "fr-graph", group: "Frontier Lab Tabs", label: "Knowledge Graph", subtitle: "Interactive workspace topology & shortest path trace", keywords: "knowledge graph svg nodes edges path", Icon: Layers3, run: () => jumpToFrontierTab("graph") },
+      { id: "fr-twin", group: "Frontier Lab Tabs", label: "Digital Twin", subtitle: "Counterfactual risk simulation & schedule interventions", keywords: "digital twin counterfactual simulate risk", Icon: BrainCircuit, run: () => jumpToFrontierTab("twin") },
+      { id: "fr-blueprint", group: "Frontier Lab Tabs", label: "Blueprints", subtitle: "Reusable workspace blueprints & decision memory drafts", keywords: "blueprints templates architecture drafts", Icon: FolderOpen, run: () => jumpToFrontierTab("blueprint") },
       { id: "fr-workflows", group: "Frontier Lab Tabs", label: "Workflows DAG Builder", subtitle: "Interactive node graph with live LTL₃ dry-run", keywords: "workflow dag pipeline ltl3", Icon: Layers3, run: () => jumpToFrontierTab("workflows") },
+      { id: "fr-council", group: "Frontier Lab Tabs", label: "Decision Council", subtitle: "Multi-axis governance scoring before risky changes", keywords: "decision council governance review approve", Icon: Users, run: () => jumpToFrontierTab("council") },
       { id: "fr-arena", group: "Frontier Lab Tabs", label: "Multi-Model Arena", subtitle: "BH-FDR statistical tie-break & eval scoring", keywords: "arena model compare fdr", Icon: ChartNoAxesCombined, run: () => jumpToFrontierTab("arena") },
-      { id: "fr-sovereignty", group: "Frontier Lab Tabs", label: "Sovereignty, Daily Brief & Backup", subtitle: "Flow map, Local-Only locks, TTS brief & AES-GCM", keywords: "sovereignty privacy brief backup tts encrypt", Icon: ShieldAlert, run: () => jumpToFrontierTab("sovereignty") },
+      { id: "fr-timeline", group: "Frontier Lab Tabs", label: "Activity Timeline", subtitle: "Filterable causal event stream & issue lens", keywords: "timeline activity causal events history", Icon: Activity, run: () => jumpToFrontierTab("timeline") },
+      { id: "fr-lab", group: "Frontier Lab Tabs", label: "Intelligence Lab", subtitle: "Hybrid retrieval, contradictions, evals & golden runs", keywords: "intelligence lab hybrid search evals contradictions", Icon: Cpu, run: () => jumpToFrontierTab("lab") },
       { id: "fr-science", group: "Frontier Lab Tabs", label: "Scientific Spine Benchmarks", subtitle: "LTL₃, Causal Replay, Active Inference, ACI, DCA", keywords: "science spine ltl3 conformal aci dca", Icon: Sparkles, run: () => jumpToFrontierTab("science") },
+      { id: "fr-sovereignty", group: "Frontier Lab Tabs", label: "Sovereignty, Daily Brief & Backup", subtitle: "Flow map, Local-Only locks, TTS brief & AES-GCM", keywords: "sovereignty privacy brief backup tts encrypt", Icon: ShieldAlert, run: () => jumpToFrontierTab("sovereignty") },
 
       { id: "w-agents", group: "Command Nexus Worlds", label: "Agents World", subtitle: "Inspect queued, running & Paperclip agents", keywords: "world agents paperclip runs", Icon: Bot, run: () => jumpToWorld("agents") },
       { id: "w-models", group: "Command Nexus Worlds", label: "Models World", subtitle: "Configured providers & tier routing", keywords: "world models providers llm", Icon: BrainCircuit, run: () => jumpToWorld("models") },
@@ -176,24 +207,55 @@ export function OsCommandPalette() {
         id: "sys-contrast",
         group: "Themes & System",
         label: "Toggle High-Contrast HUD",
-        subtitle: "Boost borders & typography legibility",
+        subtitle: "Boost borders & typography legibility (saved locally)",
         keywords: "contrast high accessibility",
         Icon: Contrast,
         run: () => {
-          const root = document.documentElement;
-          root.dataset.adrianContrast = root.dataset.adrianContrast === "high" ? "normal" : "high";
+          const next = document.documentElement.dataset.adrianContrast === "high" ? "normal" : "high";
+          applyOsContrast(next);
         },
       },
       {
         id: "sys-motion",
         group: "Themes & System",
         label: "Toggle Reduced Motion",
-        subtitle: "Pause decorative orbits, pulses & smooth transitions",
+        subtitle: "Pause decorative orbits, pulses & smooth transitions (saved locally)",
         keywords: "motion reduce calm accessibility",
         Icon: Sparkles,
         run: () => {
-          const root = document.documentElement;
-          root.dataset.adrianMotion = root.dataset.adrianMotion === "reduce" ? "auto" : "reduce";
+          const next = document.documentElement.dataset.adrianMotion === "reduce" ? "auto" : "reduce";
+          applyOsMotion(next);
+        },
+      },
+      {
+        id: "sys-copy-url",
+        group: "Themes & System",
+        label: "Copy Current Page URL",
+        subtitle: "Copy active route link (including ?tab= state) to clipboard",
+        keywords: "copy url link share clipboard",
+        Icon: Link2,
+        run: () => {
+          try {
+            void navigator.clipboard?.writeText(window.location.href);
+          } catch {
+            // clipboard unavailable
+          }
+        },
+      },
+      {
+        id: "sys-clear-recent",
+        group: "Themes & System",
+        label: "Clear Recent Palette History",
+        subtitle: "Reset recent ⌘K entries stored in this browser session",
+        keywords: "clear reset recent history palette",
+        Icon: Activity,
+        run: () => {
+          try {
+            sessionStorage.removeItem(RECENT_KEY);
+          } catch {
+            // storage unavailable
+          }
+          setRecentIds([]);
         },
       },
     ],
@@ -203,6 +265,10 @@ export function OsCommandPalette() {
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [pinnedResearchIds, setPinnedResearchIds] = useState<string[]>([]);
   const chordRef = useRef<number>(0);
+
+  useEffect(() => {
+    hydrateOsAccessibility();
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -225,13 +291,15 @@ export function OsCommandPalette() {
   }, [open]);
 
   const recordRun = useCallback((item: PaletteItem) => {
-    try {
-      const rawId = item.id.startsWith("recent:") ? item.id.slice(7) : item.id;
-      const next = [rawId, ...recentIds.filter((id) => id !== rawId)].slice(0, 4);
-      sessionStorage.setItem(RECENT_KEY, JSON.stringify(next));
-      setRecentIds(next);
-    } catch {
-      // storage unavailable
+    const rawId = item.id.startsWith("recent:") ? item.id.slice(7) : item.id;
+    if (rawId !== "sys-clear-recent") {
+      try {
+        const next = [rawId, ...recentIds.filter((id) => id !== rawId)].slice(0, 4);
+        sessionStorage.setItem(RECENT_KEY, JSON.stringify(next));
+        setRecentIds(next);
+      } catch {
+        // storage unavailable
+      }
     }
     setOpen(false);
     setQuery("");
@@ -260,13 +328,14 @@ export function OsCommandPalette() {
         .map((i) => ({ ...i, id: `recent:${i.id}`, group: "Recent" as const }));
       return [...recents, ...allItems];
     }
-    return allItems.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        item.subtitle.toLowerCase().includes(q) ||
-        item.keywords.includes(q) ||
-        item.group.toLowerCase().includes(q),
-    );
+    return allItems
+      .map((item) => ({
+        item,
+        score: scorePaletteMatch(q, item.label, item.subtitle, item.keywords, item.group),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.item);
   }, [allItems, query, recentIds]);
 
   useEffect(() => {
@@ -306,6 +375,12 @@ export function OsCommandPalette() {
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
         setSelected((idx) => (filtered.length ? (idx - 1 + filtered.length) % filtered.length : 0));
+      } else if (event.key === "Home" && filtered.length) {
+        event.preventDefault();
+        setSelected(0);
+      } else if (event.key === "End" && filtered.length) {
+        event.preventDefault();
+        setSelected(filtered.length - 1);
       } else if (event.key === "Enter" && filtered[selected]) {
         event.preventDefault();
         recordRun(filtered[selected]);
@@ -353,11 +428,13 @@ export function OsCommandPalette() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Jump to any route, Frontier lab tab, Nexus world, or theme…"
             aria-label="Search commands"
+            aria-controls="os-cmd-listbox"
+            aria-activedescendant={filtered[selected] ? `os-cmd-opt-${selected}` : undefined}
             maxLength={100}
           />
           <kbd>ESC</kbd>
         </div>
-        <div className="os-cmd-list" role="listbox" aria-label="Matching commands">
+        <div id="os-cmd-listbox" className="os-cmd-list" role="listbox" aria-label="Matching commands">
           {filtered.length === 0 ? (
             <p className="os-cmd-empty">No matching OS route, world, or control.</p>
           ) : (
@@ -374,6 +451,7 @@ export function OsCommandPalette() {
                     return (
                       <button
                         key={item.id}
+                        id={`os-cmd-opt-${globalIdx}`}
                         type="button"
                         role="option"
                         aria-selected={active}

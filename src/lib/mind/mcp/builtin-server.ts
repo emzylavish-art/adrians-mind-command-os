@@ -116,6 +116,7 @@ function rpcError(status: number, code: number, message: string): Response {
     headers: {
       "content-type": "application/json",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
       ...(status === 401 ? { "www-authenticate": 'Bearer realm="mind-mcp"' } : {}),
     },
   });

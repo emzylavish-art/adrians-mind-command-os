@@ -10,7 +10,7 @@ const MAX_RESPONSE = 4 * 1024 * 1024;
 const MAX_OUTPUT = 8192;
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const objectArray = (v: unknown, max: number) => Array.isArray(v) && v.length <= max && v.every(record);
-const error = (message: string, status: number) => Response.json({ error: { message, type: "managed_build" } }, { status, headers: { "cache-control": "no-store" } });
+const error = (message: string, status: number) => Response.json({ error: { message, type: "managed_build" } }, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 
 /** Fixed model, text/function calls only, no server-side tools, no caller-supplied endpoint. */
 export function readManagedInference(input: unknown): Record<string, unknown> | null {

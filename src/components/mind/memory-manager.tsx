@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { AlertTriangle, Lock, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Download, Lock, Sparkles } from "lucide-react";
 import type { MemoryItem, MemoryScope, Workspace } from "@/lib/mind/types";
 import { addMemory, deleteMemory, reviseMemory } from "@/lib/mind/workspace";
 import { MEMORY_TEXT_MAX } from "@/lib/mind/memory/constants";
@@ -65,6 +65,54 @@ export function MemoryManagerView({
       .slice()
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
   }, [ws.memories, query, scopeFilter]);
+
+  const scopeCounts = useMemo(() => {
+    const active = ws.memories.filter((item) => !item.archived);
+    return {
+      total: active.length,
+      global: active.filter((item) => item.scope === "global").length,
+      project: active.filter((item) => item.scope === "project").length,
+      chat: active.filter((item) => item.scope === "chat").length,
+    };
+  }, [ws.memories]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const editable = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+      if (!editable && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === "/") {
+        e.preventDefault();
+        searchInput.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  function exportMemories(format: "md" | "json") {
+    const stampDay = new Date().toISOString().slice(0, 10);
+    const items = visible.map((item) => ({
+      id: item.id,
+      scope: item.scope,
+      updatedAt: item.updatedAt,
+      text: item.text,
+    }));
+    const body =
+      format === "json"
+        ? JSON.stringify({ schema: "adrians-mind-memories/v1", exportedAt: new Date().toISOString(), count: items.length, memories: items }, null, 2)
+        : [
+            `# Adrian's Mind OS — Saved Memories (${stampDay})`,
+            "",
+            ...items.map((item) => `- **[${item.scope}]** (${item.updatedAt})\n  ${item.text}`),
+          ].join("\n");
+    const blob = new Blob([body], { type: format === "json" ? "application/json" : "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `adrian-memories-${stampDay}.${format}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   function applyAction(params: MemoryActionParams) {
     const snap = snapshotMemoryActionParams(params);
@@ -263,11 +311,37 @@ export function MemoryManagerView({
         </section>
       )}
 
+      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5" aria-label="Memory summary stats">
+        <div className="rounded-xl border border-line bg-surface/60 px-3 py-2">
+          <p className="text-[10px] uppercase tracking-wider text-muted">Active</p>
+          <p className="text-lg font-semibold tabular-nums">{scopeCounts.total}</p>
+        </div>
+        <div className="rounded-xl border border-line bg-surface/60 px-3 py-2">
+          <p className="text-[10px] uppercase tracking-wider text-muted">Global</p>
+          <p className="text-lg font-semibold tabular-nums">{scopeCounts.global}</p>
+        </div>
+        <div className="rounded-xl border border-line bg-surface/60 px-3 py-2">
+          <p className="text-[10px] uppercase tracking-wider text-muted">Project</p>
+          <p className="text-lg font-semibold tabular-nums">{scopeCounts.project}</p>
+        </div>
+        <div className="rounded-xl border border-line bg-surface/60 px-3 py-2">
+          <p className="text-[10px] uppercase tracking-wider text-muted">Chat</p>
+          <p className="text-lg font-semibold tabular-nums">{scopeCounts.chat}</p>
+        </div>
+        <div className="rounded-xl border border-line bg-surface/60 px-3 py-2 col-span-2 sm:col-span-1">
+          <p className="text-[10px] uppercase tracking-wider text-muted">Conflicts</p>
+          <p className={`text-lg font-semibold tabular-nums ${contradictions.length ? "text-amber-300" : ""}`}>{contradictions.length}</p>
+        </div>
+      </div>
+
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search notes"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setQuery("");
+          }}
+          placeholder="Search notes (press /)"
           aria-label="Search notes"
           ref={searchInput}
           data-testid="memory-search"
@@ -287,6 +361,16 @@ export function MemoryManagerView({
               {s}
             </button>
           ))}
+        </div>
+        <div className="flex gap-1.5">
+          <button type="button" onClick={() => exportMemories("md")} data-testid="memory-export-md" className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-line px-2.5 text-xs hover:border-sky-400/50">
+            <Download size={12} aria-hidden="true" />
+            MD
+          </button>
+          <button type="button" onClick={() => exportMemories("json")} data-testid="memory-export-json" className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-line px-2.5 text-xs hover:border-sky-400/50">
+            <Download size={12} aria-hidden="true" />
+            JSON
+          </button>
         </div>
       </div>
 

@@ -94,6 +94,72 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(claimed["result"]["status"], "claimed")
             self.assertEqual(claimed["result"]["payload"], {"k": "v"})
 
+    def test_queue_idempotency_is_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            payload = {"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "stable job",
+                "payload": {"value": 1}, "idempotency_key": "runner-stable-key",
+            }}
+            code, first = call(payload)
+            self.assertEqual(code, 0)
+            code, replay = call(payload)
+            self.assertEqual(code, 0)
+            self.assertEqual(first["result"]["id"], replay["result"]["id"])
+            code, conflict = call({**payload, "input": {**payload["input"], "payload": {"value": 2}}})
+            self.assertEqual(code, 0)
+            self.assertEqual(conflict["status"], "blocked")
+
+    def test_queue_renew_is_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            _, queued = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "renewable", "payload": {},
+            }})
+            _, claimed = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "claim", "db": db, "worker": "renew-test", "lease_seconds": 30,
+            }})
+            _, renewed = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "renew", "db": db, "id": queued["result"]["id"],
+                "worker": "renew-test", "claim_token": claimed["result"]["claim_token"],
+                "lease_seconds": 60,
+            }})
+            self.assertEqual(renewed["status"], "ready", renewed)
+            self.assertGreaterEqual(renewed["result"]["lease_until"], claimed["result"]["lease_until"])
+
+    def test_queue_cancel_and_dead_letter_controls_are_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            _, queued = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "cancel me", "payload": {},
+            }})
+            _, cancelled = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "cancel", "db": db, "id": queued["result"]["id"], "reason": "operator stop",
+            }})
+            self.assertEqual(cancelled["status"], "ready", cancelled)
+            self.assertEqual(cancelled["result"]["status"], "cancelled")
+            _, checked = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "check", "db": db, "id": queued["result"]["id"],
+            }})
+            self.assertEqual(checked["result"]["status"], "cancelled")
+            _, filtered = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "list", "db": db, "status": "cancelled",
+            }})
+            self.assertEqual(filtered["result"][0]["id"], queued["result"]["id"])
+
+    def test_queue_trace_id_and_event_history_are_exposed_through_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "jobs.sqlite3")
+            _, queued = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "enqueue", "db": db, "task": "traced via runner", "payload": {}, "trace_id": "runner-trace-1",
+            }})
+            self.assertEqual(queued["result"]["trace_id"], "runner-trace-1")
+            _, events = call({"operation": "invoke", "tool_id": "team.queue", "input": {
+                "action": "events", "db": db, "trace_id": "runner-trace-1",
+            }})
+            self.assertEqual(events["status"], "ready", events)
+            self.assertEqual(events["result"][0]["event_type"], "enqueued")
+
     def test_knowledge_search_executes(self):
         code, result = call({
             "operation": "invoke",
@@ -157,6 +223,72 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["status"], "ready")
         self.assertIn("Orchestrator", result["result"]["prompt"])
         self.assertIn("team/agents/orchestrator.md", result["evidence"])
+
+    def test_engineering_agent_prompt_includes_full_apex_contract(self):
+        code, result = call({
+            "operation": "invoke", "tool_id": "team.agent.resolve",
+            "input": {"agent_id": "engineering"},
+        })
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "ready", result)
+        self.assertIn("APEX — Advanced Engineering Intelligence", result["result"]["prompt"])
+        self.assertIn("## 12. Definition of done", result["result"]["prompt"])
+        self.assertIn("APEX V3 — Autonomous Execution & Anti-Loop Intelligence", result["result"]["prompt"])
+        self.assertIn("Mandatory APEX V3 Autonomous Execution and Anti-Loop Protocol (AUTO-INJECTED)", result["result"]["prompt"])
+        self.assertIn("APEX_ENGINEERING.md", result["evidence"])
+        self.assertIn("APEX_AUTONOMOUS_EXECUTION_V3.md", result["evidence"])
+
+
+    def test_apex_skill_auto_injected_for_production_coding_agents(self):
+        for agent_id in ("production-auditor", "production-implementer"):
+            code, result = call({
+                "operation": "invoke", "tool_id": "team.agent.resolve",
+                "input": {"agent_id": agent_id},
+            })
+            self.assertEqual(code, 0)
+            self.assertEqual(result["status"], "ready", result)
+            prompt = result["result"]["prompt"]
+            self.assertIn("MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)", prompt)
+            self.assertIn("GitHub and website-tool behavior", prompt)
+            self.assertIn("## 12. Definition of done", prompt)
+            self.assertIn("APEX V3 — Autonomous Execution & Anti-Loop Intelligence", prompt)
+            self.assertIn("APEX_AUTONOMOUS_EXECUTION_V3.md", result["evidence"])
+            self.assertIn(".agents/skills/apex-engineering/SKILL.md", result["evidence"])
+
+    def test_apex_skill_auto_injected_for_github_tool_tasks(self):
+        code, result = call({
+            "operation": "invoke", "tool_id": "team.agent.resolve",
+            "input": {"task": "Use GitHub to inspect and implement a repository fix", "capabilities": ["source_inventory"]},
+        })
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "ready", result)
+        self.assertIn("MANDATORY APEX ENGINEERING SKILL (AUTO-INJECTED)", result["result"]["prompt"])
+        self.assertIn("APEX V3 — Autonomous Execution & Anti-Loop Intelligence", result["result"]["prompt"])
+        self.assertIn("APEX_AUTONOMOUS_EXECUTION_V3.md", result["evidence"])
+        self.assertIn(".agents/skills/apex-engineering/SKILL.md", result["evidence"])
+
+    def test_production_and_research_roles_are_registered_with_safe_contracts(self):
+        manifest = json.loads((ROOT / "team" / "manifest.json").read_text())
+        agents = {agent["id"]: agent for agent in manifest["agents"]}
+        for agent_id, path in (
+            ("production-auditor", "team/agents/production-auditor.md"),
+            ("production-implementer", "team/agents/production-implementer.md"),
+            ("independent-verifier", "team/agents/independent-verifier.md"),
+        ):
+            self.assertIn(agent_id, agents)
+            self.assertEqual(agents[agent_id]["entrypoint"], path)
+            self.assertEqual(agents[agent_id]["status"], "adapter_required")
+            self.assertTrue((ROOT / path).is_file())
+        auditor = (ROOT / "team/agents/production-auditor.md").read_text().lower()
+        implementer = (ROOT / "team/agents/production-implementer.md").read_text().lower()
+        verifier = (ROOT / "team/agents/independent-verifier.md").read_text().lower()
+        research = (ROOT / "team/agents/research.md").read_text().lower()
+        self.assertIn("audit-and-fix by default", auditor)
+        self.assertIn("never merge, deploy", auditor)
+        self.assertIn("optional specialist", implementer)
+        self.assertIn("strictly read-only", verifier)
+        self.assertIn("40–50 minute", research)
+        self.assertIn("notion", research)
 
     def test_agent_prompt_resolution_by_capability(self):
         code, result = call({

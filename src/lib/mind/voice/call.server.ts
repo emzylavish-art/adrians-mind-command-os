@@ -20,7 +20,7 @@ import { createVoiceUsageTracker } from "./usage.server.ts";
 const run = promisify(execFile);
 
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 async function wavFromMpeg(bytes: Uint8Array): Promise<Uint8Array> {

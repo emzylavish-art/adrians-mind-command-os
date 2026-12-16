@@ -347,7 +347,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
 
   return (
     <section className="intelligence-group rounded-panel border border-line bg-surface p-4" aria-label="Video call" data-testid="nuance-call">
-      <h3>Video call</h3>
+      <h2 className="mt-4 text-base font-semibold">Video call</h2>
       <p className="text-sm text-muted">Sonia, Sam, and Mira can join a face-to-face call. Each one is an AI. This does not replay an unshared conversation.</p>
       <video ref={videoRef} data-testid="nuance-video" autoPlay playsInline style={{ width: "100%", maxHeight: "12rem", marginTop: "0.75rem", background: "#07080c", borderRadius: "0.75rem" }} />
       <audio ref={audioRef} autoPlay />
@@ -382,7 +382,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
           <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" data-testid="nuance-start" disabled={props.halted || !configured || !providerReady || savingKey || checking} onClick={() => void start()}>Start video call</button>
         )}
       </div>
-      {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm" disabled={savingKey || checking} onClick={() => void checkStatus()}>{checking ? "Checking call status…" : "Check key and call status"}</button>}
+      {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm text-muted disabled:opacity-100" disabled={savingKey || checking} onClick={() => void checkStatus()}>{checking ? "Checking call status…" : "Check key and call status"}</button>}
       <details className="mt-4 rounded-panel border border-line p-3">
         <summary className="min-h-11 cursor-pointer text-sm">Key</summary>
       <form className="mt-2" aria-label="Nuance key" onSubmit={(event) => { event.preventDefault(); void saveKey(); }}>

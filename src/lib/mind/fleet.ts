@@ -100,6 +100,12 @@ export type AgentRun = {
   definition?: RunDefinition;
   completion?: RunCompletion;
   executionRuntime?: "browser-local" | "scheduled-local" | "server-local";
+  executionTarget?: "browser" | "local-worker" | "hosted-worker";
+  persistent?: {
+    enabled: true; startedAt: string; deadlineAt: string; checkInMinutes: 15 | 30 | 60; nextCheckInAt: string;
+    maxModelCalls: number; modelCallsUsed: number; freeOnly: true; lastCheckpointAt: string;
+    pauseReason?: "owner_check_in" | "duration_limit" | "model_call_limit";
+  };
   stopDispatchOutcome?: "not_dispatched" | "outcome_unknown" | "confirmed_result";
   cancellation?: { requestedAt: string; acknowledgedAt: string | null; scope: "local-worker" };
   result: string;
@@ -114,7 +120,7 @@ export type AgentRun = {
   scheduledAt?: string;
   execution?: { provider: string | null; tier: ModelTier | null; instructions: string; knowledge: string; projectId: string | null; memory: "on" | "off" };
   delegations?: { agentId: string; goal: string; allowedTools: FleetTool[]; maxSteps: number }[];
-  modelOperation?: { id: string; state: "claimed" | "uncertain" | "completed"; provider: string; model?: string };
+  modelOperation?: { id: string; state: "claimed" | "uncertain" | "completed"; provider: string; model?: string; approvalId?: string };
 };
 
 export type RunConfiguration = Pick<AgentDefinition, "version" | "instructions" | "tools" | "projectId" | "memory" | "approval" | "chatProvider" | "chatTier" | "knowledge" | "knowledgeDocumentIds">;
@@ -550,7 +556,7 @@ export function readFleet(input: unknown): FleetShape {
           memory: row.execution.memory === "on" ? "on" : "off",
         } : undefined,
         delegations: Array.isArray(row.delegations) ? row.delegations.filter(isRecord).filter((item) => typeof item.agentId === "string" && typeof item.goal === "string").slice(0, PLAN_MAX_CHILDREN).map((item) => ({ agentId: item.agentId as string, goal: (item.goal as string).slice(0, 2000), allowedTools: toolList(item.allowedTools), maxSteps: Math.min(20, Math.max(1, Number(item.maxSteps) || 1)) })) : undefined,
-        modelOperation: isRecord(row.modelOperation) && typeof row.modelOperation.id === "string" && typeof row.modelOperation.provider === "string" && ["claimed", "uncertain", "completed"].includes(String(row.modelOperation.state)) ? { id: row.modelOperation.id, provider: row.modelOperation.provider, state: row.modelOperation.state as "claimed" | "uncertain" | "completed", model: typeof row.modelOperation.model === "string" ? row.modelOperation.model : undefined } : undefined,
+        modelOperation: isRecord(row.modelOperation) && typeof row.modelOperation.id === "string" && typeof row.modelOperation.provider === "string" && ["claimed", "uncertain", "completed"].includes(String(row.modelOperation.state)) ? { id: row.modelOperation.id, provider: row.modelOperation.provider, state: row.modelOperation.state as "claimed" | "uncertain" | "completed", model: typeof row.modelOperation.model === "string" ? row.modelOperation.model : undefined, approvalId: typeof row.modelOperation.approvalId === "string" ? row.modelOperation.approvalId : undefined } : undefined,
         approvals: readApprovals(row.approvals),
         configuration: readConfiguration(row.configuration),
         stepResults: readStepResults(row.stepResults),
@@ -566,6 +572,15 @@ export function readFleet(input: unknown): FleetShape {
         definition: readRunDefinition(row.definition),
         completion: readCompletion(row.completion),
         executionRuntime: row.executionRuntime === "scheduled-local" || row.executionRuntime === "server-local" ? row.executionRuntime : "browser-local",
+        executionTarget: row.executionTarget === "hosted-worker" || row.executionTarget === "local-worker" ? row.executionTarget : "browser",
+        persistent: isRecord(row.persistent) && row.persistent.enabled === true && typeof row.persistent.startedAt === "string" && typeof row.persistent.deadlineAt === "string" && typeof row.persistent.nextCheckInAt === "string" && typeof row.persistent.lastCheckpointAt === "string"
+          ? { enabled: true, startedAt: row.persistent.startedAt, deadlineAt: row.persistent.deadlineAt,
+              checkInMinutes: row.persistent.checkInMinutes === 15 || row.persistent.checkInMinutes === 60 ? row.persistent.checkInMinutes : 30,
+              nextCheckInAt: row.persistent.nextCheckInAt, maxModelCalls: Number.isInteger(row.persistent.maxModelCalls) ? Math.max(1, Math.min(8, Number(row.persistent.maxModelCalls))) : 4,
+              modelCallsUsed: Number.isInteger(row.persistent.modelCallsUsed) ? Math.max(0, Math.min(8, Number(row.persistent.modelCallsUsed))) : 0,
+              freeOnly: true, lastCheckpointAt: row.persistent.lastCheckpointAt,
+              ...(row.persistent.pauseReason === "owner_check_in" || row.persistent.pauseReason === "duration_limit" || row.persistent.pauseReason === "model_call_limit" ? { pauseReason: row.persistent.pauseReason } : {}) }
+          : undefined,
         stopDispatchOutcome: row.stopDispatchOutcome === "confirmed_result" || row.stopDispatchOutcome === "outcome_unknown" || row.stopDispatchOutcome === "not_dispatched"
           ? row.stopDispatchOutcome : row.cancellation === "outcome_unknown" || row.cancellation === "not_dispatched" ? row.cancellation : undefined,
         cancellation: isRecord(row.cancellation) && typeof row.cancellation.requestedAt === "string" ? { requestedAt: row.cancellation.requestedAt, acknowledgedAt: typeof row.cancellation.acknowledgedAt === "string" ? row.cancellation.acknowledgedAt : null, scope: "local-worker" } : undefined,
@@ -1021,6 +1036,23 @@ export function enqueueConfiguredRun(ws: Workspace, agentId: string, goal: strin
   return { ...made, run, ws: { ...made.ws, runs: made.ws.runs.map(item => item.id === run.id ? run : item) } };
 }
 
+
+export type PersistentRunOptions = { durationHours: 1 | 2 | 4 | 8; checkInMinutes: 15 | 30 | 60; maxModelCalls?: number };
+export function enqueuePersistentRun(ws: Workspace, agentId: string, goal: string, options: PersistentRunOptions, chatId?: string, now = stamp()): ReturnType<typeof enqueueConfiguredRun> {
+  if (ws.halted) return { ok: false, error: "Emergency stop is on. No persistent task was queued." };
+  if (![1, 2, 4, 8].includes(options.durationHours) || ![15, 30, 60].includes(options.checkInMinutes) || (options.maxModelCalls != null && (!Number.isInteger(options.maxModelCalls) || options.maxModelCalls < 1 || options.maxModelCalls > 8))) return { ok: false, error: "Choose a supported duration, check-in cadence and model-call limit." };
+  const at = stamp(now);
+  const made = enqueueConfiguredRun(ws, agentId, goal, undefined, at);
+  if (!made.ok) return made;
+  if (made.run.plan.some(step => step.tool === "delegate")) return { ok: false, error: "Persistent tasks do not support delegation yet. Queue this goal as a standard run or remove the delegation request." };
+  const maxModelCalls = Number.isInteger(options.maxModelCalls) ? Math.max(1, Math.min(8, options.maxModelCalls!)) : 4;
+  const persistent = { enabled: true as const, startedAt: at, deadlineAt: new Date(Date.parse(at) + options.durationHours * 3_600_000).toISOString(),
+    checkInMinutes: options.checkInMinutes, nextCheckInAt: new Date(Date.parse(at) + options.checkInMinutes * 60_000).toISOString(),
+    maxModelCalls, modelCallsUsed: 0, freeOnly: true as const, lastCheckpointAt: at };
+  const run: AgentRun = { ...made.run, chatId, executionTarget: "hosted-worker", executionRuntime: "scheduled-local", persistent };
+  return { ...made, run, ws: withFleet(made.ws, { ...readFleet(made.ws), runs: made.ws.runs.map(item => item.id === run.id ? run : item) }) };
+}
+
 export function approveRunAction(ws: Workspace, runId: string, actionId: string, now = stamp()): Workspace {
   if (ws.halted) return ws;
   const runs = ws.runs.map((run) => {
@@ -1123,9 +1155,13 @@ export function pauseRun(ws: Workspace, runId: string): Workspace {
   return { ...ws, runs: ws.runs.map((run) => (run.id === runId && canTransition(run.state, "paused") ? { ...run, state: "paused", updatedAt: stamp() } : run)) };
 }
 
-export function resumeRun(ws: Workspace, runId: string): Workspace {
+export function resumeRun(ws: Workspace, runId: string, now = stamp()): Workspace {
   if (ws.halted) return ws;
-  return { ...ws, runs: ws.runs.map((run) => (run.id === runId && (run.state === "paused" || run.state === "waiting_external") && !hasUnresolvedRunOutcome(run) && canTransition(run.state, "queued") ? { ...run, state: "queued", updatedAt: stamp() } : run)) };
+  const at = stamp(now);
+  return { ...ws, runs: ws.runs.map((run) => (run.id === runId && (run.state === "paused" || run.state === "waiting_external") && !hasUnresolvedRunOutcome(run) && canTransition(run.state, "queued") ? {
+    ...run, state: "queued", updatedAt: at,
+    ...(run.persistent ? { persistent: { ...run.persistent, nextCheckInAt: new Date(Date.parse(at) + run.persistent.checkInMinutes * 60_000).toISOString(), lastCheckpointAt: at, pauseReason: undefined } } : {}),
+  } : run)) };
 }
 
 function stopDispatchOutcome(run: AgentRun): NonNullable<AgentRun["stopDispatchOutcome"]> {
@@ -1270,6 +1306,7 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
     // when its owner cannot be resolved, including conflicting legacy receipts.
     if (!scheduled && (ownerId || run.id.startsWith("scheduled:") || run.parentId?.startsWith("scheduled:") || fleet.schedules.some(job => scheduleClaimsReceipt(job, run)))) return run;
     if (scheduled && (scheduled.executionTarget ?? "browser") !== (env.environment ?? "browser")) return run;
+    if (!scheduled && run.executionTarget && run.executionTarget !== (env.environment ?? "browser")) return run;
     if (processed >= 4 || TERMINAL.has(run.state) || run.state === "paused" || run.state === "waiting_external") return run;
     if (run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown") return run;
     if (run.state === "waiting_approval" && !run.pendingApproval) return run;
@@ -1639,6 +1676,7 @@ export type FleetModelRequest = {
   knowledge: string;
   notes: { id: string; text: string }[];
   maxCalls: 1;
+  approvalId: string;
 };
 
 /** A server must persist this claim before making the single permitted provider call. */
@@ -1646,12 +1684,18 @@ export function claimFleetModelStep(ws: Workspace, runId: string, operationId: s
   const run = ws.runs.find((item) => item.id === runId);
   const agent = run && ws.agents.find((item) => item.id === run.agentId && !item.archived);
   if (ws.halted || !run || !agent) return { ok: false, error: "The run is unavailable or stopped." };
-  if (run.step >= run.maxSteps || !["queued", "waiting_external"].includes(run.state) || run.plan[run.step]?.tool !== "model" || !agent.tools.includes("model")) return { ok: false, error: "This run has no permitted model step." };
+  const step = run.plan[run.step];
+  if (run.step >= run.maxSteps || !["queued", "waiting_external"].includes(run.state) || step?.tool !== "model" || !agent.tools.includes("model")) return { ok: false, error: "This run has no permitted model step." };
   if (run.configuration && JSON.stringify(run.configuration) !== JSON.stringify(configurationOf(agent))) return { ok: false, error: "The reviewed agent configuration changed before execution." };
   if (run.modelOperation) return { ok: false, error: "This model operation already started. Reconcile its outcome before creating new work." };
   if (!run.execution?.provider || !run.agentVersion || run.agentVersion !== agent.version) return { ok: false, error: "Review the agent provider and revision before starting its model step." };
-  const request: FleetModelRequest = { operationId, runId, agentId: run.agentId, agentVersion: run.agentVersion, provider: run.execution.provider, tier: run.execution.tier, goal: run.goal, instructions: run.execution.instructions, knowledge: run.execution.knowledge, notes: agent.memory === "on" && run.execution.memory === "on" ? ws.memories.filter((note) => !note.archived && (note.scope === "global" || note.scope === "project" && !!run.execution?.projectId && note.projectId === run.execution.projectId)).slice(0, 12).map(({ id, text }) => ({ id, text })) : [], maxCalls: 1 };
-  return { ok: true, request, ws: { ...ws, runs: ws.runs.map((item) => item.id === runId ? { ...item, state: "waiting_external" as const, modelOperation: { id: operationId, state: "claimed" as const, provider: request.provider }, updatedAt: now, error: "Model operation accepted; awaiting its verified result." } : item) } };
+  const grant = run.pendingApproval;
+  if (!grant || grant.tool !== "model" || grant.stepId !== step.id || grant.state !== "granted" || !Number.isFinite(Date.parse(grant.expiresAt)) || Date.parse(grant.expiresAt) <= Date.parse(now) || grant.binding !== actionBinding(run, agent, step)) {
+    return { ok: false, error: "The exact model-step approval is missing, expired, or no longer matches this run. Review it again; nothing was sent." };
+  }
+  const request: FleetModelRequest = { operationId, runId, agentId: run.agentId, agentVersion: run.agentVersion, provider: run.execution.provider, tier: run.execution.tier, goal: run.goal, instructions: run.execution.instructions, knowledge: run.execution.knowledge, notes: agent.memory === "on" && run.execution.memory === "on" ? ws.memories.filter((note) => !note.archived && (note.scope === "global" || note.scope === "project" && !!run.execution?.projectId && note.projectId === run.execution.projectId)).slice(0, 12).map(({ id, text }) => ({ id, text })) : [], maxCalls: 1, approvalId: grant.id };
+  const consumed = consumeApproval(run, now);
+  return { ok: true, request, ws: { ...ws, runs: ws.runs.map((item) => item.id === runId ? { ...consumed, state: "waiting_external" as const, modelOperation: { id: operationId, state: "claimed" as const, provider: request.provider, approvalId: grant.id }, updatedAt: now, error: "Model operation accepted; awaiting its verified result." } : item) } };
 }
 
 export function completeFleetModelStep(ws: Workspace, request: FleetModelRequest, outcome: { ok: boolean; text?: string; error?: string; provider: string; model?: string; dispatched?: boolean }, now: string): Workspace {

@@ -14,7 +14,7 @@ export const WORKSPACE_ROUTE_LINKS = [
   },
   {
     id: "research",
-    label: "Research",
+    label: "Research website",
     href: "/research",
     iconSrc: "/icons/research.svg",
   },
