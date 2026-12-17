@@ -581,13 +581,25 @@ html[data-theme="light"] .provider-identity {
   margin: 0 !important;
   padding: 0 !important;
 }
-:is(#command-home, #chat-thread) .composer-toolbar > :is(.composer-send, .gpt-voice, .composer-mic-dictate),
+:is(#command-home, #chat-thread) .composer-toolbar > :is(.composer-send, .composer-mic-dictate),
 :is(#command-home, #chat-thread) .composer-toolbar > .composer-more > summary {
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
   width: auto !important;
   min-width: 0 !important;
+  min-height: 44px !important;
+  padding: 4px 8px !important;
+  gap: 4px;
+  white-space: nowrap !important;
+}
+/* Speak keeps a 44px floor so it never drops under the 40px hit-target floor. */
+:is(#command-home, #chat-thread) .composer-toolbar > .gpt-voice {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: auto !important;
+  min-width: 44px !important;
   min-height: 44px !important;
   padding: 4px 8px !important;
   gap: 4px;

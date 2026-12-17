@@ -156,7 +156,7 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
             className="os-shell-cmdk"
             onClick={() => setShowShortcuts(true)}
             title="Keyboard shortcuts (?)"
-            aria-label="Open keyboard shortcuts"
+            aria-label="Open keyboard shortcuts (?)"
             data-testid="os-rail-shortcuts"
           >
             <Keyboard size={11} aria-hidden="true" />
@@ -166,7 +166,7 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
             type="button"
             className="os-shell-cmdk"
             onClick={openOsCommandPalette}
-            aria-label="Open command palette"
+            aria-label="Open command palette — Jump ⌘K"
             data-testid="os-rail-cmdk"
           >
             <Search size={11} aria-hidden="true" />

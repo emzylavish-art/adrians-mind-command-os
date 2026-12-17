@@ -302,7 +302,7 @@ function ResearchSectionPage() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => setKindFilter(k)}
-                    className={`min-h-9 rounded-full border px-3 text-xs font-medium transition ${
+                    className={`min-h-10 rounded-full border px-3 text-xs font-medium transition ${
                       active ? "border-sky-400/60 bg-sky-500/15 text-fg" : "border-line text-muted hover:text-fg"
                     }`}
                   >
@@ -316,7 +316,7 @@ function ResearchSectionPage() {
                 type="button"
                 onClick={() => setShowAdd((v) => !v)}
                 data-testid="research-toggle-add"
-                className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/10 px-3 text-xs font-medium text-sky-200 hover:bg-sky-500/20"
+                className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/10 px-3 text-xs font-medium text-sky-200 hover:bg-sky-500/20"
               >
                 <Plus size={12} aria-hidden="true" />
                 Add Reference
@@ -324,7 +324,7 @@ function ResearchSectionPage() {
               <button
                 type="button"
                 onClick={() => exportReadingPack("md")}
-                className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-line px-2.5 text-xs hover:border-sky-400/50"
+                className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-line px-2.5 text-xs hover:border-sky-400/50"
               >
                 <Download size={12} aria-hidden="true" />
                 MD
@@ -332,7 +332,7 @@ function ResearchSectionPage() {
               <button
                 type="button"
                 onClick={() => exportReadingPack("json")}
-                className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-line px-2.5 text-xs hover:border-sky-400/50"
+                className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-line px-2.5 text-xs hover:border-sky-400/50"
               >
                 <Download size={12} aria-hidden="true" />
                 JSON
@@ -341,15 +341,15 @@ function ResearchSectionPage() {
           </div>
           {showAdd && (
             <div className="rounded-xl border border-line bg-bg/50 p-3 grid gap-2 md:grid-cols-2" data-testid="research-add-form">
-              <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} maxLength={120} placeholder="Reference title *" aria-label="Reference title" className="min-h-9 rounded-lg border border-line bg-bg px-3 text-xs" />
-              <input value={newUrl} onChange={(e) => setNewUrl(e.target.value)} maxLength={500} placeholder="https://… (optional)" aria-label="Reference URL" className="min-h-9 rounded-lg border border-line bg-bg px-3 text-xs" />
-              <select value={newKind} onChange={(e) => setNewKind(e.target.value as ResearchSource["kind"])} aria-label="Reference category" className="min-h-9 rounded-lg border border-line bg-bg px-3 text-xs">
+              <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} maxLength={120} placeholder="Reference title *" aria-label="Reference title" className="min-h-10 rounded-lg border border-line bg-bg px-3 text-xs" />
+              <input value={newUrl} onChange={(e) => setNewUrl(e.target.value)} maxLength={500} placeholder="https://… (optional)" aria-label="Reference URL" className="min-h-10 rounded-lg border border-line bg-bg px-3 text-xs" />
+              <select value={newKind} onChange={(e) => setNewKind(e.target.value as ResearchSource["kind"])} aria-label="Reference category" className="min-h-10 rounded-lg border border-line bg-bg px-3 text-xs">
                 <option value="Tool Website">Tool Website</option>
                 <option value="Source Repo">Source Repo</option>
                 <option value="Pull Request">Pull Request</option>
                 <option value="Local Contract">Local Contract</option>
               </select>
-              <input value={newTags} onChange={(e) => setNewTags(e.target.value)} maxLength={120} placeholder="Tags (comma-separated)" aria-label="Reference tags" className="min-h-9 rounded-lg border border-line bg-bg px-3 text-xs" />
+              <input value={newTags} onChange={(e) => setNewTags(e.target.value)} maxLength={120} placeholder="Tags (comma-separated)" aria-label="Reference tags" className="min-h-10 rounded-lg border border-line bg-bg px-3 text-xs" />
               <textarea value={newSummary} onChange={(e) => setNewSummary(e.target.value)} maxLength={400} rows={2} placeholder="Brief factual summary or verification note" aria-label="Reference summary" className="md:col-span-2 rounded-lg border border-line bg-bg px-3 py-2 text-xs" />
               <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2">
                 {formError ? <span className="text-xs text-red-300" role="alert">{formError}</span> : <span className="text-[11px] text-muted">Stored locally in your browser; never fetched automatically.</span>}
@@ -386,7 +386,7 @@ function ResearchSectionPage() {
                       aria-pressed={isPinned}
                       aria-label={isPinned ? `Unpin ${source.title}` : `Pin ${source.title}`}
                       onClick={() => togglePin(source.id)}
-                      className={`min-h-9 min-w-9 grid place-items-center rounded-xl border ${
+                      className={`min-h-10 min-w-10 grid place-items-center rounded-xl border ${
                         isPinned ? "border-amber-400/60 bg-amber-500/15 text-amber-300" : "border-line text-muted hover:text-fg"
                       }`}
                     >

@@ -5940,6 +5940,59 @@ main.grid.min-h-screen.place-items-center [aria-pressed="true"] {
   color: #0a0d14 !important;
   box-shadow: none !important;
 }
+/*
+ * Light theme for the public card pages (login, unauthorized, 404, error).
+ * The dark-glass readability rules above are !important and dark-only: without
+ * these counterparts, light theme renders near-white h1/labels (#f4f6fb on a
+ * white card ≈ 1.05:1) and dark translucent inputs — axe cannot compute the
+ * failure behind the card gradient, so it stays invisible to the audit too.
+ * Values come from the shared light tokens; do not hardcode hex here.
+ */
+html[data-theme="light"] main.grid.min-h-screen.place-items-center h1,
+html[data-theme="light"] main.grid.min-h-screen.place-items-center .font-display {
+  color: var(--color-fg) !important;
+}
+html[data-theme="light"] main.grid.min-h-screen.place-items-center .text-muted,
+html[data-theme="light"] main.grid.min-h-screen.place-items-center p.text-sm {
+  color: var(--color-muted) !important;
+}
+html[data-theme="light"] main.grid.min-h-screen.place-items-center label {
+  color: var(--color-fg) !important;
+}
+html[data-theme="light"] main.grid.min-h-screen.place-items-center input,
+html[data-theme="light"] main.grid.min-h-screen.place-items-center textarea {
+  background-color: var(--color-surface) !important;
+  color: var(--color-fg) !important;
+  border: 1px solid var(--color-line) !important;
+}
+html[data-theme="light"] main.grid.min-h-screen.place-items-center [data-testid="auth-not-configured"],
+html[data-theme="light"] main.grid.min-h-screen.place-items-center [data-testid="login-inline-notice"] {
+  background-color: var(--color-surface-2) !important;
+  border-color: var(--color-line) !important;
+}
+html[data-theme="light"] main.grid.min-h-screen.place-items-center > div[class*="max-w-"] {
+  border-color: var(--color-line) !important;
+}
+html[data-theme="light"] main.grid.min-h-screen.place-items-center button.bg-accent,
+html[data-theme="light"] main.grid.min-h-screen.place-items-center [aria-pressed="true"] {
+  background: var(--color-accent) !important;
+  color: var(--color-accent-ink) !important;
+}
+/* Public route glass cards keep the dark --os-surface token under the light
+   theme (the --os-* contract is Account 1's dark system), so their contents
+   computed dark-on-dark. Give the public pages a light glass surface; the
+   in-shell views keep the token default. */
+html[data-theme="light"] main.min-h-screen .os-glass-card {
+  background: rgb(255 255 255 / 0.78);
+}
+/* Dark-theme sky accents on the public pages need dark-on-light values once
+   the glass surface flips to white (research eyebrows/badges, persona chips). */
+html[data-theme="light"] main.min-h-screen .text-sky-200 {
+  color: #075985;
+}
+html[data-theme="light"] main.min-h-screen .text-sky-300 {
+  color: #0369a1;
+}
 
 .login-shell,
 .login-card {

@@ -8851,7 +8851,7 @@ ${message.content}`;
                 <label className="text-sm" htmlFor="research-question">Question</label>
                 <textarea id="research-question" value={researchText} onChange={(event) => setResearchText(event.target.value)} placeholder="What do you want to research?" rows={3} className="input-glow mt-2 w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm" />
                 <label className="mt-2 flex flex-wrap items-center gap-2 text-sm">Research depth
-                  <select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={researchDepth} disabled={researchPending} onChange={(event) => setResearchDepth(event.target.value as typeof researchDepth)}>
+                  <select className="min-h-11 max-w-full rounded-panel border border-line bg-bg px-3" value={researchDepth} disabled={researchPending} onChange={(event) => setResearchDepth(event.target.value as typeof researchDepth)}>
                     <option value="auto">Automatic</option><option value="quick">Quick · one search</option><option value="deep">Deep · up to three searches and eight source checks</option>
                   </select>
                 </label>

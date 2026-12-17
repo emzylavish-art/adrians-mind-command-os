@@ -1507,7 +1507,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           ].map(([label, text]) => <button key={label} type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { setPrompt(text); taskField.current?.focus(); }}>{label}</button>)}
         </div>}
         <details className="rounded-panel border border-line p-3">
-          <summary className="cursor-pointer text-sm font-semibold">Workspace and advanced controls</summary>
+          <summary className="min-h-10 cursor-pointer text-sm font-semibold">Workspace and advanced controls</summary>
           <label className="mt-3 flex flex-col gap-1 text-sm">Execution runtime
             <select aria-label="Execution runtime" value={runtimeChoice} disabled={fileBusy || active} onChange={event => {
               const next = event.target.value; setRuntimeChoice(next); setSelectedFile(""); setListingTarget(undefined); setWorkspaceFiles([]); setSearchMatches([]);

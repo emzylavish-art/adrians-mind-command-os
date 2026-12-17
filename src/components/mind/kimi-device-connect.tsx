@@ -126,7 +126,7 @@ export function KimiDeviceConnect() {
       const next = event.key === "ArrowRight" ? (index + 1) % PLUGIN_TABS.length : event.key === "ArrowLeft" ? (index + last) % PLUGIN_TABS.length : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
       if (next < 0) return; event.preventDefault(); setTab(PLUGIN_TABS[next]); event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
     }}>{PLUGIN_TABS.map(item => <button key={item} id={`${tabId}-${item}`} ref={item === "curated" ? curatedTab : undefined} type="button" role="tab" aria-selected={tab === item} aria-controls={`${tabId}-panel`} tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)} className="min-h-11 shrink-0 rounded-panel border px-3 text-sm capitalize">{item}</button>)}</div>
-    {(tab === "added" || tab === "curated") && <nav className="plugin-group-filter mt-3 flex min-w-0 flex-nowrap gap-2 overflow-x-auto pb-1" aria-label="Plugin categories">
+    {(tab === "added" || tab === "curated") && <nav className="plugin-group-filter mt-3 flex min-w-0 flex-wrap gap-2 pb-1" aria-label="Plugin categories">
       {PLUGIN_GROUPS.map(item => <button key={item} type="button" aria-pressed={group === item} className={`min-h-10 shrink-0 rounded-full border px-3 text-xs font-semibold ${group === item ? "border-accent bg-accent text-accent-ink" : "border-line text-muted"}`} onClick={() => setGroup(item)}>{item}</button>)}
     </nav>}
     <div id={`${tabId}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
@@ -140,7 +140,7 @@ export function KimiDeviceConnect() {
               <PluginLogo image={plugin.image} source={plugin.href} label={plugin.name} />
               <div className="min-w-0"><a className="inline-flex min-h-11 items-center font-semibold underline" href={plugin.href} target="_blank" rel="noreferrer">{plugin.name}</a><p className="text-sm text-muted">{plugin.description}</p><p className="mt-1 text-xs">{readiness.state.replaceAll("_", " ")} · {readiness.detail}</p>
                 {connection && <p className="mt-1 text-xs text-muted">Account connection: {connection.label} · {connection.host} · {connection.id}. Metadata loaded {loadedAt ? new Date(loadedAt).toLocaleString() : "not loaded"}.</p>}
-                {readiness.capabilities.length > 0 && <details className="mt-2 text-xs"><summary>Capabilities and permissions</summary><ul>{readiness.capabilities.map(capability => <li key={capability.name}>{capability.name}: {capability.permission === "unknown" ? "permissions unclassified; explicit action review required" : capability.permission === "instructions" ? "instruction reference; no tool permission" : `${capability.permission} access; existing action review remains required`}</li>)}</ul></details>}
+                {readiness.capabilities.length > 0 && <details className="mt-2 text-xs"><summary className="min-h-10 cursor-pointer">Capabilities and permissions</summary><ul>{readiness.capabilities.map(capability => <li key={capability.name}>{capability.name}: {capability.permission === "unknown" ? "permissions unclassified; explicit action review required" : capability.permission === "instructions" ? "instruction reference; no tool permission" : `${capability.permission} access; existing action review remains required`}</li>)}</ul></details>}
               </div>
             </div>
             <div className="plugin-link__action flex flex-wrap gap-2">{selection ? <>

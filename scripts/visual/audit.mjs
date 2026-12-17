@@ -53,7 +53,7 @@ const moreViews = VISUAL_DESTINATIONS.filter((item) => item.more).map((item) => 
 const PUBLIC_ROUTES = [
   { label: "Public Dashboard route", path: "/dashboard", heading: "Command Nexus" },
   { label: "Explore route", path: "/explore", heading: "Explore" },
-  { label: "Research route", path: "/research", heading: "Research" },
+  { label: "Research route", path: "/research", heading: "Research Desk" },
   { label: "Social route alias", path: "/social", ready: '[data-testid="adrian-social-workspace"]' },
   { label: "Memory route", path: "/memory", ready: "main" },
   { label: "GPT wrapper route", path: "/gpt-wrapper", heading: "GPT wrapper" },
@@ -290,7 +290,11 @@ try {
         await page.getByTestId("alerts-toggle").click();
         await page.getByTestId("alerts-panel").waitFor({ state: "visible", timeout: 10_000 });
         await auditState(page, viewport.name, theme, "Alerts", report);
-        await page.getByTestId("alerts-toggle").click();
+        // The panel's outside-click catcher (fixed inset-0) covers the toggle,
+        // so a second click is intercepted and times out — close with Escape,
+        // which AnchoredCard handles on document keydown.
+        await page.keyboard.press("Escape");
+        await page.getByTestId("alerts-panel").waitFor({ state: "hidden", timeout: 10_000 });
       } catch (error) {
         report.failures.push({ viewport: viewport.name, theme, label: "Alerts", error: error instanceof Error ? error.message : String(error) });
       }
