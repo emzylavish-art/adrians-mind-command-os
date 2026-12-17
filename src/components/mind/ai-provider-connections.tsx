@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionOverlay, rememberMenuAnchor } from "@/components/mind/conversation-menu";
 import { knownBrandLogo, NEMOTRON_TEST_MODEL } from "@/lib/mind/connector-directory";
-import { customProviderBlockReason, modelPurpose, textModelBlockReason } from "@/lib/mind/provider-catalog";
+import { customProviderBlockReason, modelPurpose, modelSupportsTask, textModelBlockReason } from "@/lib/mind/provider-catalog";
+import { GROK_IMAGINE_MODEL, GROK_IMAGINE_MODELS, type GrokImagineModel } from "@/lib/mind/media/imagine-shared";
 import { getBearerToken, signOut } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { OwnerRequestGate } from "@/lib/mind/owner-request-gate";
@@ -52,7 +53,7 @@ async function api(action: Record<string, unknown> | null, ownerId: string): Pro
 }
 
 /** Account-owned, server-encrypted API configurations. Never echoes or stores secret input. */
-type ProviderConnectionsProps = { onChange?: (rows: PublicRow[]) => void; onUseModel?: (choice: string) => void };
+type ProviderConnectionsProps = { onChange?: (rows: PublicRow[]) => void; onUseModel?: (choice: string) => void; onUseImageModel?: (model: GrokImagineModel) => void; selectedImageModel?: GrokImagineModel };
 
 export function AiProviderConnections(props: ProviderConnectionsProps) {
   const { user, isPending, error } = useCurrentUserState();
@@ -61,7 +62,7 @@ export function AiProviderConnections(props: ProviderConnectionsProps) {
   return <OwnedAiProviderConnections key={user.id} ownerId={user.id} {...props} />;
 }
 
-function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderConnectionsProps & { ownerId: string }) {
+function OwnedAiProviderConnections({ ownerId, onChange, onUseModel, onUseImageModel, selectedImageModel = GROK_IMAGINE_MODEL }: ProviderConnectionsProps & { ownerId: string }) {
   const [rows, setRows] = useState<PublicRow[]>([]);
   const [environmentCatalogs, setEnvironmentCatalogs] = useState<EnvironmentModelCatalog[]>([]);
   const [loadedOnce, setLoadedOnce] = useState(false);
@@ -75,7 +76,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   const [replacementKeys, setReplacementKeys] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [rowMenu, setRowMenu] = useState<string | null>(null);
-  const [providerFilter, setProviderFilter] = useState<"all" | "chat" | "free" | "attention">("all");
+  const [providerFilter, setProviderFilter] = useState<"all" | "chat" | "coding" | "image" | "free" | "attention">("chat");
   const [guardrails, setGuardrails] = useState<AiHubGuardrails>(() => defaultAiHubGuardrails());
   const [hubProviders, setHubProviders] = useState<HubProviderStatus[]>([]);
   const [ruleTaskType, setRuleTaskType] = useState("chat");
@@ -99,7 +100,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
   const [notice, setNotice] = useState("API keys are encrypted on the server. Adding a provider never makes a paid inference request.");
   const requests = useRef(new OwnerRequestGate(ownerId));
   const busy = useRef(false);
-  const load = async () => {
+  const load = useCallback(async () => {
     const gate = requests.current;
     const ticket = gate.begin(ownerId);
     const data = await api(null, ownerId);
@@ -113,17 +114,15 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
     setLoadedOnce(true);
     onChange?.(next);
     return true;
-  };
-  const loadRef = useRef(load);
-  loadRef.current = load;
+  }, [ownerId, onChange]);
   useEffect(() => {
     requests.current = new OwnerRequestGate(ownerId);
     const gate = requests.current;
-    void loadRef.current().catch((error) => {
+    void load().catch((error) => {
       if (gate.active) setNotice(error instanceof Error ? error.message : "Saved AI providers could not be loaded.");
     });
     return () => { gate.close(); };
-  }, [ownerId]);
+  }, [ownerId, load]);
   useEffect(() => {
     const open = (event: Event) => {
       const name = (event as CustomEvent<{ name?: string }>).detail?.name;
@@ -189,6 +188,13 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
       setNotice("Connection removed. Dependent selections were preserved as unavailable; choose their replacements explicitly.");
     } catch (error) { if (gate.active) setNotice(error instanceof Error ? error.message : "Removal could not complete."); }
     finally { busy.current = false; if (gate.active) setLoading(false); }
+  }
+  function modelMatchesFilter(row: PublicRow, id: string) {
+    const profile = row.modelProfiles?.find(item => item.id === id);
+    if (providerFilter === "chat") return modelSupportsTask(row.host, id, profile, "chat");
+    if (providerFilter === "coding") return modelSupportsTask(row.host, id, profile, "coding");
+    if (providerFilter === "free") return modelSupportsTask(row.host, id, profile, "chat", true);
+    return true;
   }
   return (
     <section id="owner-api-connect" className="settings-card adrian-layer rounded-panel p-4 text-sm" aria-label="Custom AI API providers" data-testid="custom-ai-providers">
@@ -347,20 +353,30 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
       </form>
       <p className="mt-3 text-xs text-muted" role="status">{notice}</p>
       {!loadedOnce && <button type="button" disabled={loading} className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => void load().then((accepted) => { if (accepted) setNotice("Connections refreshed."); }).catch((error) => { if (requests.current.active) setNotice(error.message); })}>Retry refresh</button>}
-      <nav className="mt-4 grid w-full min-w-0 grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Provider categories">
+      <nav className="mt-4 grid w-full min-w-0 grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Provider task and connection filters">
         {([
           ["all", "All providers"],
-          ["chat", "Chat & Build"],
-          ["free", "Free-first"],
+          ["chat", "Chat models"],
+          ["coding", "Coding + tools"],
+          ["image", "Image generation"],
+          ["free", "Verified free text"],
           ["attention", "Needs setup"],
         ] as const).map(([id, text]) => <button key={id} type="button" aria-pressed={providerFilter === id} className={`w-full min-w-0 min-h-11 whitespace-normal rounded-panel border px-2 text-xs ${providerFilter === id ? "border-accent bg-accent text-accent-ink" : "border-line"}`} onClick={() => setProviderFilter(id)}>{text}</button>)}
       </nav>
+      {providerFilter === "image" && <section className="mt-4 rounded-panel border border-line p-3" aria-label="Runnable image-generation models">
+        <h4 className="font-semibold">Image generation · supported models</h4>
+        <p className="mt-1 text-sm text-muted">These are the only image models wired to this app’s image-generation adapter. They are separate from chat/coding models; Nemotron is text-only. Image generation uses xAI API access and is not free.</p>
+        <p className="mt-2 text-xs text-muted">No free image-generation adapter is configured, so free-only mode blocks generation instead of substituting a text model.</p>
+        <div className="mt-3 grid gap-2">{GROK_IMAGINE_MODELS.map((model, index) => <button key={model} type="button" aria-pressed={selectedImageModel === model} disabled={!onUseImageModel} onClick={() => onUseImageModel?.(model)} className={`min-h-11 rounded-panel border px-3 py-2 text-left ${selectedImageModel === model ? "border-accent bg-accent/10" : "border-line"}`}>
+          <span className="block font-medium">{model}</span><span className="block text-xs text-muted">xAI image-generation adapter{index === 1 ? " · Imagine 2.0 low-quality alias" : " · default"} · {selectedImageModel === model ? "Selected for image generation" : "Select for image generation"}</span>
+        </button>)}</div>
+      </section>}
       <div className="mt-4 space-y-3">
         {rows.filter((row) => {
           if (providerFilter === "all") return true;
           if (providerFilter === "attention") return row.status !== "connected" && row.status !== "catalogued";
-          if (providerFilter === "free") return row.host.includes("openrouter") || row.models.some(model => model.endsWith(":free"));
-          return row.capabilities?.streaming === "implemented" || row.capabilities?.images === "implemented";
+          if (providerFilter === "image") return false;
+          return row.models.some(id => modelMatchesFilter(row, id));
         }).map((row) => (
           <article
             key={row.id}
@@ -394,7 +410,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
             {row.models.length > 0 && <label className="mt-3 block text-sm">Default model
               <select disabled={loading} value={row.defaultModel || ""} className="mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-panel border border-line bg-bg px-2" onChange={(event) => void run({ action: "model", id: row.id, model: event.target.value }, "Default model updated.")}>
                 <option value="" disabled>Choose a model</option>
-                {[...new Set([...(row.defaultModel ? [row.defaultModel] : []), ...row.models])].map((id) => <option key={id} value={id}>{id.replace(/^models\//, "")} · {modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))}</option>)}
+                {[...new Set([...(row.defaultModel && (providerFilter === "all" || providerFilter === "attention" || modelMatchesFilter(row, row.defaultModel)) ? [row.defaultModel] : []), ...row.models.filter(id => modelMatchesFilter(row, id))])].map((id) => <option key={id} value={id}>{id.replace(/^models\//, "")} · {modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))}</option>)}
               </select>
             </label>}
             {row.models.length > 0 && (
@@ -403,7 +419,7 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
                 <input aria-label={`Search ${row.label} models`} value={modelQuery[row.id] || ""} onChange={event => setModelQuery(old => ({ ...old, [row.id]: event.target.value }))} placeholder="Search models" className="min-h-11 w-full min-w-0 rounded-panel border border-line bg-bg px-3 text-sm" />
                 <p className="mt-2 text-xs text-muted">Specialized image, audio, video and embedding models remain listed separately from chat-capable models.</p>
                 <ul aria-label={row.label + " models"} className="mt-2 grid max-h-64 gap-2 overflow-y-auto p-1" style={{ overflowX: "hidden" }}>
-                  {row.models.filter(id => (id + " " + modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))).toLowerCase().includes((modelQuery[row.id] || "").trim().toLowerCase())).map((id, index) => (
+                  {row.models.filter(id => modelMatchesFilter(row, id) && (id + " " + modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))).toLowerCase().includes((modelQuery[row.id] || "").trim().toLowerCase())).map((id, index) => (
                     <li key={id} className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
                       <button
                         type="button"
@@ -413,11 +429,11 @@ function OwnedAiProviderConnections({ ownerId, onChange, onUseModel }: ProviderC
                       >
                         <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-surface text-[0.7rem]">{index + 1}</span>
                         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{id.replace(/^models\//, "")}<span className="block font-semibold text-muted">{modelPurpose(row.host, id, row.modelProfiles?.find(item => item.id === id))}</span><span className="block text-muted">Images: {row.modelCapabilities?.[id]?.imageInput || "unconfirmed"} · {row.modelCapabilities?.[id]?.source?.replaceAll("_", " ") || "capability not discovered"}</span></span>
-                        {id.endsWith(":free") ? <span className="shrink-0 rounded-full border border-line px-2 py-1">free</span> : null}
+                        {modelSupportsTask(row.host, id, row.modelProfiles?.find(item => item.id === id), "chat", true) ? <span className="shrink-0 rounded-full border border-line px-2 py-1">verified free</span> : null}
                       </button>
                       {onUseModel && (
-                        <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-3 text-xs" disabled={Boolean(customProviderBlockReason({ ...row, model: id }) || textModelBlockReason(row.host, id, row.modelProfiles?.find(item => item.id === id)))} title={customProviderBlockReason({ ...row, model: id }) ?? textModelBlockReason(row.host, id, row.modelProfiles?.find(item => item.id === id)) ?? undefined} aria-label={`Use ${row.label} ${id} in chat`} onClick={() => onUseModel(`custom:${row.id}:${encodeURIComponent(id)}`)}>
-                          Use in chat
+                        <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-3 text-xs" disabled={Boolean(customProviderBlockReason({ ...row, model: id }) || textModelBlockReason(row.host, id, row.modelProfiles?.find(item => item.id === id)) || (providerFilter === "coding" && !modelSupportsTask(row.host, id, row.modelProfiles?.find(item => item.id === id), "coding")) || (providerFilter === "free" && !modelMatchesFilter(row, id)))} title={customProviderBlockReason({ ...row, model: id }) ?? textModelBlockReason(row.host, id, row.modelProfiles?.find(item => item.id === id)) ?? (providerFilter === "coding" && !modelSupportsTask(row.host, id, row.modelProfiles?.find(item => item.id === id), "coding") ? "Coding recommendations require verified text and tool support." : providerFilter === "free" && !modelMatchesFilter(row, id) ? "Free filter requires verified zero prompt and completion prices." : undefined)} aria-label={`Use ${row.label} ${id} in chat`} onClick={() => onUseModel?.(`custom:${row.id}:${encodeURIComponent(id)}`)}>
+                          {providerFilter === "coding" ? "Use for coding" : "Use in chat"}
                         </button>
                       )}
                     </li>

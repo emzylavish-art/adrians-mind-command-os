@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { rankCatalogModels } from "./provider-catalog.ts";
+import { modelSupportsTask, rankCatalogModels } from "./provider-catalog.ts";
 
 describe("rankCatalogModels", () => {
   it("puts zero-price text models first and keeps the rest", () => {
@@ -72,4 +72,16 @@ it("specialized Gemini models remain discoverable but are not admitted to text c
   assert.equal(discovered.length, 2);
   assert.equal(discovered[0].usable, false);
   assert.equal(discovered[1].usable, true);
+});
+
+it("task recommendations require verified free text prices and tool support for coding",()=>{
+ const freeTools={id:"nvidia/nemotron-3.5-lightning:free",inputModalities:["text"],outputModalities:["text"],promptPrice:0,completionPrice:0,contextTokens:1_000_000,supportsTools:true};
+ const freeNoTools={...freeTools,id:"free/text-no-tools",supportsTools:false};
+ const paidTools={...freeTools,id:"paid/text-tools",promptPrice:0.1,completionPrice:0.2};
+ assert.equal(modelSupportsTask("openrouter.ai",freeTools.id,freeTools,"chat",true),true);
+ assert.equal(modelSupportsTask("openrouter.ai",freeTools.id,freeTools,"coding",true),true);
+ assert.equal(modelSupportsTask("openrouter.ai",freeNoTools.id,freeNoTools,"coding"),false);
+ assert.equal(modelSupportsTask("openrouter.ai",paidTools.id,paidTools,"chat",true),false);
+ assert.equal(modelSupportsTask("openrouter.ai","unknown/model",undefined,"chat",true),false);
+ assert.equal(modelSupportsTask("openrouter.ai","free/image",{...freeTools,id:"free/image",outputModalities:["image"]},"chat",true),false);
 });

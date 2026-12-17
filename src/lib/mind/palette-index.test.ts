@@ -77,7 +77,7 @@ test("AA120/121/122 indexed queries preserve phrases, independent terms, exact t
 test("AA125 the actual CommandApp memo boundary reuses its index when only the query changes", () => {
   const source = readFileSync(new URL("../../components/mind/command-app.tsx", import.meta.url), "utf8");
   const start = source.indexOf("  const buildPaletteIndex = useMemo");
-  const end = source.indexOf("\n  type ChromeMenu", start);
+  const end = source.indexOf("\n  function openPaletteHit", start);
   assert.ok(start >= 0 && end > start);
   const compiled = stripTypeScriptTypes(`function render() { ${source.slice(start, end)}; return { hits, paletteIndex: paletteSearchIndex }; }`);
   const slots: Array<{ deps: unknown[]; value: unknown }> = [];

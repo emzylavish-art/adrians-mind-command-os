@@ -138,6 +138,16 @@ export function textModelBlockReason(host: string | undefined, id: string, profi
   const compatible = modelCompatibility(profile, { input: ["text"], output: ["text"] });
   return compatible.compatible ? null : compatible.reason;
 }
+export type ModelTask = "chat" | "coding";
+/** Task filters require explicit catalog evidence; unknown capability or price is not a match. */
+export function modelSupportsTask(host: string | undefined, id: string, profile: CatalogModelProfile | undefined, task: ModelTask, freeOnly = false): boolean {
+  if (!profile || modelPurpose(host, id, profile) !== "conversation") return false;
+  return modelCompatibility(profile, {
+    input: ["text"], output: ["text"],
+    ...(task === "coding" ? { tools: true } : {}),
+    ...(freeOnly ? { freeOnly: true } : {}),
+  }).compatible;
+}
 export function modelCompatibility(profile: CatalogModelProfile | undefined, requirements: ModelRequirements): { compatible: boolean; verified: boolean; reason: string } {
   if (requirements.freeOnly && (!profile || profile.promptPrice !== 0 || profile.completionPrice !== 0)) return { compatible: false, verified: false, reason: "Free-only mode cannot verify this model's pricing. Nothing was sent." };
   if (!profile) {

@@ -152,3 +152,24 @@ describe("oauth providers beyond notion", () => {
     });
   }
 });
+
+describe("Vercel OAuth client metadata defaults",()=>{
+  it("uses the production metadata document, matching callback, resource and PKCE",()=>{
+    setConnectorDirectory(mkdtempSync(join(tmpdir(),"mind-oauth-vercel-")));
+    const provider=getProvider("vercel");
+    const env=provider.readEnv({VERCEL_ENV:"production"});
+    assert.equal(env.clientId,"https://adrians-mind.vercel.app/oauth/vercel-client.json");
+    assert.equal(env.redirectUri,"https://adrians-mind.vercel.app/api/mind/oauth/vercel/callback");
+    assert.equal(providerConfigured(env,provider.tokenAuth),true);
+    const started=buildConnectorAuthorizeUrl("vercel",{ownerId:"owner",env});
+    assert.equal(started.ok,true);
+    if(!started.ok)return;
+    const url=new URL(started.url);
+    assert.equal(url.origin,"https://vercel.com");
+    assert.equal(url.searchParams.get("client_id"),env.clientId);
+    assert.equal(url.searchParams.get("redirect_uri"),env.redirectUri);
+    assert.equal(url.searchParams.get("resource"),"https://mcp.vercel.com/");
+    assert.equal(url.searchParams.get("code_challenge_method"),"S256");
+    assert.ok(url.searchParams.get("code_challenge"));
+  });
+});
