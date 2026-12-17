@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Give the loopback OpenClaw research bridge stable machine-readable error codes and process-local integer metrics, without changing the browser contract, allowed origins, rate limit or any human-facing copy.",
+  "constraints": "Keep the bridge loopback-only (127.0.0.1), keep the 30-minute rate limit, origin allowlist and body limit unchanged, and never expose the gateway token or request/repository text in responses or counters. Do not edit the OpenClaw UI component or dashboard. Preserve the source-text assertions in github-repository-watch-ui.test.ts.",
+  "sourceOfTruth": "Current repository state on arena/a710c6f7-adrians-mind-command-os: scripts/openclaw-local-bridge.mjs, src/lib/mind/github-repository-watch-ui.test.ts, docs/integrations/openclaw-local.md.",
+  "scope": "OpenClaw bridge response observability (codes and counters), a source-contract test, and documentation.",
+  "acceptanceCriteria": [
+    "Every bridge response includes a stable code alongside the existing error text, with ok codes on success.",
+    "GET /health returns process-local integer metrics counters that contain no token, request body or repository text.",
+    "Existing loopback host, origins, rate limit, validation copy and UI source markers are unchanged.",
+    "Tests and typecheck pass."
+  ],
+  "implementation": {
+    "summary": "Added an ERR code map and a metrics object to scripts/openclaw-local-bridge.mjs, attached a code to every response, incremented integer counters on each outcome, and exposed metrics on /health. Added a source-contract test for the codes/counters and documented the codes in docs/integrations/openclaw-local.md.",
+    "files": [
+      "scripts/openclaw-local-bridge.mjs",
+      "src/lib/mind/github-repository-watch-ui.test.ts"
+    ]
+  },
+  "verification": [
+    "node --check scripts/openclaw-local-bridge.mjs -> syntax ok",
+    "node --experimental-strip-types --test src/lib/mind/github-repository-watch-ui.test.ts -> 3 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Counters are per-process and reset on restart; they are observability only, not persisted health state. The bridge was validated by syntax check and source-contract tests, not by starting a local Gateway."
+}
