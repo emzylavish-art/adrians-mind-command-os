@@ -1,6 +1,5 @@
 import { runLocalPlan, type LocalTool } from "./local-tools.ts";
 import { clockDateParts, clockParts, clockZone, nextClock, zoneIsValid } from "./schedule-clock.ts";
-import { scheduleRecovery } from "./schedule-recovery.ts";
 import { scheduleOccurrences, type ScheduleTiming, type MissedSchedulePolicy } from "./schedule-policy.ts";
 import { normalizeBotModel } from "./bot-model.ts";
 import { normalizeBotKnowledge } from "./bot-model.ts";

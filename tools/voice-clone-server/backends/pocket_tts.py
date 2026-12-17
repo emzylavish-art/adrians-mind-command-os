@@ -305,7 +305,7 @@ class PocketTTSBackend:
             raise RuntimeError("MP3 output requires ffmpeg on the voice host; request WAV instead.")
         try:
             result = subprocess.run(
-                [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "wav", "-i", "pipe:0",
+                [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe", "-f", "wav", "-i", "pipe:0",
                  "-codec:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1"],
                 input=wav_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, check=False,
             )

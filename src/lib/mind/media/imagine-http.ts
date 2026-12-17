@@ -80,12 +80,26 @@ export async function handleImagineGenerate(request: Request): Promise<Response>
 
   let rawText: string;
   try {
-    rawText = await request.text();
+    if (!request.body) {
+      rawText = "";
+    } else {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_IMAGINE_BODY_CHARS) {
+          await reader.cancel().catch(() => {});
+          return json({ ok: false, error: "That Imagine request body is too large." }, 413);
+        }
+        chunks.push(value);
+      }
+      rawText = Buffer.concat(chunks).toString("utf8");
+    }
   } catch {
     return json({ ok: false, error: "Request body could not be read." }, 400);
-  }
-  if (rawText.length > MAX_IMAGINE_BODY_CHARS) {
-    return json({ ok: false, error: "That Imagine request body is too large." }, 413);
   }
 
   let body: unknown;

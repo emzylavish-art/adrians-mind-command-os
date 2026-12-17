@@ -66,7 +66,7 @@ class ProviderRouterTests(unittest.TestCase):
             "MIND_COMMAND_BUDGET_SPENT_USD": "0",
         }
         with patch.dict(os.environ, env, clear=True), patch.object(
-            provider_router.urllib.request, "urlopen", return_value=response
+            provider_router, "_open_url", return_value=response
         ):
             result = provider_router.generate(
                 "openrouter", [{"role": "user", "content": "hi"}]
@@ -104,7 +104,7 @@ class ProviderRouterTests(unittest.TestCase):
             if b"error" in response.read.return_value:
                 raise provider_router.urllib.error.HTTPError(request.full_url, 503, "down", {}, None)
             return response
-        with patch.dict(os.environ, env, clear=True), patch.object(provider_router.urllib.request, "urlopen", side_effect=call):
+        with patch.dict(os.environ, env, clear=True), patch.object(provider_router, "_open_url", side_effect=call):
             result = provider_router.generate_routed([{"role": "user", "content": "hi"}])
         self.assertEqual(result["provider"], "sol")
         self.assertEqual(result["route"]["selected"], "sol")
@@ -124,7 +124,7 @@ class ProviderRouterTests(unittest.TestCase):
             "MIND_COMMAND_BUDGET_LIMIT_USD": "10", "MIND_COMMAND_BUDGET_SPENT_USD": "0",
         }
         with patch.dict(os.environ, env, clear=True), patch.object(
-            provider_router.urllib.request, "urlopen", return_value=response
+            provider_router, "_open_url", return_value=response
         ):
             result = provider_router.generate("astra", [{"role": "user", "content": "hi"}], stream=True)
         self.assertEqual(result["content"], "hello")
@@ -142,7 +142,7 @@ class ProviderRouterTests(unittest.TestCase):
             "MIND_COMMAND_BUDGET_LIMIT_USD": "10", "MIND_COMMAND_BUDGET_SPENT_USD": "0",
         }
         with patch.dict(os.environ, env, clear=True), patch.object(
-            provider_router.urllib.request, "urlopen", return_value=response
+            provider_router, "_open_url", return_value=response
         ):
             result = provider_router.generate("openai", [{"role": "user", "content": "hi"}])
         self.assertEqual(result["requested_model"], "provider-model")
@@ -159,7 +159,7 @@ class ProviderRouterTests(unittest.TestCase):
         response.__enter__.return_value = response
         env = {"OPENAI_API_KEY": "fixture", "OPENAI_MODEL": "requested-model", "OPENAI_API_BASE_URL": "https://fixture.invalid/chat/completions",
                "MIND_COMMAND_BUDGET_LIMIT_USD": "10", "MIND_COMMAND_BUDGET_SPENT_USD": "0"}
-        with patch.dict(os.environ, env, clear=True), patch.object(provider_router.urllib.request, "urlopen", return_value=response):
+        with patch.dict(os.environ, env, clear=True), patch.object(provider_router, "_open_url", return_value=response):
             result = provider_router.generate("openai", [{"role": "user", "content": "hi"}])
         self.assertEqual(result["model"], "reported-model")
         self.assertEqual(result["requested_model"], "requested-model")
@@ -171,7 +171,7 @@ class ProviderRouterTests(unittest.TestCase):
                "MIND_COMMAND_BUDGET_LIMIT_USD": "10", "MIND_COMMAND_BUDGET_SPENT_USD": "0"}
         body = json.dumps({"model": "actual-model", "usage": {"prompt_tokens": 4, "completion_tokens": -2}, "error": "private upstream detail"}).encode()
         error = provider_router.urllib.error.HTTPError("https://fixture.invalid", 500, "error", {"x-request-id": "failed-request"}, io.BytesIO(body))
-        with patch.dict(os.environ, env, clear=True), patch.object(provider_router.urllib.request, "urlopen", side_effect=error):
+        with patch.dict(os.environ, env, clear=True), patch.object(provider_router, "_open_url", side_effect=error):
             with self.assertRaises(provider_router.ProviderError) as caught:
                 provider_router.generate("openai", [{"role": "user", "content": "hi"}])
         receipt = caught.exception.receipt
@@ -185,7 +185,7 @@ class ProviderRouterTests(unittest.TestCase):
         env = {"OPENAI_API_KEY": "fixture", "OPENAI_MODEL": "requested-model", "OPENAI_API_BASE_URL": "https://fixture.invalid/chat/completions",
                "MIND_COMMAND_BUDGET_LIMIT_USD": "10", "MIND_COMMAND_BUDGET_SPENT_USD": "0"}
         error = provider_router.urllib.error.HTTPError("https://fixture.invalid", 502, "bad gateway", {}, None)
-        with patch.dict(os.environ, env, clear=True), patch.object(provider_router.urllib.request, "urlopen", side_effect=error):
+        with patch.dict(os.environ, env, clear=True), patch.object(provider_router, "_open_url", side_effect=error):
             with self.assertRaises(provider_router.ProviderError) as caught:
                 provider_router.generate("openai", [{"role": "user", "content": "hi"}])
         receipt = caught.exception.receipt
@@ -200,6 +200,10 @@ class ProviderRouterTests(unittest.TestCase):
             with self.assertRaises(provider_router.ProviderError) as caught:
                 provider_router.generate("grok", [{"role": "user", "content": "hi"}])
         self.assertEqual(caught.exception.receipt, {"dispatched": False})
+
+    def test_no_redirect_handler_blocks_forwarding_credentials(self):
+        handler = provider_router._NoRedirect()
+        self.assertIsNone(handler.redirect_request(None, None, 307, "Temporary Redirect", {}, "https://evil.invalid/steal"))
 
 
 if __name__ == "__main__":

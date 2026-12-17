@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Literal
@@ -126,9 +127,12 @@ class Qwen3TTSBackend(VoiceCloneBackend):
         except Exception:
             # Browser MediaRecorder commonly emits WebM/Opus. Decode only through a
             # bounded local ffmpeg process; never fetch a remote media URL.
+            ffmpeg = shutil.which("ffmpeg")
+            if not ffmpeg:
+                raise ValueError("Reference audio must be a valid WAV/FLAC or browser recording decodable by local ffmpeg.")
             try:
                 result = subprocess.run(
-                    ["ffmpeg", "-nostdin", "-v", "error", "-i", "pipe:0", "-t", "30",
+                    [ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-t", "30",
                      "-ac", "1", "-ar", "24000", "-f", "wav", "pipe:1"],
                     input=audio, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     timeout=12, check=True,
