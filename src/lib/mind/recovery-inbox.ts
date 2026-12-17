@@ -35,6 +35,10 @@ import type { RouteFailureAction } from "./route-failure.ts";
 export type RecoveryEntry = { message: string; auditId: string; target: string; createdAt: string; retry: (() => void) | null; kind: HonestFailureKind | null; action?: RouteFailureAction; chatId?: string; operationId?: string };
 export function upsertRecovery(entries: RecoveryEntry[], entry: RecoveryEntry) { return [entry, ...entries.filter((row) => row.auditId !== entry.auditId)]; }
 export function dismissRecovery(entries: RecoveryEntry[], id: string) { return entries.filter((row) => row.auditId !== id); }
+export function resolveToolRecovery(entries: RecoveryEntry[], previous: RecoveryEntry | null, chatId: string) {
+  if (!previous || previous.target !== "mcp" || (previous.chatId && previous.chatId !== chatId)) return entries;
+  return dismissRecovery(entries, previous.auditId);
+}
 /** Persist identity and outcome only. Closures are deliberately not reconstructed as writes after reload. */
 export function serializeRecoveries(entries: RecoveryEntry[]) { return JSON.stringify(entries.map(({ retry: _retry, ...row }) => row)); }
 export function readRecoveries(raw: string | null): RecoveryEntry[] {
