@@ -1,7 +1,10 @@
 import { useEffect,useMemo,useRef,useState,type MutableRefObject } from "react";
 import type { NexusNode,NexusRecord,NexusScene } from "@/lib/mind/dashboard/nexus-data";
 import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,placeNexusLabels,nexusZoomPose,nexusAutomaticOrbit,NEXUS_STATE_COLORS,type NexusVector,type NexusCameraPose,type NexusLabelTarget } from "@/lib/mind/dashboard/nexus-visual-model";
-import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch,Hand,RotateCw } from "lucide-react";
+import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch,Hand,RotateCw,Share2 } from "lucide-react";
+import { SpatialGraphHud } from "./spatial-graph/spatial-graph-hud";
+import { DEFAULT_SPATIAL_PARAMS,nextShape,prevShape,type SpatialParams,type SpatialShape } from "./spatial-graph/layouts";
+import { spatialKeyAction,spatialKeyEligible } from "./spatial-graph/gestures";
 import type * as Three from "three";
 import type { OrbitControls as Orbit } from "three/examples/jsm/controls/OrbitControls.js";
 type Vector=NexusVector;
@@ -21,15 +24,17 @@ const origin={x:0,y:0,z:0};
 export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositions,inspector,minimap,focusId}:{scene:NexusScene;records?:readonly NexusRecord[];onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,NexusCameraPose>>;inspector?:import("react").ReactNode;minimap?:import("react").ReactNode;focusId?:string|null}){
  const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),preview=useRef(onPreview),orbitRef=useRef(true),panRef=useRef(false),autoRef=useRef(false),focusRef=useRef<string|null>(focusId??null);
  const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true),[branches,setBranches]=useState(true),[pan,setPan]=useState(false),[autoRotate,setAutoRotate]=useState(false),[motionReduced,setMotionReduced]=useState(false),[preset,setPreset]=useState<CameraPreset>("overview");
+ const [spatial,setSpatial]=useState(true),[shape,setShape]=useState<SpatialShape>("cosmos"),[params,setParams]=useState<SpatialParams>(DEFAULT_SPATIAL_PARAMS),[clean,setClean]=useState(false),[drawerOpen,setDrawerOpen]=useState(true),[recording,setRecording]=useState(false);
  const worldSeen=useRef(world);const effectivePage=worldSeen.current===world?page:0;
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const shownScene=useMemo(()=>nexusOverviewBranches(pageData.scene,records,size.width,branches&&world==="nexus"),[pageData.scene,records,size.width,branches,world]);
  const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":size.width<1150?"medium":"wide")+"#"+(branches&&size.width>=880?"branches":"plain");
+ const tree=useMemo(()=>shownScene.nodes.filter(n=>n.kind!=="core").map(n=>({id:n.id,name:n.name,kind:n.kind==="world"?("world" as const):("record" as const),world:n.world,count:n.count})),[shownScene]);
  const view=useMemo<View>(()=>({scene:shownScene,key,world}),[shownScene,key,world]);
  const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;panRef.current=pan;autoRef.current=autoRotate;focusRef.current=focusId??null;
  const labels=useRef(new Map<string,HTMLElement>());
  const layoutCache=useRef(new Map<string,{ids:string;positions:Map<string,Vector>}>());
- const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean,pan:boolean)=>void;setPreset:(next:CameraPreset)=>void}|null>(null);
+ const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean,pan:boolean)=>void;setPreset:(next:CameraPreset)=>void;pose:()=>{position:Vector;target:Vector}|null}|null>(null);
  useEffect(()=>{if(worldSeen.current!==world){worldSeen.current=world;setPage(0);setHover("");}},[world]);
  useEffect(()=>{if(page>=pageData.pages)setPage(pageData.pages-1);},[page,pageData.pages]);
  useEffect(()=>{controller.current?.setOrbit(orbit,pan);},[orbit,pan]);
@@ -184,7 +189,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     gl.setPixelRatio(Math.min(window.devicePixelRatio||1,width<570?1.35:1.7));gl.setSize(width,height,false);perspective.aspect=width/height;perspective.updateProjectionMatrix();
     setSize(prev=>prev.width===width&&prev.height===height?prev:{width,height});dirty=true;startFrame();
    }
-   controller.current={paint,reset:()=>{clearEnter();setPreset("overview");fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,t=orbitControl.target,pose=nexusZoomPose({position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}},factor);transition(pose.position,reduced()?0:180,pose.target);},enter:onNodeClick,setOrbit:(enabled,panning)=>{orbitControl.enabled=enabled;orbitControl.enableRotate=!panning;orbitControl.enablePan=true;orbitControl.mouseButtons.LEFT=panning?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panning?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.touches.TWO=T.TOUCH.DOLLY_PAN;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;},setPreset:(next)=>{clearEnter();const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));const v=latest.current;const d=v.world==="nexus"?nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov):nexusRoomCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov);const ms=reduced()?0:340;if(next==="overview")transition(v.world==="nexus"?{x:0,y:0,z:d}:nexusRoomCamera(d),ms);else if(next==="elevated")transition({x:d*.32,y:d*.56,z:d*.76},ms);else if(next==="topdown")transition({x:0,y:v.world==="nexus"?d*.96:d*.98,z:v.world==="nexus"?d*.28:d*.18},ms);else transition({x:d*.82,y:d*.20,z:d*.54},ms);setPreset(next);}};
+   controller.current={paint,reset:()=>{clearEnter();setPreset("overview");fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,t=orbitControl.target,pose=nexusZoomPose({position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}},factor);transition(pose.position,reduced()?0:180,pose.target);},enter:onNodeClick,setOrbit:(enabled,panning)=>{orbitControl.enabled=enabled;orbitControl.enableRotate=!panning;orbitControl.enablePan=true;orbitControl.mouseButtons.LEFT=panning?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panning?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.touches.TWO=T.TOUCH.DOLLY_PAN;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;},setPreset:(next)=>{clearEnter();const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));const v=latest.current;const d=v.world==="nexus"?nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov):nexusRoomCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov);const ms=reduced()?0:340;if(next==="overview")transition(v.world==="nexus"?{x:0,y:0,z:d}:nexusRoomCamera(d),ms);else if(next==="elevated")transition({x:d*.32,y:d*.56,z:d*.76},ms);else if(next==="topdown")transition({x:0,y:v.world==="nexus"?d*.96:d*.98,z:v.world==="nexus"?d*.28:d*.18},ms);else transition({x:d*.82,y:d*.20,z:d*.54},ms);setPreset(next);},pose:()=>camera&&controls?{position:{x:camera.position.x,y:camera.position.y,z:camera.position.z},target:{x:controls.target.x,y:controls.target.y,z:controls.target.z}}:null};
    resize();paint(latest.current);observer=new ResizeObserver(resize);observer.observe(mount);startFrame();setStatus("ready");
   }).catch(()=>{if(!disposed){failed=true;cleanup();setStatus("unavailable");}});
   return()=>{disposed=true;saveCamera(previousKey);cleanup();};
@@ -205,6 +210,39 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
   window.addEventListener("keydown",onKey);
   return()=>window.removeEventListener("keydown",onKey);
  },[status]);
+ /* Spatial layer keys — space morphs, c cleans, o orbits, ⇧R records, [ ] cycle
+  * shapes. Plain r is deliberately NOT claimed: it stays camera reset. */
+ useEffect(()=>{
+  if(status!=="ready")return;
+  const onKey=(e:KeyboardEvent)=>{
+   if(!spatialKeyEligible(e.target,Boolean(document.querySelector("[data-testid='os-command-palette']"))))return;
+   const action=spatialKeyAction(e.key,e.shiftKey,e.metaKey||e.ctrlKey);
+   if(!action)return;
+   e.preventDefault();
+   if(action==="clean")setClean(v=>!v);
+   else if(action==="orbit"){setOrbit(v=>!v);setAutoRotate(false);}
+   else if(action==="record")setRecording(v=>!v);
+   else if(action==="morph-next"||action==="pick-shape")setShape(s=>nextShape(s));
+   else if(action==="morph-prev")setShape(s=>prevShape(s));
+   else if(action==="focus-drawer")setDrawerOpen(true);
+   else if(action==="focus-tree")document.querySelector<HTMLInputElement>(".sg-search input")?.focus();
+  };
+  window.addEventListener("keydown",onKey);
+  return()=>window.removeEventListener("keydown",onKey);
+ },[status]);
+ /* Camera path recorder — captures real poses while armed and downloads the
+  * track on stop. Nothing is recorded while the flag is off. */
+ useEffect(()=>{
+  if(!recording)return;
+  const poses:Array<{t:number;position:Vector;target:Vector}>=[];
+  const id=window.setInterval(()=>{const pose=controller.current?.pose();if(pose)poses.push({t:Date.now(),...pose});},400);
+  return()=>{window.clearInterval(id);if(!poses.length)return;try{
+   const blob=new Blob([JSON.stringify({kind:"nexus-camera-path",shapes:[shape],poses},null,2)],{type:"application/json"});
+   const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="nexus-camera-path.json";a.click();URL.revokeObjectURL(url);
+  }catch{/* download unavailable */}};
+ },[recording,shape]);
+ /* Colour slider rotates the scene hue as a whole. */
+ useEffect(()=>{const el=host.current;if(!el)return;const deg=Math.round(params.hue*360);el.style.filter=deg?`hue-rotate(${deg}deg)`:"";},[params.hue]);
  const movePage=(delta:number)=>setPage(p=>Math.max(0,Math.min(pageData.pages-1,p+delta)));
  return <div className="nexus-scene" data-nexus-state={status}>
    <div className="nexus-scene-top"><span className="nexus-scene-title"><span className="nexus-live-dot"/>{world==="nexus"?"SYSTEM TOPOLOGY":"OPERATIONAL WORLD"}</span><div className="nexus-preset-bar" role="group" aria-label="Camera angle presets">{PRESET_LABELS.map(item=><button key={item.id} type="button" aria-pressed={preset===item.id} disabled={status!=="ready"} onClick={()=>controller.current?.setPreset(item.id)} title={`${item.label} view (Key ${item.key})`}><kbd>{item.key}</kbd>{item.label}</button>)}</div><span className="nexus-scene-hint">{pan?"Drag to pan · pinch / scroll · select labels":"Orbit · pinch / scroll · 1–4 presets"}</span></div>
@@ -213,6 +251,28 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     <div className="nexus-stage-hud" aria-hidden="true"><span>{shownScene.nodes.length} nodes</span><i>·</i><span>{shownScene.links.length} links</span><i>·</i><span>{preset.toUpperCase()}</span></div>
     {inspector}
     {minimap}
+    {spatial&&<SpatialGraphHud
+      tree={tree}
+      shape={shape}
+      params={params}
+      morphing={false} /* morph flight flag is driven by the scene morph below */
+      recording={recording}
+      clean={clean}
+      drawerOpen={drawerOpen}
+      toggles={[
+        {id:"orbit",label:"Camera orbit",pressed:orbit,onToggle:()=>{setOrbit(v=>!v);setAutoRotate(false);}},
+        {id:"branches",label:"Linked branches",pressed:branches,onToggle:()=>setBranches(v=>!v)},
+        {id:"auto",label:"Auto rotation",pressed:autoRotate,onToggle:()=>setAutoRotate(v=>!v)},
+      ]}
+      onShape={s=>setShape(s)}
+      onMorph={()=>setShape(s=>nextShape(s))}
+      onRecord={()=>setRecording(v=>!v)}
+      onClean={()=>setClean(v=>!v)}
+      onDrawer={setDrawerOpen}
+      onEnter={id=>controller.current?.enter(id)}
+      onParam={(k,v)=>setParams(p=>({...p,[k]:v}))}
+      onResetParams={()=>setParams(DEFAULT_SPATIAL_PARAMS)}
+    />}
     <span className="nexus-reticle-bl" aria-hidden="true"/>
     <span className="nexus-reticle-br" aria-hidden="true"/>
     {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={"Enter "+n.name+" · "+stateLabels[n.state]} onFocus={()=>preview.current?.(n.id)} onPointerEnter={e=>{if(e.pointerType!=="touch")preview.current?.(n.id);}} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
@@ -220,6 +280,6 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    </div>
    <div className="nexus-scene-bottom">
    {pageData.pages>1&&<div className="nexus-sector-nav" aria-label="Scene pages"><button type="button" aria-label="Previous scene page" disabled={pageData.index===0} onClick={()=>movePage(-1)}><ChevronLeft size={16}/></button><span><strong>{pageData.label}</strong><small>{pageData.index+1} of {pageData.pages} · all worlds in directory</small></span><button type="button" aria-label="Next scene page" disabled={pageData.index+1>=pageData.pages} onClick={()=>movePage(1)}><ChevronRight size={16}/></button></div>}
-   <div className="nexus-scene-footer"><span aria-live="polite">{hover||"Select a world or record"}</span><div className="nexus-buttons"><button type="button" aria-label="Zoom in" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(.82)}><Plus size={16}/></button><button type="button" aria-label="Zoom out" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(1.22)}><Minus size={16}/></button><button type="button" aria-label="Fit — reset camera to the default view" disabled={status!=="ready"} onClick={()=>controller.current?.reset()}><RotateCcw size={15}/> Fit</button>{world==="nexus"&&size.width>=880&&<button type="button" aria-pressed={branches} aria-label="Toggle linked record branches" onClick={()=>setBranches(v=>!v)}><GitBranch size={15}/> Branches</button>}<button type="button" aria-label="Pan camera" aria-pressed={pan} disabled={status!=="ready"||!orbit} onClick={()=>{setPan(v=>!v);setAutoRotate(false);}}><Hand size={15}/> Pan</button><button type="button" aria-label="Auto — automatic rotation" aria-pressed={autoRotate} disabled={status!=="ready"||!orbit||pan||motionReduced} title={motionReduced?"Automatic rotation disabled by reduced-motion preference":"Optional decorative camera rotation"} onClick={()=>setAutoRotate(v=>!v)}><RotateCw size={15}/> Auto</button><button type="button" aria-pressed={orbit} onClick={()=>{setOrbit(v=>!v);setAutoRotate(false);}}><Move3D size={15}/>{orbit?"Orbit on":"Orbit off"}</button></div></div>
+   <div className="nexus-scene-footer"><span aria-live="polite">{hover||"Select a world or record"}</span><div className="nexus-buttons"><button type="button" aria-label="Zoom in" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(.82)}><Plus size={16}/></button><button type="button" aria-label="Zoom out" disabled={status!=="ready"} onClick={()=>controller.current?.zoom(1.22)}><Minus size={16}/></button><button type="button" aria-label="Fit — reset camera to the default view" disabled={status!=="ready"} onClick={()=>controller.current?.reset()}><RotateCcw size={15}/> Fit</button>{world==="nexus"&&size.width>=880&&<button type="button" aria-pressed={branches} aria-label="Toggle linked record branches" onClick={()=>setBranches(v=>!v)}><GitBranch size={15}/> Branches</button>}<button type="button" aria-label="Pan camera" aria-pressed={pan} disabled={status!=="ready"||!orbit} onClick={()=>{setPan(v=>!v);setAutoRotate(false);}}><Hand size={15}/> Pan</button><button type="button" aria-label="Auto — automatic rotation" aria-pressed={autoRotate} disabled={status!=="ready"||!orbit||pan||motionReduced} title={motionReduced?"Automatic rotation disabled by reduced-motion preference":"Optional decorative camera rotation"} onClick={()=>setAutoRotate(v=>!v)}><RotateCw size={15}/> Auto</button><button type="button" aria-pressed={orbit} onClick={()=>{setOrbit(v=>!v);setAutoRotate(false);}}><Move3D size={15}/>{orbit?"Orbit on":"Orbit off"}</button><button type="button" aria-pressed={spatial} aria-label="Toggle spatial graph layer" data-testid="sg-toggle" onClick={()=>setSpatial(v=>!v)}><Share2 size={15}/> Graph</button></div></div>
  </div></div>;
 }

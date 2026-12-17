@@ -19,7 +19,7 @@ import {
 
 const nodes: LayoutNode[] = [
   { id: "nexus", kind: "core", world: "nexus" },
-  ...["agents", "finance", "build", "knowledge", "trading"].map((w, i) => ({ id: w, kind: "world" as const, world: w })),
+  ...["agents", "finance", "build", "knowledge", "trading"].map((w) => ({ id: w, kind: "world" as const, world: w })),
   ...Array.from({ length: 40 }, (_, i) => ({
     id: `rec:${i}`,
     kind: "record" as const,

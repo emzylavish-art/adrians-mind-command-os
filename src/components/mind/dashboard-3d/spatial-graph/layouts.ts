@@ -390,7 +390,7 @@ function layoutOrbits(nodes: readonly LayoutNode[], params: SpatialParams): Map<
     out.set(w.id, { x: Math.cos(ring.phase) * ring.r, y: Math.sin(ring.phase) * ring.r * Math.sin(ring.tilt), z: Math.sin(ring.phase) * ring.r * Math.cos(ring.tilt) });
   });
   const perWorld = new Map<string, number>();
-  records.forEach((r, i) => {
+  records.forEach((r) => {
     const local = perWorld.get(r.world) ?? 0;
     perWorld.set(r.world, local + 1);
     const ring = ringOf.get(r.world) ?? { r: 150 * s, tilt: 0, phase: 0 };
