@@ -61,6 +61,14 @@ export function apiFor(config,fetcher=fetch){
 async function cleanContainer(job){
   await exec("podman",["rm","--force","--ignore",nameFor(job)],{timeout:30000});
 }
+async function readLimitedBytes(res,maxBytes){
+  const declared=Number(res.headers.get("content-length"));
+  if(Number.isFinite(declared)&&declared>maxBytes){await res.body?.cancel().catch(()=>{});throw Error("Inference response exceeds the limit.");}
+  if(!res.body){const buf=Buffer.from(await res.arrayBuffer());if(buf.length>maxBytes)throw Error("Inference response exceeds the limit.");return buf;}
+  const reader=res.body.getReader(),chunks=[];let total=0;
+  try{for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>maxBytes){await reader.cancel().catch(()=>{});throw Error("Inference response exceeds the limit.");}chunks.push(Buffer.from(value));}}finally{reader.releaseLock();}
+  return Buffer.concat(chunks,total);
+}
 async function startBridge(api,entry,folder,signal){
   const socket=join(folder,"inference.sock");
   await rm(socket,{force:true});
@@ -74,8 +82,7 @@ async function startBridge(api,entry,folder,signal){
       const request=JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if(signal.aborted||abort.signal.aborted)throw Error("Job stopped.");
       const response=await api.inference(entry.job.id,entry.receiptId,request,AbortSignal.any([signal,abort.signal]));
-      const data=Buffer.from(await response.arrayBuffer());
-      if(data.length>4*1024*1024)throw Error("Inference response exceeds the limit.");
+      const data=await readLimitedBytes(response,4*1024*1024);
       if(!res.destroyed){res.writeHead(response.status,{"content-type":response.headers.get("content-type")||"application/json","cache-control":"no-store"});res.end(data);}
     }catch{if(!res.destroyed){res.writeHead(502,{"content-type":"application/json"});res.end(JSON.stringify({error:{message:"Managed inference could not be confirmed. No automatic retry was made."}}));}}
   });
