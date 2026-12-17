@@ -62,4 +62,34 @@ describe("Canvas spatial wiring", () => {
   it("keeps the canvas tree memo fed by the shown scene", () => {
     assert.match(canvas, /const tree=useMemo\(\(\)=>shownScene\.nodes\.filter\(/);
   });
+
+  it("drives the scene from the tested layouts and gesture recognizers", () => {
+    assert.match(canvas, /spatialLayout\(shapeRef\.current/);
+    assert.match(canvas, /easeInOutCubic/);
+    assert.match(canvas, /routeLiftFromParams\(paramsRef\.current\)/);
+    assert.match(canvas, /particleSpeedFromParams\(paramsRef\.current\)/);
+    assert.match(canvas, /recognizeSwipe\(\[/);
+    assert.match(canvas, /applyPinchToSpread\(p\.spread/);
+    assert.match(canvas, /action==="spread-in"/);
+    assert.match(canvas, /action==="spread-out"/);
+    assert.match(canvas, /dataset\.spatialShape/);
+    assert.match(canvas, /dataset\.spatialSpread/);
+  });
+
+  it("morphs formations with a real flight flag and hover neighbourhood", () => {
+    assert.match(canvas, /morphState\.current\(true\)/);
+    assert.match(canvas, /morphState\.current\(false\)/);
+    assert.match(canvas, /morphing=\{morphing\}/);
+    assert.match(canvas, /function setNeighborhood/);
+    assert.match(canvas, /controller\.current\?\.hover\(n\.id\)/);
+    assert.match(canvas, /edges\.visible=!morph/);
+  });
+
+  it("lifts the shape picker so the p key opens the same menu", () => {
+    assert.match(canvas, /setPickerOpen\(v=>!v\)/);
+    assert.match(canvas, /pickerOpen=\{pickerOpen\}/);
+    assert.match(hud, /pickerOpen: boolean/);
+    assert.match(hud, /data-testid="sg-pick"/);
+    assert.doesNotMatch(hud, /const \[pickerOpen/);
+  });
 });

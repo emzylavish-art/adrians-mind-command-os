@@ -74,6 +74,10 @@ describe("spatial graph gestures", () => {
     assert.equal(spatialKeyAction("[", false, false), "morph-prev");
     assert.equal(spatialKeyAction("]", false, false), "morph-next");
     assert.equal(spatialKeyAction("p", false, false), "pick-shape");
+    assert.equal(spatialKeyAction("-", false, false), "spread-in");
+    assert.equal(spatialKeyAction("_", false, false), "spread-in");
+    assert.equal(spatialKeyAction("=", false, false), "spread-out");
+    assert.equal(spatialKeyAction("+", false, false), "spread-out");
     assert.equal(spatialKeyAction("k", false, true), null, "cmd/ctrl chords stay with the OS palette");
   });
 

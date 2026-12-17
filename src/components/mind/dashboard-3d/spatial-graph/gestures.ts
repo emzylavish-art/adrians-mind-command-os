@@ -11,7 +11,9 @@ export type SpatialKeyAction =
   | "record"
   | "pick-shape"
   | "focus-drawer"
-  | "focus-tree";
+  | "focus-tree"
+  | "spread-in"
+  | "spread-out";
 
 export type TouchSample = { id: number; x: number; y: number };
 
@@ -63,6 +65,8 @@ export function spatialKeyAction(key: string, shiftKey: boolean, metaKey: boolea
   if (k === "p") return "pick-shape";
   if (k === "u") return "focus-drawer";
   if (k === "y") return "focus-tree";
+  if (k === "-" || key === "_") return "spread-in";
+  if (k === "=" || key === "+") return "spread-out";
   return null;
 }
 

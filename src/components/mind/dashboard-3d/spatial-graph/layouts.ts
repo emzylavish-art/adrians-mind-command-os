@@ -575,6 +575,15 @@ export function spatialLayout(shape: SpatialShape, nodes: readonly LayoutNode[],
       result.set(n.id, fibonacciSphere(i, Math.max(1, nodes.length), 140));
     }
   });
+  // Global gather/explode — pinch, ctrl-scroll and −/= scale the whole scene
+  // around its centre. Neutral (factor 1) at the default spread of 1, so the
+  // resting layout is byte-identical to the un-scaled one.
+  if (params.spread !== 1) {
+    const factor = 0.35 + params.spread * 0.65;
+    for (const [id, p] of result) {
+      result.set(id, { x: p.x * factor, y: p.y * factor, z: p.z * factor });
+    }
+  }
   return result;
 }
 

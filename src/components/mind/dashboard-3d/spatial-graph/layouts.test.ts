@@ -81,6 +81,20 @@ describe("spatial graph layouts", () => {
     assert.ok(radius(gathered) < radius(exploded), "gather/explode did not change cluster radius");
   });
 
+  it("spread gathers and explodes every shape around its centre (neutral at 1)", () => {
+    const base = spatialLayout("radial", nodes, DEFAULT_SPATIAL_PARAMS);
+    const gathered = spatialLayout("radial", nodes, { ...DEFAULT_SPATIAL_PARAMS, spread: 0 });
+    const exploded = spatialLayout("radial", nodes, { ...DEFAULT_SPATIAL_PARAMS, spread: 1.6 });
+    const radiusOf = (m: Map<string, { x: number; y: number; z: number }>) =>
+      Math.max(...[...m.entries()].filter(([id]) => id !== "nexus").map(([, p]) => Math.hypot(p.x, p.y, p.z)));
+    assert.ok(radiusOf(gathered) < radiusOf(base), "spread=0 must gather");
+    assert.ok(radiusOf(base) < radiusOf(exploded), "spread=1.6 must explode");
+    const neutral = spatialLayout("radial", nodes, { ...DEFAULT_SPATIAL_PARAMS, spread: 1 });
+    for (const id of base.keys()) {
+      assert.deepEqual(neutral.get(id), base.get(id), "spread=1 must stay byte-identical");
+    }
+  });
+
   it("shape cycling wraps and stays within the catalogue", () => {
     let s: SpatialShape = "cosmos";
     for (let i = 0; i < SHAPES.length; i++) s = nextShape(s);

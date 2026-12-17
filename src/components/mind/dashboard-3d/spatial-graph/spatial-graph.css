@@ -156,6 +156,7 @@
   display: inline-flex; align-items: center; gap: 5px;
   background: transparent; border: 0; color: #cdd6ff;
   font-size: 11.5px; padding: 5px 9px; border-radius: 999px; cursor: pointer;
+  white-space: nowrap;
 }
 .sg-bottombar button:hover { background: rgba(103, 232, 249, 0.14); color: #fff; }
 .sg-bottombar button:focus-visible { outline: 2px solid #67e8f9; }
@@ -167,8 +168,8 @@
 .sg-bottombar .sg-rec { color: #ffb3b3; }
 .sg-bottombar .sg-rec:hover { background: rgba(255, 82, 82, 0.16); }
 .sg-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff5f6d; box-shadow: 0 0 8px rgba(255, 95, 109, 0.9); display: inline-block; }
-.sg-bar-hint { display: inline-flex; align-items: center; gap: 4px; color: #8b93b8; font-size: 10.5px; padding-left: 4px; }
-.sg-pick { position: relative; }
+.sg-bar-hint { display: inline-flex; align-items: center; gap: 4px; color: #8b93b8; font-size: 10.5px; padding-left: 4px; white-space: nowrap; }
+.sg-pick { position: relative; white-space: nowrap; }
 .sg-shape-menu {
   position: absolute; bottom: calc(100% + 10px); left: 0;
   display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
@@ -221,6 +222,10 @@
   .sg-brand { display: none; }
 }
 
+/* Hover neighbourhood: dimmed labels ease back when the pointer leaves. */
+.nexus-node-label { transition: opacity 0.18s ease; }
+
 @media (prefers-reduced-motion: reduce) {
   .sg-rec-badge { animation: none; }
+  .nexus-node-label { transition: none; }
 }

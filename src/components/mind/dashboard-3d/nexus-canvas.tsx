@@ -3,8 +3,8 @@ import type { NexusNode,NexusRecord,NexusScene } from "@/lib/mind/dashboard/nexu
 import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,placeNexusLabels,nexusZoomPose,nexusAutomaticOrbit,NEXUS_STATE_COLORS,type NexusVector,type NexusCameraPose,type NexusLabelTarget } from "@/lib/mind/dashboard/nexus-visual-model";
 import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch,Hand,RotateCw,Share2 } from "lucide-react";
 import { SpatialGraphHud } from "./spatial-graph/spatial-graph-hud";
-import { DEFAULT_SPATIAL_PARAMS,nextShape,prevShape,type SpatialParams,type SpatialShape } from "./spatial-graph/layouts";
-import { spatialKeyAction,spatialKeyEligible } from "./spatial-graph/gestures";
+import { DEFAULT_SPATIAL_PARAMS,easeInOutCubic,nextShape,particleSpeedFromParams,prevShape,routeLiftFromParams,spatialLayout,type SpatialParams,type SpatialShape } from "./spatial-graph/layouts";
+import { applyPinchToSpread,pinchDistance,pinchScale,recognizeSwipe,spatialKeyAction,spatialKeyEligible } from "./spatial-graph/gestures";
 import type * as Three from "three";
 import type { OrbitControls as Orbit } from "three/examples/jsm/controls/OrbitControls.js";
 type Vector=NexusVector;
@@ -24,7 +24,7 @@ const origin={x:0,y:0,z:0};
 export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositions,inspector,minimap,focusId}:{scene:NexusScene;records?:readonly NexusRecord[];onEnter:(id:string)=>void;onPreview?:(id:string|null)=>void;world:string;viewPositions:MutableRefObject<Map<string,NexusCameraPose>>;inspector?:import("react").ReactNode;minimap?:import("react").ReactNode;focusId?:string|null}){
  const host=useRef<HTMLDivElement>(null),enter=useRef(onEnter),preview=useRef(onPreview),orbitRef=useRef(true),panRef=useRef(false),autoRef=useRef(false),focusRef=useRef<string|null>(focusId??null);
  const [size,setSize]=useState({width:700,height:430}),[page,setPage]=useState(0),[status,setStatus]=useState<"loading"|"ready"|"unavailable">("loading"),[retry,setRetry]=useState(0),[hover,setHover]=useState(""),[orbit,setOrbit]=useState(true),[branches,setBranches]=useState(true),[pan,setPan]=useState(false),[autoRotate,setAutoRotate]=useState(false),[motionReduced,setMotionReduced]=useState(false),[preset,setPreset]=useState<CameraPreset>("overview");
- const [spatial,setSpatial]=useState(true),[shape,setShape]=useState<SpatialShape>("cosmos"),[params,setParams]=useState<SpatialParams>(DEFAULT_SPATIAL_PARAMS),[clean,setClean]=useState(false),[drawerOpen,setDrawerOpen]=useState(true),[recording,setRecording]=useState(false);
+ const [spatial,setSpatial]=useState(true),[shape,setShape]=useState<SpatialShape>("cosmos"),[params,setParams]=useState<SpatialParams>(DEFAULT_SPATIAL_PARAMS),[clean,setClean]=useState(false),[drawerOpen,setDrawerOpen]=useState(true),[recording,setRecording]=useState(false),[morphing,setMorphing]=useState(false),[pickerOpen,setPickerOpen]=useState(false);
  const worldSeen=useRef(world);const effectivePage=worldSeen.current===world?page:0;
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const shownScene=useMemo(()=>nexusOverviewBranches(pageData.scene,records,size.width,branches&&world==="nexus"),[pageData.scene,records,size.width,branches,world]);
@@ -32,9 +32,11 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
  const tree=useMemo(()=>shownScene.nodes.filter(n=>n.kind!=="core").map(n=>({id:n.id,name:n.name,kind:n.kind==="world"?("world" as const):("record" as const),world:n.world,count:n.count})),[shownScene]);
  const view=useMemo<View>(()=>({scene:shownScene,key,world}),[shownScene,key,world]);
  const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;panRef.current=pan;autoRef.current=autoRotate;focusRef.current=focusId??null;
+ const spatialRef=useRef(true),shapeRef=useRef<SpatialShape>("cosmos"),paramsRef=useRef<SpatialParams>(DEFAULT_SPATIAL_PARAMS),morphState=useRef<(busy:boolean)=>void>(()=>{});
+ spatialRef.current=spatial;shapeRef.current=shape;paramsRef.current=params;morphState.current=setMorphing;
  const labels=useRef(new Map<string,HTMLElement>());
  const layoutCache=useRef(new Map<string,{ids:string;positions:Map<string,Vector>}>());
- const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean,pan:boolean)=>void;setPreset:(next:CameraPreset)=>void;pose:()=>{position:Vector;target:Vector}|null}|null>(null);
+ const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean,pan:boolean)=>void;setPreset:(next:CameraPreset)=>void;pose:()=>{position:Vector;target:Vector}|null;hover:(id:string|null)=>void}|null>(null);
  useEffect(()=>{if(worldSeen.current!==world){worldSeen.current=world;setPage(0);setHover("");}},[world]);
  useEffect(()=>{if(page>=pageData.pages)setPage(pageData.pages-1);},[page,pageData.pages]);
  useEffect(()=>{controller.current?.setOrbit(orbit,pan);},[orbit,pan]);
@@ -46,17 +48,33 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
   let art:Art|null=null,environment:{group:Three.Group;dispose:()=>void}|null=null,environmentKey="";
   const nodes=new Map<string,SceneNode>();let edges:Three.Group|null=null,motions:MotionLink[]=[];
   let edgeSignature="",hoverId="",tween:{from:Three.Vector3;to:Three.Vector3;fromTarget:Three.Vector3;toTarget:Three.Vector3;start:number;duration:number}|null=null,interacting=false,lastFrame=0;
+  let morph:{from:Map<string,Vector>;to:Map<string,Vector>;start:number;duration:number}|null=null,lastApplied:string|null=null,neighborhood:Set<string>|null=null;
+  const touchPoints=new Map<number,{x:number;y:number}>();let pinchPrev:number|null=null;
+  const touchSamples=()=>[...touchPoints].map(([id,p])=>({id,x:p.x,y:p.y}));
+  /* rebound into the WebGL scope once it exists (rebuildEdges/startFrame live there) */
+  let rebuildNow:((v:View)=>void)|null=null,frameNow:(()=>void)|null=null;
   let removeListeners:(()=>void)|null=null;
   const media=window.matchMedia("(prefers-reduced-motion: reduce)");
   const reduced=()=>media.matches||document.documentElement.dataset.adrianMotion==="reduce";
   const clearEnter=()=>{if(enterTimer)clearTimeout(enterTimer);enterTimer=null;};
+  /* Node scaling = Size slider × hover-neighbourhood emphasis. */
+  const scaleFor=(id:string)=>{const base=0.55+paramsRef.current.size*0.9;if(!neighborhood)return base;return neighborhood.has(id)?base*1.14:base*0.7;};
+  const applyScales=()=>{for(const [id,item] of nodes)item.mesh.scale.setScalar(scaleFor(id));};
+  function setNeighborhood(id:string|null){
+   if(!id){if(!neighborhood)return;neighborhood=null;}
+   else{const set=new Set([id]);for(const l of latest.current.scene.links){if(l.source===id)set.add(l.target);if(l.target===id)set.add(l.source);}neighborhood=set;}
+   applyScales();
+   for(const [nid,el] of labels.current)el.style.opacity=!neighborhood||neighborhood.has(nid)?"":"0.3";
+   if(nodes.size&&rebuildNow)rebuildNow(latest.current);
+   dirty=true;if(frameNow)frameNow();
+  }
   const saveCamera=(k:string)=>{if(camera&&controls&&k){const p=camera.position,t=controls.target;viewPositions.current.set(k,{position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}});}};
   const cleanEdges=()=>{if(edges){scene3?.remove(edges);edges.traverse(o=>{const m=o as Three.Mesh;if(m.isMesh){m.geometry.dispose();(Array.isArray(m.material)?m.material:[m.material]).forEach(mat=>mat.dispose());}});edges=null;}motions=[];edgeSignature="";};
   const cleanup=()=>{
    observer?.disconnect();observer=null;clearEnter();cancelAnimationFrame(frame);frame=0;removeListeners?.();removeListeners=null;
    cleanEdges();for(const item of nodes.values()){scene3?.remove(item.mesh);item.dispose();}nodes.clear();
    if(environment){scene3?.remove(environment.group);environment.dispose();environment=null;}controls?.dispose();controls=null;art?.dispose();art=null;
-   try{renderer?.dispose();}catch{/* context lost */}renderer=null;scene3=null;camera=null;controller.current=null;mount.replaceChildren();
+   try{renderer?.dispose();}catch{/* context lost */}renderer=null;scene3=null;camera=null;controller.current=null;rebuildNow=null;frameNow=null;mount.replaceChildren();
   };
   const lost=(event:Event)=>{event.preventDefault();if(disposed||failed)return;failed=true;cleanup();setStatus("unavailable");};
   setStatus("loading");
@@ -107,12 +125,24 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     frame=0;if(disposed||failed||document.hidden)return;
     const step=mount.clientWidth<570?1000/30:1000/60;
     if(tween){const t=Math.max(0,Math.min(1,(now-tween.start)/tween.duration)),e=1-Math.pow(1-t,3);perspective.position.lerpVectors(tween.from,tween.to,e);orbitControl.target.lerpVectors(tween.fromTarget,tween.toTarget,e);if(t>=1){tween=null;orbitControl.enableDamping=!reduced();}dirty=true;}
+    if(morph){
+     const t=Math.min(1,(now-morph.start)/morph.duration),e=easeInOutCubic(t);
+     for(const [id,item] of nodes){const b=morph.to.get(id);if(!b)continue;const a=morph.from.get(id)??b;item.mesh.position.set(a.x+(b.x-a.x)*e,a.y+(b.y-a.y)*e,a.z+(b.z-a.z)*e);}
+     dirty=true;
+     if(t>=1){
+      morph=null;morphState.current(false);
+      if(edges)edges.visible=true;
+      if(!interacting)fit(latest.current,reduced()?0:420);
+      paint(latest.current);
+     }
+    }
     const delta=lastFrame?Math.min(.05,(now-lastFrame)/1000):0;lastFrame=now;
     orbitControl.autoRotate=nexusAutomaticOrbit(autoRef.current,orbitRef.current,panRef.current,reduced(),interacting,Boolean(tween)||Boolean(enterTimer));
     if(mount.dataset.autoRotation!==String(orbitControl.autoRotate))mount.dataset.autoRotation=String(orbitControl.autoRotate);
     const moving=orbitControl.update(delta);
     let movingLinks=false;
-    for(const link of motions){const enabled=!reduced()&&nexusLinkPulse("relationship",link.source,link.target,Date.now());for(let i=0;i<link.particles.length;i++){const p=link.particles[i];if(p.visible!==enabled){p.visible=enabled;dirty=true;}if(enabled){p.position.copy(link.curve.getPoint((now/3200+i*.5)%1));movingLinks=true;}}}
+    const particlePeriod=particleSpeedFromParams(paramsRef.current);
+    for(const link of motions){const enabled=!reduced()&&nexusLinkPulse("relationship",link.source,link.target,Date.now());for(let i=0;i<link.particles.length;i++){const p=link.particles[i];if(p.visible!==enabled){p.visible=enabled;dirty=true;}if(enabled){p.position.copy(link.curve.getPoint((now/particlePeriod+i*.5)%1));movingLinks=true;}}}
     if((dirty||moving||movingLinks)&&now-lastDraw>=step){gl.render(worldScene,perspective);projectLabels();mount.dataset.geometryCount=String(nodes.size);mount.dataset.cameraTarget=orbitControl.target.toArray().map(v=>v.toFixed(3)).join(",");mount.dataset.cameraPosition=perspective.position.toArray().map(v=>v.toFixed(3)).join(",");dirty=false;lastDraw=now;}
     else if(dirty)projectLabels();
     frame=requestAnimationFrame(draw);
@@ -136,46 +166,98 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     enterTimer=setTimeout(()=>{enterTimer=null;if(!disposed&&latest.current.key===current.key)enter.current(id);},180);
    }
    let down:{x:number;y:number;id:number;time:number}|null=null;const touches=new Set<number>();
-   const pointerDown=(e:PointerEvent)=>{if(e.pointerType==="touch"){touches.add(e.pointerId);if(touches.size>1){down=null;return;}}if(e.isPrimary&&e.button===0&&!panRef.current)down={x:e.clientX,y:e.clientY,id:e.pointerId,time:performance.now()};};
-   const pointerUp=(e:PointerEvent)=>{touches.delete(e.pointerId);const start=down;down=null;if(panRef.current||!start||start.id!==e.pointerId||Math.hypot(start.x-e.clientX,start.y-e.clientY)>8||performance.now()-start.time>700)return;const id=pointerAt(e);if(id)onNodeClick(id);};
-   const pointerCancel=(e:PointerEvent)=>{touches.delete(e.pointerId);down=null;};
-   const pointerMove=(e:PointerEvent)=>{if(e.pointerType==="touch"||down)return;const id=pointerAt(e)??"";if(id===hoverId)return;hoverId=id;const item=nodes.get(id);setHover(item?item.node.name+" · "+stateLabels[item.node.state]:"");if(item&&item.node.kind!=="core")preview.current?.(item.node.id);gl.domElement.style.cursor=item?"pointer":orbitRef.current?"grab":"default";};
-   const leave=()=>{hoverId="";setHover("");};
-   gl.domElement.addEventListener("pointerdown",pointerDown);gl.domElement.addEventListener("pointerup",pointerUp);gl.domElement.addEventListener("pointercancel",pointerCancel);gl.domElement.addEventListener("pointermove",pointerMove);gl.domElement.addEventListener("pointerleave",leave);gl.domElement.addEventListener("webglcontextlost",lost,false);document.addEventListener("visibilitychange",visibility);media.addEventListener?.("change",motionChange);
-   removeListeners=()=>{gl.domElement.removeEventListener("pointerdown",pointerDown);gl.domElement.removeEventListener("pointerup",pointerUp);gl.domElement.removeEventListener("pointercancel",pointerCancel);gl.domElement.removeEventListener("pointermove",pointerMove);gl.domElement.removeEventListener("pointerleave",leave);gl.domElement.removeEventListener("webglcontextlost",lost,false);document.removeEventListener("visibilitychange",visibility);media.removeEventListener?.("change",motionChange);orbitControl.removeEventListener("change",changed);orbitControl.removeEventListener("start",startOrbit);orbitControl.removeEventListener("end",endOrbit);};
+   const pointerDown=(e:PointerEvent)=>{if(e.pointerType==="touch"){touches.add(e.pointerId);touchPoints.set(e.pointerId,{x:e.clientX,y:e.clientY});if(touches.size>1){down=null;pinchPrev=pinchDistance(touchSamples());return;}}if(e.isPrimary&&e.button===0&&!panRef.current)down={x:e.clientX,y:e.clientY,id:e.pointerId,time:performance.now()};};
+   const pointerUp=(e:PointerEvent)=>{
+    touches.delete(e.pointerId);touchPoints.delete(e.pointerId);if(touches.size<2)pinchPrev=null;
+    const start=down;down=null;
+    /* Fast horizontal flick on the canvas = morph to the next/previous shape. */
+    if(start&&start.id===e.pointerId&&e.pointerType==="touch"){
+     const dir=recognizeSwipe([{x:start.x,y:start.y,time:start.time},{x:e.clientX,y:e.clientY,time:performance.now()}]);
+     if(dir){setShape(s=>dir==="left"?nextShape(s):prevShape(s));return;}
+    }
+    if(panRef.current||!start||start.id!==e.pointerId||Math.hypot(start.x-e.clientX,start.y-e.clientY)>8||performance.now()-start.time>700)return;const id=pointerAt(e);if(id)onNodeClick(id);
+   };
+   const pointerCancel=(e:PointerEvent)=>{touches.delete(e.pointerId);touchPoints.delete(e.pointerId);if(touches.size<2)pinchPrev=null;down=null;};
+   const pointerMove=(e:PointerEvent)=>{
+    if(e.pointerType==="touch"){
+     touchPoints.set(e.pointerId,{x:e.clientX,y:e.clientY});
+     if(touches.size>=2&&pinchPrev!=null){
+      const cur=pinchDistance(touchSamples());
+      const scale=pinchScale(pinchPrev,cur);
+      /* Two-finger pinch gathers (scale<1) and spread explodes the graph. */
+      if(scale!==null&&Math.abs(scale-1)>0.004)setParams(p=>({...p,spread:applyPinchToSpread(p.spread,scale)}));
+      if(cur!=null)pinchPrev=cur;
+     }
+     return;
+    }
+    if(down)return;const id=pointerAt(e)??"";if(id===hoverId)return;hoverId=id;const item=nodes.get(id);setHover(item?item.node.name+" · "+stateLabels[item.node.state]:"");if(item&&item.node.kind!=="core")preview.current?.(item.node.id);setNeighborhood(id||null);gl.domElement.style.cursor=item?"pointer":orbitRef.current?"grab":"default";
+   };
+   const leave=()=>{hoverId="";setHover("");setNeighborhood(null);};
+   /* Trackpad pinch (ctrl + wheel) is the pointer equivalent of the touch
+    * gesture: fingers apart explodes, fingers together gathers. Plain wheel
+    * still dollies the camera. */
+   const onWheel=(e:WheelEvent)=>{if(!e.ctrlKey||!spatialRef.current)return;e.preventDefault();setParams(p=>({...p,spread:applyPinchToSpread(p.spread,e.deltaY>0?0.92:1.08)}));};
+   gl.domElement.addEventListener("pointerdown",pointerDown);gl.domElement.addEventListener("pointerup",pointerUp);gl.domElement.addEventListener("pointercancel",pointerCancel);gl.domElement.addEventListener("pointermove",pointerMove);gl.domElement.addEventListener("pointerleave",leave);gl.domElement.addEventListener("wheel",onWheel,{passive:false});gl.domElement.addEventListener("webglcontextlost",lost,false);document.addEventListener("visibilitychange",visibility);media.addEventListener?.("change",motionChange);
+   removeListeners=()=>{gl.domElement.removeEventListener("pointerdown",pointerDown);gl.domElement.removeEventListener("pointerup",pointerUp);gl.domElement.removeEventListener("pointercancel",pointerCancel);gl.domElement.removeEventListener("pointermove",pointerMove);gl.domElement.removeEventListener("pointerleave",leave);gl.domElement.removeEventListener("wheel",onWheel);gl.domElement.removeEventListener("webglcontextlost",lost,false);document.removeEventListener("visibilitychange",visibility);media.removeEventListener?.("change",motionChange);orbitControl.removeEventListener("change",changed);orbitControl.removeEventListener("start",startOrbit);orbitControl.removeEventListener("end",endOrbit);};
    function rebuildEdges(v:View){
     const activeFocus=focusRef.current??"";
-    const signature=activeFocus+"~"+v.scene.links.map(l=>l.source+">"+l.target+":"+l.kind).join("|")+"#"+[...nodes].map(([id,n])=>id+":"+n.node.color+":"+n.mesh.position.toArray().map(x=>x.toFixed(3)).join(",")).join("|");
-    if(signature===edgeSignature){for(const m of motions){m.source=nodes.get(m.source.id)?.node??m.source;m.target=nodes.get(m.target.id)?.node??m.target;}return;}
+    const signature=activeFocus+"~"+(hoverId||"-")+"~"+v.scene.links.map(l=>l.source+">"+l.target+":"+l.kind).join("|")+"#"+[...nodes].map(([id,n])=>id+":"+n.node.color+":"+n.mesh.position.toArray().map(x=>x.toFixed(3)).join(",")).join("|");
+    if(signature===edgeSignature){for(const m of motions){m.source=nodes.get(m.source.id)?.node??m.source;m.target=nodes.get(m.target.id)?.node??m.target;}if(edges)edges.visible=!morph;return;}
     cleanEdges();edgeSignature=signature;const group=new T.Group();edges=group;worldScene.add(group);
+    const lift=routeLiftFromParams(paramsRef.current);
+    const hoverSet=hoverId&&!activeFocus?neighborhood:null;
     for(const link of v.scene.links){const a=nodes.get(link.source),b=nodes.get(link.target);if(!a||!b)continue;
      const from=a.mesh.position.clone(),to=b.mesh.position.clone(),direction=to.clone().sub(from).normalize();
      from.addScaledVector(direction,a.radius*.87);to.addScaledVector(direction,-b.radius*.87);
      if(from.distanceTo(to)<1)continue;
-     const middle=from.clone().lerp(to,.5);if(v.world==="nexus")middle.z+=link.kind==="relationship"?9:3;else middle.y=-24;
+     const middle=from.clone().lerp(to,.5);if(v.world==="nexus")middle.z+=link.kind==="relationship"?lift*.25:lift*.084;else middle.y=-12-lift*.334;
      const curve=new T.QuadraticBezierCurve3(from,middle,to);
-     const isFocused=!activeFocus||link.source===activeFocus||link.target===activeFocus;
+     const focusHit=!activeFocus||link.source===activeFocus||link.target===activeFocus;
+     const hoverHit=!hoverSet||hoverSet.has(link.source)||hoverSet.has(link.target);
+     const isFocused=focusHit&&hoverHit;
      const tint=new T.Color(activeFocus&&isFocused?"#67e8f9":link.kind==="relationship"?"#b6a6ff":b.node.color),thin=b.node.preview;
      const baseOpacity=thin?.65:.95;
      const tube=new T.Mesh(new T.TubeGeometry(curve,16,activeFocus&&isFocused?.92:thin?.30:link.kind==="relationship"?.67:.65,6,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?baseOpacity:.14}));group.add(tube);
      const outer=new T.Mesh(new T.TubeGeometry(curve,14,activeFocus&&isFocused?2.6:thin?.80:2.0,5,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?(thin?.12:.22):.03,depthWrite:false}));group.add(outer);
      if(link.kind==="relationship"){const particles=[0,1].map(()=>{const p=new T.Mesh(new T.SphereGeometry(1.8,8,6),new T.MeshBasicMaterial({color:0xdff8ff}));p.visible=false;group.add(p);return p;});motions.push({curve,particles,source:a.node,target:b.node});}
     }
+    if(edges)edges.visible=!morph;
    }
    function paint(v:View){
     if(disposed||failed||!art)return;
     const changedWorld=previousKey!==v.key;if(changedWorld){clearEnter();if(previousKey&&preSavedKey!==previousKey)saveCamera(previousKey);preSavedKey="";}
     const aspect=mount.clientWidth/Math.max(1,mount.clientHeight);
-    const identity=v.scene.nodes.map(n=>n.id).join("|")+"#"+Math.round(aspect*5);
+    const spatialOn=spatialRef.current,paramsNow=paramsRef.current;
+    const layoutKey=spatialOn?("s:"+shapeRef.current+"#"+JSON.stringify(paramsNow)):"base";
+    const identity=v.scene.nodes.map(n=>n.id).join("|")+"#"+Math.round(aspect*5)+"#"+layoutKey;
     let cached=layoutCache.current.get(v.key);
-    if(!cached||cached.ids!==identity){cached={ids:identity,positions:nexusPositions(v.scene.nodes,v.world==="nexus",aspect)};layoutCache.current.set(v.key,cached);if(layoutCache.current.size>48){const oldest=layoutCache.current.keys().next().value;if(oldest&&oldest!==v.key)layoutCache.current.delete(oldest);}}
+    if(!cached||cached.ids!==identity){cached={ids:identity,positions:spatialOn?spatialLayout(shapeRef.current,v.scene.nodes,paramsNow):nexusPositions(v.scene.nodes,v.world==="nexus",aspect)};layoutCache.current.set(v.key,cached);if(layoutCache.current.size>48){const oldest=layoutCache.current.keys().next().value;if(oldest&&oldest!==v.key)layoutCache.current.delete(oldest);}}
     const allowed=new Set(v.scene.nodes.map(n=>n.id));
     for(const [id,item] of nodes)if(!allowed.has(id)){worldScene.remove(item.mesh);item.dispose();nodes.delete(id);}
+    /* Shape-level changes morph (nodes glide to the new formation); parameter
+     * changes snap so sliders and pinch stay live under the finger. */
+    const applied=spatialOn?("s:"+shapeRef.current):"base";
+    if(lastApplied!==null&&applied!==lastApplied&&!reduced()&&nodes.size>0){
+     const from=new Map<string,Vector>();
+     for(const [id,item] of nodes)from.set(id,{x:item.mesh.position.x,y:item.mesh.position.y,z:item.mesh.position.z});
+     morph={from,to:new Map(cached.positions),start:performance.now(),duration:780};
+     morphState.current(true);
+     if(edges)edges.visible=false;
+    }else if(morph){
+     morph=null;morphState.current(false);edgeSignature="";if(edges)edges.visible=true;
+    }
+    lastApplied=applied;
+    mount.dataset.spatialShape=applied;
+    mount.dataset.spatialSpread=paramsNow.spread.toFixed(2);
+    mount.dataset.spatialMorphing=morph?"1":"0";
+    gl.toneMappingExposure=1.05+paramsNow.atmosphere*0.43;
     for(const n of v.scene.nodes){
      const signature=JSON.stringify([n.kind,n.world,n.name,n.color,n.state,n.preview,v.world==="nexus"]);
      let item=nodes.get(n.id);
      if(!item||item.signature!==signature){if(item){worldScene.remove(item.mesh);item.dispose();}const built=art.node(n,v.world==="nexus");built.mesh.userData.nexusId=n.id;item={node:n,signature,...built};nodes.set(n.id,item);worldScene.add(item.mesh);}
-     item.node=n;const p=cached.positions.get(n.id)??origin;item.mesh.position.set(p.x,p.y,p.z);
+     item.node=n;
+     if(!morph||!morph.from.has(n.id)){const p=cached.positions.get(n.id)??origin;item.mesh.position.set(p.x,p.y,p.z);}
+     item.mesh.scale.setScalar(scaleFor(n.id));
     }
     const environmentRadius=Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,v.world==="nexus"?n.mesh.position.y:n.mesh.position.z)));
     const envKey=v.key+"#"+Math.round(environmentRadius/5)+"#"+v.scene.nodes[0].color;
@@ -189,12 +271,13 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     gl.setPixelRatio(Math.min(window.devicePixelRatio||1,width<570?1.35:1.7));gl.setSize(width,height,false);perspective.aspect=width/height;perspective.updateProjectionMatrix();
     setSize(prev=>prev.width===width&&prev.height===height?prev:{width,height});dirty=true;startFrame();
    }
-   controller.current={paint,reset:()=>{clearEnter();setPreset("overview");fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,t=orbitControl.target,pose=nexusZoomPose({position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}},factor);transition(pose.position,reduced()?0:180,pose.target);},enter:onNodeClick,setOrbit:(enabled,panning)=>{orbitControl.enabled=enabled;orbitControl.enableRotate=!panning;orbitControl.enablePan=true;orbitControl.mouseButtons.LEFT=panning?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panning?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.touches.TWO=T.TOUCH.DOLLY_PAN;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;},setPreset:(next)=>{clearEnter();const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));const v=latest.current;const d=v.world==="nexus"?nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov):nexusRoomCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov);const ms=reduced()?0:340;if(next==="overview")transition(v.world==="nexus"?{x:0,y:0,z:d}:nexusRoomCamera(d),ms);else if(next==="elevated")transition({x:d*.32,y:d*.56,z:d*.76},ms);else if(next==="topdown")transition({x:0,y:v.world==="nexus"?d*.96:d*.98,z:v.world==="nexus"?d*.28:d*.18},ms);else transition({x:d*.82,y:d*.20,z:d*.54},ms);setPreset(next);},pose:()=>camera&&controls?{position:{x:camera.position.x,y:camera.position.y,z:camera.position.z},target:{x:controls.target.x,y:controls.target.y,z:controls.target.z}}:null};
+   controller.current={paint,reset:()=>{clearEnter();setPreset("overview");fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,t=orbitControl.target,pose=nexusZoomPose({position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}},factor);transition(pose.position,reduced()?0:180,pose.target);},enter:onNodeClick,setOrbit:(enabled,panning)=>{orbitControl.enabled=enabled;orbitControl.enableRotate=!panning;orbitControl.enablePan=true;orbitControl.mouseButtons.LEFT=panning?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panning?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.touches.TWO=T.TOUCH.DOLLY_PAN;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;},setPreset:(next)=>{clearEnter();const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));const v=latest.current;const d=v.world==="nexus"?nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov):nexusRoomCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov);const ms=reduced()?0:340;if(next==="overview")transition(v.world==="nexus"?{x:0,y:0,z:d}:nexusRoomCamera(d),ms);else if(next==="elevated")transition({x:d*.32,y:d*.56,z:d*.76},ms);else if(next==="topdown")transition({x:0,y:v.world==="nexus"?d*.96:d*.98,z:v.world==="nexus"?d*.28:d*.18},ms);else transition({x:d*.82,y:d*.20,z:d*.54},ms);setPreset(next);},pose:()=>camera&&controls?{position:{x:camera.position.x,y:camera.position.y,z:camera.position.z},target:{x:controls.target.x,y:controls.target.y,z:controls.target.z}}:null,hover:setNeighborhood};
+   rebuildNow=v=>rebuildEdges(v);frameNow=()=>startFrame();
    resize();paint(latest.current);observer=new ResizeObserver(resize);observer.observe(mount);startFrame();setStatus("ready");
   }).catch(()=>{if(!disposed){failed=true;cleanup();setStatus("unavailable");}});
   return()=>{disposed=true;saveCamera(previousKey);cleanup();};
  },[retry,viewPositions]);
- useEffect(()=>{controller.current?.paint(view);},[view,focusId]);
+ useEffect(()=>{controller.current?.paint(view);},[view,focusId,shape,params,spatial]);
  // Labels mount after WebGL ready. A repaint makes the first projected targets visible.
  useEffect(()=>{if(status==="ready")controller.current?.paint(latest.current);},[status]);
  useEffect(()=>{
@@ -222,8 +305,11 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    if(action==="clean")setClean(v=>!v);
    else if(action==="orbit"){setOrbit(v=>!v);setAutoRotate(false);}
    else if(action==="record")setRecording(v=>!v);
-   else if(action==="morph-next"||action==="pick-shape")setShape(s=>nextShape(s));
+   else if(action==="morph-next")setShape(s=>nextShape(s));
    else if(action==="morph-prev")setShape(s=>prevShape(s));
+   else if(action==="pick-shape")setPickerOpen(v=>!v);
+   else if(action==="spread-in")setParams(p=>({...p,spread:Math.max(0,p.spread-0.18)}));
+   else if(action==="spread-out")setParams(p=>({...p,spread:Math.min(1.6,p.spread+0.18)}));
    else if(action==="focus-drawer")setDrawerOpen(true);
    else if(action==="focus-tree")document.querySelector<HTMLInputElement>(".sg-search input")?.focus();
   };
@@ -255,16 +341,18 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
       tree={tree}
       shape={shape}
       params={params}
-      morphing={false} /* morph flight flag is driven by the scene morph below */
+      morphing={morphing}
       recording={recording}
       clean={clean}
       drawerOpen={drawerOpen}
+      pickerOpen={pickerOpen}
+      onPicker={setPickerOpen}
       toggles={[
         {id:"orbit",label:"Camera orbit",pressed:orbit,onToggle:()=>{setOrbit(v=>!v);setAutoRotate(false);}},
         {id:"branches",label:"Linked branches",pressed:branches,onToggle:()=>setBranches(v=>!v)},
         {id:"auto",label:"Auto rotation",pressed:autoRotate,onToggle:()=>setAutoRotate(v=>!v)},
       ]}
-      onShape={s=>setShape(s)}
+      onShape={s=>{setShape(s);setPickerOpen(false);}}
       onMorph={()=>setShape(s=>nextShape(s))}
       onRecord={()=>setRecording(v=>!v)}
       onClean={()=>setClean(v=>!v)}
@@ -275,7 +363,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     />}
     <span className="nexus-reticle-bl" aria-hidden="true"/>
     <span className="nexus-reticle-br" aria-hidden="true"/>
-    {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={"Enter "+n.name+" · "+stateLabels[n.state]} onFocus={()=>preview.current?.(n.id)} onPointerEnter={e=>{if(e.pointerType!=="touch")preview.current?.(n.id);}} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
+    {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={"Enter "+n.name+" · "+stateLabels[n.state]} onFocus={()=>{preview.current?.(n.id);controller.current?.hover(n.id);}} onBlur={()=>controller.current?.hover(null)} onPointerEnter={e=>{if(e.pointerType!=="touch"){preview.current?.(n.id);controller.current?.hover(n.id);}}} onPointerLeave={()=>controller.current?.hover(null)} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
     {status!=="ready"&&<div className="nexus-scene-message" role="status">{status==="loading"?"Opening 3D space…":"3D graphics unavailable. All worlds and controls remain accessible below."}{status==="unavailable"&&<button type="button" onClick={()=>setRetry(n=>n+1)}>Retry 3D</button>}</div>}
    </div>
    <div className="nexus-scene-bottom">

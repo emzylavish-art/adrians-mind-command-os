@@ -28,6 +28,8 @@ type Props = {
   recording: boolean;
   clean: boolean;
   drawerOpen: boolean;
+  pickerOpen: boolean;
+  onPicker: (open: boolean) => void;
   toggles: Array<{ id: string; label: string; pressed: boolean; onToggle: () => void }>;
   onShape: (shape: SpatialShape) => void;
   onMorph: () => void;
@@ -61,12 +63,11 @@ function Slider({ label, value, onChange }: { label: string; value: number; onCh
  * bottom command bar. Pure presentation over real scene data: counts come
  * from the loaded directory, never invented. */
 export function SpatialGraphHud({
-  tree, shape, params, morphing, recording, clean, drawerOpen, toggles,
-  onShape, onMorph, onRecord, onClean, onDrawer, onEnter, onParam, onResetParams,
+  tree, shape, params, morphing, recording, clean, drawerOpen, pickerOpen, toggles,
+  onShape, onMorph, onRecord, onClean, onDrawer, onPicker, onEnter, onParam, onResetParams,
 }: Props) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"view" | "notes" | "general">("view");
-  const [pickerOpen, setPickerOpen] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -221,7 +222,7 @@ export function SpatialGraphHud({
       {/* Bottom command bar */}
       <div className="sg-bottombar" data-testid="sg-bottombar" role="toolbar" aria-label="Spatial graph commands">
         <div className="sg-pick">
-          <button type="button" aria-expanded={pickerOpen} aria-haspopup="menu" onClick={() => setPickerOpen((v) => !v)}>
+          <button type="button" aria-expanded={pickerOpen} aria-haspopup="menu" data-testid="sg-pick" onClick={() => onPicker(!pickerOpen)}>
             Pick a shape
           </button>
           {pickerOpen && (
@@ -233,7 +234,7 @@ export function SpatialGraphHud({
                   role="menuitemradio"
                   aria-checked={shape === s}
                   data-testid={"sg-shape-" + s}
-                  onClick={() => { onShape(s); setPickerOpen(false); }}
+                  onClick={() => { onShape(s); onPicker(false); }}
                 >{SHAPE_LABELS[s]}</button>
               ))}
             </div>
