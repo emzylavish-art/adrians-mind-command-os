@@ -468,8 +468,24 @@ export async function listRegistryTools(
     }
     if (server.kind === "command") {
       const { listStdioTools } = await import("./stdio.ts");
+      const stdioKey = "owner:" + userId + ":mcp:" + server.id;
+      const stdioInjected = fetchImpl !== globalThis.fetch || Boolean(deps.http);
+      const stdioCircuits = stdioInjected ? undefined : (await import("../integration-resilience.ts")).sharedIntegrationCircuits;
+      const stdioAdmitted = stdioCircuits?.admit(stdioKey);
+      if (stdioAdmitted && !stdioAdmitted.allowed) {
+        tools.push({
+          serverId: server.id,
+          serverLabel: server.label,
+          name: "(paused)",
+          description: "This command server is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (stdioAdmitted.retryAt ?? "the cooldown") + ".",
+          enabled: true,
+          status: "error",
+        });
+        continue;
+      }
       const listed = await listStdioTools(stdioConfig(server), deps.stdio);
       if (listed.status !== "ok") {
+        stdioCircuits?.failure(stdioKey, { status: null });
         tools.push({
           serverId: server.id,
           serverLabel: server.label,
@@ -480,6 +496,7 @@ export async function listRegistryTools(
         });
         continue;
       }
+      stdioCircuits?.success(stdioKey);
       if (listed.tools.length === 0) {
         tools.push({
           serverId: server.id,
@@ -655,7 +672,30 @@ export async function callRegistryTool(input: {
   }
   if (server.kind === "command") {
     const { callStdioTool } = await import("./stdio.ts");
+    // Command servers are gated only for production (no injected stdio deps).
+    const injectedStdio = Boolean(input.stdio);
+    const stdioCircuits = input.circuits ?? (injectedStdio ? undefined : (await import("../integration-resilience.ts")).sharedIntegrationCircuits);
+    const stdioKey = input.circuitKey ?? "owner:" + input.userId + ":mcp:" + server.id;
+    if (stdioCircuits) {
+      const admitted = stdioCircuits.admit(stdioKey);
+      if (!admitted.allowed) {
+        return {
+          status: "error",
+          ok: false,
+          code: "circuit_open",
+          serverId: server.id,
+          tool: input.tool,
+          text: "This command server is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+          transport: null,
+          rpc: null,
+        };
+      }
+    }
     const result = await callStdioTool(stdioConfig(server), input.tool, args, input.stdio);
+    if (stdioCircuits) {
+      if (result.ok) stdioCircuits.success(stdioKey);
+      else stdioCircuits.failure(stdioKey, { status: null });
+    }
     return {
       status: result.status,
       ok: result.ok,
