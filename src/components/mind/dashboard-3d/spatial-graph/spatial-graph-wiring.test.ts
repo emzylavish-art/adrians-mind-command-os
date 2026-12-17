@@ -9,6 +9,8 @@ import { describe, it } from "node:test";
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const hud = read("./spatial-graph-hud.tsx");
 const canvas = read("../nexus-canvas.tsx");
+const treeModel = read("./spatial-tree.ts");
+const dashboardCss = read("../nexus.css");
 
 describe("Spatial Graph HUD", () => {
   it("imports its stylesheet", () => {
@@ -38,11 +40,21 @@ describe("Spatial Graph HUD", () => {
     assert.match(hud, /Reset Writing City/);
   });
 
-  it("keeps notes always in the tree and marks the active world", () => {
+  it("keeps notes in a searchable nested tree with a real active folder", () => {
     assert.doesNotMatch(hud, /tab === "notes" && notes\.map/);
-    assert.match(hud, /aria-current=\{w\.world === activeWorld/);
-    assert.match(hud, /activeWorld: string/);
-    assert.match(canvas, /activeWorld=\{world\}/);
+    assert.match(hud, /spatialTreeModel\(tree, query, expandedWorlds\)/);
+    assert.match(hud, /treeModel\.groups\.map/);
+    assert.match(hud, /treeModel\.matchingNotes/);
+    assert.match(hud, /aria-current=\{folder\.world === activeWorld/);
+    assert.match(hud, /aria-expanded=\{expanded\}/);
+    assert.match(hud, /aria-controls=\{groupId\}/);
+    assert.match(hud, /data-testid=\{"sg-tree-toggle-" \+ folder\.world\}/);
+    assert.match(treeModel, /const notesByWorld = new Map/);
+    assert.match(treeModel, /const matchingWorlds = \[\.\.\.new Set\(matchingNotes\.map/);
+    assert.match(canvas, /NEXUS_WORLDS\.map/);
+    assert.match(canvas, /records\.map\(r=>\(\{id:r\.id,name:r\.name,kind:"record" as const,world:r\.world\}\)\)/);
+    assert.match(canvas, /activeWorld=\{shownScene\.nodes\[0\]\?\.world\?\?world\}/);
+    assert.match(canvas, /shownScene\.nodes\.some\(n=>n\.id===id\)/);
   });
 });
 
@@ -52,6 +64,15 @@ describe("Canvas spatial wiring", () => {
     assert.match(canvas, /<SpatialGraphHud/);
     assert.match(canvas, /data-testid="sg-toggle"/);
     assert.match(canvas, /aria-pressed=\{spatial\}/);
+  });
+
+  it("matches the reference's quiet spatial labels without shrinking phone hit targets", () => {
+    assert.match(canvas, /data-spatial-active=\{spatial \? "true" : "false"\}/);
+    assert.match(canvas, /aria-label=\{n\.name\+" "\+\(n\.count!==undefined\?n\.count\+" records":stateLabels\[n\.state\]\)\}/);
+    assert.match(dashboardCss, /\.nexus-root\[data-world=nexus\] \.nexus-stage\[data-spatial-active=true\] \.nexus-node-label/);
+    assert.match(dashboardCss, /font-size: 9px/);
+    assert.match(dashboardCss, /background: transparent/);
+    assert.match(dashboardCss, /min-height: 44px/);
   });
 
   it("routes keys through the tested recognizer and the palette guard", () => {
@@ -71,8 +92,11 @@ describe("Canvas spatial wiring", () => {
     assert.match(canvas, /hue-rotate\(/);
   });
 
-  it("keeps the canvas tree memo fed by the shown scene", () => {
-    assert.match(canvas, /const tree=useMemo\(\(\)=>shownScene\.nodes\.filter\(/);
+  it("feeds the whole-world tree from the shared catalogue and real records", () => {
+    assert.match(canvas, /const tree=useMemo\(\(\)=>\{/);
+    assert.match(canvas, /folderCounts=new Map\(scene\.nodes\.filter/);
+    assert.match(canvas, /NEXUS_WORLDS\.map/);
+    assert.match(canvas, /const notes=records\.map/);
   });
 
   it("drives the scene from the tested layouts and gesture recognizers", () => {
@@ -125,6 +149,23 @@ describe("Canvas spatial wiring", () => {
     assert.match(canvas, /pickerOpen=\{pickerOpen\}/);
     assert.match(hud, /pickerOpen: boolean/);
     assert.match(hud, /data-testid="sg-pick"/);
+    assert.match(hud, /aria-controls="sg-shape-menu"/);
+    assert.match(hud, /id="sg-shape-menu"/);
     assert.doesNotMatch(hud, /const \[pickerOpen/);
+  });
+
+  it("dismisses the picker accessibly and supports menu keyboard navigation", () => {
+    assert.match(hud, /useEffect, useMemo, useRef/);
+    assert.match(hud, /closest<HTMLElement>\("\.nexus-stage"\)/);
+    assert.match(hud, /menu\.style\.maxHeight/);
+    assert.match(hud, /window\.addEventListener\("resize", positionPickerMenu\)/);
+    assert.match(hud, /window\.addEventListener\("scroll", positionPickerMenu, true\)/);
+    assert.match(hud, /document\.addEventListener\("pointerdown", onPickerPointerDown\)/);
+    assert.match(hud, /document\.addEventListener\("keydown", onPickerKeyDown\)/);
+    for (const key of ["Escape", "Tab", "ArrowDown", "ArrowUp", "Home", "End"]) {
+      assert.ok(hud.includes(`event.key === "${key}"`), `missing ${key} menu handling`);
+    }
+    assert.match(hud, /pickerTriggerRef\.current\?\.focus\(\)/);
+    assert.match(hud, /tabIndex=\{shape === s \? 0 : -1\}/);
   });
 });

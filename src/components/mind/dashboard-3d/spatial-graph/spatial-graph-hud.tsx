@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
-import { ChevronDown, Folder, FolderOpen, Gauge, Layers, ListTree, Play, Search, Sliders, Sparkles, Square, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, Gauge, Layers, ListTree, Play, Search, Sliders, Sparkles, Square, X } from "lucide-react";
 import { SHAPE_LABELS, SHAPES, VIEW_PRESETS, type SpatialParams, type SpatialShape } from "./layouts";
+import { spatialTreeModel, type SpatialTreeEntry } from "./spatial-tree";
 import "./spatial-graph.css";
 
-export type TreeEntry = { id: string; name: string; kind: "world" | "record"; world: string; count?: number };
+export type TreeEntry = SpatialTreeEntry;
 
 /** Preset thumbnails — deterministic CSS gradients evoking the reference
  * cards (no external images; every preset is visually distinct). */
@@ -81,15 +82,103 @@ export function SpatialGraphHud({
 }: Props) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"view" | "notes" | "general">("view");
+  const [expandedWorlds, setExpandedWorlds] = useState<Set<string>>(() => new Set(activeWorld === "nexus" ? [] : [activeWorld]));
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const pickerTriggerRef = useRef<HTMLButtonElement>(null);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return tree;
-    return tree.filter((e) => e.name.toLowerCase().includes(q) || e.world.includes(q));
-  }, [tree, query]);
-  const worlds = filtered.filter((e) => e.kind === "world");
-  const notes = filtered.filter((e) => e.kind === "record");
+  const treeModel = useMemo(() => spatialTreeModel(tree, query, expandedWorlds), [tree, query, expandedWorlds]);
+  const notes = treeModel.matchingNotes;
   const noteTotal = tree.filter((e) => e.kind === "record").length;
+
+  useEffect(() => {
+    if (activeWorld === "nexus") return;
+    setExpandedWorlds((current) => current.has(activeWorld) ? current : new Set([...current, activeWorld]));
+  }, [activeWorld]);
+
+  useEffect(() => {
+    if (!query.trim() || treeModel.matchingWorlds.length === 0) return;
+    setExpandedWorlds((current) => {
+      const next = new Set(current);
+      for (const world of treeModel.matchingWorlds) next.add(world);
+      return next.size === current.size ? current : next;
+    });
+  }, [query, treeModel.matchingWorlds]);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    // A menu opened by mouse, shortcut, or ArrowDown starts at the active shape.
+    const selected = pickerRef.current?.querySelector<HTMLButtonElement>(
+      '[role="menuitemradio"][aria-checked="true"]',
+    );
+    (selected ?? pickerRef.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"]'))?.focus();
+
+    // The scene clips overflow. Keep the menu inside both the stage and the
+    // visible viewport, choosing the roomier side of the trigger on phones.
+    const positionPickerMenu = () => {
+      const stage = pickerRef.current?.closest<HTMLElement>(".nexus-stage");
+      const trigger = pickerTriggerRef.current;
+      const menu = pickerRef.current?.querySelector<HTMLDivElement>("#sg-shape-menu");
+      if (!stage || !trigger || !menu) return;
+      const stageRect = stage.getBoundingClientRect();
+      const triggerRect = trigger.getBoundingClientRect();
+      const margin = 8;
+      const stageTop = Math.max(0, stageRect.top);
+      const stageBottom = Math.min(window.innerHeight, stageRect.bottom);
+      const above = Math.max(0, Math.min(triggerRect.top - stageTop, triggerRect.top - margin) - margin);
+      const below = Math.max(0, Math.min(stageBottom - triggerRect.bottom, window.innerHeight - triggerRect.bottom - margin) - margin);
+      const contentHeight = menu.scrollHeight;
+      const placeAbove = above >= contentHeight || above >= below;
+      const available = Math.min(contentHeight, placeAbove ? above : below);
+      menu.style.top = placeAbove ? "" : "calc(100% + 8px)";
+      menu.style.bottom = placeAbove ? "calc(100% + 8px)" : "";
+      menu.style.maxHeight = `${Math.max(1, available)}px`;
+    };
+    positionPickerMenu();
+    window.addEventListener("resize", positionPickerMenu);
+    window.addEventListener("scroll", positionPickerMenu, true);
+
+    const onPickerPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && pickerRef.current?.contains(target)) return;
+      onPicker(false);
+    };
+    const onPickerKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onPicker(false);
+        pickerTriggerRef.current?.focus();
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        onPicker(false);
+        const next = pickerRef.current?.nextElementSibling as HTMLButtonElement | null;
+        (event.shiftKey ? pickerTriggerRef.current : next)?.focus();
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      const items = Array.from(
+        pickerRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [],
+      );
+      if (!items.length) return;
+      const current = items.indexOf(document.activeElement as HTMLButtonElement);
+      let next = current;
+      if (event.key === "ArrowDown") next = (current + 1 + items.length) % items.length;
+      else if (event.key === "ArrowUp") next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = items.length - 1;
+      event.preventDefault();
+      items[next]?.focus();
+    };
+    document.addEventListener("pointerdown", onPickerPointerDown);
+    document.addEventListener("keydown", onPickerKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPickerPointerDown);
+      document.removeEventListener("keydown", onPickerKeyDown);
+      window.removeEventListener("resize", positionPickerMenu);
+      window.removeEventListener("scroll", positionPickerMenu, true);
+    };
+  }, [pickerOpen, onPicker]);
 
   if (clean) {
     return (
@@ -105,7 +194,7 @@ export function SpatialGraphHud({
       <aside className="sg-tree" data-testid="sg-tree" aria-label="Workspace tree">
         <div className="sg-tree-head">
           <strong><ListTree size={14} aria-hidden="true" /> Workspace</strong>
-          <small>{worlds.length} folders · {noteTotal} notes</small>
+          <small>{treeModel.groups.length} folders · {noteTotal} notes</small>
         </div>
         <label className="sg-search">
           <Search size={13} aria-hidden="true" />
@@ -117,29 +206,72 @@ export function SpatialGraphHud({
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
-        <div className="sg-tree-list" role="tree" aria-label="Folders and notes">
-          {worlds.length === 0 && <p className="sg-empty">No folder matches “{query}”.</p>}
-          {worlds.map((w) => (
-            <button
-              key={w.id}
-              type="button"
-              role="treeitem"
-              aria-current={w.world === activeWorld ? "true" : undefined}
-              className="sg-tree-world"
-              onClick={() => onEnter(w.id)}
-              title={"Open " + w.name}
-            >
-              <FolderOpen size={13} aria-hidden="true" />
-              <span>{w.name}</span>
-              <small>{w.count ?? 0}</small>
-            </button>
+        <ul className="sg-tree-list" aria-label="Folders and notes">
+          {treeModel.groups.length === 0 && treeModel.orphanNotes.length === 0 && (
+            <li className="sg-empty">No folder or note matches “{query}”.</li>
+          )}
+          {treeModel.groups.map(({ folder, notes: childNotes, expanded, count }) => {
+            const groupId = "sg-tree-children-" + folder.world;
+            const toggle = () => setExpandedWorlds((current) => {
+              const next = new Set(current);
+              if (next.has(folder.world)) next.delete(folder.world);
+              else next.add(folder.world);
+              return next;
+            });
+            return (
+              <li key={folder.id} className="sg-tree-branch">
+                <div className="sg-tree-folder-row">
+                  <button
+                    type="button"
+                    className="sg-tree-disclosure"
+                    aria-label={(expanded ? "Collapse " : "Expand ") + folder.name}
+                    aria-expanded={expanded}
+                    aria-controls={groupId}
+                    data-testid={"sg-tree-toggle-" + folder.world}
+                    onClick={toggle}
+                    onKeyDown={(event) => {
+                      if ((event.key === "ArrowRight" && !expanded) || (event.key === "ArrowLeft" && expanded)) {
+                        event.preventDefault();
+                        toggle();
+                      }
+                    }}
+                  >
+                    <ChevronRight size={12} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="sg-tree-world"
+                    aria-current={folder.world === activeWorld ? "true" : undefined}
+                    data-testid={"sg-tree-world-" + folder.world}
+                    onClick={() => onEnter(folder.id)}
+                    title={"Open " + folder.name}
+                  >
+                    {expanded ? <FolderOpen size={13} aria-hidden="true" /> : <Folder size={13} aria-hidden="true" />}
+                    <span>{folder.name}</span>
+                    <small>{count}</small>
+                  </button>
+                </div>
+                <ul id={groupId} className="sg-tree-children" aria-label={folder.name + " records"} hidden={!expanded}>
+                  {expanded && childNotes.length === 0 && <li className="sg-tree-empty">No record rows loaded.</li>}
+                  {expanded && childNotes.map((note) => (
+                    <li key={note.id}>
+                      <button type="button" className="sg-tree-note" onClick={() => onEnter(note.id)}>
+                        <Folder size={12} aria-hidden="true" /><span>{note.name}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            );
+          })}
+          {treeModel.orphanNotes.map((note) => (
+            <li key={note.id}>
+              <button type="button" className="sg-tree-note" onClick={() => onEnter(note.id)}>
+                <Folder size={12} aria-hidden="true" /><span>{note.name}</span>
+              </button>
+            </li>
           ))}
-          {notes.map((n) => (
-            <button key={n.id} type="button" role="treeitem" className="sg-tree-note" onClick={() => onEnter(n.id)}>
-              <Folder size={12} aria-hidden="true" /><span>{n.name}</span>
-            </button>
-          ))}
-        </div>
+        </ul>
       </aside>
 
       {/* Right Customize drawer */}
@@ -252,20 +384,35 @@ export function SpatialGraphHud({
 
       {/* Bottom command bar */}
       <div className="sg-bottombar" data-testid="sg-bottombar" role="toolbar" aria-label="Spatial graph commands">
-        <div className="sg-pick">
-          <button type="button" aria-expanded={pickerOpen} aria-haspopup="menu" data-testid="sg-pick" onClick={() => onPicker(!pickerOpen)}>
+        <div className="sg-pick" ref={pickerRef}>
+          <button
+            ref={pickerTriggerRef}
+            type="button"
+            aria-expanded={pickerOpen}
+            aria-haspopup="menu"
+            aria-controls="sg-shape-menu"
+            data-testid="sg-pick"
+            onClick={() => onPicker(!pickerOpen)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                onPicker(true);
+              }
+            }}
+          >
             Pick a shape
           </button>
           {pickerOpen && (
-            <div className="sg-shape-menu" role="menu" aria-label="Shapes">
+            <div id="sg-shape-menu" className="sg-shape-menu" role="menu" aria-label="Shapes">
               {SHAPES.map((s) => (
                 <button
                   key={s}
                   type="button"
                   role="menuitemradio"
                   aria-checked={shape === s}
+                  tabIndex={shape === s ? 0 : -1}
                   data-testid={"sg-shape-" + s}
-                  onClick={() => { onShape(s); onPicker(false); }}
+                  onClick={() => { onShape(s); onPicker(false); pickerTriggerRef.current?.focus(); }}
                 >{SHAPE_LABELS[s]}</button>
               ))}
             </div>

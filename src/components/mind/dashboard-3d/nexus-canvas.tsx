@@ -1,5 +1,5 @@
 import { useEffect,useMemo,useRef,useState,type MutableRefObject } from "react";
-import type { NexusNode,NexusRecord,NexusScene } from "@/lib/mind/dashboard/nexus-data";
+import { NEXUS_WORLDS, type NexusNode, type NexusRecord, type NexusScene } from "@/lib/mind/dashboard/nexus-data";
 import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,placeNexusLabels,nexusZoomPose,nexusAutomaticOrbit,NEXUS_STATE_COLORS,type NexusVector,type NexusCameraPose,type NexusLabelTarget } from "@/lib/mind/dashboard/nexus-visual-model";
 import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch,Hand,RotateCw,Share2 } from "lucide-react";
 import { SpatialGraphHud } from "./spatial-graph/spatial-graph-hud";
@@ -36,7 +36,12 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const shownScene=useMemo(()=>nexusOverviewBranches(pageData.scene,records,size.width,branches&&world==="nexus"),[pageData.scene,records,size.width,branches,world]);
  const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":size.width<1150?"medium":"wide")+"#"+(branches&&size.width>=880?"branches":"plain");
- const tree=useMemo(()=>shownScene.nodes.filter(n=>n.kind!=="core").map(n=>({id:n.id,name:n.name,kind:n.kind==="world"?("world" as const):("record" as const),world:n.world,count:n.count})),[shownScene]);
+ const tree=useMemo(()=>{
+  const folderCounts=new Map(scene.nodes.filter(n=>n.kind==="world").map(n=>[n.id,n.count]));
+  const folders=NEXUS_WORLDS.map(w=>({id:w.id,name:w.name,kind:"world" as const,world:w.id,count:folderCounts.get(w.id)??records.filter(r=>r.world===w.id).length}));
+  const notes=records.map(r=>({id:r.id,name:r.name,kind:"record" as const,world:r.world}));
+  return [...folders,...notes];
+ },[scene.nodes,records]);
  const view=useMemo<View>(()=>({scene:shownScene,key,world}),[shownScene,key,world]);
  const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;panRef.current=pan;autoRef.current=autoRotate;focusRef.current=focusId??null;
  const spatialRef=useRef(true),shapeRef=useRef<SpatialShape>("cosmos"),paramsRef=useRef<SpatialParams>(DEFAULT_SPATIAL_PARAMS),morphState=useRef<(busy:boolean)=>void>(()=>{});
@@ -418,7 +423,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
  const movePage=(delta:number)=>setPage(p=>Math.max(0,Math.min(pageData.pages-1,p+delta)));
  return <div className="nexus-scene" data-nexus-state={status}>
    <div className="nexus-scene-top"><span className="nexus-scene-title"><span className="nexus-live-dot"/>{world==="nexus"?"SYSTEM TOPOLOGY":"OPERATIONAL WORLD"}</span><div className="nexus-preset-bar" role="group" aria-label="Camera angle presets">{PRESET_LABELS.map(item=><button key={item.id} type="button" aria-pressed={preset===item.id} disabled={status!=="ready"} onClick={()=>controller.current?.setPreset(item.id)} title={`${item.label} view (Key ${item.key})`}><kbd>{item.key}</kbd>{item.label}</button>)}</div><span className="nexus-scene-hint">{pan?"Drag to pan · pinch / scroll · select labels":"Orbit · pinch / scroll · 1–4 presets"}</span></div>
-   <div className="nexus-stage">
+   <div className="nexus-stage" data-spatial-active={spatial ? "true" : "false"}>
     <div ref={host} className={"nexus-canvas "+(!orbit?"nexus-orbit-off":"")} role="region" aria-label="360 degree interactive Command Nexus" data-testid="nexus-canvas"/>
     <div className="nexus-stage-hud" aria-hidden="true"><span>{shownScene.nodes.length} nodes</span><i>·</i><span>{shownScene.links.length} links</span><i>·</i><span>{preset.toUpperCase()}</span></div>
     {inspector}
@@ -433,7 +438,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
       drawerOpen={drawerOpen}
       pickerOpen={pickerOpen}
       onPicker={setPickerOpen}
-      activeWorld={world}
+      activeWorld={shownScene.nodes[0]?.world??world}
       toggles={[
         {id:"orbit",label:"Camera orbit",pressed:orbit,onToggle:()=>{setOrbit(v=>!v);setAutoRotate(false);}},
         {id:"branches",label:"Linked branches",pressed:branches,onToggle:()=>setBranches(v=>!v)},
@@ -444,13 +449,13 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
       onRecord={()=>setRecording(v=>!v)}
       onClean={()=>setClean(v=>!v)}
       onDrawer={setDrawerOpen}
-      onEnter={id=>controller.current?.enter(id)}
+      onEnter={id=>{if(shownScene.nodes.some(n=>n.id===id))controller.current?.enter(id);else enter.current(id);}}
       onParam={(k,v)=>setParams(p=>({...p,[k]:v}))}
       onResetParams={()=>setParams(DEFAULT_SPATIAL_PARAMS)}
     />}
     <span className="nexus-reticle-bl" aria-hidden="true"/>
     <span className="nexus-reticle-br" aria-hidden="true"/>
-    {status==="ready"&&<div className="nexus-spatial-labels" ref={labelsBox} aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-enter={"nexus-enter-"+n.id} data-nexus-state={n.state} title={"Enter "+n.name+" · "+stateLabels[n.state]} aria-label={"Enter "+n.name} onFocus={()=>{preview.current?.(n.id);controller.current?.hover(n.id);}} onBlur={()=>controller.current?.hover(null)} onPointerEnter={e=>{if(e.pointerType!=="touch"){preview.current?.(n.id);controller.current?.hover(n.id);}}} onPointerLeave={()=>controller.current?.hover(null)} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
+    {status==="ready"&&<div className="nexus-spatial-labels" ref={labelsBox} aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-enter={"nexus-enter-"+n.id} data-nexus-state={n.state} title={"Enter "+n.name+" · "+stateLabels[n.state]} aria-label={n.name+" "+(n.count!==undefined?n.count+" records":stateLabels[n.state])} onFocus={()=>{preview.current?.(n.id);controller.current?.hover(n.id);}} onBlur={()=>controller.current?.hover(null)} onPointerEnter={e=>{if(e.pointerType!=="touch"){preview.current?.(n.id);controller.current?.hover(n.id);}}} onPointerLeave={()=>controller.current?.hover(null)} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong>{" "}<small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
     {status!=="ready"&&<div className="nexus-2d-fallback-wrap"><NexusConstellation2D scene={scene} records={records} world={world} onEnter={id=>enter.current(id)} onPreview={id=>preview.current?.(id)}/><div className="nexus-2d-retry"><span role="status">{status==="loading"?"2D fallback ready · 3D loading":"2D fallback active · all worlds remain navigable"}</span>{status==="unavailable"&&<button type="button" onClick={()=>setRetry(n=>n+1)}>Retry 3D</button>}</div></div>}
    </div>
    <div className="nexus-scene-bottom">

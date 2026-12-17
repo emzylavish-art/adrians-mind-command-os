@@ -1600,3 +1600,77 @@ html[data-adrian-theme="daylight"] .nexus-select select {
 .nexus-root .nexus-grid[data-list="true"] { grid-template-columns: minmax(0,1fr); }
 .nexus-root .nexus-grid[data-list="true"] .nexus-main { display: none; }
 .nexus-root .nexus-grid[data-list="true"] .nexus-side { width: 100%; max-width: none; }
+
+/* The spatial-graph reference uses tiny, unboxed names over the field. Keep
+   the dashboard's larger status chips when Graph is off and in individual
+   worlds; preserve descriptive button names and phone-sized hit targets. */
+.nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-node-label:not(.nexus-core-label) {
+  min-height: 24px;
+  min-width: 0;
+  max-width: 100px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  box-shadow: none;
+  color: #e4eaff;
+  font-size: 9px;
+  line-height: 1.1;
+  text-shadow: 0 1px 3px #03040b, 0 0 8px #03040b;
+  transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+
+.nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-node-label:not(.nexus-core-label) strong {
+  font-size: 9px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+}
+
+.nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-node-label:not(.nexus-core-label) small {
+  gap: 0;
+  font-size: 0;
+  line-height: 0;
+}
+
+.nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-node-label:not(.nexus-core-label) small i {
+  width: 4px;
+  height: 4px;
+}
+
+.nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-node-label:not(.nexus-core-label):hover,
+.nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-node-label:not(.nexus-core-label):focus-visible {
+  background: rgba(7, 11, 25, 0.84);
+  border-color: rgba(103, 232, 249, 0.75);
+  color: #ffffff;
+}
+
+.nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-core-label {
+  min-height: 24px;
+  min-width: 0;
+  max-width: 132px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #e4eaff;
+  text-shadow: 0 1px 3px #03040b, 0 0 8px #03040b;
+}
+
+.nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-core-label strong {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-core-label small {
+  color: #a9b4d2;
+  font-size: 7px;
+}
+
+@container nexus (max-width: 700px) {
+  .nexus-root[data-world=nexus] .nexus-stage[data-spatial-active=true] .nexus-node-label:not(.nexus-core-label) {
+    min-height: 44px;
+    max-width: 92px;
+    padding: 3px 5px;
+  }
+}
