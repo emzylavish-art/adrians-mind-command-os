@@ -11,7 +11,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { readJsonObjectBody } from "./request-body.ts";
 import { parseModeInstruction } from "./mode-instructions.ts";
-import { decideFetchSite } from "./request-guard.ts";
+import { decideRequestIsolation } from "./request-guard.ts";
 import { recoverableTurnResponse, readTurnRecovery } from "./turn-recovery.ts";
 import { turnErrorCode } from "./turn-error.ts";
 import { turnOperationExpiry } from "./turn-receipt.ts";
@@ -72,7 +72,7 @@ function fixture(options: FixtureOptions) {
       assert.equal(specifier, "../db", "Only the SQL boundary can be imported by this fixture");
       return { getSql: async () => sql };
     },
-    decideFetchSite, readBearerToken, readJsonObjectBody, turnOperationExpiry, trackUsageResponse, turnErrorCode, readTurnRecovery, recoverableTurnResponse,
+    decideRequestIsolation, readBearerToken, readJsonObjectBody, turnOperationExpiry, trackUsageResponse, turnErrorCode, readTurnRecovery, recoverableTurnResponse,
     requireUserId: async () => "fixture-owner",
     envCheck: () => ({ ok: true }),
     claimTurn: async (database: unknown, owner: string, id: string) => {

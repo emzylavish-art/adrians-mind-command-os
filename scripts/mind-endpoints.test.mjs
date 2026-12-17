@@ -21,7 +21,7 @@ test("protected mind operations require the owner on the server", () => {
     assert.match(sliceExport(rea, name), /\.middleware\(\[authMiddleware\]\)/);
   }
   assert.match(turn, /requireUserId/);
-  assert.match(turn, /decideFetchSite/);
+  assert.match(turn, /decideRequestIsolation/);
   assert.match(turn, /Forbidden: cross-site request blocked/);
   assert.match(turn, /request\.signal/);
   assert.match(turn, /relayModelStream/);
