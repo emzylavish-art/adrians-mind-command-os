@@ -98,6 +98,7 @@ describe("Canvas spatial wiring", () => {
   it("layers bloom, particle continents and city trails over the scene", () => {
     assert.match(canvas, /createTunedBloomPass/);
     assert.match(canvas, /bloomTier/);
+    assert.match(canvas, /bloomPass\.pass\.strength\*=1\.3/);
     assert.match(canvas, /if\(composer\)composer\.render\(\)/);
     assert.match(canvas, /createSpatialDust/);
     assert.match(canvas, /createSpatialCity/);

@@ -110,6 +110,10 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     composer.addPass(new RenderPass(worldScene,perspective));
     bloomPass=createTunedBloomPass(new T.Vector2(w,h),"healthy",{tier});
     composer.addPass(bloomPass.pass);
+    /* Local gain only — scales whatever the tier decided (off stays 0,
+       low keeps its ratio) so the reference's stronger glow reads without
+       touching the shared bloom-tuning table other scenes depend on. */
+    bloomPass.pass.strength*=1.3;
     // Bloom buffers don't need display DPR — capping keeps software-GL and
     // low-power devices at interactive frame rates without visible loss.
     composer.setPixelRatio(Math.min(gl.getPixelRatio(),1.25));

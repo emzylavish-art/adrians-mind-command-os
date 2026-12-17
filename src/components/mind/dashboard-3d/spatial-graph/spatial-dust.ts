@@ -4,7 +4,7 @@
  * the morph instead of detach from it. */
 import * as T from "three";
 
-export const DUST_INSTANCE_MAX = 2048;
+export const DUST_INSTANCE_MAX = 4096;
 
 export type DustNodeInput = { id: string; color: string };
 
@@ -32,7 +32,7 @@ function mulberry32(seed: number) {
 /** Instances per node, capped so the whole field fits DUST_INSTANCE_MAX. */
 export function dustPerNode(nodeCount: number): number {
   if (nodeCount <= 0) return 0;
-  return Math.max(40, Math.min(140, Math.floor(1800 / nodeCount)));
+  return Math.max(60, Math.min(260, Math.floor(3400 / nodeCount)));
 }
 
 /** Deterministic cloud offsets around each node (wide in x/z, flatter in y). */
@@ -52,7 +52,7 @@ export function continentSeeds(
         ox: g() * r,
         oy: g() * r * 0.5,
         oz: g() * r,
-        scale: 0.3 + rand() * 1.05,
+        scale: 0.36 + rand() * 1.3,
         phase: rand() * Math.PI * 2,
         speed: 0.18 + rand() * 0.5,
       });
@@ -78,10 +78,13 @@ export function createSpatialDust(scene: T.Scene, seed = 7): SpatialDustHandle {
   const geo = new T.SphereGeometry(1, 5, 4);
   const mat = new T.MeshBasicMaterial({
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.9,
     blending: T.AdditiveBlending,
     depthWrite: false,
   });
+  // Slight overdrive so additive sparkles read through the bloom pass the
+  // way the reference scene's node field does (values >1 are fine pre-tonemap).
+  mat.color.setRGB(1.18, 1.18, 1.18);
   const mesh = new T.InstancedMesh(geo, mat, DUST_INSTANCE_MAX);
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   mesh.frustumCulled = false;

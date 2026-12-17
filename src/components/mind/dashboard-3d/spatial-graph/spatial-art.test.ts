@@ -14,7 +14,7 @@ const cityNodes: CityNodeInput[] = dustNodes;
 describe("spatial dust continents", () => {
   it("caps instances per node so the field fits the budget", () => {
     assert.equal(dustPerNode(0), 0);
-    assert.ok(dustPerNode(1) <= 140);
+    assert.ok(dustPerNode(1) <= 260);
     assert.ok(dustPerNode(100) >= 40);
     assert.ok(dustPerNode(13) * 13 <= DUST_INSTANCE_MAX + 140);
   });
