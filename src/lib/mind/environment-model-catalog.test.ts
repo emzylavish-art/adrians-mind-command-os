@@ -154,7 +154,7 @@ test("the mounted dispatch checks current catalogue before helpers and immediate
   assert.ok(preflight.indexOf("await validateEnvironmentModel") >= 0);
   assert.ok(preflight.indexOf("if (!compatible.ok)") < preflight.indexOf("await reserveOwnerDispatch"));
   const route = readFileSync(new URL("../../routes/api/mind/providers.ts", import.meta.url), "utf8");
-  assert.match(route, /discover-environment/); assert.match(route, /refreshEnvironmentModelCatalog\(userId, data\.provider\)/);
+  assert.match(route, /discover-environment/); assert.match(route, /refreshEnvironmentModelCatalog\(userId, data\.provider, \{/);
 });
 
 test("agent dispatch requires current catalogue evidence for function/tool calling", async () => {
@@ -189,4 +189,40 @@ test("agent dispatch requires current catalogue evidence for function/tool calli
   assert.equal(denied.ok, false);
   if (!denied.ok) assert.match(denied.error, /does not support function\/tool calls/);
   assert.equal((await validateEnvironmentModel("A", "grok", "grok-fixture-tools", {}, f.deps)).ok, true);
+});
+
+test("repeated discovery failures open a circuit and the next explicit refresh resumes after cooldown", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const f = fixture();
+  const base = f.now();
+  const circuits = new CircuitRegistry({ now: () => base, failureThreshold: 2, cooldownMs: 5_000 });
+  let fetches = 0;
+  const failing = { ...f.deps, circuits, now: () => base, rng: () => 0.5, fetchImpl: (async () => { fetches++; return new Response("{}", { status: 503 }); }) as typeof fetch };
+  await refreshEnvironmentModelCatalog("A", "grok", failing);
+  await refreshEnvironmentModelCatalog("A", "grok", failing);
+  assert.equal(fetches, 2);
+  const paused = await refreshEnvironmentModelCatalog("A", "grok", failing);
+  assert.equal(paused.ok, false);
+  assert.equal(fetches, 2, "open circuit never contacts the provider");
+  assert.match(paused.error, /paused after repeated upstream failures/);
+  assert.equal(paused.catalog?.state, "unavailable");
+  const healthy = await refreshEnvironmentModelCatalog("A", "grok", {
+    ...f.deps, circuits, now: () => base + 5_000,
+    fetchImpl: (async () => { fetches++; return Response.json({ models: [{ id: "grok-fixture-recovered" }] }); }) as typeof fetch,
+  });
+  assert.equal(fetches, 3);
+  assert.equal(circuits.snapshot("discovery:grok")?.state, "closed");
+  assert.equal(healthy.ok, true);
+});
+
+test("discovery circuit is keyed per provider so one provider's outage does not pause another", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const f = fixture({ XAI_API_KEY: "xai-fixture-" + "a".repeat(64), OPENAI_API_KEY: "openai-fixture" });
+  const base = f.now();
+  const circuits = new CircuitRegistry({ now: () => base, failureThreshold: 1, cooldownMs: 60_000 });
+  await refreshEnvironmentModelCatalog("A", "grok", { ...f.deps, circuits, now: () => base, fetchImpl: (async () => new Response("{}", { status: 500 })) as typeof fetch });
+  const openai = await refreshEnvironmentModelCatalog("A", "openai", { ...f.deps, circuits, now: () => base, fetchImpl: (async () => Response.json({ data: [{ id: "gpt-fixture" }] })) as typeof fetch });
+  assert.equal(openai.ok, true);
+  assert.equal(circuits.snapshot("discovery:grok")?.state, "open");
+  assert.equal(circuits.snapshot("discovery:openai")?.state, "closed");
 });

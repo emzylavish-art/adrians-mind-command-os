@@ -5,9 +5,21 @@ import { validCatalogModelId } from "./provider-catalog.ts";
 import { modelDiscoveryHeaders, providerWireProtocol } from "./ai-provider-native.ts";
 import { readXaiApiKey, resolveXaiInferenceApiKey } from "./xai-adapter.ts";
 import { ENVIRONMENT_PROVIDERS, environmentProvider, environmentModelReadiness, normalizeEnvironmentCatalog, type EnvironmentModelCatalog, type EnvironmentProvider } from "./environment-model-catalog.ts";
+import { circuitDecision, adaptiveBackoffMs, type CircuitRegistry } from "./integration-resilience.ts";
 
 type CatalogRow = { provider: string; credential_fingerprint: string; state: string; models: unknown; capabilities: unknown; last_error: string; checked_at: string | Date };
-export type EnvironmentCatalogDeps = { sql?: Sql; env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; now?: () => number };
+export type EnvironmentCatalogDeps = {
+  sql?: Sql;
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  /** Optional circuit registry; a breaker pauses repeated failed discovery refreshes. */
+  circuits?: CircuitRegistry;
+  /** Injectable RNG for the bounded retry hint when a discovery call is paused. */
+  rng?: () => number;
+  /** Namespace for the circuit key (e.g. "owner:<id>:discovery:grok"). Defaults to "discovery:<provider>". */
+  circuitKey?: string;
+};
 const sqlFor = async (deps: EnvironmentCatalogDeps) => deps.sql ?? (await import("../db.ts")).getSql();
 function connection(provider: EnvironmentProvider, env: Record<string, string | undefined>, loadSecrets = true) {
   const bases = { grok: "https://api.x.ai/v1", groq: "https://api.groq.com/openai/v1", openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com/v1", gemini: "https://generativelanguage.googleapis.com/v1beta", openrouter: "https://openrouter.ai/api/v1", ollama: "" };
@@ -59,7 +71,21 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
   const target = connection(provider, deps.env ?? process.env, deps.env === undefined), sql = await sqlFor(deps), now = deps.now?.() ?? Date.now();
   if (!target.configured) return { ok: false, error: "The selected server provider has no configured credential or endpoint.", catalog: unobserved(provider, target) };
   if (!target.supported) return { ok: false, error: "This legacy local runner has no model-list adapter. Its configuration remains unverified; no probe or inference was sent.", catalog: unobserved(provider, target) };
+  const circuitKey = deps.circuitKey ?? ("discovery:" + provider);
+  if (deps.circuits) {
+    const decision = circuitDecision(deps.circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+    if (!decision.allowed) {
+      const retryMs = adaptiveBackoffMs({ attempt: 1, baseMs: 30_000, maxMs: 600_000, rng: deps.rng });
+      return {
+        ok: false,
+        error: `Model discovery for this provider is paused after repeated upstream failures. Try again explicitly after ${decision.retryAt}. No inference was sent.`,
+        catalog: { ...unobserved(provider, target), state: target.configured ? "unavailable" : "unconfigured", error: `Discovery paused after repeated upstream failures; next explicit refresh after ${decision.retryAt} (suggested wait ${Math.round(retryMs / 1000)}s).` },
+      };
+    }
+    deps.circuits.admit(circuitKey);
+  }
   let state = "catalogued", error = "", entries: Record<string, unknown>[] = [];
+  let discoveryStatus: number | null = null;
   try {
     const url = new URL(provider === "ollama" ? target.base + "/api/tags" : target.base + (provider === "grok" ? "/language-models" : "/models"));
     if (provider === "gemini") url.searchParams.set("pageSize", "1000");
@@ -94,7 +120,12 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
   } catch (caught) {
     state = "unavailable"; entries = [];
     const status = caught instanceof Error && /^http:\d{3}$/.test(caught.message) ? Number(caught.message.slice(5)) : null;
+    discoveryStatus = status;
     error = status === 401 || status === 403 ? "The provider rejected model discovery credentials or permissions. Review the connection and refresh explicitly." : status === 429 ? "Model discovery is rate limited. Retry the refresh explicitly later; no inference was sent." : "Model discovery did not return a complete usable catalogue. Refresh explicitly; no inference or substitute model was sent.";
+  }
+  if (deps.circuits) {
+    if (state === "catalogued") deps.circuits.success(circuitKey);
+    else deps.circuits.failure(circuitKey, { status: discoveryStatus });
   }
   const models = [...new Set(entries.map(row => String(row.id)))];
   const capabilities = catalogCapabilities(new URL(target.base).hostname, entries, models);

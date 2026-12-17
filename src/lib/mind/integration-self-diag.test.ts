@@ -262,3 +262,31 @@ describe("collectSelfDiagnosticInput", () => {
     }
   });
 });
+
+describe("provider circuit evidence", () => {
+  it("marks an open circuit as a blocked reason and lets an elapsed one through", () => {
+    const open = buildSelfDiagnosticReport({
+      now: NOW,
+      providers: [{ id: "openai", label: "OpenAI", configured: true }],
+      providerCircuits: { openai: { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    const cap = open.capabilities.find((item) => item.id === "provider:openai")!;
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    assert.match(open.health.rows.find((row) => row.id === "provider:openai")!.note ?? "", /paused after repeated upstream failures/);
+
+    const elapsed = buildSelfDiagnosticReport({
+      now: NOW,
+      providers: [{ id: "openai", label: "OpenAI", configured: true }],
+      providerCircuits: { openai: { state: "open", openUntil: "2026-12-17T11:55:00Z" } },
+    });
+    assert.equal(elapsed.capabilities.find((item) => item.id === "provider:openai")!.blockedReason, null);
+
+    const closed = buildSelfDiagnosticReport({
+      now: NOW,
+      providers: [{ id: "openai", label: "OpenAI", configured: true }],
+      providerCircuits: { openai: { state: "closed", openUntil: null } },
+    });
+    assert.equal(closed.capabilities.find((item) => item.id === "provider:openai")!.usable, true);
+  });
+});

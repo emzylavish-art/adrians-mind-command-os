@@ -20,6 +20,7 @@ import {
   registerExternalServer,
   setMcpRegistryDirectory,
 } from "./registry.ts";
+import * as resilience from "../integration-resilience.ts";
 
 // These transport tests inject an open execution gate; halt storage is covered
 // separately and must not start an unrelated database for a loopback fixture.
@@ -67,11 +68,13 @@ function compileRegistryFixture(storage: Record<string, unknown>, dns: Record<st
     "node:crypto": { createHash, randomUUID }, "./halt.server.ts": { haltIsOn: async () => false }, "./mcp/http-dns-pin.ts": dns, "./mcp/approval-snapshot.ts": approvalSnapshot,
     "./mcp/registry-store.ts": storage, "./mcp/call-contract.ts": callContract, "./mcp/http-body.ts": { readCappedBody },
     "./custom-connection-input.ts": customConnectionInput,
+    "./integration-resilience.ts": resilience,
   });
   return compile(new URL("./registry.ts", import.meta.url), {
     "node:crypto": { randomUUID }, "./tools.ts": { BUILTIN_TOOL_DEFS: [] }, "./stdio-policy.ts": { isBlockedChildEnvKey: () => false },
     "./registry-store.ts": storage, "./call-contract.ts": callContract, "./http-dns-pin.ts": dns,
     "../halt.server.ts": { haltIsOn: async () => false }, "./http-body.ts": { readCappedBody }, "../custom-connection.ts": custom,
+    "../integration-resilience.ts": resilience,
   });
 }
 

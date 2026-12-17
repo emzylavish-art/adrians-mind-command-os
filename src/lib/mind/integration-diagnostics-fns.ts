@@ -42,22 +42,20 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       },
     });
 
-    const report = buildSelfDiagnosticReport(input);
     const { sharedProviderCircuits } = await import("./integration-resilience");
-    const providerCircuits: { key: string; state: string; description: string }[] = [];
-    // Report any provider circuit currently pausing this owner; keys are
-    // namespaced as "owner:<id>:<provider>" so only this owner's are listed.
-    for (const capability of report.capabilities) {
-      if (capability.kind !== "model-provider") continue;
-      const providerId = capability.id.startsWith("provider:") ? capability.id.slice("provider:".length) : capability.id;
-      for (const candidate of [providerId, "owner:" + context.userId + ":" + providerId]) {
-        const snapshot = sharedProviderCircuits.snapshot(candidate);
-        if (snapshot) {
-          providerCircuits.push({ key: candidate, state: snapshot.state, description: sharedProviderCircuits.describe(candidate) ?? snapshot.state });
-          break;
-        }
-      }
+    // Feed this owner's circuit snapshots into the report. Keys are namespaced
+    // "owner:<id>:<provider>", so another owner's outage never appears here.
+    const providerCircuits: Record<string, { state: string; openUntil: string | null }> = {};
+    for (const providerId of ["grok", "gemini", "openrouter", "openai", "anthropic", "groq", "custom", "ollama"]) {
+      const snapshot = sharedProviderCircuits.snapshot("owner:" + context.userId + ":" + providerId);
+      if (snapshot) providerCircuits[providerId] = { state: snapshot.state, openUntil: snapshot.openUntil };
     }
+    const report = buildSelfDiagnosticReport({ ...input, providerCircuits });
+    const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
+      provider,
+      state: snapshot.state,
+      description: sharedProviderCircuits.describe("owner:" + context.userId + ":" + provider) ?? snapshot.state,
+    }));
     return {
       ok: true as const,
       ownerId: context.userId,
@@ -67,6 +65,6 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       blockers: report.blockers,
       anyOperational: report.anyOperational,
       counts: report.health.counts,
-      providerCircuits,
+      providerCircuits: circuitDetails,
     };
   });

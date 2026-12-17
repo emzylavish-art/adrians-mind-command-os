@@ -22,7 +22,11 @@ They do not execute retries. Every external action still requires an explicit ow
 - **Model provider calls** (`provider-call.ts`): `callConfiguredProvider` and `routeSelectedModel` accept optional `circuits` / `circuitKey` / `backoffBaseMs` / `backoffMaxMs` / `now` / `rng`. An open circuit returns `{ dispatched: false, circuitOpen: true }` without contacting the provider; 429 responses include a bounded `retryAfterMs` guidance value in addition to the existing `retryAfter` string. When no circuit registry is passed, behaviour is identical to before.
 - **Owner-saved custom providers** (`ai-provider-config.server.ts` `executeCustomChat`): same optional circuit gate, keyed `owner:<id>:custom:<providerId>` by the caller or `custom:<providerId>` by default; the breaker records retryable statuses and transport failures and closes on the next recorded success.
 - **Dispatch call sites** (`turn.server.ts`, `fleet-connected-adapters.server.ts`): pass `sharedProviderCircuits` with an owner-namespaced key (`owner:<id>:<provider>`), so one owner's upstream failures never pause another owner's model.
+- **Environment model-catalogue discovery** (`environment-model-catalog.server.ts` `refreshEnvironmentModelCatalog`): optional circuit keyed `owner:<id>:discovery:<provider>` (the providers route passes it). An open circuit answers the explicit refresh request with `ok:false` and a "paused after repeated upstream failures" error plus the retry time, and never contacts the provider.
+- **Owner MCP custom connections** (`custom-connection.ts` `refreshMcp`): optional circuit keyed `owner:<id>:mcp:<connectionId>` (the refresh server function and the production tool-list path pass it). Transport/server failures count toward the breaker; a schema mismatch or auth refusal does not; a successful handshake + tool listing closes it.
 - **Voice reconnect backoff** (`voice-live/spam-guard.ts`): jittered via `adaptiveBackoffMs` in non-overlapping 400/800/1600 ms ranges.
+
+Circuits are never shared across owners: the production keys above are prefixed `owner:<id>:`. The provider diagnostics report includes the owner's circuit state (`circuit_open` blocker reason with an "elapsed cooldown lets it through" rule).
 
 ## Diagnostics
 

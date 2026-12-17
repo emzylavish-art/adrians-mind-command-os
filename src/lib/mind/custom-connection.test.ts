@@ -574,3 +574,57 @@ describe("custom connection blueprint regressions", { concurrency: false }, () =
     }
   });
 });
+
+describe("MCP discovery circuit breaker", { concurrency: false }, () => {
+  it("pauses repeated failed discovery for one connection and recovers after cooldown", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { refreshMcp } = await import("./custom-connection.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    let calls = 0;
+    const { server, url } = await listen((_req, res) => {
+      calls += 1;
+      res.writeHead(503);
+      res.end("");
+    });
+    try {
+      const saved = await saveCustomConnection(db, "owner", { label: "Flaky", kind: "http", url, method: "GET" });
+      assert.equal(saved.ok, true);
+      if (!saved.ok) return;
+      // Seed a placeholder registry row directly so refreshMcp can target it.
+      db.rows.push({ user_id: "owner", id: "mcp-1", record: JSON.stringify({ id: "mcp-1", label: "Flaky", kind: "http", enabled: true, url, protocol: "mcp" }) });
+      let now = 1_000_000;
+      const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 2, cooldownMs: 5_000 });
+      const deps = { circuits, now: () => now, fetch: async () => new Response("{}", { status: 503 }) as never };
+      await refreshMcp(db, "owner", "mcp-1", deps);
+      await refreshMcp(db, "owner", "mcp-1", deps);
+      assert.equal(circuits.snapshot("mcp:mcp-1")?.consecutiveFailures, 2);
+      assert.equal(circuits.snapshot("mcp:mcp-1")?.state, "open");
+      const fetchBefore = calls;
+      const paused = await refreshMcp(db, "owner", "mcp-1", deps);
+      assert.match(paused.error ?? "", /paused after repeated upstream failures/);
+      assert.equal(calls, fetchBefore, "open circuit does not contact the server");
+      now += 5_000;
+      const healthy = await refreshMcp(db, "owner", "mcp-1", {
+        circuits, now: () => now,
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const body = String(init?.body ?? "");
+          const listResponse = body.includes("tools/list");
+          const payload = listResponse
+            ? { jsonrpc: "2.0", id: 2, result: { tools: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} } }] } }
+            : { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } };
+          void input;
+          return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+        }) as never,
+      });
+      assert.equal(circuits.snapshot("mcp:mcp-1")?.state, "closed");
+      assert.equal(healthy.state, "ready");
+      assert.ok(healthy);
+    } finally {
+      server.close();
+      delete process.env.CONNECTOR_TOKEN_SECRET;
+      resetRegistryStoreForTests();
+    }
+  });
+});

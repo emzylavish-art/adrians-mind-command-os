@@ -98,6 +98,8 @@ export type SelfDiagnosticInput = {
   mcp?: readonly McpSelfDiagnostic[];
   browser?: BrowserSelfDiagnostic | null;
   openclaw?: OpenClawSelfDiagnostic | null;
+  /** Optional circuit snapshots keyed by provider id; an open circuit adds a paused note. */
+  providerCircuits?: Readonly<Record<string, { state: string; openUntil?: string | null } | undefined>>;
   now?: number;
 };
 
@@ -120,11 +122,19 @@ function connectorBlockedReason(status: ConnectorSelfDiagnostic["status"], confi
   return null;
 }
 
-function providerBlockedReason(provider: ModelProviderSelfDiagnostic, now: number): string | null {
+function providerBlockedReason(
+  provider: ModelProviderSelfDiagnostic,
+  now: number,
+  circuit?: { state: string; openUntil?: string | null },
+): string | null {
   if (provider.configured === false) return "not_configured";
   if (provider.configured === null || provider.configured === undefined) return "configuration_unknown";
   if (provider.restriction) return provider.restriction;
   if (provider.retryAt && Number.isFinite(Date.parse(provider.retryAt)) && Date.parse(provider.retryAt) > now) return "rate_limited";
+  if (circuit && circuit.state === "open") {
+    const until = circuit.openUntil ? Date.parse(circuit.openUntil) : NaN;
+    if (!Number.isFinite(until) || until > now) return "circuit_open";
+  }
   return null;
 }
 
@@ -248,7 +258,14 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
   for (const provider of input.providers ?? []) {
     const rowId = `provider:${provider.id}`;
     evidence[rowId] = providerEvidence(provider, now);
-    const blocked = providerBlockedReason(provider, now);
+    const circuit = input.providerCircuits?.[provider.id];
+    const circuitNote = circuit && circuit.state === "open" && !(circuit.openUntil && Number.isFinite(Date.parse(circuit.openUntil)) && Date.parse(circuit.openUntil) <= now)
+      ? `Provider dispatch is paused after repeated upstream failures; next explicit attempt after ${circuit.openUntil ?? "the cooldown"}.`
+      : null;
+    if (circuitNote) {
+      evidence[rowId] = { ...evidence[rowId], note: [evidence[rowId].note, circuitNote].filter(Boolean).join(" ") };
+    }
+    const blocked = providerBlockedReason(provider, now, circuit);
     capabilities.push({
       id: rowId,
       label: provider.label,
@@ -357,6 +374,8 @@ export type DiagnosticDeps = {
   mcpServers?: (ownerId: string) => Promise<readonly { id: string; label: string; kind: "http" | "command" | "builtin"; enabled: boolean }[]>;
   browser?: () => { workerConfigured: boolean; allowedActions: readonly string[] };
   openclaw?: () => OpenClawSelfDiagnostic | null;
+  /** Optional owner-scoped circuit snapshots keyed by provider id. */
+  providerCircuits?: Readonly<Record<string, { state: string; openUntil?: string | null } | undefined>>;
   now?: number;
 };
 
@@ -431,5 +450,5 @@ export async function collectSelfDiagnosticInput(ownerId: string, deps: Diagnost
     openclaw = null;
   }
 
-  return { connectors, providers, mcp, browser, openclaw, now: deps.now };
+  return { connectors, providers, mcp, browser, openclaw, providerCircuits: deps.providerCircuits, now: deps.now };
 }
