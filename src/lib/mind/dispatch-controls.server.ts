@@ -11,7 +11,7 @@ export async function readDispatchPolicy(ownerId: string, injected?: Sql, now = 
   return { paused: rows[0]?.paused === true, dailyLimit: Number(rows[0]?.daily_limit ?? 1000), revision: Number(rows[0]?.revision ?? 0), usedToday: Number(usage[0]?.used ?? 0) };
 }
 export async function saveDispatchPolicy(ownerId: string, input: { paused: boolean; dailyLimit: number; expectedRevision: number }, injected?: Sql) {
-  if (!ownerId || !input || typeof input.paused !== "boolean" || !Number.isInteger(input.dailyLimit) || input.dailyLimit < 0 || input.dailyLimit > 10000 || !Number.isInteger(input.expectedRevision) || input.expectedRevision < 0) return { ok: false as const, error: "Choose a daily request limit from 0 to 10,000 and refresh the current policy first." };
+  if (!ownerId.trim() || !input || typeof input.paused !== "boolean" || !Number.isInteger(input.dailyLimit) || input.dailyLimit < 0 || input.dailyLimit > 10000 || !Number.isInteger(input.expectedRevision) || input.expectedRevision < 0) return { ok: false as const, error: "Choose a daily request limit from 0 to 10,000 and refresh the current policy first." };
   const sql = await connection(injected);
   const rows = input.expectedRevision === 0
     ? await sql`insert into mind_dispatch_policy (user_id,paused,daily_limit,revision) values (${ownerId},${input.paused},${input.dailyLimit},1) on conflict (user_id) do nothing returning revision`
@@ -21,6 +21,7 @@ export async function saveDispatchPolicy(ownerId: string, input: { paused: boole
 
 /** One reservation per actual dispatch, across workers and restarts. Local time is UTC and clearly surfaced. */
 export async function reserveOwnerDispatch(ownerId: string, injected?: Sql, now = Date.now(), monetaryContext?: MonetaryDispatchContext): Promise<{ ok: true; reservationId?: string } | { ok: false; error: string; status: number; retryAfter?: number; approvalId?: string }> {
+  if (!ownerId.trim()) return { ok: false, error: "Sign in is required. No provider was called.", status: 401 };
   try {
     const sql = await connection(injected); if (!sql.transaction) throw new Error("Atomic storage required");
     return await sql.transaction(async (tx) => {
