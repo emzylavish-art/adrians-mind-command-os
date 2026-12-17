@@ -186,6 +186,23 @@ def plan_parallel_waves(
             key=sort_key,
         )
         if not ready:
+            if deferred:
+                deferred_ids = {d["id"] for d in deferred}
+                changed = True
+                while changed:
+                    changed = False
+                    for pid in sorted(remaining):
+                        if any(dep in deferred_ids for dep in by_id[pid].get("dependencies", [])):
+                            deferred.append({
+                                "id": pid,
+                                "reason": "dependency_deferred_by_budget",
+                                "budget_tokens": int(by_id[pid].get("budget_tokens", 10_000)),
+                            })
+                            deferred_ids.add(pid)
+                            remaining.discard(pid)
+                            changed = True
+                if not remaining:
+                    break
             return {
                 "status": "blocked",
                 "result": None,

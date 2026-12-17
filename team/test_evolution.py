@@ -65,6 +65,19 @@ class EvolutionCoordinatorTests(unittest.TestCase):
         self.assertEqual(planned["result"]["waves"][0]["assignments"][0]["model_tier"], "balanced")
         self.assertEqual(planned["result"]["deferred"][0]["id"], "p2")
 
+    def test_budget_deferred_parent_defers_dependent_child_instead_of_cycle(self):
+        planned = evolution.plan_parallel_waves(
+            [
+                {"id": "parent", "team_id": "backend-infrastructure", "owned_paths": ["src/routes/api/parent.ts"], "budget_tokens": 9000, "priority": 10},
+                {"id": "child", "team_id": "backend-infrastructure", "owned_paths": ["src/routes/api/child.ts"], "dependencies": ["parent"], "budget_tokens": 1000, "priority": 9},
+            ],
+            token_budget=5000,
+        )
+        self.assertEqual(planned["status"], "ready")
+        reasons = {item["id"]: item["reason"] for item in planned["result"]["deferred"]}
+        self.assertEqual(reasons["parent"], "token_budget_exhausted")
+        self.assertEqual(reasons["child"], "dependency_deferred_by_budget")
+
     def test_evaluate_completion_blocks_unverified_or_regressing_outcomes(self):
         blocked = evolution.evaluate_completion({
             "package_id": "p1",

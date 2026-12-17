@@ -174,6 +174,9 @@ export async function runBuildEngineAcceptanceSequence(options: {
   const liveAdapter = hubMode === "live"
     ? createXaiLiveBrainAdapter({ apiKey: configuredKey ?? "", fetchImpl: options.xaiFetchImpl })
     : null;
+  if (hubMode === "live" && !hasXaiKey) {
+    throw new Error("Live Grok AI Hub check failed: XAI_API_KEY is not configured — provider is unavailable.");
+  }
   // Instantiate the unified Roadmap AI Hub router. Live mode never falls back to DryRunBrainAdapter.
   const hubRuntime = createRoadmapAiHubRouter({
     ownerId,
