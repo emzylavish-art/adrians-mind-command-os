@@ -1,5 +1,5 @@
 import { readBearerToken } from "../../auth/bearer.ts";
-import { sessionErrorStatus } from "../../auth/session-resolution.ts";
+import { sessionErrorStatus, SessionResolutionError } from "../../auth/session-resolution.ts";
 import { readJsonObjectBody } from "../request-body.ts";
 import { buildRuntimeCapabilities } from "./runtime-capabilities.ts";
 import { isManagedBuildAgent, managedBuildBinding, managedBuildCwd, managedBuildReady } from "./managed-build-authority.ts";
@@ -251,7 +251,8 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
       }, 202);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unauthorized";
-      return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+      const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+      return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
     }
   }
 
@@ -301,7 +302,8 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unauthorized";
-      return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+      const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+      return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
     }
   }
 

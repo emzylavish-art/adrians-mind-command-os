@@ -1,5 +1,5 @@
 import { readBearerToken } from "../../auth/bearer.ts";
-import { sessionErrorStatus } from "../../auth/session-resolution.ts";
+import { sessionErrorStatus, SessionResolutionError } from "../../auth/session-resolution.ts";
 import { readJsonObjectBody } from "../request-body.ts";
 import { runHostedFileOperation } from "./hosted-files.server.ts";
 import { managedBuildBinding, isManagedBuildAgent, managedBuildReady, managedBuildCwd } from "./managed-build-authority.ts";
@@ -111,6 +111,7 @@ export async function handleKimiFiles(request: Request): Promise<Response> {
     return json({ ok: false, error: "Method not allowed." }, 405);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
-    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+    const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
   }
 }

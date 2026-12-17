@@ -1,5 +1,5 @@
 import { readBearerToken } from "@/lib/auth/bearer";
-import { sessionErrorStatus } from "@/lib/auth/session-resolution";
+import { sessionErrorStatus, SessionResolutionError } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { decideRequestIsolation } from "@/lib/mind/request-guard";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
@@ -59,7 +59,8 @@ export async function handleCloudStatus(request: Request): Promise<Response> {
     return json({ ok: true, sources: verified });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
-    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+    const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
   }
 }
 
@@ -71,7 +72,8 @@ export async function handleCloudList(request: Request): Promise<Response> {
     userId = await userIdFrom(request);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
-    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+    const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
   }
   const url = new URL(request.url);
   const source = parseSource(url.searchParams.get("source") ?? "google_drive");

@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
+import { SessionResolutionError } from "@/lib/auth/session-resolution";
 import { listPendingApprovals } from "@/lib/mind/pc-pairing/approvals";
 
 function json(body: unknown, status = 200) {
@@ -32,9 +33,10 @@ export const Route = createFileRoute("/api/mind/pc/approvals")({
           if (message !== "Unauthorized" && /ENOENT|EROFS|EACCES|EPERM|read-only/i.test(message)) {
             return json({ ok: true, approvals: [], detail: "No computer approvals are stored on this host." });
           }
+          const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
           return json(
             { ok: false, error: message === "Unauthorized" ? "Sign in is required." : message },
-            message === "Unauthorized" ? 401 : 403,
+            status,
           );
         }
       },
