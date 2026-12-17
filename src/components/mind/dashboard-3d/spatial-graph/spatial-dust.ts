@@ -46,13 +46,13 @@ export function continentSeeds(
   for (const n of nodes) {
     for (let i = 0; i < perNode; i++) {
       const g = () => (rand() + rand() + rand() - 1.5) * 0.8;
-      const r = 9 + rand() * 26;
+      const r = 13 + rand() * 36;
       out.push({
         nodeId: n.id,
         ox: g() * r,
-        oy: g() * r * 0.5,
+        oy: g() * r * 0.35,
         oz: g() * r,
-        scale: 0.15 + rand() * 0.55,
+        scale: 0.12 + rand() * 0.42,
         phase: rand() * Math.PI * 2,
         speed: 0.18 + rand() * 0.5,
       });
@@ -78,7 +78,7 @@ export function createSpatialDust(scene: T.Scene, seed = 7): SpatialDustHandle {
   const geo = new T.SphereGeometry(1, 5, 4);
   const mat = new T.MeshBasicMaterial({
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.55,
     blending: T.AdditiveBlending,
     depthWrite: false,
   });
