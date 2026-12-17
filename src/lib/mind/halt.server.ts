@@ -10,10 +10,12 @@ function controlRevision(row?: { halted: boolean; stamp: string }): string {
   return row ? createHash("sha256").update(JSON.stringify([row.halted, row.stamp])).digest("hex") : "missing";
 }
 export async function readSharedHalt(sql: Sql, userId: string): Promise<HaltSnapshot> {
+  if (!userId || !userId.trim()) return { state: "unknown", revision: null };
   const [row] = await sql.query<{ halted: boolean; stamp: string }>("select halted, updated_at::text as stamp from mind_control where user_id=$1", [userId]);
   return { state: row?.halted ? "on" : "off", revision: controlRevision(row) };
 }
 export async function updateSharedHalt(sql: Sql, userId: string, on: boolean, expectedRevision?: string): Promise<ReturnType<typeof cancelOwnerJobsWithBuildSummary> | undefined> {
+  if (!userId || !userId.trim()) throw new Error("Sign in is required.");
   if (typeof on !== "boolean") throw new Error("Emergency stop requires an explicit boolean.");
   if (!sql.transaction) throw new Error("Atomic emergency control is unavailable.");
   return sql.transaction(async (tx) => {

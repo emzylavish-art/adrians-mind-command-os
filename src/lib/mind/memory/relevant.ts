@@ -55,10 +55,16 @@ export type MemorySelectionReceipt = { method: "local-lexical-concepts"; candida
 export function selectMemoryContext<T extends RetrievalNote>(items: T[], query: string, options: { maxNotes?: number; maxChars?: number; preferenceChars?: number } = {}): { notes: T[]; receipt: MemorySelectionReceipt } {
   const maxNotes = Math.max(1, Math.min(64, options.maxNotes ?? 32));
   const maxChars = Math.max(256, Math.min(32000, options.maxChars ?? 12000));
-  const preferenceBudget = Math.min(Math.max(128, options.preferenceChars ?? 4000), maxChars);
+  const requestedPreferenceBudget = Math.min(Math.max(128, options.preferenceChars ?? 4000), maxChars);
   const ranked = rankMemories(items, query);
   const preferences = ranked.filter(({ item, superseded }) => item.alwaysApply && !superseded);
   const relevant = ranked.filter(({ item, score, superseded }) => !item.alwaysApply && score > 0 && !superseded);
+  // Reserve at least one slot and text budget for task evidence when present so
+  // always-apply preferences cannot starve relevant evidence even when preferenceChars == maxChars.
+  const reservedEvidenceChars = relevant.length
+    ? Math.min(relevant[0]!.item.text.length, Math.floor(maxChars * 0.5))
+    : 0;
+  const preferenceBudget = Math.min(requestedPreferenceBudget, Math.max(0, maxChars - reservedEvidenceChars));
   const chosen = new Set<string>();
   let preferenceCharacters = 0;
   let evidenceCharacters = 0;
