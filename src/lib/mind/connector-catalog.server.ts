@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { parseApiDirectory } from "./connector-directory.ts";
 import { parseComponentCatalog } from "./component-catalog.ts";
+import { httpStatusFromMessage, sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 
 const API_GURU_URL = "https://api.apis.guru/v2/list.json";
 const PIPEDREAM_API = "https://api.github.com/repos/PipedreamHQ/pipedream";
@@ -168,49 +169,77 @@ async function fetchApis(request: typeof fetch = fetch) {
   return parseApiDirectory({ entries });
 }
 
-export async function readLiveComponentCatalog(options: { refresh?: boolean; fetchImpl?: typeof fetch } = {}): Promise<ComponentCatalogResult | Failure> {
+async function componentFallback(warning: string, request: typeof fetch | undefined) {
+  const key = "pipedream-components";
+  const previous = request ? undefined : cache.get(key) as CacheEntry<ReturnType<typeof parseComponentCatalog>> | undefined;
+  if (previous) return { ok: true as const, catalog: previous.value, source: "Pipedream GitHub public catalog" as const, status: "cached" as const, checkedAt: previous.checkedAt, warning };
+  try {
+    const catalog = await bundled("../../../public/catalog/pipedream-components.json", parseComponentCatalog);
+    const entry = request ? { checkedAt: new Date().toISOString() } : store(key, catalog, "bundled", warning, FAILURE_TTL_MS);
+    return { ok: true as const, catalog, source: "Pipedream GitHub public catalog" as const, status: "bundled" as const, checkedAt: entry.checkedAt, warning };
+  } catch {
+    return { ok: false as const, error: "No valid live or bundled component catalogue is available." };
+  }
+}
+
+export async function readLiveComponentCatalog(options: { refresh?: boolean; fetchImpl?: typeof fetch; circuits?: CircuitRegistry } = {}): Promise<ComponentCatalogResult | Failure> {
   const key = "pipedream-components";
   const request = options.fetchImpl ?? fetch;
   const cached = options.fetchImpl ? null : checkedCache<ReturnType<typeof parseComponentCatalog>>(key, options.refresh === true);
   if (cached) return { ok: true, catalog: cached.value, source: "Pipedream GitHub public catalog", status: cached.status, checkedAt: cached.checkedAt, warning: cached.warning };
+  const circuits = options.circuits ?? (options.fetchImpl ? undefined : sharedIntegrationCircuits);
+  if (circuits) {
+    const admission = circuits.admit(key);
+    if (!admission.allowed) {
+      return componentFallback("The live component catalog is paused after repeated upstream failures. Next attempt after " + (admission.retryAt ?? "a later time") + ".", options.fetchImpl);
+    }
+  }
   try {
     const catalog = await fetchComponents(request);
+    circuits?.success(key);
     const entry = store(key, catalog, "live");
     return { ok: true, catalog, source: "Pipedream GitHub public catalog", status: entry.status, checkedAt: entry.checkedAt };
   } catch (error) {
     const warning = error instanceof Error ? error.message : "The live component catalog is unavailable.";
-    const previous = options.fetchImpl ? undefined : cache.get(key) as CacheEntry<ReturnType<typeof parseComponentCatalog>> | undefined;
-    if (previous) return { ok: true, catalog: previous.value, source: "Pipedream GitHub public catalog", status: "cached", checkedAt: previous.checkedAt, warning };
-    try {
-      const catalog = await bundled("../../../public/catalog/pipedream-components.json", parseComponentCatalog);
-      const entry = store(key, catalog, "bundled", warning, FAILURE_TTL_MS);
-      return { ok: true, catalog, source: "Pipedream GitHub public catalog", status: "bundled", checkedAt: entry.checkedAt, warning };
-    } catch {
-      return { ok: false, error: "No valid live or bundled component catalogue is available." };
-    }
+    circuits?.failure(key, { status: httpStatusFromMessage(warning) });
+    return componentFallback(warning, options.fetchImpl);
   }
 }
 
-export async function readLiveApiDirectory(options: { refresh?: boolean; fetchImpl?: typeof fetch } = {}): Promise<ApiDirectoryResult | Failure> {
+async function apiFallback(warning: string, request: typeof fetch | undefined) {
+  const key = "apis-guru";
+  const previous = request ? undefined : cache.get(key) as CacheEntry<ReturnType<typeof parseApiDirectory>> | undefined;
+  if (previous) return { ok: true as const, catalog: previous.value, source: "APIs.guru public catalog" as const, status: "cached" as const, checkedAt: previous.checkedAt, warning };
+  try {
+    const catalog = await bundled("../../../public/catalog/apis.json", parseApiDirectory);
+    const entry = request ? { checkedAt: new Date().toISOString() } : store(key, catalog, "bundled", warning, FAILURE_TTL_MS);
+    return { ok: true as const, catalog, source: "APIs.guru public catalog" as const, status: "bundled" as const, checkedAt: entry.checkedAt, warning };
+  } catch {
+    return { ok: false as const, error: "No valid live or bundled API directory is available." };
+  }
+}
+
+export async function readLiveApiDirectory(options: { refresh?: boolean; fetchImpl?: typeof fetch; circuits?: CircuitRegistry } = {}): Promise<ApiDirectoryResult | Failure> {
   const key = "apis-guru";
   const request = options.fetchImpl ?? fetch;
   const cached = options.fetchImpl ? null : checkedCache<ReturnType<typeof parseApiDirectory>>(key, options.refresh === true);
   if (cached) return { ok: true, catalog: cached.value, source: "APIs.guru public catalog", status: cached.status, checkedAt: cached.checkedAt, warning: cached.warning };
+  const circuits = options.circuits ?? (options.fetchImpl ? undefined : sharedIntegrationCircuits);
+  if (circuits) {
+    const admission = circuits.admit(key);
+    if (!admission.allowed) {
+      return apiFallback("The API specification directory is paused after repeated upstream failures. Next attempt after " + (admission.retryAt ?? "a later time") + ".", options.fetchImpl);
+    }
+  }
   try {
     const catalog = await fetchApis(request);
+    circuits?.success(key);
     const entry = store(key, catalog, "live");
     return { ok: true, catalog, source: "APIs.guru public catalog", status: entry.status, checkedAt: entry.checkedAt };
   } catch (error) {
     const warning = error instanceof Error ? error.message : "The API specification directory is unavailable.";
-    const previous = options.fetchImpl ? undefined : cache.get(key) as CacheEntry<ReturnType<typeof parseApiDirectory>> | undefined;
-    if (previous) return { ok: true, catalog: previous.value, source: "APIs.guru public catalog", status: "cached", checkedAt: previous.checkedAt, warning };
-    try {
-      const catalog = await bundled("../../../public/catalog/apis.json", parseApiDirectory);
-      const entry = store(key, catalog, "bundled", warning, FAILURE_TTL_MS);
-      return { ok: true, catalog, source: "APIs.guru public catalog", status: "bundled", checkedAt: entry.checkedAt, warning };
-    } catch {
-      return { ok: false, error: "No valid live or bundled API directory is available." };
-    }
+    circuits?.failure(key, { status: httpStatusFromMessage(warning) });
+    return apiFallback(warning, options.fetchImpl);
   }
 }
 
@@ -234,7 +263,7 @@ function safeNpmRepository(value: unknown): string | null {
 export async function searchPublicNpmIntegrations(
   query: string,
   offset = 0,
-  options: { refresh?: boolean; fetchImpl?: typeof fetch } = {},
+  options: { refresh?: boolean; fetchImpl?: typeof fetch; circuits?: CircuitRegistry } = {},
 ): Promise<NpmIntegrationSearchResult | Failure> {
   const needle = query.trim().replace(/\s+/g, " ");
   if (needle.length < 2 || needle.length > 120 || /\p{Cc}/u.test(needle) ||
@@ -249,6 +278,17 @@ export async function searchPublicNpmIntegrations(
   url.searchParams.set("text", needle);
   url.searchParams.set("size", "20");
   url.searchParams.set("from", String(offset));
+  const circuits = options.circuits ?? (options.fetchImpl ? undefined : sharedIntegrationCircuits);
+  const circuitKey = "npm-registry-search";
+  if (circuits) {
+    const admission = circuits.admit(circuitKey);
+    if (!admission.allowed) {
+      const paused = "The NPM search registry is paused after repeated upstream failures. Next attempt after " + (admission.retryAt ?? "a later time") + ".";
+      const previousPaused = options.fetchImpl ? null : cache.get(key) as CacheEntry<{items:NpmIntegrationPackage[];total:number;offset:number;hasMore:boolean}> | undefined;
+      if (previousPaused) return { ok:true, query:needle, ...previousPaused.value, status:"cached", checkedAt:previousPaused.checkedAt, warning:paused };
+      return { ok:false, error:paused };
+    }
+  }
   try {
     const raw = object(await readJson(url.href, 3_000_000, request));
     const rows = Array.isArray(raw.objects) ? raw.objects.map(object) : [];
@@ -266,9 +306,11 @@ export async function searchPublicNpmIntegrations(
     }
     const total = typeof raw.total === "number" && Number.isSafeInteger(raw.total) && raw.total >= 0 ? raw.total : items.length;
     const value = { items, total, offset, hasMore: offset + items.length < total };
+    circuits?.success(circuitKey);
     const entry = options.fetchImpl ? { checkedAt:new Date().toISOString() } : store(key, value, "live");
     return { ok:true, query:needle, ...value, status:"live", checkedAt:entry.checkedAt };
   } catch (error) {
+    circuits?.failure(circuitKey, { status: httpStatusFromMessage(error instanceof Error ? error.message : "") });
     const previous = options.fetchImpl ? null : cache.get(key) as CacheEntry<{items:NpmIntegrationPackage[];total:number;offset:number;hasMore:boolean}> | undefined;
     if (previous) return { ok:true, query:needle, ...previous.value, status:"cached", checkedAt:previous.checkedAt, warning:error instanceof Error?error.message:"NPM search is unavailable." };
     return { ok:false, error:error instanceof Error?error.message:"The public NPM package search is unavailable." };
