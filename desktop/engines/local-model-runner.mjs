@@ -537,14 +537,14 @@ const JOBS = {
   },
   "manual": (payload) => {
     const name = payload?.job;
-    if (!name || name === "manual" || !JOBS[name]) return { ok: false, error: "unknown job" };
+    if (typeof name !== "string" || !name || name === "manual" || !Object.hasOwn(JOBS, name)) return { ok: false, error: "unknown job" };
     return runJob(name, payload?.payload || {});
   },
 };
 
 async function runJob(name, payload = {}) {
-  const fn = JOBS[name];
-  if (!fn) return { ok: false, error: `unknown job ${name}` };
+  const fn = typeof name === "string" && Object.hasOwn(JOBS, name) ? JOBS[name] : null;
+  if (!fn) return { ok: false, error: `unknown job ${String(name)}` };
   log(`run ${name}`);
   try {
     const result = await fn(payload);
@@ -655,7 +655,7 @@ function stubObligation(name, note = "scheduled proposal stub") {
 const CATALOG_NAMES = ["file-classify", "file-folder-propose", "file-normalize-names", "file-dedupe", "broken-extension", "disk-alert", "stale-files", "log-digest", "deploy-flags", "cpu-hogs", "service-health", "night-check", "heartbeat-ping", "text-summary", "todo-backlog", "timestamp-normalize", "strip-nav-noise", "language-detect", "sentiment-score", "log-line-dedupe", "url-validate", "format-roundtrip", "text-diff", "sort-imports", "unused-imports", "syntax-prebuild", "conventional-commit-draft", "changelog-draft", "test-case-suggest", "secret-scan", "package-venv-crosscheck", "endpoint-docs", "jsdoc-stub", "json-yaml-validate", "env-var-confirm", "csv-json-roundtrip", "contact-normalize", "schema-drift", "missing-required-fields", "merge-duplicate-contacts", "watchlist-dedupe", "port-in-use", "hash-manifest-backup", "draft-reply-tone", "voice-note-bullets", "short-translate", "grammar-proof", "extract-action-items", "email-subject-lines", "collapse-thread", "message-triage", "classify-difficulty", "model-route", "morning-queue", "cost-latency-log", "automation-propose", "auto-file-errors", "daily-briefing", "failure-pattern-memory", "manus-repeat-flag", "skill-usage-audit", "convention-diff", "notion-automation-mine", "cost-rebalance", "rate-limit-preempt", "doc-freshness", "backup-verify", "time-awareness", "energy-sensing", "network-sensing", "local-checkpoints", "credential-age", "paste-pattern", "session-continuity", "cross-project-correlate", "quiet-hours", "hardware-sensing", "swappable-model-status"];
 const CATALOG_JOBS = Object.fromEntries(CATALOG_NAMES.map((n) => [n, stubObligation(n)]));
 for (const [k, v] of Object.entries(CATALOG_JOBS)) {
-  if (!JOBS[k]) JOBS[k] = v;
+  if (!Object.hasOwn(JOBS, k)) JOBS[k] = v;
 }
 function listAllJobs() {
   return Object.keys(JOBS).sort();

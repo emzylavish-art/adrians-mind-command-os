@@ -131,7 +131,7 @@ const server = createServer(async (request, response) => {
   }
   const text = typeof input.text === "string" ? input.text.trim() : "";
   const target = typeof input.target === "string" ? input.target : "es";
-  const pair = pairs[target];
+  const pair = Object.hasOwn(pairs, target) ? pairs[target] : null;
   await ready;
   if (!text || !pair) {
     send(response, 422, { ok: false, weightsLoaded: loaded.size > 0, error: "Nothing to translate." });

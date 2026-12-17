@@ -13,6 +13,7 @@ import type { MonetaryDispatchContext } from "../financial-policy.ts";
 import { STT_MODEL } from "./stt.ts";
 import { OPENAI_STT_MODEL, OPENAI_TTS_MODEL } from "./provider-fallback.ts";
 import { decideRequestIsolation } from "../request-guard.ts";
+import { sessionErrorStatus } from "../../auth/session-resolution.ts";
 import { readJsonObjectBody } from "../request-body.ts";
 import { mintRealtimeClientSecret } from "./client-secret.ts";
 import { resolveVoiceApiKey } from "./keys.ts";
@@ -66,7 +67,8 @@ async function gate(request: Request, deps: VoiceHttpDeps): Promise<{ ok: true; 
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
     if (message === "Unauthorized") return { ok: false, response: coded("unauthenticated", 401, false) };
-    return { ok: false, response: json({ ok: false, code: "unauthenticated", error: message, dispatched: false }, 403) };
+    const status = sessionErrorStatus(error);
+    return { ok: false, response: json({ ok: false, code: status === 401 ? "unauthenticated" : "auth_unavailable", error: message, dispatched: false }, status) };
   }
 }
 
