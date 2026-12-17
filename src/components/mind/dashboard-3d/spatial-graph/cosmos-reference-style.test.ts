@@ -13,7 +13,9 @@ describe("root cosmos reference styling", () => {
   });
 
   it("keeps the core and graph accents bounded and subdued", () => {
-    assert.ok(QUIET_COSMOS_STYLE.backgroundIntensity > 0 && QUIET_COSMOS_STYLE.backgroundIntensity < 1);
+    assert.ok(QUIET_COSMOS_STYLE.backgroundIntensity > 0 && QUIET_COSMOS_STYLE.backgroundIntensity <= 0.15);
+    assert.ok(QUIET_COSMOS_STYLE.orbitOpacityScale <= 0.12, "orbit rings should remain faint");
+    assert.ok(QUIET_COSMOS_STYLE.backgroundRingOpacityScale <= 0.12, "background rims should remain faint");
     assert.ok(QUIET_COSMOS_STYLE.coreRadius > 0 && QUIET_COSMOS_STYLE.coreRadius < 10);
     assert.ok(QUIET_COSMOS_STYLE.nodeRadius > 0 && QUIET_COSMOS_STYLE.nodeRadius < QUIET_COSMOS_STYLE.coreRadius);
     for (const key of ["orbitOpacityScale", "calibrationOpacityScale", "backgroundRingOpacityScale", "pointOpacityScale", "edgeOpacity", "edgeGlowOpacity"] as const) {

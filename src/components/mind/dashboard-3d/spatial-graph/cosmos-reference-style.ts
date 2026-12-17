@@ -2,7 +2,7 @@
  * Rich station art remains available in the dashboard's base layer and in the
  * other spatial formations; these values only apply to the root cosmos view. */
 export const QUIET_COSMOS_STYLE = {
-  backgroundIntensity: 0.24,
+  backgroundIntensity: 0.12,
   coreRadius: 6.4,
   coreOpacity: 0.74,
   coreHaloScale: 26,
@@ -12,10 +12,10 @@ export const QUIET_COSMOS_STYLE = {
   previewRadius: 1.25,
   nodeHaloScale: 1.15,
   nodeHaloOpacity: 0.12,
-  orbitOpacityScale: 0.16,
+  orbitOpacityScale: 0.1,
   orbitTubeRadius: 0.07,
-  calibrationOpacityScale: 0.2,
-  backgroundRingOpacityScale: 0.16,
+  calibrationOpacityScale: 0.1,
+  backgroundRingOpacityScale: 0.08,
   pointOpacityScale: 0.42,
   pointSizeScale: 0.78,
   edgeOpacity: 0.045,
