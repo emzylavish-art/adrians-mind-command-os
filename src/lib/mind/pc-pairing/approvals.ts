@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, renameSync, lstatSync, unlinkSync, existsSync, readdirSync } from "node:fs";
 import { resolve, relative, sep, isAbsolute } from "node:path";
 import { localDataPath } from "../../local-data.ts";
 
@@ -75,13 +75,25 @@ function writeRecord(record: PcApprovalRecord) {
   ensure();
   const path = approvalPath(record.id);
   if (!path) throw new Error("Invalid approval id.");
-  writeFileSync(path, JSON.stringify(record));
+  if (lstatSync(directory).isSymbolicLink() || (existsSync(path) && lstatSync(path).isSymbolicLink())) {
+    throw new Error("Refusing to write approval through a symbolic link.");
+  }
+  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(record), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, path);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
 }
 
 function readRecord(id: string): PcApprovalRecord | null {
   const path = approvalPath(id);
   if (!path || !existsSync(path)) return null;
   try {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
     return JSON.parse(readFileSync(path, "utf8")) as PcApprovalRecord;
   } catch {
     return null;
@@ -97,6 +109,8 @@ export function pruneExpiredApprovals(nowMs = Date.now()): number {
     const path = approvalPath(id);
     if (!path) continue;
     try {
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.isSymbolicLink()) continue;
       const record = JSON.parse(readFileSync(path, "utf8")) as PcApprovalRecord;
       const exp = Date.parse(record.expiresAt);
       if (!Number.isFinite(exp)) {
@@ -106,7 +120,7 @@ export function pruneExpiredApprovals(nowMs = Date.now()): number {
       }
       if (nowMs > exp && record.status === "pending") {
         record.status = "expired";
-        writeFileSync(path, JSON.stringify(record));
+        writeRecord(record);
         touched += 1;
       }
       if (nowMs - exp > PC_APPROVAL_TTL_MS) {

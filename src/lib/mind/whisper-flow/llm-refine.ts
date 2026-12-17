@@ -62,6 +62,7 @@ export async function polishDictationWithXai(input: {
   try {
     response = await fetchImpl(XAI_CHAT_URL, {
       method: "POST",
+      redirect: "error",
       signal: AbortSignal.timeout(input.timeoutMs ?? 12_000),
       headers: {
         "Content-Type": "application/json",

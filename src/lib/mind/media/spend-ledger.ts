@@ -2,7 +2,7 @@
  * Per-owner Imagine spend ledger (server-oriented; memory backend for tests).
  * Estimates are approximate — update when xAI publishes stable image pricing.
  */
-import { mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const DEFAULT_IMAGINE_DAILY_CAP = 40;
@@ -107,9 +107,18 @@ function summarize(events: ImagineSpendEvent[], ownerId: string, now: number): I
   };
 }
 
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 export function createFileSpendLedger(filePath: string): ImagineSpendLedger {
   function readAll(): ImagineSpendEvent[] {
     try {
+      if (isSymlink(filePath)) throw new Error("Unreadable image allowance history.");
       const parsed = JSON.parse(readFileSync(filePath, "utf8")) as { events?: ImagineSpendEvent[] };
       if (!Array.isArray(parsed.events) || !parsed.events.every((e) => e && typeof e.ownerId === "string" && typeof e.model === "string" && Number.isInteger(e.n) && e.n > 0 && Number.isFinite(e.at) && Number.isFinite(e.estimatedCostUsd))) throw new Error("Unreadable image allowance history.");
       return parsed.events;
@@ -119,13 +128,22 @@ export function createFileSpendLedger(filePath: string): ImagineSpendLedger {
     }
   }
   function writeAll(events: ImagineSpendEvent[]) {
-    mkdirSync(dirname(filePath), { recursive: true });
+    const dir = dirname(filePath);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (isSymlink(dir) || isSymlink(filePath)) {
+      throw new Error("Refusing to write image allowance history through a symbolic link.");
+    }
     // Keep ~14 days
     const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
     const trimmed = events.filter((event) => event.at >= cutoff);
-    const temp = filePath + "." + crypto.randomUUID();
-    writeFileSync(temp, JSON.stringify({ events: trimmed }), "utf8");
-    renameSync(temp, filePath);
+    const temp = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    try {
+      writeFileSync(temp, JSON.stringify({ events: trimmed }), { encoding: "utf8", mode: 0o600, flag: "wx" });
+      renameSync(temp, filePath);
+    } catch (err) {
+      try { unlinkSync(temp); } catch { /* best-effort cleanup */ }
+      throw err;
+    }
   }
   return {
     record(input) {
@@ -167,7 +185,7 @@ type StoredAttempt = { id: string; model: string; n: number; at_ms: number; conf
 
 async function durableSql() {
   const { getSql, dbSource } = await import("../../db.ts");
-  if (process.env.VERCEL && dbSource === "pglite") throw new Error("Shared usage storage is unavailable.");
+  if ((process.env.VERCEL || process.env.VERCEL_ENV || process.env.GROK_PROJECT_ID) && dbSource === "pglite") throw new Error("Shared usage storage is unavailable.");
   return getSql();
 }
 

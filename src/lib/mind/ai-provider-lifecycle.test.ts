@@ -291,3 +291,28 @@ test("saved Groq model discovery and tool rounds use only the matching owner's e
   const unsupported = fixture({ ...f.row, model_profiles: { [model]: { ...profile, supportsTools: false } } });
   assert.equal((await executeCustomAgentRound("owner", selection, [], [tool], new AbortController().signal, unsupported)).ok, false);
 });
+
+test("custom chat circuit pauses repeated failed dispatches and recovers after cooldown", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 2, cooldownMs: 5_000 });
+  let calls = 0;
+  const f = fixture();
+  const failing = { ...f, circuits, now: () => now, request: async () => { calls++; return { status: 503, text: "", requestId: null }; } };
+  await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, failing);
+  await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, failing);
+  assert.equal(calls, 2);
+  const blocked = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, failing);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.dispatched, false);
+  assert.equal(calls, 2, "open circuit never reaches the provider");
+  assert.match(blocked.error, /paused after repeated upstream failures/);
+  now += 5_000;
+  const recovered = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...f, circuits, now: () => now,
+    request: async () => { calls++; return { status: 200, text: JSON.stringify({ model: "actual", choices: [{ message: { content: "answer" } }] }), requestId: "fixture" }; },
+  });
+  assert.equal(recovered.ok, true);
+  assert.equal(calls, 3);
+  assert.equal(circuits.snapshot("custom:" + id)?.state, "closed");
+});

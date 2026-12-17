@@ -5,9 +5,24 @@ const { promisify } = require("node:util");
 const execFileAsync = promisify(execFile);
 const COMPANION_PORT = 4198;
 const SHORTCUT = "CommandOrControl+Shift+Space";
+const MAX_BODY_BYTES = 64 * 1024;
 
 function escapeSendKeys(text) {
   return text.replace(/[+^%~(){}[\]]/g, (char) => `{${char}}`);
+}
+
+function psSingleQuote(value) {
+  return `'${String(value).replace(/[\r\n\0]/g, " ").replace(/['\u2018\u2019\u201a\u201b]/g, "''")}'`;
+}
+
+function isLoopbackAddress(address) {
+  return !address || address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+
+function isCrossSiteBrowserRequest(headers) {
+  if (headers?.origin) return true;
+  const site = headers?.["sec-fetch-site"];
+  return typeof site === "string" && site !== "" && site !== "none";
 }
 
 function decideInsert(input) {
@@ -22,7 +37,7 @@ function decideInsert(input) {
 async function typeAtCaret(text, platform = process.platform) {
   const safe = escapeSendKeys(text);
   if (platform !== "win32") return false;
-  await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${safe.replace(/'/g, "''")}')`], { timeout: 8000, windowsHide: true });
+  await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(${psSingleQuote(safe)})`], { timeout: 8000, windowsHide: true });
   return true;
 }
 
@@ -33,11 +48,19 @@ function startCompanion(deps) {
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url || "/", "http://127.0.0.1");
     const send = (status, body) => {
-      response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+      response.writeHead(status, {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
       response.end(JSON.stringify(body));
     };
-    if (request.socket.remoteAddress && !request.socket.remoteAddress.endsWith("127.0.0.1") && request.socket.remoteAddress !== "::1") {
+    if (!isLoopbackAddress(request.socket.remoteAddress)) {
       send(403, { ok: false, error: "Only this computer can use dictation." });
+      return;
+    }
+    if (isCrossSiteBrowserRequest(request.headers)) {
+      send(403, { ok: false, error: "Cross-site browser requests are blocked." });
       return;
     }
     if (url.pathname === "/summon" && request.method === "POST") {
@@ -47,8 +70,24 @@ function startCompanion(deps) {
     }
     if (url.pathname === "/done" && request.method === "POST") {
       const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+      let total = 0;
+      for await (const chunk of request) {
+        total += chunk.length;
+        if (total > MAX_BODY_BYTES) {
+          send(413, { ok: false, error: "Dictation payload is too large." });
+          return;
+        }
+        chunks.push(chunk);
+      }
+      let body;
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not-object");
+        body = parsed;
+      } catch {
+        send(400, { ok: false, error: "Invalid JSON body." });
+        return;
+      }
       const text = String(body.text || held || "").trim();
       let typed = false;
       try {
@@ -108,4 +147,4 @@ function startCompanion(deps) {
   };
 }
 
-module.exports = { COMPANION_PORT, SHORTCUT, escapeSendKeys, decideInsert, startCompanion };
+module.exports = { COMPANION_PORT, SHORTCUT, escapeSendKeys, psSingleQuote, isLoopbackAddress, isCrossSiteBrowserRequest, decideInsert, startCompanion };

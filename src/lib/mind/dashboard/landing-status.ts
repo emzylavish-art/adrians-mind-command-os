@@ -100,6 +100,7 @@ export function computeHopReach(input: {
 }
 
 function revParse(repo: string, ref: string): string | null {
+  if (!ref || ref.startsWith("-")) return null;
   try {
     return runGit(repo, ["rev-parse", "--short", ref]);
   } catch {
@@ -108,6 +109,7 @@ function revParse(repo: string, ref: string): string | null {
 }
 
 function isAncestor(repo: string, ancestor: string, descendant: string): boolean {
+  if (!ancestor || !descendant || ancestor.startsWith("-") || descendant.startsWith("-")) return false;
   try {
     runGit(repo, ["merge-base", "--is-ancestor", ancestor, descendant]);
     return true;

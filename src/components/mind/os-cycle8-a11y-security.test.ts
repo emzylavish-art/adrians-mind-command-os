@@ -24,7 +24,9 @@ test("Cycle 8: all remaining no-store API handlers enforce x-content-type-option
   const providerResponse = readFileSync("src/lib/mind/provider-response.ts", "utf8");
   assert.equal((providerResponse.match(/"x-content-type-options":\s*"nosniff"/g) ?? []).length, 2);
   const bridge = readFileSync("src/lib/mind/kimi/hosted/coding-search-bridge.server.ts", "utf8");
-  assert.equal((bridge.match(/"x-content-type-options":\s*"nosniff"/g) ?? []).length, 3);
+  assert.match(bridge, /"x-content-type-options":\s*"nosniff"/);
+  assert.match(bridge, /const sendJson =/);
+  assert.ok((bridge.match(/\bsendJson\(/g) ?? []).length >= 6, "all bridge responses should use sendJson");
 });
 
 test("Cycle 8: OS accessibility toggles persist locally and hydrate on mount", () => {

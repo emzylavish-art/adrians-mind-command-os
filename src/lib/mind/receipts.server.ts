@@ -18,15 +18,19 @@ async function ensureReceiptTable() {
     detail text not null default '',
     created_at timestamptz not null default now()
   )`);
+  await sql.query("create index if not exists idx_mind_receipt_user_created on mind_receipt (user_id, created_at desc)");
   return sql;
 }
 
 export async function recordReceipt(userId: string, input: { state: Receipt["state"]; action: string; detail: string }): Promise<Receipt> {
+  if (!userId || !userId.trim()) throw new Error("An authenticated owner is required to record a receipt.");
+  const action = input.action.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!action) throw new Error("A receipt requires a non-empty action.");
   const sql = await ensureReceiptTable();
   const receipt: Receipt = {
     id: crypto.randomUUID(),
     state: input.state,
-    action: input.action.replace(/\s+/g, " ").trim().slice(0, 80),
+    action,
     detail: input.detail.replace(/\s+/g, " ").trim().slice(0, 240),
     createdAt: new Date().toISOString(),
   };

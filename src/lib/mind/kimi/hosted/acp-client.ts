@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { codingFileRequest, type CodingToolReceipt, type CodingFileChange } from "./file-receipts.ts";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import { resolveXaiInferenceApiKey } from "../../media/xai-key.ts";
 import { installCodingExtensions } from "./coding-extensions.server.ts";
 import { codingSearchUrl } from "./coding-search-bridge.server.ts";
@@ -50,8 +50,10 @@ export function packageLabel(command: string): string {
 
 export const HOSTED_BUILD_MODEL = "grok-4.20-0309-non-reasoning";
 
-export function adrianBuildEnv(home = process.env.KIMI_CODE_HOME || localDataPath("adrian-build-home")): NodeJS.ProcessEnv {
-  const key = resolveXaiInferenceApiKey();
+export type BuildEnvRoute = { model: string; baseUrl: string; apiKey: string };
+
+export function adrianBuildEnv(home = process.env.KIMI_CODE_HOME || localDataPath("adrian-build-home"), hubRoute?: BuildEnvRoute): NodeJS.ProcessEnv {
+  const key = hubRoute?.apiKey ?? resolveXaiInferenceApiKey();
   mkdirSync(home, { recursive: true });
   mkdirSync(adrianHostedWorkspace(), { recursive: true });
   installCodingExtensions(home, codingSearchUrl());
@@ -63,9 +65,9 @@ export function adrianBuildEnv(home = process.env.KIMI_CODE_HOME || localDataPat
     KIMI_CODE_TRUST_WORKSPACE: "1",
     KIMI_CODE_IDENTITY_NAME: "Adrian",
     KIMI_CODE_IDENTITY_SLUG: "adrian",
-    KIMI_MODEL_NAME: HOSTED_BUILD_MODEL,
+    KIMI_MODEL_NAME: hubRoute?.model || HOSTED_BUILD_MODEL,
     KIMI_MODEL_PROVIDER_TYPE: "openai",
-    KIMI_MODEL_BASE_URL: "https://api.x.ai/v1",
+    KIMI_MODEL_BASE_URL: hubRoute?.baseUrl || "https://api.x.ai/v1",
     KIMI_MODEL_API_KEY: key || "",
     KIMI_MODEL_DISPLAY_NAME: "Adrian Grok",
     KIMI_MODEL_CAPABILITIES: "tool_use",
@@ -236,6 +238,8 @@ type LiveHandle = {
   clientPending: Set<Promise<void>>;
   ownerId: string;
   persistFile?: (ownerId: string, path: string, content: string) => Promise<boolean>;
+  isHalted?: () => Promise<boolean>;
+  onPermission?: (entry: { action: "file_read" | "file_write" | "terminal"; target: string; allowed: boolean; halted: boolean; detail: string }) => void;
   pending: Map<number, (message: JsonObject) => void>;
   mode?: CodingMode;
   closed: boolean;
@@ -325,24 +329,50 @@ function attachLive(handle: LiveHandle) {
         const params = isObject(message.params) ? message.params : {};
         handle.calls.push(message.method);
         if (message.method === "session/request_permission") {
-          const options = Array.isArray(params.options) ? params.options.filter(isObject) : [];
-          const kind = allow ? "allow_once" : "reject_once";
-          const match = options.find((option) => option.kind === kind && typeof option.optionId === "string");
-          handle.receipts.push({ method: message.method, status: allow && match ? "succeeded" : "denied", detail: allow && match ? "One operation was approved by the acknowledged mode." : "Permission was not granted." });
-          reply(message.id, match && typeof match.optionId === "string" ? { outcome: { outcome: "selected", optionId: match.optionId } } : { outcome: { outcome: "cancelled" } });
+          const check = (async () => {
+            let halted = false;
+            try { halted = handle.isHalted ? await handle.isHalted() : false; } catch { halted = true; }
+            const permitted = allow && !halted;
+            const options = Array.isArray(params.options) ? params.options.filter(isObject) : [];
+            const kind = permitted ? "allow_once" : "reject_once";
+            const match = options.find((option) => option.kind === kind && typeof option.optionId === "string");
+            const detail = halted
+              ? "Emergency stop is on. Permission request refused."
+              : permitted && match
+                ? "One operation was approved by the acknowledged mode."
+                : "Permission was not granted.";
+            handle.receipts.push({ method: String(message.method), status: permitted && match ? "succeeded" : "denied", detail });
+            handle.onPermission?.({ action: "terminal", target: "acp-session-permission", allowed: Boolean(permitted && match), halted, detail });
+            reply(message.id, match && typeof match.optionId === "string" ? { outcome: { outcome: "selected", optionId: match.optionId } } : { outcome: { outcome: "cancelled" } });
+          })();
+          handle.clientPending.add(check);
+          void check.finally(() => handle.clientPending.delete(check));
         } else if (message.method === "fs/read_text_file" || message.method === "fs/write_text_file") {
-          const request = codingFileRequest({
-            method: message.method, cwd: handle.cwd, ownerId: handle.ownerId, allowWrite: allow, params,
-            persist: handle.persistFile || (async (ownerId, path, content) => (await import("../persist.ts")).saveWorkspaceFile(ownerId, path, content)),
-          }).then(outcome => {
+          const actionKind = message.method === "fs/read_text_file" ? "file_read" : "file_write";
+          const targetPath = typeof params.path === "string" ? params.path : "";
+          const request = (async () => {
+            let halted = false;
+            try { halted = handle.isHalted ? await handle.isHalted() : false; } catch { halted = true; }
+            if (halted && actionKind === "file_write") {
+              const detail = "Emergency stop is on. File write refused.";
+              handle.receipts.push({ method: String(message.method), path: targetPath, status: "denied", detail });
+              handle.onPermission?.({ action: "file_write", target: targetPath, allowed: false, halted: true, detail });
+              fail(message.id, detail);
+              return;
+            }
+            const outcome = await codingFileRequest({
+              method: message.method as "fs/read_text_file" | "fs/write_text_file", cwd: handle.cwd, ownerId: handle.ownerId, allowWrite: allow && !halted, params,
+              persist: handle.persistFile || (async (ownerId, path, content) => (await import("../persist.ts")).saveWorkspaceFile(ownerId, path, content)),
+            });
             handle.receipts.push(outcome.receipt);
+            handle.onPermission?.({ action: actionKind, target: targetPath || outcome.receipt.path || "", allowed: outcome.ok, halted, detail: outcome.receipt.detail || (outcome.ok ? "File operation succeeded." : "File operation denied.") });
             if (outcome.change) {
               const before = handle.changes.get(outcome.change.path);
               handle.changes.set(outcome.change.path, { ...outcome.change, ...(before ? { before: before.before, beforeExists: before.beforeExists } : {}) });
             }
             if (outcome.ok) reply(message.id, outcome.result);
             else fail(message.id, outcome.error || "File operation failed.");
-          }).catch(() => fail(message.id, "The file operation could not be verified."));
+          })().catch(() => fail(message.id, "The file operation could not be verified."));
           handle.clientPending.add(request);
           void request.finally(() => handle.clientPending.delete(request));
         } else {
@@ -369,7 +399,7 @@ function attachLive(handle: LiveHandle) {
   });
 }
 
-async function openLiveSession(cwd: string, resumeSessionId?: string, ownerId = "dev-user"): Promise<{ handle: LiveHandle; sessionId: string; reused: boolean; error?: string }> {
+async function openLiveSession(cwd: string, resumeSessionId?: string, ownerId = "dev-user", hubRoute?: BuildEnvRoute): Promise<{ handle: LiveHandle; sessionId: string; reused: boolean; error?: string }> {
   const existing = resumeSessionId ? liveSessions.get(resumeSessionId) : undefined;
   if (existing && !existing.closed && existing.child.exitCode == null && existing.cwd === cwd) {
     if (existing.ownerId !== ownerId) return { handle: existing, sessionId: "", reused: false, error: "This coding session belongs to another account." };
@@ -377,7 +407,7 @@ async function openLiveSession(cwd: string, resumeSessionId?: string, ownerId = 
     return { handle: existing, sessionId: resumeSessionId || "", reused: true };
   }
   const command = adrianBuildCommand();
-  const child = spawn(process.execPath, [command, "acp"], { cwd, env: adrianBuildEnv(), stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [command, "acp"], { cwd, env: adrianBuildEnv(undefined, hubRoute), stdio: ["pipe", "pipe", "pipe"] });
   const handle: LiveHandle = { child, cwd, pid: child.pid || 0, nextId: 1, buffer: "", output: "", outputCharacters: 0, outputComplete: true, receipts: [], changes: new Map(), clientPending: new Set(), ownerId, pending: new Map(), mode: "default", closed: false, queue: Promise.resolve(), calls: [], stderr: "" };
   handle.child.stderr?.on("data", (chunk: Buffer) => {
     handle.stderr = publicError(`${handle.stderr}${chunk.toString("utf8")}`).slice(-400);
@@ -406,14 +436,26 @@ type HostedMcpServer =
   | { type: "http"; name: string; url: string };
 
 function mcpServersFor(cwd: string): HostedMcpServer[] {
-  const file = `${cwd}/.mcp.json`;
+  const file = resolve(cwd, ".mcp.json");
   if (!existsSync(file)) return [];
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as { mcpServers?: Record<string, { command?: string; args?: string[]; url?: string }> };
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) return [];
+    const rootReal = realpathSync(cwd);
+    const fileReal = realpathSync(file);
+    if (fileReal !== rootReal && !fileReal.startsWith(rootReal + sep)) return [];
+    const parsed = JSON.parse(readFileSync(fileReal, "utf8")) as { mcpServers?: Record<string, { command?: string; args?: string[]; url?: string }> };
     const servers: HostedMcpServer[] = [];
     for (const [name, server] of Object.entries(parsed.mcpServers || {})) {
-      if (server.command) servers.push({ name, command: server.command, args: server.args || [] });
-      else if (server.url?.startsWith("https://")) servers.push({ type: "http", name, url: server.url });
+      if (server.command) {
+        servers.push({ name, command: server.command, args: Array.isArray(server.args) ? server.args : [] });
+      } else if (typeof server.url === "string") {
+        let parsedUrl: URL;
+        try { parsedUrl = new URL(server.url); } catch { continue; }
+        if (parsedUrl.protocol === "https:" && !parsedUrl.username && !parsedUrl.password) {
+          servers.push({ type: "http", name, url: parsedUrl.toString() });
+        }
+      }
     }
     return servers;
   } catch {
@@ -421,7 +463,18 @@ function mcpServersFor(cwd: string): HostedMcpServer[] {
   }
 }
 
-export async function runCodingTurn(input: { prompt: string; cwd: string; mode?: CodingMode; resumeSessionId?: string; fork?: boolean; ownerId?: string; persistFile?: (ownerId: string, path: string, content: string) => Promise<boolean> }): Promise<CodingTurn> {
+export async function runCodingTurn(input: {
+  prompt: string;
+  cwd: string;
+  mode?: CodingMode;
+  resumeSessionId?: string;
+  fork?: boolean;
+  ownerId?: string;
+  hubRoute?: BuildEnvRoute;
+  persistFile?: (ownerId: string, path: string, content: string) => Promise<boolean>;
+  isHalted?: () => Promise<boolean>;
+  onPermission?: (entry: { action: "file_read" | "file_write" | "terminal"; target: string; allowed: boolean; halted: boolean; detail: string }) => void;
+}): Promise<CodingTurn> {
   const command = adrianBuildCommand();
   const mode = input.mode;
   const mcpServers = mcpServersFor(input.cwd);
@@ -431,7 +484,7 @@ export async function runCodingTurn(input: { prompt: string; cwd: string; mode?:
     verification: { implementation: "unverified", builderInstructionDigest: instructions.receipt.sha256, checks: [{ id: "build", status: "not_run" }, { id: "regression_tests", status: "not_run" }, { id: "acceptance", status: "not_run" }] },
   };
   if (!command.endsWith(".mjs") && !command.endsWith(".js")) return { ...empty, error: "The in-repo coding package was not found." };
-  const opened = await openLiveSession(input.cwd, input.resumeSessionId, input.ownerId);
+  const opened = await openLiveSession(input.cwd, input.resumeSessionId, input.ownerId, input.hubRoute);
   if (opened.error || !opened.sessionId) return { ...empty, error: opened.error || "The coding session was not accepted." };
   const run = async (): Promise<CodingTurn> => {
     const { handle, sessionId, reused } = opened;
@@ -442,6 +495,8 @@ export async function runCodingTurn(input: { prompt: string; cwd: string; mode?:
     handle.receipts = [];
     handle.changes.clear();
     handle.persistFile = input.persistFile;
+    handle.isHalted = input.isHalted;
+    handle.onPermission = input.onPermission;
     let requestDispatched = false;
     const receiptForTurn = (outcome: Partial<CodingTurn>): CodingTurn => {
       const warnings = handle.receipts.filter(receipt => receipt.status !== "succeeded" && receipt.method !== "session/request_permission").map(receipt => `${receipt.method}${receipt.path ? ` (${receipt.path})` : ""}: ${receipt.detail || receipt.status}`);

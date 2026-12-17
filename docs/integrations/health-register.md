@@ -1,0 +1,68 @@
+# Integration health register
+
+The living register for every integration surface in Adrian's Mind OS. It answers one question honestly: **what evidence actually exists for each integration right now?**
+
+Source of truth (live): [`src/lib/mind/integration-health-register.ts`](../../src/lib/mind/integration-health-register.ts)
+Tests: [`src/lib/mind/integration-health-register.test.ts`](../../src/lib/mind/integration-health-register.test.ts)
+
+## Five sequential states
+
+| State | What it proves | What it does NOT prove |
+|---|---|---|
+| **implemented** | An adapter, route or MCP/client module exists in this repository at the listed paths. | That any account, key or endpoint exists. |
+| **configured** | Required server-side settings or a saved owner credential are present. | That the provider accepts the credential. |
+| **authenticated** | The provider accepted the credential at a recorded check (e.g. a verified identity or successful refresh), and no expiry/reconnect/revocation problem is recorded. | That a real operation ran. |
+| **tested** | An explicit test or bounded probe succeeded. | Continuous availability or permission for other resources. |
+| **operational** | A bounded real operation succeeded within the freshness window **and** authentication evidence still stands. | That unrelated operations on the same provider will succeed. |
+
+Rules enforced in code:
+
+- A level is only "proven" when its own evidence is present. Missing evidence is **unknown**, never assumed. Explicit negative evidence is **unproven**.
+- Higher levels are never inferred from lower ones. A saved authorization is not a successful operation. An implemented adapter is not a working connection.
+- A positive claim above an unproven or unknown lower level is downgraded to "unknown". Nothing skips a gap.
+- **operational** requires a `lastSuccessAt` timestamp inside the freshness window (default 24 h, never in the future). A stale success is reported as stale and does not count as operational today.
+- Notes are sanitized: control characters are replaced, authorization headers/cookies/Bearer tokens/`key=value` credentials and long high-entropy runs are redacted, and length is bounded. Register rows never carry tokens, ciphertexts, headers or environment values.
+
+## How to read a row
+
+Each row reports `reached` (highest sequentially proven state), `blockedAt` (first state that is not proven), a fixed summary and the next unproven state. Shared helper functions:
+
+- `integrationCatalogue()` — the fixed list of implemented integration surfaces with repo-relative evidence paths and optional docs.
+- `integrationHealthRow(entry, evidence, options)` — compute one row.
+- `buildIntegrationHealthRegister({ evidence, now, freshnessWindowMs })` — compute the whole register and counts; unknown ids are ignored.
+- `integrationAtLeast(row, level)` — true only when the row's proven state is at least `level`.
+- `evidenceFromGrantStatus(status, extra)` — map an existing OAuth status payload (`state`, `authorization`, `recovery`) to evidence without promoting a saved grant.
+- `mergeIntegrationEvidence(...fragments)` — combine evidence fragments; a negative result is never erased by a later positive claim.
+- `integrationHealthMarkdown(register)` — stable, secret-free table for diffs and reports.
+
+## Current catalogue coverage
+
+The catalogue is defined in code and includes every OAuth connector accepted by `connectors/store.ts` (notion, youtube, gmail, google_calendar, google_drive, slack, github, vercel), the Gmail fleet adapter, model providers (grok/xAI, gemini, openrouter, owner-saved custom providers, local Ollama runner), MCP surfaces (HTTP/command registry, built-in server, connected MCP), owner custom connections, the managed local browser worker and the OpenClaw loopback bridge.
+
+Model providers that exist only as out-of-repo consumers (for example the legacy Python `team/provider_router.py` routes) are intentionally **not** listed here; they are documented in `tools/integrations/catalog.json` and are not app-runtime integrations.
+
+## Repo-verified baseline (this branch)
+
+At the time of writing, tests, typecheck and the endpoint/security gates pass on the repository checkout. That evidence applies to the **implemented** and **tested (unit/integration fixtures)** levels only. Live provider accounts, OAuth client secrets, API keys, a paired browser worker and a local OpenClaw gateway are all outside this checkout, so authenticated/operational claims for real accounts are **unknown** until a runtime supplies that evidence. The register must never be edited to claim otherwise.
+
+## Self-diagnostics and unified capability view
+
+[`src/lib/mind/integration-self-diag.ts`](../../src/lib/mind/integration-self-diag.ts) composes the register with the existing evidence shapes — OAuth connection status, saved model-provider records with lifecycle restrictions, MCP registry entries, the managed browser worker and the local OpenClaw bridge — into one pure, read-only report:
+
+- `buildSelfDiagnosticReport(input)` returns `capabilities[]` (each with `usable`, a machine-readable `blockedReason`, its `health` reached level and its `nextEvidence`), the full health register, blocker counts and `anyOperational`.
+- `selfDiagnosticSummary(report)` returns one secret-free operator line.
+
+It performs no network calls and no writes. A saved but unverified MCP entry is `unverified`; a saved OAuth grant is usable only to open the connection flow and still reports `nextEvidence: "authenticated"` until provider evidence exists; an elapsed retry window no longer blocks; a recorded provider restriction or fresh `retryAt` does.
+
+Production callers wire the readers in through `collectSelfDiagnosticInput(ownerId, deps)` (each reader is independently optional and independently guarded, so a failing source contributes no evidence rather than poisoning the report) or through the owner-authenticated, read-only `integrationDiagnostics` server function (`src/lib/mind/integration-diagnostics-fns.ts`), which also lists any provider circuit currently pausing that owner. `GET /api/mind/mcp/servers?view=health` embeds a compact summary.
+
+Local filesystem OAuth records (`connectors/store.ts` `toPublic`) now populate the same honesty fields as the durable path: `scopes`, `expiresAt`, `scopeEvidence` (provider / requested / unknown) and a time-derived `authorization` (`saved` until the recorded expiry passes, then `expired` with a note that the stored token must be renewed). An unparseable expiry is never treated as expired, scope lists are bounded/deduplicated/control-character free, and `not_configured`/`not_connected` statuses never fabricate expiry evidence.
+
+See [resilience.md](resilience.md) for the circuit breaker and backoff behaviour that provider calls and catalogue discovery use.
+
+## Relationship to other docs
+
+- `docs/integrations/live-catalog-discovery.md` — discovery sources and the discoverable/connected/operational distinctions used by the marketplace.
+- `docs/integrations/openclaw-local.md` — the local OpenClaw bridge setup and limits.
+- `docs/GMAIL_MULTI_ACCOUNT.md` — Gmail mailbox and token-boundary rules.
+- `docs/verification/endpoint-security.md` — which HTTP routes and RPC exports exist and how they are guarded.

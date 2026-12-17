@@ -10,13 +10,19 @@ MANIFEST = ROOT / "team" / "manifest.json"
 
 
 def entrypoint_path(entrypoint):
-    if not entrypoint:
+    if not isinstance(entrypoint, str) or not entrypoint.strip():
         return None
     value = entrypoint.strip()
     value = re.sub(r"^(?:python3?|py)\s+", "", value)
     if value.startswith("./"):
         value = value[2:]
-    return ROOT / value
+    root_resolved = ROOT.resolve()
+    candidate = (root_resolved / value).resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError:
+        return None
+    return candidate
 
 
 def health():

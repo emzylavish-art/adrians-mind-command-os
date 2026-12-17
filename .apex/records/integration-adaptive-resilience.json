@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "objective": "Add adaptive retry/backoff and a circuit breaker for external integration calls, and wire them into existing public-catalog discovery and live-voice reconnect paths without duplicating existing rate limiters, provider lifecycle rules or failure envelopes.",
+  "constraints": "No dashboard, visual component, design token, migration or database schema changes. Do not modify Account 2 or Account 4 surfaces. Extend existing modules (provider-lifecycle.ts, connector-catalog.server.ts, voice-live/spam-guard.ts) instead of creating competing routing or rate-limit systems. Never auto-retry a paid or consequential operation; a circuit only delays explicit later attempts. Preserve all existing behaviour and tests.",
+  "sourceOfTruth": "Current repository state on arena/a710c6f7-adrians-mind-command-os branched from main 2c54800787c77fd1b374724963112afb7b71d56a: provider-lifecycle.ts, provider-call.ts, connector-catalog.server.ts, connector-catalog.server.test.ts, voice-live/spam-guard.ts, voice-live/live-session.ts, limits.ts, rate-limit.server.ts, failure-envelope.ts.",
+  "scope": "Integration reliability primitives: jittered adaptive backoff, Retry-After parsing, a process-local circuit breaker registry with half-open trials, and their adoption in the three public discovery calls and the live-voice reconnect delay.",
+  "acceptanceCriteria": [
+    "adaptiveBackoffMs grows exponentially with bounded symmetric jitter and never schedules a later attempt sooner than an earlier one; retryAfterDelayMs parses delta seconds and HTTP dates, bounds them, and returns null for unusable values.",
+    "CircuitRegistry opens after a configurable consecutive failure threshold for retryable statuses (429/5xx/transport), blocks attempts until the cooldown elapses, admits exactly one half-open trial, doubles cooldown on repeated failed trials up to a cap, honours a longer Retry-After, ignores non-retryable 4xx, and resets on success.",
+    "Public catalog discovery (Pipedream, APIs.guru, NPM search) uses the shared circuit registry only for real fetches, keeps serving cached/bundled fallback data when open, exposes the pause in the warning text, and lets tests inject an isolated registry.",
+    "Live-voice nextReconnectDelayMs keeps its existing monotonic contract and MAX_RECONNECT_ATTEMPTS=3 while adding bounded, injectable jitter.",
+    "Existing tests still pass, new tests pass, typecheck is clean and the APEX record matches the changed engineering files."
+  ],
+  "implementation": {
+    "summary": "Added src/lib/mind/integration-resilience.ts with adaptiveBackoffMs, retryAfterDelayMs, retryDelayMs, circuitDecision/circuitRecordSuccess/circuitRecordFailure, CircuitRegistry (admit/success/failure/snapshot/describe/reset), circuitFailureStatus, httpStatusFromMessage, a shared process-local registry, and thin delegates to provider-lifecycle providerRestriction/providerRetryAt. Wired the registry into readLiveComponentCatalog, readLiveApiDirectory and searchPublicNpmIntegrations using injected fetch or the shared registry for real fetch, preserving cached/bundled fallback paths and adding an honest paused warning. Refactored live-voice nextReconnectDelayMs onto adaptiveBackoffMs with non-overlapping jittered ranges (400/800/1600 ms) and injectable rng. Added tests for backoff bounds, Retry-After parsing, circuit states, fallback behaviour, per-source isolation and voice jitter.",
+    "files": [
+      "src/lib/mind/integration-resilience.ts",
+      "src/lib/mind/integration-resilience.test.ts",
+      "src/lib/mind/connector-catalog.server.ts",
+      "src/lib/mind/voice-live/spam-guard.ts",
+      "src/lib/mind/voice-live/spam-guard.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/integration-resilience.test.ts -> 14 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/voice-live/spam-guard.test.ts src/lib/mind/voice-live/live-session.test.ts src/lib/mind/connector-catalog.server.test.ts src/lib/mind/integration-resilience.test.ts -> 33 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/c5-provider-recovery.test.ts src/lib/mind/provider-lifecycle.test.ts src/lib/mind/provider-call.test.ts -> 21 pass, 0 fail",
+    "node scripts/security/endpoint-inventory.test.mjs -> 4 pass, 0 fail; node scripts/test-inventory.test.mjs -> 2 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The shared circuit registry is per-process state, so separate serverless instances do not share circuit state and a cold start begins closed; this is deliberate (a transient operational fact, not persisted state). Catalog fallback for an injected fetch returns a fresh checkedAt timestamp with bundled content, matching its previous behaviour. No live provider accounts or upstream outages were exercised; all behaviour is verified with synthetic fetches."
+}

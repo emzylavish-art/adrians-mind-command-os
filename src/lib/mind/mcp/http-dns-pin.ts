@@ -1,6 +1,6 @@
 /**
  * DNS resolve + pin for external HTTP MCP servers.
- * Refuse if ANY resolved address is private/loopback/link-local/ULA/metadata;
+ * Refuse if ANY resolved address is private, reserved, documentation, loopback, link-local, ULA or metadata;
  * pin the TCP connection to a validated public IP so a later DNS answer cannot
  * swap in a private target (DNS rebinding).
  */
@@ -10,30 +10,72 @@ import https from "node:https";
 import { Readable } from "node:stream";
 
 
-/** Hostnames that are always local by design (http allowed). */
+/** Hostnames that must never be reached from a hosted browser/MCP client. */
 export function isLocalHostname(host: string): boolean {
-  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  const normalized = host.toLowerCase().replace(/\.$/, "");
+  if (normalized.includes(":")) return false; // IPv6 literals are classified by isPrivateAddressLiteral.
+  return normalized === "localhost"
+    || normalized === "127.0.0.1"
+    || normalized.endsWith(".localhost")
+    || normalized.endsWith(".local")
+    || normalized.endsWith(".internal")
+    || normalized.endsWith(".test")
+    || normalized.endsWith(".invalid")
+    || normalized.endsWith(".home.arpa")
+    || normalized.endsWith(".lan")
+    || !normalized.includes(".");
 }
 
 /**
  * True for private, loopback, link-local, CGNAT, unspecified, multicast and
  * IPv4-mapped literals. Hostnames that are not IP literals return false.
  */
+function ipv6Words(host: string): number[] | null {
+  let source = host.toLowerCase();
+  const dotted = /(\d{1,3}(?:\.\d{1,3}){3})$/.exec(source);
+  if (dotted) {
+    const octets = dotted[1].split(".").map(Number);
+    if (octets.some(value => !Number.isInteger(value) || value < 0 || value > 255)) return null;
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    source = source.slice(0, dotted.index) + high + ":" + low;
+  }
+  const halves = source.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - left.length - right.length;
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) return null;
+  const parts = [...left, ...Array(missing).fill("0"), ...right];
+  if (parts.length !== 8) return null;
+  const words = parts.map(part => /^[0-9a-f]{1,4}$/.test(part) ? Number.parseInt(part, 16) : Number.NaN);
+  return words.every(Number.isFinite) ? words : null;
+}
+
 export function isPrivateAddressLiteral(hostname: string): boolean {
   let host = hostname.toLowerCase();
   if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    const [a, b, c] = [Number(v4[1]), Number(v4[2]), Number(v4[3])];
     return (
       a === 0 || a === 10 || a === 127 || a >= 224 ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
+      (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) ||
+      (a === 198 && ((b >= 18 && b <= 19) || (b === 51 && c === 100))) ||
+      (a === 203 && b === 0 && c === 113) ||
       (a === 100 && b >= 64 && b <= 127)
     );
   }
   if (!host.includes(":")) return false;
+  const nat64Dotted = /^64:ff9b::(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(host)
+    ?? /^64:ff9b:(?:0{1,4}:){4}(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(host);
+  if (nat64Dotted) {
+    const octets = nat64Dotted[1]!.split(".").map(Number);
+    if (octets.length !== 4 || octets.some(octet => !Number.isInteger(octet) || octet < 0 || octet > 255)) return true;
+    return isPrivateAddressLiteral(octets.join("."));
+  }
   if (host === "::" || host === "::1") return true;
   const mapped = /^::ffff:(.+)$/.exec(host);
   if (mapped) {
@@ -46,7 +88,36 @@ export function isPrivateAddressLiteral(hostname: string): boolean {
     }
     return true;
   }
-  return /^(fc|fd|fe[89ab]|ff)/.test(host);
+  const words = ipv6Words(host);
+  if (!words) return true;
+  // Unspecified (::) and loopback (::1) in any compressed or expanded form.
+  if (words.slice(0, 7).every(word => word === 0) && (words[7] === 0 || words[7] === 1)) return true;
+  // IPv4-mapped (::ffff:a.b.c.d / 0:0:0:0:0:ffff:xxxx:xxxx) and deprecated IPv4-compatible (::a.b.c.d).
+  if (words.slice(0, 5).every(word => word === 0) && (words[5] === 0xffff || words[5] === 0)) {
+    const embeddedIPv4 = [
+      words[6] >> 8, words[6] & 0xff, words[7] >> 8, words[7] & 0xff,
+    ].join(".");
+    return isPrivateAddressLiteral(embeddedIPv4);
+  }
+  // NAT64 well-known prefix (64:ff9b::/96) and local-use (64:ff9b:1::/48).
+  if (words[0] === 0x64 && words[1] === 0xff9b) {
+    if (words[2] === 1) return true;
+    if (words.slice(2, 6).every(word => word === 0)) {
+      const embeddedIPv4 = [
+        words[6] >> 8, words[6] & 0xff, words[7] >> 8, words[7] & 0xff,
+      ].join(".");
+      return isPrivateAddressLiteral(embeddedIPv4);
+    }
+  }
+  // ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8), discard (100::/64),
+  // 6to4 (2002::/16), Teredo/BMW/ORCHID/documentation (2001:0::, 2001:2::, 2001:10::, 2001:20::, 2001:db8::).
+  if ((words[0] & 0xfe00) === 0xfc00) return true;
+  if ((words[0] & 0xffc0) === 0xfe80) return true;
+  if ((words[0] & 0xff00) === 0xff00) return true;
+  if (words[0] === 0x0100 && words.slice(1, 4).every(word => word === 0)) return true;
+  if (words[0] === 0x2002) return true;
+  if (words[0] === 0x2001 && [0x0, 0x2, 0x10, 0x20, 0x0db8].includes(words[1]!)) return true;
+  return false;
 }
 
 

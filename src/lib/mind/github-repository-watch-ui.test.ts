@@ -19,11 +19,16 @@ test("OpenClaw BotBuilder integration never asks the browser for the Gateway's o
   const ui = readFileSync(new URL("../../components/mind/openclaw-local-agent.tsx", import.meta.url), "utf8");
   const bridge = readFileSync(new URL("../../../scripts/openclaw-local-bridge.mjs", import.meta.url), "utf8");
   const bot = readFileSync(new URL("../../components/mind/bot-builder.tsx", import.meta.url), "utf8");
+  const launcher = readFileSync(new URL("../../../scripts/openclaw/start-bridge.mjs", import.meta.url), "utf8");
   assert.match(bot, /OpenClawLocalAgent/);
   assert.match(ui, /http:\/\/127\.0\.0\.1:18790/);
   assert.match(ui, /\/health/);
   assert.match(ui, /\/research/);
   assert.doesNotMatch(ui, /OPENCLAW_GATEWAY_TOKEN|localStorage|sessionStorage/);
+  assert.match(launcher, /stdin\.setRawMode\(true\)/);
+  assert.match(launcher, /OPENCLAW_GATEWAY_TOKEN: supplied/);
+  assert.doesNotMatch(launcher, /process\.stdout\.write\([^)]*supplied/);
+  assert.match(ui, /openclaw:bridge:secure/);
   assert.match(ui, /x-mind-expected-owner/);
   assert.match(ui, /Save analysis to Research Library/);
   assert.match(ui, /analysisSources/);
@@ -47,4 +52,27 @@ test("OpenClaw BotBuilder integration never asks the browser for the Gateway's o
   assert.match(bridge, /const ORIGINS = new Set/);
   assert.doesNotMatch(bridge, /Access-Control-Allow-Origin.*\*/i);
   assert.doesNotMatch(bridge, /0\.0\.0\.0|::/);
+});
+
+test("OpenClaw local bridge reports stable error codes and process-local counters without secrets", () => {
+  const bridge = readFileSync(new URL("../../../scripts/openclaw-local-bridge.mjs", import.meta.url), "utf8");
+  assert.match(bridge, /const ERR = \{/);
+  for (const code of [
+    "origin_not_allowed",
+    "gateway_token_not_configured",
+    "rate_limited",
+    "repository_invalid",
+    "task_invalid",
+    "gateway_unreachable",
+    "gateway_http_error",
+    "gateway_timeout",
+  ]) {
+    assert.ok(bridge.includes(code), `missing code ${code}`);
+  }
+  assert.match(bridge, /const metrics = \{/);
+  assert.match(bridge, /researchSucceeded/);
+  assert.match(bridge, /gatewayFailures/);
+  // Counters are exported only as integers; no token or request body is counted.
+  assert.equal(/metrics\.[a-zA-Z]+ \+= (?!1)/.test(bridge), false);
+  assert.equal(/code: "ok", metrics: \{ \.\.\.metrics \}/.test(bridge), true);
 });

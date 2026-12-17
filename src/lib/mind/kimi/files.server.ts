@@ -1,5 +1,5 @@
 import { readBearerToken } from "../../auth/bearer.ts";
-import { sessionErrorStatus } from "../../auth/session-resolution.ts";
+import { sessionErrorStatus, SessionResolutionError } from "../../auth/session-resolution.ts";
 import { readJsonObjectBody } from "../request-body.ts";
 import { runHostedFileOperation } from "./hosted-files.server.ts";
 import { managedBuildBinding, isManagedBuildAgent, managedBuildReady, managedBuildCwd } from "./managed-build-authority.ts";
@@ -8,6 +8,7 @@ import { getSql } from "../../db.ts";
 import { requireUserId } from "../../auth/verify.server";
 import { assertSameOrigin } from "../connectors/oauth-csrf";
 import { haltIsOn } from "../halt.server";
+import { recordPermissionCenterEvent } from "../permission-center.server.ts";
 import { enqueueJob, listJobEvents, onlineAgents, readJob } from "../pc-pairing/coordination.server.ts";
 
 const MAX_CWD = 500;
@@ -34,7 +35,10 @@ export async function handleKimiFiles(request: Request): Promise<Response> {
     if (request.method === "POST") {
       const origin = assertSameOrigin(request);
       if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
-      if (await haltIsOn(ownerId)) return json({ ok: false, error: "Emergency stop is on. No file operation was queued." }, 403);
+      if (await haltIsOn(ownerId)) {
+        await recordPermissionCenterEvent(ownerId, { requester: "build-files", action: "file_write", target: "halted-request", kind: "refused", actor: "system", status: "denied", emergencyStopOn: true, detail: "Emergency stop is on. No file operation was queued." });
+        return json({ ok: false, error: "Emergency stop is on. No file operation was queued." }, 403);
+      }
       const parsed = await readJsonObjectBody(request, 1_572_864);
       if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
       const body = parsed.body as { operation?: unknown; cwd?: unknown; path?: unknown; content?: unknown; to?: unknown; query?: unknown; confirm?: unknown; expectedContent?: unknown; expectedMissing?: unknown; expectedRevision?: unknown; workspace?: unknown; action?: unknown; expectedSnapshot?: unknown; cursor?: unknown; directory?: unknown; projectId?: unknown; expectedOwnerId?: unknown };
@@ -52,6 +56,21 @@ export async function handleKimiFiles(request: Request): Promise<Response> {
         if (body.cwd && requested !== "hosted") return json({ ok: false, error: "Reconnect the PC that owns this workspace path." }, 409);
         const response = await runHostedFileOperation(body, ownerId);
         response.headers.set("X-Mind-Workspace", "hosted");
+        const op = typeof body.operation === "string" ? body.operation : "";
+        if (op === "read" || op === "write" || op === "delete") {
+          const permAction = op === "read" ? "file_read" : op === "write" ? "file_write" : "file_delete";
+          const target = typeof body.path === "string" ? body.path : "";
+          await recordPermissionCenterEvent(ownerId, {
+            requester: "build-files",
+            action: permAction,
+            target,
+            kind: response.ok ? "executed" : "refused",
+            actor: response.ok ? "owner" : "system",
+            status: response.ok ? "approved" : "denied",
+            emergencyStopOn: false,
+            detail: response.ok ? `Hosted ${permAction} executed for ${target}.` : `Hosted ${permAction} refused or failed (HTTP ${response.status}).`,
+          });
+        }
         return response;
       }
       if (body.projectId != null && ownerId !== "dev-user") {
@@ -92,6 +111,7 @@ export async function handleKimiFiles(request: Request): Promise<Response> {
     return json({ ok: false, error: "Method not allowed." }, 405);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
-    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+    const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
   }
 }

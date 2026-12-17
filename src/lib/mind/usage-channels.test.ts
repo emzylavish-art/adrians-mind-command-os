@@ -101,6 +101,22 @@ function buildHandlerFixture() {
     "../../auth/verify.server": { requireUserId: async () => owner },
     "../connectors/oauth-csrf": { assertSameOrigin: () => ({ ok: true }) },
     "../halt.server": { haltIsOn: async () => false },
+    "../ai-hub-policy.server.ts": {
+      resolveAiHubBuildTarget: async () => ({
+        providerId: "grok",
+        label: "Grok (xAI)",
+        model: "grok-4.20-0309-non-reasoning",
+        baseUrl: "https://api.x.ai/v1",
+        apiKey: "fixture-key",
+        available: true,
+        status: "connected",
+        reason: "Fixture provider connected through AI Hub.",
+        routerChecked: true,
+      }),
+    },
+    "../permission-center.server.ts": {
+      recordPermissionCenterEvent: async () => {},
+    },
     "../pc-pairing/coordination.server.ts": { enqueueJob: () => { queuedCalls++; return job; }, listJobEvents: () => [], onlineAgents: () => paired ? [{ id: "pc-a", label: "Fixture" }] : [], readJob: () => job },
     "node:fs": { readFileSync: () => "fixture source" }, "node:path": { join },
     "./hosted/acp-client.ts": { adrianBuildCommand: () => "fixture.mjs", adrianHostedWorkspace: () => "/fixture", closeHostedCodingSession: () => true, packageLabel: () => "fixture", resolveBuildWorkspace: () => "/fixture",

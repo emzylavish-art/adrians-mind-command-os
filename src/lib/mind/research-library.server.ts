@@ -31,8 +31,10 @@ export async function listResearchReports(owner: string, input: { query?: string
 }
 export async function saveResearchReport(owner: string, input: { question: string; result: ResearchResult; reportId?: string; expectedRevision?: number; tags?: string[]; projectId?: string | null }, db?: Sql) {
   const sql = await database(db);
+  if (!owner.trim()) throw new Error("Sign in is required.");
   if (!sql.transaction) throw new Error("Atomic research storage is unavailable.");
   if (!input.question.trim() || input.question.length > 300 || JSON.stringify(input.result).length > 200_000) throw new Error("The research report exceeds its storage limits.");
+  if (input.reportId && (!Number.isSafeInteger(input.expectedRevision) || (input.expectedRevision ?? 0) < 1)) throw new Error("A current report revision is required.");
   const reportId = input.reportId ?? randomUUID();
   const tags = [...new Set((input.tags ?? []).filter((item) => typeof item === "string").map((item) => item.trim().slice(0, 40)).filter(Boolean))].slice(0, 12);
   return sql.transaction(async (tx) => {

@@ -2,17 +2,20 @@
 
 Implements `docs/voice-cloning/local-endpoint.md`.
 
-**Do not download the legacy Qwen text-orchestrator model (~18 GB) or cloning weights on the agent box.** The Qwen text model used by Ollama is not Qwen3-TTS; they are separate workloads.
+**Do not download TTS or cloning weights on the agent box.** Install optional models only on the dedicated voice host.
 
-Research and benchmark decision record: [docs/voice/model-evaluation.md](../../docs/voice/model-evaluation.md). The candidate catalogue is read-only and does not select or download models. No comparative winner has been established.
+Research pick (2026-11-03): `/workspace/research/voice-cloning-models-2026-11.md`
 
 | Rank | Backend env | Model | License | VRAM | Download (approx) | Watermark |
 |------|-------------|-------|---------|------|-------------------|-----------|
-| Current default (provisional) | `chatterbox` | Chatterbox (Resemble AI) | MIT stated in current server docs; closure pending | Not measured | ~3.2 GB (server-doc estimate) | **PerTh** (on) |
-| Existing secondary (unbenchmarked) | `cosyvoice3` | Fun-CosyVoice3-0.5B-2512 | Apache-2.0 model-card metadata; dependency closure pending | Not measured | ~9.7 GB (server-doc estimate) | none built-in |
+| 1 (default) | `auto` | Qwen3-TTS (0.6B CustomVoice + Base) | Apache-2.0 | GPU dependent | downloaded on voice host | none built-in |
+| fallback | `kokoro` | Kokoro-82M | Apache-2.0 | low | downloaded on voice host | none built-in |
+| legacy optional | `chatterbox` | Chatterbox (Resemble AI) | MIT / MIT | ~4 GB | ~3.2 GB | PerTh (on) |
+| 2 | `cosyvoice3` | Fun-CosyVoice3-0.5B | Apache-2.0 | ~8 GB | ~9.7 GB (`FunAudioLLM/Fun-CosyVoice3-0.5B-2512`) | none built-in |
+| CPU candidate | `pocket-tts` | Kyutai Pocket TTS (100M) | MIT | CPU; ~2 GB RAM | downloaded on voice host | none built-in |
 | test | `mock` | Deterministic tone | n/a | n/a | 0 | off |
 
-## Setup on Zack's PC
+## Setup on the dedicated voice host
 
 ```bash
 cd tools/voice-clone-server
@@ -21,7 +24,7 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### Chatterbox (current compatibility default; provisional, not a benchmark winner)
+### Legacy Chatterbox (optional)
 
 ```bash
 # Install the Chatterbox / Resemble package for your CUDA/CPU stack (see ResembleAI/chatterbox).
@@ -33,19 +36,59 @@ export VOICE_CLONE_BACKEND=chatterbox
 uvicorn app:app --host 127.0.0.1 --port 7860
 ```
 
-Zero-shot from ~5–10 s of reference audio. Synthesized audio carries the **PerTh** perceptual watermark — the Studio surfaces this in the provider banner.
+Legacy optional engine only. It is not the default; the implementation remains a scaffold and is not accepted for production.
 
-### Fun-CosyVoice3-0.5B-2512 (existing secondary adapter; unbenchmarked)
+### Fun-CosyVoice3-0.5B (optional local engine)
+
+CosyVoice3 has a working adapter in `backends/cosyvoice3.py`. It uses the upstream `CosyVoice3` model class, saves approved reference samples in a private per-engine directory, and calls the upstream `inference_cross_lingual` API. A default `/speak` voice is disabled until an authorised default reference WAV is configured.
+
+Install on the dedicated voice host only. Keep the upstream package and model weights local:
 
 ```bash
-# Follow FunAudioLLM CosyVoice install docs (torch, matching CUDA wheels).
-# Weights (~9.7 GB): FunAudioLLM/Fun-CosyVoice3-0.5B-2512
-# Official FastAPI server may be used instead of this wrapper; keep the same /health /voices /tts /voices/{id} contract if you proxy it.
+git clone --recursive https://github.com/FunAudioLLM/CosyVoice.git /opt/CosyVoice
+python3.10 -m venv .venv-cosyvoice3
+source .venv-cosyvoice3/bin/activate
+pip install -r /opt/CosyVoice/requirements.txt
+export PYTHONPATH="/opt/CosyVoice:${PYTHONPATH:-}"
+python - <<'PY'
+from huggingface_hub import snapshot_download
+snapshot_download(
+    repo_id="FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
+    local_dir="/var/lib/adrian-voice-models/Fun-CosyVoice3-0.5B-2512",
+)
+PY
 export VOICE_CLONE_BACKEND=cosyvoice3
+export VOICE_CLONE_COSYVOICE_AUTO_LOAD=1
+export VOICE_CLONE_COSYVOICE_MODEL_DIR=/var/lib/adrian-voice-models/Fun-CosyVoice3-0.5B-2512
+export VOICE_CLONE_DATA_DIR=/var/lib/adrian-voice-clone
+export VOICE_CLONE_DEFAULT_REFERENCE_WAV=/var/lib/adrian-voice-clone/authorised-default.wav
+export VOICE_CLONE_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 uvicorn app:app --host 127.0.0.1 --port 7860
 ```
 
-Supports save/delete speaker profiles (`add_zero_shot_spk` / `save_spkinfo` in upstream).
+Use only a reference recording you own or have explicit permission to use. The default Speak path requires the configured reference file to exist; saved Studio profiles use their own reference samples. WAV is the supported synthesis format for this adapter. The adapter refuses to download weights automatically when the configured model directory is missing. Its contract tests use a fake model; real GPU loading and human listening acceptance remain host-side tasks.
+
+### Pocket TTS (optional CPU-first candidate)
+
+Pocket TTS has an opt-in adapter in `backends/pocket_tts.py`. It supports the built-in `alba`/`marius` voices, consented reference-audio profiles, persisted voice states, WAV output and MP3 output when ffmpeg is installed. It is a lightweight CPU candidate, **not** the selected premium default; no human listening acceptance has been recorded.
+
+Install only on the dedicated voice host. On Linux, install CPU-only PyTorch first so pip does not select a CUDA wheel:
+
+```bash
+python3.12 -m venv .venv-pocket
+source .venv-pocket/bin/activate
+pip install -r requirements.txt
+pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.5"
+pip install -r requirements-pocket-tts.txt
+export VOICE_CLONE_BACKEND=pocket-tts
+export VOICE_CLONE_POCKET_AUTO_LOAD=1
+export VOICE_CLONE_POCKET_DEFAULT_VOICE=alba
+export VOICE_CLONE_DATA_DIR=/var/lib/adrian-voice-clone
+export VOICE_CLONE_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app:app --host 127.0.0.1 --port 7860
+```
+
+The model is loaded only when `VOICE_CLONE_POCKET_AUTO_LOAD=1` is set on the voice host. Do not install its model weights on the agent box. The adapter reports `clone_ready=false` if the loaded checkpoint does not include voice-cloning weights. Use only recordings you own or have explicit permission to use. The backend stores the reference WAV and exported `.safetensors` state in a private per-engine directory. Human listening tests and CPU latency measurements remain required before changing the default backend.
 
 ### Mock (Studio e2e only — mock-verified, not a real clone)
 
@@ -59,14 +102,68 @@ uvicorn app:app --host 127.0.0.1 --port 7860
 ```bash
 export VOICE_CLONE_PROVIDER=local
 export VOICE_CLONE_LOCAL_URL=http://127.0.0.1:7860
-export VOICE_QWEN_URL=http://127.0.0.1:11434   # legacy Qwen text/Ollama orchestrator; not Qwen3-TTS
+export VOICE_QWEN_URL=http://127.0.0.1:11434   # Qwen / Ollama orchestrator — install later
 ```
 
-## Qwen text orchestrator versus Qwen3-TTS
+## Qwen orchestrator
 
-The legacy Qwen (~18 GB) item is a **text model** for the Ollama orchestrator and is the last local setup step. It is not the Qwen3-TTS speech model. Qwen3-TTS 0.6B Base is a separate TTS research candidate; it has no Adrian's Mind runtime adapter and must not be inferred to be installed because the text orchestrator is available.
+Qwen (~18 GB) is the **last** step on Zack's PC. Reuse the existing Orchestrator/Ollama conductor in `src/lib/mind/voice/`. Studio TTS for cloned voices goes through this engine's `POST /tts`. An MCP server wrapping the contract is **future docs only**.
 
-Studio TTS for cloned voices goes through this server's `POST /tts` contract. A dedicated MCP wrapper for this voice server is not implemented by this README; the broader OS MCP connector registry is a separate integration.
+## Security
+
+Bind `127.0.0.1` only. App rejects non-loopback URLs unless `VOICE_CLONE_ALLOW_REMOTE=1`.
+
+
+## VoxCPM2 (optional recommended local Speak backend)
+
+VoxCPM2 is available as an **opt-in** backend. It is not made the default and has not been accepted through human listening tests in this repository. It supports reference-audio cloning and voice design. Its official package requires Python 3.10–3.12, PyTorch 2.5+, and CUDA 12+ for the supported GPU path; the 2B model is about 5 GB on disk and typically needs around 8 GB VRAM.
+
+Install on the dedicated voice host only:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-voxcpm2.txt
+export VOICE_CLONE_BACKEND=voxcpm2
+export VOICE_CLONE_DATA_DIR=/var/lib/adrian-voice-clone
+export VOICE_CLONE_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app:app --host 127.0.0.1 --port 7860
+```
+
+The backend persists authorized reference samples under `VOICE_CLONE_DATA_DIR`. For the main Speak button, `POST /speak` uses `VOICE_CLONE_DEFAULT_REFERENCE_WAV` when configured, otherwise VoxCPM2's voice-design/default mode; an optional `VOICE_CLONE_DEFAULT_VOICE_DESCRIPTION` can shape that default voice. The existing Studio routes `/voices`, `/tts`, and `/voices/{id}` support saved reference profiles. Output is WAV; MP3 export is not implemented in this adapter.
+
+### Service authentication and deployment
+
+Every route, including `/health`, requires `Authorization: Bearer <VOICE_CLONE_API_TOKEN>`. Set the **same 32+ character token** in the app host and voice host. Put the voice service behind a TLS reverse proxy and keep Uvicorn bound to loopback. The app refuses remote HTTP URLs; remote VPS endpoints must use HTTPS and `VOICE_CLONE_ALLOW_REMOTE=1`. Never put the token in browser code, client storage, screenshots, logs, or a repository.
+
+The local HTTP adapter reports unavailable until the token and health endpoint both pass. Mock mode is for contract tests only and is not evidence of real voice output.
+
+
+## Qwen3-TTS primary + Kokoro fallback (current implementation)
+
+The default backend is now `auto`: Qwen3-TTS handles default Speak and consented reference-voice profiles; Kokoro-82M is a lightweight fallback for default Speak only. A saved cloned profile never falls back to a different speaker. The service does not auto-download weights during import, CI or an unconfigured launch.
+
+Dedicated voice host setup (Python 3.12 recommended):
+
+```bash
+cd tools/voice-clone-server
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-qwen3.txt
+pip install -r requirements-kokoro.txt
+export VOICE_CLONE_BACKEND=auto
+export VOICE_CLONE_AUTO_LOAD=1
+export VOICE_CLONE_QWEN_CUSTOM_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+export VOICE_CLONE_QWEN_BASE_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-Base
+export VOICE_CLONE_KOKORO_LANGUAGE=a
+export VOICE_CLONE_KOKORO_VOICE=af_heart
+export VOICE_CLONE_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app:app --host 127.0.0.1 --port 7860
+```
+
+For Qwen3-TTS, the 0.6B CustomVoice model is used for default speech and the 0.6B Base model is loaded lazily for reference-voice cloning. Set local model paths in the model environment variables when pre-downloaded. Kokoro uses its 82M English pipeline and the `af_heart` voice by default. Install `espeak-ng` on Linux for phonemization support. Both engines are optional; no model is silently substituted for a saved cloned profile.
+
+`POST /speak` includes `X-Voice-Engine: qwen3-tts|kokoro` so the app can record whether fallback occurred. The fallback only occurs before an audio response is returned. The service remains authenticated on every route, including health. For remote VPS deployment use HTTPS and explicit `VOICE_CLONE_ALLOW_REMOTE=1` on the app host.
 
 ## Deployment and security
 

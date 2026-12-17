@@ -45,6 +45,17 @@ PROVIDERS = {
 }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never forward provider bearer keys to a redirect destination."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_url(request, timeout):
+    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
+
+
 class ProviderError(RuntimeError):
     """Safe provider error that does not include secrets or response bodies."""
 
@@ -169,7 +180,7 @@ def generate(provider, messages, *, model=None, timeout=60, stream=False):
         headers=headers, method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=int(timeout)) as response:
+        with _open_url(request, timeout=int(timeout)) as response:
             body = response.read(2_000_001)
             request_id = response.headers.get("x-request-id") or response.headers.get("request-id")
             if not isinstance(request_id, str) or len(request_id) > 300:

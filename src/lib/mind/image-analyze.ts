@@ -35,11 +35,13 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
   try {
     response = await input.fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
+      redirect: "error",
       headers: { authorization: `Bearer ${input.visionKey}`, "content-type": "application/json" },
       body: JSON.stringify({
         model: IMAGE_ANALYSIS_MODEL,
         messages: [{ role: "user", content: [{ type: "text", text: "Describe this image." }, { type: "image_url", image_url: { url: `data:${mime};base64,${input.imageBase64}` } }] }],
       }),
+      signal: AbortSignal.timeout(30_000),
     });
   } catch {
     return { ok: false, analyzed: false, provider: "openai", text: "", error: "The vision provider could not be reached. Nothing was invented." };

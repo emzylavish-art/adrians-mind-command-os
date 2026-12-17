@@ -4,8 +4,19 @@ import { stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import { createPaletteIndexBuilder, queryPaletteIndex, type PaletteData } from "./palette.ts";
+import { NEXUS_WORLDS } from "./dashboard/nexus-data.ts";
 
 const empty = (): PaletteData => ({ projects: [], chats: [], memories: [], files: [], agents: [], runs: [] });
+
+test("Spotlight indexes all Command Nexus worlds as dashboard destinations", () => {
+  const index = createPaletteIndexBuilder()(empty());
+  const worldHits = queryPaletteIndex(index, "").filter(hit => hit.meta === "Dashboard world");
+  assert.deepEqual(worldHits.map(hit => hit.ref).sort(), NEXUS_WORLDS.map(world => world.id).sort());
+  const trading = queryPaletteIndex(index, "trading").find(hit => hit.meta === "Dashboard world");
+  assert.equal(trading?.label, "Trading");
+  assert.equal(trading?.view, "dashboard");
+  assert.equal(trading?.ref, "trading");
+});
 
 test("AA125 a large corpus reuses normalized message data across queries and unrelated collection changes", () => {
   let contentReads = 0;
@@ -66,7 +77,7 @@ test("AA120/121/122 indexed queries preserve phrases, independent terms, exact t
 test("AA125 the actual CommandApp memo boundary reuses its index when only the query changes", () => {
   const source = readFileSync(new URL("../../components/mind/command-app.tsx", import.meta.url), "utf8");
   const start = source.indexOf("  const buildPaletteIndex = useMemo");
-  const end = source.indexOf("\n  type ChromeMenu", start);
+  const end = source.indexOf("\n  function openPaletteHit", start);
   assert.ok(start >= 0 && end > start);
   const compiled = stripTypeScriptTypes(`function render() { ${source.slice(start, end)}; return { hits, paletteIndex: paletteSearchIndex }; }`);
   const slots: Array<{ deps: unknown[]; value: unknown }> = [];

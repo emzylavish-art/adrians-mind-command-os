@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { localDataPath } from "../../local-data.ts";
@@ -75,9 +75,19 @@ function emptyStore(): PairingStore {
   return { codes: [], devices: [], reports: [], usedNonces: [], handshakeAttempts: [] };
 }
 
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 export function readPairingStore(): PairingStore {
   try {
-    const raw = readFileSync(storePath(), "utf8");
+    const target = storePath();
+    if (isSymlink(target)) return emptyStore();
+    const raw = readFileSync(target, "utf8");
     const parsed = JSON.parse(raw) as Partial<PairingStore>;
     return {
       codes: Array.isArray(parsed.codes) ? parsed.codes : [],
@@ -92,11 +102,17 @@ export function readPairingStore(): PairingStore {
 }
 
 export function writePairingStore(store: PairingStore) {
-  mkdirSync(directory, { recursive: true });
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
   const target = storePath();
+  if (isSymlink(target)) throw new Error("Refusing to write pairing store through a symbolic link.");
   const tmp = join(directory, `store.${randomBytes(6).toString("hex")}.tmp`);
-  writeFileSync(tmp, JSON.stringify(store, null, 2));
-  renameSync(tmp, target);
+  try {
+    writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600, flag: "wx" });
+    renameSync(tmp, target);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
 }
 
 export function newId(prefix: string): string {

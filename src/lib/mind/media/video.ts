@@ -52,6 +52,7 @@ export async function startOwnerVideo(
   try {
     response = await fetchImpl(VIDEO_START_URL, {
       method: "POST",
+      redirect: "error",
       signal: AbortSignal.timeout(30_000),
       headers: {
         authorization: `Bearer ${apiKey}`,
@@ -102,6 +103,7 @@ export async function readOwnerVideo(
   let response: Response;
   try {
     response = await fetchImpl(`https://api.x.ai/v1/videos/${encodeURIComponent(requestId)}`, {
+      redirect: "error",
       headers: { authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(20_000),
     });

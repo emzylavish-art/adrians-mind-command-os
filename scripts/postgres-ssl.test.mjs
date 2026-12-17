@@ -11,6 +11,9 @@ test("shared Supabase Postgres options pin the CA and require certificate valida
   assert.equal(config.connectionString, "postgres://user:pass@db.example.test/app");
   assert.equal(config.ssl.ca, SUPABASE_ROOT_2021_CA);
   assert.equal(config.ssl.rejectUnauthorized, true);
+  assert.equal(config.max, 3);
+  assert.equal(config.idleTimeoutMillis, 10_000);
+  assert.equal(config.connectionTimeoutMillis, 5_000);
   assert.match(config.ssl.ca, /^-----BEGIN CERTIFICATE-----/);
   assert.match(config.ssl.ca, /-----END CERTIFICATE-----$/);
 });

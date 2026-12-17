@@ -29,7 +29,7 @@ export async function runAuthorizedSavedRead(owner:string,action:SavedReadIntent
  try{
   const {readHaltState}=await import("./halt.server.ts");
   const allowed=async()=>!signal?.aborted&&await readHaltState(owner)==="off";
-  if(!owner||!await allowed())return fail("Execution is stopped or unavailable.");
+  if(!owner.trim()||!await allowed())return fail("Execution is stopped or unavailable.");
   const {allowSharedMindRequest}=await import("./rate-limit.server.ts");
   if(!await allowSharedMindRequest("saved-connector-read",owner,8))return fail("Too many connector requests. Try again shortly.");
   const {databaseConfigured}=await import("./mcp/registry-store.ts");

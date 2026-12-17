@@ -148,6 +148,7 @@ export function relayModelStream(input: {
         dispatched = true;
         const res = await fetchImpl(input.url ?? PROVIDER_URL, {
           method: "POST",
+          redirect: "error",
           signal: linked.signal,
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${input.apiKey}` },
           body: JSON.stringify(buildRelayModelBody(input.model, input.messages, input.params ?? {})),

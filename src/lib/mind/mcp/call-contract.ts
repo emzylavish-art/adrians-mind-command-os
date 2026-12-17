@@ -1,3 +1,5 @@
+import { normalizeImageDataUrl } from "../media/data-url.ts";
+
 /**
  * Additive MCP call contract.
  *
@@ -94,6 +96,21 @@ export function toJsonValue(value: unknown, secret = "", depth = 0): JsonValue |
 const CONTENT_FIELDS = ["text", "data", "mimeType", "uri", "name", "blob"] as const;
 
 export function toContentPart(value: unknown, secret = ""): McpContentPart | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.type === "image") {
+    if (typeof raw.data !== "string" || typeof raw.mimeType !== "string" ||
+        !["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"].includes(raw.mimeType.toLowerCase()) ||
+        raw.data.length > 1_800_000 || (secret && raw.data.includes(secret))) return null;
+    const normalized = normalizeImageDataUrl(`data:${raw.mimeType};base64,${raw.data}`);
+    if (!normalized) return null;
+    const comma = normalized.indexOf(",");
+    return {
+      type: "image",
+      mimeType: normalized.slice(5, normalized.indexOf(";")),
+      data: normalized.slice(comma + 1),
+    };
+  }
   const json = toJsonValue(value, secret);
   if (!json || typeof json !== "object" || Array.isArray(json) || typeof json.type !== "string") return null;
   const part: McpContentPart = { type: json.type };

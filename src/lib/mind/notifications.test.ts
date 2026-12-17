@@ -51,3 +51,96 @@ test("one damaged notification setting does not load another account's state", a
   assert.deepEqual(notificationIds(storage, "dismissed"), []);
   assert.deepEqual(readNotificationPreferences(storage), DEFAULT_NOTIFICATION_PREFERENCES);
 });
+
+
+test("completed one-time reminders become stable scheduled inbox and delivery events", () => {
+  const ws = emptyWorkspace();
+  ws.schedules = [{
+    id: "reminder-1",
+    kind: "reminder",
+    name: "Call the dentist",
+    reminderText: "Confirm Friday's appointment",
+    lastStatus: "ran",
+    occurrences: [{
+      id: "reminder:reminder-1:2026-12-12T14:00:00.000Z",
+      dueAt: "2026-12-12T14:00:00.000Z",
+      updatedAt: "2026-12-12T14:00:03.000Z",
+      state: "completed",
+      detail: "Confirm Friday's appointment",
+    }],
+  }] as unknown as typeof ws.schedules;
+  ws.audit = [{
+    id: "audit-1",
+    at: "2026-12-12T14:00:03.000Z",
+    action: "schedule_reminder_due",
+    target: "reminder-1",
+    result: "Confirm Friday's appointment",
+  }];
+  const first = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  const second = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  assert.equal(first.length, 1);
+  assert.equal(first[0]?.id, "schedule-reminder:reminder:reminder-1:2026-12-12T14:00:00.000Z");
+  assert.equal(first[0]?.title, "Reminder due");
+  assert.equal(first[0]?.target, "reminder-1");
+  assert.equal(first[0]?.at, "2026-12-12T14:00:03.000Z");
+  assert.match(first[0]?.detail ?? "", /Confirm Friday's appointment/);
+  assert.deepEqual(second.map(notice => notice.id), first.map(notice => notice.id));
+  assert.deepEqual(first.map(notice => notice.channels), [[]], "legacy reminders default to in-app only");
+  const optedIn = structuredClone(ws);
+  optedIn.schedules[0]!.notificationMethod = "both";
+  assert.deepEqual(workspaceNotices(optedIn).filter(notice => notice.view === "scheduled").map(notice => notice.channels), [["push", "email"]]);
+  assert.equal(workspaceNotices(ws).some(notice => notice.id === "activity:audit-1"), false);
+  assert.equal(workspaceNotices(ws, { ...DEFAULT_NOTIFICATION_PREFERENCES, activity: false }).length, 0);
+});
+
+test("pending and skipped reminder occurrences do not appear as completed reminder events", () => {
+  const ws = emptyWorkspace();
+  ws.schedules = [{
+    id: "reminder-2",
+    kind: "reminder",
+    name: "Pay invoice",
+    occurrences: [
+      { id: "pending", dueAt: "2026-12-12T15:00:00.000Z", updatedAt: "2026-12-12T14:00:00.000Z", state: "queued", detail: "" },
+      { id: "skipped", dueAt: "2026-12-12T14:00:00.000Z", updatedAt: "2026-12-12T14:01:00.000Z", state: "skipped", detail: "Missed" },
+    ],
+  }] as unknown as typeof ws.schedules;
+  assert.equal(workspaceNotices(ws).some(notice => notice.view === "scheduled"), false);
+});
+
+
+test("recurring reminders create one stable scheduled notice per completed occurrence", () => {
+  const ws = emptyWorkspace();
+  ws.schedules = [{
+    id: "weekly-reminder",
+    kind: "reminder",
+    oneTime: false,
+    name: "Weekly review",
+    reminderText: "Review the week",
+    enabled: true,
+    occurrences: [
+      { id: "reminder:weekly-reminder:2026-12-06T15:30:00.000Z", dueAt: "2026-12-06T15:30:00.000Z", updatedAt: "2026-12-06T15:30:02.000Z", state: "completed", detail: "Review the week" },
+      { id: "reminder:weekly-reminder:2026-12-13T15:30:00.000Z", dueAt: "2026-12-13T15:30:00.000Z", updatedAt: "2026-12-13T15:30:02.000Z", state: "completed", detail: "Review the week" },
+    ],
+  }] as unknown as typeof ws.schedules;
+  const first = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  const second = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  assert.equal(first.length, 2);
+  assert.notEqual(first[0]?.id, first[1]?.id);
+  assert.deepEqual(second.map(notice => notice.id), first.map(notice => notice.id));
+  assert.equal(workspaceNotices(ws, { ...DEFAULT_NOTIFICATION_PREFERENCES, activity: false }).length, 0);
+});
+
+
+test("reminder notification methods constrain external channels without hiding the in-app notice", () => {
+  const ws = emptyWorkspace();
+  ws.schedules = (["in_app", "push", "email", "both"] as const).map((notificationMethod, index) => ({
+    id: "method-" + notificationMethod, kind: "reminder" as const, name: notificationMethod,
+    notificationMethod, occurrences: [{ id: "event-" + index, dueAt: "2026-12-13T10:00:00Z", updatedAt: "2026-12-13T10:00:01Z", state: "completed" as const, detail: notificationMethod }],
+  })) as unknown as typeof ws.schedules;
+  const rows = workspaceNotices(ws).filter(notice => notice.view === "scheduled");
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.find(notice => notice.target === "method-in_app")?.channels, []);
+  assert.deepEqual(rows.find(notice => notice.target === "method-push")?.channels, ["push"]);
+  assert.deepEqual(rows.find(notice => notice.target === "method-email")?.channels, ["email"]);
+  assert.deepEqual(rows.find(notice => notice.target === "method-both")?.channels, ["push", "email"]);
+});

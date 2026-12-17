@@ -1,5 +1,16 @@
 export const OPEN_COMMAND_PALETTE_EVENT = "adrian:open-command-palette";
 export const NEXUS_JUMP_EVENT = "adrian:nexus-jump";
+/** Dashboard view actions invoked from the OS command palette (filter/mode/refresh/safety…). */
+export const NEXUS_VIEW_EVENT = "adrian:nexus-view";
+export type NexusViewAction =
+  | "focus-search"
+  | "filter-attention"
+  | "mode-spatial"
+  | "mode-split"
+  | "mode-analytics"
+  | "refresh"
+  | "safety"
+  | "panels";
 export const FRONTIER_TAB_EVENT = "adrian:frontier-tab";
 export const OS_THEME_EVENT = "adrian:os-theme-change";
 

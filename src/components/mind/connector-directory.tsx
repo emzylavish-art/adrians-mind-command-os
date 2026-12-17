@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { catalogPage, filterComponents, type ComponentRecord } from "@/lib/mind/component-catalog";
 import { readApiDiscoveryCatalog, readComponentDiscoveryCatalog, readConnectorRegistryPage, searchPublicIntegrationPackages } from "@/lib/mind/server";
 import { ApiContractSetup } from "./api-contract-setup";
-import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
+import { apiCategoryNames, curatedConnectors, directoryMatches, directorySetupMethod, groupApiListings, normalizeDirectoryQuery, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
 type BrowseMode = "All" | "Featured" | "MCP servers" | "New & updated" | "API directory" | "Component library" | "Public packages";
 type RemoteSetup = (label: string, url: string) => void;
@@ -50,9 +50,12 @@ function RemoteResults({ query, choose, updatedSince }: { query: string; choose?
       <div className="mt-2 space-y-2 break-words text-sm">
         <p className="break-all text-xs text-muted">{item.id}</p>
         {item.description && <p>{item.description}</p>}
-        {item.website && <a href={item.website} target="_blank" rel="noreferrer" className="inline-block py-2 text-accent">Publisher information ↗</a>}
+        {item.accountUrl && <a href={item.accountUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent" data-testid="publisher-account-link">Create account / Sign in ↗</a>}
+        {item.website && <a href={item.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-accent">Open publisher site ↗</a>}
+        {item.repository && <a href={item.repository} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-accent" data-testid="publisher-source-link">View source on GitHub ↗</a>}
+        {!item.accountUrl && item.website && <p className="text-xs text-muted">The registry does not publish a dedicated sign-in URL for this server. Use the official publisher site to sign in or create an account before completing setup here.</p>}
         {item.endpoints.length > 0 && choose ? item.endpoints.map(url => <button key={url} type="button" className="block min-h-11 w-full rounded-panel border border-line px-3 text-left" onClick={() => choose(item.title, url)}>Set up endpoint <span className="block break-all text-xs text-muted">{url}</span></button>) :
-          <p className="text-xs text-muted">See the publisher’s installation requirements.</p>}
+          <div className="space-y-1">{choose && <button type="button" className="min-h-11 font-semibold text-accent" aria-label={`Connect ${item.title}`} onClick={() => choose(item.title, "")}>Connect manually</button>}<p className="text-xs text-muted">Manual MCP setup requires a compatible HTTPS MCP endpoint and optional bearer token; it does not replace a provider’s required OAuth app or local installation.</p></div>}
       </div>
     </details>)}
     {state === "loading" && <p role="status" className="text-sm text-muted">Loading servers…</p>}
@@ -117,7 +120,7 @@ function NpmPackageResults({query}:{query:string}) {
         <div className="flex items-start justify-between gap-2"><div className="min-w-0"><h5 className="break-all font-medium">{item.name}</h5><p className="text-xs text-muted">v{item.version} · NPM package · review required</p></div><span className="shrink-0 rounded-full border border-line px-2 py-1 text-[11px] text-muted">Unreviewed</span></div>
         {item.description&&<p className="mt-2 line-clamp-3 text-sm text-muted">{item.description}</p>}
         {item.keywords.length>0&&<p className="mt-2 text-xs text-muted">{item.keywords.slice(0,6).join(" · ")}</p>}
-        <div className="mt-3 flex flex-wrap gap-3 text-xs"><a href={item.npmUrl} target="_blank" rel="noreferrer" className="min-h-9 text-accent underline underline-offset-4">NPM package</a>{item.repositoryUrl&&<a href={item.repositoryUrl} target="_blank" rel="noreferrer" className="min-h-9 text-accent underline underline-offset-4">Source repository</a>}</div>
+        <div className="mt-3 flex flex-wrap gap-3 text-xs"><a href={item.npmUrl} target="_blank" rel="noopener noreferrer" className="min-h-9 text-accent underline underline-offset-4">NPM package</a>{item.repositoryUrl&&<a href={item.repositoryUrl} target="_blank" rel="noopener noreferrer" className="min-h-9 text-accent underline underline-offset-4">Source repository</a>}</div>
       </article>)}
     </div>
     {hasMore&&<button type="button" disabled={loading} onClick={()=>void loadMore()} className="min-h-11 rounded-panel border border-line px-3 text-sm">{loading?"Loading…":"Load more public packages"}</button>}
@@ -177,10 +180,11 @@ function ComponentResults({query,choose,openProvider,oauthAction}: {query:string
       {row.setup?.kind==="oauth"&&oauthAction(row.setup.name)}
       {row.setup?.kind==="provider"&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="provider")openProvider(row.setup.name)}}>Set up API key</button>}
       {row.setup?.kind==="remote"&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="remote")choose(row.setup.name,row.setup.endpoint)}}>Set up connection</button>}
-      <a href={row.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-sm text-accent">View component source ↗</a></div>
+      {!row.setup&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" aria-label={`Connect ${row.title}`} onClick={()=>choose(row.title,"")}>Connect manually</button>}
+      <a href={row.sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-sm text-accent">View component source ↗</a></div>
     </article>)}</div>
     <PageControls page={page.page} pageCount={page.pageCount} onPage={next=>setPaging({query:deferredQuery,category,supportedOnly,page:next})}/>
-    <details className="text-xs text-muted"><summary>Catalog provenance</summary>Public Pipedream repository · pinned source commit {catalog.commit} · metadata only; no external component code imported or executed. <a className="text-accent" href="https://pipedream.com/apps" target="_blank" rel="noreferrer">Publisher directory ↗</a></details>
+    <details className="text-xs text-muted"><summary>Catalog provenance</summary>Public Pipedream repository · pinned source commit {catalog.commit} · metadata only; no external component code imported or executed. <a className="text-accent" href="https://pipedream.com/apps" target="_blank" rel="noopener noreferrer">Publisher directory ↗</a></details>
   </div>;
 }
 function ApiGroup({group}: {group: ReturnType<typeof groupApiListings>[number]}) {
@@ -259,13 +263,7 @@ function featuredCategory(title: string) {
   if (title === "YouTube") return "Creativity";
   return "Developer";
 }
-function modelSetupName(name: string): DirectoryModelName | null {
-  if (name === "OpenAI API") return "OpenAI";
-  return ["Gemini", "OpenRouter", "Nemotron", "Claude", "Grok", "Groq"].includes(name) ? name as DirectoryModelName : null;
-}
-function isNativeOauth(name: string): name is DirectoryOauthName {
-  return ["Vercel", "GitHub", "Notion", "Gmail", "Google Drive", "Google Calendar", "YouTube"].includes(name);
-}
+
 export function ConnectorDirectory({ query, choose, openProvider, oauthAction }: { query: string; choose?: RemoteSetup; openProvider: (name: DirectoryModelName) => void; oauthAction: (name: DirectoryOauthName) => ReactNode }) {
   const [mode, setMode] = useState<BrowseMode>("Featured");
   const [category, setCategory] = useState<(typeof categories)[number]>("All");
@@ -274,7 +272,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
   const needle = normalizeDirectoryQuery(query);
   const featured = curatedConnectors.filter(item => (category === "All" || category === featuredCategory(item.title)) && directoryMatches(needle, item.title, item.keywords, item.description));
   const publishers = publisherConnectors.filter(item => (category === "All" || category === item.category) && directoryMatches(needle, item.title, item.keywords, item.description));
-  return <section className="intelligence-group min-w-0 space-y-4" aria-label="Connector directory">
+  return <section className="intelligence-group min-w-0 space-y-4 connector-directory-viewport" aria-label="Connector directory">
     <header className="space-y-2">
       <div><h3>Integration marketplace</h3><p className="mt-1 max-w-3xl text-sm text-muted">Discover integrations across providers and public registries. Listings are discovery records; saved connection state, authentication and callable tools are checked separately.</p></div>
       <div className="integration-source-chips" aria-label="Search sources">
@@ -291,21 +289,28 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
         {categories.map(name => <button type="button" key={name} aria-pressed={category === name} className={`min-w-0 min-h-11 whitespace-normal rounded-full border border-line px-3 py-2 text-center text-sm ${category === name ? "bg-accent text-accent-ink" : ""}`} onClick={() => setCategory(name)}>{name}</button>)}
       </div>
       <div className="connector-catalog-grid">
-        {featured.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 flex-col items-start gap-3">
+        {featured.map(item => <article key={`featured-${item.title}`} className="connector-catalog-card flex min-w-0 flex-col items-start gap-3">
           <BrandImage src={item.logo.startsWith("https://") ? item.logo : `/brand/logos/${item.logo}.svg`} label={item.title} />
           <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
-              {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
-              {modelSetupName(item.title) && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => { const name = modelSetupName(item.title); if (name) openProvider(name); }}>Set up API key</button>}
-              {isNativeOauth(item.title) && oauthAction(item.title)}
-              <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Details</summary><a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
+              {(() => { const setup = directorySetupMethod(item.title, item.endpoint); return setup.kind === "mcp" && choose
+                ? <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, setup.endpoint || "")}>{setup.endpoint ? "Set up connection" : "Connect manually"}</button>
+                : setup.kind === "provider" ? <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => openProvider(setup.name)}>Connect API</button>
+                : setup.kind === "oauth" ? oauthAction(setup.name) : null; })()}
+              <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Account and provider links</summary>{"accountUrl" in item && typeof item.accountUrl === "string" && item.accountUrl.length > 0 && <a href={item.accountUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent">Create account / Sign in ↗</a>}<a href={item.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
             </div>
           </div>
         </article>)}
-        {publishers.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
+        {publishers.map(item => <article key={`publisher-${item.title}`} className="connector-catalog-card flex min-w-0 items-start gap-3">
           <BrandImage src={item.logo} label={item.title} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
-          <p className="mt-1 text-xs text-muted">{item.endpoint ? "Endpoint published · provider authorization required" : "Discovery only · adapter, bridge, or account setup required"}</p>
-          <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup</summary>{item.endpoint && <p className="break-all text-xs text-muted">{item.endpoint}</p>}<a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Official setup guide ↗</a></details></div>
+          <p className="mt-1 text-xs text-muted">{item.endpoint ? "Published endpoint · provider authorization may still be required" : "Manual setup requires a compatible HTTPS MCP endpoint; OAuth-only services need a native adapter."}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            {(() => { const setup = directorySetupMethod(item.title, item.endpoint); return setup.kind === "oauth" ? oauthAction(setup.name) : choose ? <button type="button" className="min-h-11 font-semibold text-accent" aria-label={`Connect ${item.title}`} onClick={() => choose(item.title, item.endpoint)}>Connect</button> : null; })()}
+            {item.accountUrl && <a className="inline-flex min-h-11 items-center font-semibold text-accent" href={item.accountUrl} target="_blank" rel="noopener noreferrer">Create account / Sign in ↗</a>}
+            {item.website && <a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noopener noreferrer">Open publisher site ↗</a>}
+            {item.repository && <a className="inline-flex min-h-11 items-center text-accent" href={item.repository} target="_blank" rel="noopener noreferrer">View source on GitHub ↗</a>}
+          </div>
+          <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup details</summary>{item.endpoint && <p className="break-all text-xs text-muted">{item.endpoint}</p>}{item.repository && <p className="break-all text-xs text-muted">Source: {item.repository}</p>}<p className="text-xs text-muted">Account sign-in and tool authorization are separate from discovering this listing. Mind OS will show tools only after a successful connection and handshake.</p></details></div>
         </article>)}
       </div>
       {!featured.length && !publishers.length && <p className="text-sm text-muted">No featured apps match. The broader directories can contain additional entries.</p>}

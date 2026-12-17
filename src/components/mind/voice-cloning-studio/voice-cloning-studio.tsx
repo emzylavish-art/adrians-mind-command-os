@@ -394,7 +394,7 @@ export function VoiceCloningStudioPage({ onBack }: { onBack?: () => void }) {
       className="text-fg"
       data-testid="voice-cloning-studio"
       data-vcs-state={
-        !status ? "loading" : status.canClone ? "ready" : "engine-down"
+        !status ? "loading" : status.canClone ? "ready" : status.speakReady ? "speak-only" : "engine-down"
       }
     >
       <div className="mx-auto max-w-3xl px-4 py-6 md:px-6">

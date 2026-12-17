@@ -11,6 +11,7 @@ import {
   readFleet,
   addMailbox,
   addSchedule,
+  addReminderSchedule,
   approveRunAction,
   buildTaskPlan,
   canTransition,
@@ -484,4 +485,149 @@ describe("persistent run policy", () => {
     made.ws.agents[0]!.tools = ["delegate", "list_projects"];
     assert.equal(enqueuePersistentRun(made.ws, made.agent.id, "Delegate a project review", { durationHours: 2, checkInMinutes: 15 }, undefined, NOW).ok, false);
   });
+});
+
+describe("approved reminder recurrence", () => {
+  it("keeps daily and weekly reminders enabled and advances their next occurrence", () => {
+    for (const recurrenceMinutes of [1440, 10_080]) {
+      const created = addReminderSchedule(emptyWorkspace(), "Repeat", "2026-04-01T13:00:00.000Z", "UTC", "Reminder body", "suggestion-" + recurrenceMinutes, NOW, recurrenceMinutes);
+      assert.equal(created.ok, true);
+      if (!created.ok) continue;
+      assert.equal(created.job.oneTime, false);
+      assert.equal(created.job.intervalMinutes, recurrenceMinutes);
+      assert.equal(created.job.clockHour, 13);
+      assert.equal(created.job.clockMinute, 0);
+      assert.equal(created.job.clockWeekday, recurrenceMinutes === 10_080 ? 3 : null);
+      assert.equal(readFleet(created.ws).schedules[0]?.clockWeekday, recurrenceMinutes === 10_080 ? 3 : null);
+      const first = runDueSchedules(created.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
+      const recurring = first.schedules.find(job => job.id === created.job.id);
+      assert.equal(recurring?.enabled, true);
+      assert.equal(recurring?.lastStatus, "ran");
+      assert.equal(recurring?.nextRunAt, new Date(Date.parse("2026-04-01T13:00:00.000Z") + recurrenceMinutes * 60_000).toISOString());
+      const second = runDueSchedules(first, recurring!.nextRunAt, "hosted-worker");
+      const afterSecond = second.schedules.find(job => job.id === created.job.id);
+      assert.equal(afterSecond?.enabled, true);
+      assert.equal(afterSecond?.occurrences?.length, 2);
+      assert.equal(afterSecond?.lastStatus, "ran");
+    }
+  });
+
+  it("preserves one-time reminder completion and rejects unsupported recurrence", () => {
+    const created = addReminderSchedule(emptyWorkspace(), "Once", "2026-04-01T13:00:00.000Z", "UTC", "", "one-time", NOW);
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    const completed = runDueSchedules(created.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
+    assert.equal(completed.schedules[0]?.enabled, false);
+    assert.equal(completed.schedules[0]?.oneTime, true);
+    const invalid = addReminderSchedule(emptyWorkspace(), "Invalid", "2026-04-01T13:00:00.000Z", "UTC", "", undefined, NOW, 4);
+    assert.equal(invalid.ok, false);
+  });
+});
+
+
+it("creates and persists a weekly reminder using its local weekday and time", () => {
+  const selected = "2026-10-25T14:30:00.000Z";
+  const created = addReminderSchedule(emptyWorkspace(), "Sunday review", selected, "America/New_York", "Review the week", "weekly-dst", NOW, 10_080);
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  assert.equal(created.job.clockHour, 10);
+  assert.equal(created.job.clockMinute, 30);
+  assert.equal(created.job.clockWeekday, 0);
+  const restored = readFleet(created.ws).schedules[0]!;
+  assert.equal(restored.clockWeekday, 0);
+  const delivered = runDueSchedules({ ...created.ws, schedules: [restored] }, "2026-11-01T16:00:00.000Z", "hosted-worker");
+  const next = delivered.schedules.find(job => job.id === restored.id);
+  assert.equal(next?.enabled, true);
+  assert.equal(next?.nextRunAt, "2026-11-08T15:30:00.000Z");
+});
+
+
+it("requires explicit opt-in for external reminder delivery", () => {
+  const dueAt = "2027-01-31T14:00:00.000Z";
+  const inApp = addReminderSchedule(emptyWorkspace(), "In-app", dueAt, "UTC", "", undefined, NOW);
+  assert.equal(inApp.ok, true);
+  if (!inApp.ok) return;
+  assert.equal(inApp.job.notificationMethod, "in_app");
+  const email = addReminderSchedule(emptyWorkspace(), "Email", dueAt, "UTC", "", undefined, NOW, 0, [], "once", "email");
+  assert.equal(email.ok, true);
+  if (!email.ok) return;
+  assert.equal(email.job.notificationMethod, "email");
+  const push = addReminderSchedule(emptyWorkspace(), "Push", dueAt, "UTC", "", undefined, NOW, 0, [], "once", "push");
+  assert.equal(push.ok, true);
+  if (!push.ok) return;
+  assert.equal(push.job.notificationMethod, "push");
+  const both = addReminderSchedule(emptyWorkspace(), "Both", dueAt, "UTC", "", undefined, NOW, 0, [], "once", "both");
+  assert.equal(both.ok, true);
+  if (!both.ok) return;
+  assert.equal(both.job.notificationMethod, "both");
+  const invalid = addReminderSchedule(emptyWorkspace(), "Invalid channel", dueAt, "UTC", "", undefined, NOW, 0, [], "once", "sms" as never);
+  assert.equal(invalid.ok, false);
+});
+
+it("advances monthly and yearly reminders using their local calendar date", () => {
+  const monthlyDue = "2027-01-31T14:00:00.000Z"; // 09:00 in New York
+  const monthly = addReminderSchedule(emptyWorkspace(), "Month end", monthlyDue, "America/New_York", "", "monthly", NOW, 1440, [], "monthly");
+  assert.equal(monthly.ok, true);
+  if (!monthly.ok) return;
+  assert.equal(monthly.job.clockDayOfMonth, 31);
+  assert.equal(monthly.job.clockMonth, null);
+  const monthlyRun = runDueSchedules(monthly.ws, monthlyDue, "hosted-worker");
+  assert.equal(monthlyRun.schedules[0]?.nextRunAt, "2027-02-28T14:00:00.000Z");
+
+  const yearlyDue = "2026-11-01T05:30:00.000Z"; // first 01:30 in New York on fall-back Sunday
+  const yearly = addReminderSchedule(emptyWorkspace(), "Annual review", yearlyDue, "America/New_York", "", "yearly", NOW, 1440, [], "yearly");
+  assert.equal(yearly.ok, true);
+  if (!yearly.ok) return;
+  assert.equal(yearly.job.clockDayOfMonth, 1);
+  assert.equal(yearly.job.clockMonth, 11);
+  assert.equal(yearly.job.clockHour, 1);
+  assert.equal(yearly.job.clockMinute, 30);
+  const yearlyRun = runDueSchedules(yearly.ws, yearlyDue, "hosted-worker");
+  assert.equal(yearlyRun.schedules[0]?.nextRunAt, "2027-11-01T05:30:00.000Z");
+});
+
+it("supports selected weekdays, hourly and custom interval reminders", () => {
+  const selected = addReminderSchedule(emptyWorkspace(), "Weekday check", "2026-10-26T14:30:00.000Z", "America/New_York", "", "selected-days", NOW, 10_080, [1, 3, 5]);
+  assert.equal(selected.ok, true);
+  if (!selected.ok) return;
+  assert.deepEqual(selected.job.clockWeekdays, [1, 3, 5]);
+  assert.deepEqual(readFleet(selected.ws).schedules[0]?.clockWeekdays, [1, 3, 5]);
+  const delivered = runDueSchedules(selected.ws, "2026-10-28T14:45:00.000Z", "hosted-worker");
+  assert.equal(delivered.schedules[0]?.nextRunAt, "2026-10-30T14:30:00.000Z");
+  const wrongStart = addReminderSchedule(emptyWorkspace(), "Wrong weekday", "2026-10-25T14:30:00.000Z", "America/New_York", "", undefined, NOW, 10_080, [1, 3, 5]);
+  assert.equal(wrongStart.ok, false);
+  const hourly = addReminderSchedule(emptyWorkspace(), "Hourly", "2026-04-01T13:00:00.000Z", "UTC", "", "hourly", NOW, 60);
+  assert.equal(hourly.ok, true);
+  if (hourly.ok) {
+    const next = runDueSchedules(hourly.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
+    assert.equal(next.schedules[0]?.nextRunAt, "2026-04-01T14:00:00.000Z");
+  }
+  const custom = addReminderSchedule(emptyWorkspace(), "Custom", "2026-04-01T13:00:00.000Z", "UTC", "", "custom", NOW, 90);
+  assert.equal(custom.ok, true);
+  if (custom.ok) {
+    const next = runDueSchedules(custom.ws, "2026-04-01T13:00:00.000Z", "hosted-worker");
+    assert.equal(next.schedules[0]?.nextRunAt, "2026-04-01T14:30:00.000Z");
+  }
+});
+
+
+it("creates monthly and yearly reminders with calendar-safe recurrence", () => {
+  const monthly = addReminderSchedule(emptyWorkspace(), "Month end", "2026-01-31T15:30:00.000Z", "America/New_York", "", "monthly", "2026-01-01T00:00:00.000Z", 1440, [], "monthly");
+  assert.equal(monthly.ok, true);
+  if (monthly.ok) {
+    assert.equal(monthly.job.clockDayOfMonth, 31);
+    assert.equal(monthly.job.clockMonth, null);
+    assert.equal(readFleet(monthly.ws).schedules[0]?.clockDayOfMonth, 31);
+    const due = runDueSchedules(monthly.ws, "2026-02-28T16:00:00.000Z", "hosted-worker");
+    assert.equal(due.schedules[0]?.nextRunAt, "2026-03-31T14:30:00.000Z");
+  }
+  const yearly = addReminderSchedule(emptyWorkspace(), "Leap day", "2028-02-29T15:30:00.000Z", "America/New_York", "", "yearly", NOW, 1440, [], "yearly");
+  assert.equal(yearly.ok, true);
+  if (yearly.ok) {
+    assert.equal(yearly.job.clockMonth, 2);
+    assert.equal(yearly.job.clockDayOfMonth, 29);
+    assert.equal(readFleet(yearly.ws).schedules[0]?.clockMonth, 2);
+    const due = runDueSchedules(yearly.ws, "2029-02-28T16:00:00.000Z", "hosted-worker");
+    assert.equal(due.schedules[0]?.nextRunAt, "2030-02-28T15:30:00.000Z");
+  }
 });

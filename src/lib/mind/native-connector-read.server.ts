@@ -53,7 +53,7 @@ function providerLink(raw: unknown, host: string) {
  */
 export async function executeNativeRead(owner: string, request: NativeRead, grant: StoredConnection, token: string, deps: ReadDeps): Promise<NativeReadResult> {
   const label = nativeConnectorLabels[request.connector];
-  if (!label || grant.ownerId !== owner || grant.connector !== request.connector || !token || request.query.length > 200) return fail("The requested service or account is not authorized. Nothing was called.");
+  if (!owner?.trim() || !label || grant.ownerId !== owner || grant.connector !== request.connector || !token || request.query.length > 200) return fail("The requested service or account is not authorized. Nothing was called.");
   const account = safeText(grant.accountLabel || grant.workspaceName || label);
   if (request.connector !== "notion") {
     const scopes = new Set((grant.scopes ?? "").split(/\s+/));
@@ -128,7 +128,7 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
 
 /** Shared authenticated execution boundary; callers independently verify the current session owner. */
 export async function readAuthorizedNativeConnector(ownerId: string, request: NativeRead, notionWorkspaceId?: unknown, signal?: AbortSignal, onDispatch?: () => void): Promise<NativeReadResult> {
-  if (!ownerId || !request || !Object.hasOwn(nativeConnectorLabels, request.connector) || typeof request.query !== "string" || request.query.length > 200) return fail("Invalid account or connector request. Nothing was called.");
+  if (!ownerId?.trim() || !request || !Object.hasOwn(nativeConnectorLabels, request.connector) || typeof request.query !== "string" || request.query.length > 200) return fail("Invalid account or connector request. Nothing was called.");
   const { readHaltState } = await import("./halt.server.ts");
   if (signal?.aborted || await readHaltState(ownerId) !== "off") return fail("Execution is stopped or unavailable. Nothing was called.");
   const { allowSharedMindRequest } = await import("./rate-limit.server.ts");
@@ -169,6 +169,7 @@ export async function readAuthorizedNativeConnector(ownerId: string, request: Na
 
 /** Read a saved chat's exact workspace selection. New or temporary chats may use only an unambiguous single grant. */
 export async function nativeNotionScope(ownerId:string,chatId:unknown,expected?:unknown):Promise<{ok:true;workspaceId?:string}|{ok:false;error:string}> {
+ if(!ownerId?.trim())return {ok:false,error:"Sign in is required. Nothing was called."};
  if(chatId===undefined||chatId===null||chatId==="")return {ok:true,workspaceId:typeof expected==="string"?expected:undefined};
  if(typeof chatId!=="string"||chatId.length>160)return {ok:false,error:"Invalid conversation identity. Nothing was called."};
  try {

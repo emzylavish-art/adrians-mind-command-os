@@ -28,6 +28,7 @@ export type FleetPlan = {
 };
 
 function latestCommitOnBranch(repo: string, branch: string): string | null {
+  if (!branch || branch.startsWith("-") || !/^[A-Za-z0-9._/-]+$/.test(branch)) return null;
   try {
     return execFileSync(
       "git",

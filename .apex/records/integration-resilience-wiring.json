@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "objective": "Close the integration loose ends from the health-register work: wire adaptive backoff/circuit breaking into the real model-provider dispatch paths, give self-diagnostics a guarded production caller and MCP health summary, and make local-FS OAuth status carry the same scope/expiry evidence as the durable path.",
+  "constraints": "No dashboard, visual component, design token, migration or database schema changes. Do not modify Account 2 or Account 4 surfaces. Never auto-retry a paid or consequential operation; circuit state only delays an explicit later attempt. Circuit keys are owner-namespaced so one owner's failures never pause another's. Preserve every existing behaviour and test; VM-compiled test module maps must include any new import.",
+  "sourceOfTruth": "Current repository state on arena/a710c6f7-adrians-mind-command-os: provider-call.ts, ai-provider-config.server.ts, turn.server.ts, fleet-connected-adapters.server.ts, integration-resilience.ts, integration-self-diag.ts, connectors/store.ts, routes/api/mind/mcp/servers.ts, scripts/security/endpoint-inventory.json.",
+  "scope": "Provider dispatch resilience wiring, self-diagnostics production entrypoint and MCP health summary, local-FS OAuth status evidence, endpoint inventory registration, and documentation.",
+  "acceptanceCriteria": [
+    "callConfiguredProvider and routeSelectedModel accept optional circuit/backoff controls and block with circuitOpen:true without contacting the provider while a circuit is open; existing behaviour is unchanged when no registry is passed.",
+    "executeCustomChat performs the same optional circuit gate keyed per owner/custom provider and closes the circuit on the next recorded success.",
+    "Production dispatch paths (turn server direct/routed calls and fleet-connected adapters) pass the shared provider circuit registry with owner-namespaced keys.",
+    "429 responses carry a bounded retryAfterMs guidance value in addition to the existing retryAfter string; network failures suggest jittered backoff and count toward the circuit.",
+    "collectSelfDiagnosticInput composes independent optional readers without letting one failure poison the report, and the integrationDiagnostics server function is authMiddleware-guarded, read-only and registered in the endpoint inventory with regenerated docs.",
+    "GET /api/mind/mcp/servers?view=health includes a compact secret-free diagnostics summary.",
+    "Local-FS OAuth status exposes scopes, expiresAt, scopeEvidence and time-derived authorization without treating unparseable expiry as expired.",
+    "Tests, typecheck and the endpoint inventory gate pass."
+  ],
+  "implementation": {
+    "summary": "Added a circuit gate and retryAfterMs guidance to provider-call.ts and ai-provider-config.server.ts, plus a sharedProviderCircuits registry in integration-resilience.ts. Wired owner-namespaced circuit keys into turn.server.ts and fleet-connected-adapters.server.ts. Added collectSelfDiagnosticInput and the guarded integrationDiagnostics server function (registered in endpoint-inventory with regenerated endpoint-security.md), and a diagnostics summary in the MCP servers health view. Extended toPublic in connectors/store.ts to populate scopes, expiresAt, scopeEvidence and authorization, with new tests. Updated VM-compiled test module maps for the new integration-resilience import. Documented the behaviour in docs/integrations/resilience.md and health-register.md.",
+    "files": [
+      "src/lib/mind/provider-call.ts",
+      "src/lib/mind/provider-call.test.ts",
+      "src/lib/mind/ai-provider-config.server.ts",
+      "src/lib/mind/ai-provider-lifecycle.test.ts",
+      "src/lib/mind/integration-resilience.ts",
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-self-diag.test.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts",
+      "src/lib/mind/connectors/store.ts",
+      "src/lib/mind/connectors/connection-status-evidence.test.ts",
+      "src/lib/mind/turn.server.ts",
+      "src/lib/mind/fleet-connected-adapters.server.ts",
+      "src/routes/api/mind/mcp/servers.ts",
+      "src/lib/mind/c2-model-provider-contract.test.ts",
+      "src/lib/mind/c5-provider-recovery.test.ts",
+      "src/lib/mind/custom-provider-receipt.test.ts",
+      "scripts/security/endpoint-inventory.json"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test provider-call/provider-call-stream/model-route/integration-resilience/integration-self-diag/integration-health-register/connector-catalog.server/voice-live spam-guard/connection-status-evidence -> pass",
+    "node --experimental-strip-types --test ai-provider-lifecycle/c2-model-provider-contract/custom-provider-receipt/c5-provider-recovery -> 29 pass + circuit test",
+    "node --experimental-strip-types --test fleet-external/agent-model-dispatch/usage-dispatch/legacy-turn plus provider suites -> 96 pass, 0 fail",
+    "node scripts/security/endpoint-inventory.test.mjs -> 4 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Circuits are process-local; separate serverless instances do not share state and a cold start begins closed. The shared provider registry is module state and is intentionally separate from catalogue discovery. No live provider accounts were exercised; all circuit behaviour is verified with synthetic fetches. The endpoint inventory grew by one RPC export and the security markdown was regenerated."
+}

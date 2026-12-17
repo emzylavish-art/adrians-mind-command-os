@@ -30,9 +30,12 @@ ALLOWED_TOOLS = {
 }
 
 
-def queue_call(db, action, args):
+def queue_call(db, action, args, timeout_seconds=60):
     command = [sys.executable, str(QUEUE), "--db", str(db), action, *args]
-    completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
+    try:
+        completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=timeout_seconds, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Queue operation timed out after {timeout_seconds}s") from exc
     try:
         result = json.loads(completed.stdout)
     except json.JSONDecodeError as exc:

@@ -128,9 +128,23 @@ export async function handleAuthPopupRequest(request: Request, deps?: AuthPopupD
       });
     }
 
+    let parsedLocation: URL;
+    try { parsedLocation = new URL(location, url.origin); }
+    catch {
+      return completionResponse({ source: "grok-auth-popup", transactionId, token: null, error: "oauth_init_invalid_url" });
+    }
+    if (parsedLocation.protocol !== "https:" && parsedLocation.protocol !== "http:") {
+      return completionResponse({ source: "grok-auth-popup", transactionId, token: null, error: "oauth_init_invalid_url" });
+    }
+
     // 302 to the broker (which headlessly forwards to Google/X). Forward any
     // Set-Cookie (OAuth state / PKCE) so the callback can complete in this popup.
-    const headers = new Headers({ location, "cache-control": "no-store" });
+    const headers = new Headers({
+      location: parsedLocation.href,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+    });
     for (const cookie of apiRes.headers.getSetCookie()) {
       headers.append("set-cookie", cookie);
     }

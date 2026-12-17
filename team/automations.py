@@ -29,7 +29,7 @@ def accept(payload):
     folder = payload.get("state_dir")
     db = payload.get("db")
     trigger = payload.get("trigger")
-    if not isinstance(folder, str) or not isinstance(db, str):
+    if not isinstance(folder, str) or not folder.strip() or not isinstance(db, str) or not db.strip():
         return _blocked("state_dir and db are required.")
     if not isinstance(trigger, dict):
         return _blocked("trigger object is required.")
@@ -39,9 +39,16 @@ def accept(payload):
         return _blocked("trigger type must be time, notion, calendar, or email.")
     if name not in DEFINITIONS:
         return _blocked(f"Unknown automation: {name}")
+    raw_tier = payload.get("tier", 0)
+    if isinstance(raw_tier, bool):
+        return _blocked("tier must be an integer 0-4.")
+    try:
+        tier = int(raw_tier)
+    except (TypeError, ValueError):
+        return _blocked("tier must be an integer 0-4.")
     decision = gate(
         folder,
-        tier=int(payload.get("tier", 0)),
+        tier=tier,
         approval=payload.get("approval"),
         spent=payload.get("spent"),
         limit=payload.get("limit"),

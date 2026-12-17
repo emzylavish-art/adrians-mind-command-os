@@ -200,6 +200,7 @@ export async function searchWithGrok(
   try {
     response = await fetchImpl(RESPONSES_URL, {
       method: "POST",
+      redirect: "error",
       headers: {
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",

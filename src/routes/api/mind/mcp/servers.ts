@@ -61,7 +61,21 @@ export const Route = createFileRoute("/api/mind/mcp/servers")({
                 "SELECT COUNT(*)::int AS count FROM mind_mcp_registry WHERE user_id = $1",
                 [userId],
               );
-              return json({ ok: true, code: "ready", migrations, savedRegistryRows: rows[0]?.count ?? 0 });
+              // A compact self-diagnostic summary: secret-free, no provider
+              // inference, no discovery and no writes.
+              let diagnostics: { summary: string; blockers: Record<string, number>; anyOperational: boolean } | null = null;
+              try {
+                const { buildSelfDiagnosticReport, selfDiagnosticSummary } = await import("@/lib/mind/integration-self-diag");
+                const { listRegistryServers } = await import("@/lib/mind/mcp/registry");
+                const servers = await listRegistryServers(userId, db);
+                const report = buildSelfDiagnosticReport({
+                  mcp: servers.map((server) => ({ id: server.id, label: server.label, kind: server.kind, enabled: server.enabled })),
+                });
+                diagnostics = { summary: selfDiagnosticSummary(report), blockers: report.blockers, anyOperational: report.anyOperational };
+              } catch {
+                diagnostics = null;
+              }
+              return json({ ok: true, code: "ready", migrations, savedRegistryRows: rows[0]?.count ?? 0, diagnostics });
             } catch {
               return json({ ok: false, code: "registry_table_unavailable", migrations }, 503);
             }

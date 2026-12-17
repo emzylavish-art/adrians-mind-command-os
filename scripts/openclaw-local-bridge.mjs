@@ -19,6 +19,39 @@ const RATE_LIMIT = 1;
 const RATE_WINDOW_MS = 30 * 60_000;
 const requests = new Map();
 
+/**
+ * Structured counters for the local bridge. Values are process-local integers
+ * only — never request bodies, repository text or the gateway token.
+ */
+const metrics = {
+  startedAt: new Date().toISOString(),
+  healthChecks: 0,
+  researchRequests: 0,
+  researchSucceeded: 0,
+  researchRateLimited: 0,
+  researchRejected: 0,
+  researchFailed: 0,
+  gatewayFailures: 0,
+};
+
+/** Stable machine-readable error codes paired with the existing human messages. */
+const ERR = {
+  originNotAllowed: "origin_not_allowed",
+  routeNotFound: "route_not_found",
+  tokenNotConfigured: "gateway_token_not_configured",
+  rateLimited: "rate_limited",
+  bodyInvalid: "body_invalid",
+  repositoryInvalid: "repository_invalid",
+  taskInvalid: "task_invalid",
+  evidenceTooLarge: "evidence_too_large",
+  gatewayUnreachable: "gateway_unreachable",
+  gatewayHttpError: "gateway_http_error",
+  gatewayInvalidJson: "gateway_invalid_json",
+  gatewayEmptyReply: "gateway_empty_reply",
+  gatewayTimeout: "gateway_timeout",
+  outputTooLarge: "output_too_large",
+};
+
 function json(res, status, value, origin) {
   const headers = {
     "content-type": "application/json; charset=utf-8",
@@ -262,36 +295,39 @@ async function readGithubRepositoryEvidence(repository, signal) {
 const server = createServer(async (req, res) => {
   const origin = allowedOrigin(req);
   if (req.method === "OPTIONS") {
-    if (!origin) return json(res, 403, { ok: false, error: "This Mind OS origin is not allowlisted on the local bridge." });
+    if (!origin) { metrics.researchRejected += 1; return json(res, 403, { ok: false, code: ERR.originNotAllowed, error: "This Mind OS origin is not allowlisted on the local bridge." }); }
     return json(res, 204, {}, origin);
   }
   if (req.method === "GET" && req.url === "/health") {
+    metrics.healthChecks += 1;
     try {
       const gateway = await fetch(GATEWAY + "/healthz", { signal: AbortSignal.timeout(2500), redirect: "error" });
-      if (!gateway.ok) return json(res, 503, { ok: false, gateway: false, error: "OpenClaw Gateway health check returned HTTP " + gateway.status + "." }, origin);
-      return json(res, 200, { ok: true, gateway: true, agent: "adrian-research", bridge: "loopback" }, origin);
+      if (!gateway.ok) { metrics.gatewayFailures += 1; return json(res, 503, { ok: false, code: ERR.gatewayHttpError, gateway: false, error: "OpenClaw Gateway health check returned HTTP " + gateway.status + "." }, origin); }
+      return json(res, 200, { ok: true, gateway: true, agent: "adrian-research", bridge: "loopback", code: "ok", metrics: { ...metrics } }, origin);
     } catch {
-      return json(res, 503, { ok: false, gateway: false, error: "OpenClaw Gateway is not reachable on 127.0.0.1:18789." }, origin);
+      metrics.gatewayFailures += 1;
+      return json(res, 503, { ok: false, code: ERR.gatewayUnreachable, gateway: false, error: "OpenClaw Gateway is not reachable on 127.0.0.1:18789." }, origin);
     }
   }
   if (req.method !== "POST" || req.url !== "/research") {
-    return json(res, 404, { ok: false, error: "Route not found." }, origin);
+    return json(res, 404, { ok: false, code: ERR.routeNotFound, error: "Route not found." }, origin);
   }
-  if (!origin) return json(res, 403, { ok: false, error: "This Mind OS origin is not allowlisted on the local bridge." });
-  if (!TOKEN) return json(res, 503, { ok: false, error: "Set OPENCLAW_GATEWAY_TOKEN in this local terminal. The token is never sent to the browser." }, origin);
-  if (limited(req)) return json(res, 429, { ok: false, error: "The local OpenClaw bridge permits one GitHub research run every 30 minutes to stay within the public API budget." }, origin);
+  if (!origin) { metrics.researchRejected += 1; return json(res, 403, { ok: false, code: ERR.originNotAllowed, error: "This Mind OS origin is not allowlisted on the local bridge." }); }
+  if (!TOKEN) { metrics.researchFailed += 1; return json(res, 503, { ok: false, code: ERR.tokenNotConfigured, error: "Set OPENCLAW_GATEWAY_TOKEN in this local terminal. The token is never sent to the browser." }, origin); }
+  if (limited(req)) { metrics.researchRateLimited += 1; return json(res, 429, { ok: false, code: ERR.rateLimited, error: "The local OpenClaw bridge permits one GitHub research run every 30 minutes to stay within the public API budget." }, origin); }
 
   let body;
   try { body = await readBody(req); }
-  catch (error) { return json(res, 400, { ok: false, error: error.message }, origin); }
+  catch (error) { metrics.researchRejected += 1; return json(res, 400, { ok: false, code: ERR.bodyInvalid, error: error.message }, origin); }
   const repository = typeof body.repository === "string" ? body.repository.trim() : "";
   const task = typeof body.task === "string" ? body.task.trim() : "";
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
-    return json(res, 400, { ok: false, error: "Use a GitHub repository in owner/repository form." }, origin);
+    metrics.researchRejected += 1; return json(res, 400, { ok: false, code: ERR.repositoryInvalid, error: "Use a GitHub repository in owner/repository form." }, origin);
   }
   if (!task || task.length > 3000 || [...task].some((ch) => { const c = ch.charCodeAt(0); return c <= 0x08 || c === 0x0b || c === 0x0c || (c >= 0x0e && c <= 0x1f); })) {
-    return json(res, 400, { ok: false, error: "Enter a research task of 1 to 3,000 printable characters." }, origin);
+    metrics.researchRejected += 1; return json(res, 400, { ok: false, code: ERR.taskInvalid, error: "Enter a research task of 1 to 3,000 printable characters." }, origin);
   }
+  metrics.researchRequests += 1;
   try {
     const evidenceController = new AbortController();
     const evidenceTimer = setTimeout(() => evidenceController.abort(new DOMException("GitHub research timed out", "TimeoutError")), 45_000);
@@ -302,7 +338,7 @@ const server = createServer(async (req, res) => {
       clearTimeout(evidenceTimer);
     }
     const evidenceText = JSON.stringify(evidence);
-    if (evidenceText.length > 95_000) return json(res, 502, { ok: false, error: "The bounded GitHub evidence snapshot exceeded the local prompt limit." }, origin);
+    if (evidenceText.length > 95_000) { metrics.researchFailed += 1; return json(res, 502, { ok: false, code: ERR.evidenceTooLarge, error: "The bounded GitHub evidence snapshot exceeded the local prompt limit." }, origin); }
     const response = await fetch(GATEWAY + "/v1/chat/completions", {
       method: "POST",
       redirect: "error",
@@ -330,15 +366,18 @@ const server = createServer(async (req, res) => {
         ]
       }),
     });
-    const text = await response.text();
-    if (text.length > 200_000) return json(res, 502, { ok: false, error: "The local Gateway response exceeded the bridge output limit." }, origin);
-    if (!response.ok) return json(res, response.status, { ok: false, error: "OpenClaw Gateway returned HTTP " + response.status + ". Check the dedicated agent, token, and Gateway logs." }, origin);
+    let text;
+    try { text = await readBoundedResponse(response, 200_000); }
+    catch { metrics.researchFailed += 1; return json(res, 502, { ok: false, code: ERR.outputTooLarge, error: "The local Gateway response exceeded the bridge output limit." }, origin); }
+    if (!response.ok) { metrics.gatewayFailures += 1; metrics.researchFailed += 1; return json(res, response.status, { ok: false, code: ERR.gatewayHttpError, error: "OpenClaw Gateway returned HTTP " + response.status + ". Check the dedicated agent, token, and Gateway logs." }, origin); }
     let payload;
-    try { payload = JSON.parse(text); } catch { return json(res, 502, { ok: false, error: "OpenClaw Gateway returned invalid JSON." }, origin); }
+    try { payload = JSON.parse(text); } catch { metrics.researchFailed += 1; return json(res, 502, { ok: false, code: ERR.gatewayInvalidJson, error: "OpenClaw Gateway returned invalid JSON." }, origin); }
     const analysis = payload?.choices?.[0]?.message?.content;
-    if (typeof analysis !== "string" || !analysis.trim()) return json(res, 502, { ok: false, error: "The Adrian Research agent returned no text." }, origin);
+    if (typeof analysis !== "string" || !analysis.trim()) { metrics.researchFailed += 1; return json(res, 502, { ok: false, code: ERR.gatewayEmptyReply, error: "The Adrian Research agent returned no text." }, origin); }
+    metrics.researchSucceeded += 1;
     return json(res, 200, {
       ok: true,
+      code: "ok",
       repository,
       agent: "adrian-research",
       modelTarget: typeof payload.model === "string" ? payload.model : "openclaw/adrian-research",
@@ -349,7 +388,10 @@ const server = createServer(async (req, res) => {
       reminder: "Analysis only. No code or GitHub resources were changed. Explicit Execute is required.",
     }, origin);
   } catch (error) {
-    return json(res, 502, { ok: false, error: error instanceof Error && /timed out|TimeoutError/i.test(error.message)
+    metrics.researchFailed += 1;
+    const timedOut = error instanceof Error && /timed out|TimeoutError/i.test(error.message);
+    if (timedOut) metrics.gatewayFailures += 1;
+    return json(res, 502, { ok: false, code: timedOut ? ERR.gatewayTimeout : ERR.gatewayUnreachable, error: timedOut
       ? "The local OpenClaw research request timed out. No automatic retry was started."
       : "The local OpenClaw Gateway connection failed. Check the local bridge and Gateway status." }, origin);
   }

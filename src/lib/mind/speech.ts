@@ -16,8 +16,10 @@ export async function synthesizeSpeech(input: {
   try {
     response = await input.fetch("https://api.x.ai/v1/tts", {
       method: "POST",
+      redirect: "error",
       headers: { authorization: `Bearer ${input.voiceKey}`, "content-type": "application/json" },
       body: JSON.stringify({ text, voice_id, language: "en", output_format: { codec: "mp3" } }),
+      signal: AbortSignal.timeout(30_000),
     });
   } catch {
     return { ok: false, audio: "", error: "Voice did not answer in time. Nothing was played." };

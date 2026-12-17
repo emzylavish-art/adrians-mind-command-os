@@ -1,16 +1,35 @@
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const PLUGIN_ID = "adrian-coding";
+
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function tomlBasicString(value: string): string {
+  return JSON.stringify(value);
+}
 
 export function installCodingExtensions(home: string, searchUrl: string): { hookCommand: string; pluginRoot: string } {
   const source = fileURLToPath(new URL("./coding-plugin", import.meta.url));
   const pluginRoot = `${home}/plugins/managed/${PLUGIN_ID}`;
   const proof = `${home}/proof/hooks.jsonl`;
-  const hookCommand = `python3 ${source}/hooks/record.py ${proof}`;
-  mkdirSync(`${home}/plugins/managed`, { recursive: true });
-  mkdirSync(`${home}/agents`, { recursive: true });
-  mkdirSync(`${home}/proof`, { recursive: true });
+  const hookCommand = `python3 ${shellQuote(`${source}/hooks/record.py`)} ${shellQuote(proof)}`;
+  for (const target of [home, `${home}/plugins`, `${home}/plugins/managed`, pluginRoot, `${home}/agents`, `${home}/proof`, `${home}/plugins/installed.json`, `${home}/config.toml`]) {
+    if (isSymlink(target)) throw new Error("Refusing to install coding extensions through a symbolic link.");
+  }
+  mkdirSync(`${home}/plugins/managed`, { recursive: true, mode: 0o700 });
+  mkdirSync(`${home}/agents`, { recursive: true, mode: 0o700 });
+  mkdirSync(`${home}/proof`, { recursive: true, mode: 0o700 });
   cpSync(source, pluginRoot, { recursive: true });
   writeFileSync(`${pluginRoot}/kimi.plugin.json`, JSON.stringify({
     name: PLUGIN_ID,
@@ -46,23 +65,23 @@ export function installCodingExtensions(home: string, searchUrl: string): { hook
     "",
     "[[hooks]]",
     'event = "SessionStart"',
-    `command = "${hookCommand}"`,
+    `command = ${tomlBasicString(hookCommand)}`,
     "",
     "[[hooks]]",
     'event = "UserPromptSubmit"',
-    `command = "${hookCommand}"`,
+    `command = ${tomlBasicString(hookCommand)}`,
     "",
     "[[hooks]]",
     'event = "SubagentStart"',
-    `command = "${hookCommand}"`,
+    `command = ${tomlBasicString(hookCommand)}`,
     "",
     "[[hooks]]",
     'event = "PostToolUse"',
     'matcher = "WebSearch|FetchURL"',
-    `command = "${hookCommand}"`,
+    `command = ${tomlBasicString(hookCommand)}`,
     "",
     "[services.moonshot_search]",
-    `base_url = "${searchUrl}"`,
+    `base_url = ${tomlBasicString(searchUrl)}`,
     'api_key = "adrian-local"',
     "",
     "[providers.adrian]",

@@ -88,10 +88,9 @@ export async function handleHandshake(request: Request) {
     // Origin header may be absent for non-browser agents; when present it must match.
     if (request.headers.get("origin") && !pinned.ok) return json(pinned, 400);
   }
-  const attemptKey =
-    (typeof body.attemptKey === "string" && body.attemptKey) ||
-    request.headers.get("x-forwarded-for") ||
-    "anon";
+  // Derive the rate-limit bucket from the server-observed request header, never client-controlled body fields.
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "";
+  const attemptKey = (forwarded && forwarded.slice(0, 64)) || "anon";
   const result = exchangePairingCode({ code, publicKeyPem, deviceName, attemptKey });
   if (!result.ok) {
     const status = result.error.includes("Too many") ? 429 : 400;

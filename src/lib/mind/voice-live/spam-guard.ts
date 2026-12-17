@@ -3,6 +3,8 @@
  * Ideas ported from Voice Integration Bot spam-guard.ts (voice-integration lane).
  */
 
+import { adaptiveBackoffMs } from "../integration-resilience.ts";
+
 export type FlightGate = { inflight: boolean; generation: number };
 
 export function createFlightGate(): FlightGate {
@@ -75,8 +77,22 @@ export function secretNeedsRemint(expiresAtMs: number, now = Date.now(), skewMs 
 /** Cap reconnect attempts (WS drop). */
 export const MAX_RECONNECT_ATTEMPTS = 3;
 
-export function nextReconnectDelayMs(attempt: number): number {
-  // attempt 1 → 400, 2 → 800, 3 → 1600
-  const n = Math.max(1, Math.min(MAX_RECONNECT_ATTEMPTS, attempt));
-  return 200 * 2 ** n;
+/**
+ * Reconnect delay with bounded jitter.
+ * attempt 1 → ~400ms, 2 → ~800ms, 3 → ~1600ms. Successive ranges do not
+ * overlap, so a later attempt is never scheduled sooner than an earlier one.
+ * Pass a deterministic `rng` in tests.
+ */
+export function nextReconnectDelayMs(
+  attempt: number,
+  options: { rng?: () => number; jitterRatio?: number } = {},
+): number {
+  const n = Math.max(1, Math.min(MAX_RECONNECT_ATTEMPTS, Math.floor(Number.isFinite(attempt) ? attempt : 1)));
+  return adaptiveBackoffMs({
+    attempt: n,
+    baseMs: 400,
+    maxMs: 1600,
+    jitterRatio: options.jitterRatio ?? 0.2,
+    rng: options.rng,
+  });
 }

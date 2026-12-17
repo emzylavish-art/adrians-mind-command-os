@@ -25,4 +25,16 @@ describe("hosted Build storage", () => {
       /Hosted Build storage is not writable/,
     );
   });
+
+  it("returns empty lists for blank owners and rejects invalid provider base URLs", () => {
+    assert.deepEqual(listProviders("   "), []);
+    assert.throws(
+      () => saveProvider({ ownerId: "   ", model: "kimi" }),
+      /ownerId is required/,
+    );
+    assert.throws(
+      () => saveProvider({ ownerId: "owner", model: "kimi", baseUrl: "https://user:pass@example.com/v1" }),
+      /embedded credentials/,
+    );
+  });
 });

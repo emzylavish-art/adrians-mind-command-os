@@ -1,3 +1,5 @@
+import { NEXUS_WORLDS } from "./dashboard/nexus-data.ts";
+
 export const PALETTE_DESTINATIONS = [
   { id: "command", label: "Chat" },
   { id: "dashboard", label: "Dashboard" },
@@ -90,6 +92,12 @@ export type PaletteInput = PaletteData & {
   filter?: PaletteHit["view"] | "all";
 };
 const COLLECTIONS = ["projects", "chats", "memories", "files", "agents", "runs", "schedules", "research", "activity", "connections", "skills", "browserSessions", "deployments"] as const;
+const WORLD_INDEX: readonly IndexedPaletteDocument[] = NEXUS_WORLDS.map((world) => ({
+  hit: { key: `nexus-world-${world.id}`, label: world.name, meta: "Dashboard world", view: "dashboard", ref: world.id, rank: -10 },
+  searchText: searchable(`${world.name} ${world.description} dashboard world`),
+  labelText: searchable(world.name),
+}));
+
 const NAVIGATION_INDEX: readonly IndexedPaletteDocument[] = PALETTE_DESTINATIONS.map((item) => ({
   hit: { key: `nav-${item.id}`, label: item.label, meta: "Go to", view: item.id, ref: "" },
   searchText: [item.label, ...("aliases" in item ? item.aliases : [])].join(" ").toLowerCase(),
@@ -177,7 +185,7 @@ export function createPaletteIndexBuilder(): (input: PaletteData) => PaletteSear
     previous = input;
     latest = {
       navigation: NAVIGATION_INDEX.map((item) => item.hit),
-      documents: [...NAVIGATION_INDEX, ...COLLECTIONS.flatMap(key => sections[key] ?? [])],
+      documents: [...NAVIGATION_INDEX, ...WORLD_INDEX, ...COLLECTIONS.flatMap(key => sections[key] ?? [])],
     };
     return latest;
   };
@@ -185,7 +193,7 @@ export function createPaletteIndexBuilder(): (input: PaletteData) => PaletteSear
 
 export function queryPaletteIndex(index: PaletteSearchIndex, query: string): PaletteHit[] {
   const search = searchable(query);
-  if (!search) return index.navigation.map((hit) => ({ ...hit }));
+  if (!search) return [...index.navigation, ...WORLD_INDEX.map(item => ({ ...item.hit }))];
   const terms = searchTerms(search);
   const matches = (text: string) => terms.every((term) => text.includes(term));
   const matching = index.documents.filter((item) => matches(item.searchText));

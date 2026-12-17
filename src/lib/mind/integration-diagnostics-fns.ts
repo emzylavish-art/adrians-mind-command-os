@@ -1,0 +1,70 @@
+import { createServerFn } from "@tanstack/react-start";
+import { authMiddleware } from "@/lib/auth/middleware";
+
+/**
+ * Owner-scoped, read-only integration self-diagnostics.
+ *
+ * Wires the pure composer in integration-self-diag.ts to the existing readers.
+ * It performs no provider inference, no catalogue discovery, no token refresh
+ * and no writes. When an individual reader is unavailable that source simply
+ * contributes no evidence; the report never promotes a connection without
+ * evidence.
+ */
+export const integrationDiagnostics = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    if (context.userId === "dev-user") throw new Error("Sign in to view integration diagnostics.");
+    const { collectSelfDiagnosticInput, buildSelfDiagnosticReport, selfDiagnosticSummary } = await import("./integration-self-diag");
+    const { connectorConnectionStatusPersistent } = await import("./connectors/connector-oauth");
+    const { databaseConfigured } = await import("./mcp/registry-store");
+    const { listAiProviders } = await import("./ai-provider-config.server");
+    const { listRegistryServers } = await import("./mcp/registry");
+    const { managedBrowserConfig } = await import("./managed-browser.server");
+    const { getSql } = await import("@/lib/db");
+
+    let durable = false;
+    try {
+      durable = databaseConfigured();
+    } catch {
+      durable = false;
+    }
+
+    const input = await collectSelfDiagnosticInput(context.userId, {
+      connectorStatus: (connector, ownerId) => connectorConnectionStatusPersistent(connector, ownerId),
+      providers: (ownerId) => listAiProviders(ownerId),
+      mcpServers: async (ownerId) => {
+        if (!durable) return [];
+        return listRegistryServers(ownerId, await getSql());
+      },
+      browser: () => {
+        const config = managedBrowserConfig();
+        return { workerConfigured: Boolean(config.worker), allowedActions: [...config.origins] };
+      },
+    });
+
+    const { sharedProviderCircuits } = await import("./integration-resilience");
+    // Feed this owner's circuit snapshots into the report. Keys are namespaced
+    // "owner:<id>:<provider>", so another owner's outage never appears here.
+    const providerCircuits: Record<string, { state: string; openUntil: string | null }> = {};
+    for (const providerId of ["grok", "gemini", "openrouter", "openai", "anthropic", "groq", "custom", "ollama"]) {
+      const snapshot = sharedProviderCircuits.snapshot("owner:" + context.userId + ":" + providerId);
+      if (snapshot) providerCircuits[providerId] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
+    const report = buildSelfDiagnosticReport({ ...input, providerCircuits });
+    const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
+      provider,
+      state: snapshot.state,
+      description: sharedProviderCircuits.describe("owner:" + context.userId + ":" + provider) ?? snapshot.state,
+    }));
+    return {
+      ok: true as const,
+      ownerId: context.userId,
+      generatedAt: report.generatedAt,
+      summary: selfDiagnosticSummary(report),
+      capabilities: report.capabilities,
+      blockers: report.blockers,
+      anyOperational: report.anyOperational,
+      counts: report.health.counts,
+      providerCircuits: circuitDetails,
+    };
+  });

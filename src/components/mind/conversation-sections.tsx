@@ -57,10 +57,9 @@ export function ConversationSections<T extends Row>({
           </ul>
         </section>
       ))}
-      {(
+      {archived.length > 0 && (
         <details className="adrian-layer rounded-panel border border-line p-2">
           <summary className="min-h-11 cursor-pointer text-xs font-semibold uppercase tracking-wide text-muted">Archived chats ({archived.length})</summary>
-          {archived.length === 0 && <p className="px-2 text-sm text-muted">No archived chats</p>}
           <ul className="mt-2 grid gap-2">
             {archived.map((chat) => (
               <ConversationRow

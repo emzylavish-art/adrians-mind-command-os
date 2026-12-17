@@ -1,15 +1,29 @@
 import type { Workspace } from "./types.ts";
-import { groupUsage } from "./usage-ledger.ts";
+import { mergeUsageEntries, usageTotals } from "./usage-ledger.ts";
 
 const DAY = 86_400_000;
 export type ChartInterval = "Daily" | "Weekly" | "Cumulative";
 
-export function profileActivity(ws: Pick<Workspace, "usage" | "runs">, interval: ChartInterval, now = Date.now()) {
-  const today = Math.floor(now / DAY);
-  const days = groupUsage(ws.usage, "day").filter(day => day.key !== "unknown");
-  const byDay = new Map(days.map(day => [Date.parse(day.key) / DAY, day]));
+function localDaySerial(timestamp: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(timestamp));
+  const part = (type: string) => Number(parts.find(item => item.type === type)?.value);
+  return Math.floor(Date.UTC(part("year"), part("month") - 1, part("day")) / DAY);
+}
+
+export function profileActivity(ws: Pick<Workspace, "usage" | "runs">, interval: ChartInterval, now = Date.now(), timeZone = "UTC") {
+  const today = localDaySerial(now, timeZone);
+  const grouped = new Map<number, typeof ws.usage>();
+  for (const entry of mergeUsageEntries(ws.usage)) {
+    const timestamp = Date.parse(entry.at);
+    if (!Number.isFinite(timestamp)) continue;
+    const day = localDaySerial(timestamp, timeZone);
+    const rows = grouped.get(day) ?? [];
+    rows.push(entry);
+    grouped.set(day, rows);
+  }
+  const byDay = new Map([...grouped].map(([day, rows]) => [day, usageTotals(rows)]));
   let longestStreak = 0, streak = 0, previous = -Infinity, knownTokens = 0, peak = 0, missing = 0;
-  for (const [day, bucket] of byDay) {
+  for (const [day, bucket] of [...byDay].sort(([a], [b]) => a - b)) {
     const known = bucket.knownPromptTokens + bucket.knownCompletionTokens;
     knownTokens += known;
     peak = Math.max(peak, known);

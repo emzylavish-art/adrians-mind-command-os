@@ -10,7 +10,10 @@ import { fileRevision, reviewedFileMatches } from "./file-revision.ts";
 const MAX_CONTENT = 1_000_000;
 const OPERATIONS = new Set(["list", "read", "write", "search", "rename", "delete"]);
 const SECRET = /(^|\/)\.env($|\.)|(^|\/)credentials?\.(json|txt|pem)$/i;
-function blocked(path: string) { return path.split("/").some((part) => part === ".." || part === ".git") || SECRET.test(path); }
+function blocked(path: string) {
+  const normalized = path.replaceAll("\\", "/");
+  return normalized.split("/").some((part) => part === ".." || part === ".git") || SECRET.test(normalized);
+}
 function inside(root: string, path: string) { return path === root || path.startsWith(`${root}/`); }
 function hasSymlink(root: string, path: string) {
   const parts = relative(root, path).split("/");
@@ -73,10 +76,11 @@ export async function runHostedFileOperation(body: { operation?: unknown; path?:
     const all = readdirSync(root, { recursive: true }).flatMap((entry) => {
       const name = String(entry);
       const path = join(root, name);
-      if (lstatSync(path).isSymbolicLink() || !statSync(path).isFile() || blocked(name)) return [];
+      const entryStat = lstatSync(path, { throwIfNoEntry: false });
+      if (!entryStat || entryStat.isSymbolicLink() || !entryStat.isFile() || blocked(name)) return [];
       const relativePath = relative(root, path);
       if (relativePath.split("/").includes(".git") || /(^|\/)\.env($|\.)|(^|\/)credentials?\.(json|txt|pem)$/i.test(relativePath)) return [];
-      return [{ path: relative(root, path), bytes: statSync(path).size }];
+      return [{ path: relativePath, bytes: entryStat.size }];
     });
     const cursor = typeof body.cursor === "string" ? body.cursor : "";
     const directory = typeof body.directory === "string" ? body.directory.replace(/\/$/, "") : "";
@@ -112,7 +116,8 @@ export async function runHostedFileOperation(body: { operation?: unknown; path?:
     const matches = readdirSync(root, { recursive: true }).flatMap((entry) => {
       const name = String(entry);
       const path = join(root, name);
-      if (lstatSync(path).isSymbolicLink() || !statSync(path).isFile() || blocked(name)) return [];
+      const entryStat = lstatSync(path, { throwIfNoEntry: false });
+      if (!entryStat || entryStat.isSymbolicLink() || !entryStat.isFile() || entryStat.size > MAX_CONTENT || blocked(name)) return [];
       const content = readFileSync(path, "utf8");
       return name.includes(query) || content.includes(query) ? [{ path: relative(root, path) }] : [];
     }).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);

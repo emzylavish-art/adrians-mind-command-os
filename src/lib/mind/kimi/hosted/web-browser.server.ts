@@ -37,7 +37,7 @@ export function codingBrowserStatus(owner: string) {
 async function start(owner: string): Promise<StartResult> {
   const command = adrianBuildCommand();
   const label = packageLabel(command);
-  if (process.env.VERCEL || (!command.endsWith(".mjs") && !command.endsWith(".js"))) {
+  if (process.env.VERCEL || process.env.VERCEL_ENV || (!command.endsWith(".mjs") && !command.endsWith(".js"))) {
     return { ok: false, package: label, error: "Start the installed coding package on this computer." };
   }
   const bridge = await ensureCodingSearchBridge();
@@ -97,6 +97,7 @@ export async function codingBrowserFrame(owner: string): Promise<string | null> 
   let token: string;
   try { token = (await readFile(join(run.home, "server.token"), "utf8")).trim(); } catch { return null; }
   if (!token || activeRun(owner) !== run) return null;
-  const src = `http://127.0.0.1:${run.port}/#token=${encodeURIComponent(token)}`;
+  const encodedToken = encodeURIComponent(token).replace(/'/g, "%27").replace(/"/g, "%22");
+  const src = `http://127.0.0.1:${run.port}/#token=${encodedToken}`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Coding browser</title><style>html,body,iframe{margin:0;height:100%;width:100%;border:0;background:#111;color:#fff}</style></head><body><iframe title="Coding browser" src="${src}"></iframe></body></html>`;
 }

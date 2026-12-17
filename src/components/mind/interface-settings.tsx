@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { bindingConflict, chord, contrastRatio, defaultAppearance, defaultPrefs, fonts, fontValues, INTERFACE_KEY, KEY_ACTIONS, readInterface, type Action, type Appearance, type InterfacePrefs } from "@/lib/mind/interface-preferences";
+import { bindingConflict, chord, contrastRatio, defaultAppearance, defaultPrefs, fonts, fontValues, INTERFACE_KEY, KEY_ACTIONS, KEY_COMMANDS, isValidShortcutBinding, readInterface, resetKeyboardPreferences, DEFAULT_LANDING_PAGES, type Action, type Appearance, type InterfacePrefs, type KeyboardCommand } from "@/lib/mind/interface-preferences";
 import { useAccountPreferences } from "./account-preferences-context";
 
 export function useInterfaceSettings() {
@@ -24,6 +24,18 @@ export function useInterfaceSettings() {
 }
 type Settings = ReturnType<typeof useInterfaceSettings>;
 const field = "min-h-11 rounded-panel border border-line bg-surface px-3";
+export function DefaultLandingPageSettings(settings: Settings) {
+  const { prefs, save } = settings;
+  return <section className="settings-card rounded-panel p-4 space-y-2 text-sm">
+    <h3 className="font-semibold">Startup and default interface</h3>
+    <label className="settings-row">Default landing page
+      <select className={field} value={prefs.defaultLandingPage} onChange={event => save({ ...prefs, defaultLandingPage: event.target.value as InterfacePrefs["defaultLandingPage"] })}>
+        {DEFAULT_LANDING_PAGES.map(page => <option key={page.value} value={page.value}>{page.label}</option>)}
+      </select>
+    </label>
+    <p className="text-xs text-muted">Used when Adrian’s Mind OS opens without a specific section or shared destination in the URL.</p>
+  </section>;
+}
 export function SendKey({ prefs, save }: Settings) {
   const [review, setReview] = useState(false);
   const conflict = KEY_ACTIONS.find(([id]) => prefs.bindings[id] === "Mod+Enter");
@@ -90,26 +102,66 @@ export function AppearanceSettings(settings: Settings & { light: boolean }) {
 }
 export function KeyboardSettings(settings: Settings) {
   const { prefs, save } = settings;
-  const [query, setQuery] = useState(""), [group, setGroup] = useState("All"), [recording, setRecording] = useState<Action | null>(null), [status, setStatus] = useState("");
-  const rows = KEY_ACTIONS.filter(([, category, title, detail]) => (group === "All" || group === category) && `${title} ${detail}`.toLowerCase().includes(query.toLowerCase()));
-  const fixed = [["Navigation", "Search workspace", "Ctrl / ⌘ + K"], ["Voice", "Toggle voice capture", "Ctrl / ⌘ + Shift + V"], ["Other", "Shortcut reference", "? or Ctrl / ⌘ + /"]].filter(([category, title]) => (group === "All" || group === category) && title.toLowerCase().includes(query.toLowerCase()));
-  return <section className="settings-card rounded-panel p-4 space-y-3 text-sm"><h3>Keyboard shortcuts</h3>
-    <input type="search" className={field + " w-full"} aria-label="Search shortcuts" placeholder="Search shortcuts" value={query} onChange={(e) => setQuery(e.target.value)}/>
-    <div className="flex flex-wrap gap-2" aria-label="Shortcut filters">{["All","Chat","Voice","Companions","Navigation","Documents","Build","Other"].map((item) => <button type="button" key={item} aria-pressed={item === group} className={field} onClick={() => {setGroup(item);setRecording(null);}}>{item}</button>)}</div>
-    {(group === "All" || group === "Chat") && "send message".includes(query.toLowerCase()) && <SendKey {...settings}/>}
-    {rows.map(([id, , title, detail]) => <div className="settings-row flex-wrap" key={id}><span><strong>{title}</strong><small className="block text-muted">{detail}</small></span>
-      <div className="flex gap-2"><button className={field} data-shortcut-capture={recording === id ? "true" : undefined} aria-label={`Edit shortcut for ${title}`} type="button" onClick={() => {setRecording(id);setStatus("Press a shortcut with Ctrl, Command or Alt. Escape cancels.");}} onBlur={() => setRecording(null)} onKeyDown={(e) => {
-        if (recording !== id) return;
-        if (e.key === "Tab") {setRecording(null);return;}
-        e.preventDefault();e.stopPropagation();
-        if (e.key === "Escape") {setRecording(null);setStatus("");return;}
-        const value = chord(e.nativeEvent); if (!value) return;
-        const error = bindingConflict(id,value,prefs); if (error) {setStatus(error);return;}
-        if (save({ ...prefs, bindings: { ...prefs.bindings, [id]: value } })) {setRecording(null);setStatus(`${title} shortcut saved.`);}
-      }}>{recording === id ? "Press keys…" : (prefs.bindings[id] || "Unassigned").replace("Mod", "Ctrl / ⌘")}</button>
-      {prefs.bindings[id] && <button type="button" aria-label={`Clear shortcut for ${title}`} className={field} onClick={() => save({ ...prefs, bindings: { ...prefs.bindings, [id]: "" } })}>Clear</button>}</div></div>)}
-    {fixed.map(([, title, keys]) => <div key={title} className="settings-row"><span>{title}</span><kbd>{keys}</kbd></div>)}
-    {rows.length + fixed.length === 0 && <p>No matching shortcuts.</p>}<p role="status">{status}</p>
+  const [query, setQuery] = useState(""), [group, setGroup] = useState("All"), [recording, setRecording] = useState<Action | null>(null), [status, setStatus] = useState(""), [transferText, setTransferText] = useState("");
+  const categories = ["All", ...Array.from(new Set(KEY_COMMANDS.map(command => command.category)))];
+  const matches = (command: typeof KEY_COMMANDS[number]) => [command.title, command.description, prefs.bindings[command.id] || "", command.windowsDefault, command.macDefault, command.context, command.permission].join(" ").toLowerCase().includes(query.toLowerCase());
+  const rows: KeyboardCommand[] = KEY_COMMANDS.filter(command => command.customizable && (group === "All" || group === command.category) && matches(command));
+  const fixed = KEY_COMMANDS.filter(command => !command.customizable && (group === "All" || group === command.category) && matches(command));
+  const exportBindings = () => setTransferText(JSON.stringify({ version: 1, sendKey: prefs.sendKey, bindings: prefs.bindings }, null, 2));
+  const importBindings = () => {
+    try {
+      const parsed = JSON.parse(transferText);
+      if (!parsed || typeof parsed !== "object" || parsed.version !== 1 || !parsed.bindings || typeof parsed.bindings !== "object" || Array.isArray(parsed.bindings)) throw new Error("The file must be a version 1 shortcut export with a bindings object.");
+      const nextBindings: Partial<Record<Action, string>> = {};
+      for (const [id] of KEY_ACTIONS) nextBindings[id] = "";
+      const nextSendKey = parsed.sendKey === "modified" ? "modified" : "enter";
+      const nextPrefs: InterfacePrefs = { ...prefs, sendKey: nextSendKey, bindings: nextBindings };
+      for (const command of KEY_COMMANDS.filter(item => item.customizable)) {
+        const raw = parsed.bindings[command.id];
+        const value = typeof raw === "string" ? raw : (defaultPrefs.bindings[command.id] || "");
+        if (value === "") { nextBindings[command.id] = ""; continue; }
+        if (!isValidShortcutBinding(value)) { setStatus(command.title + ": invalid shortcut syntax."); return; }
+        const error = bindingConflict(command.id, value, nextPrefs);
+        if (error) { setStatus(command.title + ": " + error); return; }
+        nextBindings[command.id] = value;
+      }
+      if (save(nextPrefs)) setStatus("Keyboard bindings imported.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Invalid shortcut export.");
+    }
+  };
+  return <section className="settings-card rounded-panel p-4 space-y-3 text-sm">
+    <div className="flex items-center justify-between gap-3 flex-wrap"><div><h3>Keyboard shortcuts</h3><p className="text-muted">Search, record, disable, reset, and transfer your account-level bindings.</p></div><button type="button" className={field} onClick={() => { if (save(resetKeyboardPreferences(prefs))) { setRecording(null); setStatus("Keyboard shortcuts reset to defaults. Appearance and startup preferences were kept."); } }}>Reset all defaults</button></div>
+    <input type="search" className={field + " w-full"} aria-label="Search shortcuts by name or key combination" placeholder="Search command or key combination" value={query} onChange={(e) => setQuery(e.target.value)}/>
+    <div className="flex flex-wrap gap-2" aria-label="Shortcut filters">{categories.map((item) => <button type="button" key={item} aria-pressed={item === group} className={field} onClick={() => {setGroup(item);setRecording(null);}}>{item}</button>)}</div>
+    {(group === "All" || group === "Composer") && ("send message".includes(query.toLowerCase()) || query === "") && <SendKey {...settings}/>}
+    {rows.map((command) => {
+      const id = command.id as Action;
+      const current = prefs.bindings[id] || "";
+      return <div className="settings-row flex-wrap" key={id}>
+        <span className="min-w-0 flex-1"><strong>{command.title}</strong><small className="block text-muted">{command.description}</small><small className="block text-muted">Windows/Linux: {command.windowsDefault} · macOS: {command.macDefault}</small><small className="block text-muted">Context: {command.context} · Permission: {command.permission}{command.alternativeWindows ? " · Alternative: " + command.alternativeWindows + " / " + command.alternativeMac : ""}</small></span>
+        <div className="flex gap-2 flex-wrap">
+          <button className={field} data-shortcut-capture={recording === id ? "true" : undefined} aria-label={"Edit shortcut for " + command.title} type="button" onClick={() => {setRecording(id);setStatus("Press a shortcut with Ctrl, Command or Alt. Escape cancels.");}} onBlur={() => setRecording(null)} onKeyDown={(e) => {
+            if (recording !== id) return;
+            if (e.key === "Tab") {setRecording(null);return;}
+            e.preventDefault();e.stopPropagation();
+            if (e.key === "Escape") {setRecording(null);setStatus("");return;}
+            const value = chord(e.nativeEvent); if (!value) {setStatus("Use Ctrl, Command or Alt with a supported key.");return;}
+            const error = bindingConflict(id,value,prefs); if (error) {setStatus(error);return;}
+            if (save({ ...prefs, bindings: { ...prefs.bindings, [id]: value } })) {setRecording(null);setStatus(command.title + " shortcut saved.");}
+          }}>{recording === id ? "Press keys…" : (current || "Disabled").replace("Mod", "Ctrl / ⌘")}</button>
+          <button type="button" aria-label={"Reset shortcut for " + command.title} className={field} onClick={() => { if (save({ ...prefs, bindings: { ...prefs.bindings, [id]: defaultPrefs.bindings[id] || "" } })) setStatus(command.title + " reset."); }}>Reset</button>
+          {current && <button type="button" aria-label={"Disable shortcut for " + command.title} className={field} onClick={() => { if (save({ ...prefs, bindings: { ...prefs.bindings, [id]: "" } })) setStatus(command.title + " disabled."); }}>Disable</button>}
+        </div>
+      </div>;
+    })}
+    {fixed.map((command) => <div key={command.id} className="settings-row flex-wrap"><span className="min-w-0 flex-1"><strong>{command.title}</strong><small className="block text-muted">{command.description}</small><small className="block text-muted">Context: {command.context} · Permission: {command.permission}</small></span><kbd>{command.windowsDefault} · {command.macDefault}</kbd></div>)}
+    {rows.length + fixed.length === 0 && <p>No matching shortcuts.</p>}
+    <div className="border-t border-line pt-3 space-y-2">
+      <div className="flex flex-wrap gap-2"><button type="button" className={field} onClick={exportBindings}>Export bindings</button><button type="button" className={field} onClick={() => { if (!navigator.clipboard) { setStatus("Select and copy the export text below."); return; } void navigator.clipboard.writeText(transferText).then(() => setStatus("Export copied.")).catch(() => setStatus("Select and copy the export text below.")); }}>Copy export</button><button type="button" className={field} onClick={importBindings}>Import bindings</button></div>
+      <textarea className={field + " w-full min-h-28 font-mono"} aria-label="Shortcut bindings import and export" placeholder="Export your bindings here, or paste a version 1 JSON export to import." value={transferText} onChange={event => setTransferText(event.target.value)}/>
+    </div>
+    <p role="status">{status}</p>
   </section>;
 }
 

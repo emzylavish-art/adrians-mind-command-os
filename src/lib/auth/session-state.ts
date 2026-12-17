@@ -35,7 +35,7 @@ export function createSessionIdentityStore(read: () => Promise<CanonicalSessionS
 
 export async function readSessionIdentity(fetchImpl: typeof fetch, url: string, bearer: string | null): Promise<CanonicalSessionState> {
   const response = await fetchImpl(url, {
-    credentials: "include", cache: "no-store",
+    credentials: "include", cache: "no-store", redirect: "error",
     headers: bearer ? { Authorization: `Bearer ${bearer}` } : {},
     signal: AbortSignal.timeout(10_000),
   });

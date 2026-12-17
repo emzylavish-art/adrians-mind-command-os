@@ -20,6 +20,7 @@ export async function runOwnerProviderRequest<T extends { ok: boolean }>(
   execute: () => Promise<T>,
   injected?: ProviderRequestDependencies,
 ): Promise<(T & { operationId: string; financialReceiptPending?: true }) | { ok: false; error: string; operationId: string; dispatched: false; approvalId?: string }> {
+  if (!ownerId?.trim()) return { ok: false, dispatched: false, error: "Sign in is required. Nothing was sent.", operationId: context.operationId };
   const module = injected ? null : await import("./dispatch-controls.server.ts");
   const deps: ProviderRequestDependencies = injected ?? { reserve: module!.reserveOwnerDispatch, settle: module!.settleOwnerDispatch };
   const reservation = await deps.reserve(ownerId, undefined, Date.now(), context);

@@ -24,6 +24,20 @@
       "notes": "Explicit invocation only; paid routes require budget preflight."
     },
     {
+      "id": "model.groq",
+      "name": "Groq",
+      "kind": "owner-scoped-model-connection",
+      "status": "application-adapter-implemented",
+      "activation": {
+        "connection": "encrypted owner-scoped Groq BYOK in the application Connections system",
+        "interactive_dispatch": "application agent route only",
+        "standalone_runner": "not-supported"
+      },
+      "live": "not-verified",
+      "notes": "The application supports Groq only through the signed-in owner's encrypted saved connection and bounded agent adapter. The standalone Python team runner intentionally refuses global GROQ_API_KEY/GROQ_MODEL credentials and does not access the application connection store. A configured connection is not proof of a live provider call.",
+      "entrypoint": "src/lib/mind/agent-model-dispatch.server.ts"
+    },
+    {
       "id": "model.openrouter",
       "name": "OpenRouter",
       "kind": "openai-compatible-model-route",
@@ -42,7 +56,7 @@
         "default_model": "openai/gpt-4o-mini"
       },
       "live": "not-verified",
-      "notes": "Explicit invocation only; paid routes require budget preflight."
+      "notes": "Explicit invocation only; Python team runner uses environment credentials and paid routes require budget preflight. The web application also supports an encrypted owner-scoped OpenRouter connection; that connection is not implied to be live by this catalog."
     },
     {
       "id": "model.ollama",
@@ -142,6 +156,40 @@
       "entrypoint": "team/agents/browser-workflow.md",
       "live": "not-verified",
       "notes": "No browser session or video generation provider is connected by this catalog. n8n-MCP can be activated after endpoint configuration."
+    },
+    {
+      "id": "browser.hyperbrowser",
+      "name": "Hyperbrowser",
+      "kind": "managed-browser-and-mcp-integration",
+      "status": "application-adapter-implemented",
+      "entrypoint": "src/lib/mind/hyperbrowser-cloud.server.ts",
+      "runner_tool": "agent-run",
+      "activation": {
+        "owner_credential": "encrypted owner-scoped API key",
+        "mcp": "owner-authorized Hyperbrowser MCP connection",
+        "execution": "hosted browser sessions"
+      },
+      "live": "not-verified",
+      "notes": "Hosted browser and read-only MCP research tools are wired into the application agent runtime; no VPS is required for hosted sessions. The owner must connect an account. Live account/session execution has not been verified."
+    },
+    {
+      "id": "agent.openclaw.local-bridge",
+      "name": "OpenClaw local bridge",
+      "kind": "owner-operated-local-runtime-bridge",
+      "status": "setup-implemented",
+      "entrypoint": "scripts/openclaw/start-bridge.mjs",
+      "runner_tool": "local-browser-bridge",
+      "activation": {
+        "command": "npm run openclaw:bridge:secure",
+        "install_script": "scripts/openclaw/install-openclaw.ps1",
+        "documentation": "docs/integrations/openclaw-local.md",
+        "deployment_modes": [
+          "owner computer",
+          "owner-controlled VPS via SSH tunnel"
+        ]
+      },
+      "live": "user-run-required",
+      "notes": "The UI provides setup commands and a hidden terminal token prompt. The repository does not provision a VPS or install OpenClaw on the owner's machine; the owner runs the commands."
     },
     {
       "id": "governance.budget",

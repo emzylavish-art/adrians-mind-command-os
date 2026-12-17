@@ -47,6 +47,7 @@ type PaperclipView = {
 
 export function EveWorkbench({
   workspace,
+  ownerId: propOwnerId,
   onOpenChat,
   onOpenCode,
   onOpenDashboard,
@@ -67,6 +68,7 @@ export function EveWorkbench({
   onStopRecording,
 }: {
   workspace: Workspace;
+  ownerId?: string | null;
   onOpenChat: () => void;
   onOpenCode?: (text: string) => void;
   onOpenDashboard: () => void;
@@ -88,7 +90,7 @@ export function EveWorkbench({
 }) {
   const preferenceStorage = useAccountPreferences();
   const currentUser = useCurrentUser();
-  const ownerId = currentUser?.id ?? null;
+  const ownerId = propOwnerId !== undefined ? propOwnerId : (currentUser?.id ?? null);
   const runs = [...workspace.runs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const visibleRuns = runs.slice(0, 12);
   const events = [...workspace.runEvents].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 12);
@@ -338,7 +340,7 @@ export function EveWorkbench({
           <div className="rounded-panel border border-line bg-surface p-4">
             <p className="text-xs uppercase tracking-wide text-muted">Emergency stop · owner only</p>
             <p className={"mt-2 text-xl font-semibold " + (workspace.halted ? "text-rose-300" : "text-emerald-300")}>{workspace.halted ? "ON" : "OFF"}</p>
-            <p className="mt-1 text-xs text-muted">EVE cannot press this. It stays with you.</p>
+            <p className="mt-1 text-xs text-muted">EVE cannot press or clear this. It stays with you.</p>
             <button type="button" onClick={onToggleStop} data-testid="owner-emergency-stop" className="mt-3 inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm">
               {workspace.halted ? "Clear stop" : "Emergency stop"}
             </button>

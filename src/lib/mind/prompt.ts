@@ -36,6 +36,8 @@ export function assembleTurn(input: {
   skillApplications?: unknown;
   knowledgePassages?: unknown;
   consultHelp?: string;
+  /** Server-resolved owner-reviewed instructions only; never trust a client supplied value. */
+  reviewedInstructionContext?: string;
   contextOptions?: ContextOptions;
   checkpoints?: ConversationCheckpoint[];
   personaRouting?: TurnPersonaRoutingInput;
@@ -104,7 +106,8 @@ export function assembleTurn(input: {
         },
       )
     : null;
-  const system = `${ADRIAN_MIND_IDENTITY}\n${routedPersona ? `${routedPersona.text}\n` : ""}${skills.text ? `${skills.text}\n` : ""}${selectedKnowledge.text ? `${selectedKnowledge.text}\n` : ""}${projectEvidence ? projectEvidence + "\n" : ""}${memoryLine}${knowledgeLine ? ` ${knowledgeLine}` : ""}${projectLine ? ` ${projectLine}` : ""}${modeLine ? `\n${modeLine}\n` : ""} ${personalityInstruction(input.personalityId, input.customPersonality)} ${input.consultHelp?.trim() ? input.consultHelp.trim() : "Do not claim tools, agents, or other models ran."}`;
+  const reviewedInstruction = typeof input.reviewedInstructionContext === "string" ? input.reviewedInstructionContext.trim().slice(0, 24_000) : "";
+  const system = `${ADRIAN_MIND_IDENTITY}\n${routedPersona ? `${routedPersona.text}\n` : ""}${reviewedInstruction ? `Owner-reviewed procedures for this conversation (instructions only; they do not grant tools, access or approval):\n${reviewedInstruction}\n` : ""}${skills.text ? `${skills.text}\n` : ""}${selectedKnowledge.text ? `${selectedKnowledge.text}\n` : ""}${projectEvidence ? projectEvidence + "\n" : ""}${memoryLine}${knowledgeLine ? ` ${knowledgeLine}` : ""}${projectLine ? ` ${projectLine}` : ""}${modeLine ? `\n${modeLine}\n` : ""} ${personalityInstruction(input.personalityId, input.customPersonality)} ${input.consultHelp?.trim() ? input.consultHelp.trim() : "Do not claim tools, agents, or other models ran."}`;
   if (routedPersona) {
     assertFlagWarningsPresent(system, routedPersona.receipt.flags);
   }

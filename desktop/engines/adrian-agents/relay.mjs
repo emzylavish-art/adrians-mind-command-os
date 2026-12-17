@@ -40,6 +40,8 @@ export async function readOwnership(fetchImpl, env) {
   if (gate.refused) return gate;
   try {
     const response = await fetchImpl(`${gate.url}/rest/v1/mind_failover_ownership?id=eq.1&select=*`, {
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
       headers: relayHeaders(gate),
     });
     if (!response.ok) return readFailure;
@@ -64,6 +66,8 @@ async function persistOwnership(fetchImpl, gate, current, expectedEpoch, next, n
   try {
     const response = await fetchImpl(`${gate.url}/rest/v1/mind_failover_ownership${predicate}`, {
       method: current ? "PATCH" : "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
       headers: relayHeaders(gate, { "Content-Type": "application/json", Prefer: "return=representation" }),
       body: JSON.stringify(current ? stored : { id: 1, ...stored }),
     });

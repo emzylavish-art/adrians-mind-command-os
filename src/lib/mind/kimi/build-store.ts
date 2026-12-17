@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { encryptSecret } from "../connectors/crypto.ts";
 import { localDataPath } from "../../local-data.ts";
@@ -60,12 +60,22 @@ function ensure() {
   }
 }
 
+function isSymlink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function readAll<T>(prefix: string): T[] {
   ensure();
   const out: T[] = [];
   for (const name of readdirSync(directory)) {
     if (!name.startsWith(prefix) || !name.endsWith(".json")) continue;
-    try { out.push(JSON.parse(readFileSync(join(directory, name), "utf8")) as T); } catch { /* ignore corrupt record */ }
+    const file = join(directory, name);
+    if (isSymlink(file)) continue;
+    try { out.push(JSON.parse(readFileSync(file, "utf8")) as T); } catch { /* ignore corrupt record */ }
   }
   return out;
 }
@@ -73,7 +83,16 @@ function readAll<T>(prefix: string): T[] {
 function writeNamed(prefix: string, id: string, value: unknown) {
   ensure();
   if (!/^[a-z0-9_-]{8,80}$/i.test(id)) throw new Error("Invalid record id.");
-  writeFileSync(join(directory, `${prefix}${id}.json`), JSON.stringify(value));
+  const target = join(directory, `${prefix}${id}.json`);
+  if (isSymlink(target)) throw new Error("Refusing to write build state through a symbolic link.");
+  const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(value), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, target);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
 }
 
 function id() {
@@ -99,6 +118,7 @@ function rewriteLegacy(project: BuildProject): BuildProject {
 }
 
 export function listProjects(ownerId: string): BuildProject[] {
+  if (!ownerId?.trim()) return [];
   const items = readAll<BuildProject>("project-").filter((item) => item.ownerId === ownerId && !item.archived).map(rewriteLegacy).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const seen = new Set<string>();
   const unique: BuildProject[] = [];
@@ -115,6 +135,7 @@ export function listProjects(ownerId: string): BuildProject[] {
 }
 
 export function saveProject(input: { ownerId: string; id?: string; label: string; cwd: string; instructions?: string }): BuildProject {
+  if (!input.ownerId?.trim()) throw new Error("ownerId is required.");
   const now = new Date().toISOString();
   const cwd = input.cwd.trim() === LEGACY_WORKSPACE ? durableWorkspace() : input.cwd;
   const label = input.label.trim() === LEGACY_WORKSPACE ? "Hosted workspace" : input.label;
@@ -136,6 +157,7 @@ export function saveProject(input: { ownerId: string; id?: string; label: string
 }
 
 export function archiveProject(ownerId: string, projectId: string): boolean {
+  if (!ownerId?.trim()) return false;
   const project = readAll<BuildProject>("project-").find((item) => item.id === projectId && item.ownerId === ownerId);
   if (!project) return false;
   project.archived = true;
@@ -146,10 +168,12 @@ export function archiveProject(ownerId: string, projectId: string): boolean {
 }
 
 export function listSessions(ownerId: string): BuildSessionMeta[] {
+  if (!ownerId?.trim()) return [];
   return readAll<BuildSessionMeta>("session-").filter((item) => item.ownerId === ownerId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export function saveSessionMeta(input: { ownerId: string; jobId: string; name?: string; archived?: boolean }): BuildSessionMeta {
+  if (!input.ownerId?.trim()) throw new Error("ownerId is required.");
   const now = new Date().toISOString();
   const existing = readAll<BuildSessionMeta>("session-").find((item) => item.ownerId === input.ownerId && item.jobId === input.jobId);
   const meta: BuildSessionMeta = {
@@ -167,14 +191,21 @@ export function saveSessionMeta(input: { ownerId: string; jobId: string; name?: 
 }
 
 export function listProviders(ownerId: string): BuildProviderPublic[] {
+  if (!ownerId?.trim()) return [];
   return readAll<ProviderRecord>("provider-").filter((item) => item.ownerId === ownerId).map(publicProvider);
 }
 
 export function saveProvider(input: { ownerId: string; label?: string; model: string; baseUrl?: string; apiKey?: string }): BuildProviderPublic {
+  if (!input.ownerId?.trim()) throw new Error("ownerId is required.");
   const model = input.model.trim().slice(0, 120);
   if (!model) throw new Error("model is required.");
   const baseUrl = (input.baseUrl || "https://api.moonshot.ai/v1").trim().slice(0, 300);
-  if (!baseUrl.startsWith("https://")) throw new Error("Provider base URL must use HTTPS.");
+  let parsedBase: URL;
+  try { parsedBase = new URL(baseUrl); }
+  catch { throw new Error("Provider base URL must be a valid HTTPS URL."); }
+  if (parsedBase.protocol !== "https:" || parsedBase.username || parsedBase.password) {
+    throw new Error("Provider base URL must use HTTPS without embedded credentials.");
+  }
   let keyCiphertext: string | undefined;
   if (input.apiKey?.trim()) keyCiphertext = encryptSecret(input.apiKey.trim()).ciphertext;
   const now = new Date().toISOString();
@@ -202,6 +233,7 @@ export function audit(ownerId: string, action: string, detail: string) {
 }
 
 export function listAudit(ownerId: string): AuditRecord[] {
+  if (!ownerId?.trim()) return [];
   return readAll<AuditRecord>("audit-").filter((item) => item.ownerId === ownerId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100);
 }
 

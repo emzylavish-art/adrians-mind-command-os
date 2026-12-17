@@ -12,7 +12,7 @@ import {
   voiceCloneAllowRemoteFromEnv,
 } from "./local-url.ts";
 
-export const LOCAL_MAX_TTS_BYTES = 2_000_000;
+export const LOCAL_MAX_TTS_BYTES = 4_000_000;
 export const LOCAL_HEALTH_TIMEOUT_MS = 3_000;
 export const LOCAL_TTS_TIMEOUT_MS = 30_000;
 export const LOCAL_CREATE_TIMEOUT_MS = 60_000;
@@ -30,9 +30,12 @@ export function createLocalHttpVoiceProvider(deps: {
   now?: () => number;
   /** Test/dev: skip live probe and report not running. */
   forceDown?: boolean;
+  apiToken?: string;
 }): VoiceCloneProvider {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? Date.now;
+  const apiToken = (deps.apiToken ?? process.env.VOICE_CLONE_API_TOKEN ?? "").trim();
+  const authHeaders = (headers: Record<string, string> = {}) => ({ ...headers, Authorization: "Bearer " + apiToken });
 
   function resolveBase(): { ok: true; base: string } | { ok: false; error: string } {
     return resolveVoiceCloneLocalUrl(deps.baseUrl ?? process.env.VOICE_CLONE_LOCAL_URL, {
@@ -60,6 +63,7 @@ export function createLocalHttpVoiceProvider(deps: {
       };
     }
     const base = resolved.base;
+    if (apiToken.length < 32) return { provider: "local-http", endpoint: base, voiceKeyPresent: false, canList: false, canClone: false, reason: "VOICE_CLONE_API_TOKEN is missing or shorter than 32 characters.", banner: "Local voice service is not authenticated. Configure the same 32+ character token on the app and voice server.", probedAt, xaiOptionalEnabled: false, watermark: null, backend: null };
     if (deps.forceDown || process.env.VOICE_CLONE_FORCE_DOWN === "1") {
       return {
         provider: "local-http",
@@ -78,6 +82,8 @@ export function createLocalHttpVoiceProvider(deps: {
     try {
       const res = await fetchImpl(`${base}/health`, {
         method: "GET",
+        redirect: "error",
+        headers: authHeaders(),
         signal: AbortSignal.timeout(LOCAL_HEALTH_TIMEOUT_MS),
       });
       if (!res.ok) {
@@ -117,6 +123,10 @@ export function createLocalHttpVoiceProvider(deps: {
         backend?: string;
         watermark?: { enabled?: boolean; name?: string | null; note?: string };
         load_error?: string;
+        clone_ready?: boolean;
+        speak_ready?: boolean;
+        clone_error?: string;
+        weights_loaded?: boolean;
       } = {};
       try {
         body = (await res.json()) as typeof body;
@@ -144,6 +154,7 @@ export function createLocalHttpVoiceProvider(deps: {
         : null;
       const backend = typeof body.backend === "string" ? body.backend : null;
       const healthy = body.ok === true || body.status === "ok" || body.status === "ready";
+      const canClone = typeof body.clone_ready === "boolean" ? body.clone_ready : body.weights_loaded !== false;
       if (!healthy) {
         const detail = body.load_error || "Engine reported not ready (weights may still need to be installed on your PC).";
         return {
@@ -152,6 +163,7 @@ export function createLocalHttpVoiceProvider(deps: {
           voiceKeyPresent: false,
           canList: false,
           canClone: false,
+          speakReady: false,
           reason: detail,
           banner: notRunningBanner(base, detail),
           probedAt,
@@ -165,9 +177,10 @@ export function createLocalHttpVoiceProvider(deps: {
         endpoint: base,
         voiceKeyPresent: false,
         canList: true,
-        canClone: true,
-        reason: "Local voice engine is healthy.",
-        banner: `Local voice engine is running at ${base}. Authorized cloning is available.`,
+        canClone,
+        reason: canClone ? "Local voice engine and cloning model are ready." : body.clone_error || "Local speech is ready, but the Qwen Base model is not loaded; cloning is unavailable.",
+        banner: canClone ? `Local voice engine is running at ${base}. Authorized cloning is available.` : `Local speech is running at ${base}. Voice cloning is unavailable until the Qwen Base model is loaded.`,
+        speakReady: body.speak_ready ?? healthy,
         probedAt,
         xaiOptionalEnabled: false,
         watermark,
@@ -209,6 +222,8 @@ export function createLocalHttpVoiceProvider(deps: {
       try {
         res = await fetchImpl(`${base}/voices`, {
           method: "POST",
+          redirect: "error",
+          headers: authHeaders(),
           signal: AbortSignal.timeout(LOCAL_CREATE_TIMEOUT_MS),
           body: form,
         });
@@ -233,12 +248,15 @@ export function createLocalHttpVoiceProvider(deps: {
     async deleteVoice(voiceId) {
       const resolved = resolveBase();
       if (!resolved.ok) return { ok: true, deleted: false };
+      if (apiToken.length < 32) return { ok: false, error: "VOICE_CLONE_API_TOKEN is not configured." };
       if (!voiceId || !/^[a-zA-Z0-9_-]{2,128}$/.test(voiceId)) {
         return { ok: false, error: "Invalid provider voice id." };
       }
       try {
         const res = await fetchImpl(`${resolved.base}/voices/${encodeURIComponent(voiceId)}`, {
           method: "DELETE",
+          redirect: "error",
+          headers: authHeaders(),
           signal: AbortSignal.timeout(LOCAL_HEALTH_TIMEOUT_MS * 2),
         });
         if (res.status === 404) return { ok: true, deleted: true };
@@ -260,8 +278,9 @@ export function createLocalHttpVoiceProvider(deps: {
       try {
         res = await fetchImpl(`${base}/tts`, {
           method: "POST",
+          redirect: "error",
           signal: AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS),
-          headers: { "Content-Type": "application/json", Accept: format === "mp3" ? "audio/mpeg" : "audio/wav" },
+          headers: authHeaders({ "Content-Type": "application/json", Accept: format === "mp3" ? "audio/mpeg" : "audio/wav" }),
           body: JSON.stringify({
             voice_id: input.voiceId,
             text: input.text,
@@ -282,7 +301,31 @@ export function createLocalHttpVoiceProvider(deps: {
       if (cl > LOCAL_MAX_TTS_BYTES) {
         return { ok: false, error: "Local engine TTS response is too large.", code: "too_large" };
       }
-      const buf = new Uint8Array(await res.arrayBuffer());
+      let buf: Uint8Array;
+      if (res.body) {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > LOCAL_MAX_TTS_BYTES) {
+            await reader.cancel().catch(() => {});
+            return { ok: false, error: "Local engine TTS response is too large.", code: "too_large" };
+          }
+          chunks.push(value);
+        }
+        buf = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          buf.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      } else {
+        buf = new Uint8Array(await res.arrayBuffer());
+      }
       if (buf.length < 32) {
         return { ok: false, error: "Local engine returned audio that could not be played." };
       }

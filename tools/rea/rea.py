@@ -20,8 +20,10 @@ def scan(root:Path):
         dirs[:]=[d for d in dirs if d not in SKIP_DIRS and not d.startswith(".cache")]
         for name in names:
             p=Path(base)/name
-            try: rel=p.relative_to(root).as_posix(); size=p.stat().st_size
+            if p.is_symlink(): continue
+            try: rel=p.relative_to(root).as_posix(); st=p.stat(); size=st.st_size
             except OSError: continue
+            if not p.is_file(): continue
             files.append({"path":rel,"bytes":size})
             langs[EXT_LANG.get(p.suffix.lower(),"Other")]+=1
             if name in MANIFESTS: manifests.append(rel)
@@ -49,6 +51,10 @@ def main():
       "\n## Dependency manifests\n"+ "".join(f"- {x}\n" for x in report["manifests"])+
       "\n## Likely entrypoints\n"+ "".join(f"- {x}\n" for x in report["likely_entrypoints"])+
       "\n## Review markers (locations only)\n"+ "".join(f"- {x['kind']}: {x['path']}:{x['line']}\n" for x in report["markers"]))
-    if args.out: Path(args.out).write_text(output+"\n",encoding="utf-8")
+    if args.out:
+        out_path = Path(args.out)
+        if out_path.is_symlink():
+            ap.error("refusing to write report through a symbolic link")
+        out_path.write_text(output + "\n", encoding="utf-8")
     else: print(output)
 if __name__=="__main__": main()

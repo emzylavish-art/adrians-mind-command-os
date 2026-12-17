@@ -1,12 +1,13 @@
 import { useEffect,useState } from "react";
 import { getBearerToken } from "@/lib/auth/client";
 import { NEXUS_INVALIDATE } from "@/lib/mind/dashboard/nexus-data";
-export type NexusWatchMode="polling"|"connecting"|"connected";
+export type NexusWatchMode="polling"|"connecting"|"connected"|"standby";
 /** One visible-tab stream; authenticated fetch supports both session cookies and bearer previews. */
-export function useNexusWatch(ownerId:string|null){
-  const [mode,setMode]=useState<NexusWatchMode>("polling");
+export function useNexusWatch(ownerId:string|null,live=true){
+  const [mode,setMode]=useState<NexusWatchMode>(live?"polling":"standby");
   useEffect(()=>{
     if(!ownerId){setMode("polling");return;}
+    if(!live){setMode("standby");return;}
     let disposed=false,controller:AbortController|null=null,retry:ReturnType<typeof setTimeout>|null=null;
     const schedule=(ms:number)=>{if(!disposed&&!document.hidden){if(retry)clearTimeout(retry);retry=setTimeout(()=>void connect(),ms);}};
     const connect=async()=>{
@@ -39,6 +40,6 @@ export function useNexusWatch(ownerId:string|null){
     const visibility=()=>{if(document.hidden){if(retry)clearTimeout(retry);controller?.abort();}else{if(retry)clearTimeout(retry);if(!controller)void connect();}};
     document.addEventListener("visibilitychange",visibility);void connect();
     return()=>{disposed=true;controller?.abort();if(retry)clearTimeout(retry);document.removeEventListener("visibilitychange",visibility);};
-  },[ownerId]);
+  },[ownerId,live]);
   return mode;
 }

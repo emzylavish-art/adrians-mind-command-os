@@ -11,7 +11,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { readJsonObjectBody } from "./request-body.ts";
 import { parseModeInstruction } from "./mode-instructions.ts";
-import { decideFetchSite } from "./request-guard.ts";
+import { decideRequestIsolation } from "./request-guard.ts";
 import { recoverableTurnResponse, readTurnRecovery } from "./turn-recovery.ts";
 import { turnErrorCode } from "./turn-error.ts";
 import { turnOperationExpiry } from "./turn-receipt.ts";
@@ -72,7 +72,7 @@ function fixture(options: FixtureOptions) {
       assert.equal(specifier, "../db", "Only the SQL boundary can be imported by this fixture");
       return { getSql: async () => sql };
     },
-    decideFetchSite, readBearerToken, readJsonObjectBody, turnOperationExpiry, trackUsageResponse, turnErrorCode, readTurnRecovery, recoverableTurnResponse,
+    decideRequestIsolation, readBearerToken, readJsonObjectBody, turnOperationExpiry, trackUsageResponse, turnErrorCode, readTurnRecovery, recoverableTurnResponse,
     requireUserId: async () => "fixture-owner",
     envCheck: () => ({ ok: true }),
     claimTurn: async (database: unknown, owner: string, id: string) => {
@@ -208,6 +208,7 @@ test("C5 actual orchestration records two helpers and one primary without losing
       require: (specifier: string) => { if (specifier === "./github-turn.ts") return githubTurn; assert.equal(specifier, "./halt.server.ts"); return { readHaltState: async () => "off", haltIsOn: async () => false }; },
       consumeSharedMindRateLimit: async () => true, randomUUID: () => operationId,
       process: { env: {} }, ADRIAN_MIND_IDENTITY: "fixture coordinator",
+      resolveTurnInstructions: async () => [], instructionContext: () => "", recordLoadedInstructions: async () => {},
       withExecutionReceipts, providerResponse, consultationResponse, validatePrimaryConfiguration, toNativeProviderTurns,
       catalogForProvider: () => undefined, validateEnvironmentModel: async () => ({ ok: true }),
       readCheckpoints: () => [],
@@ -220,6 +221,8 @@ test("C5 actual orchestration records two helpers and one primary without losing
       assertCurrentMemoryContext: async () => ({ ok: true }), assertOwnerMemoryDispatch: async () => ({ ok: true }),
       turnErrorCode, parseModelControls: () => ({ ok: true, controls: {} }), listEnvironmentModelCatalogs: async () => [],
       validateCustomProviderSelection: async () => ({ ok: true, capabilities: { imageInput: "unsupported" } }),
+      checkAiHubFallbackPolicy: () => ({ allowed: true, reason: "Fixture allows primary." }),
+      checkAiHubZeroSpendForProvider: () => ({ allowed: true, reason: "Fixture allows primary." }),
       hasContextValue: (value: unknown) => Array.isArray(value) ? value.length > 0 : typeof value === "string" ? value.trim().length > 0 : value && typeof value === "object" ? Object.keys(value).length > 0 : Boolean(value),
       // This fixture isolates helper/primary accounting; provider tool dispatch is covered by agent-specific tests.
       validateCustomAgentProviderSelection: async () => ({ ok: false, error: "Agent tool capability is not part of this accounting fixture." }),
