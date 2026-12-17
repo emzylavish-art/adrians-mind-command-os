@@ -17,7 +17,10 @@
   - Account 2 integration checkpoint: `20049da399533eec7c4c692cfdc1640ecf292555` (merged `dashboard/evolution-5h` `412a4851`)
   - PR `#139` integration checkpoint: `f4025492caecba0e6088eb79eb95cea7844ad33f` (merged `arena/plugin-connect-experience-2026-12-17` `b60c4918`)
   - Release-readiness & CI fix checkpoint: `1a033a16cc7457d9cfd9a3953718439c7dce7f97` (**`24/24`** completed CI checks green before this final merge, including `apex-engineering-gate`, `unit-tests (0..3)`, `repo-gates`, `runtime`, `browser`, `browser-transitions`, `browser-zoom`, `webkit-layout`, `android-native-vault`, and `desktop-native-vault` on `macos`/`ubuntu`/`windows`)
-  - Latest integration merge: `arena/a710c6f7-adrians-mind-command-os` (`3e774f5e3622b66341fd491d0b8ec8a3cce863f7` — evidence-based integration health register + updated `docs/INTEGRATIONS.md` + `docs/integrations/health-register.md`)
+  - Latest integration merges (Dec 17 live sweep across all 237 branches):
+    - PR `#140` `arena/a710c6f7-adrians-mind-command-os` (`23dc39f2` — adaptive resilience, circuit breaker, pure self-diagnostics, `spam-guard`, `connector-catalog.server.ts`, Hyperbrowser catalogue parity fixed)
+    - Account 2 `dashboard/evolution-5h` (`6aec7acd` — accessible viewport-aware shape picker, searchable spatial tree, reference-matched labels)
+    - `arena/3c5495b1-adrians-mind-command-os` (`19003991` — rebuilt public read-only `/shared-chat` reader)
   - **Exact final release SHA:** read the latest commit on `arena/53159b74-adrians-mind-command-os` / PR `#137` (`git rev-parse HEAD`).
 - **Scale vs `origin/main`:** `573` changed files (includes `-13,191` from removing stale unused `pnpm-lock.yaml`).
 - **Branch protection:** `gh api .../branches/main/protection` returned `403 Resource not accessible by integration` from this environment; merge through PR `#137` only (never push directly to `main`, never force-push).

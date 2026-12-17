@@ -97,3 +97,5 @@ This note updates stale Nov 15 phrasing without closing any gate that still lack
   - Phase 4 live paired Windows PC proof (HP EliteBook not paired; `windows-acceptance.mjs` reports `BLOCKED` off Windows).
   - Held "After these four" items (Windows installer, startup tray, HyperFrames render, glass redesign, department agent third-party installs, GitHub tool sweep), Issue 48, Blueprints 92–94, and the Eve sculpt remain OPEN.
 
+
+- **Final GitHub sweep & 3 live merges (`2026-12-17`, PR `#137`):** Scanned all `237` GitHub branches by committer date (`57` Dec-2026, `180` Nov-2026). Integrated PR `#140` (`23dc39f2`), Account 2 `dashboard/evolution-5h` (`6aec7acd`), and `arena/3c5495b1` (`19003991`). Fixed cross-PR Hyperbrowser catalogue omission in `src/lib/mind/integration-health-register.ts` (+ `docs/INTEGRATIONS.md`) and `prefer-const` in `src/lib/mind/integration-resilience.test.ts:152`. Verified `85/85` targeted tests, `eslint` `0/0`, `tsc --noEmit` `0`, `check-auth-invariant` (`sign-in on`), `frontend-architecture` (`ok: true`), `endpoint-inventory --check` (`0`), `npm run build` (`6.18s`).
