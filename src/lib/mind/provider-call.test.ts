@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { callConfiguredProvider, configuredProviders, selectProvider, parseProviderText } from "./provider-call.ts";
+import { callConfiguredProvider, configuredProviders, selectProvider, parseProviderText, routeSelectedModel } from "./provider-call.ts";
+import { CircuitRegistry } from "./integration-resilience.ts";
 
 describe("provider calls", () => {
   it("refuses a missing key without contacting a provider", async () => {
@@ -159,4 +160,104 @@ it("selects the supported Gemini default and sends credentials only in headers",
     },
   });
   assert.equal(result.model, model);
+});
+
+describe("provider call circuits and retry guidance", () => {
+  const jsonReply = () => ({ ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "ok" } }] }) });
+  const rateLimited = () => ({ ok: false, status: 429, headers: new Headers({ "retry-after": "2" }), text: async () => "" });
+
+  it("blocks an open circuit without contacting the provider, then admits one trial after cooldown", async () => {
+    let now = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    let calls = 0;
+    const input = {
+      id: "openai" as const, key: "fixture", prompt: "hello", circuits, now: () => now,
+      fetch: async () => { calls += 1; return rateLimited(); },
+    };
+    const first = await callConfiguredProvider(input);
+    assert.equal(first.httpStatus, 429);
+    assert.equal(calls, 1);
+    const blocked = await callConfiguredProvider(input);
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.dispatched, false);
+    assert.equal(blocked.circuitOpen, true);
+    assert.equal(calls, 1, "open circuit must not send another request");
+    assert.match(blocked.error, /paused after repeated upstream failures/);
+    now += 5_000;
+    const trial = await callConfiguredProvider({
+      ...input,
+      fetch: async () => { calls += 1; return jsonReply(); },
+    });
+    assert.equal(trial.ok, true);
+    assert.equal(calls, 2);
+    assert.equal(circuits.snapshot("openai")?.state, "closed");
+  });
+
+  it("non-retryable 4xx responses do not trip the circuit", async () => {
+    const circuits = new CircuitRegistry({ failureThreshold: 1 });
+    for (let index = 0; index < 3; index++) {
+      const result = await callConfiguredProvider({
+        id: "anthropic", key: "fixture", prompt: "hello", circuits,
+        fetch: async () => ({ ok: false, status: 400, text: async () => "" }),
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.circuitOpen, undefined);
+      assert.equal(result.httpStatus, 400);
+    }
+    assert.equal(circuits.snapshot("anthropic")?.state, "closed");
+  });
+
+  it("reports a bounded retry-after delay in milliseconds, using jittered backoff when the header is unusable", async () => {
+    const withHeader = await callConfiguredProvider({
+      id: "anthropic", key: "fixture", prompt: "hello",
+      fetch: async () => rateLimited(),
+    });
+    assert.equal(withHeader.retryAfter, "2");
+    assert.equal(withHeader.retryAfterMs, 2_000);
+    const withoutHeader = await callConfiguredProvider({
+      id: "anthropic", key: "fixture", prompt: "hello",
+      backoffBaseMs: 400, backoffMaxMs: 1_600, rng: () => 0.5,
+      fetch: async () => ({ ok: false, status: 429, text: async () => "" }),
+    });
+    assert.equal(withoutHeader.retryAfter, undefined);
+    assert.equal(withoutHeader.retryAfterMs, 400);
+    const huge = await callConfiguredProvider({
+      id: "anthropic", key: "fixture", prompt: "hello",
+      fetch: async () => ({ ok: false, status: 429, headers: new Headers({ "retry-after": "999999" }), text: async () => "" }),
+    });
+    assert.equal(huge.retryAfterMs, 60_000, "retry guidance stays bounded");
+  });
+
+  it("network failures suggest backoff and count toward the circuit", async () => {
+    const circuits = new CircuitRegistry({ failureThreshold: 2 });
+    const input = {
+      id: "gemini" as const, key: "fixture", prompt: "hello", circuits, backoffBaseMs: 500, backoffMaxMs: 2_000, rng: () => 0.5,
+      fetch: async () => { throw new Error("network down"); },
+    };
+    const first = await callConfiguredProvider(input);
+    assert.equal(first.ok, false);
+    assert.equal(first.dispatched, true);
+    assert.equal(first.retryAfterMs, 500);
+    assert.equal(circuits.snapshot("gemini")?.consecutiveFailures, 1);
+    await callConfiguredProvider(input);
+    assert.equal(circuits.snapshot("gemini")?.state, "open");
+  });
+
+  it("routeSelectedModel forwards circuit options to the selected provider", async () => {
+    const now = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 1_000 });
+    let calls = 0;
+    const routed = await routeSelectedModel({
+      id: "openrouter", prompt: "hello", env: { OPENROUTER_API_KEY: "fixture" }, circuits, now: () => now,
+      fetch: async () => { calls += 1; return { ok: false, status: 503, text: async () => "" }; },
+    });
+    assert.equal(routed.ok, false);
+    assert.equal(calls, 1);
+    const again = await routeSelectedModel({
+      id: "openrouter", prompt: "hello", env: { OPENROUTER_API_KEY: "fixture" }, circuits, now: () => now,
+      fetch: async () => { calls += 1; return { ok: true, status: 200, text: async () => "{}" }; },
+    });
+    assert.equal(again.circuitOpen, true);
+    assert.equal(calls, 1);
+  });
 });

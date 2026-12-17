@@ -18,6 +18,7 @@ import { loadRegistry, saveRegistry, type RegistryDb, type RegistryRecord } from
 import type { McpCallRpc, McpCallTransport } from "./mcp/call-contract.ts";
 import { safeReason, mcpRpcFromResult } from "./mcp/call-contract.ts";
 import { readCappedBody } from "./mcp/http-body.ts";
+import { circuitDecision, type CircuitRegistry } from "./integration-resilience.ts";
 
 export type ArgType = "string" | "boolean" | "integer";
 
@@ -409,6 +410,8 @@ type McpRefreshDeps = {
   maxBytes?: number;
   signal?: AbortSignal;
   isHalted?: (owner: string) => boolean | Promise<boolean>;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
   now?: () => number;
 };
 
@@ -438,7 +441,8 @@ export async function refreshMcp(
   const revision = connectionRevision(row);
   const key = userId + "\u0000" + id + "\u0000" + revision;
   const now = deps.now?.() ?? Date.now();
-  const cooldown = mcpRefreshBackoff.get(key);
+  // When a caller provides a CircuitRegistry, it owns retry/cooldown gating.
+  const cooldown = deps.circuits ? undefined : mcpRefreshBackoff.get(key);
   if (cooldown && now < cooldown.retryAt) {
     const seconds = Math.max(1, Math.ceil((cooldown.retryAt - now) / 1000));
     return {
@@ -448,7 +452,7 @@ export async function refreshMcp(
     };
   }
 
-  const shareFlight = !deps.signal;
+  const shareFlight = !deps.signal && !deps.circuits;
   const existing = shareFlight ? mcpRefreshFlights.get(key) : undefined;
   if (existing) return existing;
 
@@ -459,6 +463,9 @@ export async function refreshMcp(
     maxBytes: deps.maxBytes,
     signal: deps.signal,
     isHalted: deps.isHalted,
+    circuits: deps.circuits,
+    circuitKey: deps.circuitKey,
+    now: deps.now,
   });
   if (shareFlight) mcpRefreshFlights.set(key, pending);
 
@@ -474,7 +481,7 @@ export async function refreshMcp(
       };
     }
 
-    let shouldThrottle = !deps.signal?.aborted;
+    let shouldThrottle = !deps.circuits && !deps.signal?.aborted;
     if (shouldThrottle && deps.isHalted) {
       try {
         if (await deps.isHalted(userId)) shouldThrottle = false;
@@ -501,20 +508,21 @@ export async function refreshMcp(
   }
 }
 
-async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: string, deps: {
-  fetch?: FetchLike;
-  lookup?: DnsLookupFn;
-  timeoutMs?: number;
-  maxBytes?: number;
-  signal?: AbortSignal;
-  isHalted?: (owner: string) => boolean | Promise<boolean>;
-}): Promise<PublicConnection> {
+async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: string, deps: McpRefreshDeps): Promise<PublicConnection> {
   const deadline=AbortSignal.timeout(MCP_DISCOVERY_DEADLINE_MS);
   deps={...deps,signal:deps.signal?AbortSignal.any([deps.signal,deadline]):deadline};
   const loaded = await loadRegistry(userId, db);
   const row = loaded.servers.find((item) => item.id === id);
   if (!row?.url) return { id, label: "", kind: "mcp", host: "", method: "MCP", auth: "none", hasToken: false, state: "failed", operations: [], error: "That connection is not saved." };
   if (!row.enabled) return { ...toPublic(row)!, error: "This connection is disabled. No tools were refreshed." };
+  const circuitKey = deps.circuitKey ?? ("mcp:" + row.id);
+  if (deps.circuits) {
+    const decision = circuitDecision(deps.circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+    if (!decision.allowed) {
+      return { ...toPublic(row)!, state: "failed", error: "This server is paused after repeated upstream failures. No tools were refreshed. Try again explicitly after " + decision.retryAt + "." };
+    }
+    deps.circuits.admit(circuitKey);
+  }
   const revision = connectionRevision(row);
   const stillCurrent = async () => {
     try {
@@ -526,7 +534,12 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
   const dispatchDeps = {...deps, authorizeDispatch: stillCurrent};
   const publish = async (next: RegistryRecord, discoveryStatus?: CallStatus) => await stillCurrent() && await publishDiscovery(db, userId, row, next) ? { ...toPublic(next)!, ...(discoveryStatus ? { discoveryStatus } : {}) }
     : { ...toPublic(row)!, state: "failed" as const, operations: [], error: "The connection or access changed during discovery. Refresh its current state." };
-  const fail = (state: ConnectionState, error: string, status?: CallStatus) => publish({ ...row, state, error }, status);
+  const fail = (state: ConnectionState, error: string, status?: CallStatus) => {
+    // Only transport/server failures count toward the circuit; a schema
+    // problem (incompatible) or auth refusal is not an upstream outage.
+    if (deps.circuits && state === "failed") deps.circuits.failure(circuitKey, { status: null });
+    return publish({ ...row, state, error }, status);
+  };
   const credential = row.id.startsWith("oauth-hyperbrowser-")
     ? await (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserMcpCredential(userId, row)
     : row.id.startsWith("oauth-vercel-")
@@ -539,7 +552,10 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
   }, dispatchDeps, token);
-  if (!opened.ok) return fail(opened.status === "unauthorized" ? "unauthorized" : "failed", opened.error, opened.status);
+  if (!opened.ok) {
+    if (deps.circuits && opened.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: opened.httpStatus });
+    return publish({ ...row, state: opened.status === "unauthorized" ? "unauthorized" : "failed", error: opened.error }, opened.status);
+  }
   if (!initialized(opened.text) && !opened.sessionId) return fail("failed", "The MCP initialize handshake failed. The connection is not connected.");
   const meta = rpcEnvelope(opened.text).result;
   const version = meta && typeof meta === "object" && typeof (meta as { protocolVersion?: unknown }).protocolVersion === "string"
@@ -567,7 +583,10 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),
     }, dispatchDeps, token);
-    if (!listed.ok) return fail(listed.status === "unauthorized" ? "unauthorized" : "failed", listed.error, listed.status);
+    if (!listed.ok) {
+      if (deps.circuits && listed.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: listed.httpStatus });
+      return publish({ ...row, state: listed.status === "unauthorized" ? "unauthorized" : "failed", error: listed.error }, listed.status);
+    }
     const data = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
     if (!Array.isArray(data?.tools)) return fail("failed", "Tool discovery returned an unreadable page.");
     for(const raw of data.tools){
@@ -581,6 +600,9 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     if (cursor) cursors.add(cursor);
   } while (cursor);
   const state = operations.some(item => item.compatible) ? "ready" : "incompatible";
+  // The server answered the handshake and tool listing; a schema mismatch is
+  // not an upstream outage, so reaching this point closes the circuit.
+  if (deps.circuits) deps.circuits.success(circuitKey);
   return publish({ ...row, operations, state, error: state === "incompatible" ? "No tool has a supported argument schema. Nothing was called." : "" });
 }
 

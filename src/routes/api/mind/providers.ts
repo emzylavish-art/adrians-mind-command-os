@@ -85,7 +85,12 @@ export const Route = createFileRoute("/api/mind/providers")({
             }
           }
           if (data.action === "discover-environment") {
-            const discovered = await refreshEnvironmentModelCatalog(userId, data.provider);
+            const { sharedIntegrationCircuits } = await import("@/lib/mind/integration-resilience");
+            const providerKey = typeof data.provider === "string" && data.provider.trim() ? data.provider.trim() : "unknown";
+            const discovered = await refreshEnvironmentModelCatalog(userId, data.provider, {
+              circuits: sharedIntegrationCircuits,
+              circuitKey: "owner:" + userId + ":discovery:" + providerKey,
+            });
             return reply(discovered, discovered.ok ? 200 : 400);
           }
           if (data.action === "save") {

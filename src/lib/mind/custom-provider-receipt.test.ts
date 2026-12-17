@@ -14,6 +14,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import * as native from "./ai-provider-native.ts";
 import * as catalogue from "./provider-catalog.ts";
+import * as resilience from "./integration-resilience.ts";
 import * as receipt from "./provider-receipt.ts";
 import { reportedModel } from "./stream.ts";
 
@@ -30,7 +31,7 @@ function customFixture(input: { dns?: boolean; credential?: string; row?: boolea
     "./provider-dependencies.ts": fixtureProviderDependencies,
     "./model-capabilities.ts": fixtureModelCapabilities,
 
-    "node:crypto": { randomUUID }, "./ai-provider-native.ts": native, "./provider-catalog.ts": catalogue,
+    "node:crypto": { randomUUID }, "./ai-provider-native.ts": native, "./provider-catalog.ts": catalogue, "./integration-resilience.ts": resilience,
     "./provider-receipt.ts": receipt, "./stream.ts": { reportedModel }, "./agent.ts": fixtureAgent,
     "../db.ts": { getSql: async () => ({ query: async (sql: string) => sql.startsWith("select") && input.row !== false ? [record] : [] }) },
     "./connectors/crypto.ts": { connectorTokenSecretStatus: () => ({ ok: true }), decryptSecret: () => "fixture-only", encryptSecret: () => "encrypted-fixture" },

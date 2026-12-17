@@ -8,6 +8,7 @@ import * as provider_usage from "./provider-usage.ts";
 import * as provider_dependencies from "./provider-dependencies.ts";
 import * as model_capabilities from "./model-capabilities.ts";
 import * as provider_catalog from "./provider-catalog.ts";
+import * as integration_resilience from "./integration-resilience.ts";
 import { knownBrandLogo } from "./connector-directory.ts";
 import * as provider_receipt from "./provider-receipt.ts";
 import { readAgentMessage, toProviderMessages } from "./agent.ts";
@@ -61,6 +62,7 @@ function providerFixture() {
     "./provider-dependencies.ts": provider_dependencies,
     "./model-capabilities.ts": model_capabilities,
     "./provider-catalog.ts": provider_catalog,
+    "./integration-resilience.ts": integration_resilience,
     "./provider-receipt.ts": provider_receipt,
     "./agent.ts": { readAgentMessage, toProviderMessages },
     "./stream.ts": stream,

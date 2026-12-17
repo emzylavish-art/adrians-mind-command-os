@@ -435,7 +435,7 @@
         "POST"
       ],
       "policy": "owner_origin",
-      "notes": "Clears selected terminal records from the verified owner’s workspace.",
+      "notes": "Clears selected terminal records from the verified owner\u2019s workspace.",
       "evidence": [
         {
           "file": "src/routes/api/mind/fleet/history.ts",
@@ -911,7 +911,7 @@
         "POST"
       ],
       "policy": "owner_origin",
-      "notes": "Reads and updates the verified owner’s dispatch-time memory permissions.",
+      "notes": "Reads and updates the verified owner\u2019s dispatch-time memory permissions.",
       "evidence": [
         {
           "file": "src/routes/api/mind/memory-policy.ts",
@@ -1705,7 +1705,7 @@
         "POST"
       ],
       "policy": "owner_origin",
-      "notes": "Lists the verified owner’s Better Auth devices. Requires the configured PIN to revoke another device or all other sessions. PIN changes use recent sign-in and verify the password for credential accounts.",
+      "notes": "Lists the verified owner\u2019s Better Auth devices. Requires the configured PIN to revoke another device or all other sessions. PIN changes use recent sign-in and verify the password for credential accounts.",
       "evidence": [
         {
           "file": "src/routes/api/mind/sessions.ts",
@@ -1992,7 +1992,7 @@
       "name": "refreshCustomConnectionFn",
       "method": "POST",
       "policy": "owner_rpc",
-      "notes": "Refreshes the signed-in owner’s connection while honoring the stop state.",
+      "notes": "Refreshes the signed-in owner\u2019s connection while honoring the stop state.",
       "evidence": [
         {
           "file": "src/lib/mind/custom-connection-fns.ts",
@@ -2122,6 +2122,32 @@
       "requiredInExport": [
         "getSessionUser()",
         "isMindOwnerId(user.id)"
+      ]
+    },
+    {
+      "file": "src/lib/mind/integration-diagnostics-fns.ts",
+      "name": "integrationDiagnostics",
+      "method": "GET",
+      "policy": "owner_rpc",
+      "notes": "Owner-authenticated, read-only integration self-diagnostics. Reports capability usability and blocker reasons from saved evidence; no provider inference, discovery, token refresh or writes.",
+      "evidence": [
+        {
+          "file": "src/lib/auth/middleware.ts",
+          "requires": [
+            "assertSameSiteRequest()",
+            "requireUserId(context.bearerToken)"
+          ]
+        },
+        {
+          "file": "src/lib/mind/integration-diagnostics-fns.ts",
+          "requires": [
+            "createServerFn({ method: \"GET\" })",
+            "buildSelfDiagnosticReport"
+          ]
+        }
+      ],
+      "requiredInExport": [
+        ".middleware([authMiddleware])"
       ]
     },
     {
@@ -3287,7 +3313,7 @@
       "name": "endSupabaseSession",
       "method": "POST",
       "policy": "credential_establishment",
-      "notes": "Ends the current browser’s Supabase session after verifying origin and reports cleanup failures.",
+      "notes": "Ends the current browser\u2019s Supabase session after verifying origin and reports cleanup failures.",
       "evidence": [
         {
           "file": "src/lib/supabase/actions.ts",

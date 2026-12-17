@@ -54,6 +54,12 @@ At the time of writing, tests, typecheck and the endpoint/security gates pass on
 
 It performs no network calls and no writes. A saved but unverified MCP entry is `unverified`; a saved OAuth grant is usable only to open the connection flow and still reports `nextEvidence: "authenticated"` until provider evidence exists; an elapsed retry window no longer blocks; a recorded provider restriction or fresh `retryAt` does.
 
+Production callers wire the readers in through `collectSelfDiagnosticInput(ownerId, deps)` (each reader is independently optional and independently guarded, so a failing source contributes no evidence rather than poisoning the report) or through the owner-authenticated, read-only `integrationDiagnostics` server function (`src/lib/mind/integration-diagnostics-fns.ts`), which also lists any provider circuit currently pausing that owner. `GET /api/mind/mcp/servers?view=health` embeds a compact summary.
+
+Local filesystem OAuth records (`connectors/store.ts` `toPublic`) now populate the same honesty fields as the durable path: `scopes`, `expiresAt`, `scopeEvidence` (provider / requested / unknown) and a time-derived `authorization` (`saved` until the recorded expiry passes, then `expired` with a note that the stored token must be renewed). An unparseable expiry is never treated as expired, scope lists are bounded/deduplicated/control-character free, and `not_configured`/`not_connected` statuses never fabricate expiry evidence.
+
+See [resilience.md](resilience.md) for the circuit breaker and backoff behaviour that provider calls and catalogue discovery use.
+
 ## Relationship to other docs
 
 - `docs/integrations/live-catalog-discovery.md` — discovery sources and the discoverable/connected/operational distinctions used by the marketplace.

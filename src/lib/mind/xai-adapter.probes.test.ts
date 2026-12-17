@@ -185,7 +185,7 @@ describe("xai adapter probes — rate limit", () => {
     assert.equal(result.status, 429);
   });
 
-  it("429 without Retry-After uses default backoff and caps retries", async () => {
+  it("429 without Retry-After uses jittered backoff bounded by the default and caps retries", async () => {
     const sleeps: number[] = [];
     let calls = 0;
     const result = await callXaiChat({
@@ -193,6 +193,7 @@ describe("xai adapter probes — rate limit", () => {
       env: { XAI_API_KEY: FAKE },
       skipSecretsFile: true,
       maxRetries: 1,
+      rng: () => 0.5,
       sleepFn: async (ms) => {
         sleeps.push(ms);
       },

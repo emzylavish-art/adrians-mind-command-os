@@ -1,6 +1,7 @@
 /** Minimal xAI chat adapter. Never fabricates a model reply. Never logs key values. */
 
 import { existsSync, readFileSync } from "node:fs";
+import { adaptiveBackoffMs } from "./integration-resilience.ts";
 
 export const XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions";
 export const XAI_MODELS_URL = "https://api.x.ai/v1/models";
@@ -230,6 +231,25 @@ export function parseRetryAfterMs(
   return Math.min(delta, maxMs);
 }
 
+/**
+ * Backoff when xAI answers 429 without a usable Retry-After: jittered
+ * exponential from the existing default, bounded by the existing cap. A
+ * server-supplied Retry-After still wins so an explicit provider wait is honoured.
+ */
+export function xaiRateLimitBackoffMs(
+  header: string | null,
+  attempt: number,
+  options: { nowMs?: number; maxMs?: number; fallbackMs?: number; rng?: () => number } = {},
+): number {
+  const maxMs = options.maxMs ?? XAI_RATE_LIMIT_MAX_BACKOFF_MS;
+  const fallbackMs = options.fallbackMs ?? XAI_RATE_LIMIT_DEFAULT_BACKOFF_MS;
+  if (typeof header === "string" && header.trim()) {
+    const parsed = parseRetryAfterMs(header, options.nowMs, maxMs, NaN);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return adaptiveBackoffMs({ attempt, baseMs: fallbackMs, maxMs, jitterRatio: 0.2, rng: options.rng });
+}
+
 function looksLikeInvalidKeyBody(status: number, bodyText: string): boolean {
   if (status === 401) return true;
   if (status !== 400) return false;
@@ -312,6 +332,8 @@ export async function callXaiChat(input: {
   sleepFn?: SleepFn;
   /** Override max 429 retries (default XAI_RATE_LIMIT_MAX_RETRIES). */
   maxRetries?: number;
+  /** Injectable RNG for jittered 429 backoff when no Retry-After header is usable. */
+  rng?: () => number;
 }): Promise<XaiResult> {
   const env = input.env ?? process.env;
   const keyed = input.skipSecretsFile ? readXaiApiKey(env) : resolveXaiInferenceApiKey(env, input.secretsPath ?? XAI_INFERENCE_SECRETS_PATH);
@@ -359,7 +381,7 @@ export async function callXaiChat(input: {
     if (res.status === 429) {
       const retriesUsed = attempt - 1;
       if (retriesUsed < maxRetries) {
-        const delay = parseRetryAfterMs(res.headers.get("retry-after"));
+        const delay = xaiRateLimitBackoffMs(res.headers.get("retry-after"), attempt, { rng: input.rng });
         await sleepFn(delay);
         continue;
       }
