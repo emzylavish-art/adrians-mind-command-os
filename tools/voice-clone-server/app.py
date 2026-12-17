@@ -112,10 +112,11 @@ async def create_voice(
     if len(raw) < 32:
         raise HTTPException(status_code=400, detail="audio too small")
     voice_id = f"loc_{uuid.uuid4().hex[:12]}"
+    safe_name = (name or "voice")[:64]
     try:
         BACKEND.create_voice(
             voice_id=voice_id,
-            name=(name or "voice")[:64],
+            name=safe_name,
             profile_id=profile_id,
             audio=raw,
             filename=file.filename or "sample.wav",
@@ -126,7 +127,7 @@ async def create_voice(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         "voice_id": voice_id,
-        "name": name,
+        "name": safe_name,
         "language": language,
         "backend": BACKEND.health().get("backend"),
         "watermark": BACKEND.health().get("watermark"),

@@ -32,3 +32,23 @@ test("Local VPS TTS rejects missing credentials, bad MIME and failed requests", 
   });
   assert.equal(offline.ok, false);
 });
+
+test("Local VPS TTS refuses redirects and oversized streamed bodies without content-length", async () => {
+  let seenRedirect: RequestRedirect | undefined;
+  const oversized = await callLocalVpsTts({
+    text: "Hello", baseUrl: "https://voice.example.test", token,
+    fetchImpl: async (_url, init) => {
+      seenRedirect = init?.redirect;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(2_500_000));
+          controller.enqueue(new Uint8Array(2_500_000));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "content-type": "audio/wav" } });
+    },
+  });
+  assert.equal(seenRedirect, "error");
+  assert.equal(oversized.ok, false);
+});

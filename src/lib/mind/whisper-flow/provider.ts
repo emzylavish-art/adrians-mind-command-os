@@ -56,6 +56,7 @@ export async function transcribeWithHandy(
     copy.set(bytes);
     const response = await fetchImpl(HANDY_WHISPER_URL, {
       method: "POST",
+      redirect: "error",
       headers: { "content-type": mime || "application/octet-stream" },
       body: new Blob([copy]),
       signal: AbortSignal.timeout(120_000),
@@ -97,6 +98,7 @@ export async function transcribeWithOpenAiWhisper(input: {
   try {
     response = await fetchImpl(OPENAI_WHISPER_URL, {
       method: "POST",
+      redirect: "error",
       signal: AbortSignal.timeout(input.timeoutMs ?? 30_000),
       headers: { Authorization: `Bearer ${input.apiKey}` },
       body: form,
