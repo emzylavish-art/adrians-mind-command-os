@@ -129,6 +129,16 @@
   border-radius: 8px; font-size: 11.5px; padding: 6px; cursor: pointer;
 }
 .sg-reset:hover { background: rgba(251, 191, 36, 0.2); }
+/* Colour = named swatches under a heading, the way the reference drawer
+   presents it (video frame t011.8) instead of a continuous hue slider. */
+.sg-colour { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 6px; }
+.sg-colour-title { font-size: 11px; font-weight: 650; color: #aab3d8; letter-spacing: 0.04em; margin-right: 2px; }
+.sg-swatch {
+  width: 18px; height: 18px; border-radius: 50%; padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28); cursor: pointer;
+}
+.sg-swatch[aria-checked="true"] { outline: 2px solid #a5f3fc; outline-offset: 1.5px; }
+.sg-swatch:focus-visible { outline: 2px solid #a5f3fc; outline-offset: 1.5px; }
 .sg-note-list { display: flex; flex-direction: column; gap: 3px; max-height: 300px; overflow-y: auto; }
 .sg-note-list button {
   background: transparent; border: 0; color: #cdd6ff; text-align: left;

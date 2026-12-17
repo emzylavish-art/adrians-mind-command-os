@@ -32,7 +32,9 @@ describe("Spatial Graph HUD", () => {
     assert.match(hud, /Colour/);
     assert.match(hud, /Reset Planet/);
     // Reference frame t019: city mode shows Size + Stardust and its own reset.
-    assert.match(hud, /label="Colour"[\s\S]{0,500}label="Stardust"/);
+    assert.match(hud, /role="radiogroup" aria-label="Colour"/);
+    assert.match(hud, /sg-hue-/);
+    assert.match(hud, /Reset Writing City[\s\S]{0,1200}sg-hue-/);
     assert.match(hud, /Reset Writing City/);
   });
 

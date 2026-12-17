@@ -7,6 +7,18 @@ export type TreeEntry = { id: string; name: string; kind: "world" | "record"; wo
 
 /** Preset thumbnails — deterministic CSS gradients evoking the reference
  * cards (no external images; every preset is visually distinct). */
+/** Discrete Colour swatches — the reference drawer names them under a
+ * "Colour" heading instead of a hue slider (video frame t011.8). */
+const CITY_HUES = [
+  { name: "Purple", deg: 270, css: "#8b5cf6" },
+  { name: "Blue", deg: 220, css: "#3b82f6" },
+  { name: "Cyan", deg: 180, css: "#06b6d4" },
+  { name: "Green", deg: 120, css: "#22c55e" },
+  { name: "Yellow", deg: 60, css: "#eab308" },
+  { name: "Orange", deg: 30, css: "#f97316" },
+  { name: "Red", deg: 0, css: "#ef4444" },
+] as const;
+
 const THUMBS: Record<string, string> = {
   city: "linear-gradient(160deg,#0b1020 0%,#132038 45%,#22d3ee 100%)",
   tree: "radial-gradient(circle at 50% 100%,#34d399 0%,#0ea5e9 40%,#0b1020 75%)",
@@ -176,10 +188,26 @@ export function SpatialGraphHud({
                     <>
                       <Slider label="Tower height" value={params.towerHeight} onChange={(v) => onParam("towerHeight", v)} />
                       <Slider label="Street width" value={params.streetWidth} onChange={(v) => onParam("streetWidth", v)} />
-                      <Slider label="Colour" value={params.hue} onChange={(v) => onParam("hue", v)} />
                       <Slider label="Size" value={params.size} onChange={(v) => onParam("size", v)} />
                       <Slider label="Stardust" value={params.stardust} onChange={(v) => onParam("stardust", v)} />
                       <button type="button" className="sg-reset" onClick={onResetParams}>Reset Writing City</button>
+                      <div className="sg-colour" role="radiogroup" aria-label="Colour">
+                        <span className="sg-colour-title" aria-hidden="true">Colour</span>
+                        {CITY_HUES.map((h) => (
+                          <button
+                            key={h.name}
+                            type="button"
+                            role="radio"
+                            aria-checked={Math.round(params.hue * 360) === h.deg}
+                            aria-label={h.name}
+                            title={h.name}
+                            data-testid={"sg-hue-" + h.name.toLowerCase()}
+                            className="sg-swatch"
+                            style={{ background: h.css }}
+                            onClick={() => onParam("hue", h.deg / 360)}
+                          />
+                        ))}
+                      </div>
                     </>
                   ) : (
                     <>
