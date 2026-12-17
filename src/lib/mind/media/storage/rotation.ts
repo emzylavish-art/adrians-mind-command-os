@@ -1,5 +1,5 @@
 import { orderedEnabledAccounts, loadStorageAccountsConfig } from "./config.ts";
-import { resolveStorageAccessToken, isStorageAccountConnected } from "./credentials.ts";
+import { resolveStorageAccessToken, resolveStorageToken, isStorageAccountConnected } from "./credentials.ts";
 import { appendStorageAudit } from "./audit.ts";
 import { bumpLedgerUsed, readLedgerUsed, setLedgerUsed } from "./ledger.ts";
 import { createDefaultProviders } from "./providers/index.ts";
@@ -85,7 +85,7 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
   let anyConnected = false;
 
   for (const account of accounts) {
-    const tokenResult = resolveStorageAccessToken(input.ownerId, account.service, env);
+    const tokenResult = await resolveStorageToken(input.ownerId, account.service, env);
     if (!tokenResult.ok) {
       continue;
     }
@@ -201,7 +201,7 @@ export async function storageStatusForOwner(
   const out: AccountPublicStatus[] = [];
 
   for (const account of accounts) {
-    const tokenResult = resolveStorageAccessToken(ownerId, account.service, env);
+    const tokenResult = await resolveStorageToken(ownerId, account.service, env);
     const connected = tokenResult.ok;
     const placeholder = account.accountEmail.endsWith("placeholder@example.com");
     if (placeholder && !connected) {

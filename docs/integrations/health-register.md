@@ -66,3 +66,7 @@ See [resilience.md](resilience.md) for the circuit breaker and backoff behaviour
 - `docs/integrations/openclaw-local.md` — the local OpenClaw bridge setup and limits.
 - `docs/GMAIL_MULTI_ACCOUNT.md` — Gmail mailbox and token-boundary rules.
 - `docs/verification/endpoint-security.md` — which HTTP routes and RPC exports exist and how they are guarded.
+
+## Media storage rotation and cloud file connections
+
+Media storage rotation (`src/lib/mind/media/storage/`) resolves provider credentials through `resolveStorageToken`, which now reads OAuth-saved **encrypted** connection records (`accessTokenEnc`, decrypted with `CONNECTOR_TOKEN_SECRET`) instead of refusing them as "encrypted only". For Google Drive, an encrypted grant is renewed through the existing `resolveOAuthAccessToken` path before use, so an expired access token is refreshed rather than reported as disconnected. Plaintext env tokens (`MIND_GOOGLE_DRIVE_TOKEN`, `MIND_DROPBOX_TOKEN`, `MIND_ONEDRIVE_TOKEN`) still take precedence, and when the grant cannot be decrypted the status reports the honest reason (`CONNECTOR_TOKEN_SECRET` mismatch or reconnect) without echoing the token.

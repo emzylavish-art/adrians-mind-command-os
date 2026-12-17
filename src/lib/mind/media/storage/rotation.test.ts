@@ -396,3 +396,75 @@ describe("connection record resolution", () => {
     if (result.ok) assert.equal(result.service, "google_drive");
   });
 });
+
+describe("encrypted OAuth connection records", () => {
+  it("decrypts an encrypted google_drive grant saved by the OAuth store and uploads with it", async () => {
+    const { encryptSecret } = await import("../../connectors/crypto.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-conn-enc-"));
+    const connectors = join(dir, "connectors");
+    setStorageConnectorDirectory(connectors);
+    process.env.CONNECTOR_TOKEN_SECRET = "fixture-only-secret-value";
+    const owner = "owner-enc";
+    const hashDir = join(connectors, createHash("sha256").update(owner).digest("hex"));
+    mkdirSync(hashDir, { recursive: true });
+    writeFileSync(
+      join(hashDir, "google_drive.json"),
+      JSON.stringify({
+        connector: "google_drive",
+        ownerId: owner,
+        accessTokenEnc: encryptSecret("oauth-drive-token").ciphertext,
+        accountLabel: "drive@example.com",
+        connectedAt: "2026-12-01T12:00:00+01:00",
+      }),
+    );
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "drive@example.com", capBytes: 10_000, order: 1, enabled: true },
+    ]);
+    const uploads: { service: StorageService; id: string }[] = [];
+    const providers = mockProviders({ quotas: { google_drive: { used: 0, total: 10_000 } }, uploads });
+    const result = await storeMedia(
+      { ownerId: owner, bytes: tinyPng(), fileName: "enc.png" },
+      {
+        providers,
+        env: {},
+        auditPath: join(dir, "a.md"),
+        ledgerPath: join(dir, "l.json"),
+        configPath: join(dir, "accounts.json"),
+      },
+    );
+    assert.equal(result.ok, true, result.ok ? "" : result.error);
+    if (result.ok) assert.equal(result.service, "google_drive");
+    assert.equal(uploads.length, 1);
+    assert.doesNotMatch(readFileSync(join(dir, "a.md"), "utf8"), /oauth-drive-token/);
+  });
+
+  it("reports an honest reason when the encrypted grant cannot be decrypted", async () => {
+    const { encryptSecret } = await import("../../connectors/crypto.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-conn-enc2-"));
+    const connectors = join(dir, "connectors");
+    setStorageConnectorDirectory(connectors);
+    process.env.CONNECTOR_TOKEN_SECRET = "fixture-only-secret-value";
+    const owner = "owner-enc2";
+    const hashDir = join(connectors, createHash("sha256").update(owner).digest("hex"));
+    mkdirSync(hashDir, { recursive: true });
+    writeFileSync(
+      join(hashDir, "google_drive.json"),
+      JSON.stringify({
+        connector: "google_drive",
+        ownerId: owner,
+        accessTokenEnc: encryptSecret("oauth-drive-token").ciphertext,
+        accountLabel: "drive@example.com",
+      }),
+    );
+    // A different secret cannot decrypt the saved grant.
+    process.env.CONNECTOR_TOKEN_SECRET = "a-completely-different-secret";
+    const { resolveStorageAccessToken } = await import("./credentials.ts");
+    const resolved = resolveStorageAccessToken(owner, "google_drive", {});
+    assert.equal(resolved.ok, false);
+    if (!resolved.ok) {
+      assert.equal(resolved.reason, "encrypted_only");
+      assert.match(resolved.detail, /CONNECTOR_TOKEN_SECRET/);
+      assert.doesNotMatch(resolved.detail, /oauth-drive-token/);
+    }
+  });
+});
