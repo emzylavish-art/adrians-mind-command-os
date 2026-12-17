@@ -268,6 +268,7 @@ export async function listXaiModels(input: {
   try {
     res = await fetchImpl(XAI_MODELS_URL, {
       method: "GET",
+      redirect: "error",
       signal: AbortSignal.timeout(input.timeoutMs ?? 15_000),
       headers: { authorization: `Bearer ${keyed.key}`, accept: "application/json" },
     });
@@ -328,6 +329,7 @@ export async function callXaiChat(input: {
     try {
       res = await fetchImpl(XAI_CHAT_URL, {
         method: "POST",
+        redirect: "error",
         signal: AbortSignal.timeout(input.timeoutMs ?? 25_000),
         headers: { "content-type": "application/json", authorization: `Bearer ${keyed.key}` },
         body: JSON.stringify({
