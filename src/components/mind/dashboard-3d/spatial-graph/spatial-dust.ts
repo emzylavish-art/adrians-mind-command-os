@@ -52,7 +52,7 @@ export function continentSeeds(
         ox: g() * r,
         oy: g() * r * 0.5,
         oz: g() * r,
-        scale: 0.36 + rand() * 1.3,
+        scale: 0.15 + rand() * 0.55,
         phase: rand() * Math.PI * 2,
         speed: 0.18 + rand() * 0.5,
       });
@@ -78,13 +78,10 @@ export function createSpatialDust(scene: T.Scene, seed = 7): SpatialDustHandle {
   const geo = new T.SphereGeometry(1, 5, 4);
   const mat = new T.MeshBasicMaterial({
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.62,
     blending: T.AdditiveBlending,
     depthWrite: false,
   });
-  // Slight overdrive so additive sparkles read through the bloom pass the
-  // way the reference scene's node field does (values >1 are fine pre-tonemap).
-  mat.color.setRGB(1.18, 1.18, 1.18);
   const mesh = new T.InstancedMesh(geo, mat, DUST_INSTANCE_MAX);
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   mesh.frustumCulled = false;
@@ -101,8 +98,9 @@ export function createSpatialDust(scene: T.Scene, seed = 7): SpatialDustHandle {
     const rand = mulberry32(seed ^ 0x9e37);
     for (let i = 0; i < mesh.count; i++) {
       color.set(nodes.find((n) => n.id === seeds[i]!.nodeId)?.color ?? "#7aa2ff");
-      // deterministic sparkle variance: some instances lean white
-      color.lerp(white, rand() * 0.45);
+      // deterministic sparkle variance: some instances lean white, most
+      // keep the continent hue the way the reference field does
+      color.lerp(white, rand() * 0.25);
       mesh.setColorAt(i, color);
     }
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -119,7 +117,7 @@ export function createSpatialDust(scene: T.Scene, seed = 7): SpatialDustHandle {
         dummy.scale.setScalar(0.001);
       } else {
         const wob = Math.sin(t * s.speed + s.phase);
-        dummy.position.set(p.x + s.ox + wob * 1.4, p.y + s.oy + Math.cos(t * s.speed * 0.8 + s.phase) * 1.1, p.z + s.oz);
+        dummy.position.set(p.x + s.ox + wob * 0.8, p.y + s.oy + Math.cos(t * s.speed * 0.8 + s.phase) * 0.6, p.z + s.oz);
         dummy.scale.setScalar(Math.max(0.06, s.scale * baseScale * (0.72 + 0.28 * Math.sin(t * 1.3 + s.phase))));
       }
       dummy.updateMatrix();

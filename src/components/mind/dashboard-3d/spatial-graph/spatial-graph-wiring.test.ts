@@ -98,8 +98,13 @@ describe("Canvas spatial wiring", () => {
   it("layers bloom, particle continents and city trails over the scene", () => {
     assert.match(canvas, /createTunedBloomPass/);
     assert.match(canvas, /bloomTier/);
-    assert.match(canvas, /bloomPass\.pass\.strength\*=1\.3/);
-    assert.match(canvas, /if\(composer\)composer\.render\(\)/);
+    assert.match(canvas, /bloomPass\.pass\.strength\*=1\.05/);
+    assert.match(canvas, /bloomPass\.pass\.threshold=0\.45/);
+    assert.match(canvas, /restOn\?\.09:\.14/);
+    assert.match(canvas, /restOn\?\.015:\.03/);
+    assert.match(canvas, /m\.userData\.origOpacity/);
+    assert.match(canvas, /if\(!mesh\.isMesh\)return;/);
+    assert.match(canvas, /if\(composer&&spatialRef\.current\)composer\.render\(\)/);
     assert.match(canvas, /createSpatialDust/);
     assert.match(canvas, /createSpatialCity/);
     assert.match(canvas, /dust\.sync\(/);

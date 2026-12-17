@@ -113,7 +113,10 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     /* Local gain only — scales whatever the tier decided (off stays 0,
        low keeps its ratio) so the reference's stronger glow reads without
        touching the shared bloom-tuning table other scenes depend on. */
-    bloomPass.pass.strength*=1.3;
+    bloomPass.pass.strength*=1.05;
+    /* Keep the glow on bright emitters (core, sparkles) only — dim arc
+       tubes must stay hairlines the way the reference scene draws them. */
+    bloomPass.pass.threshold=0.45;
     // Bloom buffers don't need display DPR — capping keeps software-GL and
     // low-power devices at interactive frame rates without visible loss.
     composer.setPixelRatio(Math.min(gl.getPixelRatio(),1.25));
@@ -186,7 +189,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
      city.sync(scratch,tSecs,1+paramsRef.current.stardust*2,spatialOn&&shapeRef.current==="city");
      if(spatialOn&&!reduced())dirty=true;
     }
-    if((dirty||moving||movingLinks)&&now-lastDraw>=step){if(composer)composer.render();else gl.render(worldScene,perspective);projectLabels();mount.dataset.geometryCount=String(nodes.size);mount.dataset.cameraTarget=orbitControl.target.toArray().map(v=>v.toFixed(3)).join(",");mount.dataset.cameraPosition=perspective.position.toArray().map(v=>v.toFixed(3)).join(",");dirty=false;lastDraw=now;}
+    if((dirty||moving||movingLinks)&&now-lastDraw>=step){if(composer&&spatialRef.current)composer.render();else gl.render(worldScene,perspective);projectLabels();mount.dataset.geometryCount=String(nodes.size);mount.dataset.cameraTarget=orbitControl.target.toArray().map(v=>v.toFixed(3)).join(",");mount.dataset.cameraPosition=perspective.position.toArray().map(v=>v.toFixed(3)).join(",");dirty=false;lastDraw=now;}
     else if(dirty)projectLabels();
     frame=requestAnimationFrame(draw);
    }
@@ -262,8 +265,12 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
      const isFocused=focusHit&&hoverHit;
      const tint=new T.Color(activeFocus&&isFocused?"#67e8f9":link.kind==="relationship"?"#b6a6ff":b.node.color),thin=b.node.preview;
      const baseOpacity=thin?.65:.95;
-     const tube=new T.Mesh(new T.TubeGeometry(curve,16,activeFocus&&isFocused?.92:thin?.30:link.kind==="relationship"?.67:.65,6,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?baseOpacity:.14}));group.add(tube);
-     const outer=new T.Mesh(new T.TubeGeometry(curve,14,activeFocus&&isFocused?2.6:thin?.80:2.0,5,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?(thin?.12:.22):.03,depthWrite:false}));group.add(outer);
+     /* Resting arcs read as hairlines in the reference scene — halve their
+       weight only while the spatial layer is on (base view keeps the exact
+       pre-spatial opacities). */
+     const restOn=spatialRef.current;
+     const tube=new T.Mesh(new T.TubeGeometry(curve,16,activeFocus&&isFocused?.92:thin?.30:link.kind==="relationship"?.67:.65,6,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?baseOpacity:restOn?.09:.14}));group.add(tube);
+     const outer=new T.Mesh(new T.TubeGeometry(curve,14,activeFocus&&isFocused?2.6:thin?.80:2.0,5,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?(thin?.12:.22):restOn?.015:.03,depthWrite:false}));group.add(outer);
      if(link.kind==="relationship"){const particles=[0,1].map(()=>{const p=new T.Mesh(new T.SphereGeometry(1.8,8,6),new T.MeshBasicMaterial({color:0xdff8ff}));p.visible=false;group.add(p);return p;});motions.push({curve,particles,source:a.node,target:b.node});}
     }
     if(edges)edges.visible=!morph;
@@ -313,6 +320,10 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     const environmentRadius=Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,v.world==="nexus"?n.mesh.position.y:n.mesh.position.z)));
     const envKey=v.key+"#"+Math.round(environmentRadius/5)+"#"+v.scene.nodes[0].color;
     if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],environmentRadius);worldScene.add(environment.group);environmentKey=envKey;}
+    /* The teal horizon rim reads loud against the reference's black void —
+       soften the environment rings only while the spatial layer is on
+       (base view keeps their original opacities). */
+    if(environment){environment.group.traverse(o=>{const mesh=o as T.Mesh;if(!mesh.isMesh)return;const m=mesh.material as T.MeshBasicMaterial;if(mesh.geometry.type==="RingGeometry"){if(m.userData.origOpacity===undefined)m.userData.origOpacity=m.opacity;m.opacity=spatialOn?m.userData.origOpacity*0.45:m.userData.origOpacity;}});}
     rebuildEdges(v);
     if(changedWorld){const saved=viewPositions.current.get(v.key);if(saved)transition(saved.position,reduced()||!previousKey?0:380,saved.target);else fit(v,reduced()||!previousKey?0:380);previousKey=v.key;}
     dirty=true;startFrame();
