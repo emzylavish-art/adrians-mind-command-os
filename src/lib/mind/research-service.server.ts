@@ -19,7 +19,7 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
   const { haltIsOn } = await import("./halt.server.ts");
   const fail = (error: string): ResearchResult => ({ ok: false, configured: false, citations: [], error });
   if (!owner.trim()) return fail("Sign in is required.");
-  if (!input.query || input.query.length > 300) return fail("Provide a research question of 1 to 300 characters.");
+  if (!input.query?.trim() || input.query.length > 300) return fail("Provide a research question of 1 to 300 characters.");
   if (input.freeOnly) return fail("Free-only mode is active. No verified free web search route is available.");
   const endpoint = process.env.MIND_SEARCH_ENDPOINT?.trim();
   const key = process.env.MIND_SEARCH_KEY?.trim();

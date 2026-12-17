@@ -81,6 +81,7 @@ function frameFor(origin: string, frame: ManagedFrame | undefined) {
 }
 
 export async function managedBrowserRequest(sql: Sql, owner: string, body: Record<string, unknown>, options: Options = managedBrowserConfig()): Promise<Result> {
+  if (!owner?.trim()) return error(401, "Sign in is required.");
   if (body.action === "list") {
     if (!options.worker) return result(200, { configured: false, sessions: [] });
     const rows = await sql.query<Row>(`select ${columns} from mind_managed_browser_control where user_id=$1 order by expires_at desc limit 8`, [owner]);
@@ -175,6 +176,7 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
 }
 
 export async function stopOwnerManagedBrowser(sql: Sql, owner: string, options?: Options): Promise<void> {
+  if (!owner?.trim()) return;
   const apiKey = options ? null : await readOwnerHyperbrowserApiKey(owner, { sql });
   const activeOptions = options ?? managedBrowserConfig(process.env, { sql, owner, apiKey });
   if (!activeOptions.worker) return;

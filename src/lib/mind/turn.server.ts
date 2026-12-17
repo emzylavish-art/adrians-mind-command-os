@@ -648,7 +648,8 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     if (!selected.ok) return json({ ok: false, error: selected.error }, 400);
     const valid = await validateCustomProviderSelection(userId, selected, { freeOnly: body.freeOnly === true, options: { images: sanitizeAttachments(body.images), controls: controls.controls } });
     if (!valid.ok) return json({ ok: false, error: valid.error }, 400);
-    const isFree = selected.model.endsWith(":free");
+    // Only OpenRouter hosts are exempted by the :free suffix; arbitrary custom endpoints remain paid until opted in.
+    const isFree = valid.host === "openrouter.ai" && isOpenRouterFreeModel(selected.model);
     if (!isFree) {
       const spend = checkAiHubZeroSpendForProvider(userId, { id: `custom:${selected.id}`, paid: true });
       if (!spend.allowed) return json({ ok: false, error: spend.reason, dispatched: false }, 403);
@@ -1406,7 +1407,7 @@ async function validateHelperConfiguration(userId: string, id: string, text: str
   if (!selected.ok) return selected;
   const readiness = await validateEnvironmentModel(userId, selected.provider, selected.model, { outputTokens: id === "grok" || id === "anthropic" ? 400 : undefined });
   if (!readiness.ok) return readiness;
-  if (id === "nemotron" || isOpenRouterFreeModel(selected.model)) {
+  if (id === "nemotron" || (id === "openrouter" && isOpenRouterFreeModel(selected.model))) {
     try {
       const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
       let snapshot = await readFinancialSnapshot(userId).catch(() => null);

@@ -84,6 +84,7 @@ export function createBudgetedAgentModel(input: {
           : resolveXaiInferenceApiKey(process.env));
 
   const guard = async (messages: AgentMessage[], signal: AbortSignal, revalidateContext?: () => Promise<void>): Promise<GuardResult> => {
+    if (!input.ownerId?.trim()) return { ok: false, error: "Sign in is required. No new model action can run." };
     if (signal.aborted) return { ok: false, error: "The agent was stopped before the next model request." };
     try {
       const readHalt = deps.halt ?? (await import("./halt.server.ts")).readHaltState;

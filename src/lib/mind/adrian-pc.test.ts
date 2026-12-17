@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { runAdrianPc } from "./adrian-pc.server.ts";
+import { psSingleQuote, runAdrianPc } from "./adrian-pc.server.ts";
 
 describe("Adrian PC", () => {
   it("lists the owner folder and does not move a pointer off Windows", async () => {
@@ -117,5 +117,10 @@ describe("Adrian PC", () => {
       readImage: async () => "A browser dialog titled Open xdg-open is visible.",
     });
     assert.match(read.output, /Vision reading: A browser dialog/);
+  });
+
+  it("single-quotes PowerShell arguments so subexpressions, quotes, and newlines cannot expand", () => {
+    const escaped = psSingleQuote("$(calc)'`n\r\n‘test’");
+    assert.equal(escaped, "'$(calc)''`n  ''test'''");
   });
 });

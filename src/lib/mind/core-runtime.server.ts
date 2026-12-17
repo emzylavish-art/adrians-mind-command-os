@@ -7,6 +7,7 @@ type CoreResult = { ok: false; error: string; conflict?: boolean } | { ok: true;
 
 /** Browser-triggered and persistent passes share the same owner row lock. */
 export async function runDurableCorePassForUser(userId: string, expectedRevision?: string) {
+  if (!userId?.trim()) return { ok: false as const, error: "Sign in is required. Nothing ran." };
   try {
     const sql = await getSql();
     if (!sql.transaction) return { ok: false as const, error: "Shared worker transactions are unavailable. Nothing ran." };

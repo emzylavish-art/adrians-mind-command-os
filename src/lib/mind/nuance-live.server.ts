@@ -76,7 +76,7 @@ function hasDurableNuanceStore(deps: NuanceKeyStoreDependencies): boolean {
 
 /** Hosted callers may use only the key saved by their own account. */
 export async function readOwnerNuanceKey(userId: string, deps: NuanceKeyStoreDependencies = {}): Promise<string | null> {
-  if (!userId) return null;
+  if (!userId || !userId.trim()) return null;
   if (hasDurableNuanceStore(deps)) {
     try {
       const rows = await (await nuanceSql(deps)).query<{ access_token_enc: string }>(
@@ -88,7 +88,7 @@ export async function readOwnerNuanceKey(userId: string, deps: NuanceKeyStoreDep
     } catch {
       return null;
     }
-  } else if (userId === "dev-user" && !(deps.env ?? process.env).VERCEL) {
+  } else if (userId === "dev-user" && !(deps.env ?? process.env).VERCEL && !(deps.env ?? process.env).VERCEL_ENV) {
     const local = readNuanceKey(deps.filePath ?? NUANCE_SECRETS_PATH);
     if (local) return local;
   }
@@ -101,10 +101,10 @@ export async function saveOwnerNuanceKey(
   key: string,
   deps: NuanceKeyStoreDependencies = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!userId) return { ok: false, error: "Sign in is required. Nothing was saved." };
+  if (!userId || !userId.trim()) return { ok: false, error: "Sign in is required. Nothing was saved." };
   if (!isNuanceKey(key)) return { ok: false, error: "That is not a Nuance key. Nothing was saved." };
   if (!hasDurableNuanceStore(deps)) {
-    if (userId === "dev-user" && !(deps.env ?? process.env).VERCEL) return saveNuanceKey(key, deps.filePath ?? NUANCE_SECRETS_PATH);
+    if (userId === "dev-user" && !(deps.env ?? process.env).VERCEL && !(deps.env ?? process.env).VERCEL_ENV) return saveNuanceKey(key, deps.filePath ?? NUANCE_SECRETS_PATH);
     return { ok: false, error: "Account credential storage is unavailable. Nothing was saved." };
   }
   const secret = connectorTokenSecretStatus(deps.secret);

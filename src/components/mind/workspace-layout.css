@@ -202,8 +202,8 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
       padding: 8px !important;
     }
     #mind-workspace #chat-thread .transcript-pane {
-      min-height: 7.5rem !important;
-      flex: 1 1 7.5rem !important;
+      min-height: 120px !important;
+      flex: 1 1 120px !important;
     }
   }
 }

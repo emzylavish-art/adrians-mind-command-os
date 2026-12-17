@@ -52,6 +52,7 @@ async function fleetClaimStillAuthorized(sql: Sql, owner: string, request: Fleet
 
 /** Claim is durable before dispatch. An interrupted claim is never automatically replayed. */
 export async function executeFleetModelStep(sql: Sql, owner: string, input: FleetModelInput, deps: FleetModelDependencies): Promise<Result> {
+  if (!owner?.trim()) return { ok: false, error: "Sign in is required. Nothing ran." };
   if (!sql.transaction) return { ok: false, error: "Shared execution transactions are unavailable. Nothing ran." };
   if (await deps.stop(owner) !== "off") return { ok: false, error: "Emergency stop is on or unconfirmed. Nothing ran." };
   const operationId = `fleet:${randomUUID()}`;

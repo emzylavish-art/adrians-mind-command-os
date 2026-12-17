@@ -8,6 +8,7 @@ const notSent = (error: string) => ({ ok: false as const, analyzed: false, provi
 /** The older image-inspection RPC shares owner budgets with the main image/chat routes. */
 export async function runOwnerImageAnalysis(ownerId: string, request: ImageRequest, deps: Dependencies) {
   const operationId = rpcOperationId(request.operationId, "image-analysis");
+  if (!ownerId?.trim()) return { ...notSent("Sign in is required. No image was sent."), operationId };
   if (request.freeOnly === true) return { ...notSent("Free-only mode prevents this separately billed vision request."), operationId };
   if (await deps.isHalted(ownerId)) return { ...notSent("Emergency stop is on. No image was sent."), operationId };
   const input = { name: request.name, bytes: request.bytes, imageBase64: request.imageBase64, visionKey: deps.visionKey };

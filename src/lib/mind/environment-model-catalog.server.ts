@@ -30,6 +30,7 @@ export function unavailableEnvironmentCatalogs(env: Record<string, string | unde
 }
 
 export async function listEnvironmentModelCatalogs(ownerId: string, deps: EnvironmentCatalogDeps = {}): Promise<EnvironmentModelCatalog[]> {
+  if (!ownerId?.trim()) return unavailableEnvironmentCatalogs(deps.env ?? process.env);
   const env = deps.env ?? process.env, now = deps.now?.() ?? Date.now();
   const rows = await (await sqlFor(deps)).query<CatalogRow>("select provider,credential_fingerprint,state,models,capabilities,last_error,checked_at from mind_environment_model_catalogs where user_id=$1", [ownerId]);
   return ENVIRONMENT_PROVIDERS.map(provider => {
@@ -54,6 +55,7 @@ async function readBoundedJson(response: Response): Promise<Record<string, unkno
 
 /** GET model metadata on explicit owner refresh. No inference, auto retry or fallback. */
 export async function refreshEnvironmentModelCatalog(ownerId: string, providerRaw: unknown, deps: EnvironmentCatalogDeps = {}): Promise<{ ok: true; catalog: EnvironmentModelCatalog } | { ok: false; error: string; catalog?: EnvironmentModelCatalog }> {
+  if (!ownerId?.trim()) return { ok: false, error: "Sign in is required." };
   const provider = environmentProvider(providerRaw);
   if (!provider) return { ok: false, error: "Unknown environment provider." };
   const target = connection(provider, deps.env ?? process.env, deps.env === undefined), sql = await sqlFor(deps), now = deps.now?.() ?? Date.now();
@@ -105,6 +107,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
 
 /** Read current credential-bound evidence immediately before dispatch, without contacting a provider. */
 export async function validateEnvironmentModel(ownerId: string, provider: unknown, model: string, requirements: { images?: number; outputTokens?: number; tools?: boolean } = {}, deps: EnvironmentCatalogDeps = {}) {
+  if (!ownerId?.trim()) return { ok: false as const, availability: "unavailable" as const, verifiedInference: false as const, error: "Sign in is required." };
   const id = environmentProvider(provider);
   if (!id) return { ok: true as const, availability: "unverified" as const, verifiedInference: false as const };
   try {

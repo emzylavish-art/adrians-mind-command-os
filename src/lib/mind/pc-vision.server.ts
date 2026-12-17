@@ -4,6 +4,8 @@ import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 /** Website-side authorization only; this does not alter the installed companion or its controls. */
 export function ownerScreenshotReader(owner: string) {
   return async (png: Buffer): Promise<string> => {
+    if (!owner?.trim()) return "Sign in is required. The screenshot was not sent.";
+    if (!png?.length) return "No screenshot image was provided. Nothing was sent.";
     const apiKey = resolveXaiInferenceApiKey();
     if (!apiKey) return "No configured vision provider is available. The screenshot was not sent.";
     const model = process.env.GROK_VISION_MODEL?.trim() || "grok-4.7";
