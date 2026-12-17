@@ -20,7 +20,8 @@ export type McpResultCode =
   | "definition_changed"
   | "ssrf_denied"
   | "timeout"
-  | "disabled";
+  | "disabled"
+  | "circuit_open";
 
 export type McpCallTransport = { ok: boolean; status: number; ms: number };
 
@@ -167,6 +168,7 @@ const DISPLAY_REASONS: Record<McpResultCode, string> = {
   ssrf_denied: "That address is not allowed.",
   timeout: "The server did not answer in time. Nothing was retried.",
   disabled: "The server is disabled.",
+  circuit_open: "The server is paused after repeated upstream failures. Nothing was called.",
 };
 
 /** One fixed line for a banner. The upstream body is ignored. */

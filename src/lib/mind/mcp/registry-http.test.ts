@@ -329,4 +329,66 @@ describe("http MCP registry hardening (REGRESSION)", () => {
     assert.equal(called.ok, true);
     assert.equal(called.text, "pong");
   });
+  it("opens the shared circuit after repeated MCP tool-call failures and refuses further calls until the cooldown", async () => {
+    let attempts = 0;
+    let mode: "fail" | "ok" = "fail";
+    const url = await listen((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const msg = JSON.parse(raw) as { id?: number; method: string };
+        if (msg.method === "tools/call") {
+          attempts += 1;
+          if (mode === "fail") { res.statusCode = 503; return res.end("down"); }
+          return res.end(rpcReply(msg.id, { content: [{ type: "text", text: "recovered" }] }));
+        }
+        res.end(rpcReply(msg.id, { protocolVersion: "2024-11-05", capabilities: {} }));
+      });
+    });
+    const server = await freshOwner(url, "circuit-owner");
+    let clock = 1_000_000;
+    const now = () => clock;
+    const circuits = new resilience.CircuitRegistry({ now });
+    const key = "owner:circuit-owner:mcp:" + server.id;
+    for (let i = 0; i < 3; i += 1) {
+      const failed = await callRegistryTool({ userId: "circuit-owner", serverId: server.id, tool: "ping", getSql: noSql, circuits, circuitKey: key });
+      assert.equal(failed.ok, false);
+    }
+    assert.equal(attempts, 3);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const refused = await callRegistryTool({ userId: "circuit-owner", serverId: server.id, tool: "ping", getSql: noSql, circuits, circuitKey: key });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, "circuit_open");
+    assert.match(refused.text, /paused after repeated upstream failures/);
+    assert.match(refused.text, /Nothing was called/);
+    assert.equal(attempts, 3);
+    // After the cooldown one trial is admitted and a healthy reply closes the circuit.
+    clock += 31_000;
+    mode = "ok";
+    const recovered = await callRegistryTool({ userId: "circuit-owner", serverId: server.id, tool: "ping", getSql: noSql, circuits, circuitKey: key });
+    assert.equal(recovered.text, "recovered", recovered.ok ? "" : `${recovered.code}: ${recovered.text}`);
+    assert.equal(recovered.text, "recovered", recovered.ok ? "" : `${recovered.code}: ${recovered.text}`);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+
+  it("does not count an unauthorized MCP reply toward the circuit", async () => {
+    const url = await listen((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const msg = JSON.parse(raw) as { id?: number; method: string };
+        if (msg.method === "initialize") { res.statusCode = 401; return res.end("nope"); }
+        res.end(rpcReply(msg.id, {}));
+      });
+    });
+    const server = await freshOwner(url, "unauth-owner");
+    const circuits = new resilience.CircuitRegistry();
+    const key = "owner:unauth-owner:mcp:" + server.id;
+    for (let i = 0; i < 4; i += 1) {
+      const result = await callRegistryTool({ userId: "unauth-owner", serverId: server.id, tool: "ping", getSql: noSql, circuits, circuitKey: key });
+      assert.equal(result.ok, false);
+    }
+    assert.equal(circuits.snapshot(key)?.consecutiveFailures ?? 0, 0);
+    assert.notEqual(circuits.snapshot(key)?.state, "open");
+  });
 });

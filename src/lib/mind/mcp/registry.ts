@@ -623,6 +623,8 @@ export async function callRegistryTool(input: {
   fetch?: FetchLike;
   http?: HttpRpcOptions;
   registryDb?: RegistryDb | null;
+  circuits?: import("../integration-resilience.ts").CircuitRegistry;
+  circuitKey?: string;
 } & StdioDeps): Promise<RegistryToolCallResult> {
   const started = Date.now();
   const servers = await readServers(input.userId, input.registryDb);
@@ -674,13 +676,34 @@ export async function callRegistryTool(input: {
     ? await (await import("../connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, server)
     : { ok: true as const, token: server.token ?? "" };
   if (!credential.ok) return { status: "error", ok: false, code: "missing_config", serverId: server.id, tool: input.tool, text: credential.error, transport: null, rpc: null };
+  const injected = fetchImpl !== globalThis.fetch;
+  const circuits = input.circuits ?? (injected ? undefined : (await import("../integration-resilience.ts")).sharedIntegrationCircuits);
+  const circuitKey = input.circuitKey ?? "owner:" + input.userId + ":mcp:" + server.id;
+  if (circuits) {
+    const decision = circuits.admit(circuitKey);
+    if (!decision.allowed) {
+      return {
+        status: "error",
+        ok: false,
+        code: "circuit_open",
+        serverId: server.id,
+        tool: input.tool,
+        text: "This server is paused after repeated upstream failures. Nothing was called. Try again explicitly after " + decision.retryAt + ".",
+        transport: null,
+        rpc: null,
+      };
+    }
+  }
   const opened = await registryRpc(fetchImpl, server.url, credential.token, null, {
     jsonrpc: "2.0",
     id: 1,
     method: "initialize",
     params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } },
   }, input.http);
-  if (!opened.ok) return rpcFailureResult(server.id, input.tool, opened, started);
+  if (!opened.ok) {
+    if (circuits) recordMcpFailure(circuits, circuitKey, opened);
+    return rpcFailureResult(server.id, input.tool, opened, started);
+  }
   let stopped = true;
   try { stopped = await (input.isHalted ?? haltIsOn)(input.userId); } catch { /* fail closed */ }
   if (stopped) return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "Emergency stop is on or unavailable. No MCP tool was called.", transport: null, rpc: null };
@@ -692,8 +715,17 @@ export async function callRegistryTool(input: {
     method: "tools/call",
     params: { name: input.tool, arguments: args },
   }, input.http);
-  if (!called.ok) return rpcFailureResult(server.id, input.tool, called, started);
+  if (!called.ok) {
+    if (circuits) recordMcpFailure(circuits, circuitKey, called);
+    return rpcFailureResult(server.id, input.tool, called, started);
+  }
+  if (circuits) circuits.success(circuitKey);
   return rpcSuccessResult(server.id, input.tool, called.rpc, called.httpStatus, started);
+}
+
+function recordMcpFailure(circuits: import("../integration-resilience.ts").CircuitRegistry, key: string, failure: RpcFailure): void {
+  if (failure.state === "unauthorized") return;
+  circuits.failure(key, { status: failure.state === "transport" ? null : failure.httpStatus });
 }
 
 function textFromRpc(rpc: McpCallRpc): string {
