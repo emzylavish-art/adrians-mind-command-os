@@ -55,6 +55,7 @@ export async function notificationStatus(sql: Sql, owner: string, device: string
 }
 
 export async function updateNotificationDelivery(sql: Sql, owner: string, body: Record<string, unknown>, transports: NotificationTransports) {
+  if (!owner.trim()) return problem(401, "Sign in is required.");
   const { action, channel, device } = body;
   if (device != null && !notificationDeviceId(device)) return problem(400, "Invalid browser registration.");
   if (channel !== "push" && channel !== "email") return problem(400, "Choose a delivery method.");
