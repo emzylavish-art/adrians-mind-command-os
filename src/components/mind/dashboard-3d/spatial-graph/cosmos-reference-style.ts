@@ -16,6 +16,7 @@ export const QUIET_COSMOS_STYLE = {
   orbitTubeRadius: 0.07,
   calibrationOpacityScale: 0.1,
   backgroundRingOpacityScale: 0.08,
+  nearPointRadiusExponent: 1.35,
   centerGlowScale: 320,
   centerGlowAspect: 0.78,
   centerGlowDepth: -210,
@@ -37,7 +38,9 @@ export function quietCosmosActive(world: string, spatialLayer: boolean, shape: s
 /** Let the root-cosmos starfield reach the core without changing other views. */
 export function cosmosNearPointRadius(sample: number, quietCosmos: boolean): number {
   const normalized = Math.max(0, Math.min(1, sample));
-  return quietCosmos ? 24 + normalized * 220 : 95 + normalized * 175;
+  return quietCosmos
+    ? 24 + Math.pow(normalized, QUIET_COSMOS_STYLE.nearPointRadiusExponent) * 220
+    : 95 + normalized * 175;
 }
 
 /**
