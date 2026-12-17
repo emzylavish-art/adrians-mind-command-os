@@ -52,3 +52,39 @@ describe("command nexus freshness and public orientation wiring", () => {
     assert.match(source, /onClick=\{\(\)=>\{setQuery\(term\);setFilter\("all"\);\}\}/);
   });
 });
+
+describe("command nexus operational depth", () => {
+  it("announces stale-while-revalidate sync state on the header pill", () => {
+    assert.match(source, /data-sync=\{revalidating\?"syncing":watchMode\}/);
+    assert.match(source, /revalidating=busy&&dataAge>NEXUS_REFRESH_MS\*2/);
+    assert.match(source, /const syncLabel=revalidating\?"Syncing…":updateLabel/);
+    assert.match(source, /className="nexus-status-pill" role="status"/);
+  });
+  it("applies palette view actions through one listener with a cross-route queue", () => {
+    assert.match(source, /NEXUS_VIEW_EVENT/);
+    assert.match(source, /adrian:nexus-view-queued/);
+    assert.match(source, /action==="focus-search"/);
+    assert.match(source, /action==="filter-attention"/);
+    assert.match(source, /action==="mode-spatial"/);
+    assert.match(source, /action==="mode-split"/);
+    assert.match(source, /action==="mode-analytics"/);
+    assert.match(source, /action==="refresh"/);
+    assert.match(source, /action==="panels"/);
+    assert.match(source, /action==="safety"/);
+  });
+  it("routes destructive safety through the existing confirm step, never direct stop", () => {
+    assert.match(source, /safetyRef\.current\?\.querySelector\("button"\)\?\.focus\(\{preventScroll:true\}\)/);
+    assert.doesNotMatch(source, /action==="stop"|action==="halt"|action==="resume"/);
+  });
+  it("shows designed failure blocks for unreachable sources and telemetry", () => {
+    assert.match(source, /data-testid="nexus-source-failure"/);
+    assert.match(source, /data-testid="nexus-telemetry-failure"/);
+    assert.match(source, /data-testid="nexus-telemetry-stale"/);
+    assert.match(source, /role="alert" data-testid="nexus-source-failure"/);
+  });
+  it("persists filter and mode to localStorage with a sessionStorage migration read", () => {
+    assert.match(source, /localStorage\.getItem\(storageKey\)\?\?sessionStorage\.getItem\(storageKey\)/);
+    assert.match(source, /favorites,filter,mode:analysis\?"analytics":splitDeck\?"split":"spatial"/);
+    assert.match(source, /isNexusFilter\(parsed\.filter\)/);
+  });
+});
