@@ -32,4 +32,15 @@ describe("selectMemoryContext evidence budget preservation", () => {
     assert.deepEqual(selected.receipt.includedIds, ["pref-1", "pref-2"]);
     assert.equal(selected.receipt.evidenceCharacters, 0);
   });
+
+  it("suppresses normalized duplicate notes so unique evidence keeps context budget", () => {
+    const items = [
+      { id: "ev-a", text: "Deploy gate requires apex-guard!", authority: "owner-approved" as const },
+      { id: "ev-b", text: "deploy gate requires apex guard", authority: "unreviewed" as const },
+      { id: "ev-c", text: "Unique note on apex-guard record coverage.", authority: "owner-approved" as const },
+    ];
+    const selected = selectMemoryContext(items, "apex-guard deploy gate", { maxNotes: 2, maxChars: 1000 });
+    assert.deepEqual(selected.receipt.includedIds, ["ev-a", "ev-c"]);
+    assert.deepEqual(selected.receipt.excluded, [{ id: "ev-b", reason: "duplicate" }]);
+  });
 });

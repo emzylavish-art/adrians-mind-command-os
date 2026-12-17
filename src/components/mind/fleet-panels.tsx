@@ -726,7 +726,7 @@ export function FleetPanel({
                   {result.receipt && <p className="text-xs text-muted">Receipt: {result.receipt.provider ?? result.receipt.accountId} · {result.receipt.model ?? result.receipt.operationId}</p>}
                   <p className="whitespace-pre-wrap break-words">{result.text}</p>
                   {result.truncated && <p className="text-muted">Stored excerpt: {result.text.length.toLocaleString()} of {result.originalLength.toLocaleString()} characters. The omitted content is not available in this run.</p>}
-                  {result.sources.map(source => <p key={source.id} className="break-words">{source.title} · {/^https?:\/\//i.test(source.url) ? <a className="underline" href={source.url} target="_blank" rel="noreferrer">{source.url}</a> : source.url}</p>)}
+                  {result.sources.map(source => <p key={source.id} className="break-words">{source.title} · {/^https?:\/\//i.test(source.url) ? <a className="underline" href={source.url} target="_blank" rel="noopener noreferrer">{source.url}</a> : source.url}</p>)}
                 </section>)}
               </details>}
               {run.pendingApproval && ["requested", "granted"].includes(run.pendingApproval.state) && <div className="mt-2 rounded-panel border border-line p-3" aria-label="Exact action authorization">

@@ -31,7 +31,7 @@ function SharedConversation() {
   return <main className="mx-auto max-w-3xl space-y-4 p-5">
     <h1 className="text-2xl font-semibold">{text?.title || "Shared conversation"}</h1>
     <button type="button" className="min-h-11 underline" disabled={!ready || busy} onClick={() => void open()}>{text ? "Refresh shared conversation" : "Open shared conversation"}</button>
-    {status && <p role="status">{status} <a href="/login" target="_blank" rel="noreferrer" className="underline">Sign in</a></p>}
+    {status && <p role="status">{status} <a href="/login" target="_blank" rel="noopener noreferrer" className="underline">Sign in</a></p>}
     {text?.messages.map((m,i) => <article key={i} className="space-y-1 whitespace-pre-wrap break-words"><h2 className="font-semibold">{m.role === "user" ? "User" : "Adrian"}</h2><p>{m.text}</p></article>)}
   </main>;
 }

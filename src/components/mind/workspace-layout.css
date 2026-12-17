@@ -194,6 +194,14 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
   container-name: chat-pane;
   container-type: size;
 }
+/* container-type: size creates a containing block for position: fixed children;
+   keep the open chat settings sheet bounded inside the section and stacked above
+   the compact composer (z-index: 80 at max-height: 480px) yet below portals (z-120). */
+#mind-workspace #chat-thread .thread-chat-settings[open] {
+  top: 0.75rem !important;
+  max-height: calc(100% - 1.5rem) !important;
+  z-index: 95 !important;
+}
 @container chat-pane (max-height: 560px) {
   #mind-workspace #chat-thread .next-guesses {
     display: none !important;

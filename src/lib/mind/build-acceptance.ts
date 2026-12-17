@@ -21,6 +21,7 @@
  */
 
 import http from "node:http";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -132,7 +133,7 @@ export async function runBuildEngineAcceptanceSequence(options: {
   const ownerId = options.ownerId ?? "dev-user";
   const hubMode: BuildAcceptanceHubMode = options.hubMode === "live" ? "live" : "dry-run";
   const ownsRoot = !options.root;
-  const root = options.root ?? join(tmpdir(), `adrian-build-acceptance-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  const root = options.root ?? join(tmpdir(), `adrian-build-acceptance-${Date.now()}-${randomUUID().slice(0, 8)}`);
   let state = options.permissionState ?? createPermissionCenterState();
   if (state.emergencyStopOn) {
     throw new Error("Emergency stop is on. Build acceptance cannot run.");

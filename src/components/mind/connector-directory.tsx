@@ -50,9 +50,9 @@ function RemoteResults({ query, choose, updatedSince }: { query: string; choose?
       <div className="mt-2 space-y-2 break-words text-sm">
         <p className="break-all text-xs text-muted">{item.id}</p>
         {item.description && <p>{item.description}</p>}
-        {item.accountUrl && <a href={item.accountUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent" data-testid="publisher-account-link">Create account / Sign in ↗</a>}
-        {item.website && <a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Open publisher site ↗</a>}
-        {item.repository && <a href={item.repository} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent" data-testid="publisher-source-link">View source on GitHub ↗</a>}
+        {item.accountUrl && <a href={item.accountUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent" data-testid="publisher-account-link">Create account / Sign in ↗</a>}
+        {item.website && <a href={item.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-accent">Open publisher site ↗</a>}
+        {item.repository && <a href={item.repository} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-accent" data-testid="publisher-source-link">View source on GitHub ↗</a>}
         {!item.accountUrl && item.website && <p className="text-xs text-muted">The registry does not publish a dedicated sign-in URL for this server. Use the official publisher site to sign in or create an account before completing setup here.</p>}
         {item.endpoints.length > 0 && choose ? item.endpoints.map(url => <button key={url} type="button" className="block min-h-11 w-full rounded-panel border border-line px-3 text-left" onClick={() => choose(item.title, url)}>Set up endpoint <span className="block break-all text-xs text-muted">{url}</span></button>) :
           <div className="space-y-1">{choose && <button type="button" className="min-h-11 font-semibold text-accent" aria-label={`Connect ${item.title}`} onClick={() => choose(item.title, "")}>Connect custom endpoint</button>}<p className="text-xs text-muted">See the publisher’s installation requirements.</p></div>}
@@ -120,7 +120,7 @@ function NpmPackageResults({query}:{query:string}) {
         <div className="flex items-start justify-between gap-2"><div className="min-w-0"><h5 className="break-all font-medium">{item.name}</h5><p className="text-xs text-muted">v{item.version} · NPM package · review required</p></div><span className="shrink-0 rounded-full border border-line px-2 py-1 text-[11px] text-muted">Unreviewed</span></div>
         {item.description&&<p className="mt-2 line-clamp-3 text-sm text-muted">{item.description}</p>}
         {item.keywords.length>0&&<p className="mt-2 text-xs text-muted">{item.keywords.slice(0,6).join(" · ")}</p>}
-        <div className="mt-3 flex flex-wrap gap-3 text-xs"><a href={item.npmUrl} target="_blank" rel="noreferrer" className="min-h-9 text-accent underline underline-offset-4">NPM package</a>{item.repositoryUrl&&<a href={item.repositoryUrl} target="_blank" rel="noreferrer" className="min-h-9 text-accent underline underline-offset-4">Source repository</a>}</div>
+        <div className="mt-3 flex flex-wrap gap-3 text-xs"><a href={item.npmUrl} target="_blank" rel="noopener noreferrer" className="min-h-9 text-accent underline underline-offset-4">NPM package</a>{item.repositoryUrl&&<a href={item.repositoryUrl} target="_blank" rel="noopener noreferrer" className="min-h-9 text-accent underline underline-offset-4">Source repository</a>}</div>
       </article>)}
     </div>
     {hasMore&&<button type="button" disabled={loading} onClick={()=>void loadMore()} className="min-h-11 rounded-panel border border-line px-3 text-sm">{loading?"Loading…":"Load more public packages"}</button>}
@@ -181,10 +181,10 @@ function ComponentResults({query,choose,openProvider,oauthAction}: {query:string
       {row.setup?.kind==="provider"&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="provider")openProvider(row.setup.name)}}>Set up API key</button>}
       {row.setup?.kind==="remote"&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="remote")choose(row.setup.name,row.setup.endpoint)}}>Set up connection</button>}
       {!row.setup&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" aria-label={`Connect ${row.title}`} onClick={()=>choose(row.title,"")}>Connect</button>}
-      <a href={row.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-sm text-accent">View component source ↗</a></div>
+      <a href={row.sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-sm text-accent">View component source ↗</a></div>
     </article>)}</div>
     <PageControls page={page.page} pageCount={page.pageCount} onPage={next=>setPaging({query:deferredQuery,category,supportedOnly,page:next})}/>
-    <details className="text-xs text-muted"><summary>Catalog provenance</summary>Public Pipedream repository · pinned source commit {catalog.commit} · metadata only; no external component code imported or executed. <a className="text-accent" href="https://pipedream.com/apps" target="_blank" rel="noreferrer">Publisher directory ↗</a></details>
+    <details className="text-xs text-muted"><summary>Catalog provenance</summary>Public Pipedream repository · pinned source commit {catalog.commit} · metadata only; no external component code imported or executed. <a className="text-accent" href="https://pipedream.com/apps" target="_blank" rel="noopener noreferrer">Publisher directory ↗</a></details>
   </div>;
 }
 function ApiGroup({group}: {group: ReturnType<typeof groupApiListings>[number]}) {
@@ -303,7 +303,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
               {modelSetupName(item.title) && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => { const name = modelSetupName(item.title); if (name) openProvider(name); }}>Set up API key</button>}
               {isNativeOauth(item.title) && oauthAction(item.title)}
               {!item.endpoint && !modelSetupName(item.title) && !isNativeOauth(item.title) && choose && <button className="min-h-11 font-semibold text-accent" type="button" aria-label={`Connect ${item.title}`} onClick={() => choose(item.title, "")}>Connect</button>}
-              <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Account and provider links</summary>{"accountUrl" in item && typeof item.accountUrl === "string" && item.accountUrl.length > 0 && <a href={item.accountUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent">Create account / Sign in ↗</a>}<a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
+              <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Account and provider links</summary>{"accountUrl" in item && typeof item.accountUrl === "string" && item.accountUrl.length > 0 && <a href={item.accountUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold text-accent">Create account / Sign in ↗</a>}<a href={item.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
             </div>
           </div>
         </article>)}
@@ -312,9 +312,9 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
           <p className="mt-1 text-xs text-muted">{item.endpoint ? "Endpoint published · provider authorization required" : "Discovery only · adapter, bridge, or account setup required"}</p>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
             {isNativeOauth(item.title) ? oauthAction(item.title) : choose ? <button type="button" className="min-h-11 font-semibold text-accent" aria-label={`Connect ${item.title}`} onClick={() => choose(item.title, item.endpoint)}>Connect</button> : null}
-            {item.accountUrl && <a className="inline-flex min-h-11 items-center font-semibold text-accent" href={item.accountUrl} target="_blank" rel="noreferrer">Create account / Sign in ↗</a>}
-            {item.website && <a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Open publisher site ↗</a>}
-            {item.repository && <a className="inline-flex min-h-11 items-center text-accent" href={item.repository} target="_blank" rel="noreferrer">View source on GitHub ↗</a>}
+            {item.accountUrl && <a className="inline-flex min-h-11 items-center font-semibold text-accent" href={item.accountUrl} target="_blank" rel="noopener noreferrer">Create account / Sign in ↗</a>}
+            {item.website && <a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noopener noreferrer">Open publisher site ↗</a>}
+            {item.repository && <a className="inline-flex min-h-11 items-center text-accent" href={item.repository} target="_blank" rel="noopener noreferrer">View source on GitHub ↗</a>}
           </div>
           <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup details</summary>{item.endpoint && <p className="break-all text-xs text-muted">{item.endpoint}</p>}{item.repository && <p className="break-all text-xs text-muted">Source: {item.repository}</p>}<p className="text-xs text-muted">Account sign-in and tool authorization are separate from discovering this listing. Mind OS will show tools only after a successful connection and handshake.</p></details></div>
         </article>)}

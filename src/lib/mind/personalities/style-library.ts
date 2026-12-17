@@ -15,7 +15,16 @@ function safeDraft(value: Partial<CustomStyleDraft>): CustomStyleDraft {
   }));
 }
 function newId(now: string): string {
-  return "style-" + Date.parse(now).toString(36) + "-" + Math.random().toString(36).slice(2, 9);
+  const cryptoRef = globalThis.crypto;
+  if (typeof cryptoRef?.randomUUID === "function") {
+    return "style-" + Date.parse(now).toString(36) + "-" + cryptoRef.randomUUID().slice(0, 8);
+  }
+  const bytes = new Uint8Array(6);
+  if (typeof cryptoRef?.getRandomValues === "function") {
+    cryptoRef.getRandomValues(bytes);
+    return "style-" + Date.parse(now).toString(36) + "-" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return "style-" + Date.parse(now).toString(36) + "-fallback";
 }
 
 export function normalizeSavedStyles(value: unknown): SavedConversationStyle[] {

@@ -46,7 +46,7 @@ export function VoiceProviderSettings({ providers = [], xaiAvailable, openaiAvai
               <div><dt className="font-semibold">License status</dt><dd className="text-muted">{candidate.license}</dd></div>
             </dl>
             <p className="mt-2 text-xs text-muted">{candidate.integration}</p>
-            <a className="mt-2 inline-block text-xs underline underline-offset-2" href={candidate.sourceUrl} target="_blank" rel="noreferrer">Upstream model/repository</a>
+            <a className="mt-2 inline-block text-xs underline underline-offset-2" href={candidate.sourceUrl} target="_blank" rel="noopener noreferrer">Upstream model/repository</a>
           </li>
         ))}
       </ul>

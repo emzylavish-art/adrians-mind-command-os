@@ -269,7 +269,7 @@ function ResearchSectionPage() {
             <a
               href={RESEARCH_SITE}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-fg px-4 text-xs font-semibold text-bg"
             >
               Open Research Site
@@ -437,7 +437,7 @@ function ResearchSectionPage() {
                         <a
                           href={source.url}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/10 px-2.5 font-medium"
                         >
                           Open

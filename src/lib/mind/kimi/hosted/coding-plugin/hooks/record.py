@@ -2,6 +2,7 @@
 """Record coding-process hook events without storing prompts or secrets."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -25,9 +26,13 @@ def main() -> int:
         },
         separators=(",", ":"),
     )
-    destination = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/adrian-build-home/proof/hooks.jsonl")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open("a", encoding="utf-8") as handle:
+    default_home = Path(os.environ.get("KIMI_CODE_HOME") or (Path.home() / ".local" / "share" / "adrian-build-home"))
+    destination = Path(sys.argv[1]) if len(sys.argv) > 1 else default_home / "proof" / "hooks.jsonl"
+    if destination.is_symlink():
+        return 1
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
         handle.write(line + "\n")
     return 0
 

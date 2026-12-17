@@ -75,6 +75,7 @@ describe("visual polish contract", () => {
     assert.match(layout, /form\.thread-composer\s*>\s*\.composer-toolbar\s*\{[^}]*flex:\s*0 0 auto/);
     assert.match(layout, /@media\s*\(min-width:\s*768px\)\s*\{[^}]*button\[aria-label="Open menu"\]\s*\{[^}]*display:\s*none\s*!important/);
     assert.match(layout, /\.rail nav \.nav-item\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/);
+    assert.match(layout, /\.thread-chat-settings\[open\]\s*\{[^}]*max-height:\s*calc\(100% - 1\.5rem\)\s*!important[^}]*z-index:\s*95\s*!important/);
     assert.ok(chatPane.indexOf('<ConversationComparison') > chatPane.indexOf('<details id="thread-chat-settings"'), "Comparison belongs in settings, leaving the transcript's ordinary layout bounded.");
   });
 });

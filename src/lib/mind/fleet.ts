@@ -402,7 +402,7 @@ function nid(prefix: string) {
     cryptoRef.getRandomValues(bytes);
     return `${prefix}-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
   }
-  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  throw new Error("Cryptographically secure random source unavailable.");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

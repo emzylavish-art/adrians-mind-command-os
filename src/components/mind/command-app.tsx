@@ -8636,7 +8636,7 @@ ${message.content}`;
                 <ul className="mt-2 space-y-2">
                   {notionPages.map((page) => (
                     <li key={page.id}>
-                      <a className="text-sm text-accent" href={page.url} target="_blank" rel="noreferrer">{page.title}</a>
+                      <a className="text-sm text-accent" href={page.url} target="_blank" rel="noopener noreferrer">{page.title}</a>
                     </li>
                   ))}
                 </ul>
@@ -8845,7 +8845,7 @@ ${message.content}`;
                   <ul className="mt-3 space-y-2 text-sm">
                     {researchCitations.filter((item) => /^https?:\/\//i.test(item.url)).map((item) => (
                       <li key={item.url} className="dense-row">
-                        <a className="text-accent underline" href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
+                        <a className="text-accent underline" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
                       </li>
                     ))}
                   </ul>

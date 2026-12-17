@@ -73,7 +73,13 @@ export function conversationRecall(ws: Workspace, current: Chat, query: string) 
       if (!score && !(recent && words.length === 0)) continue;
       const start = Math.max(0, (matches.length ? Math.min(...matches) : 0) - 140);
       const excerpt = message.content.slice(start, start + 700);
-      candidates.push({ id: "chat-excerpt:" + JSON.stringify([source.id, message.id]), text: JSON.stringify({ conversation: source.title.slice(0,120), role: message.role, start, excerpt }), score, at: message.at });
+      const entryId = "chat-excerpt:" + JSON.stringify([source.id, message.id]);
+      if (candidates.length === 3) {
+        const worst = candidates[2]!;
+        const cmp = score - worst.score || message.at.localeCompare(worst.at) || worst.id.localeCompare(entryId);
+        if (cmp <= 0) continue;
+      }
+      candidates.push({ id: entryId, text: JSON.stringify({ conversation: source.title.slice(0,120), role: message.role, start, excerpt }), score, at: message.at });
       candidates.sort((a, b) => b.score - a.score || b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
       if (candidates.length > 3) candidates.pop();
     }
