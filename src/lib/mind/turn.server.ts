@@ -13,6 +13,7 @@ import type { SkillApplicationReceipt } from "./skill-activation.ts";
 import { runBoundedAgent, type AgentMessage } from "./agent.ts";
 import { agentProviderForConnection, createBudgetedAgentModel } from "./agent-model-dispatch.server.ts";
 import { createAgentReadOnlyTools, selectRelevantConnectedTools, shouldUseConnectedReadTools } from "./agent-connected-tools.server.ts";
+import { createAgentGithubReadTools } from "./agent-github-read.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
 import { isOpenRouterFreeModel } from "./provider-catalog.ts";
@@ -785,7 +786,9 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
           try {
             const { databaseConfigured } = await import("./mcp/registry-store.ts");
             const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
-            extraTools = selectRelevantConnectedTools(await createAgentReadOnlyTools(userId, db), text);
+            const remote = await createAgentReadOnlyTools(userId, db);
+            const github = /\b(github|repo|repository)\b/i.test(text) ? await createAgentGithubReadTools(userId).catch(() => []) : [];
+            extraTools = selectRelevantConnectedTools([...remote, ...github], text);
           } catch {
             // If the registry cannot be read, expose no remote tools and retain ordinary chat.
           }

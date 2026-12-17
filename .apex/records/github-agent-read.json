@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "objective": "Enable a live owner-authorized GitHub repository read from the agent.",
+  "constraints": "Use the signed-in owner's grant; enforce halt, scoped inputs and no GitHub writes.",
+  "sourceOfTruth": "Production shows a saved GitHub grant but no GitHub tool in the agent picker.",
+  "scope": "GitHub read capability and agent dispatch.",
+  "acceptanceCriteria": ["An authorized read returns current repository metadata.", "Missing authorization, invalid input and halt fail closed."],
+  "implementation": {"summary": "Add an owner-scoped bounded GitHub repository read.", "files": ["src/lib/mind/agent-github-read.server.ts", "src/lib/mind/agent-github-read.server.test.ts", "src/lib/mind/agent-run.server.ts", "src/lib/mind/turn.server.ts"]},
+  "verification": ["Four focused tests cover owner-grant use, invalid input, halt, missing grant and changed account.", "Project typecheck and CI required before release."],
+  "risks": "Repository reads only; GitHub write operations and live production verification remain outstanding."
+}
