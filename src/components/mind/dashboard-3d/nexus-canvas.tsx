@@ -1,5 +1,5 @@
 import { useEffect,useMemo,useRef,useState,type MutableRefObject } from "react";
-import type { NexusNode,NexusRecord,NexusScene } from "@/lib/mind/dashboard/nexus-data";
+import { NEXUS_WORLDS, type NexusNode, type NexusRecord, type NexusScene } from "@/lib/mind/dashboard/nexus-data";
 import { nexusPage,nexusOverviewBranches,nexusPositions,nexusCameraDistance,nexusRoomCameraDistance,nexusRoomCamera,nexusLinkPulse,placeNexusLabels,nexusZoomPose,nexusAutomaticOrbit,NEXUS_STATE_COLORS,type NexusVector,type NexusCameraPose,type NexusLabelTarget } from "@/lib/mind/dashboard/nexus-visual-model";
 import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch,Hand,RotateCw,Share2 } from "lucide-react";
 import { SpatialGraphHud } from "./spatial-graph/spatial-graph-hud";
@@ -35,7 +35,12 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
  const pageData=useMemo(()=>nexusPage(scene,world==="nexus",size.width,effectivePage),[scene,world,size.width,effectivePage]);
  const shownScene=useMemo(()=>nexusOverviewBranches(pageData.scene,records,size.width,branches&&world==="nexus"),[pageData.scene,records,size.width,branches,world]);
  const key=world+"#"+pageData.index+"#"+(size.width<570?"compact":size.width<1150?"medium":"wide")+"#"+(branches&&size.width>=880?"branches":"plain");
- const tree=useMemo(()=>shownScene.nodes.filter(n=>n.kind!=="core").map(n=>({id:n.id,name:n.name,kind:n.kind==="world"?("world" as const):("record" as const),world:n.world,count:n.count})),[shownScene]);
+ const tree=useMemo(()=>{
+  const folderCounts=new Map(scene.nodes.filter(n=>n.kind==="world").map(n=>[n.id,n.count]));
+  const folders=NEXUS_WORLDS.map(w=>({id:w.id,name:w.name,kind:"world" as const,world:w.id,count:folderCounts.get(w.id)??records.filter(r=>r.world===w.id).length}));
+  const notes=records.map(r=>({id:r.id,name:r.name,kind:"record" as const,world:r.world}));
+  return [...folders,...notes];
+ },[scene.nodes,records]);
  const view=useMemo<View>(()=>({scene:shownScene,key,world}),[shownScene,key,world]);
  const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;panRef.current=pan;autoRef.current=autoRotate;focusRef.current=focusId??null;
  const spatialRef=useRef(true),shapeRef=useRef<SpatialShape>("cosmos"),paramsRef=useRef<SpatialParams>(DEFAULT_SPATIAL_PARAMS),morphState=useRef<(busy:boolean)=>void>(()=>{});
@@ -432,7 +437,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
       drawerOpen={drawerOpen}
       pickerOpen={pickerOpen}
       onPicker={setPickerOpen}
-      activeWorld={world}
+      activeWorld={shownScene.nodes[0]?.world??world}
       toggles={[
         {id:"orbit",label:"Camera orbit",pressed:orbit,onToggle:()=>{setOrbit(v=>!v);setAutoRotate(false);}},
         {id:"branches",label:"Linked branches",pressed:branches,onToggle:()=>setBranches(v=>!v)},
@@ -443,7 +448,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
       onRecord={()=>setRecording(v=>!v)}
       onClean={()=>setClean(v=>!v)}
       onDrawer={setDrawerOpen}
-      onEnter={id=>controller.current?.enter(id)}
+      onEnter={id=>{if(shownScene.nodes.some(n=>n.id===id))controller.current?.enter(id);else enter.current(id);}}
       onParam={(k,v)=>setParams(p=>({...p,[k]:v}))}
       onResetParams={()=>setParams(DEFAULT_SPATIAL_PARAMS)}
     />}

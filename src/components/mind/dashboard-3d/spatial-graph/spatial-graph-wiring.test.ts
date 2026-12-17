@@ -9,6 +9,7 @@ import { describe, it } from "node:test";
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const hud = read("./spatial-graph-hud.tsx");
 const canvas = read("../nexus-canvas.tsx");
+const treeModel = read("./spatial-tree.ts");
 
 describe("Spatial Graph HUD", () => {
   it("imports its stylesheet", () => {
@@ -38,11 +39,21 @@ describe("Spatial Graph HUD", () => {
     assert.match(hud, /Reset Writing City/);
   });
 
-  it("keeps notes always in the tree and marks the active world", () => {
+  it("keeps notes in a searchable nested tree with a real active folder", () => {
     assert.doesNotMatch(hud, /tab === "notes" && notes\.map/);
-    assert.match(hud, /aria-current=\{w\.world === activeWorld/);
-    assert.match(hud, /activeWorld: string/);
-    assert.match(canvas, /activeWorld=\{world\}/);
+    assert.match(hud, /spatialTreeModel\(tree, query, expandedWorlds\)/);
+    assert.match(hud, /treeModel\.groups\.map/);
+    assert.match(hud, /treeModel\.matchingNotes/);
+    assert.match(hud, /aria-current=\{folder\.world === activeWorld/);
+    assert.match(hud, /aria-expanded=\{expanded\}/);
+    assert.match(hud, /aria-controls=\{groupId\}/);
+    assert.match(hud, /data-testid=\{"sg-tree-toggle-" \+ folder\.world\}/);
+    assert.match(treeModel, /const notesByWorld = new Map/);
+    assert.match(treeModel, /const matchingWorlds = \[\.\.\.new Set\(matchingNotes\.map/);
+    assert.match(canvas, /NEXUS_WORLDS\.map/);
+    assert.match(canvas, /records\.map\(r=>\(\{id:r\.id,name:r\.name,kind:"record" as const,world:r\.world\}\)\)/);
+    assert.match(canvas, /activeWorld=\{shownScene\.nodes\[0\]\?\.world\?\?world\}/);
+    assert.match(canvas, /shownScene\.nodes\.some\(n=>n\.id===id\)/);
   });
 });
 
@@ -71,8 +82,11 @@ describe("Canvas spatial wiring", () => {
     assert.match(canvas, /hue-rotate\(/);
   });
 
-  it("keeps the canvas tree memo fed by the shown scene", () => {
-    assert.match(canvas, /const tree=useMemo\(\(\)=>shownScene\.nodes\.filter\(/);
+  it("feeds the whole-world tree from the shared catalogue and real records", () => {
+    assert.match(canvas, /const tree=useMemo\(\(\)=>\{/);
+    assert.match(canvas, /folderCounts=new Map\(scene\.nodes\.filter/);
+    assert.match(canvas, /NEXUS_WORLDS\.map/);
+    assert.match(canvas, /const notes=records\.map/);
   });
 
   it("drives the scene from the tested layouts and gesture recognizers", () => {
