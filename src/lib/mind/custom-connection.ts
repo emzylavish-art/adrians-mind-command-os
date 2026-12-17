@@ -18,7 +18,7 @@ import { loadRegistry, saveRegistry, type RegistryDb, type RegistryRecord } from
 import type { McpCallRpc, McpCallTransport } from "./mcp/call-contract.ts";
 import { safeReason, mcpRpcFromResult } from "./mcp/call-contract.ts";
 import { readCappedBody } from "./mcp/http-body.ts";
-import { circuitDecision, type CircuitRegistry } from "./integration-resilience.ts";
+import { circuitDecision, sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 
 export type ArgType = "string" | "boolean" | "integer";
 
@@ -505,6 +505,8 @@ export async function callCustomConnection(input: {
   maxBytes?: number;
   signal?: AbortSignal;
   onDispatch?: () => void;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<{ ok: boolean; status: CallStatus; text: string; connection: PublicConnection | null; transport: McpCallTransport | null; rpc: McpCallRpc }> {
   const started = Date.now();
   const deadline=AbortSignal.timeout(MCP_DISCOVERY_DEADLINE_MS);
@@ -562,8 +564,28 @@ export async function callCustomConnection(input: {
     }
     if (connection) { connection.state = state; connection.error = error; }
   }
+  // Production calls share the owner-scoped circuit with discovery; an injected
+  // transport is exempt. Auth refusals and schema problems are not outages.
+  const circuits = input.circuits ?? (input.fetch ? undefined : sharedIntegrationCircuits);
+  const circuitKey = input.circuitKey ?? "owner:" + input.userId + ":mcp:" + row.id;
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false,
+        status: "error",
+        text: "This server is paused after repeated upstream failures. Nothing was called. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+        connection,
+        transport: null,
+        rpc: null,
+      };
+    }
+  }
   async function reportTransportFailure(response: Extract<Awaited<ReturnType<typeof send>>, { ok: false }>) {
     if (response.status === "unauthorized") await recordAccess("unauthorized", response.error);
+    if (circuits && response.status !== "unauthorized" && response.status !== "incompatible") {
+      circuits.failure(circuitKey, { status: response.httpStatus > 0 ? response.httpStatus : null });
+    }
     return { ok: false, status: response.status, text: response.error, connection, transport: { ok: false, status: response.httpStatus, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http" && connection.method === "GET") {
@@ -575,6 +597,7 @@ export async function callCustomConnection(input: {
     if (!await stillReviewed()) return withheld(sent.status);
     await recordAccess("ready", "");
     if (!await stillReviewed()) return withheld(sent.status);
+    if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http") {
@@ -584,6 +607,7 @@ export async function callCustomConnection(input: {
     if (!await stillReviewed()) return withheld(sent.status);
     await recordAccess("ready", "");
     if (!await stillReviewed()) return withheld(sent.status);
+    if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   const opened = await send(row.url ?? "", {
@@ -660,6 +684,7 @@ export async function callCustomConnection(input: {
       rpc: { isError: true, content: [{ type: "text", text: reason }], structuredContent: null },
     };
   }
+  if (circuits) circuits.success(circuitKey);
   await recordAccess("ready", "");
   if (!await stillReviewed()) return withheld(called.status);
   const rpc = rpcFromResult(parsed.result, token);

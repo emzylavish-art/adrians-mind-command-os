@@ -627,4 +627,46 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
       resetRegistryStoreForTests();
     }
   });
+  it("pauses repeated failed custom-connection calls and recovers after the cooldown", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    let calls = 0;
+    let mode: "fail" | "ok" = "fail";
+    const { server, url } = await listen((_req, res) => {
+      calls += 1;
+      if (mode === "fail") { res.writeHead(503); return res.end(""); }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "ok" }));
+    });
+    try {
+      const saved = await saveCustomConnection(db, "owner", { label: "Flaky", kind: "http", url, method: "GET" });
+      assert.equal(saved.ok, true);
+      if (!saved.ok) return;
+      let now = 1_000_000;
+      const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 2, cooldownMs: 5_000 });
+      const key = "owner:owner:mcp:" + saved.connection.id;
+      for (let i = 0; i < 2; i += 1) {
+        const failed = await callCustomConnection({ db, userId: "owner", id: saved.connection.id, operation: "request", args: {}, circuits, circuitKey: key });
+        assert.equal(failed.ok, false);
+      }
+      assert.equal(calls, 2);
+      assert.equal(circuits.snapshot(key)?.state, "open");
+      const paused = await callCustomConnection({ db, userId: "owner", id: saved.connection.id, operation: "request", args: {}, circuits, circuitKey: key });
+      assert.equal(paused.ok, false);
+      assert.match(paused.text, /paused after repeated upstream failures/);
+      assert.match(paused.text, /Nothing was called/);
+      assert.equal(calls, 2, "an open circuit does not contact the server");
+      now += 6_000;
+      mode = "ok";
+      const recovered = await callCustomConnection({ db, userId: "owner", id: saved.connection.id, operation: "request", args: {}, circuits, circuitKey: key });
+      assert.equal(recovered.ok, true, recovered.text);
+      assert.equal(circuits.snapshot(key)?.state, "closed");
+    } finally {
+      server.close();
+      delete process.env.CONNECTOR_TOKEN_SECRET;
+      resetRegistryStoreForTests();
+    }
+  });
 });
