@@ -82,6 +82,56 @@ describe("cloud connection records", () => {
   });
 });
 
+describe("encrypted Drive connection records", () => {
+  it("decrypts an OAuth-saved grant for media browse instead of refusing it", async () => {
+    const { encryptSecret } = await import("../../connectors/crypto.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-cloud-enc-"));
+    setCloudConnectorDirectory(dir);
+    process.env.CONNECTOR_TOKEN_SECRET = "fixture-only-secret-value";
+    const owner = "owner-enc";
+    const hashDir = join(dir, createHash("sha256").update(owner).digest("hex"));
+    mkdirSync(hashDir, { recursive: true });
+    writeFileSync(
+      join(hashDir, "google_drive.json"),
+      JSON.stringify({
+        connector: "google_drive",
+        ownerId: owner,
+        accessTokenEnc: encryptSecret("ya29.encrypted-token").ciphertext,
+        accountLabel: "drive@example.com",
+      }),
+    );
+    const tok = await resolveCloudAccessToken(owner, "google_drive", {});
+    assert.equal(tok.ok, true, tok.ok ? "" : tok.error);
+    if (tok.ok) assert.equal(tok.token, "ya29.encrypted-token");
+  });
+
+  it("reports an honest, secret-free reason when the encrypted grant cannot be decrypted", async () => {
+    const { encryptSecret } = await import("../../connectors/crypto.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-cloud-enc2-"));
+    setCloudConnectorDirectory(dir);
+    process.env.CONNECTOR_TOKEN_SECRET = "fixture-only-secret-value";
+    const owner = "owner-enc2";
+    const hashDir = join(dir, createHash("sha256").update(owner).digest("hex"));
+    mkdirSync(hashDir, { recursive: true });
+    writeFileSync(
+      join(hashDir, "google_drive.json"),
+      JSON.stringify({
+        connector: "google_drive",
+        ownerId: owner,
+        accessTokenEnc: encryptSecret("ya29.encrypted-token").ciphertext,
+        accountLabel: "drive@example.com",
+      }),
+    );
+    process.env.CONNECTOR_TOKEN_SECRET = "a-completely-different-secret";
+    const tok = await resolveCloudAccessToken(owner, "google_drive", {});
+    assert.equal(tok.ok, false);
+    if (!tok.ok) {
+      assert.match(tok.error, /CONNECTOR_TOKEN_SECRET/);
+      assert.doesNotMatch(tok.error, /ya29|MCP Integration/);
+    }
+  });
+});
+
 describe("drive list/fetch helpers", () => {
   it("classifies mime helpers and packages attaches", () => {
     assert.equal(isDriveImageMime("image/png"), true);
