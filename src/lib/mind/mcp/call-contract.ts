@@ -62,6 +62,7 @@ export function mcpResultCode(text: string, status: string, ok: boolean): McpRes
   if (status === "timeout" || /did not answer within/i.test(text)) return "timeout";
   if (/disabled/i.test(text)) return "disabled";
   if (/private|link-local|metadata|refused/i.test(text)) return "ssrf_denied";
+  if (status === "circuit_open" || /paused after repeated upstream failures/i.test(text)) return "circuit_open";
   if (status === "unauthorized" || /returned 401|returned 403|sign in is required/i.test(text)) return "unauthorized";
   if (status === "missing_config" || /DATABASE_URL or POSTGRES_URL|CONNECTOR_TOKEN_SECRET|no token is stored|cannot be decrypted|not configured/i.test(text)) return "missing_config";
   if (status === "incompatible" || /argument schema|unexpected argument|missing /i.test(text)) return "incompatible";
@@ -184,7 +185,7 @@ export function mcpPublicException(error: unknown): { status: 401 | 500; message
 }
 
 export function reasonCode(status: string): McpResultCode {
-  if (status === "ok" || status === "definition_changed" || status === "unauthorized" || status === "missing_config" || status === "incompatible" || status === "timeout" || status === "disabled" || status === "ssrf_denied") {
+  if (status === "ok" || status === "definition_changed" || status === "unauthorized" || status === "missing_config" || status === "incompatible" || status === "timeout" || status === "disabled" || status === "ssrf_denied" || status === "circuit_open") {
     return status;
   }
   return "error";
