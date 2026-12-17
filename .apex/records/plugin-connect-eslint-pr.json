@@ -14,10 +14,20 @@
   "implementation": {
     "summary": "Resolved the 29 original hook diagnostics without suppressions, adding account/storage lifecycle dependencies, stabilizing provider loading, correcting skill-catalog refresh, extracting cleanup to a module-level helper, and consolidating session callbacks within the architecture ref ceiling. Updated source-coupled regression tests for the new cleanup helper and moved palette boundary; preserved scheduler identity dependency. Added direct @lezer/common dependency aligned across npm/pnpm lockfiles.",
     "files": [
-      "package.json",
       "package-lock.json",
+      "package.json",
       "pnpm-lock.yaml",
-      "src/components/mind/connector-directory.tsx"
+      "src/components/mind/ai-provider-connections.tsx",
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/connector-directory.tsx",
+      "src/lib/mind/connector-directory.test.ts",
+      "src/lib/mind/connector-directory.ts",
+      "src/lib/mind/connectors/providers-oauth.test.ts",
+      "src/lib/mind/palette-index.test.ts",
+      "src/lib/mind/provider-catalog.test.ts",
+      "src/lib/mind/provider-catalog.ts",
+      "src/lib/mind/voice-live/occupancy.test.ts"
     ]
   },
   "verification": [
@@ -35,9 +45,10 @@
     "DIAGNOSED/FIXED: dependency-audit-diagnostic found one critical direct Vite advisory GHSA-p4f5-76q4-ffq7 affecting 8.3.0–8.3.6; raised the minimum to ^8.3.7, npm audit now reports 0 vulnerabilities, and Vite/Nitro build succeeds.",
     "PASS: repeated final full suite after restoring dependencies and fixing CI issues — 3795 passed, 0 failed, 6 skipped (3801 total).",
     "PASS: focused ESLint, tsc --noEmit, architecture 6/6, APEX-relevant tests 16/16 and diff check after CI fixes.",
-    "PENDING: stage final CI fixes, run APEX gate, commit/push final head and verify updated PR #139 checks."
+    "PASS: CI fix commit 420a7b5e restores tested setup label, sets Vite minimum to patched ^8.3.7 (npm lock resolves 8.4.4; pnpm lock resolves 8.3.7), and passes staged APEX gate for its 4 engineering files.",
+    "PENDING: push final commits and verify refreshed PR #139 checks against the exact final remote head."
   ],
   "risks": "Build emits existing dependency MODULE_LEVEL_DIRECTIVE notices for bundled use-client modules; build succeeds. Browser-accessibility was cancelled in the prior CI run, while other checks passed; check the new PR head's CI. No deployment or merge is authorized.",
-  "state": "VERIFIED",
-  "nextAction": "Stage the final Vite patch floor, restored connector label, and updated task evidence; rerun APEX guard; commit/push and check all PR #139 jobs on the new exact head. Do not merge or deploy."
+  "state": "WAITING ON DEPENDENCY",
+  "nextAction": "Commit this record-only restoration of full PR scope, run APEX guard in base mode, push the final head, and wait for PR #139 checks; do not merge or deploy."
 }
