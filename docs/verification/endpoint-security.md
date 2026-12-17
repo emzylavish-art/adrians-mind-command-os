@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-94 routes · 139 HTTP method contracts · 74 RPC exports.
+94 routes · 139 HTTP method contracts · 75 RPC exports.
 
 ## Shared policies
 
@@ -139,6 +139,7 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `src/lib/mind/dashboard/owner-connections.ts#ownerNotionGraph` | POST | owner_rpc | The verified owner supplies the active workspace grant. Shared demo users are rejected and the public dashboard never receives this response. |
 | `src/lib/mind/dashboard/owner-connections.ts#searchNexusMetadata` | POST | owner_rpc | Owner-authenticated bounded retained metadata search; exact account match, no model calls or content bodies. |
 | `src/lib/mind/dashboard/require-dashboard-user.ts#requireDashboardUser` | GET | session_probe | Verified actual session and configured owner gate; signed-out redirects, disallowed owner returns forbidden. |
+| `src/lib/mind/integration-diagnostics-fns.ts#integrationDiagnostics` | GET | owner_rpc | Owner-authenticated, read-only integration self-diagnostics. Reports capability usability and blocker reasons from saved evidence; no provider inference, discovery, token refresh or writes. |
 | `src/lib/mind/notion-workspaces.ts#listNotionWorkspaces` | GET | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/notion-workspaces.ts#selectNotionWorkspace` | POST | owner_rpc | Verified owner and isolation via authMiddleware; handler scopes records/dispatch by context.userId. |
 | `src/lib/mind/owner-keys-fns.ts#copyOwnerKeyFn` | POST | local_only | Origin-only middleware; underlying copy refuses hosted Vercel, absent request or non-loopback host. No remote credential-copy allowance. |
