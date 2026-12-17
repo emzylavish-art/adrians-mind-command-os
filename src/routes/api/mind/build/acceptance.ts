@@ -41,11 +41,18 @@ export const Route = createFileRoute("/api/mind/build/acceptance")({
         } catch {
           return json({ ok: false, error: "Emergency stop status is unavailable. Build acceptance sequence did not run." }, 503);
         }
-        // Optional body (empty POST allowed).
+        // Optional body (empty POST allowed; accepts { mode: "dry-run" | "live" }).
+        let hubMode: "dry-run" | "live" = "dry-run";
         const rawLen = Number(request.headers.get("content-length") || "0");
         if (rawLen > 0) {
           const parsed = await readJsonObjectBody(request, 8_192);
           if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status);
+          if (parsed.body.mode !== undefined) {
+            if (parsed.body.mode !== "dry-run" && parsed.body.mode !== "live") {
+              return json({ ok: false, error: "Unsupported acceptance mode. Use 'dry-run' or 'live'." }, 400);
+            }
+            hubMode = parsed.body.mode;
+          }
         }
         if (ownerId !== "dev-user") {
           return json({ ok: false, error: `${machineRequired} The 10-step acceptance sequence runs on an isolated writable hosted Build worker.` }, 409);
@@ -57,6 +64,7 @@ export const Route = createFileRoute("/api/mind/build/acceptance")({
             ownerId,
             permissionState: state,
             guardrails,
+            hubMode,
           });
           if (report.permissionState) {
             savePermissionCenterState(ownerId, report.permissionState);
@@ -68,13 +76,15 @@ export const Route = createFileRoute("/api/mind/build/acceptance")({
             previewStatus: report.previewStatus,
             savedReceiptPath: report.savedReceiptPath,
             deniedDeleteChecked: report.deniedDeleteChecked,
+            hubMode: report.hubMode,
+            liveReplyProof: report.liveReplyProof,
             hubRoute: report.hubRoute,
             missingProviderCheck: report.missingProviderCheck,
             permissionEventsRecorded: report.permissionState?.events.length ?? 0,
           });
         } catch (error) {
           const detail = error instanceof Error ? error.message : "Build acceptance sequence failed.";
-          return json({ ok: false, error: detail }, 500);
+          return json({ ok: false, error: detail, hubMode }, hubMode === "live" ? 502 : 500);
         }
       },
     },

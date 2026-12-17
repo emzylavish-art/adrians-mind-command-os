@@ -1,0 +1,146 @@
+{
+  "schema_version": "1.0.0",
+  "programme": "Adrian's Mind OS — Massively Parallel Evolution and Continuous Engineering Programme",
+  "loop": [
+    "DISCOVER",
+    "PRIORITISE",
+    "DELEGATE",
+    "IMPLEMENT",
+    "INTEGRATE",
+    "TEST",
+    "VERIFY",
+    "MEASURE",
+    "LEARN",
+    "REPEAT"
+  ],
+  "teams": [
+    {
+      "id": "architecture-evolution",
+      "name": "Architecture evolution",
+      "agent_specs": ["team/agents/orchestrator.md", "team/agents/engineering.md"],
+      "owned_globs": ["src/lib/mind/registry.ts", "src/lib/mind/types.ts", "scripts/frontend-architecture.mjs"],
+      "default_model_tier": "frontier",
+      "max_concurrency": 2
+    },
+    {
+      "id": "core-system-intelligence",
+      "name": "Core system intelligence",
+      "agent_specs": ["team/agents/analysis.md", "team/agents/orchestrator.md"],
+      "owned_globs": ["src/lib/mind/orchestrator.ts", "src/lib/mind/policy.ts", "src/lib/mind/intent.ts"],
+      "default_model_tier": "frontier",
+      "max_concurrency": 3
+    },
+    {
+      "id": "agent-reasoning-coordination",
+      "name": "Agent reasoning and coordination",
+      "agent_specs": ["team/agents/orchestrator.md", "team/agents/worker-runtime.md"],
+      "owned_globs": ["team/evolution.py", "team/orchestrator.py", "team/router.py", "team/fleet.py", "src/lib/mind/fleet*.ts"],
+      "default_model_tier": "frontier",
+      "max_concurrency": 4
+    },
+    {
+      "id": "backend-infrastructure",
+      "name": "Backend and infrastructure",
+      "agent_specs": ["team/agents/engineering.md", "team/agents/worker-runtime.md"],
+      "owned_globs": ["src/routes/api/**", "src/lib/mind/*.server.ts", "scripts/migrate.mjs"],
+      "default_model_tier": "balanced",
+      "max_concurrency": 4
+    },
+    {
+      "id": "frontend-ux",
+      "name": "Frontend and user experience",
+      "agent_specs": ["team/agents/engineering.md", "team/agents/production-auditor.md"],
+      "owned_globs": ["src/components/mind/**", "src/routes/*.tsx", "src/styles.css"],
+      "default_model_tier": "balanced",
+      "max_concurrency": 4
+    },
+    {
+      "id": "database-data-intelligence",
+      "name": "Database and data intelligence",
+      "agent_specs": ["team/agents/engineering.md", "team/agents/knowledge.md"],
+      "owned_globs": ["migrations/**", "src/lib/db.ts", "scripts/migration-*.mjs"],
+      "default_model_tier": "frontier",
+      "max_concurrency": 2
+    },
+    {
+      "id": "model-routing-inference",
+      "name": "Model routing and inference efficiency",
+      "agent_specs": ["team/agents/analysis.md", "team/agents/engineering.md"],
+      "owned_globs": ["src/lib/mind/ai-hub-*.ts", "src/lib/mind/provider-brain*.ts", "src/lib/mind/model-*.ts"],
+      "default_model_tier": "balanced",
+      "max_concurrency": 3
+    },
+    {
+      "id": "memory-context-efficiency",
+      "name": "Memory and context efficiency",
+      "agent_specs": ["team/agents/knowledge.md", "team/agents/analysis.md"],
+      "owned_globs": ["src/lib/mind/memory/**", "src/lib/mind/knowledge*.ts"],
+      "default_model_tier": "balanced",
+      "max_concurrency": 3
+    },
+    {
+      "id": "automation-execution",
+      "name": "Automation and execution",
+      "agent_specs": ["team/agents/worker-runtime.md", "team/agents/human-approval.md"],
+      "owned_globs": ["src/lib/mind/schedule-*.ts", "src/lib/mind/kimi/**", "desktop/engines/**"],
+      "default_model_tier": "balanced",
+      "max_concurrency": 3
+    },
+    {
+      "id": "integration-interoperability",
+      "name": "Integration and interoperability",
+      "agent_specs": ["team/agents/browser-workflow.md", "team/agents/engineering.md"],
+      "owned_globs": ["src/lib/mind/connectors/**", "src/lib/mind/mcp/**", "src/lib/mind/mcp-list-*.ts"],
+      "default_model_tier": "balanced",
+      "max_concurrency": 3
+    },
+    {
+      "id": "performance-optimisation",
+      "name": "Performance optimisation",
+      "agent_specs": ["team/agents/observability.md", "team/agents/engineering.md"],
+      "owned_globs": ["scripts/profile-*.mjs", "src/lib/mind/use-*.ts"],
+      "default_model_tier": "economical",
+      "max_concurrency": 2
+    },
+    {
+      "id": "reliability-engineering",
+      "name": "Reliability engineering",
+      "agent_specs": ["team/agents/observability.md", "team/agents/qa-release.md"],
+      "owned_globs": ["src/lib/mind/failure-*.ts", "src/lib/mind/turn-recovery.ts", "src/lib/mind/receipts-*.ts"],
+      "default_model_tier": "balanced",
+      "max_concurrency": 3
+    },
+    {
+      "id": "security-engineering",
+      "name": "Security engineering",
+      "agent_specs": ["team/agents/security.md", "team/agents/human-approval.md"],
+      "owned_globs": ["src/lib/auth/**", "src/lib/mind/permission-center*.ts", "scripts/security/**"],
+      "default_model_tier": "frontier",
+      "max_concurrency": 2
+    },
+    {
+      "id": "autonomous-experimentation",
+      "name": "Autonomous experimentation",
+      "agent_specs": ["team/agents/research.md", "team/agents/analysis.md"],
+      "owned_globs": ["scripts/eval/**", "src/lib/mind/build-acceptance*.ts"],
+      "default_model_tier": "economical",
+      "max_concurrency": 3
+    },
+    {
+      "id": "independent-testing-verification",
+      "name": "Independent testing and verification",
+      "agent_specs": ["team/agents/independent-verifier.md", "team/agents/qa-release.md"],
+      "owned_globs": ["**/*.test.ts", "**/*.test.mjs", "team/test_*.py", "scripts/visual/**"],
+      "default_model_tier": "economical",
+      "max_concurrency": 4
+    },
+    {
+      "id": "research-emerging-tech",
+      "name": "Research and emerging technology implementation",
+      "agent_specs": ["team/agents/research.md", "team/agents/rea.md"],
+      "owned_globs": ["src/lib/mind/research-*.ts", "tools/rea/**"],
+      "default_model_tier": "balanced",
+      "max_concurrency": 3
+    }
+  ]
+}

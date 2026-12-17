@@ -54,3 +54,19 @@ The body is a lathe dress over tapered legs, with block hands, a circular face p
 ## Blocked without a machine, a purchase, or a deploy
 
 Windows installer. Desktop mouse, keyboard, and browser control. Files on the Windows PC. Microphone after the tab closes. HyperFrames render. Local model download. Production deploy. Signing key. Paid services. Manuals for software that does not exist.
+
+## 2026-12-16 Reconciliation (against current source & `proof/pdf-cross-check.md`)
+
+This note updates stale Nov 15 phrasing without closing any gate that still lacks real-world proof:
+
+- **Speak face visibility (resolved in current source):** `src/components/mind/speak-stage.tsx` does not render an avatar, face plate, or Three.js canvas during a Speak call; the face stays on the Intelligence layer as specified by `proof/trust-boundary-brief.pdf`.
+- **Owner-only emergency stop (resolved in current source):** `src/components/mind/owner-flow.tsx` states and enforces that EVE cannot press or clear the emergency stop; server mutations reject non-owner actors (`403`).
+- **Four Roadmap phases (`proof/build-order-roadmap.pdf`):** Full code, policy guards, and local sandbox/HTTP proofs are recorded in `proof/pdf-cross-check.md`. `src/lib/mind/build-acceptance.ts` now separates explicit `hubMode: "dry-run"` from `hubMode: "live"` (using `src/lib/mind/ai-hub-live-adapter.ts`) so a dry-run is never confused with a live Grok reply proof.
+- **Massively parallel evolution coordinator (added in `team/`):** `team/evolution_teams.json`, `team/evolution.py`, and `team/test_evolution.py` register all 16 specialist engineering teams, schedule disjoint conflict-free parallel waves, enforce token budgets and zero-fake-pass verification gates, and compute EMA outcome learning metrics.
+- **Still OPEN / BLOCKED (not claimed done):**
+  - PR `#137` merge, Supabase migrations `0038`–`0043`, and live Vercel production deploy (6 CI jobs still require log inspection / fixes outside this Linux sandbox: `android-native-vault`, `ios-app-build` cancelled, `browser`, `browser-transitions`, `browser-zoom`, `webkit-layout`).
+  - Phase 2 live Grok reply proof on production credentials (`XAI_API_KEY` not set here).
+  - Phase 3 live hosted Build worker execution (dedicated Linux worker host / rootless runtime not provisioned yet).
+  - Phase 4 live paired Windows PC proof (HP EliteBook not paired; `windows-acceptance.mjs` reports `BLOCKED` off Windows).
+  - Held "After these four" items (Windows installer, startup tray, HyperFrames render, glass redesign, department agent third-party installs, GitHub tool sweep), Issue 48, Blueprints 92–94, and the Eve sculpt remain OPEN.
+

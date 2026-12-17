@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { createXaiLiveBrainAdapter, DEFAULT_XAI_MODEL } from "./ai-hub-live-adapter.ts";
+
+const baseTask = {
+  ownerId: "owner-a",
+  id: "probe-1",
+  taskType: "read",
+  prompt: "Reply with OK.",
+  riskTier: "low" as const,
+  sessionId: "build-acceptance",
+  policyVersion: 1,
+};
+
+describe("createXaiLiveBrainAdapter", () => {
+  it("fails closed with dispatched: false when no API key is configured", async () => {
+    let called = false;
+    const adapter = createXaiLiveBrainAdapter({
+      apiKey: "",
+      fetchImpl: async () => {
+        called = true;
+        throw new Error("must not call fetch without a key");
+      },
+    });
+    const probe = await adapter.probe();
+    assert.equal(probe.reachable, false);
+    const result = await adapter.dispatch(baseTask);
+    assert.equal(called, false);
+    assert.equal(result.ok, false);
+    assert.equal(result.dispatched, false);
+    assert.equal(result.failureType, "auth-expired");
+    assert.equal(adapter.lastProof()?.verified, false);
+  });
+
+  it("refuses non-HTTPS endpoints before sending credentials", async () => {
+    let called = false;
+    const adapter = createXaiLiveBrainAdapter({
+      apiKey: "xai-secret-do-not-leak",
+      endpoint: "http://api.x.ai/v1/chat/completions",
+      fetchImpl: async () => {
+        called = true;
+        throw new Error("must not send key over http");
+      },
+    });
+    const result = await adapter.dispatch(baseTask);
+    assert.equal(called, false);
+    assert.equal(result.ok, false);
+    assert.equal(result.dispatched, false);
+    assert.match(adapter.lastProof()?.reason ?? "", /HTTPS/);
+    assert.doesNotMatch(JSON.stringify(adapter.lastProof()), /xai-secret-do-not-leak/);
+  });
+
+  it("records a verified liveReplyProof on a valid 200 completion without leaking the key", async () => {
+    const adapter = createXaiLiveBrainAdapter({
+      apiKey: "xai-secret-do-not-leak",
+      fetchImpl: async (url, init) => {
+        assert.equal(String(url), "https://api.x.ai/v1/chat/completions");
+        const headers = init?.headers as Record<string, string>;
+        assert.equal(headers.authorization, "Bearer xai-secret-do-not-leak");
+        const body = JSON.parse(String(init?.body)) as { max_tokens: number; stream: boolean };
+        assert.equal(body.max_tokens, 24);
+        assert.equal(body.stream, false);
+        return Response.json({
+          model: DEFAULT_XAI_MODEL,
+          choices: [{ message: { content: "  OK  — Grok alive  " } }],
+        });
+      },
+    });
+    const result = await adapter.dispatch(baseTask);
+    assert.equal(result.ok, true);
+    assert.equal(result.dispatched, true);
+    assert.equal(result.httpStatus, 200);
+    const proof = adapter.lastProof();
+    assert.equal(proof?.verified, true);
+    assert.equal(proof?.provider, "grok");
+    assert.equal(proof?.model, DEFAULT_XAI_MODEL);
+    assert.equal(proof?.preview, "OK — Grok alive");
+    assert.doesNotMatch(JSON.stringify(proof), /xai-secret-do-not-leak/);
+  });
+
+  it("classifies 401 and 429 failures honestly and leaves proof unverified", async () => {
+    for (const [status, expected] of [[401, "auth-expired"], [429, "cap-hit"]] as const) {
+      const adapter = createXaiLiveBrainAdapter({
+        apiKey: "xai-secret",
+        fetchImpl: async () => new Response("denied", { status }),
+      });
+      const result = await adapter.dispatch(baseTask);
+      assert.equal(result.ok, false);
+      assert.equal(result.httpStatus, status);
+      assert.equal(result.failureType, expected);
+      assert.equal(adapter.lastProof()?.verified, false);
+    }
+  });
+
+  it("rejects empty assistant text and malformed JSON as dom-break failures", async () => {
+    const empty = createXaiLiveBrainAdapter({
+      apiKey: "xai-secret",
+      fetchImpl: async () => Response.json({ model: DEFAULT_XAI_MODEL, choices: [{ message: { content: "   " } }] }),
+    });
+    assert.equal((await empty.dispatch(baseTask)).failureType, "dom-break");
+    assert.equal(empty.lastProof()?.verified, false);
+
+    const badJson = createXaiLiveBrainAdapter({
+      apiKey: "xai-secret",
+      fetchImpl: async () => new Response("not-json", { status: 200 }),
+    });
+    assert.equal((await badJson.dispatch(baseTask)).failureType, "dom-break");
+    assert.equal(badJson.lastProof()?.verified, false);
+  });
+});

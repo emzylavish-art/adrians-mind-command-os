@@ -31,6 +31,7 @@ import {
   type AiHubGuardrails,
   type HubProviderStatus,
 } from "./ai-hub-policy.ts";
+import { createXaiLiveBrainAdapter, DEFAULT_XAI_MODEL, type LiveReplyProof } from "./ai-hub-live-adapter.ts";
 import { createRoadmapAiHubRouter } from "./ai-hub-router.ts";
 import { DryRunBrainAdapter } from "./provider-brain.ts";
 import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
@@ -67,6 +68,8 @@ export interface BuildAcceptanceStepResult {
   detail: string;
 }
 
+export type BuildAcceptanceHubMode = "dry-run" | "live";
+
 export interface BuildAcceptanceReport {
   ok: boolean;
   workspace: string;
@@ -75,6 +78,8 @@ export interface BuildAcceptanceReport {
   previewStatus: number;
   savedReceiptPath: string;
   deniedDeleteChecked: boolean;
+  hubMode: BuildAcceptanceHubMode;
+  liveReplyProof: LiveReplyProof;
   hubRoute: HubProviderStatus;
   missingProviderCheck: HubProviderStatus;
   permissionState: PermissionCenterState;
@@ -120,8 +125,12 @@ export async function runBuildEngineAcceptanceSequence(options: {
   permissionState?: PermissionCenterState;
   guardrails?: AiHubGuardrails;
   keepWorkspace?: boolean;
+  hubMode?: BuildAcceptanceHubMode;
+  xaiApiKey?: string | null;
+  xaiFetchImpl?: typeof fetch;
 } = {}): Promise<BuildAcceptanceReport> {
   const ownerId = options.ownerId ?? "dev-user";
+  const hubMode: BuildAcceptanceHubMode = options.hubMode === "live" ? "live" : "dry-run";
   const ownsRoot = !options.root;
   const root = options.root ?? join(tmpdir(), `adrian-build-acceptance-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
   let state = options.permissionState ?? createPermissionCenterState();
@@ -137,15 +146,16 @@ export async function runBuildEngineAcceptanceSequence(options: {
   const savedReceiptPath = "build-acceptance-receipt.json";
   const prevWorkspace = process.env.ADRIAN_BUILD_WORKSPACE;
 
-  // Verify AI Hub routing policy without spending credits.
-  const hasXaiKey = Boolean(resolveXaiInferenceApiKey());
+  // Verify AI Hub routing policy explicitly separating dry-run from live provider probes.
+  const configuredKey = options.xaiApiKey !== undefined ? options.xaiApiKey?.trim() || undefined : resolveXaiInferenceApiKey();
+  const hasXaiKey = Boolean(configuredKey);
   const hubRoute = evaluateHubProvider(
     {
       id: "grok",
       label: "Grok (xAI)",
       hasKey: hasXaiKey,
       paid: false,
-      selectedModel: hasXaiKey ? "grok-4.20-0309-non-reasoning" : null,
+      selectedModel: hasXaiKey ? DEFAULT_XAI_MODEL : null,
       testEvidence: null,
     },
     guardrails,
@@ -161,11 +171,17 @@ export async function runBuildEngineAcceptanceSequence(options: {
     },
     guardrails,
   );
-  // Instantiate the unified Roadmap AI Hub router and execute a dry-run route check.
+  const liveAdapter = hubMode === "live"
+    ? createXaiLiveBrainAdapter({ apiKey: configuredKey ?? "", fetchImpl: options.xaiFetchImpl })
+    : null;
+  // Instantiate the unified Roadmap AI Hub router. Live mode never falls back to DryRunBrainAdapter.
   const hubRuntime = createRoadmapAiHubRouter({
     ownerId,
     adapters: [
-      { id: "grok", adapter: new DryRunBrainAdapter({ dispatch: { ok: true, cost: 0, currency: "USD", rawResponse: { text: "hub-ok" } } }) },
+      {
+        id: "grok",
+        adapter: liveAdapter ?? new DryRunBrainAdapter({ dispatch: { ok: true, cost: 0, currency: "USD", rawResponse: { text: "hub-ok" } } }),
+      },
     ],
     fallbacks: { read: ["grok"] },
     currency: "USD",
@@ -177,14 +193,37 @@ export async function runBuildEngineAcceptanceSequence(options: {
     id: `build-hub-check-${Date.now()}`,
     ownerId,
     taskType: "read",
-    prompt: "Verify unified AI Hub route for hosted Build Engine acceptance.",
+    prompt: hubMode === "live" ? "Reply with OK." : "Verify unified AI Hub route for hosted Build Engine acceptance.",
     providerId: "grok",
     riskTier: "low",
     sessionId: "build-acceptance",
     policyVersion: 1,
   });
-  if (hubCheck.status !== "completed") {
-    throw new Error(`AI Hub router check failed: ${hubCheck.reason ?? hubCheck.status}`);
+  const liveReplyProof: LiveReplyProof = liveAdapter
+    ? (liveAdapter.lastProof() ?? {
+      verified: false,
+      provider: "grok",
+      model: DEFAULT_XAI_MODEL,
+      httpStatus: null,
+      latencyMs: null,
+      preview: null,
+      reason: `Live Grok router check did not complete (${hubCheck.reason ?? hubCheck.status}).`,
+    })
+    : {
+      verified: false,
+      provider: "grok",
+      model: null,
+      httpStatus: null,
+      latencyMs: null,
+      preview: null,
+      reason: "Dry-run mode — no live provider request was sent.",
+    };
+  if (hubCheck.status !== "completed" || (hubMode === "live" && !liveReplyProof.verified)) {
+    throw new Error(
+      hubMode === "live"
+        ? `Live Grok AI Hub check failed: ${liveReplyProof.reason}`
+        : `AI Hub router check failed: ${hubCheck.reason ?? hubCheck.status}`,
+    );
   }
 
   try {
@@ -343,6 +382,8 @@ export async function runBuildEngineAcceptanceSequence(options: {
         detectedError: detectedError.slice(0, 400),
         previewStatus,
         deniedDeleteChecked,
+        hubMode,
+        liveReplyProof,
         hubRoute: { id: hubRoute.id, status: hubRoute.status },
         missingProviderCheck: { id: missingProviderCheck.id, status: missingProviderCheck.status },
         verifiedAt: new Date().toISOString(),
@@ -377,6 +418,8 @@ export async function runBuildEngineAcceptanceSequence(options: {
       previewStatus,
       savedReceiptPath,
       deniedDeleteChecked,
+      hubMode,
+      liveReplyProof,
       hubRoute,
       missingProviderCheck,
       permissionState: state,
