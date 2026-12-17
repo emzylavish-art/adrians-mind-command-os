@@ -128,3 +128,22 @@ test("a fresh connection's successful refresh cannot erase older unresolved revo
   const status = connectionStatus(getProvider("gmail"), "owner", env);
   assert.equal(status.recovery?.status, "revocation_unknown");
 });
+
+test("slack_auth_revoke uses Bearer auth without Notion-Version header", async () => {
+  setup();
+  storeAccessToken({ ownerId: "owner", connector: "slack", accessToken: "xoxb-fixture-token", accountLabel: "slack-team" });
+  const seen: { url?: string; headers?: Record<string, string> } = {};
+  const result = await disconnectProvider(getProvider("slack"), {
+    ownerId: "owner",
+    env,
+    fetch: async (url, init) => {
+      seen.url = url;
+      seen.headers = Object.fromEntries(new Headers(init?.headers).entries());
+      return reply({ ok: true, revoked: true }, 200);
+    },
+  });
+  assert.equal(result.revokeOk, true);
+  assert.equal(seen.url, env.revokeUrl);
+  assert.equal(seen.headers?.authorization, "Bearer xoxb-fixture-token");
+  assert.equal(seen.headers?.["notion-version"], undefined);
+});

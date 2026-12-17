@@ -128,10 +128,12 @@ export async function fetchVoiceTestAudioBlob(
   const url = resolveVoiceTestAudioUrl(raw);
   if (url.startsWith("tone:")) return null;
   try {
-    const res = await fetchImpl(url);
+    const res = await fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return null;
+    const declared = Number(res.headers.get("content-length") || 0);
+    if (Number.isFinite(declared) && declared > 4_000_000) return null;
     const buf = await res.arrayBuffer();
-    if (buf.byteLength < 64) return null;
+    if (buf.byteLength < 64 || buf.byteLength > 4_000_000) return null;
     return { blob: new Blob([buf], { type: "audio/wav" }), mime: "audio/wav" };
   } catch {
     return null;

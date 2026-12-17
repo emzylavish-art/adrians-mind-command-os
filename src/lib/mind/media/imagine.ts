@@ -98,7 +98,7 @@ async function downloadUrlToDataUrl(
   if (fetchImpl !== fetch) {
     let response: Response;
     try {
-      response = await fetchImpl(url, { method: "GET", redirect: "error" });
+      response = await fetchImpl(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(20_000) });
     } catch {
       return { ok: false, error: "Could not download the generated image URL." };
     }

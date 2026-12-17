@@ -7,7 +7,44 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<{
   arrayBuffer: () => Promise<ArrayBuffer>;
   text: () => Promise<string>;
   headers: { get(name: string): string | null };
+  body?: ReadableStream<Uint8Array> | null;
 }>;
+
+async function readDriveBytesCapped(res: Awaited<ReturnType<FetchLike>>, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = Number(res.headers.get("content-length") || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel?.().catch(() => {});
+    return null;
+  }
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return buf.byteLength > maxBytes ? null : buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
 
 const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
 
@@ -109,11 +146,11 @@ export async function fetchGoogleDriveFile(input: {
   }
   if (!res.ok) return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
 
-  const buffer = new Uint8Array(await res.arrayBuffer());
-  if (buffer.byteLength === 0) return { ok: false, error: "That Drive file was empty." };
-  if (buffer.byteLength > maxBytes) {
-    return { ok: false, error: `That Drive file is too large to attach (${buffer.byteLength} bytes).` };
+  const buffer = await readDriveBytesCapped(res, maxBytes);
+  if (!buffer) {
+    return { ok: false, error: `That Drive file is too large to attach (limit ${maxBytes} bytes).` };
   }
+  if (buffer.byteLength === 0) return { ok: false, error: "That Drive file was empty." };
 
   if (isDriveImageMime(mime) || /\.(png|jpe?g|gif|webp)$/i.test(input.name)) {
     return {

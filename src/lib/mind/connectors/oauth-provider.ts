@@ -401,9 +401,9 @@ export async function disconnectProvider(
           redirect: "error",
           signal: AbortSignal.timeout(10_000),
           headers: {
-            Authorization: `Basic ${Buffer.from(`${env.clientId}:${env.clientSecret}`).toString("base64")}`,
-            "Notion-Version": "2022-06-28",
-            "Content-Type": "application/x-www-form-urlencoded" },
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
           body: new URLSearchParams({ token }),
         });
       } else if (provider.revokeStyle === "github_basic" && env.clientId && env.clientSecret) {

@@ -135,7 +135,7 @@ if ! java -version 2>&1 | head -1 | grep -Eq '"(2[1-9]|[3-9][0-9])'; then
   log "Installing Temurin JDK 25 for Ghidra"
   mkdir -p "$TOOLS_ROOT/jdk"
   if ! compgen -G "$TOOLS_ROOT/jdk/*/bin/java" >/dev/null; then
-    curl -fsSL -o "$TOOLS_ROOT/jdk/temurin25.tar.gz" \
+    curl -fsSL --max-time 300 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$TOOLS_ROOT/jdk/temurin25.tar.gz" \
       "https://api.adoptium.net/v3/binary/latest/25/ga/linux/x64/jdk/hotspot/normal/eclipse?project=jdk" \
       || warn "Temurin JDK 25 download failed."
     if [[ -f "$TOOLS_ROOT/jdk/temurin25.tar.gz" ]]; then

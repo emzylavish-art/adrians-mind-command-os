@@ -60,6 +60,33 @@ describe("cross-site requests", () => {
     );
   });
 
+  it("blocks a foreign or opaque Origin even when Sec-Fetch-Site is absent", () => {
+    assert.equal(
+      decideRequestIsolation({
+        method: "DELETE",
+        url: "https://adrians-mind.vercel.app/api/mind/usage",
+        headers: new Headers({ origin: "https://evil.example" }),
+      }),
+      "block",
+    );
+    assert.equal(
+      decideRequestIsolation({
+        method: "POST",
+        url: "https://adrians-mind.vercel.app/api/mind/mcp/call",
+        headers: new Headers({ origin: "null" }),
+      }),
+      "block",
+    );
+    assert.equal(
+      decideRequestIsolation({
+        method: "DELETE",
+        url: "https://adrians-mind.vercel.app/api/mind/usage",
+        headers: new Headers({ origin: "https://adrians-mind.vercel.app" }),
+      }),
+      "allow",
+    );
+  });
+
   it("allows a top-level GET navigation and still blocks embedded or non-GET loads", () => {
     assert.equal(decideFetchSite({ site: "cross-site", mode: "navigate", dest: "document", method: "GET" }), "allow");
     assert.equal(decideFetchSite({ site: "cross-site", mode: "navigate", dest: "object", method: "GET" }), "block");

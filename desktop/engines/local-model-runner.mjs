@@ -383,7 +383,7 @@ async function jobServiceHealth(targets) {
   const results = [];
   for (const t of targets) {
     try {
-      const res = await fetch(t.url, { signal: AbortSignal.timeout(3000) });
+      const res = await fetch(t.url, { redirect: "error", signal: AbortSignal.timeout(3000) });
       results.push({ name: t.name, url: t.url, status: res.status, ok: res.ok });
     } catch (e) {
       results.push({ name: t.name, url: t.url, ok: false, error: String(e.message || e) });
@@ -685,7 +685,7 @@ JOBS["quiet-hours"] = () => {
 JOBS["network-sensing"] = async () => {
   let online = false;
   try {
-    await fetch("https://1.1.1.1", { method: "HEAD", signal: AbortSignal.timeout(2500) });
+    await fetch("https://1.1.1.1", { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(2500) });
     online = true;
   } catch {
     online = false;
