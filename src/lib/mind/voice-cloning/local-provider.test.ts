@@ -122,6 +122,36 @@ describe("local provider health / attacker responses", () => {
     if (!tts.ok) assert.equal(tts.code, "too_large");
   });
 
+  it("rejects streamed oversized TTS bodies without content-length and enforces redirect error", async () => {
+    const seenRedirects: Array<string | undefined> = [];
+    const provider = createLocalHttpVoiceProvider({
+      apiToken: testToken,
+      baseUrl: "http://127.0.0.1:7860",
+      fetchImpl: async (url, init) => {
+        seenRedirects.push(init?.redirect);
+        const u = String(url);
+        if (u.endsWith("/health")) {
+          return new Response(JSON.stringify({ ok: true, status: "ok", backend: "mock-tone", watermark: { enabled: false, name: null, note: "mock" } }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(2_500_000));
+            controller.enqueue(new Uint8Array(2_500_000));
+            controller.close();
+          },
+        });
+        return new Response(stream, { status: 200, headers: { "content-type": "audio/wav" } });
+      },
+    });
+    const tts = await provider.synthesize({ text: "hi", voiceId: "loc_x", format: "wav" });
+    assert.equal(tts.ok, false);
+    if (!tts.ok) assert.equal(tts.code, "too_large");
+    assert.deepEqual(seenRedirects, ["error", "error"]);
+  });
+
   it("rejects non-audio TTS content type", async () => {
     const provider = createLocalHttpVoiceProvider({ apiToken: testToken,
       baseUrl: "http://127.0.0.1:7860",

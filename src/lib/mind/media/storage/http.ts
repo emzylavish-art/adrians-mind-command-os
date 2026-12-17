@@ -167,10 +167,10 @@ export async function handleStorageStatus(request: Request): Promise<Response> {
   try {
     userId = await userIdFrom(request);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unauthorized";
+    const status = sessionErrorStatus(error);
     return json(
-      { ok: false, error: message === "Unauthorized" ? "Sign in is required." : stripSecrets(message) },
-      message === "Unauthorized" ? 401 : 403,
+      { ok: false, error: status === 401 ? "Sign in is required." : stripSecrets(error instanceof Error ? error.message : "Session verification is unavailable.") },
+      status,
     );
   }
 

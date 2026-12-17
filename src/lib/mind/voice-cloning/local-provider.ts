@@ -82,6 +82,7 @@ export function createLocalHttpVoiceProvider(deps: {
     try {
       const res = await fetchImpl(`${base}/health`, {
         method: "GET",
+        redirect: "error",
         headers: authHeaders(),
         signal: AbortSignal.timeout(LOCAL_HEALTH_TIMEOUT_MS),
       });
@@ -221,6 +222,7 @@ export function createLocalHttpVoiceProvider(deps: {
       try {
         res = await fetchImpl(`${base}/voices`, {
           method: "POST",
+          redirect: "error",
           headers: authHeaders(),
           signal: AbortSignal.timeout(LOCAL_CREATE_TIMEOUT_MS),
           body: form,
@@ -253,6 +255,7 @@ export function createLocalHttpVoiceProvider(deps: {
       try {
         const res = await fetchImpl(`${resolved.base}/voices/${encodeURIComponent(voiceId)}`, {
           method: "DELETE",
+          redirect: "error",
           headers: authHeaders(),
           signal: AbortSignal.timeout(LOCAL_HEALTH_TIMEOUT_MS * 2),
         });
@@ -275,6 +278,7 @@ export function createLocalHttpVoiceProvider(deps: {
       try {
         res = await fetchImpl(`${base}/tts`, {
           method: "POST",
+          redirect: "error",
           signal: AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS),
           headers: authHeaders({ "Content-Type": "application/json", Accept: format === "mp3" ? "audio/mpeg" : "audio/wav" }),
           body: JSON.stringify({
@@ -297,7 +301,31 @@ export function createLocalHttpVoiceProvider(deps: {
       if (cl > LOCAL_MAX_TTS_BYTES) {
         return { ok: false, error: "Local engine TTS response is too large.", code: "too_large" };
       }
-      const buf = new Uint8Array(await res.arrayBuffer());
+      let buf: Uint8Array;
+      if (res.body) {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > LOCAL_MAX_TTS_BYTES) {
+            await reader.cancel().catch(() => {});
+            return { ok: false, error: "Local engine TTS response is too large.", code: "too_large" };
+          }
+          chunks.push(value);
+        }
+        buf = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          buf.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      } else {
+        buf = new Uint8Array(await res.arrayBuffer());
+      }
       if (buf.length < 32) {
         return { ok: false, error: "Local engine returned audio that could not be played." };
       }
