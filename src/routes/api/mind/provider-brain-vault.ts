@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { access } from "node:fs/promises";
 import { createFileRoute } from "@tanstack/react-router";
-import { requireUserId, UnauthorizedError } from "@/lib/auth/verify.server";
+import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
+import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { allowSharedMindRequest } from "@/lib/mind/rate-limit.server";
 import { DesktopProviderVaultBridge } from "@/lib/mind/provider-brain-desktop-vault.server";
+import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function reply(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -14,9 +17,7 @@ function reply(data: unknown, status = 200): Response {
 }
 
 async function owner(request: Request): Promise<string> {
-  const header = request.headers.get("authorization");
-  const bearer = header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : undefined;
-  return requireUserId(bearer);
+  return requireUserId(readBearerToken(request));
 }
 
 function scopedProviderId(ownerId: string): string {
@@ -37,8 +38,8 @@ export const Route = createFileRoute("/api/mind/provider-brain-vault")({
           }
           return reply({ ok: true, available });
         } catch (error) {
-          if (error instanceof UnauthorizedError) return reply({ ok: false, error: "Sign in is required." }, 401);
-          return reply({ ok: false, error: "Desktop vault status is unavailable." }, 503);
+          const status = sessionErrorStatus(error);
+          return reply({ ok: false, error: status === 401 ? "Sign in is required." : "Desktop vault status is unavailable." }, status);
         }
       },
       POST: async ({ request }) => {
@@ -46,18 +47,18 @@ export const Route = createFileRoute("/api/mind/provider-brain-vault")({
         if (!origin.ok) return reply({ ok: false, error: origin.error }, 403);
         let ownerId: string;
         try { ownerId = await owner(request); }
-        catch { return reply({ ok: false, error: "Sign in is required." }, 401); }
+        catch (error) {
+          const status = sessionErrorStatus(error);
+          return reply({ ok: false, error: status === 401 ? "Sign in is required." : "Desktop vault could not verify your session." }, status);
+        }
         if (!await allowSharedMindRequest("provider_config", ownerId, 15)) {
           return reply({ ok: false, error: "Too many secure vault operations. Please wait." }, 429);
         }
-        let input: Record<string, unknown>;
-        try {
-          const raw = await request.text();
-          if (raw.length > 14_100_000) return reply({ ok: false, error: "The native vault request is too large." }, 413);
-          const parsed: unknown = JSON.parse(raw);
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return reply({ ok: false, error: "Invalid native vault request." }, 400);
-          input = parsed as Record<string, unknown>;
-        } catch { return reply({ ok: false, error: "Invalid native vault JSON." }, 400); }
+        const parsed = await readJsonObjectBody(request, 14_100_000);
+        if (!parsed.ok) {
+          return reply({ ok: false, error: parsed.status === 413 ? "The native vault request is too large." : "Invalid native vault request." }, parsed.status);
+        }
+        const input = parsed.body;
         if (input.expectedOwnerId !== ownerId) return reply({ ok: false, error: "The signed-in account changed. Reload secure vault settings." }, 409);
         const operation = input.operation;
         if (operation !== "read" && operation !== "write" && operation !== "remove") return reply({ ok: false, error: "Unsupported native vault operation." }, 400);
