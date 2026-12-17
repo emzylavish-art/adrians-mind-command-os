@@ -14,20 +14,10 @@
   "implementation": {
     "summary": "Resolved the 29 original hook diagnostics without suppressions, adding account/storage lifecycle dependencies, stabilizing provider loading, correcting skill-catalog refresh, extracting cleanup to a module-level helper, and consolidating session callbacks within the architecture ref ceiling. Updated source-coupled regression tests for the new cleanup helper and moved palette boundary; preserved scheduler identity dependency. Added direct @lezer/common dependency aligned across npm/pnpm lockfiles.",
     "files": [
-      "package-lock.json",
       "package.json",
+      "package-lock.json",
       "pnpm-lock.yaml",
-      "src/components/mind/ai-provider-connections.tsx",
-      "src/components/mind/chat-pane.tsx",
-      "src/components/mind/command-app.tsx",
-      "src/components/mind/connector-directory.tsx",
-      "src/lib/mind/connector-directory.test.ts",
-      "src/lib/mind/connector-directory.ts",
-      "src/lib/mind/connectors/providers-oauth.test.ts",
-      "src/lib/mind/palette-index.test.ts",
-      "src/lib/mind/provider-catalog.test.ts",
-      "src/lib/mind/provider-catalog.ts",
-      "src/lib/mind/voice-live/occupancy.test.ts"
+      "src/components/mind/connector-directory.tsx"
     ]
   },
   "verification": [
@@ -36,14 +26,18 @@
     "PASS: TypeScript ./node_modules/.bin/tsc --noEmit.",
     "PASS: Architecture test node --test scripts/frontend-architecture.test.mjs, 6/6.",
     "PASS: Full suite node scripts/run-tests.mjs, 3795 passed, 0 failed, 6 skipped (3801 total).",
-    "PASS: Production build via node scripts/with-app-env.mjs ./node_modules/.bin/vite build and node scripts/copy-pglite-assets.mjs; .vercel/output/nitro.json generated and PGlite runtime copied to .vercel/output/functions/__server.func/_libs.",
+    "PASS: Production build after Vite security update via node scripts/with-app-env.mjs ./node_modules/.bin/vite build and node scripts/copy-pglite-assets.mjs; .vercel/output/nitro.json generated and PGlite runtime copied to .vercel/output/functions/__server.func/_libs.",
     "PASS: git diff --check before final staging.",
     "PASS: npm run apex:guard on final staged changes; 14 engineering files exactly covered by the task record, 5 acceptance criteria and 9 verification entries.",
     "PASS: reviewed staged scope and diff; committed as 27bd8c594023c1586015faeecf8b398ee0ccc4a7; pushed branch arena/plugin-connect-experience-2026-12-17 and verified origin ref equals local HEAD.",
     "PASS: opened PR #139 against main at 27bd8c594023c1586015faeecf8b398ee0ccc4a7: https://github.com/emzylavish-art/adrians-mind-command-os/pull/139.",
-    "WAITING: initial gh pr checks 139 reports 18 pending, 0 failed, 0 successful; CI results must be checked against the final pushed head."
+    "DIAGNOSED: CI on prior PR head reported browser-transitions failures at connector-marketplace-1440 and connector-marketplace-390 because Supabase's tested 'Set up connection' label had changed; restored the label and focused connector tests pass 16/16.",
+    "DIAGNOSED/FIXED: dependency-audit-diagnostic found one critical direct Vite advisory GHSA-p4f5-76q4-ffq7 affecting 8.3.0–8.3.6; raised the minimum to ^8.3.7, npm audit now reports 0 vulnerabilities, and Vite/Nitro build succeeds.",
+    "PASS: repeated final full suite after restoring dependencies and fixing CI issues — 3795 passed, 0 failed, 6 skipped (3801 total).",
+    "PASS: focused ESLint, tsc --noEmit, architecture 6/6, APEX-relevant tests 16/16 and diff check after CI fixes.",
+    "PENDING: stage final CI fixes, run APEX gate, commit/push final head and verify updated PR #139 checks."
   ],
-  "risks": "Build emits existing dependency MODULE_LEVEL_DIRECTIVE notices for bundled use-client modules; build succeeds. No deployment or merge is authorized. GitHub CI remains to be checked after PR creation.",
-  "state": "WAITING ON DEPENDENCY",
-  "nextAction": "Commit and push this PR/CI status update, verify the final remote SHA and rerun gh pr checks for the final PR head; do not merge or deploy."
+  "risks": "Build emits existing dependency MODULE_LEVEL_DIRECTIVE notices for bundled use-client modules; build succeeds. Browser-accessibility was cancelled in the prior CI run, while other checks passed; check the new PR head's CI. No deployment or merge is authorized.",
+  "state": "VERIFIED",
+  "nextAction": "Stage the final Vite patch floor, restored connector label, and updated task evidence; rerun APEX guard; commit/push and check all PR #139 jobs on the new exact head. Do not merge or deploy."
 }

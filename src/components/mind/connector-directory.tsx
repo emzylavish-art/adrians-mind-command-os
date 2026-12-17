@@ -290,7 +290,7 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
           <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
               {(() => { const setup = directorySetupMethod(item.title, item.endpoint); return setup.kind === "mcp" && choose
-                ? <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, setup.endpoint || "")}>{setup.endpoint ? "Connect" : "Connect manually"}</button>
+                ? <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, setup.endpoint || "")}>{setup.endpoint ? "Set up connection" : "Connect manually"}</button>
                 : setup.kind === "provider" ? <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => openProvider(setup.name)}>Connect API</button>
                 : setup.kind === "oauth" ? oauthAction(setup.name) : null; })()}
               <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Details</summary><a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
