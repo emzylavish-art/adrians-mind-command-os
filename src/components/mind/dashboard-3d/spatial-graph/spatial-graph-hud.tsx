@@ -1,0 +1,295 @@
+import { useMemo, useState } from "react";
+import { ChevronDown, Folder, FolderOpen, Gauge, Layers, ListTree, Play, Search, Sliders, Sparkles, Square, X } from "lucide-react";
+import { SHAPE_LABELS, SHAPES, VIEW_PRESETS, type SpatialParams, type SpatialShape } from "./layouts";
+import "./spatial-graph.css";
+
+export type TreeEntry = { id: string; name: string; kind: "world" | "record"; world: string; count?: number };
+
+/** Preset thumbnails — deterministic CSS gradients evoking the reference
+ * cards (no external images; every preset is visually distinct). */
+/** Discrete Colour swatches — the reference drawer names them under a
+ * "Colour" heading instead of a hue slider (video frame t011.8). */
+const CITY_HUES = [
+  { name: "Purple", deg: 270, css: "#8b5cf6" },
+  { name: "Blue", deg: 220, css: "#3b82f6" },
+  { name: "Cyan", deg: 180, css: "#06b6d4" },
+  { name: "Green", deg: 120, css: "#22c55e" },
+  { name: "Yellow", deg: 60, css: "#eab308" },
+  { name: "Orange", deg: 30, css: "#f97316" },
+  { name: "Red", deg: 0, css: "#ef4444" },
+] as const;
+
+const THUMBS: Record<string, string> = {
+  city: "linear-gradient(160deg,#0b1020 0%,#132038 45%,#22d3ee 100%)",
+  tree: "radial-gradient(circle at 50% 100%,#34d399 0%,#0ea5e9 40%,#0b1020 75%)",
+  mountains: "linear-gradient(180deg,#0b1020 30%,#8b5cf6 70%,#f472b6 100%)",
+  orbits: "radial-gradient(circle at 50% 50%,#fbbf24 0%,#8b5cf6 35%,#0b1020 70%)",
+  "meaning-map": "radial-gradient(circle at 30% 30%,#22d3ee 0%,#a78bfa 45%,#0b1020 80%)",
+  "network-ring": "conic-gradient(from 0deg,#22d3ee,#a78bfa,#34d399,#fbbf24,#22d3ee)",
+  cells: "radial-gradient(circle at 25% 25%,#34d399 0%,transparent 40%),radial-gradient(circle at 75% 60%,#f472b6 0%,transparent 45%),#0b1020",
+  "year-rings": "repeating-radial-gradient(circle at 50% 50%,#a78bfa 0 6px,#0b1020 6px 14px)",
+  planets: "radial-gradient(circle at 60% 40%,#fbbf24 0%,#22d3ee 30%,#0b1020 65%)",
+  "time-spiral": "conic-gradient(from 210deg,#0b1020,#8b5cf6,#22d3ee,#0b1020)",
+};
+
+type Props = {
+  tree: readonly TreeEntry[];
+  shape: SpatialShape;
+  params: SpatialParams;
+  morphing: boolean;
+  recording: boolean;
+  clean: boolean;
+  drawerOpen: boolean;
+  pickerOpen: boolean;
+  onPicker: (open: boolean) => void;
+  activeWorld: string;
+  toggles: Array<{ id: string; label: string; pressed: boolean; onToggle: () => void }>;
+  onShape: (shape: SpatialShape) => void;
+  onMorph: () => void;
+  onRecord: () => void;
+  onClean: () => void;
+  onDrawer: (open: boolean) => void;
+  onEnter: (id: string) => void;
+  onParam: (key: keyof SpatialParams, value: number) => void;
+  onResetParams: () => void;
+};
+
+const isCityShape = (shape: SpatialShape) => shape === "city";
+
+function Slider({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <label className="sg-slider">
+      <span>{label}<small>{Math.round(value * 100)}%</small></span>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        value={Math.round(value * 100)}
+        aria-label={label}
+        onChange={(e) => onChange(Number(e.target.value) / 100)}
+      />
+    </label>
+  );
+}
+
+/** Spatial Graph HUD — left workspace tree, right Customize drawer and the
+ * bottom command bar. Pure presentation over real scene data: counts come
+ * from the loaded directory, never invented. */
+export function SpatialGraphHud({
+  tree, shape, params, morphing, recording, clean, drawerOpen, pickerOpen, activeWorld, toggles,
+  onShape, onMorph, onRecord, onClean, onDrawer, onPicker, onEnter, onParam, onResetParams,
+}: Props) {
+  const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<"view" | "notes" | "general">("view");
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return tree;
+    return tree.filter((e) => e.name.toLowerCase().includes(q) || e.world.includes(q));
+  }, [tree, query]);
+  const worlds = filtered.filter((e) => e.kind === "world");
+  const notes = filtered.filter((e) => e.kind === "record");
+  const noteTotal = tree.filter((e) => e.kind === "record").length;
+
+  if (clean) {
+    return (
+      <button type="button" className="sg-clean-return" data-testid="sg-clean-return" onClick={onClean}>
+        <Layers size={14} aria-hidden="true" /> Show spatial controls (c)
+      </button>
+    );
+  }
+
+  return (
+    <>
+      {/* Left rail — searchable workspace tree with real counts */}
+      <aside className="sg-tree" data-testid="sg-tree" aria-label="Workspace tree">
+        <div className="sg-tree-head">
+          <strong><ListTree size={14} aria-hidden="true" /> Workspace</strong>
+          <small>{worlds.length} folders · {noteTotal} notes</small>
+        </div>
+        <label className="sg-search">
+          <Search size={13} aria-hidden="true" />
+          <input
+            type="search"
+            value={query}
+            placeholder="Search tree…"
+            aria-label="Search the workspace tree"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <div className="sg-tree-list" role="tree" aria-label="Folders and notes">
+          {worlds.length === 0 && <p className="sg-empty">No folder matches “{query}”.</p>}
+          {worlds.map((w) => (
+            <button
+              key={w.id}
+              type="button"
+              role="treeitem"
+              aria-current={w.world === activeWorld ? "true" : undefined}
+              className="sg-tree-world"
+              onClick={() => onEnter(w.id)}
+              title={"Open " + w.name}
+            >
+              <FolderOpen size={13} aria-hidden="true" />
+              <span>{w.name}</span>
+              <small>{w.count ?? 0}</small>
+            </button>
+          ))}
+          {notes.map((n) => (
+            <button key={n.id} type="button" role="treeitem" className="sg-tree-note" onClick={() => onEnter(n.id)}>
+              <Folder size={12} aria-hidden="true" /><span>{n.name}</span>
+            </button>
+          ))}
+        </div>
+      </aside>
+
+      {/* Right Customize drawer */}
+      <aside className={"sg-drawer" + (drawerOpen ? " sg-open" : "")} data-testid="sg-customize" aria-label="Customize">
+        {!drawerOpen ? (
+          <button type="button" className="sg-drawer-tab" data-testid="sg-customize-open" onClick={() => onDrawer(true)}>
+            <Sliders size={14} aria-hidden="true" /> Customize
+          </button>
+        ) : (
+          <div className="sg-drawer-body">
+            <div className="sg-drawer-head">
+              <strong>Customize</strong>
+              <button type="button" aria-label="Close customize drawer" onClick={() => onDrawer(false)}><X size={15} /></button>
+            </div>
+            <div className="sg-tabs" role="tablist" aria-label="Customize sections">
+              {([["view", "View"], ["notes", "Notes"], ["general", "General"]] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === id}
+                  onClick={() => setTab(id)}
+                >{label}</button>
+              ))}
+            </div>
+
+            {tab === "view" && (
+              <div role="tabpanel" className="sg-panel">
+                <p className="sg-hint">Every folder a continent — links fly between them.</p>
+                <div className="sg-presets" role="group" aria-label="View presets">
+                  {VIEW_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      aria-pressed={shape === preset}
+                      data-testid={"sg-preset-" + preset}
+                      onClick={() => onShape(preset)}
+                    >
+                      <i style={{ background: THUMBS[preset] }} aria-hidden="true" />
+                      <span>{SHAPE_LABELS[preset]}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="sg-sliders">
+                  {isCityShape(shape) ? (
+                    <>
+                      <Slider label="Tower height" value={params.towerHeight} onChange={(v) => onParam("towerHeight", v)} />
+                      <Slider label="Street width" value={params.streetWidth} onChange={(v) => onParam("streetWidth", v)} />
+                      <Slider label="Size" value={params.size} onChange={(v) => onParam("size", v)} />
+                      <Slider label="Stardust" value={params.stardust} onChange={(v) => onParam("stardust", v)} />
+                      <button type="button" className="sg-reset" onClick={onResetParams}>Reset Writing City</button>
+                      <div className="sg-colour" role="radiogroup" aria-label="Colour">
+                        <span className="sg-colour-title" aria-hidden="true">Colour</span>
+                        {CITY_HUES.map((h) => (
+                          <button
+                            key={h.name}
+                            type="button"
+                            role="radio"
+                            aria-checked={Math.round(params.hue * 360) === h.deg}
+                            aria-label={h.name}
+                            title={h.name}
+                            data-testid={"sg-hue-" + h.name.toLowerCase()}
+                            className="sg-swatch"
+                            style={{ background: h.css }}
+                            onClick={() => onParam("hue", h.deg / 360)}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Slider label="Route height" value={params.routeHeight} onChange={(v) => onParam("routeHeight", v)} />
+                      <Slider label="Atmosphere" value={params.atmosphere} onChange={(v) => onParam("atmosphere", v)} />
+                      <Slider label="Size" value={params.size} onChange={(v) => onParam("size", v)} />
+                      <Slider label="Stardust" value={params.stardust} onChange={(v) => onParam("stardust", v)} />
+                      <button type="button" className="sg-reset" onClick={onResetParams}>Reset Planet</button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {tab === "notes" && (
+              <div role="tabpanel" className="sg-panel">
+                <p className="sg-hint">{noteTotal} notes in the loaded directory — select to open in place.</p>
+                <div className="sg-note-list">
+                  {notes.length === 0 && <p className="sg-empty">No note matches the tree search.</p>}
+                  {notes.map((n) => (
+                    <button key={n.id} type="button" onClick={() => onEnter(n.id)}>{n.name}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {tab === "general" && (
+              <div role="tabpanel" className="sg-panel">
+                <p className="sg-hint">Scene controls — the same switches as the stage footer.</p>
+                <div className="sg-toggles">
+                  {toggles.map((t) => (
+                    <button key={t.id} type="button" aria-pressed={t.pressed} onClick={t.onToggle}>
+                      {t.label}{t.pressed ? " · on" : " · off"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
+
+      {/* Bottom command bar */}
+      <div className="sg-bottombar" data-testid="sg-bottombar" role="toolbar" aria-label="Spatial graph commands">
+        <div className="sg-pick">
+          <button type="button" aria-expanded={pickerOpen} aria-haspopup="menu" data-testid="sg-pick" onClick={() => onPicker(!pickerOpen)}>
+            Pick a shape
+          </button>
+          {pickerOpen && (
+            <div className="sg-shape-menu" role="menu" aria-label="Shapes">
+              {SHAPES.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={shape === s}
+                  data-testid={"sg-shape-" + s}
+                  onClick={() => { onShape(s); onPicker(false); }}
+                >{SHAPE_LABELS[s]}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        <button type="button" data-testid="sg-morph" disabled={morphing} onClick={onMorph}>
+          {morphing ? "Morphing…" : "Morph"} <kbd>space</kbd>
+        </button>
+        <button type="button" data-testid="sg-record" aria-pressed={recording} className={recording ? "sg-rec" : ""} onClick={onRecord}>
+          {recording ? <><Square size={11} aria-hidden="true" /> Stop</> : <><span className="sg-dot" aria-hidden="true" /> Record</>} <kbd>⇧R</kbd>
+        </button>
+        <button type="button" data-testid="sg-clean" aria-pressed={clean} onClick={onClean}>
+          Clean view <kbd>c</kbd>
+        </button>
+        <span className="sg-bar-hint" aria-hidden="true"><Gauge size={12}/> <kbd>[</kbd><kbd>]</kbd> shapes · <kbd>o</kbd> orbit</span>
+      </div>
+
+      {recording && (
+        <div className="sg-rec-badge" role="status" data-testid="sg-rec-badge">
+          <Play size={11} aria-hidden="true" /> Recording camera path — press ⇧R to stop & save
+        </div>
+      )}
+      <span className="sg-brand" aria-hidden="true"><Sparkles size={11}/> SPATIAL GRAPH · {SHAPE_LABELS[shape]}</span>
+      <span className="sg-chevron" aria-hidden="true"><ChevronDown size={12}/></span>
+    </>
+  );
+}

@@ -1,0 +1,130 @@
+// Spatial Graph HUD ↔ Canvas wiring contracts (source-level).
+// Guards: stylesheet import, reference control testids, key routing through the
+// tested recognizer, real pose recording, hue filter. Plain `r` must never be
+// claimed here — it stays camera reset (gestures.test.ts pins the mapping).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+const hud = read("./spatial-graph-hud.tsx");
+const canvas = read("../nexus-canvas.tsx");
+
+describe("Spatial Graph HUD", () => {
+  it("imports its stylesheet", () => {
+    assert.match(hud, /import "\.\/spatial-graph\.css";/);
+  });
+
+  it("exposes every reference control the drawer and bars need", () => {
+    for (const id of ["sg-tree", "sg-customize", "sg-customize-open", "sg-preset-", "sg-bottombar", "sg-morph", "sg-record", "sg-clean", "sg-clean-return", "sg-rec-badge", "sg-shape-"]) {
+      assert.ok(hud.includes(id), `missing testid ${id}`);
+    }
+    assert.match(hud, /aria-label="Close customize drawer"/);
+    assert.match(hud, /aria-label="Workspace tree"/);
+    assert.match(hud, /aria-label="Search the workspace tree"/);
+  });
+
+  it("renders presets from the shared catalogue and swaps sliders for Writing City", () => {
+    assert.match(hud, /SHAPES\.map\(/);
+    assert.match(hud, /VIEW_PRESETS/);
+    assert.match(hud, /shape === "city"[\s\S]*?Tower height/);
+    assert.match(hud, /Street width/);
+    assert.match(hud, /Colour/);
+    assert.match(hud, /Reset Planet/);
+    // Reference frame t019: city mode shows Size + Stardust and its own reset.
+    assert.match(hud, /role="radiogroup" aria-label="Colour"/);
+    assert.match(hud, /sg-hue-/);
+    assert.match(hud, /Reset Writing City[\s\S]{0,1200}sg-hue-/);
+    assert.match(hud, /Reset Writing City/);
+  });
+
+  it("keeps notes always in the tree and marks the active world", () => {
+    assert.doesNotMatch(hud, /tab === "notes" && notes\.map/);
+    assert.match(hud, /aria-current=\{w\.world === activeWorld/);
+    assert.match(hud, /activeWorld: string/);
+    assert.match(canvas, /activeWorld=\{world\}/);
+  });
+});
+
+describe("Canvas spatial wiring", () => {
+  it("mounts the HUD behind a Graph layer toggle", () => {
+    assert.match(canvas, /import { SpatialGraphHud }/);
+    assert.match(canvas, /<SpatialGraphHud/);
+    assert.match(canvas, /data-testid="sg-toggle"/);
+    assert.match(canvas, /aria-pressed=\{spatial\}/);
+  });
+
+  it("routes keys through the tested recognizer and the palette guard", () => {
+    assert.match(canvas, /spatialKeyEligible\(e\.target,Boolean\(document\.querySelector\("\[data-testid='os-command-palette'\]"\)\)\)/);
+    assert.match(canvas, /spatialKeyAction\(e\.key,e\.shiftKey,e\.metaKey\|\|e\.ctrlKey\)/);
+    assert.match(canvas, /action==="clean"\)setClean\(v=>!v\)/);
+    assert.match(canvas, /action==="record"\)setRecording\(v=>!v\)/);
+    // The spatial handler never defines a "reset" action; plain r reaches the
+    // original camera-reset handler below instead.
+    assert.doesNotMatch(canvas, /spatialKeyAction[\s\S]{0,400}action==="reset"/);
+  });
+
+  it("records real camera poses to a downloadable path and tints via hue", () => {
+    assert.match(canvas, /pose:\(\)=>camera&&controls\?/);
+    assert.match(canvas, /nexus-camera-path\.json/);
+    assert.match(canvas, /controller\.current\?\.pose\(\)/);
+    assert.match(canvas, /hue-rotate\(/);
+  });
+
+  it("keeps the canvas tree memo fed by the shown scene", () => {
+    assert.match(canvas, /const tree=useMemo\(\(\)=>shownScene\.nodes\.filter\(/);
+  });
+
+  it("drives the scene from the tested layouts and gesture recognizers", () => {
+    assert.match(canvas, /spatialLayout\(shapeRef\.current/);
+    assert.match(canvas, /easeInOutCubic/);
+    assert.match(canvas, /routeLiftFromParams\(paramsRef\.current\)/);
+    assert.match(canvas, /particleSpeedFromParams\(paramsRef\.current\)/);
+    assert.match(canvas, /recognizeSwipe\(\[/);
+    assert.match(canvas, /applyPinchToSpread\(p\.spread/);
+    assert.match(canvas, /action==="spread-in"/);
+    assert.match(canvas, /action==="spread-out"/);
+    assert.match(canvas, /dataset\.spatialShape/);
+    assert.match(canvas, /dataset\.spatialSpread/);
+  });
+
+  it("morphs formations with a real flight flag and hover neighbourhood", () => {
+    assert.match(canvas, /morphState\.current\(true\)/);
+    assert.match(canvas, /morphState\.current\(false\)/);
+    assert.match(canvas, /morphing=\{morphing\}/);
+    assert.match(canvas, /function setNeighborhood/);
+    assert.match(canvas, /controller\.current\?\.hover\(n\.id\)/);
+    assert.match(canvas, /edges\.visible=!morph/);
+  });
+
+  it("layers bloom, particle continents and city trails over the scene", () => {
+    assert.match(canvas, /createTunedBloomPass/);
+    assert.match(canvas, /bloomTier/);
+    assert.match(canvas, /bloomPass\.pass\.strength\*=1\.05/);
+    assert.match(canvas, /bloomPass\.pass\.threshold=0\.45/);
+    assert.match(canvas, /restOn\?\.09:\.14/);
+    assert.match(canvas, /restOn\?\.015:\.03/);
+    assert.match(canvas, /m\.userData\.origOpacity/);
+    assert.match(canvas, /if\(!mesh\.isMesh\)return;/);
+    assert.match(canvas, /if\(composer&&spatialRef\.current\)composer\.render\(\)/);
+    assert.match(canvas, /createSpatialDust/);
+    assert.match(canvas, /createSpatialCity/);
+    assert.match(canvas, /createSpatialBrain/);
+    assert.match(canvas, /brain\?\.sync\(/);
+    assert.match(canvas, /dust\.sync\(/);
+    assert.match(canvas, /city\.sync\(/);
+    assert.match(canvas, /dust\+brain/);
+    assert.match(canvas, /labelsBox\.current/);
+    assert.match(canvas, /el\.addEventListener\("pointerover",over\)/);
+    assert.match(canvas, /dataset\.spatialArt/);
+    assert.match(canvas, /rebuildPostfx\(\)/);
+  });
+
+  it("lifts the shape picker so the p key opens the same menu", () => {
+    assert.match(canvas, /setPickerOpen\(v=>!v\)/);
+    assert.match(canvas, /pickerOpen=\{pickerOpen\}/);
+    assert.match(hud, /pickerOpen: boolean/);
+    assert.match(hud, /data-testid="sg-pick"/);
+    assert.doesNotMatch(hud, /const \[pickerOpen/);
+  });
+});

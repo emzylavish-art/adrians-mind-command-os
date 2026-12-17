@@ -15,6 +15,8 @@
 .nexus-status-pill[data-connected=true]{border-color:var(--nexus-border-subtle);color:#a0f3c8;background:#113126}
 .nexus-live-dot{display:inline-block;width:7px;height:7px;border-radius:var(--nexus-radius-control);background:#aab3d1;box-shadow:0 0 8px #a4b0df88;flex:none}
 .nexus-status-pill[data-connected=true] .nexus-live-dot{background:#4de5a6;box-shadow:0 0 9px #4de5a6}
+.nexus-status-pill.nexus-attention-pill{background:#3b2c1c;border-color:#71532d;color:#ffd38d;cursor:pointer}
+.nexus-status-pill.nexus-attention-pill:hover{border-color:#fbbf24;background:#4a3822}
 .nexus-tag[data-state=attention]{background:#3b2c1c;border-color:var(--nexus-border-subtle);color:#ffd38d}
 .nexus-tag[data-state=observed]{background:#12362e;border-color:var(--nexus-border-subtle);color:#a2f2d0}
 .nexus-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:0 0 3px;border-bottom:1px solid var(--nexus-border-subtle)}
@@ -80,7 +82,12 @@
 .nexus-chart{height:52px;display:grid;grid-template-columns:repeat(8,1fr);gap:5px;padding-top:5px;border-bottom:1px solid var(--nexus-border-subtle)}
 .nexus-chart-bin{display:flex;align-items:flex-end}
 .nexus-chart-bin i{width:100%;min-height:1px;border-radius:var(--nexus-radius-control);background:linear-gradient(#b99cff,#576bdf)}
-.nexus-no-chart{padding:10px;color:#a1aec8;font-size:11px;border:1px dashed var(--nexus-border-subtle);border-radius:var(--nexus-radius-control);grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:6px;margin-top:9px}
+.nexus-chart-bin i[data-tone=ok]{background:linear-gradient(#58dcb1,#2f9e77)}
+.nexus-chart-bin i[data-tone=warn]{background:linear-gradient(#efaa73,#c97b3f)}
+.nexus-chart-bin i[data-tone=bad]{background:linear-gradient(#fb7185,#e11d48)}
+.nexus-chart-bin i[data-tone=empty]{background:#3a4160;box-shadow:none}
+.nexus-no-chart{padding:10px;color:#a1aec8;font-size:11px;border:1px dashed var(--nexus-border-subtle);border-radius:var(--nexus-radius-control)}
+.nexus-records{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:6px;margin-top:9px}
 .nexus-root .nexus-record{display:flex;align-items:center;justify-content:flex-start;gap:7px;min-height:54px;padding:8px;text-align:left;background:#171d32;min-width:0}
 .nexus-record-icon{width:31px;height:31px;flex:none;display:grid;place-items:center;background:#302957;color:#c0b3ff;border:1px solid var(--nexus-border-subtle);border-radius:var(--nexus-radius-control);min-width:0;gap:3px;flex:1}
 .nexus-record-title{font-weight:600;color:#edf0ff;line-height:1.2;font-size:12px}

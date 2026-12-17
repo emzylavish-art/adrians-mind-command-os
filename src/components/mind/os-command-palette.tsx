@@ -34,7 +34,9 @@ import {
   FRONTIER_TAB_EVENT,
   hydrateOsAccessibility,
   NEXUS_JUMP_EVENT,
+  NEXUS_VIEW_EVENT,
   OPEN_COMMAND_PALETTE_EVENT,
+  type NexusViewAction,
   type OsThemeMode,
 } from "./os-shell-events";
 import "./os-command-palette.css";
@@ -83,7 +85,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 type PaletteItem = {
   id: string;
-  group: "Recent" | "Pinned Research" | "Navigate" | "Frontier Lab Tabs" | "Command Nexus Worlds" | "Themes & System";
+  group: "Recent" | "Pinned Research" | "Navigate" | "Frontier Lab Tabs" | "Command Nexus Worlds" | "Nexus View" | "Themes & System";
   label: string;
   subtitle: string;
   keywords: string;
@@ -113,6 +115,22 @@ export function OsCommandPalette() {
       } else {
         void navigate({ to: "/dashboard" });
       }
+    },
+    [navigate],
+  );
+
+  const runNexusView = useCallback(
+    (action: NexusViewAction) => {
+      if (window.location.pathname === "/dashboard") {
+        window.dispatchEvent(new CustomEvent(NEXUS_VIEW_EVENT, { detail: { action } }));
+        return;
+      }
+      try {
+        sessionStorage.setItem("adrian:nexus-view-queued", action);
+      } catch {
+        // storage unavailable
+      }
+      void navigate({ to: "/dashboard" });
     },
     [navigate],
   );
@@ -175,6 +193,15 @@ export function OsCommandPalette() {
       { id: "w-infra", group: "Command Nexus Worlds", label: "Infrastructure World", subtitle: "Runtime health, lanes & commits", keywords: "world infrastructure health", Icon: Server, run: () => jumpToWorld("infrastructure") },
       { id: "w-activity", group: "Command Nexus Worlds", label: "Activity World", subtitle: "Recent timestamped evidence stream", keywords: "world activity logs", Icon: Activity, run: () => jumpToWorld("activity") },
       { id: "w-controls", group: "Command Nexus Worlds", label: "Controls & Safety World", subtitle: "Emergency halt & guardrails", keywords: "world controls safety halt", Icon: ShieldAlert, run: () => jumpToWorld("controls") },
+
+      { id: "nx-focus-search", group: "Nexus View", label: "Focus Nexus search", subtitle: "Jump straight into the directory search field", keywords: "nexus search find query directory filter", Icon: Search, run: () => runNexusView("focus-search") },
+      { id: "nx-filter-attention", group: "Nexus View", label: "Directory: Attention only", subtitle: "Filter the record directory to items that need review", keywords: "nexus filter attention review problems warn", Icon: ShieldAlert, run: () => runNexusView("filter-attention") },
+      { id: "nx-mode-spatial", group: "Nexus View", label: "Nexus mode: Spatial", subtitle: "3D topology map of the loaded worlds", keywords: "nexus mode spatial 3d map topology", Icon: Globe, run: () => runNexusView("mode-spatial") },
+      { id: "nx-mode-split", group: "Nexus View", label: "Nexus mode: Split deck", subtitle: "Scene beside the analytics deck", keywords: "nexus mode split deck side analytics", Icon: Layers3, run: () => runNexusView("mode-split") },
+      { id: "nx-mode-analytics", group: "Nexus View", label: "Nexus mode: Analytics", subtitle: "Full analytics panel with dimension filters", keywords: "nexus mode analytics charts graphs", Icon: ChartNoAxesCombined, run: () => runNexusView("mode-analytics") },
+      { id: "nx-refresh", group: "Nexus View", label: "Refresh Nexus data", subtitle: "Revalidate account, connections and telemetry now", keywords: "nexus refresh reload sync revalidate update", Icon: Activity, run: () => runNexusView("refresh") },
+      { id: "nx-safety", group: "Nexus View", label: "Safety controls", subtitle: "Open emergency stop & resume — stop keeps its confirm step", keywords: "nexus safety emergency stop halt destructive confirm", Icon: ShieldAlert, run: () => runNexusView("safety") },
+      { id: "nx-panels", group: "Nexus View", label: "Toggle Nexus panels", subtitle: "Show or hide the dashboard side panels", keywords: "nexus panels sidebar toggle hide show", Icon: Layers3, run: () => runNexusView("panels") },
 
       {
         id: "theme-obsidian",
@@ -259,7 +286,7 @@ export function OsCommandPalette() {
         },
       },
     ],
-    [navigate, jumpToWorld, jumpToFrontierTab, setTheme],
+    [navigate, jumpToWorld, runNexusView, jumpToFrontierTab, setTheme],
   );
 
   const [recentIds, setRecentIds] = useState<string[]>([]);
@@ -403,7 +430,7 @@ export function OsCommandPalette() {
 
   if (!open) return null;
 
-  const groups: PaletteItem["group"][] = ["Recent", "Pinned Research", "Navigate", "Frontier Lab Tabs", "Command Nexus Worlds", "Themes & System"];
+  const groups: PaletteItem["group"][] = ["Recent", "Pinned Research", "Navigate", "Frontier Lab Tabs", "Command Nexus Worlds", "Nexus View", "Themes & System"];
 
   return (
     <div
@@ -426,7 +453,7 @@ export function OsCommandPalette() {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to any route, Frontier lab tab, Nexus world, or theme…"
+            placeholder="Jump to any route, Frontier lab tab, Nexus world or view control…"
             aria-label="Search commands"
             aria-controls="os-cmd-listbox"
             aria-activedescendant={filtered[selected] ? `os-cmd-opt-${selected}` : undefined}
