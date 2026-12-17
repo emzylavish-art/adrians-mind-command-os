@@ -155,6 +155,7 @@ export async function mintSavedNuanceSession(userId: string, camera: boolean): P
 async function nuanceGet(path: string, key: string): Promise<{ ok: true; text: string } | { ok: false; error: string; status: number }> {
   try {
     const response = await fetch(`${NUANCE_API_URL}${path}`, {
+      redirect: "error",
       headers: { authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(10_000),
     });
@@ -200,6 +201,7 @@ export async function endSavedConversation(userId: string, id: string): Promise<
   try {
     const response = await fetch(`${NUANCE_API_URL}/conversation/${id}/end`, {
       method: "POST",
+      redirect: "error",
       headers: { authorization: `Bearer ${key}`, "content-length": "0" },
       signal: AbortSignal.timeout(10_000),
     });

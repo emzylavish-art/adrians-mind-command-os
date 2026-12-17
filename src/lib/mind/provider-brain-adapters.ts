@@ -99,7 +99,7 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
     const abort = () => controller.abort(upstream?.reason);
     if (upstream?.aborted) abort(); else upstream?.addEventListener("abort", abort, { once: true });
     try {
-      const response = await this.#fetch(url, { ...init, headers: this.#headers(credential, init.body !== undefined), signal: controller.signal });
+      const response = await this.#fetch(url, { ...init, redirect: "error", headers: this.#headers(credential, init.body !== undefined), signal: controller.signal });
       const text = await response.text();
       if (new TextEncoder().encode(text).byteLength > this.#maxResponseBytes) throw new Error("Provider response exceeded the configured size limit");
       let body: Record<string, unknown> | null = null;

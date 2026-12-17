@@ -61,7 +61,7 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
       dispatched = true;
       const timeoutSignal = AbortSignal.timeout(30_000);
       const boundedSignal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
-      const response = await fetch(url, { ...init, signal: boundedSignal });
+      const response = await fetch(url, { ...init, redirect: "error", signal: boundedSignal });
       await settleResourceOperation(reservation, { outcome: response.ok ? "succeeded" : "unknown", requestId: response.headers.get("x-request-id") }).catch(() => {});
       return response;
     } catch (error) {

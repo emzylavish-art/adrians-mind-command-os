@@ -170,6 +170,7 @@ export async function readScreenshotWithGrok(png: Buffer, apiKey: string, model 
   try {
     response = await fetch("https://api.x.ai/v1/responses", {
       method: "POST",
+      redirect: "error",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(45_000),

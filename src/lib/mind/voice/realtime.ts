@@ -26,11 +26,13 @@ export async function mintRealtimeClientSecret(input: {
   try {
     const response = await input.fetch("https://api.x.ai/v1/realtime/client_secrets", {
       method: "POST",
+      redirect: "error",
       headers: {
         Authorization: `Bearer ${input.apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ expires_after: { seconds: input.expiresSeconds ?? 300 } }),
+      signal: AbortSignal.timeout(25_000),
     });
     if (!response.ok) {
       return {
@@ -66,8 +68,10 @@ export async function transcribeWithXai(input: {
     form.append("file", new Blob([input.bytes]), input.filename ?? "note.webm");
     const response = await input.fetch("https://api.x.ai/v1/stt", {
       method: "POST",
+      redirect: "error",
       headers: { Authorization: `Bearer ${input.apiKey}` },
       body: form,
+      signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) {
       return { ok: false, error: `Provider STT returned ${response.status}. Nothing was transcribed.` };
