@@ -11,6 +11,8 @@ const hud = read("./spatial-graph-hud.tsx");
 const canvas = read("../nexus-canvas.tsx");
 const treeModel = read("./spatial-tree.ts");
 const dashboardCss = read("../nexus.css");
+const sceneArt = read("../nexus-scene-art.ts");
+const cosmosStyle = read("./cosmos-reference-style.ts");
 
 describe("Spatial Graph HUD", () => {
   it("imports its stylesheet", () => {
@@ -119,6 +121,19 @@ describe("Canvas spatial wiring", () => {
     assert.match(canvas, /function setNeighborhood/);
     assert.match(canvas, /controller\.current\?\.hover\(n\.id\)/);
     assert.match(canvas, /edges\.visible=!morph/);
+  });
+
+  it("applies quiet reference art only to the root Spatial Cosmos", () => {
+    assert.match(cosmosStyle, /world === "nexus" && spatialLayer && shape === "cosmos"/);
+    assert.match(canvas, /quietCosmosActive\(v\.world,spatialOn,shapeRef\.current\)/);
+    assert.match(canvas, /worldScene\.backgroundIntensity=quietCosmos\?QUIET_COSMOS_STYLE\.backgroundIntensity:1/);
+    assert.match(canvas, /art\.node\(n,v\.world==="nexus",quietCosmos\)/);
+    assert.match(canvas, /art\.environment\(v\.world,v\.scene\.nodes\[0\],environmentRadius,quietCosmos\)/);
+    assert.match(sceneArt, /if\(overview&&quietSpatial\)/);
+    assert.match(sceneArt, /QUIET_COSMOS_STYLE\.orbitOpacityScale/);
+    assert.match(sceneArt, /QUIET_COSMOS_STYLE\.pointOpacityScale/);
+    // Keep the pre-existing Graph-only planar-ring fade for all other worlds/shapes.
+    assert.match(canvas, /m\.opacity=spatialOn\?m\.userData\.origOpacity\*\.45:m\.userData\.origOpacity/);
   });
 
   it("layers bloom, particle continents and city trails over the scene", () => {
