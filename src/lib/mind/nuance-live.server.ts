@@ -55,12 +55,13 @@ export function saveNuanceKey(key: string, path = NUANCE_SECRETS_PATH): { ok: tr
   if (!isSafeSecretsPath(path)) return { ok: false, error: "This host cannot store the key." };
   let tmp = "";
   try {
-    if (existsSync(path) && lstatSync(path).isSymbolicLink()) {
+    const dir = dirname(path);
+    if ((existsSync(dir) && lstatSync(dir).isSymbolicLink()) || (existsSync(path) && lstatSync(path).isSymbolicLink())) {
       return { ok: false, error: "This host cannot store the key." };
     }
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-    writeFileSync(tmp, `NUANCE_API_KEY=${key}\n`, { mode: 0o600 });
+    writeFileSync(tmp, `NUANCE_API_KEY=${key}\n`, { mode: 0o600, flag: "wx" });
     chmodSync(tmp, 0o600);
     renameSync(tmp, path);
   } catch {

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { encryptSecret } from "../connectors/crypto.ts";
 import { localDataPath } from "../../local-data.ts";
@@ -60,12 +60,22 @@ function ensure() {
   }
 }
 
+function isSymlink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function readAll<T>(prefix: string): T[] {
   ensure();
   const out: T[] = [];
   for (const name of readdirSync(directory)) {
     if (!name.startsWith(prefix) || !name.endsWith(".json")) continue;
-    try { out.push(JSON.parse(readFileSync(join(directory, name), "utf8")) as T); } catch { /* ignore corrupt record */ }
+    const file = join(directory, name);
+    if (isSymlink(file)) continue;
+    try { out.push(JSON.parse(readFileSync(file, "utf8")) as T); } catch { /* ignore corrupt record */ }
   }
   return out;
 }
@@ -74,9 +84,10 @@ function writeNamed(prefix: string, id: string, value: unknown) {
   ensure();
   if (!/^[a-z0-9_-]{8,80}$/i.test(id)) throw new Error("Invalid record id.");
   const target = join(directory, `${prefix}${id}.json`);
+  if (isSymlink(target)) throw new Error("Refusing to write build state through a symbolic link.");
   const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(value), { encoding: "utf8", mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify(value), { encoding: "utf8", mode: 0o600, flag: "wx" });
     renameSync(tmp, target);
   } catch (error) {
     try { unlinkSync(tmp); } catch { /* ignore cleanup error */ }

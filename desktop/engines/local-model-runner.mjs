@@ -4,14 +4,16 @@
  * Swappable weights: place a GGUF or note file under models/; runner still works in heuristic mode.
  */
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
   appendFileSync,
 } from "node:fs";
@@ -56,15 +58,36 @@ function stamp() {
   return new Date().toISOString().replace(/[:.]/g, "-");
 }
 
+function atomicWriteText(file, content) {
+  try {
+    if (lstatSync(file).isSymbolicLink()) throw new Error("Refusing to write through a symbolic link.");
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code !== "ENOENT") throw error;
+    if (error instanceof Error && error.message.includes("symbolic link")) throw error;
+  }
+  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, file);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore cleanup */ }
+    throw error;
+  }
+}
+
 function writeJson(dir, name, body) {
-  mkdirSync(dir, { recursive: true });
+  if (typeof name !== "string" || !name || name.includes("/") || name.includes("\\") || name.includes("..")) {
+    throw new Error("Invalid output filename.");
+  }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, name);
-  writeFileSync(file, JSON.stringify(body, null, 2) + "\n");
+  atomicWriteText(file, JSON.stringify(body, null, 2) + "\n");
   return file;
 }
 
 function propose(kind, pattern, change, extra = {}) {
-  const file = writeJson(PATHS.review, `${stamp()}-${kind}.md.json`, {
+  const safeKind = String(kind).replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 64) || "proposal";
+  const file = writeJson(PATHS.review, `${stamp()}-${safeKind}.md.json`, {
     timestamp: new Date().toISOString(),
     kind,
     pattern,
@@ -74,8 +97,8 @@ function propose(kind, pattern, change, extra = {}) {
     ...extra,
   });
   // Also a human-readable markdown twin
-  const md = join(PATHS.review, `${stamp()}-${kind}.md`);
-  writeFileSync(
+  const md = join(PATHS.review, `${stamp()}-${safeKind}.md`);
+  atomicWriteText(
     md,
     `# Proposal: ${kind}\n\n- time: ${new Date().toISOString()}\n- pattern: ${pattern}\n- suggested: ${change}\n- status: awaiting owner or cloud approval\n\n\`\`\`json\n${JSON.stringify(extra, null, 2)}\n\`\`\`\n`,
   );

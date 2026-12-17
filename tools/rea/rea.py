@@ -51,6 +51,10 @@ def main():
       "\n## Dependency manifests\n"+ "".join(f"- {x}\n" for x in report["manifests"])+
       "\n## Likely entrypoints\n"+ "".join(f"- {x}\n" for x in report["likely_entrypoints"])+
       "\n## Review markers (locations only)\n"+ "".join(f"- {x['kind']}: {x['path']}:{x['line']}\n" for x in report["markers"]))
-    if args.out: Path(args.out).write_text(output+"\n",encoding="utf-8")
+    if args.out:
+        out_path = Path(args.out)
+        if out_path.is_symlink():
+            ap.error("refusing to write report through a symbolic link")
+        out_path.write_text(output + "\n", encoding="utf-8")
     else: print(output)
 if __name__=="__main__": main()

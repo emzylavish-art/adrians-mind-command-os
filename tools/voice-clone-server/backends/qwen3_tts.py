@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -86,6 +87,9 @@ class Qwen3TTSBackend(VoiceCloneBackend):
 
     def _load_profiles(self) -> None:
         try:
+            if self._profile_file.is_symlink():
+                self._load_error = self._load_error or "Refusing to read Qwen voice index through a symbolic link."
+                return
             rows = json.loads(self._profile_file.read_text("utf-8"))
             if not isinstance(rows, dict):
                 return
@@ -96,7 +100,7 @@ class Qwen3TTSBackend(VoiceCloneBackend):
                 if not isinstance(filename, str) or filename != voice_id + ".wav":
                     continue
                 path = self._voice_dir / filename
-                if path.is_file():
+                if path.is_file() and not path.is_symlink():
                     self._voices[voice_id] = {
                         "name": str(row.get("name") or "voice")[:64],
                         "profile_id": row.get("profile_id") if isinstance(row.get("profile_id"), str) else None,
@@ -108,17 +112,25 @@ class Qwen3TTSBackend(VoiceCloneBackend):
             self._load_error = self._load_error or f"Qwen voice index could not be read ({type(exc).__name__})."
 
     def _save_profiles(self) -> None:
+        if self._profile_file.is_symlink():
+            raise OSError("Refusing to write Qwen voice index through a symbolic link.")
         payload = {
             key: {"name": row["name"], "profile_id": row.get("profile_id"), "filename": row["filename"]}
             for key, row in self._voices.items()
         }
-        temporary = self._profile_file.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False), "utf-8")
+        self._profile_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, tmp_name = tempfile.mkstemp(prefix=".qwen-voices.", suffix=".tmp", dir=str(self._profile_file.parent))
         try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        os.replace(temporary, self._profile_file)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False)
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, self._profile_file)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
     @staticmethod
     def _decode_reference(audio: bytes, filename: str) -> tuple[np.ndarray, int]:
@@ -187,16 +199,34 @@ class Qwen3TTSBackend(VoiceCloneBackend):
             raise ValueError("reference audio must be between 32 bytes and 4 MB")
         samples, rate = self._decode_reference(audio, filename)
         target = self._voice_dir / (voice_id + ".wav")
-        sf.write(str(target), samples, rate, format="WAV", subtype="PCM_16")
+        if self._voice_dir.is_symlink() or target.is_symlink():
+            raise OSError("Refusing to write Qwen voice sample through a symbolic link.")
+        fd, tmp_name = tempfile.mkstemp(prefix=".qwen-sample.", suffix=".wav.tmp", dir=str(self._voice_dir))
+        os.close(fd)
         try:
-            os.chmod(target, 0o600)
-        except OSError:
-            pass
+            sf.write(tmp_name, samples, rate, format="WAV", subtype="PCM_16")
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, target)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        previous = self._voices.get(voice_id)
         self._voices[voice_id] = {
             "name": (name or "voice")[:64], "profile_id": profile_id,
             "path": str(target), "filename": target.name,
         }
-        self._save_profiles()
+        try:
+            self._save_profiles()
+        except Exception:
+            if previous is None:
+                self._voices.pop(voice_id, None)
+                target.unlink(missing_ok=True)
+            else:
+                self._voices[voice_id] = previous
+            raise
         return voice_id
 
     def delete_voice(self, voice_id: str) -> bool:
@@ -230,7 +260,7 @@ class Qwen3TTSBackend(VoiceCloneBackend):
         if not text.strip() or len(text) > 500:
             raise ValueError("text must contain 1–500 characters")
         reference = os.environ.get("VOICE_CLONE_DEFAULT_REFERENCE_WAV", "").strip()
-        if reference and Path(reference).is_file():
+        if reference and Path(reference).is_file() and not Path(reference).is_symlink():
             model = self._ensure_base()
             wavs, rate = model.generate_voice_clone(
                 text=text, language="English", ref_audio=reference, x_vector_only_mode=True,

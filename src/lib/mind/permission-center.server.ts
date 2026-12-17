@@ -12,7 +12,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { localDataPath } from "../local-data.ts";
 import { readHaltState, setDurableHalt } from "./halt.server.ts";
@@ -54,9 +54,19 @@ function ownerFile(ownerId: string): string {
   return join(storeDir(), `${hash}.json`);
 }
 
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function readRawState(ownerId: string): PermissionCenterState {
   try {
-    const raw = readFileSync(ownerFile(ownerId), "utf8");
+    const file = ownerFile(ownerId);
+    if (isSymlink(file)) return createPermissionCenterState();
+    const raw = readFileSync(file, "utf8");
     return parsePermissionCenter(raw);
   } catch {
     return createPermissionCenterState();
@@ -64,14 +74,17 @@ function readRawState(ownerId: string): PermissionCenterState {
 }
 
 function writeRawState(ownerId: string, state: PermissionCenterState): boolean {
+  const dir = storeDir();
+  const file = ownerFile(ownerId);
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    mkdirSync(storeDir(), { recursive: true });
-    const file = ownerFile(ownerId);
-    const tmp = `${file}.${randomUUID()}.tmp`;
-    writeFileSync(tmp, serializePermissionCenter(state), { encoding: "utf8", mode: 0o600 });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (isSymlink(dir) || isSymlink(file)) return false;
+    writeFileSync(tmp, serializePermissionCenter(state), { encoding: "utf8", mode: 0o600, flag: "wx" });
     renameSync(tmp, file);
     return true;
   } catch {
+    try { rmSync(tmp, { force: true }); } catch { /* best-effort cleanup */ }
     return false;
   }
 }

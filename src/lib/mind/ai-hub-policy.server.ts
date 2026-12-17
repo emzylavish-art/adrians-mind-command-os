@@ -10,7 +10,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { localDataPath } from "../local-data.ts";
 import {
@@ -73,13 +73,18 @@ export async function saveAiHubGuardrails(
     return { ok: false, error: "Only the owner can change AI Hub zero-spend or fallback routing rules." };
   }
   const normalized = parseAiHubGuardrails(JSON.stringify(input ?? {}));
+  let tmp = "";
   try {
-    mkdirSync(storeDir(), { recursive: true });
+    mkdirSync(storeDir(), { recursive: true, mode: 0o700 });
     const file = ownerFile(ownerId);
-    const tmp = `${file}.${randomUUID()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(normalized), { encoding: "utf8", mode: 0o600 });
+    let isLink = false;
+    try { isLink = lstatSync(file).isSymbolicLink(); } catch { isLink = false; }
+    if (isLink) return { ok: false, error: "AI Hub guardrails could not be saved." };
+    tmp = `${file}.${randomUUID()}.tmp`;
+    writeFileSync(tmp, JSON.stringify(normalized), { encoding: "utf8", mode: 0o600, flag: "wx" });
     renameSync(tmp, file);
   } catch {
+    if (tmp) { try { rmSync(tmp, { force: true }); } catch { /* ignore cleanup error */ } }
     return { ok: false, error: "AI Hub guardrails could not be saved." };
   }
   if (options.recordPermission !== false) {

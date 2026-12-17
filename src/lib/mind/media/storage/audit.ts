@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { StorageService } from "./types.ts";
 
@@ -51,9 +51,21 @@ export type AuditUploadEntry = {
   note?: string;
 };
 
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function ensureHeader(path: string) {
   if (existsSync(path)) return;
-  mkdirSync(dirname(path), { recursive: true });
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (isSymlink(dir) || isSymlink(path)) {
+    throw new Error("Refusing to initialize storage audit log through a symbolic link.");
+  }
   writeFileSync(
     path,
     [
@@ -65,11 +77,14 @@ function ensureHeader(path: string) {
       "|---|---|---|---|---:|---|---|---|",
       "",
     ].join("\n"),
-    "utf8",
+    { encoding: "utf8", mode: 0o600, flag: "wx" },
   );
 }
 
 export function appendStorageAudit(entry: AuditUploadEntry, path = auditPath): void {
+  if (isSymlink(dirname(path)) || isSymlink(path)) {
+    throw new Error("Refusing to append storage audit log through a symbolic link.");
+  }
   ensureHeader(path);
   const ts = entry.timestamp ?? lagosTimestamp();
   const usedCap = `${entry.usedBytes}/${entry.capBytes}`;

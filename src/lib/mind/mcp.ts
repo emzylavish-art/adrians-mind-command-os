@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { localDataPath } from "../local-data.ts";
 import type { OperationSchema } from "./custom-connection.ts";
@@ -34,9 +34,19 @@ function fileFor(userId: string) {
   return join(directory, `${createHash("sha256").update(userId).digest("hex")}.json`);
 }
 
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function readAll(userId: string): Stored[] {
   try {
-    const parsed = JSON.parse(readFileSync(fileFor(userId), "utf8")) as { servers?: Stored[] };
+    const file = fileFor(userId);
+    if (isSymlink(file)) return [];
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { servers?: Stored[] };
     return Array.isArray(parsed.servers) ? parsed.servers.filter((item) => item.ownerId === userId) : [];
   } catch {
     return [];
@@ -44,8 +54,19 @@ function readAll(userId: string): Stored[] {
 }
 
 function writeAll(userId: string, servers: Stored[]) {
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(fileFor(userId), JSON.stringify({ servers }));
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const file = fileFor(userId);
+  if (isSymlink(directory) || isSymlink(file)) {
+    throw new Error("Refusing to write MCP store through a symbolic link.");
+  }
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify({ servers }), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, file);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* best-effort cleanup */ }
+    throw err;
+  }
 }
 
 export function toPublic(server: Stored): McpPublic {

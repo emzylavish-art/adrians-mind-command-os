@@ -1,6 +1,6 @@
 import { delegateGrant, issueGrant, revokeGrant, useGrant as applyGrant } from "./delegated-authority.ts";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { AuthorityGrant } from "./delegated-authority.ts";
 import { hashBody, packTask, readInformationLog, recordInformation, registerAdapter, releaseRecord, replaceInformationLog, storeRecord, type Consent, type InformationEvent } from "./frontier-2031.ts";
@@ -29,12 +29,28 @@ const attempts: AttemptRecord[] = [];
 const office: { id: string; kind: string; text: string }[] = [];
 let storeFile: string | null = null;
 
+function isSymlink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function persist(): void {
   if (!storeFile) return;
+  const dir = path.dirname(storeFile);
+  const tmp = `${storeFile}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    mkdirSync(path.dirname(storeFile), { recursive: true });
-    writeFileSync(storeFile, JSON.stringify({ nextId, obligations, notes, consents, grants, skills, workflows, crisis, language, textSize, approvals: [...approvals], adapters, tasks, sources, attempts, office, events: readInformationLog() }));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (isSymlink(dir) || isSymlink(storeFile)) {
+      storeFile = null;
+      return;
+    }
+    writeFileSync(tmp, JSON.stringify({ nextId, obligations, notes, consents, grants, skills, workflows, crisis, language, textSize, approvals: [...approvals], adapters, tasks, sources, attempts, office, events: readInformationLog() }), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, storeFile);
   } catch {
+    try { rmSync(tmp, { force: true }); } catch { /* best-effort cleanup */ }
     storeFile = null;
   }
 }
@@ -52,7 +68,7 @@ export function ensureLocalCapabilityFile(file: string): void {
 }
 
 export function reloadLocalCapabilities(): void {
-  if (!storeFile) return;
+  if (!storeFile || isSymlink(storeFile)) return;
   const saved = JSON.parse(readFileSync(storeFile, "utf8")) as { nextId: number; obligations: Obligation[]; notes: typeof notes; consents: Consent[]; grants: AuthorityGrant[]; skills?: string[]; workflows?: string[]; crisis?: boolean; language?: string; textSize?: string; approvals?: string[]; adapters?: FrontierAdapter[]; tasks?: PackedTaskRecord[]; sources?: SourceRecord[]; attempts?: AttemptRecord[]; office?: { id: string; kind: string; text: string }[]; events?: InformationEvent[] };
   nextId = saved.nextId;
   obligations.splice(0, obligations.length, ...saved.obligations);

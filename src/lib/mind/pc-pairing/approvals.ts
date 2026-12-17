@@ -75,9 +75,12 @@ function writeRecord(record: PcApprovalRecord) {
   ensure();
   const path = approvalPath(record.id);
   if (!path) throw new Error("Invalid approval id.");
+  if (lstatSync(directory).isSymbolicLink() || (existsSync(path) && lstatSync(path).isSymbolicLink())) {
+    throw new Error("Refusing to write approval through a symbolic link.");
+  }
   const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(record), { encoding: "utf8", mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify(record), { encoding: "utf8", mode: 0o600, flag: "wx" });
     renameSync(tmp, path);
   } catch (error) {
     try { unlinkSync(tmp); } catch { /* ignore cleanup error */ }

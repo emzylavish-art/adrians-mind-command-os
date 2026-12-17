@@ -122,21 +122,28 @@ function gmailAccountFile(ownerId: string, externalAccountId: string) {
   const key = createHash("sha256").update(externalAccountId).digest("hex");
   return join(gmailAccountsDir(ownerId), `${key}.json`);
 }
+function isSymlink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function writeLocalGmailArchive(conn: StoredConnection) {
   if (conn.connector !== "gmail" || !conn.externalAccountId) return;
   const dir = gmailAccountsDir(conn.ownerId);
-  mkdirSync(dir, { recursive: true });
-  const file = gmailAccountFile(conn.ownerId, conn.externalAccountId);
-  const temp = file + "." + randomBytes(8).toString("hex");
-  writeFileSync(temp, JSON.stringify(conn), { mode: 0o600 });
-  renameSync(temp, file);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeOwnerJsonAtomic(gmailAccountFile(conn.ownerId, conn.externalAccountId), conn);
 }
 export function listLocalGmailConnections(ownerId: string): StoredConnection[] {
   const rows = new Map<string, StoredConnection>();
   const dir = gmailAccountsDir(ownerId);
   if (existsSync(dir)) for (const name of readdirSync(dir).filter(item => item.endsWith(".json"))) {
+    const file = join(dir, name);
+    if (isSymlink(file)) continue;
     try {
-      const row = JSON.parse(readFileSync(join(dir, name), "utf8")) as StoredConnection;
+      const row = JSON.parse(readFileSync(file, "utf8")) as StoredConnection;
       if (row.ownerId === ownerId && row.connector === "gmail" && row.externalAccountId) rows.set(row.externalAccountId, row);
     } catch { /* Ignore an unreadable archive file; it is not exposed as connected. */ }
   }
@@ -151,6 +158,7 @@ export function readGmailConnection(ownerId: string, accountId: string): StoredC
   ) ?? null;
 }
 function writeOwnerJsonAtomic(file: string, value: unknown) {
+  if (isSymlink(file)) throw new Error("Refusing to write connector state through a symbolic link.");
   const temp = `${file}.${randomBytes(8).toString("hex")}.tmp`;
   try {
     writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
@@ -169,7 +177,9 @@ export function saveConnection(conn: StoredConnection) {
 
 export function readConnection(ownerId: string, connector: ConnectorId): StoredConnection | null {
   try {
-    const parsed = JSON.parse(readFileSync(ownerFile(ownerId, `${connector}.json`), "utf8")) as StoredConnection;
+    const file = ownerFile(ownerId, `${connector}.json`);
+    if (isSymlink(file)) return null;
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as StoredConnection;
     if (parsed.ownerId !== ownerId || parsed.connector !== connector) return null;
     return parsed;
   } catch {
@@ -233,13 +243,11 @@ function localOAuthRecoveryRows(ownerId: string, connector: ConnectorId): OAuthR
 export function saveLocalOAuthRecovery(ownerId: string, connector: ConnectorId, recovery: OAuthRecovery): void {
   ensureOwnerDir(ownerId);
   const file = ownerFile(ownerId, `${connector}-recovery.json`);
-  const temp = file + "." + randomBytes(8).toString("hex");
   const rows = [recovery, ...localOAuthRecoveryRows(ownerId, connector).filter((row) => row.connectionAt !== recovery.connectionAt)];
   // Retain every unresolved revocation; bound only historical resolved records.
   let resolved = 0;
   const kept = rows.filter((row) => row.status === "revocation_unknown" || ++resolved <= 20);
-  writeFileSync(temp, JSON.stringify(kept), { mode: 0o600 });
-  renameSync(temp, file);
+  writeOwnerJsonAtomic(file, kept);
 }
 
 export function readLocalOAuthRecovery(ownerId: string, connector: ConnectorId, connectionAt?: string): OAuthRecovery | null {
@@ -274,11 +282,8 @@ function workspaceFile(owner: string, id: string) {
 }
 function archiveWorkspace(conn: StoredConnection) {
   if (!conn.workspaceId) return;
-  mkdirSync(notionWorkspaceDir(conn.ownerId), { recursive: true });
-  const path = workspaceFile(conn.ownerId, conn.workspaceId);
-  const temp = path + "." + randomBytes(8).toString("hex");
-  writeFileSync(temp, JSON.stringify(conn), { mode: 0o600 });
-  renameSync(temp, path);
+  mkdirSync(notionWorkspaceDir(conn.ownerId), { recursive: true, mode: 0o700 });
+  writeOwnerJsonAtomic(workspaceFile(conn.ownerId, conn.workspaceId), conn);
 }
 export function localNotionWorkspaces(owner: string): StoredConnection[] {
   const active = readConnection(owner, "notion");
