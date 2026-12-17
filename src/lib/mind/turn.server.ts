@@ -530,7 +530,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const done={text:result.text,provider:result.label,model:"Saved connector",usage:null,usedIds:[],requestId:null};
     return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store","x-content-type-options":"nosniff"}});
   }
-  const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL;
+  const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL && !process.env.VERCEL_ENV;
   const { githubAction, recordGithubTokenRefusal, runGithubAction } = await import("./github-turn.ts");
   const action = typeof body.text === "string" && !sanitizeAttachments(body.images).length ? githubAction(body.text) : null;
   if (action) {

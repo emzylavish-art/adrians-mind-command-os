@@ -167,7 +167,7 @@ type StoredAttempt = { id: string; model: string; n: number; at_ms: number; conf
 
 async function durableSql() {
   const { getSql, dbSource } = await import("../../db.ts");
-  if (process.env.VERCEL && dbSource === "pglite") throw new Error("Shared usage storage is unavailable.");
+  if ((process.env.VERCEL || process.env.VERCEL_ENV || process.env.GROK_PROJECT_ID) && dbSource === "pglite") throw new Error("Shared usage storage is unavailable.");
   return getSql();
 }
 

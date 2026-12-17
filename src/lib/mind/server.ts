@@ -490,7 +490,7 @@ export const inspectWebPage = createServerFn({ method: "POST" })
     if (!/^https?:\/\/\S+$/i.test(data.url) || data.url.includes("@")) {
       return { ok: false as const, title: "", excerpt: "", error: "Only an http(s) page without credentials can be opened. No page was opened." };
     }
-    if (process.env.VERCEL) {
+    if (process.env.VERCEL || process.env.VERCEL_ENV) {
       const { inspectHostedPage } = await import("./inspect-hosted-page");
       return inspectHostedPage(data.url);
     }

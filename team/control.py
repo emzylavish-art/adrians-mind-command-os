@@ -74,9 +74,23 @@ def log_line(folder, action, result, nxt):
     return line
 
 
+def _append_line(path, line):
+    if path.is_symlink():
+        raise ValueError(f"Refusing to append through symlink: {path.name}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    try:
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+            handle.write(line)
+    except Exception:
+        raise
+
+
 def read_log(folder):
     path = state_dir(folder) / "orchestrator.log"
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         return []
     return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
@@ -171,14 +185,13 @@ def append_timeline(folder, event):
         raise ValueError("event must be an object")
     path = state_dir(folder) / "timeline.jsonl"
     row = {"at": stamp(), **event}
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(row) + "\n")
+    _append_line(path, json.dumps(row) + "\n")
     return row
 
 
 def read_timeline(folder):
     path = state_dir(folder) / "timeline.jsonl"
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
@@ -188,8 +201,7 @@ def append_cost(folder, item):
         raise ValueError("cost item must be an object")
     path = state_dir(folder) / "cost.jsonl"
     row = {"at": stamp(), "usd": 0, **item}
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(row) + "\n")
+    _append_line(path, json.dumps(row) + "\n")
     return row
 
 

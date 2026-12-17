@@ -236,6 +236,38 @@ class OrchestrationTests(unittest.TestCase):
             bad_tier = automations.accept({"state_dir": tmp, "db": db, "tier": "nope", "trigger": {"type": "time", "name": "daily-research-summary"}})
             self.assertEqual(bad_tier["status"], "blocked")
 
+    def test_control_append_and_read_refuse_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "outside.txt"
+            target.write_text("do-not-touch\n", encoding="utf-8")
+            state = Path(tmp) / "state"
+            state.mkdir()
+            (state / "timeline.jsonl").symlink_to(target)
+            (state / "cost.jsonl").symlink_to(target)
+            (state / "orchestrator.log").symlink_to(target)
+            with self.assertRaises(ValueError):
+                control.append_timeline(str(state), {"event": "test"})
+            with self.assertRaises(ValueError):
+                control.append_cost(str(state), {"usd": 1})
+            self.assertEqual(control.read_timeline(str(state)), [])
+            self.assertEqual(control.read_log(str(state)), [])
+            self.assertEqual(target.read_text(encoding="utf-8"), "do-not-touch\n")
+
+    def test_runner_and_mcp_server_reject_invalid_notion_bounds(self):
+        import mcp_server
+        import runner
+        manifest = runner.load_manifest()
+        bad_timeout = runner.invoke("notion.controller", {"action": "search", "query": "hi", "timeout_seconds": True}, manifest)
+        self.assertEqual(bad_timeout["status"], "blocked")
+        bad_range = runner.invoke("notion.controller", {"action": "search", "query": "hi", "timeout_seconds": 999}, manifest)
+        self.assertEqual(bad_range["status"], "blocked")
+        bad_page = runner.invoke("notion.controller", {"action": "retrieve-children", "id": "abc", "page_size": False}, manifest)
+        self.assertEqual(bad_page["status"], "blocked")
+        queue_spec = next(spec for spec in mcp_server.tool_specs(manifest) if spec["name"] == "team.queue")
+        status_enum = queue_spec["inputSchema"]["properties"]["status"]["enum"]
+        self.assertIn("cancelled", status_enum)
+        self.assertIn("dead_letter", status_enum)
+
 
 if __name__ == "__main__":
     unittest.main()

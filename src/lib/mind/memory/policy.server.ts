@@ -7,7 +7,7 @@ export const MEMORY_SUSPENDED_DURING_TURN = "Memory was suspended for this accou
 
 async function policySql(injected?: Sql): Promise<Sql> {
   if (injected) return injected;
-  if ((process.env.VERCEL || process.env.GROK_PROJECT_ID) && !resolveDatabaseUrl()) throw new Error("Shared privacy storage is unavailable.");
+  if ((process.env.VERCEL || process.env.VERCEL_ENV || process.env.GROK_PROJECT_ID) && !resolveDatabaseUrl()) throw new Error("Shared privacy storage is unavailable.");
   const { getSql } = await import("../../db.ts");
   return getSql();
 }

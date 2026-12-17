@@ -34,7 +34,7 @@ export const Route = createFileRoute("/api/mind/oauth/$connector/start")({
               hyperbrowserConnectionPrerequisiteProblem,
               hyperbrowserOAuthSchemaReady,
             } = await import("@/lib/mind/connectors/hyperbrowser-mcp");
-            const serverless = Boolean(process.env.VERCEL);
+            const serverless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
             const prerequisite = hyperbrowserConnectionPrerequisiteProblem({
               serverless,
               durableDatabase: Boolean(resolveDatabaseUrl()),
