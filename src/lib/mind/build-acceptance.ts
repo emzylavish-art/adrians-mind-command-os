@@ -372,7 +372,7 @@ export async function runBuildEngineAcceptanceSequence(options: {
     steps.push({ step: "launch_preview", ok: true, detail: `Preview launched at ${previewUrl}` });
 
     // 9. Verify the result
-    const response = await fetch(previewUrl, { signal: AbortSignal.timeout(5_000) });
+    const response = await fetch(previewUrl, { redirect: "error", signal: AbortSignal.timeout(5_000) });
     previewStatus = response.status;
     const body = await response.text();
     if (previewStatus !== 200 || !body.includes("Hello, Adrian — Build Engine verified")) {

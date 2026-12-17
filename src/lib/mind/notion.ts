@@ -186,6 +186,8 @@ async function callNotion(fetchImpl: FetchLike, token: string, path: string, ini
   try {
     response = await fetchImpl(`https://api.notion.com/v1${path}`, {
       ...init,
+      redirect: "error",
+      signal: init.signal ?? AbortSignal.timeout(15_000),
       headers: { Authorization: `Bearer ${token}`, "Notion-Version": "2022-06-28", "Content-Type": "application/json" },
     });
   } catch {

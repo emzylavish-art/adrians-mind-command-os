@@ -36,6 +36,8 @@ export async function listGoogleDriveFiles(input: {
   let res: Awaited<ReturnType<FetchLike>>;
   try {
     res = await fetchImpl(url.toString(), {
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       headers: { authorization: `Bearer ${input.token}`, accept: "application/json" },
     });
   } catch {
@@ -98,7 +100,7 @@ export async function fetchGoogleDriveFile(input: {
   const url = `${DRIVE_FILES}/${encodeURIComponent(input.fileId)}?alt=media`;
   let res: Awaited<ReturnType<FetchLike>>;
   try {
-    res = await fetchImpl(url, { headers: { authorization: `Bearer ${input.token}` } });
+    res = await fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(30_000), headers: { authorization: `Bearer ${input.token}` } });
   } catch {
     return { ok: false, error: "Google Drive could not be reached. Nothing was downloaded." };
   }

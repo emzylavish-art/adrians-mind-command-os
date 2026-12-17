@@ -243,6 +243,7 @@ export async function translateWithOpus(
   try {
     const response = await fetchImpl(OPUS_MT_URL, {
       method: "POST",
+      redirect: "error",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text: spoken, target }),
       signal: AbortSignal.timeout(60_000),

@@ -25,6 +25,8 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
       }
       try {
         const res = await fetchImpl(`${GRAPH}/me/drive?$select=id`, {
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
           headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
         });
         if (res.status === 401 || res.status === 403) {
@@ -41,6 +43,8 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
 
     async quota(accessToken: string): Promise<StorageQuota> {
       const res = await fetchImpl(`${GRAPH}/me/drive?$select=quota`, {
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
       });
       if (!res.ok) throw new Error(`OneDrive quota returned ${res.status}`);
@@ -66,6 +70,8 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
       if (input.bytes.byteLength <= SESSION_THRESHOLD) {
         const res = await fetchImpl(`${GRAPH}/me/drive/root:/${encodedPath}:/content`, {
           method: "PUT",
+          redirect: "error",
+          signal: AbortSignal.timeout(60_000),
           headers: {
             authorization: `Bearer ${input.accessToken}`,
             "content-type": input.mimeType || "application/octet-stream",
@@ -86,6 +92,8 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
 
       const sessionRes = await fetchImpl(`${GRAPH}/me/drive/root:/${encodedPath}:/createUploadSession`, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
         headers: {
           authorization: `Bearer ${input.accessToken}`,
           "content-type": "application/json",
@@ -112,6 +120,8 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
         const chunk = input.bytes.subarray(offset, end);
         const put = await fetchImpl(session.uploadUrl, {
           method: "PUT",
+          redirect: "error",
+          signal: AbortSignal.timeout(60_000),
           headers: {
             "content-length": String(chunk.byteLength),
             "content-range": `bytes ${offset}-${end - 1}/${total}`,

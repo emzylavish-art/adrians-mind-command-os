@@ -19,6 +19,8 @@ export async function detectWithHandy(
   try {
     const response = await fetchImpl(HANDY_WHISPER_URL, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(120_000),
       headers: { "content-type": "application/octet-stream" },
       body: audio,
     });

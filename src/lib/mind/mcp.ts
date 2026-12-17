@@ -159,6 +159,8 @@ async function rpc(fetchImpl: FetchLike, url: string, token: string, session: st
   try {
     response = await fetchImpl(url, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",

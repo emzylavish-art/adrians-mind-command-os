@@ -239,7 +239,7 @@ export async function exchangeAuthorizationCode(
   const fetchImpl = input.fetch ?? (globalThis.fetch as FetchLike);
   let response: Awaited<ReturnType<FetchLike>>;
   try {
-    response = await fetchImpl(env.tokenUrl, { method: "POST", headers, body });
+    response = await fetchImpl(env.tokenUrl, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers, body });
   } catch {
     return { ok: false, error: `${name} token endpoint could not be reached. Nothing was stored.` };
   }
@@ -378,6 +378,8 @@ export async function disconnectProvider(
       if (provider.revokeStyle === "notion_basic" && env.clientId && env.clientSecret) {
         response = await fetchImpl(env.revokeUrl, {
           method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(10_000),
           headers: {
             Authorization: `Basic ${Buffer.from(`${env.clientId}:${env.clientSecret}`).toString("base64")}`,
             "Notion-Version": "2022-06-28",
@@ -388,22 +390,27 @@ export async function disconnectProvider(
       } else if (provider.revokeStyle === "form_token") {
         response = await fetchImpl(env.revokeUrl, {
           method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(10_000),
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams(provider.tokenAuth === "public" && env.clientId ? { token, client_id: env.clientId } : { token }),
         });
       } else if (provider.revokeStyle === "slack_auth_revoke") {
         response = await fetchImpl(env.revokeUrl, {
           method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(10_000),
           headers: {
             Authorization: `Basic ${Buffer.from(`${env.clientId}:${env.clientSecret}`).toString("base64")}`,
             "Notion-Version": "2022-06-28",
-            "Content-Type": "application/x-www-form-urlencoded",
-          },
+            "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ token }),
         });
       } else if (provider.revokeStyle === "github_basic" && env.clientId && env.clientSecret) {
         response = await fetchImpl(env.revokeUrl, {
           method: "DELETE",
+          redirect: "error",
+          signal: AbortSignal.timeout(10_000),
           headers: {
             Authorization: `Basic ${Buffer.from(`${env.clientId}:${env.clientSecret}`).toString("base64")}`,
             Accept: "application/vnd.github+json",

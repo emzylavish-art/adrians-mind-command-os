@@ -25,6 +25,8 @@ export function createGoogleDriveProvider(fetchImpl: FetchLike = fetch): Storage
       }
       try {
         const res = await fetchImpl(`${DRIVE_ABOUT}?fields=user`, {
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
           headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
         });
         if (res.status === 401 || res.status === 403) {
@@ -41,6 +43,8 @@ export function createGoogleDriveProvider(fetchImpl: FetchLike = fetch): Storage
 
     async quota(accessToken: string): Promise<StorageQuota> {
       const res = await fetchImpl(`${DRIVE_ABOUT}?fields=storageQuota`, {
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
       });
       if (!res.ok) {
@@ -82,6 +86,8 @@ export function createGoogleDriveProvider(fetchImpl: FetchLike = fetch): Storage
 
       const res = await fetchImpl(`${DRIVE_UPLOAD}?uploadType=multipart&fields=id,name,parents`, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(60_000),
         headers: {
           authorization: `Bearer ${input.accessToken}`,
           "content-type": `multipart/related; boundary=${boundary}`,
@@ -108,13 +114,15 @@ export function createGoogleDriveProvider(fetchImpl: FetchLike = fetch): Storage
 async function ensureFolderPath(fetchImpl: FetchLike, token: string, segments: string[]): Promise<string | null> {
   let parent: string | null = "root";
   for (const name of segments) {
-    const safe = name.replace(/'/g, "\\'");
+    const safe = name.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     const q = `name='${safe}' and mimeType='application/vnd.google-apps.folder' and trashed=false and '${parent}' in parents`;
     const listUrl = new URL(DRIVE_FILES);
     listUrl.searchParams.set("q", q);
     listUrl.searchParams.set("fields", "files(id,name)");
     listUrl.searchParams.set("pageSize", "1");
     const listed = await fetchImpl(listUrl.toString(), {
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
     });
     if (!listed.ok) throw new Error(`Google Drive folder list returned ${listed.status}`);
@@ -126,6 +134,8 @@ async function ensureFolderPath(fetchImpl: FetchLike, token: string, segments: s
     }
     const created = await fetchImpl(DRIVE_FILES, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",

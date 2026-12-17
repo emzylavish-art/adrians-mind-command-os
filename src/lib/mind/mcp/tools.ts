@@ -70,6 +70,8 @@ async function notionApi(
   try {
     response = await fetchImpl(`https://api.notion.com/v1${path}`, {
       ...init,
+      redirect: "error",
+      signal: init.signal ?? AbortSignal.timeout(15_000),
       headers: {
         Authorization: `Bearer ${token}`,
         "Notion-Version": NOTION_VERSION,
@@ -298,6 +300,7 @@ export async function pcRunShell(input: {
   try {
     response = await fetchImpl(endpoint.replace(/\/$/, "") + "/run", {
       method: "POST",
+      redirect: "error",
       headers: { "content-type": "application/json", ...(env.MIND_PC_AGENT_TOKEN ? { authorization: `Bearer ${env.MIND_PC_AGENT_TOKEN}` } : {}) },
       body: JSON.stringify({ command, confirm: true }),
       signal: AbortSignal.timeout(15_000),

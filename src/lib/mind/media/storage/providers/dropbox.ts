@@ -31,6 +31,8 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
       try {
         const res = await fetchImpl(DROPBOX_ACCOUNT, {
           method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
           headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
         });
         if (res.status === 401 || res.status === 403) {
@@ -48,6 +50,8 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
     async quota(accessToken: string): Promise<StorageQuota> {
       const res = await fetchImpl(DROPBOX_SPACE, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
       });
       if (!res.ok) throw new Error(`Dropbox quota returned ${res.status}`);
@@ -79,6 +83,8 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
       if (input.bytes.byteLength <= SESSION_THRESHOLD) {
         const res = await fetchImpl(DROPBOX_UPLOAD, {
           method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(60_000),
           headers: {
             authorization: `Bearer ${input.accessToken}`,
             "content-type": "application/octet-stream",
@@ -100,6 +106,8 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
       // Large file: upload session
       const start = await fetchImpl(DROPBOX_UPLOAD_SESSION_START, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(60_000),
         headers: {
           authorization: `Bearer ${input.accessToken}`,
           "content-type": "application/octet-stream",
@@ -118,6 +126,8 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
         if (isLast) break;
         const append = await fetchImpl(DROPBOX_UPLOAD_SESSION_APPEND, {
           method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(60_000),
           headers: {
             authorization: `Bearer ${input.accessToken}`,
             "content-type": "application/octet-stream",
@@ -134,6 +144,8 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
       const finishBody = input.bytes.subarray(offset);
       const finish = await fetchImpl(DROPBOX_UPLOAD_SESSION_FINISH, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(60_000),
         headers: {
           authorization: `Bearer ${input.accessToken}`,
           "content-type": "application/octet-stream",
