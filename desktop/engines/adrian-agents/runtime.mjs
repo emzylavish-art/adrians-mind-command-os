@@ -1,5 +1,36 @@
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync, closeSync, constants } from "node:fs";
 import path from "node:path";
+
+const SAFE_SEGMENT = /^[A-Za-z0-9._-]{1,120}$/;
+
+function assertSafeSegment(value, label) {
+  if (typeof value !== "string" || !SAFE_SEGMENT.test(value) || value === "." || value === ".." || value.includes("..")) {
+    throw new Error(`Invalid ${label}.`);
+  }
+  return value;
+}
+
+function isSymlink(file) {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function atomicWrite(file, content, mode = 0o600) {
+  if (isSymlink(file)) throw new Error("Refusing to write through a symbolic link.");
+  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, content, { encoding: "utf8", mode, flag: "wx" });
+    chmodSync(tmp, mode);
+    renameSync(tmp, file);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore cleanup */ }
+    throw error;
+  }
+}
 
 export const ROOT = "desktop/engines/adrian-agents";
 export const REVIEW = "desktop/engines/local-model/review";
@@ -32,7 +63,7 @@ export function setBrain(file, input) {
   if (input.key) return { refused: "The key stays in the env file." };
   if (!input.baseUrl || !input.model || !input.keyEnv) return { refused: "A brain needs a base URL, model, and env key name." };
   const body = { baseUrl: input.baseUrl, model: input.model, keyEnv: input.keyEnv };
-  writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`);
+  atomicWrite(file, `${JSON.stringify(body, null, 2)}\n`);
   return body;
 }
 
@@ -41,14 +72,14 @@ export function loadSkills(dirs) {
 }
 
 export function paperclipTask(dirs, id, text) {
-  const file = path.join(dirs.jobs, `${id}.json`);
-  writeFileSync(file, `${JSON.stringify({ id, text, state: "queued" })}\n`);
+  const file = path.join(dirs.jobs, `${assertSafeSegment(id, "task id")}.json`);
+  atomicWrite(file, `${JSON.stringify({ id, text, state: "queued" })}\n`);
   return file;
 }
 
 export function proposeSend(dirs, botId, channel, text) {
-  const file = path.join(dirs.output, `${Date.now()}-${botId}-approval.json`);
-  writeFileSync(file, `${JSON.stringify({ botId, channel, text, send: false, reason: "approval-required" })}\n`);
+  const file = path.join(dirs.output, `${Date.now()}-${assertSafeSegment(botId, "bot id")}-approval.json`);
+  atomicWrite(file, `${JSON.stringify({ botId, channel, text, send: false, reason: "approval-required" })}\n`);
   return { file, sent: false };
 }
 
@@ -80,26 +111,38 @@ export function inboundMessage(dirs, botId, text) {
 }
 
 export function writeEnvFile(file, entries) {
-  const lines = Object.entries(entries).map(([key, value]) => `${key}=${value}`);
-  writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
-  chmodSync(file, 0o600);
+  const lines = Object.entries(entries).map(([key, value]) => {
+    const rawKey = String(key);
+    const rawValue = String(value);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(rawKey)) throw new Error(`Invalid env key: ${rawKey}`);
+    if (/[\r\n\0]/.test(rawValue)) throw new Error(`Invalid newline or null character in env value for ${rawKey}`);
+    return `${rawKey}=${rawValue}`;
+  });
+  atomicWrite(file, `${lines.join("\n")}\n`, 0o600);
   return { path: file, mode: 0o600, keys: Object.keys(entries) };
 }
 
 export function logLine(dirs, botId, kind, text) {
   const day = new Date().toISOString().slice(0, 10);
   const file = path.join(dirs.logs, `${day}.log`);
+  if (isSymlink(file)) return { refused: "Refusing to append log through a symbolic link." };
   const line = `${new Date().toISOString()} ${botId} ${kind} ${text.replace(/[\r\n]/g, " ")}`;
   if (/=/.test(text) && /key|token|secret/i.test(text)) return { refused: "Secrets are not written to logs." };
-  writeFileSync(file, `${line}\n`, { flag: "a" });
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0);
+  const fd = openSync(file, flags, 0o600);
+  try {
+    writeSync(fd, `${line}\n`, undefined, "utf8");
+  } finally {
+    closeSync(fd);
+  }
   return { file, line };
 }
 
 export function remember(dirs, botId, channel, thread, text) {
-  const file = path.join(dirs.memory, `${botId}-${channel}-${thread}.json`);
-  const prior = exists(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+  const file = path.join(dirs.memory, `${assertSafeSegment(botId, "bot id")}-${assertSafeSegment(channel, "channel")}-${assertSafeSegment(thread, "thread")}.json`);
+  const prior = !isSymlink(file) && exists(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
   prior.push({ at: new Date().toISOString(), text });
-  writeFileSync(file, `${JSON.stringify(prior, null, 2)}\n`);
+  atomicWrite(file, `${JSON.stringify(prior, null, 2)}\n`);
   return file;
 }
 
@@ -110,8 +153,8 @@ export function wipeMemory(file) {
 
 export function enqueue(dirs, botId, text) {
   const at = new Date().toISOString().replace(/[:.]/g, "-");
-  const file = path.join(dirs.queue, `${at}-${botId}.json`);
-  writeFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), botId, text })}\n`);
+  const file = path.join(dirs.queue, `${at}-${assertSafeSegment(botId, "bot id")}.json`);
+  atomicWrite(file, `${JSON.stringify({ at: new Date().toISOString(), botId, text })}\n`);
   return file;
 }
 
@@ -120,10 +163,13 @@ export function pollQueue(dirs) {
 }
 
 export function finishJob(dirs, name, result) {
-  const job = JSON.parse(readFileSync(path.join(dirs.queue, name), "utf8"));
-  const out = path.join(dirs.output, name);
-  writeFileSync(out, `${JSON.stringify({ ...job, result, finished: new Date().toISOString() }, null, 2)}\n`);
-  rmSync(path.join(dirs.queue, name));
+  const safeName = assertSafeSegment(name, "job name");
+  const src = path.join(dirs.queue, safeName);
+  if (isSymlink(src)) throw new Error("Refusing to read job through a symbolic link.");
+  const job = JSON.parse(readFileSync(src, "utf8"));
+  const out = path.join(dirs.output, safeName);
+  atomicWrite(out, `${JSON.stringify({ ...job, result, finished: new Date().toISOString() }, null, 2)}\n`);
+  rmSync(src);
   return out;
 }
 

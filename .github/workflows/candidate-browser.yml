@@ -28,8 +28,12 @@ jobs:
         run: |
           export BROWSER_EXECUTABLE_PATH="$(command -v google-chrome)"
           test -x "$BROWSER_EXECUTABLE_PATH"
-          node scripts/visual/run-c3-fixture.mjs
-          FIXTURE_SCRIPT=scripts/visual/paired-chat.mjs node scripts/visual/run-c3-fixture.mjs
+          log="$RUNNER_TEMP/browser-fixtures-step.log"
+          if ! { node scripts/visual/run-c3-fixture.mjs && FIXTURE_SCRIPT=scripts/visual/paired-chat.mjs node scripts/visual/run-c3-fixture.mjs; } 2>&1 | tee "$log"; then
+            msg="$( (grep -E "AssertionError|TimeoutError|Error:|FAIL " "$log" || tail -n 3 "$log") | tail -n 3 | tr '\n\r' ' ' | sed 's/%/%25/g' | cut -c1-450 )"
+            echo "::error title=browser-fixture-failure::${msg:-fixture failed}"
+            exit 1
+          fi
         env:
           VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/browser-fixtures
       - name: Verify managed browser controls and screenshots
@@ -73,8 +77,12 @@ jobs:
         run: |
           export BROWSER_EXECUTABLE_PATH="$(command -v google-chrome)"
           test -x "$BROWSER_EXECUTABLE_PATH"
-          node scripts/visual/run-c3-fixture.mjs
-          FIXTURE_AUTH_ENABLED=true FIXTURE_SCRIPT=scripts/visual/nexus-owner-fixture.mjs node scripts/visual/run-c3-fixture.mjs
+          log="$RUNNER_TEMP/browser-transitions-step.log"
+          if ! { node scripts/visual/run-c3-fixture.mjs && FIXTURE_AUTH_ENABLED=true FIXTURE_SCRIPT=scripts/visual/nexus-owner-fixture.mjs node scripts/visual/run-c3-fixture.mjs; } 2>&1 | tee "$log"; then
+            msg="$( (grep -E "AssertionError|TimeoutError|Error:|FAIL " "$log" || tail -n 3 "$log") | tail -n 3 | tr '\n\r' ' ' | sed 's/%/%25/g' | cut -c1-450 )"
+            echo "::error title=browser-transitions-failure::${msg:-transitions failed}"
+            exit 1
+          fi
         env:
           FIXTURE_SCRIPT: scripts/visual/transition-fixtures.mjs
           VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/browser-transitions
@@ -121,7 +129,13 @@ jobs:
           done
       - run: npx --no-install playwright install --with-deps webkit
       - name: Run isolated headless WebKit layouts
-        run: node scripts/visual/run-c3-fixture.mjs
+        run: |
+          log="$RUNNER_TEMP/webkit-layout-step.log"
+          if ! node scripts/visual/run-c3-fixture.mjs 2>&1 | tee "$log"; then
+            msg="$( (grep -E "AssertionError|TimeoutError|Error:|FAIL " "$log" || tail -n 3 "$log") | tail -n 3 | tr '\n\r' ' ' | sed 's/%/%25/g' | cut -c1-450 )"
+            echo "::error title=webkit-layout-failure::${msg:-webkit layout failed}"
+            exit 1
+          fi
         env:
           BROWSER_ENGINE: webkit
           VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/webkit-layout
@@ -159,8 +173,12 @@ jobs:
         run: |
           export BROWSER_EXECUTABLE_PATH="$(command -v google-chrome)"
           test -x "$BROWSER_EXECUTABLE_PATH"
-          FIXTURE_SCRIPT=scripts/visual/audit.mjs node scripts/visual/run-c3-fixture.mjs
-          node -e 'const r=require(process.env.VISUAL_ARTIFACT_DIR + "/report.json"); const counts={}; for (const s of r.states) for (const v of s.axe.violations) counts[v.impact]=(counts[v.impact]||0)+v.nodes; console.log(JSON.stringify({states:r.states.length,failures:r.failures.length,axeNodeViolations:counts},null,2));'
+          log="$RUNNER_TEMP/visual-a11y-step.log"
+          if ! { FIXTURE_SCRIPT=scripts/visual/audit.mjs node scripts/visual/run-c3-fixture.mjs && node -e 'const r=require(process.env.VISUAL_ARTIFACT_DIR + "/report.json"); const counts={}; for (const s of r.states) for (const v of s.axe.violations) counts[v.impact]=(counts[v.impact]||0)+v.nodes; console.log(JSON.stringify({states:r.states.length,failures:r.failures.length,axeNodeViolations:counts},null,2));'; } 2>&1 | tee "$log"; then
+            msg="$( (grep -E "AssertionError|TimeoutError|Error:|FAIL " "$log" || tail -n 3 "$log") | tail -n 3 | tr '\n\r' ' ' | sed 's/%/%25/g' | cut -c1-450 )"
+            echo "::error title=browser-a11y-failure::${msg:-a11y audit failed}"
+            exit 1
+          fi
         env:
           VISUAL_ARTIFACT_DIR: ${{ runner.temp }}/visual-accessibility-${{ matrix.group }}
           VISUAL_AUDIT_MODE: report

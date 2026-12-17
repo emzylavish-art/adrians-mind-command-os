@@ -37,7 +37,7 @@ export function codingBrowserStatus(owner: string) {
 async function start(owner: string): Promise<StartResult> {
   const command = adrianBuildCommand();
   const label = packageLabel(command);
-  if (process.env.VERCEL || (!command.endsWith(".mjs") && !command.endsWith(".js"))) {
+  if (process.env.VERCEL || process.env.VERCEL_ENV || (!command.endsWith(".mjs") && !command.endsWith(".js"))) {
     return { ok: false, package: label, error: "Start the installed coding package on this computer." };
   }
   const bridge = await ensureCodingSearchBridge();

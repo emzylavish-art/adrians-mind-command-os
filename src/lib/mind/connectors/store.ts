@@ -150,10 +150,21 @@ export function readGmailConnection(ownerId: string, accountId: string): StoredC
     row.externalAccountId === accountId || row.accountLabel?.toLowerCase() === accountId.toLowerCase() || row.connectedAt === accountId
   ) ?? null;
 }
+function writeOwnerJsonAtomic(file: string, value: unknown) {
+  const temp = `${file}.${randomBytes(8).toString("hex")}.tmp`;
+  try {
+    writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+    renameSync(temp, file);
+  } catch (error) {
+    try { unlinkSync(temp); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
+}
+
 export function saveConnection(conn: StoredConnection) {
   ensureOwnerDir(conn.ownerId);
   writeLocalGmailArchive(conn);
-  writeFileSync(ownerFile(conn.ownerId, `${conn.connector}.json`), JSON.stringify(conn), { mode: 0o600 });
+  writeOwnerJsonAtomic(ownerFile(conn.ownerId, `${conn.connector}.json`), conn);
 }
 
 export function readConnection(ownerId: string, connector: ConnectorId): StoredConnection | null {
@@ -186,7 +197,7 @@ export function clearConnection(ownerId: string, connector: ConnectorId, expecte
       const file = ownerFile(ownerId, "gmail.json");
       if (existsSync(file)) unlinkSync(file);
       const remaining = listLocalGmailConnections(ownerId)[0];
-      if (remaining) writeFileSync(file, JSON.stringify(remaining), { mode: 0o600 });
+      if (remaining) writeOwnerJsonAtomic(file, remaining);
     }
     return selected;
   }
