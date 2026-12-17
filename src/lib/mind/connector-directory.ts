@@ -33,6 +33,28 @@ export function componentPublisherImage(raw: string | undefined): string {
 }
 export type DirectoryOauthName = "Notion" | "GitHub" | "Vercel" | "Gmail" | "Google Drive" | "Google Calendar" | "YouTube";
 export type DirectoryModelName = "OpenAI" | "Gemini" | "OpenRouter" | "Claude" | "Grok" | "Groq" | "Nemotron";
+export type DirectorySetupMethod =
+  | { kind: "oauth"; name: DirectoryOauthName }
+  | { kind: "provider"; name: DirectoryModelName }
+  | { kind: "mcp"; endpoint?: string };
+
+/** Native setup is explicit; unknown and future listings fall back to manual MCP setup. */
+export const DIRECTORY_SETUP_METHODS: Readonly<Record<string, DirectorySetupMethod>> = {
+  "Vercel": { kind: "oauth", name: "Vercel" }, "GitHub": { kind: "oauth", name: "GitHub" },
+  "Notion": { kind: "oauth", name: "Notion" }, "Gmail": { kind: "oauth", name: "Gmail" },
+  "Google Drive": { kind: "oauth", name: "Google Drive" }, "Google Calendar": { kind: "oauth", name: "Google Calendar" },
+  "YouTube": { kind: "oauth", name: "YouTube" },
+  "OpenAI API": { kind: "provider", name: "OpenAI" }, "Gemini": { kind: "provider", name: "Gemini" },
+  "OpenRouter": { kind: "provider", name: "OpenRouter" }, "Nemotron": { kind: "provider", name: "Nemotron" },
+  "Claude": { kind: "provider", name: "Claude" }, "Grok": { kind: "provider", name: "Grok" }, "Groq": { kind: "provider", name: "Groq" },
+  "Supabase": { kind: "mcp", endpoint: "https://mcp.supabase.com/mcp?read_only=true" },
+  "Cloudflare": { kind: "mcp", endpoint: "https://mcp.cloudflare.com/mcp" },
+};
+
+export function directorySetupMethod(title: string, endpoint?: string): DirectorySetupMethod {
+  const registered = DIRECTORY_SETUP_METHODS[title];
+  return registered?.kind === "mcp" && endpoint ? { ...registered, endpoint } : registered ?? { kind: "mcp", endpoint };
+}
 
 /** Explicitly selectable discovery entry, not a credential or a silent replacement for older selections. */
 export const NEMOTRON_TEST_MODEL = "nvidia/nemotron-3.5-lightning:free";
@@ -116,7 +138,7 @@ export const curatedConnectors = [
   { title: "Hyperbrowser", keywords: "hyperbrowser browser automation cloud browser playwright sessions extraction scraping", logo: "https://www.hyperbrowser.ai/favicon.ico", description: "Discover cloud browser sessions, automation and web extraction. A dedicated account and reviewed server-side adapter are required before execution.", endpoint: "", website: "https://www.hyperbrowser.ai/" },
   { title: "Browserless", keywords: "browserless browser automation chromium playwright puppeteer remote browser", logo: "https://www.browserless.io/favicon.ico", description: "Discover hosted Chromium and browser automation APIs. Listing only; account authorization and a reviewed browser adapter are required before execution.", endpoint: "", website: "https://www.browserless.io/" },
   { title: "Supabase", keywords: "superbase database postgres", logo: "supabase", description: "Inspect database projects with a scoped access token.", endpoint: "https://mcp.supabase.com/mcp?read_only=true", website: "https://supabase.com/docs/guides/ai-tools/mcp" },
-  { title: "Vercel", keywords: "hosting deployments web", logo: "vercel", description: "Browse deployments and projects. Vercel requires an OAuth client.", endpoint: "", website: "https://vercel.com/docs/agent-resources/vercel-mcp" },
+  { title: "Vercel", keywords: "hosting deployments web", logo: "vercel", description: "Connect your Vercel account with OAuth to browse projects and deployments, then let AI use the tools your account authorizes.", endpoint: "", website: "https://vercel.com/docs/agent-resources/vercel-mcp" },
   { title: "Cloudflare", keywords: "workers DNS R2 developer", logo: "cloudflare", description: "Access account tools using a scoped Cloudflare API token.", endpoint: "https://mcp.cloudflare.com/mcp", website: "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/" },
   { title: "OpenAI API", keywords: "chatgpt models api key model provider", logo: "openai", description: "Choose a model using your OpenAI API account.", endpoint: "", website: "https://platform.openai.com/api-keys" },
   { title: "GitHub", keywords: "git repository source control branches pull requests", logo: "github", description: "Grant access to selected repositories and review what the account can read or change.", endpoint: "", website: "https://docs.github.com/apps/oauth-apps" },

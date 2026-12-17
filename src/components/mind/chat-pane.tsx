@@ -13,6 +13,7 @@ import { type ConsultModule } from "@/lib/mind/model-consult";
 import { type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
 import { type LogicRouteId, type LogicRoutePublic } from "@/lib/mind/logic-routes";
 import { type ImageAttachment } from "@/lib/mind/media";
+import type { GrokImagineModel } from "@/lib/mind/media/imagine-shared";
 import { type ModelTier, type ModelTierCatalogRow } from "@/lib/mind/model-tiers";
 import { agentActivityFromTimeline, connectedServicesRail, elapsedMs, formatElapsed, recentTasksFromAudit, systemStatusRail, timelineCounts, toolTimelineLogo, type ToolTimelineRow } from "@/lib/mind/tools-timeline";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -185,6 +186,8 @@ export function ChatPane({
   onOpenCloud,
   driveConnected = false,
   onImagine,
+  imagineModel,
+  onImagineModelChange,
   workspaceCards,
   onEditImagine,
   onSaveImage,
@@ -321,6 +324,8 @@ export function ChatPane({
   onOpenCloud: () => void;
   driveConnected?: boolean;
   onImagine: () => void;
+  imagineModel: GrokImagineModel;
+  onImagineModelChange: (model: GrokImagineModel) => void;
   workspaceCards?: (receipt: string) => React.ReactNode;
   onEditImagine: (src: string) => void;
   onSaveImage: (src: string, alt: string) => void;
@@ -864,7 +869,7 @@ export function ChatPane({
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-left text-sm" style={menuChip} onClick={onDoctor}>Run REA doctor</button>
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-left text-sm" style={menuChip} onClick={onAnalyze}>Inspect a file with REA</button>
               </MenuCluster>
-              <p className="text-xs text-muted">Chat stays on Grok. Imagine generates images via grok-imagine-image. Video is not called.</p>
+              <p className="text-xs text-muted">Chat and coding use the selected text model. Image generation uses {imagineModel} through the xAI image adapter; free-only mode blocks it. Video is not called.</p>
             </div>
           )}
           </div>
@@ -889,6 +894,12 @@ export function ChatPane({
                   ) : null}
                 </MenuCluster>
                 <MenuCluster label="Create">
+                  <label className="grid gap-1 text-xs text-muted">Image-generation model
+                    <select aria-label="Image generation model" className="min-h-11 max-w-full rounded-panel border border-line bg-bg px-3 text-sm text-fg" value={imagineModel} onChange={event => onImagineModelChange(event.target.value as GrokImagineModel)}>
+                      {(["grok-imagine-image", "grok-imagine-image-2.0"] as const).map(model => <option key={model} value={model}>{model} · image generation</option>)}
+                    </select>
+                  </label>
+                  <p className="max-w-sm text-xs text-muted">Only models supported by this image adapter are shown. Nemotron is text-only; image generation may incur xAI API charges.</p>
                   <button type="button" className="inline-flex items-center gap-2 rounded-panel border border-line/80 bg-white/5 px-3 text-sm" style={menuChip} disabled={busy || halted} onClick={onImagine}>
                     Imagine
                   </button>

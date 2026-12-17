@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { catalogPage, filterComponents, type ComponentRecord } from "@/lib/mind/component-catalog";
 import { readApiDiscoveryCatalog, readComponentDiscoveryCatalog, readConnectorRegistryPage, searchPublicIntegrationPackages } from "@/lib/mind/server";
 import { ApiContractSetup } from "./api-contract-setup";
-import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, normalizeDirectoryQuery, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
+import { apiCategoryNames, curatedConnectors, directoryMatches, directorySetupMethod, groupApiListings, normalizeDirectoryQuery, publisherConnectors, registryPageAdvance, officialFaviconUrl, componentPublisherImage, type ApiListing, type DirectoryModelName, type DirectoryOauthName, type RemoteListing } from "@/lib/mind/connector-directory";
 
 type BrowseMode = "All" | "Featured" | "MCP servers" | "New & updated" | "API directory" | "Component library" | "Public packages";
 type RemoteSetup = (label: string, url: string) => void;
@@ -51,8 +51,8 @@ function RemoteResults({ query, choose, updatedSince }: { query: string; choose?
         <p className="break-all text-xs text-muted">{item.id}</p>
         {item.description && <p>{item.description}</p>}
         {item.website && <a href={item.website} target="_blank" rel="noreferrer" className="inline-block py-2 text-accent">Publisher information ↗</a>}
-        {item.endpoints.length > 0 && choose ? item.endpoints.map(url => <button key={url} type="button" className="block min-h-11 w-full rounded-panel border border-line px-3 text-left" onClick={() => choose(item.title, url)}>Set up endpoint <span className="block break-all text-xs text-muted">{url}</span></button>) :
-          <p className="text-xs text-muted">See the publisher’s installation requirements.</p>}
+        {item.endpoints.length > 0 && choose ? item.endpoints.map(url => <button key={url} type="button" className="block min-h-11 w-full rounded-panel border border-line px-3 text-left" onClick={() => choose(item.title, url)}>Connect endpoint <span className="block break-all text-xs text-muted">{url}</span></button>) :
+          <>{choose && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-left" onClick={() => choose(item.title, "")}>Connect manually <span className="block text-xs text-muted">Enter a compatible HTTPS MCP endpoint and optional bearer token.</span></button>}<p className="text-xs text-muted">Manual MCP setup does not replace a provider’s required OAuth app or local installation.</p></>}
       </div>
     </details>)}
     {state === "loading" && <p role="status" className="text-sm text-muted">Loading servers…</p>}
@@ -176,7 +176,8 @@ function ComponentResults({query,choose,openProvider,oauthAction}: {query:string
       <p className="mt-1 text-xs text-muted">{row.setup?"Native setup available · component code not installed":"Discovery only · adapter and authorization required"}</p>
       {row.setup?.kind==="oauth"&&oauthAction(row.setup.name)}
       {row.setup?.kind==="provider"&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="provider")openProvider(row.setup.name)}}>Set up API key</button>}
-      {row.setup?.kind==="remote"&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="remote")choose(row.setup.name,row.setup.endpoint)}}>Set up connection</button>}
+      {row.setup?.kind==="remote"&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>{if(row.setup?.kind==="remote")choose(row.setup.name,row.setup.endpoint)}}>Connect</button>}
+      {!row.setup&&choose&&<button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={()=>choose(row.title,"")}>Connect manually</button>}
       <a href={row.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-sm text-accent">View component source ↗</a></div>
     </article>)}</div>
     <PageControls page={page.page} pageCount={page.pageCount} onPage={next=>setPaging({query:deferredQuery,category,supportedOnly,page:next})}/>
@@ -259,13 +260,6 @@ function featuredCategory(title: string) {
   if (title === "YouTube") return "Creativity";
   return "Developer";
 }
-function modelSetupName(name: string): DirectoryModelName | null {
-  if (name === "OpenAI API") return "OpenAI";
-  return ["Gemini", "OpenRouter", "Nemotron", "Claude", "Grok", "Groq"].includes(name) ? name as DirectoryModelName : null;
-}
-function isNativeOauth(name: string): name is DirectoryOauthName {
-  return ["Vercel", "GitHub", "Notion", "Gmail", "Google Drive", "Google Calendar", "YouTube"].includes(name);
-}
 export function ConnectorDirectory({ query, choose, openProvider, oauthAction }: { query: string; choose?: RemoteSetup; openProvider: (name: DirectoryModelName) => void; oauthAction: (name: DirectoryOauthName) => ReactNode }) {
   const [mode, setMode] = useState<BrowseMode>("Featured");
   const [category, setCategory] = useState<(typeof categories)[number]>("All");
@@ -295,16 +289,18 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
           <BrandImage src={item.logo.startsWith("https://") ? item.logo : `/brand/logos/${item.logo}.svg`} label={item.title} />
           <div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
-              {item.endpoint && choose && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Set up connection</button>}
-              {modelSetupName(item.title) && <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => { const name = modelSetupName(item.title); if (name) openProvider(name); }}>Set up API key</button>}
-              {isNativeOauth(item.title) && oauthAction(item.title)}
+              {(() => { const setup = directorySetupMethod(item.title, item.endpoint); return setup.kind === "mcp" && choose
+                ? <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, setup.endpoint || "")}>{setup.endpoint ? "Connect" : "Connect manually"}</button>
+                : setup.kind === "provider" ? <button className="min-h-11 font-semibold text-accent" type="button" onClick={() => openProvider(setup.name)}>Connect API</button>
+                : setup.kind === "oauth" ? oauthAction(setup.name) : null; })()}
               <details className="text-xs text-muted"><summary className="min-h-11 cursor-pointer py-3">Details</summary><a href={item.website} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Provider guide ↗</a></details>
             </div>
           </div>
         </article>)}
         {publishers.map(item => <article key={item.title} className="connector-catalog-card flex min-w-0 items-start gap-3">
           <BrandImage src={item.logo} label={item.title} /><div className="min-w-0 flex-1"><h4 className="font-semibold">{item.title}</h4><p className="mt-1 text-sm text-muted">{item.description}</p>
-          <p className="mt-1 text-xs text-muted">{item.endpoint ? "Endpoint published · provider authorization required" : "Discovery only · adapter, bridge, or account setup required"}</p>
+          <p className="mt-1 text-xs text-muted">{item.endpoint ? "Published endpoint · provider authorization may still be required" : "Manual setup requires a compatible HTTPS MCP endpoint; OAuth-only services need a native adapter."}</p>
+          {choose && <button className="mt-1 min-h-11 font-semibold text-accent" type="button" onClick={() => choose(item.title, item.endpoint)}>Connect</button>}
           <details className="mt-1 text-sm"><summary className="min-h-11 cursor-pointer py-3 text-accent">View setup</summary>{item.endpoint && <p className="break-all text-xs text-muted">{item.endpoint}</p>}<a className="inline-flex min-h-11 items-center text-accent" href={item.website} target="_blank" rel="noreferrer">Official setup guide ↗</a></details></div>
         </article>)}
       </div>

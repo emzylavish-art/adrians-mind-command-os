@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { NEMOTRON_FREE_MODEL } from "./provider-catalog.ts";
-import { apiCategoryNames, curatedConnectors, directoryMatches, groupApiListings, knownBrandLogo, NEMOTRON_TEST_MODEL, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl, officialFaviconUrl, componentPublisherImage } from "./connector-directory.ts";
+import { apiCategoryNames, curatedConnectors, directoryMatches, directorySetupMethod, DIRECTORY_SETUP_METHODS, groupApiListings, knownBrandLogo, NEMOTRON_TEST_MODEL, parseApiDirectory, parseRegistryPage, publisherConnectors, registryPageAdvance, registryPageUrl, officialFaviconUrl, componentPublisherImage } from "./connector-directory.ts";
 
 const meta = { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true } };
 test("registry search and cursor are scoped and encoded", () => {
@@ -126,8 +126,31 @@ test("reviewed catalog logos are local publisher assets with recorded upstream p
    assert.match(svg,/<path/);
    assert.doesNotMatch(svg,/<script|<foreignObject|onload=/i);
    for(const domain of asset.domains)assert.equal(knownBrandLogo(domain),"/brand/logos/catalog/"+asset.slug+".svg");
-   assert.match(asset.upstream,/^https:\/\/github\.com\/simple-icons\/simple-icons\/blob\/[a-f0-9]{40}\/icons\//);
+ assert.match(asset.upstream,/^https:\/\/github\.com\/simple-icons\/simple-icons\/blob\/[a-f0-9]{40}\/icons\//);
  }
+});
+
+test("Vercel advertises its working OAuth connection and no longer claims pre-registration is required",()=>{
+ const vercel=curatedConnectors.find(row=>row.title==="Vercel");
+ assert.ok(vercel);
+ assert.match(vercel.description,/connect.*OAuth/i);
+ assert.doesNotMatch(vercel.description,/requires an OAuth client/i);
+ assert.deepEqual(directorySetupMethod("Vercel"),{kind:"oauth",name:"Vercel"});
+ const ui=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
+ assert.match(ui,/setup\.kind === "oauth" \? oauthAction\(setup\.name\)/);
+});
+
+test("featured plugins have setup routing and unknown listings fall back to manual MCP",()=>{
+ for(const item of curatedConnectors){
+  const method=directorySetupMethod(item.title,item.endpoint);
+  assert.ok(["oauth","provider","mcp"].includes(method.kind),`${item.title} has no setup method`);
+ }
+ assert.equal(DIRECTORY_SETUP_METHODS.Vercel.kind,"oauth");
+ assert.equal(directorySetupMethod("Future Plugin").kind,"mcp");
+ assert.deepEqual(directorySetupMethod("Supabase"),{kind:"mcp",endpoint:"https://mcp.supabase.com/mcp?read_only=true"});
+ const ui=readFileSync(new URL("../../components/mind/connector-directory.tsx",import.meta.url),"utf8");
+ assert.match(ui,/Connect manually/);
+ assert.match(ui,/compatible HTTPS MCP endpoint/);
 });
 
 
@@ -189,5 +212,5 @@ test("Hyperbrowser, Tiny Browser, Browserbase and Playwright are discoverable wi
  assert.match(ui,/useState<BrowseMode>\("Featured"\)/);
  assert.match(ui,/setMode\(query\.trim\(\) \? "All" : "Featured"\)/);
  assert.match(ui,/"Browser automation"/);
- assert.match(ui,/Discovery only · adapter, bridge, or account setup required/);
+ assert.match(ui,/Manual setup requires a compatible HTTPS MCP endpoint/);
 });

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "objective": "Resolve all 29 original react-hooks/exhaustive-deps ESLint warnings in command-app.tsx, validate the plugin-connect changes, commit and open a scoped pull request with a deployment summary; do not merge or deploy.",
+  "constraints": "Work only on arena/plugin-connect-experience-2026-12-17. Preserve behavior and architecture guardrails. Do not touch dashboard/evolution-5h, PR #2, other worktrees, production, or deployment state. Never suppress the hook rule or loosen architecture budgets.",
+  "sourceOfTruth": "Current worktree and branch, local ESLint and TypeScript results, repository AGENTS.md/APEX contracts and checks, and GitHub state for emzylavish-art/adrians-mind-command-os.",
+  "scope": "Plugin-connect behavior and hook-dependency cleanup, lockfile alignment for @lezer/common, directly affected regression-test expectations, exact task record, validation, commit, push and PR only.",
+  "acceptanceCriteria": [
+    "All 29 original hook dependency warnings are corrected without eslint-disable comments or weakened rules.",
+    "Focused ESLint, typecheck, targeted regressions, full tests, architecture test, production build/artifact check and APEX guard pass on final branch state.",
+    "Only the declared in-scope files are committed; no secrets or unrelated changes are included.",
+    "Commit SHA, remote branch and pull request are verified and reported.",
+    "Deployment summary states scope, validation and PR state and explicitly says no deployment was performed."
+  ],
+  "implementation": {
+    "summary": "Resolved the 29 original hook diagnostics without suppressions, adding account/storage lifecycle dependencies, stabilizing provider loading, correcting skill-catalog refresh, extracting cleanup to a module-level helper, and consolidating session callbacks within the architecture ref ceiling. Updated source-coupled regression tests for the new cleanup helper and moved palette boundary; preserved scheduler identity dependency. Added direct @lezer/common dependency aligned across npm/pnpm lockfiles.",
+    "files": [
+      "package-lock.json",
+      "package.json",
+      "pnpm-lock.yaml",
+      "src/components/mind/ai-provider-connections.tsx",
+      "src/components/mind/chat-pane.tsx",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/connector-directory.tsx",
+      "src/lib/mind/connector-directory.test.ts",
+      "src/lib/mind/connector-directory.ts",
+      "src/lib/mind/connectors/providers-oauth.test.ts",
+      "src/lib/mind/palette-index.test.ts",
+      "src/lib/mind/provider-catalog.test.ts",
+      "src/lib/mind/provider-catalog.ts",
+      "src/lib/mind/voice-live/occupancy.test.ts"
+    ]
+  },
+  "verification": [
+    "PASS: Focused ESLint on all changed implementation and regression-test TS/TSX files; no diagnostics.",
+    "PASS: Targeted regression checks, 18/18, including scheduler identity, palette memo boundary and voice cleanup.",
+    "PASS: TypeScript ./node_modules/.bin/tsc --noEmit.",
+    "PASS: Architecture test node --test scripts/frontend-architecture.test.mjs, 6/6.",
+    "PASS: Full suite node scripts/run-tests.mjs, 3795 passed, 0 failed, 6 skipped (3801 total).",
+    "PASS: Production build via node scripts/with-app-env.mjs ./node_modules/.bin/vite build and node scripts/copy-pglite-assets.mjs; .vercel/output/nitro.json generated and PGlite runtime copied to .vercel/output/functions/__server.func/_libs.",
+    "PASS: git diff --check before final staging.",
+    "PASS: npm run apex:guard on final staged changes; 14 engineering files exactly covered by the task record, 5 acceptance criteria and 9 verification entries.",
+    "PENDING: final staged diff review, commit, push verification and PR creation."
+  ],
+  "risks": "Build emits existing dependency MODULE_LEVEL_DIRECTIVE notices for bundled use-client modules; build succeeds. No deployment or merge is authorized. GitHub CI remains to be checked after PR creation.",
+  "state": "VERIFIED",
+  "nextAction": "Stage this corrected record, rerun APEX guard, review the exact staged diff, then commit/push and create PR without merge or deployment."
+}

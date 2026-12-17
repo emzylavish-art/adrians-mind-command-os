@@ -12,9 +12,9 @@ test("a muted live session does not claim the microphone is in use", () => {
 
 test("account change stops Speak capture and the banner uses the muted predicate", () => {
   const source = readFileSync(new URL("../../../components/mind/command-app.tsx", import.meta.url), "utf8");
-  const cleanup = source.slice(source.indexOf("turnOwner.current = null;"), source.indexOf("researchRunGuard.current.cancel();"));
+  const cleanup = source.slice(source.indexOf("function cleanupCommandSessionResources"), source.indexOf("function CommandSession"));
   assert.match(cleanup, /stopVoiceSession\(\)/);
-  assert.match(cleanup, /cancelDictationRef\.current\(false\)/);
-  assert.match(cleanup, /releaseTaskCapture\(taskStream\.current, taskRecorder\.current\)/);
+  assert.match(cleanup, /sessionCallbacks\.current\.cancelDictation\(false\)/);
+  assert.match(cleanup, /releaseTaskCapture\(resources\.taskStream\.current, resources\.taskRecorder\.current\)/);
   assert.match(source, /showGlobalMicrophoneBanner\(\{ taskRecording, dictating: dictation\.phase === "recording", voiceListening, voiceMuted \}\)/);
 });

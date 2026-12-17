@@ -28,8 +28,8 @@ import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
-import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES, MAX_CHAT_MESSAGE_TEXT_CHARS, LONG_TEXT_PASTE_THRESHOLD, captureAndStageLongTextPaste, exportStagedLongText } from "@/lib/mind/knowledge";
-import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
+import { retrieveProjectPassages, MAX_CHAT_MESSAGE_TEXT_CHARS, LONG_TEXT_PASTE_THRESHOLD, captureAndStageLongTextPaste, exportStagedLongText } from "@/lib/mind/knowledge";
+import { effectiveContextPolicy } from "@/lib/mind/memory/context-policy";
 import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
 import { loadMindCopy, readExecutionControl } from "@/lib/mind/server";
@@ -38,6 +38,7 @@ import { beginRecoverableVideo, pollRecoverableVideo } from "@/lib/mind/media/vi
 import { loadVideoSettings } from "@/lib/mind/media/video-settings";
 import type { VideoJob } from "@/lib/mind/media/video-jobs";
 import { resolveEditableImage, imageEditLineage, type EditableImage } from "@/lib/mind/media/image-reference";
+import type { GrokImagineModel } from "@/lib/mind/media/imagine-shared";
 import { loadImagePreparationQuality } from "@/lib/mind/media/image-metadata";
 import { accountSkillCatalog, collectAccountSkillApplications } from "@/lib/mind/skill-activation";
 import { retrieveAccountKnowledge, type KnowledgePassage } from "@/lib/mind/knowledge-index";
@@ -73,7 +74,7 @@ import { WorkspaceDialog as Overlay } from "./workspace-dialog";
 import type { NotionPage } from "@/lib/mind/notion";
 import { AccountPreferencesProvider, useAccountPreferences } from "./account-preferences-context";
 import { accountPreferenceKey } from "@/lib/mind/account-preferences";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import "./command-search.css";
 import "./command-voice-mode.css";
@@ -789,6 +790,46 @@ export function CommandApp() {
   return <AccountPreferencesProvider ownerId={account?.id ?? null}><SurfaceErrorBoundary key={JSON.stringify([account?.id, account?.sessionEpoch])} name="Workspace"><CommandSession account={account} accountPending={isPending} /></SurfaceErrorBoundary></AccountPreferencesProvider>;
 }
 
+function imaginePromptFromDraft(draft: string): string | undefined {
+  const commandPrompt = parseImagineCommand(draft);
+  return (commandPrompt !== null ? commandPrompt : draft.trim()) || undefined;
+}
+
+type RefCell<T> = { current: T };
+function cleanupCommandSessionResources(resources: {
+  turnOwner: RefCell<string | null>;
+  sessionCallbacks: RefCell<{ cancelDictation: (announce?: boolean) => void; stopVoiceSession: () => void; setFailure: (change: null) => void }>;
+  taskStream: RefCell<MediaStream | null>;
+  taskRecorder: RefCell<ReturnType<typeof createTaskRecorder>>;
+  setTaskRecording: (value: boolean) => void;
+  researchRunGuard: RefCell<ReturnType<typeof createResearchRunGuard>>;
+  turnGen: RefCell<number>;
+  turnAbort: RefCell<AbortController | null>;
+  turnInFlight: RefCell<boolean>;
+  cueQueue: RefCell<{ clear: () => void }>;
+  setPending: (value: null) => void;
+  setBusy: (value: boolean) => void;
+  setLiveText: (value: string) => void;
+  setTurnChat: (value: null) => void;
+}) {
+  resources.turnOwner.current = null;
+  resources.sessionCallbacks.current.cancelDictation(false);
+  resources.sessionCallbacks.current.stopVoiceSession();
+  resources.taskStream.current = releaseTaskCapture(resources.taskStream.current, resources.taskRecorder.current);
+  resources.setTaskRecording(false);
+  resources.researchRunGuard.current.cancel();
+  resources.turnGen.current++;
+  resources.turnAbort.current?.abort();
+  resources.turnAbort.current = null;
+  resources.turnInFlight.current = false;
+  resources.cueQueue.current.clear();
+  resources.setPending(null);
+  resources.setBusy(false);
+  resources.setLiveText("");
+  resources.setTurnChat(null);
+  resources.sessionCallbacks.current.setFailure(null);
+}
+
 function CommandSession({ account, accountPending }: { account: ReturnType<typeof useCurrentUserState>["user"]; accountPending: boolean }) {
   const preferenceStorage = useAccountPreferences();
   const profilePhoto = useAccountPhoto(account?.isDevFallback ? null : account?.id ?? null);
@@ -1070,7 +1111,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       desktop.removeEventListener("change", closeAtDesktop);
       document.removeEventListener("keydown", onDrawerKeyDown, true);
     };
-  }, [navOpen]);
+  }, [navOpen, setNavOpen]);
   const openNav = (event: ReactMouseEvent<HTMLButtonElement>) => {
     navTriggerRef.current = event.currentTarget;
     closeMenus();
@@ -1271,7 +1312,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const stageGenRef = useRef(0);
   const voiceActiveRef = useRef(false);
   const closeVoiceOverlayRef = useRef<() => void>(() => undefined);
-  const cancelDictationRef = useRef<(announce?: boolean) => void>(() => undefined);
+  const sessionCallbacksRef = useRef({
+    cancelDictation: (_announce?: boolean): void => undefined,
+    stopVoiceSession: (): void => undefined,
+    setFailure: (_change: RecoveryEntry | null | ((current: RecoveryEntry | null) => RecoveryEntry | null)): void => undefined,
+  });
   const turnGen = useRef(0);
   const turnInFlight = useRef(false);
   const deliverStoredUser = useRef(false);
@@ -1284,24 +1329,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [turnChat, setTurnChat] = useState<{ ownerId: string | null; chatId: string } | null>(null);
   const cueRef = useRef(new Map<string, QueueDispatch>());
   useEffect(() => {
-    return () => {
-      turnOwner.current = null;
-      cancelDictationRef.current(false);
-      stopVoiceSession();
-      taskStream.current = releaseTaskCapture(taskStream.current, taskRecorder.current);
-      setTaskRecording(false);
-      researchRunGuard.current.cancel();
-      turnGen.current++;
-      turnAbort.current?.abort();
-      turnAbort.current = null;
-      turnInFlight.current = false;
-      cueRef.current.clear();
-      setPending(null);
-      setBusy(false);
-      setLiveText("");
-      setTurnChat(null);
-      setFailure(null);
-    };
+    return () => cleanupCommandSessionResources({
+      turnOwner, sessionCallbacks: sessionCallbacksRef,
+      taskStream, taskRecorder, setTaskRecording, researchRunGuard, turnGen, turnAbort,
+      turnInFlight, cueQueue: cueRef, setPending, setBusy, setLiveText, setTurnChat,
+    });
   }, [draftOwner]);
   const imagineInFlight = useRef(false);
   const videoInFlight = useRef(false);
@@ -1340,6 +1372,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       return next ? upsertRecovery(rows, next) : active ? dismissRecovery(rows, active.auditId) : rows;
     });
   }
+  sessionCallbacksRef.current.setFailure = setFailure;
   const reportFailureRef = useRef<(message: string, action: string, target: string, retry: (() => void) | null) => void>(() => undefined);
   const [toolActivityScope, setToolActivityScope] = useState("");
   const [toolTimeline, setToolTimeline] = useState<ToolTimelineRow[]>([]);
@@ -1480,6 +1513,19 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [accountOpen, setAccountOpen] = chromeMenus.bind("account");
   const accountLabel = account?.isDevFallback ? "Local workspace" : account?.displayName || account?.primaryEmail || "Guest";
   const [bellOpen, setBellOpen] = chromeMenus.bind("notifications");
+  type ChromeMenu = "palette" | "surface" | "bell" | "account" | "controls" | "nav";
+  const closeMenus = useCallback((keep?: ChromeMenu) => {
+    if (keep !== "palette") setPaletteOpen(false);
+    if (keep !== "surface") setSurfaceMenu(false);
+    if (keep !== "bell") setBellOpen(false);
+    if (keep !== "account") setAccountOpen(false);
+    if (keep !== "controls") setControlsOpen(false);
+    if (keep !== "nav") setNavMoreOpen(false);
+    document.querySelectorAll("details.composer-more[open]").forEach((node) => node.removeAttribute("open"));
+    setContextOpen(false);
+    setToolsOpen(false);
+    setNavOpen(false);
+  }, [setPaletteOpen, setSurfaceMenu, setBellOpen, setAccountOpen, setControlsOpen, setNavMoreOpen, setContextOpen, setToolsOpen, setNavOpen]);
   useEffect(() => {
     if (window.location.hash !== "#alerts") return;
     window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
@@ -1546,7 +1592,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     const choice = readStoredVoiceChoice(storage);
     voiceChoiceRef.current = choice;
     setVoiceChoice(choice);
-  }, []);
+  }, [preferenceStorage]);
 
   useEffect(() => {
     if (!ready || typeof window === "undefined") return;
@@ -1653,12 +1699,12 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setActiveId(opened.chat.id);
     setView("chat");
     setNotice(`${agent.name} is open in Chat.`);
-  }, [ready, ws, setWs]);
+  }, [ready, ws, setWs, account?.id, preferenceStorage, router.history]);
 
   useEffect(() => {
     const storage = preferenceStorage;
     setComposerEffort(loadComposerEffort(storage));
-  }, []);
+  }, [preferenceStorage]);
 
   useEffect(() => {
     voiceModeRef.current = voiceMode;
@@ -1687,7 +1733,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [account?.id, preferenceStorage]);
 
   useEffect(() => {
     const devices = typeof navigator !== "undefined" ? navigator.mediaDevices : null;
@@ -1696,7 +1742,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       const session = voiceSession.current;
       if (!session?.isCapturing) return;
       // Mic unplugged / device change while listening — stop cleanly, no stuck Listening.
-      stopVoiceSession();
+      sessionCallbacksRef.current.stopVoiceSession();
       setError("The microphone changed or was removed. Voice capture stopped.");
       setNotice("The microphone changed or was removed. Voice capture stopped.");
     };
@@ -1765,7 +1811,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     } else {
       setNotice((current) => current === "That model is not connected. Nothing was sent. Another model was not substituted." ? null : current);
     }
-  }, [consultModules]);
+  }, [consultModules, preferenceStorage]);
 
   function toggleConsultHelper(id: string) {
     const next = consultHelpers.includes(id) ? consultHelpers.filter((value) => value !== id) : [...consultHelpers, id].slice(0, 8);
@@ -1876,7 +1922,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       voiceActiveRef.current = false;
       speakQueueRef.current.active = null;
       speakQueueRef.current.pending = null;
-      cancelDictationRef.current(false);
+      sessionCallbacksRef.current.cancelDictation(false);
       overlayOpenRef.current = false;
       setVoiceOverlayOpen(false);
       setOverlayPhase("idle");
@@ -1938,6 +1984,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [notionPages, setNotionPages] = useState<{ id: string; title: string; url: string }[]>([]);
   const [notionNote, setNotionNote] = useState<string | null>(null);
   const [mcpServers, setMcpServers] = useState<SavedMcpServer[]>([]);
+  const [imagineModel, setImagineModel] = useState<GrokImagineModel>("grok-imagine-image");
   const discovered = discoveredCapabilities({
     models: customAiProviders,
     mcp: mcpServers,
@@ -1974,7 +2021,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [skillNoteQuery, setSkillNoteQuery] = useState("");
   const [skillResult, setSkillResult] = useState<{ id: string; text: string; receipt: SkillReceipt } | null>(null);
   const [skillStorageError, setSkillStorageError] = useState("");
-  const visibleSkillCatalog = useMemo(() => accountSkillCatalog(preferenceStorage), [preferenceStorage, skillRefreshNonce]);
+  const visibleSkillCatalog = accountSkillCatalog(preferenceStorage);
   const visibleSkills = visibleSkillCatalog.filter((skill) => {
     const inGroup = skillBand === "device" ? skill.kind === "built-in" : skillBand === "installed" ? skill.kind === "installed" : skill.kind === "not-installed";
     return inGroup && `${skill.name} ${skill.description}`.toLocaleLowerCase().includes(skillQuery.trim().toLocaleLowerCase());
@@ -2023,7 +2070,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   currentFreeOnly.current = researchFreeOnly;
   useEffect(() => {
     if (!researchFreeOnly) return;
-    if (listenMintAbortRef.current || voiceSession.current) stopVoiceSession();
+    if (listenMintAbortRef.current || voiceSession.current) sessionCallbacksRef.current.stopVoiceSession();
     if (speakAbortRef.current) interruptSpeakPlayback();
   }, [researchFreeOnly]);
   const controlsModelLabel = effectiveProvider === "grok" ? grokModel ?? effectiveRoute.modelTier
@@ -2261,7 +2308,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       mcpMutationGeneration.current += 1;
       mcpMutationInFlight.current = false;
     };
-  }, [ready, setWs]);
+  }, [ready, setWs, preferenceStorage]);
 
   useEffect(() => {
     if (statusSignedIn !== true) return;
@@ -2297,7 +2344,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     } finally {
       setSelectionLoaded(true);
     }
-  }, []);
+  }, [preferenceStorage]);
 
   useEffect(() => {
     if (!selectionLoaded) return;
@@ -2307,7 +2354,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     } catch {
       /* a private browser can refuse storage */
     }
-  }, [selectionLoaded, providerChoice, modelTier, logicRoute, grokModel, failoverPolicy]);
+  }, [selectionLoaded, providerChoice, modelTier, logicRoute, grokModel, failoverPolicy, preferenceStorage]);
 
   useEffect(() => {
     const tick = () => setNow(new Date());
@@ -2317,7 +2364,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   }, []);
 
   useEffect(() => {
-    if (!ready || accountPending || !account) return;
+    if (!ready || accountPending || !account?.id) return;
     const step = () => {
       const current = wsRef.current;
       if (current.halted) return;
@@ -2364,7 +2411,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [speakMinimized]);
+  }, [speakMinimized, closeMenus, setNavOpen, setPaletteOpen]);
 
   useEffect(() => {
     const hold = createHoldToTalkController({
@@ -2486,7 +2533,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   };
 
   const paletteSkills = useMemo(() => accountSkillCatalog(preferenceStorage, enabledSkills), [preferenceStorage, enabledSkills]);
-  const buildPaletteIndex = useMemo(() => createPaletteIndexBuilder(), [draftOwner]);
+  const buildPaletteIndex = useMemo(() => createPaletteIndexBuilder(), []);
   const paletteChats = useMemo(() => ws.chats.map(chat => ({ ...chat, title: shownChatTitle(chat), humanCode: isIntelligenceThread(chat.customPersonality) })), [ws.chats]);
   const paletteSearchIndex = useMemo(() => buildPaletteIndex({
     projects: ws.projects, chats: paletteChats, memories: ws.memories, files: ws.files, agents: ws.agents, runs: ws.runs,
@@ -2498,21 +2545,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     const result = queryPaletteIndex(paletteSearchIndex, deferredQuery);
     return paletteFilter && paletteFilter !== "all" ? result.filter(hit => hit.view === paletteFilter) : result;
   }, [paletteOpen, paletteSearchIndex, deferredQuery, paletteFilter]);
-
-  type ChromeMenu = "palette" | "surface" | "bell" | "account" | "controls" | "nav";
-
-  function closeMenus(keep?: ChromeMenu) {
-    if (keep !== "palette") setPaletteOpen(false);
-    if (keep !== "surface") setSurfaceMenu(false);
-    if (keep !== "bell") setBellOpen(false);
-    if (keep !== "account") setAccountOpen(false);
-    if (keep !== "controls") setControlsOpen(false);
-    if (keep !== "nav") setNavMoreOpen(false);
-    document.querySelectorAll("details.composer-more[open]").forEach((node) => node.removeAttribute("open"));
-    setContextOpen(false);
-    setToolsOpen(false);
-    setNavOpen(false);
-  }
 
   function openPaletteHit(hit: (typeof hits)[number]) {
     setFocusRunId(hit.view === "runs" && hit.ref ? hit.ref : null);
@@ -4559,7 +4591,7 @@ ${message.content}`;
           "content-type": "application/json",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ prompt, operationId: imageOperationId, taskId: imageOperationId, projectId: chat.projectId, n: 1, freeOnly: currentFreeOnly.current }),
+        body: JSON.stringify({ prompt, model: imagineModel, operationId: imageOperationId, taskId: imageOperationId, projectId: chat.projectId, n: 1, freeOnly: currentFreeOnly.current }),
       });
       const payload = (await response.json()) as {
         ok?: boolean;
@@ -4746,7 +4778,7 @@ ${message.content}`;
           "content-type": "application/json",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ prompt, image: imageDataUrl, operationId: imagineEdit?.operationId, taskId: imagineEdit?.operationId, projectId: wsRef.current.chats.find((chat) => chat.id === targetChatId)?.projectId ?? null, mode: "edit", n: 1, freeOnly: currentFreeOnly.current }),
+        body: JSON.stringify({ prompt, model: imagineModel, image: imageDataUrl, operationId: imagineEdit?.operationId, taskId: imagineEdit?.operationId, projectId: wsRef.current.chats.find((chat) => chat.id === targetChatId)?.projectId ?? null, mode: "edit", n: 1, freeOnly: currentFreeOnly.current }),
       });
       const payload = (await response.json()) as {
         ok?: boolean;
@@ -5745,7 +5777,7 @@ ${message.content}`;
   }
 
   useEffect(() => () => {
-    if (voiceSession.current || listenMintAbortRef.current) stopVoiceSession();
+    if (voiceSession.current || listenMintAbortRef.current) sessionCallbacksRef.current.stopVoiceSession();
     serverDictationRef.current?.cancel();
     serverDictationRef.current = null;
     auxiliaryHistory.current = null;
@@ -5799,6 +5831,7 @@ ${message.content}`;
     bargeRef.current = createBargeInState();
     holdInterruptedRef.current = false;
   }
+  sessionCallbacksRef.current.stopVoiceSession = stopVoiceSession;
 
   function setVoiceMicMuted(desired: boolean) {
     if (!desired && speakAbortRef.current) interruptSpeakPlayback();
@@ -5813,7 +5846,7 @@ ${message.content}`;
   }
 
   useEffect(() => {
-    if (ws.halted) stopVoiceSession();
+    if (ws.halted) sessionCallbacksRef.current.stopVoiceSession();
   }, [ws.halted]);
 
   function toggleVoiceMute() {
@@ -6699,7 +6732,7 @@ ${message.content}`;
           ? { state: "Connected", detail: `${mcpServers.filter((server) => server.state === "connected").length} MCP server answered. Tools are only the ones it returned.` }
           : { state: "Not connected", detail: mcpServers.find((server) => server.error)?.error || "No MCP server has answered a handshake. Nothing is called." };
   closeVoiceOverlayRef.current = closeVoiceOverlay;
-  cancelDictationRef.current = cancelBrowserDictation;
+  sessionCallbacksRef.current.cancelDictation = cancelBrowserDictation;
   const shortcutHandler = useRef<(id: ShortcutAction, event: KeyboardEvent) => boolean>(() => false);
   shortcutHandler.current = (id, event) => {
     const elements = keyboardEventTargets(event).filter((node): node is Element => node instanceof Element);
@@ -8215,11 +8248,7 @@ ${message.content}`;
               onOpenCamera={() => setCameraOpen(true)}
               onOpenCloud={() => openCloudPicker()}
               driveConnected={driveConnected}
-              onImagine={() => {
-                const viaCmd = parseImagineCommand(draft);
-                const prompt = viaCmd !== null ? viaCmd : draft.trim();
-                void runImagine(prompt || undefined, active);
-              }}
+              onImagine={() => void runImagine(imaginePromptFromDraft(draft), active)} imagineModel={imagineModel} onImagineModelChange={setImagineModel}
               onEditImagine={openImagineEditor}
               onSaveImage={(src, alt) => saveImageToComposer(src, alt)}
               onDownloadImage={(src, alt) => downloadImageDataUrl(src, alt)}
@@ -8730,7 +8759,7 @@ ${message.content}`;
               {notice && <p className="voice-copy rounded-panel border border-line bg-surface px-3 py-2 text-sm text-muted">{presentVoiceCopy(notice)}</p>}
               <details className="intelligence-group">
                 <summary className="cursor-pointer text-sm font-semibold">API keys</summary>
-              <AiProviderConnections onChange={setCustomAiProviders} onUseModel={selectProviderInChat} />
+              <AiProviderConnections onChange={setCustomAiProviders} onUseModel={selectProviderInChat} selectedImageModel={imagineModel} onUseImageModel={setImagineModel} />
               </details>
               <details className="intelligence-group">
                 <summary className="cursor-pointer text-sm font-semibold">Provider routes</summary>
@@ -9465,7 +9494,7 @@ ${message.content}`;
                   <span className={`h-6 w-11 rounded-full ${failoverPolicy === "grok" ? "bg-accent-ink/30" : "bg-line"}`} />
                 </button>
               </div>
-                <AiProviderConnections onChange={setCustomAiProviders} onUseModel={selectProviderInChat} />
+                <AiProviderConnections onChange={setCustomAiProviders} onUseModel={selectProviderInChat} selectedImageModel={imagineModel} onUseImageModel={setImagineModel} />
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setSettingsPane("keys")}>Open Safe keys</button>
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setView("connected")}>Open connections</button>
               </div>}
@@ -10092,7 +10121,7 @@ function VoiceSettingsBlock({ onReset }: { onReset: () => void }) {
   useEffect(() => {
     const storage = preferenceStorage;
     setSettings(loadVoiceSettings(storage));
-  }, []);
+  }, [preferenceStorage]);
   function update(patch: Partial<VoiceSettings>) {
     setSettings((current) => {
       const next = { ...current, ...patch };
@@ -10165,10 +10194,3 @@ function VoiceSettingsBlock({ onReset }: { onReset: () => void }) {
     </div>
   );
 }
-
-
-
-
-
-
-
