@@ -12,7 +12,7 @@ import { dispatchContext, reserveDispatchAttempt, runSettledDispatch, type Reser
 import type { MonetaryDispatchContext } from "../financial-policy.ts";
 import { STT_MODEL } from "./stt.ts";
 import { OPENAI_STT_MODEL, OPENAI_TTS_MODEL } from "./provider-fallback.ts";
-import { decideFetchSite } from "../request-guard.ts";
+import { decideRequestIsolation } from "../request-guard.ts";
 import { readJsonObjectBody } from "../request-body.ts";
 import { mintRealtimeClientSecret } from "./client-secret.ts";
 import { resolveVoiceApiKey } from "./keys.ts";
@@ -57,14 +57,7 @@ async function defaultRequireUser(request: Request): Promise<string> {
 
 async function gate(request: Request, deps: VoiceHttpDeps): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
   if (request.method !== "POST") return { ok: false, response: json({ ok: false, error: "Method not allowed.", dispatched: false }, 405) };
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return { ok: false, response: json({ ok: false, error: "Forbidden: cross-site request blocked", dispatched: false }, 403) };
   }
   try {

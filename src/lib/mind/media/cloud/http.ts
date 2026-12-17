@@ -1,7 +1,7 @@
 import { readBearerToken } from "@/lib/auth/bearer";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
-import { decideFetchSite } from "@/lib/mind/request-guard";
+import { decideRequestIsolation } from "@/lib/mind/request-guard";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 import {
   allCloudConnectionStatusesPersistent,
@@ -27,14 +27,7 @@ async function userIdFrom(request: Request): Promise<string> {
 }
 
 function guardSite(request: Request): Response | null {
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return json({ ok: false, error: "Forbidden: cross-site request blocked" }, 403);
   }
   return null;

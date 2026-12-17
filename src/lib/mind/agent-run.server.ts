@@ -14,7 +14,7 @@ import { AGENT_TIMEOUT_REPLY, agentRunTimeoutMs, boundAbortSignal, isTimeoutAbor
 import { guardMindEnv, resolveMindProjectConfig } from "./isolation";
 import { AGENT_RATE_LIMIT_REPLY, jsonRateLimited } from "./limits";
 import { consumeSharedMindRateLimit } from "./rate-limit.server.ts";
-import { decideFetchSite } from "./request-guard";
+import { decideRequestIsolation } from "./request-guard";
 import { sanitizeAttachments } from "./media/index.ts";
 import { resolveXaiInferenceApiKey } from "./xai-adapter";
 import { parseModelTierField, readJsonObjectBody } from "./request-body";
@@ -38,14 +38,7 @@ function json(body: unknown, status = 200) {
 
 export async function handleAgentRun(request: Request): Promise<Response> {
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed.", log: [] }, 405);
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return json({ ok: false, error: "Forbidden: cross-site request blocked", log: [] }, 403);
   }
   let userId: string;

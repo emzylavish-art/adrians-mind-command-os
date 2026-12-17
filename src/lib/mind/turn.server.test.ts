@@ -6,7 +6,7 @@ import ts from "typescript";
 import { readBearerToken } from "../auth/bearer.ts";
 import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { readJsonObjectBody } from "./request-body.ts";
-import { decideFetchSite } from "./request-guard.ts";
+import { decideRequestIsolation } from "./request-guard.ts";
 import { turnErrorCode } from "./turn-error.ts";
 
 const source = readFileSync(new URL("./turn.server.ts", import.meta.url), "utf8");
@@ -29,7 +29,7 @@ test("handleMindTurn rejects unsupported methods, cross-site requests, and unaut
   const exported: { handleMindTurn?: (request: Request) => Promise<Response> } = {};
   runInNewContext(executable, {
     exports: exported, Response, Error, Request, URL, Date, crypto,
-    readBearerToken, sessionErrorStatus, decideFetchSite, readJsonObjectBody, turnErrorCode,
+    readBearerToken, sessionErrorStatus, decideRequestIsolation, readJsonObjectBody, turnErrorCode,
     requireUserId: async () => { throw new Error("Unauthorized"); },
   });
 
@@ -43,6 +43,12 @@ test("handleMindTurn rejects unsupported methods, cross-site requests, and unaut
     headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" },
   }));
   assert.equal(r403.status, 403);
+
+  const r403OriginOnly = await exported.handleMindTurn!(new Request("https://app.example/api/mind/turn", {
+    method: "POST",
+    headers: { origin: "https://evil.example" },
+  }));
+  assert.equal(r403OriginOnly.status, 403);
 
   const r401 = await exported.handleMindTurn!(new Request("https://app.example/api/mind/turn", { method: "POST" }));
   assert.equal(r401.status, 401);

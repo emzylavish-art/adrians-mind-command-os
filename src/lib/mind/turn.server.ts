@@ -49,7 +49,7 @@ import { ensureLocalCapabilityFile, runLocalCommand } from "./local-capabilities
 import path from "node:path";
 import { relayModelStream } from "./relay";
 import { boundAbortSignal, chatTurnTimeoutMs } from "./turn-timeouts";
-import { decideFetchSite } from "./request-guard";
+import { decideRequestIsolation } from "./request-guard";
 import { parseModeInstruction } from "./mode-instructions.ts";
 import { parseModelTierField, readJsonObjectBody } from "./request-body";
 import { readModelPayload, reportedModel } from "./stream";
@@ -364,14 +364,7 @@ async function handleLogicTurn(userId: string, data: TurnBody, route: LogicRoute
 
 export async function handleMindTurn(request: Request): Promise<Response> {
   if (request.method !== "POST" && request.method !== "GET") return json({ ok: false, error: "Method not allowed." }, 405);
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return json({ ok: false, error: "Forbidden: cross-site request blocked", code: "forbidden_cross_site" }, 403);
   }
   let userId: string;

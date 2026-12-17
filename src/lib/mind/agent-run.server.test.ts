@@ -6,7 +6,7 @@ import ts from "typescript";
 import { readBearerToken } from "../auth/bearer.ts";
 import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { parseModelTierField, readJsonObjectBody } from "./request-body.ts";
-import { decideFetchSite } from "./request-guard.ts";
+import { decideRequestIsolation } from "./request-guard.ts";
 
 const source = readFileSync(new URL("./agent-run.server.ts", import.meta.url), "utf8");
 const ast = ts.createSourceFile("agent-run.server.ts", source, ts.ScriptTarget.Latest, true);
@@ -21,7 +21,7 @@ function makeHandler(overrides: Record<string, unknown> = {}) {
   const exported: { handleAgentRun?: (request: Request) => Promise<Response> } = {};
   runInNewContext(executable, {
     exports: exported, Response, Error, Request, Array, Object, String, Number,
-    readBearerToken, sessionErrorStatus, decideFetchSite, readJsonObjectBody, parseModelTierField,
+    readBearerToken, sessionErrorStatus, decideRequestIsolation, readJsonObjectBody, parseModelTierField,
     requireUserId: async () => "owner-1",
     parseCustomProviderChoice: () => ({ ok: false, error: "Invalid custom provider." }),
     nativeReadRequest: () => null,
@@ -45,6 +45,12 @@ test("handleAgentRun enforces POST, cross-site guard, 401, expectedOwnerId misma
     headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" },
   }));
   assert.equal(r403.status, 403);
+
+  const r403OriginOnly = await handler(new Request("https://app.example/api/mind/agent", {
+    method: "POST",
+    headers: { origin: "https://evil.example" },
+  }));
+  assert.equal(r403OriginOnly.status, 403);
 
   const unauth = makeHandler({
     requireUserId: async () => { throw Object.assign(new Error("Unauthorized"), { status: 401 }); },
