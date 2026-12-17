@@ -444,3 +444,11 @@ describe("H33 Notion connector classifyHonestFailure", () => {
     assert.match(failureBannerMountHint(), /user_stopped/);
   });
 });
+
+describe("circuit pause copy honesty", () => {
+  it("classifies a paused integration as rate_limited rather than a silent failure", () => {
+    const paused = "openai is paused after repeated upstream failures. Nothing was sent. Try again explicitly after 2026-12-17T12:05:00.000Z.";
+    assert.equal(classifyHonestFailure(paused), "rate_limited");
+    assert.equal(shouldShowFailureBanner(paused), true);
+  });
+});
