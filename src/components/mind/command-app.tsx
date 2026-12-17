@@ -3240,6 +3240,7 @@ const controlsPopoverAnchor = useCallback(() => {
     setBusy(true);
     setError(null);
     setToolResultStatus("running");
+    const previousFailure = failure;
     try {
       const result = await mcpCommand({ data: { text, confirmed, approvalServerId, approvalId } });
       if (turnOwner.current !== draftOwner) return;
@@ -3279,18 +3280,18 @@ const controlsPopoverAnchor = useCallback(() => {
       const reply = [result.error, result.text].filter(Boolean).join("\n") || "MCP returned nothing.";
       const status = result.ok ? "ok" : "error";
       setToolResultStatus(status);
-      const toolFailure = mcpToolFailure({
+      const failure = mcpToolFailure({
         ok: result.ok,
         status,
         text: result.text,
         error: result.error,
         needsConfirmation: result.needsConfirmation,
       });
-      if (toolFailure) {
-        reportFailure(toolFailure.message, toolFailure.kind, toolFailure.target, () => {
+      if (failure) {
+        reportFailure(failure.message, failure.kind, failure.target, () => {
           void askMcp(chat, text, false);
         });
-      } else if (result.ok) setPendingFailures(rows => resolveToolRecovery(rows, failure, chat.id));
+      } else if (result.ok) setPendingFailures(rows => resolveToolRecovery(rows, previousFailure, chat.id));
       recordToolTurn(chat, text, `[${status}] ${reply}`, undefined, { tool: "mcp", ok: result.ok, action: "chat" });
       return reply;
     } catch {
