@@ -258,6 +258,12 @@ export function createNexusArt(){
    const ringOpacityScale=quietSpatial?QUIET_COSMOS_STYLE.backgroundRingOpacityScale:1;
    const haloDisc=new T.Mesh(new T.RingGeometry(radius*.66,radius*1.44,72),new T.MeshBasicMaterial({color:0x4f46e5,transparent:true,opacity:.045*ringOpacityScale,side:T.DoubleSide,depthWrite:false}));haloDisc.scale.y=.82;haloDisc.position.z=-19;group.add(haloDisc);
    const horizonRim=new T.Mesh(new T.RingGeometry(radius*1.44,radius*1.58,96),new T.MeshBasicMaterial({color:0x67e8f9,transparent:true,opacity:.055*ringOpacityScale,blending:T.AdditiveBlending,side:T.DoubleSide,depthWrite:false}));horizonRim.scale.y=.82;horizonRim.position.z=-18;group.add(horizonRim);
+   if(quietSpatial){
+    // A restrained green-teal center haze evokes the reference's lit star cluster
+    // without restoring its broad nebula wash or affecting other formations.
+    const centerGlow=new T.Sprite(new T.SpriteMaterial({map:glow,color:QUIET_COSMOS_STYLE.centerGlowColor,transparent:true,opacity:QUIET_COSMOS_STYLE.centerGlowOpacity,blending:T.AdditiveBlending,depthWrite:false}));
+    centerGlow.scale.set(QUIET_COSMOS_STYLE.centerGlowScale,QUIET_COSMOS_STYLE.centerGlowScale*QUIET_COSMOS_STYLE.centerGlowAspect,1);centerGlow.position.z=QUIET_COSMOS_STYLE.centerGlowDepth;centerGlow.renderOrder=-1;group.add(centerGlow);
+   }
    const nearPoints:number[]=[];const farPoints:number[]=[];const random=rand(913);
    const nearCount=quietSpatial?180:300,farCount=quietSpatial?100:180;
    for(let i=0;i<nearCount;i++){const a=random()*Math.PI*2,r=cosmosNearPointRadius(random(),quietSpatial);nearPoints.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
