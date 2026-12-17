@@ -9,6 +9,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { bloomTier,createTunedBloomPass,type TunedBloomHandle } from "./postfx";
 import { createSpatialDust,type SpatialDustHandle } from "./spatial-graph/spatial-dust";
+import { createSpatialBrain,type SpatialBrainHandle } from "./spatial-graph/spatial-brain";
 import { createSpatialCity,type SpatialCityHandle } from "./spatial-graph/spatial-city";
 import type * as Three from "three";
 import type { OrbitControls as Orbit } from "three/examples/jsm/controls/OrbitControls.js";
@@ -39,7 +40,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
  const latest=useRef(view);latest.current=view;enter.current=onEnter;preview.current=onPreview;orbitRef.current=orbit;panRef.current=pan;autoRef.current=autoRotate;focusRef.current=focusId??null;
  const spatialRef=useRef(true),shapeRef=useRef<SpatialShape>("cosmos"),paramsRef=useRef<SpatialParams>(DEFAULT_SPATIAL_PARAMS),morphState=useRef<(busy:boolean)=>void>(()=>{});
  spatialRef.current=spatial;shapeRef.current=shape;paramsRef.current=params;morphState.current=setMorphing;
- const labels=useRef(new Map<string,HTMLElement>());
+ const labels=useRef(new Map<string,HTMLElement>()),labelsBox=useRef<HTMLDivElement|null>(null);
  const layoutCache=useRef(new Map<string,{ids:string;positions:Map<string,Vector>}>());
  const controller=useRef<{paint:(v:View)=>void;reset:()=>void;zoom:(factor:number)=>void;enter:(id:string)=>void;setOrbit:(enabled:boolean,pan:boolean)=>void;setPreset:(next:CameraPreset)=>void;pose:()=>{position:Vector;target:Vector}|null;hover:(id:string|null)=>void}|null>(null);
  useEffect(()=>{if(worldSeen.current!==world){worldSeen.current=world;setPage(0);setHover("");}},[world]);
@@ -51,7 +52,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
   let disposed=false,failed=false,renderer:Three.WebGLRenderer|null=null,controls:Orbit|null=null,scene3:Three.Scene|null=null,camera:Three.PerspectiveCamera|null=null;
   let observer:ResizeObserver|null=null,frame=0,enterTimer:ReturnType<typeof setTimeout>|null=null,previousKey="",preSavedKey="",dirty=true,lastDraw=0;
   let art:Art|null=null,environment:{group:Three.Group;dispose:()=>void}|null=null,environmentKey="";
-  let composer:EffectComposer|null=null,bloomPass:TunedBloomHandle|null=null,dust:SpatialDustHandle|null=null,city:SpatialCityHandle|null=null,dustSig="",citySig="";
+  let composer:EffectComposer|null=null,bloomPass:TunedBloomHandle|null=null,dust:SpatialDustHandle|null=null,city:SpatialCityHandle|null=null,brain:SpatialBrainHandle|null=null,dustSig="",citySig="";
   const scratch=new Map<string,Vector>();
   const nodes=new Map<string,SceneNode>();let edges:Three.Group|null=null,motions:MotionLink[]=[];
   let edgeSignature="",hoverId="",tween:{from:Three.Vector3;to:Three.Vector3;fromTarget:Three.Vector3;toTarget:Three.Vector3;start:number;duration:number}|null=null,interacting=false,lastFrame=0;
@@ -82,7 +83,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    cleanEdges();for(const item of nodes.values()){scene3?.remove(item.mesh);item.dispose();}nodes.clear();
    if(environment){scene3?.remove(environment.group);environment.dispose();environment=null;}controls?.dispose();controls=null;art?.dispose();art=null;
    bloomPass?.dispose();bloomPass=null;try{composer?.dispose?.();}catch{/* composer without dispose */}composer=null;
-   dust?.dispose();dust=null;city?.dispose();city=null;dustSig="";citySig="";
+   dust?.dispose();dust=null;city?.dispose();city=null;brain?.dispose();brain=null;dustSig="";citySig="";
    try{renderer?.dispose();}catch{/* context lost */}renderer=null;scene3=null;camera=null;controller.current=null;rebuildNow=null;frameNow=null;mount.replaceChildren();
   };
   const lost=(event:Event)=>{event.preventDefault();if(disposed||failed)return;failed=true;cleanup();setStatus("unavailable");};
@@ -98,7 +99,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    orbitControl.target.set(0,0,0);perspective.position.set(0,0,350);orbitControl.update();
    /* Reference-grade glow: tuned bloom when motion/health allows, plain
     * render otherwise (reduced motion and weak tiers degrade gracefully). */
-   dust=createSpatialDust(worldScene);city=createSpatialCity(worldScene);
+   dust=createSpatialDust(worldScene);city=createSpatialCity(worldScene);brain=createSpatialBrain(worldScene);
    const rebuildPostfx=()=>{
     bloomPass?.dispose();bloomPass=null;try{composer?.dispose?.();}catch{/* composer without dispose */}composer=null;
     if(reduced())return;
@@ -187,6 +188,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
      const spatialOn=spatialRef.current;
      dust.sync(scratch,tSecs,0.55+paramsRef.current.size*0.9,spatialOn);
      city.sync(scratch,tSecs,1+paramsRef.current.stardust*2,spatialOn&&shapeRef.current==="city");
+    brain?.sync(scratch,spatialOn&&shapeRef.current==="brain");
      if(spatialOn&&!reduced())dirty=true;
     }
     if((dirty||moving||movingLinks)&&now-lastDraw>=step){if(composer&&spatialRef.current)composer.render();else gl.render(worldScene,perspective);projectLabels();mount.dataset.geometryCount=String(nodes.size);mount.dataset.cameraTarget=orbitControl.target.toArray().map(v=>v.toFixed(3)).join(",");mount.dataset.cameraPosition=perspective.position.toArray().map(v=>v.toFixed(3)).join(",");dirty=false;lastDraw=now;}
@@ -316,7 +318,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     const wantDust=spatialOn?nodesSig:"",wantCity=spatialOn&&shapeRef.current==="city"?nodesSig:"";
     if(wantDust!==dustSig){dustSig=wantDust;if(dust&&wantDust)dust.rebuild(v.scene.nodes.map(n=>({id:n.id,color:n.color})));}
     if(wantCity!==citySig){citySig=wantCity;if(city&&wantCity)city.rebuild(v.scene.nodes.map(n=>({id:n.id,color:n.color})));}
-    mount.dataset.spatialArt=spatialOn?(shapeRef.current==="city"?"dust+city":"dust"):"off";
+    mount.dataset.spatialArt=spatialOn?(shapeRef.current==="city"?"dust+city":shapeRef.current==="brain"?"dust+brain":"dust"):"off";
     const environmentRadius=Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,v.world==="nexus"?n.mesh.position.y:n.mesh.position.z)));
     const envKey=v.key+"#"+Math.round(environmentRadius/5)+"#"+v.scene.nodes[0].color;
     if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],environmentRadius);worldScene.add(environment.group);environmentKey=envKey;}
@@ -344,7 +346,25 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
  },[retry,viewPositions]);
  useEffect(()=>{controller.current?.paint(view);},[view,focusId,shape,params,spatial]);
  // Labels mount after WebGL ready. A repaint makes the first projected targets visible.
- useEffect(()=>{if(status==="ready")controller.current?.paint(latest.current);},[status]);
+  useEffect(()=>{if(status==="ready")controller.current?.paint(latest.current);},[status]);
+  /* Native bridge: React's synthetic pointerenter can be skipped when the
+     pointer arrives from the WebGL canvas (event-order quirk) — a bubbling
+     pointerover on the labels box dims the neighbourhood no matter where
+     the cursor came from. React's own handlers stay (idempotent). */
+  useEffect(()=>{
+   const el=labelsBox.current;if(!el)return;
+   const over=(e:PointerEvent)=>{
+    if(e.pointerType==="touch")return;
+    const btn=(e.target as HTMLElement).closest<HTMLElement>("[data-testid^='nexus-spatial-node-']");
+    if(!btn)return;
+    const id=(btn.getAttribute("data-testid")??"").slice("nexus-spatial-node-".length);
+    if(!id)return;
+    preview.current?.(id);
+    controller.current?.hover(id);
+   };
+   el.addEventListener("pointerover",over);
+   return()=>el.removeEventListener("pointerover",over);
+  },[status]);
  useEffect(()=>{
   if(status!=="ready")return;
   const onKey=(e:KeyboardEvent)=>{
@@ -429,7 +449,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     />}
     <span className="nexus-reticle-bl" aria-hidden="true"/>
     <span className="nexus-reticle-br" aria-hidden="true"/>
-    {status==="ready"&&<div className="nexus-spatial-labels">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={"Enter "+n.name+" · "+stateLabels[n.state]} onFocus={()=>{preview.current?.(n.id);controller.current?.hover(n.id);}} onBlur={()=>controller.current?.hover(null)} onPointerEnter={e=>{if(e.pointerType!=="touch"){preview.current?.(n.id);controller.current?.hover(n.id);}}} onPointerLeave={()=>controller.current?.hover(null)} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
+    {status==="ready"&&<div className="nexus-spatial-labels" ref={labelsBox}>{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={"Enter "+n.name+" · "+stateLabels[n.state]} onFocus={()=>{preview.current?.(n.id);controller.current?.hover(n.id);}} onBlur={()=>controller.current?.hover(null)} onPointerEnter={e=>{if(e.pointerType!=="touch"){preview.current?.(n.id);controller.current?.hover(n.id);}}} onPointerLeave={()=>controller.current?.hover(null)} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
     {status!=="ready"&&<div className="nexus-scene-message" role="status">{status==="loading"?"Opening 3D space…":"3D graphics unavailable. All worlds and controls remain accessible below."}{status==="unavailable"&&<button type="button" onClick={()=>setRetry(n=>n+1)}>Retry 3D</button>}</div>}
    </div>
    <div className="nexus-scene-bottom">

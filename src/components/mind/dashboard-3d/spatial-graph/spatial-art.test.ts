@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { continentSeeds, dustPerNode, DUST_INSTANCE_MAX, type DustNodeInput } from "./spatial-dust.ts";
 import { cityTrailSeeds, trailPerNode, TRAIL_MAX, type CityNodeInput } from "./spatial-city.ts";
+import { brainFiberCurves, FIBER_PALETTE } from "./spatial-brain.ts";
 
 const dustNodes: DustNodeInput[] = [
   { id: "nexus", color: "#8b5cf6" },
@@ -37,6 +38,28 @@ describe("spatial dust continents", () => {
   it("never exceeds the instance hard cap", () => {
     const many = Array.from({ length: 80 }, (_, i) => ({ id: `n${i}`, color: "#fff" }));
     assert.ok(continentSeeds(many, 140, 1).length <= DUST_INSTANCE_MAX);
+  });
+});
+
+describe("brain fiber tracts", () => {
+  it("tracts are deterministic, bounded and palette-coloured", () => {
+    const a = brainFiberCurves(30, 21);
+    const b = brainFiberCurves(30, 21);
+    assert.deepEqual(a, b, "same seed must reproduce the tract bundle");
+    assert.equal(a.length, 30);
+    assert.equal(a.filter((f) => f.kind === "stem").length, 4, "brainstem column is four tracts");
+    const palette = new Set<string>(FIBER_PALETTE);
+    for (const f of a) {
+      assert.ok(palette.has(f.color), "colour must come from the fiber palette");
+      assert.ok(f.radius > 0, "tubes need a positive radius");
+      assert.ok(f.points.length >= 4, "every tract needs control points");
+      for (const p of f.points) {
+        assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
+        assert.ok(Math.abs(p.x) <= 1.05 && Math.abs(p.y) <= 1.1 && Math.abs(p.z) <= 0.95, "unit-space envelope");
+      }
+    }
+    const other = brainFiberCurves(30, 22);
+    assert.notDeepEqual(a, other, "different seeds must differ");
   });
 });
 

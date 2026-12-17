@@ -107,8 +107,13 @@ describe("Canvas spatial wiring", () => {
     assert.match(canvas, /if\(composer&&spatialRef\.current\)composer\.render\(\)/);
     assert.match(canvas, /createSpatialDust/);
     assert.match(canvas, /createSpatialCity/);
+    assert.match(canvas, /createSpatialBrain/);
+    assert.match(canvas, /brain\?\.sync\(/);
     assert.match(canvas, /dust\.sync\(/);
     assert.match(canvas, /city\.sync\(/);
+    assert.match(canvas, /dust\+brain/);
+    assert.match(canvas, /labelsBox\.current/);
+    assert.match(canvas, /el\.addEventListener\("pointerover",over\)/);
     assert.match(canvas, /dataset\.spatialArt/);
     assert.match(canvas, /rebuildPostfx\(\)/);
   });
