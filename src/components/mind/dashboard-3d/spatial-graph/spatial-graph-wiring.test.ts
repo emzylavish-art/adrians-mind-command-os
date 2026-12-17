@@ -10,6 +10,7 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const hud = read("./spatial-graph-hud.tsx");
 const canvas = read("../nexus-canvas.tsx");
 const treeModel = read("./spatial-tree.ts");
+const dashboardCss = read("../nexus.css");
 
 describe("Spatial Graph HUD", () => {
   it("imports its stylesheet", () => {
@@ -63,6 +64,15 @@ describe("Canvas spatial wiring", () => {
     assert.match(canvas, /<SpatialGraphHud/);
     assert.match(canvas, /data-testid="sg-toggle"/);
     assert.match(canvas, /aria-pressed=\{spatial\}/);
+  });
+
+  it("matches the reference's quiet spatial labels without shrinking phone hit targets", () => {
+    assert.match(canvas, /data-spatial-active=\{spatial \? "true" : "false"\}/);
+    assert.match(canvas, /aria-label=\{n\.name\+" "\+\(n\.count!==undefined\?n\.count\+" records":stateLabels\[n\.state\]\)\}/);
+    assert.match(dashboardCss, /\.nexus-root\[data-world=nexus\] \.nexus-stage\[data-spatial-active=true\] \.nexus-node-label/);
+    assert.match(dashboardCss, /font-size: 9px/);
+    assert.match(dashboardCss, /background: transparent/);
+    assert.match(dashboardCss, /min-height: 44px/);
   });
 
   it("routes keys through the tested recognizer and the palette guard", () => {
