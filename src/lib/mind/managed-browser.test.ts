@@ -121,3 +121,60 @@ test("preserves the previous worker's receipts while leaving unfinished sessions
   assert.equal(copied.phase, "uncertain");
   assert.equal(copied.receipts[0].action, "takeover");
 });
+
+test("pauses a failing browser worker after repeated failures while still allowing recover and stop", async t => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const calls: string[] = [];
+  let failTakeover = true;
+  const worker = async (_id: string, input: BrowserInput) => {
+    calls.push(input.action);
+    if (input.action === "takeover" && failTakeover) throw new Error("worker timeout");
+    const phase = input.action === "stop" ? "closed" : input.action === "takeover" ? "manual" : "managed";
+    return { phase, frame: { image: "/9j/AAAA", path: "/" } } as const;
+  };
+  const options = { origins: new Set(["https://fixture.example"]), worker, localHalt: async () => "off" as const, circuits };
+  const id = randomUUID();
+  const request = (action: string, fields: object = {}) => managedBrowserRequest(sql, "circuit-owner", { id, action, ...fields }, options);
+  const state = (reply: Awaited<ReturnType<typeof request>>) => (reply.body as { session: ManagedBrowserSession }).session;
+
+  const started = state(await request("start", { target: "https://fixture.example", approved: true }));
+  assert.equal(started.phase, "managed");
+
+  const takeoverFailed = state(await request("takeover", { revision: started.revision }));
+  assert.equal(takeoverFailed.phase, "uncertain");
+  assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.consecutiveFailures, 1);
+
+  // recover is exempt from the breaker and does not reset its failure count.
+  const recovered = state(await request("recover", { revision: takeoverFailed.revision }));
+  assert.equal(recovered.phase, "managed");
+  assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.consecutiveFailures, 1);
+
+  const takeoverFailedAgain = state(await request("takeover", { revision: recovered.revision }));
+  assert.equal(takeoverFailedAgain.phase, "uncertain");
+  assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.state, "open");
+
+  const callsBeforePause = calls.length;
+  const paused = await request("takeover", { revision: takeoverFailedAgain.revision });
+  assert.equal(paused.status, 503);
+  assert.match(String((paused.body as { error?: string }).error), /paused after repeated upstream failures/);
+  assert.equal(calls.length, callsBeforePause, "an open circuit does not contact the worker");
+
+  // recover stays available so the owner can always reconcile the stuck session.
+  const afterPause = state(await request("recover", { revision: takeoverFailedAgain.revision }));
+  assert.equal(afterPause.phase, "managed");
+
+  // After the cooldown the circuit admits a trial and a healthy reply closes it.
+  clock += 6_000;
+  failTakeover = false;
+  const recoveredWorker = state(await request("takeover", { revision: afterPause.revision }));
+  assert.equal(recoveredWorker.phase, "manual");
+  assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.state, "closed");
+});

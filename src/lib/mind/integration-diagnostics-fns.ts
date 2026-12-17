@@ -76,6 +76,8 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       const snapshot = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":mcp:" + server.id);
       if (snapshot) integrationCircuits["mcp:" + server.id] = { state: snapshot.state, openUntil: snapshot.openUntil };
     }
+    const browserCircuit = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":browser:worker");
+    if (browserCircuit) integrationCircuits["browser:managed"] = { state: browserCircuit.state, openUntil: browserCircuit.openUntil };
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
       provider,

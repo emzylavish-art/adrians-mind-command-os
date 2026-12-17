@@ -324,11 +324,15 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
   const browser = browserEvidence(input.browser);
   if (browser) evidence["browser:managed"] = browser;
   if (input.browser) {
+    const browserCircuit = input.integrationCircuits?.["browser:managed"];
+    const browserPaused = Boolean(browserCircuit && browserCircuit.state === "open"
+      && (!browserCircuit.openUntil || !Number.isFinite(Date.parse(browserCircuit.openUntil)) || Date.parse(browserCircuit.openUntil) > now));
     const blocked = !input.browser.workerConfigured ? "not_configured"
-      : input.browser.reachable === false ? "unreachable"
-        : input.browser.reachable !== true ? "unverified"
-          : !input.browser.allowedActions.length ? "no_allowed_actions"
-            : input.browser.allowedOrigins && !input.browser.allowedOrigins.length ? "no_allowed_origins" : null;
+      : browserPaused ? "circuit_open"
+        : input.browser.reachable === false ? "unreachable"
+          : input.browser.reachable !== true ? "unverified"
+            : !input.browser.allowedActions.length ? "no_allowed_actions"
+              : input.browser.allowedOrigins && !input.browser.allowedOrigins.length ? "no_allowed_origins" : null;
     capabilities.push({
       id: "browser:managed",
       label: "Managed local browser",

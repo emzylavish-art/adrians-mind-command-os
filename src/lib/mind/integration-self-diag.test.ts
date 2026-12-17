@@ -402,3 +402,26 @@ describe("openclaw tri-state configuration", () => {
     assert.equal(live.capabilities.find((item) => item.id === "openclaw:local-bridge")!.usable, true);
   });
 });
+
+describe("browser worker circuit evidence", () => {
+  it("marks a paused browser worker as circuit_open and lets an elapsed cooldown through", () => {
+    const input = {
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: ["follow"], allowedOrigins: ["https://example.test"] },
+    };
+    const open = buildSelfDiagnosticReport({ ...input, integrationCircuits: { "browser:managed": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = open.capabilities.find((item) => item.id === "browser:managed")!;
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+
+    const elapsed = buildSelfDiagnosticReport({ ...input, integrationCircuits: { "browser:managed": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, null);
+
+    const unconfigured = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: false, allowedActions: [], allowedOrigins: [] },
+      integrationCircuits: { "browser:managed": { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    assert.equal(unconfigured.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, "not_configured");
+  });
+});
