@@ -1,0 +1,351 @@
+/**
+ * Integration self-diagnostics and unified capability discovery.
+ *
+ * Pure composition over the existing integration modules. It reads their
+ * evidence shapes, performs NO network calls and NO writes, and produces one
+ * unified view of:
+ *   - capabilities the owner can currently reach (OAuth connectors, saved
+ *     model providers, MCP servers/tools, the managed browser, the local bridge), and
+ *   - the evidence-based health register row for each one.
+ *
+ * A saved authorization is not a successful operation. Missing evidence stays
+ * "unknown"; nothing here promotes a connection because an adapter exists.
+ */
+
+import { CONNECTOR_DISPLAY_NAMES, CONNECTOR_IDS, type ConnectorId } from "./connectors/store.ts";
+import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrationEvidence, type IntegrationEvidenceInput, type IntegrationHealthRegister } from "./integration-health-register.ts";
+
+export type CapabilitySurface = {
+  id: string;
+  label: string;
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter";
+  /** True only when the evidence for this surface says it may be invoked now. */
+  usable: boolean;
+  /** Machine-readable reason the surface is not usable, if any. */
+  blockedReason: string | null;
+  /** Highest proven health level from the register, if the surface is catalogued there. */
+  health: string | null;
+  /** Next unproven health level, if any. */
+  nextEvidence: string | null;
+};
+
+export type ConnectorSelfDiagnostic = {
+  connector: ConnectorId;
+  label: string;
+  /** Existing OAuth status payload shape (state/detail/authorization/recovery). */
+  status: {
+    state: string;
+    detail?: string;
+    authorization?: "saved" | "expired";
+    recovery?: { status: string } | null;
+  } | null;
+  /** Optional provider-verified evidence supplied by the caller (e.g. a successful identity check). */
+  authenticated?: boolean | null;
+  /** Optional explicit test evidence supplied by the caller. */
+  tested?: boolean | null;
+  /** Optional recent bounded operation evidence supplied by the caller. */
+  operational?: { succeeded: boolean; at?: string | null } | null;
+};
+
+export type ModelProviderSelfDiagnostic = {
+  id: string;
+  label: string;
+  configured: boolean | null;
+  /** True when the provider's last recorded inference succeeded. */
+  inferenceVerified?: boolean | null;
+  /** ISO timestamp of the last recorded successful inference. */
+  verifiedAt?: string | null;
+  /** Current restriction from provider-lifecycle (credentials_rejected, billing_required, rate_limited, ...). */
+  restriction?: string | null;
+  retryAt?: string | null;
+};
+
+export type McpSelfDiagnostic = {
+  id: string;
+  label: string;
+  kind: "http" | "command" | "builtin";
+  enabled: boolean;
+  /** True when the server answered a prior bounded check. */
+  reachable?: boolean | null;
+  toolCount?: number | null;
+  error?: string | null;
+};
+
+export type BrowserSelfDiagnostic = {
+  /** True when a managed browser worker is configured server-side. */
+  workerConfigured: boolean;
+  /** True when the worker answered a bounded check. */
+  reachable?: boolean | null;
+  /** True when a bounded read-only operation succeeded recently. */
+  readOnlySucceeded?: { at?: string | null } | null;
+  /** Permissions currently allowed in this environment. */
+  allowedActions: readonly string[];
+};
+
+export type OpenClawSelfDiagnostic = {
+  /** True when a local bridge URL and gateway token are configured server-side. */
+  configured: boolean;
+  /** True when a /health check succeeded. */
+  gatewayReachable?: boolean | null;
+  /** True when a research run succeeded recently. */
+  lastRunSucceededAt?: string | null;
+  note?: string | null;
+};
+
+export type SelfDiagnosticInput = {
+  connectors?: readonly ConnectorSelfDiagnostic[];
+  providers?: readonly ModelProviderSelfDiagnostic[];
+  mcp?: readonly McpSelfDiagnostic[];
+  browser?: BrowserSelfDiagnostic | null;
+  openclaw?: OpenClawSelfDiagnostic | null;
+  now?: number;
+};
+
+export type SelfDiagnosticReport = {
+  generatedAt: string;
+  health: IntegrationHealthRegister;
+  capabilities: CapabilitySurface[];
+  /** Counts per blockedReason; useful for an operator summary line. */
+  blockers: Record<string, number>;
+  /** True only when a bounded operation succeeded within the freshness window. */
+  anyOperational: boolean;
+};
+
+function connectorBlockedReason(status: ConnectorSelfDiagnostic["status"], configured: boolean): string | null {
+  if (!configured || !status) return "not_configured";
+  if (status.recovery?.status === "reconnect_required") return "reconnect_required";
+  if (status.recovery?.status === "revocation_unknown") return "revocation_unknown";
+  if (status.authorization === "expired") return "authorization_expired";
+  if (status.state !== "connected") return status.state === "not_connected" ? "not_connected" : "status_unavailable";
+  return null;
+}
+
+function providerBlockedReason(provider: ModelProviderSelfDiagnostic, now: number): string | null {
+  if (provider.configured === false) return "not_configured";
+  if (provider.configured === null || provider.configured === undefined) return "configuration_unknown";
+  if (provider.restriction) return provider.restriction;
+  if (provider.retryAt && Number.isFinite(Date.parse(provider.retryAt)) && Date.parse(provider.retryAt) > now) return "rate_limited";
+  return null;
+}
+
+function mcpBlockedReason(server: McpSelfDiagnostic): string | null {
+  if (!server.enabled) return "disabled";
+  if (server.error) return "server_error";
+  if (server.reachable === false) return "unreachable";
+  if (server.reachable === null || server.reachable === undefined) {
+    // A saved registry entry that has never answered is not usable yet.
+    return server.kind === "builtin" ? null : "unverified";
+  }
+  if (typeof server.toolCount === "number" && server.toolCount <= 0) return "no_tools";
+  return null;
+}
+
+function connectorEvidence(connector: ConnectorSelfDiagnostic): { evidence: IntegrationEvidenceInput } {
+  const grant = evidenceFromGrantStatus(connector.status, {
+    implemented: true,
+    configured: connector.status ? connector.status.state !== "not_configured" : undefined,
+    authenticated: connector.authenticated ?? undefined,
+    tested: connector.tested ?? undefined,
+    operational: connector.operational ? connector.operational.succeeded : undefined,
+    lastSuccessAt: connector.operational?.succeeded ? (connector.operational.at ?? null) : null,
+  });
+  return { evidence: grant };
+}
+
+function providerEvidence(provider: ModelProviderSelfDiagnostic, now: number): IntegrationEvidenceInput {
+  const rateLimited = Boolean(provider.retryAt && Number.isFinite(Date.parse(provider.retryAt)) && Date.parse(provider.retryAt) > now);
+  const restricted = Boolean(provider.restriction) || rateLimited;
+  const verified = provider.inferenceVerified === true;
+  return {
+    implemented: true,
+    configured: provider.configured,
+    // A recorded inference success is provider-accepted evidence unless a current
+    // restriction blocks it. Absent evidence stays unknown, never assumed.
+    authenticated: restricted ? false : verified ? true : null,
+    tested: verified ? true : null,
+    operational: verified ? true : null,
+    lastSuccessAt: verified ? (provider.verifiedAt ?? null) : null,
+    note: provider.restriction ? `Provider restriction recorded: ${provider.restriction}.` : null,
+  };
+}
+
+function mcpEvidence(server: McpSelfDiagnostic): IntegrationEvidenceInput {
+  return {
+    implemented: true,
+    configured: true,
+    authenticated: server.reachable === true ? true : server.reachable === false ? false : server.kind === "builtin" ? null : null,
+    tested: server.reachable === true && !server.error ? true : server.error ? false : null,
+    operational: null,
+    note: server.error ? "The server reported an error on its last check." : null,
+  };
+}
+
+function browserEvidence(browser: BrowserSelfDiagnostic | null | undefined): IntegrationEvidenceInput | undefined {
+  if (!browser) return undefined;
+  return {
+    implemented: true,
+    configured: browser.workerConfigured,
+    authenticated: browser.workerConfigured ? (browser.reachable === true ? true : browser.reachable === false ? false : null) : null,
+    tested: browser.reachable === true ? true : browser.reachable === false ? false : null,
+    operational: browser.readOnlySucceeded ? true : null,
+    lastSuccessAt: browser.readOnlySucceeded?.at ?? null,
+    note: browser.readOnlySucceeded ? `Allowed actions: ${browser.allowedActions.join(", ") || "none"}.` : null,
+  };
+}
+
+function openClawEvidence(openclaw: OpenClawSelfDiagnostic | null | undefined): IntegrationEvidenceInput | undefined {
+  if (!openclaw) return undefined;
+  return {
+    implemented: true,
+    configured: openclaw.configured,
+    authenticated: openclaw.configured ? (openclaw.gatewayReachable === true ? true : openclaw.gatewayReachable === false ? false : null) : null,
+    tested: openclaw.gatewayReachable === true ? true : openclaw.gatewayReachable === false ? false : null,
+    operational: openclaw.lastRunSucceededAt ? true : null,
+    lastSuccessAt: openclaw.lastRunSucceededAt ?? null,
+    note: openclaw.note ?? null,
+  };
+}
+
+/**
+ * Compose the unified self-diagnostic report. The function is total: it never
+ * throws on missing fields and never performs I/O.
+ */
+export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): SelfDiagnosticReport {
+  const now = input.now ?? Date.now();
+  const evidence: Record<string, IntegrationEvidenceInput> = {};
+  const capabilities: CapabilitySurface[] = [];
+
+  const connectors: ConnectorSelfDiagnostic[] = input.connectors
+    ? [...input.connectors]
+    : CONNECTOR_IDS.map((connector) => ({ connector, label: CONNECTOR_DISPLAY_NAMES[connector], status: null }));
+  for (const connector of connectors) {
+    const rowId = `oauth:${connector.connector}`;
+    const { evidence: grantEvidence } = connectorEvidence(connector);
+    evidence[rowId] = grantEvidence;
+    const configured = connector.status ? connector.status.state !== "not_configured" : false;
+    capabilities.push({
+      id: rowId,
+      label: connector.label,
+      kind: "oauth-connector",
+      usable: configured && connectorBlockedReason(connector.status, configured) === null && connector.status?.state === "connected",
+      blockedReason: connectorBlockedReason(connector.status, configured),
+      health: null,
+      nextEvidence: null,
+    });
+    if (connector.connector === "gmail") {
+      evidence["gmail:fleet-adapter"] = {
+        implemented: true,
+        configured,
+        authenticated: grantEvidence.authenticated,
+        tested: connector.tested ?? null,
+        operational: connector.operational ? connector.operational.succeeded : null,
+        lastSuccessAt: connector.operational?.succeeded ? (connector.operational.at ?? null) : null,
+        note: "Fleet Gmail read/send requires an owner-approved action and matching account grant.",
+      };
+    }
+  }
+
+  for (const provider of input.providers ?? []) {
+    const rowId = `provider:${provider.id}`;
+    evidence[rowId] = providerEvidence(provider, now);
+    const blocked = providerBlockedReason(provider, now);
+    capabilities.push({
+      id: rowId,
+      label: provider.label,
+      kind: "model-provider",
+      usable: blocked === null,
+      blockedReason: blocked,
+      health: null,
+      nextEvidence: null,
+    });
+  }
+
+  const mcpServers = input.mcp ?? [];
+  if (mcpServers.length) {
+    const builtin = mcpServers.filter((server) => server.kind === "builtin");
+    const external = mcpServers.filter((server) => server.kind !== "builtin");
+    evidence["mcp:registry"] = external.length
+      ? mergeIntegrationEvidence(...external.map(mcpEvidence))
+      : { implemented: true, configured: null, authenticated: null, tested: null };
+    evidence["mcp:builtin"] = builtin.length
+      ? mergeIntegrationEvidence(...builtin.map(mcpEvidence))
+      : { implemented: true, configured: true, authenticated: null, tested: null };
+    evidence["mcp:connected"] = { implemented: true, configured: true, authenticated: null, tested: null };
+  }
+  for (const server of mcpServers) {
+    const blocked = mcpBlockedReason(server);
+    capabilities.push({
+      id: `mcp:${server.id}`,
+      label: server.label,
+      kind: "mcp",
+      usable: blocked === null,
+      blockedReason: blocked,
+      health: null,
+      nextEvidence: null,
+    });
+  }
+
+  const browser = browserEvidence(input.browser);
+  if (browser) evidence["browser:managed"] = browser;
+  if (input.browser) {
+    const blocked = !input.browser.workerConfigured ? "not_configured"
+      : input.browser.reachable === false ? "unreachable"
+        : input.browser.reachable !== true ? "unverified"
+          : input.browser.allowedActions.length ? null : "no_allowed_actions";
+    capabilities.push({
+      id: "browser:managed",
+      label: "Managed local browser",
+      kind: "browser",
+      usable: blocked === null,
+      blockedReason: blocked,
+      health: null,
+      nextEvidence: null,
+    });
+  }
+
+  const openclaw = openClawEvidence(input.openclaw);
+  if (openclaw) evidence["openclaw:local-bridge"] = openclaw;
+  if (input.openclaw) {
+    const blocked = !input.openclaw.configured ? "not_configured"
+      : input.openclaw.gatewayReachable === false ? "gateway_unreachable"
+        : input.openclaw.gatewayReachable !== true ? "unverified" : null;
+    capabilities.push({
+      id: "openclaw:local-bridge",
+      label: "OpenClaw local bridge",
+      kind: "openclaw-bridge",
+      usable: blocked === null,
+      blockedReason: blocked,
+      health: null,
+      nextEvidence: null,
+    });
+  }
+
+  const health = buildIntegrationHealthRegister({ evidence, now });
+  const byId = new Map(health.rows.map((row) => [row.id, row]));
+  for (const capability of capabilities) {
+    const row = byId.get(capability.id);
+    capability.health = row?.reached ?? null;
+    capability.nextEvidence = row?.blockedAt ?? null;
+  }
+
+  const blockers: Record<string, number> = {};
+  for (const capability of capabilities) {
+    if (capability.blockedReason) blockers[capability.blockedReason] = (blockers[capability.blockedReason] ?? 0) + 1;
+  }
+
+  return {
+    generatedAt: health.generatedAt,
+    health,
+    capabilities,
+    blockers,
+    anyOperational: health.counts.operational > 0,
+  };
+}
+
+/** One-line operator summary. Secret-free by construction. */
+export function selfDiagnosticSummary(report: SelfDiagnosticReport): string {
+  const usable = report.capabilities.filter((capability) => capability.usable).length;
+  const total = report.capabilities.length;
+  const blockerText = Object.entries(report.blockers).sort((a, b) => b[1] - a[1]).map(([reason, count]) => `${reason}=${count}`).join(", ") || "none";
+  return `${usable}/${total} integration capability surface(s) usable right now. Blockers: ${blockerText}. Operational evidence: ${report.anyOperational ? "present" : "none"}.`;
+}

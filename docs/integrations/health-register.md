@@ -45,6 +45,15 @@ Model providers that exist only as out-of-repo consumers (for example the legacy
 
 At the time of writing, tests, typecheck and the endpoint/security gates pass on the repository checkout. That evidence applies to the **implemented** and **tested (unit/integration fixtures)** levels only. Live provider accounts, OAuth client secrets, API keys, a paired browser worker and a local OpenClaw gateway are all outside this checkout, so authenticated/operational claims for real accounts are **unknown** until a runtime supplies that evidence. The register must never be edited to claim otherwise.
 
+## Self-diagnostics and unified capability view
+
+[`src/lib/mind/integration-self-diag.ts`](../../src/lib/mind/integration-self-diag.ts) composes the register with the existing evidence shapes — OAuth connection status, saved model-provider records with lifecycle restrictions, MCP registry entries, the managed browser worker and the local OpenClaw bridge — into one pure, read-only report:
+
+- `buildSelfDiagnosticReport(input)` returns `capabilities[]` (each with `usable`, a machine-readable `blockedReason`, its `health` reached level and its `nextEvidence`), the full health register, blocker counts and `anyOperational`.
+- `selfDiagnosticSummary(report)` returns one secret-free operator line.
+
+It performs no network calls and no writes. A saved but unverified MCP entry is `unverified`; a saved OAuth grant is usable only to open the connection flow and still reports `nextEvidence: "authenticated"` until provider evidence exists; an elapsed retry window no longer blocks; a recorded provider restriction or fresh `retryAt` does.
+
 ## Relationship to other docs
 
 - `docs/integrations/live-catalog-discovery.md` — discovery sources and the discoverable/connected/operational distinctions used by the marketplace.
