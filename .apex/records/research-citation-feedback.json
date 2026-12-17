@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Repair the Research Desk citation-copy failure path so clipboard capability or permission failures are visible and never leave a stale success state.",
+  "constraints": "Do not change production data, environment variables, provider connections, OAuth state, financial workflows, or deployment configuration. Preserve existing Research Desk behavior and unrelated work. Do not merge or deploy.",
+  "sourceOfTruth": "Research Desk source at the PR base revision, direct source diff for src/routes/research.tsx, and the confirmed canonical research finding describing silent clipboard failure.",
+  "scope": "Only the Research Desk citation-copy error and feedback state in src/routes/research.tsx.",
+  "acceptanceCriteria": [
+    "A successful clipboard write continues to set the copied state for the selected citation.",
+    "Missing Clipboard API capability and rejected clipboard writes clear any stale copied state.",
+    "A failed copy displays a visible role=alert message explaining how to recover.",
+    "The error message clears when a new copy attempt begins.",
+    "No unrelated Research Desk controls, custom references, or export behavior are changed."
+  ],
+  "implementation": {
+    "summary": "Detect missing navigator.clipboard.writeText, clear stale copied state on failure, and render an accessible alert with a recovery instruction.",
+    "files": [
+      "src/routes/research.tsx"
+    ]
+  },
+  "verification": [
+    "Review exact GitHub diff and read back changed file from the feature branch.",
+    "Run the repository APEX engineering gate against origin/main; the initial attempt exposed a missing task record and is being corrected by this record.",
+    "Run exact-head GitHub Actions workflows and inspect outcomes before claiming test success.",
+    "Browser permission-denial and successful-copy regression remain required if browser runtime is available."
+  ],
+  "risks": "Clipboard behavior is not yet browser-tested in this run. Exact-head automated checks must pass before the repair can be considered fully verified. No production rollout is authorized."
+}
