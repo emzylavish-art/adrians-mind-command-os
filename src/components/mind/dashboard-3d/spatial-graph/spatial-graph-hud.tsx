@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Folder, FolderOpen, Gauge, Layers, ListTree, Play, Search, Sliders, Sparkles, Square, X } from "lucide-react";
 import { SHAPE_LABELS, SHAPES, VIEW_PRESETS, type SpatialParams, type SpatialShape } from "./layouts";
 import "./spatial-graph.css";
@@ -81,6 +81,8 @@ export function SpatialGraphHud({
 }: Props) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"view" | "notes" | "general">("view");
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const pickerTriggerRef = useRef<HTMLButtonElement>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -90,6 +92,82 @@ export function SpatialGraphHud({
   const worlds = filtered.filter((e) => e.kind === "world");
   const notes = filtered.filter((e) => e.kind === "record");
   const noteTotal = tree.filter((e) => e.kind === "record").length;
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    // A menu opened by mouse, shortcut, or ArrowDown starts at the active shape.
+    const selected = pickerRef.current?.querySelector<HTMLButtonElement>(
+      '[role="menuitemradio"][aria-checked="true"]',
+    );
+    (selected ?? pickerRef.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"]'))?.focus();
+
+    // The scene clips overflow. Keep the menu inside both the stage and the
+    // visible viewport, choosing the roomier side of the trigger on phones.
+    const positionPickerMenu = () => {
+      const stage = pickerRef.current?.closest<HTMLElement>(".nexus-stage");
+      const trigger = pickerTriggerRef.current;
+      const menu = pickerRef.current?.querySelector<HTMLDivElement>("#sg-shape-menu");
+      if (!stage || !trigger || !menu) return;
+      const stageRect = stage.getBoundingClientRect();
+      const triggerRect = trigger.getBoundingClientRect();
+      const margin = 8;
+      const stageTop = Math.max(0, stageRect.top);
+      const stageBottom = Math.min(window.innerHeight, stageRect.bottom);
+      const above = Math.max(0, Math.min(triggerRect.top - stageTop, triggerRect.top - margin) - margin);
+      const below = Math.max(0, Math.min(stageBottom - triggerRect.bottom, window.innerHeight - triggerRect.bottom - margin) - margin);
+      const contentHeight = menu.scrollHeight;
+      const placeAbove = above >= contentHeight || above >= below;
+      const available = Math.min(contentHeight, placeAbove ? above : below);
+      menu.style.top = placeAbove ? "" : "calc(100% + 8px)";
+      menu.style.bottom = placeAbove ? "calc(100% + 8px)" : "";
+      menu.style.maxHeight = `${Math.max(1, available)}px`;
+    };
+    positionPickerMenu();
+    window.addEventListener("resize", positionPickerMenu);
+    window.addEventListener("scroll", positionPickerMenu, true);
+
+    const onPickerPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && pickerRef.current?.contains(target)) return;
+      onPicker(false);
+    };
+    const onPickerKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onPicker(false);
+        pickerTriggerRef.current?.focus();
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        onPicker(false);
+        const next = pickerRef.current?.nextElementSibling as HTMLButtonElement | null;
+        (event.shiftKey ? pickerTriggerRef.current : next)?.focus();
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      const items = Array.from(
+        pickerRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [],
+      );
+      if (!items.length) return;
+      const current = items.indexOf(document.activeElement as HTMLButtonElement);
+      let next = current;
+      if (event.key === "ArrowDown") next = (current + 1 + items.length) % items.length;
+      else if (event.key === "ArrowUp") next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = items.length - 1;
+      event.preventDefault();
+      items[next]?.focus();
+    };
+    document.addEventListener("pointerdown", onPickerPointerDown);
+    document.addEventListener("keydown", onPickerKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPickerPointerDown);
+      document.removeEventListener("keydown", onPickerKeyDown);
+      window.removeEventListener("resize", positionPickerMenu);
+      window.removeEventListener("scroll", positionPickerMenu, true);
+    };
+  }, [pickerOpen, onPicker]);
 
   if (clean) {
     return (
@@ -252,20 +330,35 @@ export function SpatialGraphHud({
 
       {/* Bottom command bar */}
       <div className="sg-bottombar" data-testid="sg-bottombar" role="toolbar" aria-label="Spatial graph commands">
-        <div className="sg-pick">
-          <button type="button" aria-expanded={pickerOpen} aria-haspopup="menu" data-testid="sg-pick" onClick={() => onPicker(!pickerOpen)}>
+        <div className="sg-pick" ref={pickerRef}>
+          <button
+            ref={pickerTriggerRef}
+            type="button"
+            aria-expanded={pickerOpen}
+            aria-haspopup="menu"
+            aria-controls="sg-shape-menu"
+            data-testid="sg-pick"
+            onClick={() => onPicker(!pickerOpen)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                onPicker(true);
+              }
+            }}
+          >
             Pick a shape
           </button>
           {pickerOpen && (
-            <div className="sg-shape-menu" role="menu" aria-label="Shapes">
+            <div id="sg-shape-menu" className="sg-shape-menu" role="menu" aria-label="Shapes">
               {SHAPES.map((s) => (
                 <button
                   key={s}
                   type="button"
                   role="menuitemradio"
                   aria-checked={shape === s}
+                  tabIndex={shape === s ? 0 : -1}
                   data-testid={"sg-shape-" + s}
-                  onClick={() => { onShape(s); onPicker(false); }}
+                  onClick={() => { onShape(s); onPicker(false); pickerTriggerRef.current?.focus(); }}
                 >{SHAPE_LABELS[s]}</button>
               ))}
             </div>

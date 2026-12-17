@@ -125,6 +125,23 @@ describe("Canvas spatial wiring", () => {
     assert.match(canvas, /pickerOpen=\{pickerOpen\}/);
     assert.match(hud, /pickerOpen: boolean/);
     assert.match(hud, /data-testid="sg-pick"/);
+    assert.match(hud, /aria-controls="sg-shape-menu"/);
+    assert.match(hud, /id="sg-shape-menu"/);
     assert.doesNotMatch(hud, /const \[pickerOpen/);
+  });
+
+  it("dismisses the picker accessibly and supports menu keyboard navigation", () => {
+    assert.match(hud, /useEffect, useMemo, useRef/);
+    assert.match(hud, /closest<HTMLElement>\("\.nexus-stage"\)/);
+    assert.match(hud, /menu\.style\.maxHeight/);
+    assert.match(hud, /window\.addEventListener\("resize", positionPickerMenu\)/);
+    assert.match(hud, /window\.addEventListener\("scroll", positionPickerMenu, true\)/);
+    assert.match(hud, /document\.addEventListener\("pointerdown", onPickerPointerDown\)/);
+    assert.match(hud, /document\.addEventListener\("keydown", onPickerKeyDown\)/);
+    for (const key of ["Escape", "Tab", "ArrowDown", "ArrowUp", "Home", "End"]) {
+      assert.ok(hud.includes(`event.key === "${key}"`), `missing ${key} menu handling`);
+    }
+    assert.match(hud, /pickerTriggerRef\.current\?\.focus\(\)/);
+    assert.match(hud, /tabIndex=\{shape === s \? 0 : -1\}/);
   });
 });

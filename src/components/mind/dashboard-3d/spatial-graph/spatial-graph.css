@@ -184,7 +184,8 @@
 .sg-shape-menu {
   position: absolute; bottom: calc(100% + 10px); left: 0;
   display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
-  width: 300px; padding: 8px;
+  width: min(300px, calc(100vw - 24px)); max-height: min(60vh, 420px);
+  overflow-y: auto; overscroll-behavior: contain; padding: 8px;
   background: rgba(8, 10, 24, 0.95);
   border: 1px solid rgba(134, 156, 255, 0.25);
   border-radius: 12px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
@@ -194,6 +195,7 @@
   padding: 6px 8px; border-radius: 7px; cursor: pointer; text-align: left;
 }
 .sg-shape-menu button:hover { background: rgba(103, 232, 249, 0.14); color: #fff; }
+.sg-shape-menu button:focus-visible { outline: 2px solid #67e8f9; outline-offset: 1px; }
 .sg-shape-menu button[aria-checked="true"] { color: #7ee0ff; background: rgba(103, 232, 249, 0.1); }
 
 /* ---- Accents ---- */
@@ -231,6 +233,12 @@
 @media (max-width: 560px) {
   .sg-tree { display: none; }
   .sg-brand { display: none; }
+  /* The centered command bar can sit near either screen edge after wrapping;
+     keep the two-column picker centered in the viewport instead of clipping. */
+  .sg-shape-menu {
+    left: 50%; bottom: auto; max-height: min(45vh, 420px);
+    transform: translateX(-50%);
+  }
 }
 
 /* Hover neighbourhood: dimmed labels ease back when the pointer leaves. */
