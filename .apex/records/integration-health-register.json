@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "objective": "Add a living integration health register that distinguishes implemented, configured, authenticated, tested and operational states for every integration surface without claiming a connection works merely because an adapter exists.",
+  "constraints": "No dashboard, visual component, design token, migration or database schema changes. Do not modify Account 2 or Account 4 surfaces. Extend existing integration modules instead of duplicating OAuth, MCP registry, provider-routing or Gmail adapters. Never include credentials, tokens or secret values in register output. Preserve all existing behaviour and tests.",
+  "sourceOfTruth": "Current repository state on arena/a710c6f7-adrians-mind-command-os branched from main 2c54800787c77fd1b374724963112afb7b71d56a: src/lib/mind/connectors/*, src/lib/mind/plugin-catalog.ts, src/lib/mind/provider-lifecycle.ts, src/lib/mind/native-connector-read.server.ts, scripts/openclaw-local-bridge.mjs, docs/integrations/*.",
+  "scope": "Integration-specific observability: a pure register module that layers runtime evidence over static adapter facts, plus human documentation of the register and an honest overview of implemented integrations.",
+  "acceptanceCriteria": [
+    "A pure module computes sequential health levels implemented -> configured -> authenticated -> tested -> operational from supplied evidence and never promotes a level when a lower level is unproven or unknown.",
+    "Every OAuth connector, model provider, MCP surface, browser surface and the local OpenClaw bridge appears in the register catalogue with repo-relative adapter evidence paths that exist in this checkout.",
+    "Register rows carry no token, secret, ciphertext, authorization header or environment value; notes are control-character sanitized and secret-redacted.",
+    "A documentation page explains the register states, evidence rules and current repo-verified baseline without implying live connections; docs/INTEGRATIONS.md no longer says implemented integrations are blocked or not built.",
+    "New tests pass, the full existing test suite still passes, typecheck is clean and the APEX record matches the changed engineering files."
+  ],
+  "implementation": {
+    "summary": "Added src/lib/mind/integration-health-register.ts: a pure, secret-free register with a fixed catalogue of implemented integration surfaces (8 OAuth connectors, Gmail fleet adapter, model providers, MCP surfaces, custom connections, managed browser, OpenClaw bridge), sequential level evidence (implemented/configured/authenticated/tested/operational), freshness-windowed operational proof, secret-redacting note sanitization, evidenceFromGrantStatus mapping of existing OAuth status payloads without promoting a saved grant, mergeIntegrationEvidence that never lets a later positive erase a negative, and a stable markdown table. Added tests covering catalogue evidence existence, sequential gating, saved-authorization honesty, stale/future/unsubstantiated operational claims, secret redaction, unknown ids and deterministic markdown. Added docs/integrations/health-register.md and refreshed the stale docs/INTEGRATIONS.md overview.",
+    "files": [
+      "src/lib/mind/integration-health-register.ts",
+      "src/lib/mind/integration-health-register.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/integration-health-register.test.ts -> 12 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/integration-health-register.test.ts src/lib/mind/connectors/oauth-security.test.ts src/lib/mind/connection-board.test.ts src/lib/mind/service-board-status.test.ts -> 41 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0",
+    "Baseline before change on this branch: node scripts/run-tests.mjs -> 3720 pass / 10 race failures that pass individually; scripts/security/endpoint-inventory.test.mjs, scripts/test-inventory.test.mjs, scripts/apex-guard.mjs --base origin/main all exit 0"
+  ],
+  "risks": "The register starts from implementation evidence only; no runtime producer currently feeds authenticated/tested/operational evidence into it in production, so those levels remain unknown until callers pass recorded provider/tool evidence. Ordering of the markdown report follows the fixed catalogue order rather than severity. No live provider accounts, OAuth secrets or browser worker are available in this sandbox, so no authenticated or operational claim was verified."
+}
