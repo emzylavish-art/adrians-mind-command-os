@@ -76,3 +76,7 @@ Media storage rotation (`src/lib/mind/media/storage/`) resolves provider credent
 ## Google Drive native file exports
 
 Attaching a native Google editor file from Drive (`media/cloud/drive.ts` `fetchGoogleDriveFile`) now exports it instead of refusing: Google Docs → Markdown, Google Sheets → CSV (both attach as text with the export suffix on the filename), Google Slides → PDF (returned as an honest `unsupported` binary, so the composer refuses it rather than pretending it can attach it). Folders and other unsupported Google types are refused before any download. The bounded size and binary-text checks are unchanged.
+
+## GitHub public API rate limits
+
+The GitHub repository watch (`github-repository-watch.server.ts`) reads the `x-ratelimit-reset` or `retry-after` header from a 403/429 response and reports the exact reset time in both the error text and a structured `retryAt` field (`Retry after <ISO>`). Without a reset hint it keeps the previous wording ("Retry after the reset window") and never invents a time. The watch still creates no empty research report on a rate-limited response.

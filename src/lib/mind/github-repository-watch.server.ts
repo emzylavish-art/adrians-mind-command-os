@@ -13,6 +13,8 @@ export type GithubWatchResult = {
   repo: string;
   report?: ResearchResult;
   error?: string;
+  /** ISO time when GitHub's rate limit resets, when the response supplied one. */
+  retryAt?: string;
 };
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 type WatchDependencies = {
@@ -21,6 +23,25 @@ type WatchDependencies = {
   list?: typeof listResearchReports;
   now?: () => Date;
 };
+class RateLimitError extends Error {
+  retryAt: string | undefined;
+  constructor(message: string, retryAt: string | undefined) {
+    super(message);
+    this.retryAt = retryAt;
+  }
+}
+function rateLimitReset(response: Response, nowMs: number): string | undefined {
+  const raw = response.headers.get("x-ratelimit-reset") ?? response.headers.get("retry-after");
+  if (!raw) return undefined;
+  const value = Number(raw);
+  if (Number.isFinite(value) && value > 0) {
+    // GitHub sends the reset as Unix seconds; Retry-After may be either seconds or a date.
+    const at = value > 1_000_000 ? value * 1000 : nowMs + value * 1000;
+    return Number.isFinite(at) && at > nowMs ? new Date(at).toISOString() : undefined;
+  }
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) && parsed > nowMs ? new Date(parsed).toISOString() : undefined;
+}
 
 type RepoMeta = {
   full_name?: unknown;
@@ -75,7 +96,7 @@ function slugParts(value: string): { owner: string; repo: string } | null {
   if (!match || match[2] === "." || match[2] === ".." || match[2].endsWith(".git")) return null;
   return { owner: match[1].toLowerCase(), repo: match[2].toLowerCase() };
 }
-async function readApi<T>(url: string, signal: AbortSignal, fetchImpl: FetchLike): Promise<T> {
+async function readApi<T>(url: string, signal: AbortSignal, fetchImpl: FetchLike, nowMs = Date.now()): Promise<T> {
   const response = await fetchImpl(url, {
     method: "GET",
     redirect: "error",
@@ -89,7 +110,15 @@ async function readApi<T>(url: string, signal: AbortSignal, fetchImpl: FetchLike
   const text = await response.text();
   if (new TextEncoder().encode(text).byteLength > MAX_RESPONSE_BYTES) throw new Error("GitHub returned a response larger than the research limit.");
   if (!response.ok) {
-    if (response.status === 403 || response.status === 429) throw new Error("GitHub public API rate limit or access policy prevented this repository check. Retry after the reset window.");
+    if (response.status === 403 || response.status === 429) {
+      const retryAt = rateLimitReset(response, nowMs);
+      throw new RateLimitError(
+        retryAt
+          ? `GitHub public API rate limit or access policy prevented this repository check. Retry after ${retryAt}.`
+          : "GitHub public API rate limit or access policy prevented this repository check. Retry after the reset window.",
+        retryAt,
+      );
+    }
     if (response.status === 404) throw new Error("The repository is private or does not exist at this public GitHub address.");
     throw new Error("GitHub public API returned HTTP " + response.status + ".");
   }
@@ -130,16 +159,18 @@ export async function inspectGithubRepository(
   const { owner, repo } = parts;
   const label = `${owner}/${repo}`;
   const question = reportKey(owner, repo);
-  const at = (deps.now?.() ?? new Date()).toISOString();
+  const clock = deps.now?.() ?? new Date();
+  const at = clock.toISOString();
+  const nowMs = clock.getTime();
   const signal = input.signal ?? AbortSignal.timeout(25_000);
   const fetchImpl = deps.fetchImpl ?? fetch;
   const apiRoot = `${API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   try {
     const [metadata, commits, pulls, issues] = await Promise.all([
-      readApi<RepoMeta>(apiRoot, signal, fetchImpl),
-      readApi<CommitRow[]>(apiRoot + "/commits?per_page=8", signal, fetchImpl),
-      readApi<PullRow[]>(apiRoot + "/pulls?state=open&per_page=8", signal, fetchImpl),
-      readApi<IssueRow[]>(apiRoot + "/issues?state=open&per_page=8", signal, fetchImpl),
+      readApi<RepoMeta>(apiRoot, signal, fetchImpl, nowMs),
+      readApi<CommitRow[]>(apiRoot + "/commits?per_page=8", signal, fetchImpl, nowMs),
+      readApi<PullRow[]>(apiRoot + "/pulls?state=open&per_page=8", signal, fetchImpl, nowMs),
+      readApi<IssueRow[]>(apiRoot + "/issues?state=open&per_page=8", signal, fetchImpl, nowMs),
     ]);
     if (!Array.isArray(commits) || !Array.isArray(pulls) || !Array.isArray(issues)) {
       throw new Error("GitHub returned an unexpected repository listing. No report was saved.");
@@ -287,6 +318,9 @@ export async function inspectGithubRepository(
     }
     return { ok: true, owner, repo, report: result };
   } catch (error) {
+    if (error instanceof RateLimitError) {
+      return { ok: false, owner, repo, error: error.message, ...(error.retryAt ? { retryAt: error.retryAt } : {}) };
+    }
     return { ok: false, owner, repo, error: error instanceof Error ? error.message : "GitHub repository research failed." };
   }
 }

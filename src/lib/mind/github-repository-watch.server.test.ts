@@ -120,3 +120,40 @@ test("local OpenClaw synthesis is saved separately from inspected GitHub facts a
   assert.deepEqual(f.saved[0].input.tags, ["github-watch", "source-audit", "awaiting-execute", "openclaw-analysis"]);
   assert.equal(f.saved[0].owner, "mind-account-1");
 });
+
+test("GitHub rate-limit errors carry the exact reset time when GitHub supplies one", async () => {
+  const f = fixtures();
+  const now = () => new Date("2026-12-17T10:00:00Z");
+  const resetAt = new Date("2026-12-17T10:30:00Z");
+  const limited = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
+    now,
+    fetchImpl: async () => Response.json({ message: "API rate limit exceeded" }, {
+      status: 403,
+      headers: { "x-ratelimit-reset": String(Math.floor(resetAt.getTime() / 1000)), "x-ratelimit-remaining": "0" },
+    }),
+    save: f.save as never, list: f.list as never,
+  });
+  assert.equal(limited.ok, false);
+  assert.equal(limited.retryAt, resetAt.toISOString());
+  assert.match(limited.error ?? "", /Retry after 2026-12-17T10:30:00\.000Z/);
+
+  // Retry-After seconds are converted to an absolute time too.
+  const retryAfter = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
+    now,
+    fetchImpl: async () => Response.json({ message: "rate limited" }, { status: 429, headers: { "retry-after": "120" } }),
+    save: f.save as never, list: f.list as never,
+  });
+  assert.equal(retryAfter.ok, false);
+  assert.equal(retryAfter.retryAt, "2026-12-17T10:02:00.000Z");
+  assert.match(retryAfter.error ?? "", /Retry after 2026-12-17T10:02:00\.000Z/);
+
+  // Without a reset hint the message stays honest and no retryAt is invented.
+  const bare = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
+    now,
+    fetchImpl: async () => fakeResponse({ message: "forbidden" }, 403),
+    save: f.save as never, list: f.list as never,
+  });
+  assert.equal(bare.ok, false);
+  assert.equal(bare.retryAt, undefined);
+  assert.match(bare.error ?? "", /reset window/);
+});
