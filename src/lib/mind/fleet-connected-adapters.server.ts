@@ -10,6 +10,7 @@ import { executeFleetGmail } from "./fleet-gmail.ts";
 import { decryptSecret } from "./connectors/crypto.ts";
 import type { ExternalFleetOutcome, ExternalFleetRequest } from "./fleet-external.ts";
 import { assertOwnerMemoryDispatch } from "./memory/policy.server.ts";
+import { sharedProviderCircuits } from "./integration-resilience.ts";
 
 export async function executeConnectedFleetStep(owner: string, request: ExternalFleetRequest): Promise<ExternalFleetOutcome> {
   if (request.action === "model") {
@@ -25,7 +26,7 @@ export async function executeConnectedFleetStep(owner: string, request: External
   const limits = { reserve: (user: string, context: import("./financial-policy.ts").MonetaryDispatchContext) => reserveOwnerDispatch(user, undefined, undefined, context), settle: settleOwnerDispatch };
   const custom = parseCustomProviderChoice(provider);
   if (custom.ok) return withFleetModelBudget(owner, request, { provider: `custom:${custom.id}`, model: custom.model },
-    () => executeCustomChat(owner, custom, [{ role: "system", content: request.instructions }, { role: "user", content: prompt }], AbortSignal.timeout(30_000)), limits);
+    () => executeCustomChat(owner, custom, [{ role: "system", content: request.instructions }, { role: "user", content: prompt }], AbortSignal.timeout(30_000), { circuits: sharedProviderCircuits, circuitKey: "owner:" + owner + ":custom:" + custom.id }), limits);
   if (provider === "grok") {
     const tier = resolveModelTier(request.modelTier ?? "Auto", request.goal, process.env);
     return withFleetModelBudget(owner, request, { provider: "xai", model: tier.model },
@@ -33,11 +34,11 @@ export async function executeConnectedFleetStep(owner: string, request: External
   }
   if (provider === "nemotron" || provider === "ollama") return withFleetModelBudget(owner, request,
     { provider: provider === "nemotron" ? "openrouter" : "ollama", model: provider === "nemotron" ? NEMOTRON_MODEL : process.env.OLLAMA_MODEL || "local" },
-    () => routeSelectedModel({ id: provider, prompt, systemPrompt: request.instructions, env: process.env, signal: AbortSignal.timeout(25_000), fetch }), limits);
+    () => routeSelectedModel({ id: provider, prompt, systemPrompt: request.instructions, env: process.env, signal: AbortSignal.timeout(25_000), fetch, circuits: sharedProviderCircuits, circuitKey: "owner:" + owner + ":" + provider }), limits);
   const selected = selectProvider(provider, process.env);
   if (!selected.ok || selected.id === "grok") return { ok: false, error: selected.ok ? "This fleet route is unavailable. Nothing was substituted." : selected.error, outcome: "not_sent" };
   const selectedProvider = selected.id;
   const keyName = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY" }[selectedProvider];
   return withFleetModelBudget(owner, request, { provider: selectedProvider, model: selected.model },
-    () => callConfiguredProvider({ id: selectedProvider, key: process.env[keyName] ?? "", model: selected.model, prompt, systemPrompt: request.instructions, fetch, signal: AbortSignal.timeout(25_000) }), limits);
+    () => callConfiguredProvider({ id: selectedProvider, key: process.env[keyName] ?? "", model: selected.model, prompt, systemPrompt: request.instructions, fetch, signal: AbortSignal.timeout(25_000), circuits: sharedProviderCircuits }), limits);
 }

@@ -7,6 +7,7 @@ import { isOpenRouterFreeModel, NEMOTRON_FREE_MODEL, OPENROUTER_FREE_MODEL_REQUI
 import { normalizeProviderReceipt as executionReceipt } from "./provider-receipt.ts";
 import { parseModelControls, type ModelControls } from "./model-tiers.ts";
 import { readProviderReceipt, type ProviderReceipt as UsageReceipt } from "./provider-usage.ts";
+import { circuitDecision, adaptiveBackoffMs, type CircuitRegistry } from "./integration-resilience.ts";
 
 export type ProviderName = "grok" | "openai" | "anthropic" | "gemini" | "openrouter";
 
@@ -33,7 +34,7 @@ export function normalizeProviderReceipt(id: string, payload: Record<string, any
 }
 type OtherProvider = Exclude<ProviderName, "grok">;
 type History = { role: "user" | "assistant"; content: string };
-export type ProviderCallResult = { dispatched?: boolean; ok: boolean; text: string; error: string; model?: string; httpStatus?: number; retryAfter?: string; delivery?: "streamed" | "buffered" } & Partial<ProviderReceipt & UsageReceipt>;
+export type ProviderCallResult = { dispatched?: boolean; ok: boolean; text: string; error: string; model?: string; httpStatus?: number; retryAfter?: string; delivery?: "streamed" | "buffered"; retryAfterMs?: number; circuitOpen?: boolean } & Partial<ProviderReceipt & UsageReceipt>;
 const KEYS: Record<OtherProvider, string> = {
   openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY",
   gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY",
@@ -61,6 +62,25 @@ export function selectProvider(id: unknown, env: Record<string, string | undefin
   return { ok: true, id: name, model };
 }
 type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; headers?: Pick<Headers, "get">; body?: ReadableStream<Uint8Array> | null; text: () => Promise<string> }>;
+
+/**
+ * Optional per-call circuit/backoff controls. When omitted, provider calls keep
+ * their original single-attempt, "nothing was substituted" behaviour. Callers
+ * that opt in supply a registry and observe `circuit` on the result before an
+ * explicit retry; no retry is ever scheduled automatically.
+ */
+export type ProviderCircuitOptions = {
+  /** Caller-owned circuit registry (tests inject an isolated instance). */
+  circuits?: CircuitRegistry;
+  /** Namespace for the circuit key (e.g. "owner:<id>:openai"). Defaults to the provider id. */
+  circuitKey?: string;
+  /** Base delay used for the suggested explicit-retry backoff. */
+  backoffBaseMs?: number;
+  /** Cap for the suggested explicit-retry backoff. */
+  backoffMaxMs?: number;
+  now?: () => number;
+  rng?: () => number;
+};
 function readableBlocks(value: unknown): string {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return "";
@@ -91,6 +111,26 @@ function extractAssistantText(id: OtherProvider, json: Record<string, any>): str
   }
   return text.trim();
 }
+/**
+ * Turn a Retry-After header into a bounded suggested delay for an explicit
+ * retry. Falls back to jittered backoff when the header is absent or unusable.
+ * The value is guidance only; this module never waits or retries on its own.
+ */
+function retryAfterMsFor(
+  header: string | undefined,
+  options: { now?: () => number; baseMs?: number; maxMs?: number; rng?: () => number } = {},
+): number {
+  const nowMs = options.now ? options.now() : Date.now();
+  const maxMs = options.maxMs ?? 60_000;
+  if (header) {
+    const seconds = /^\d+(?:\.\d+)?$/.test(header.trim()) ? Number(header.trim()) : NaN;
+    if (Number.isFinite(seconds)) return Math.min(maxMs, Math.max(0, Math.round(seconds * 1000)));
+    const when = Date.parse(header);
+    if (Number.isFinite(when)) return Math.min(maxMs, Math.max(0, when - nowMs));
+  }
+  return adaptiveBackoffMs({ attempt: 1, baseMs: options.baseMs, maxMs, rng: options.rng });
+}
+
 export async function callConfiguredProvider(input: {
   id: OtherProvider;
   key: string;
@@ -103,6 +143,14 @@ export async function callConfiguredProvider(input: {
   onDelta?: (text: string) => void;
   onDispatch?: () => void;
   fetch: FetchLike;
+  /** Optional circuit/backoff controls (see ProviderCircuitOptions). */
+  circuits?: CircuitRegistry;
+  /** Namespace for the circuit key (e.g. "owner:<id>:openai"). Defaults to the provider id. */
+  circuitKey?: string;
+  backoffBaseMs?: number;
+  backoffMaxMs?: number;
+  now?: () => number;
+  rng?: () => number;
 }): Promise<ProviderCallResult> {
   if (!input.key) return { dispatched: false, ok: false, text: "", error: "No " + input.id + " key is configured. Nothing was sent." };
   const prompt = input.prompt.trim();
@@ -153,12 +201,31 @@ export async function callConfiguredProvider(input: {
     else target.init.body = JSON.stringify({ ...JSON.parse(String(target.init.body)), stream: true, ...(["openai", "openrouter"].includes(input.id) ? { stream_options: { include_usage: true } } : {}) });
   }
   if (input.signal?.aborted) return { dispatched: false, ok: false, text: "", error: "Canceled before dispatch." };
+  const circuits = input.circuits;
+  const circuitKey = input.circuitKey ?? input.id;
+  if (circuits) {
+    const decision = circuitDecision(circuits.snapshot(circuitKey), circuitKey, { now: input.now, rng: input.rng });
+    if (!decision.allowed) {
+      return {
+        dispatched: false, ok: false, text: "", circuitOpen: true, httpStatus: 429,
+        error: input.id + " is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + decision.retryAt + ".",
+      };
+    }
+    circuits.admit(circuitKey);
+  }
   let response: Awaited<ReturnType<FetchLike>>;
   try {
     input.onDispatch?.();
     response = await input.fetch(target.url, { method: "POST", ...target.init, signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000) });
   } catch {
-    return { ok: false, text: "", dispatched: true, error: input.id + " could not be reached. Nothing was substituted." };
+    if (circuits) circuits.failure(circuitKey, { status: null });
+    const backoff = adaptiveBackoffMs({ attempt: 1, baseMs: input.backoffBaseMs, maxMs: input.backoffMaxMs, rng: input.rng });
+    return { ok: false, text: "", dispatched: true, retryAfterMs: backoff, error: input.id + " could not be reached. Nothing was substituted." };
+  }
+  if (circuits) {
+    // Record the outcome; non-retryable 4xx never trips the breaker.
+    if (response.ok) circuits.success(circuitKey);
+    else circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.headers?.get("retry-after") ?? null });
   }
   let errorModel: string | undefined;
   let errorMetadata: unknown = null;
@@ -177,7 +244,8 @@ export async function callConfiguredProvider(input: {
   if (response.status === 429) {
     const rawDelay = response.headers?.get("retry-after")?.trim();
     const retryAfter = rawDelay && (/^\d{1,8}$/.test(rawDelay) || (rawDelay.length <= 40 && Number.isFinite(Date.parse(rawDelay)))) ? rawDelay : undefined;
-    return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: 429, retryAfter, error: input.id + " rate limited the request. Nothing was substituted." };
+    const retryAfterMs = retryAfterMsFor(retryAfter, { now: input.now, baseMs: input.backoffBaseMs, maxMs: input.backoffMaxMs, rng: input.rng });
+    return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: 429, retryAfter, retryAfterMs, error: input.id + " rate limited the request. Nothing was substituted." };
   }
   if (response.status === 401 || response.status === 403) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status, error: input.id + " rejected the API key or account permissions." };
   if (!response.ok) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, httpStatus: response.status >= 400 && response.status < 500 ? response.status : undefined, error: input.id + " returned HTTP " + response.status + ". Nothing was substituted." };
@@ -223,6 +291,12 @@ export async function routeSelectedModel(input: {
   onDelta?: (text: string) => void;
   onDispatch?: () => void;
   fetch: FetchLike;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
+  backoffBaseMs?: number;
+  backoffMaxMs?: number;
+  now?: () => number;
+  rng?: () => number;
 }): Promise<ProviderCallResult & { model: string; requestedModel?: string }> {
   const prompt = input.prompt.trim();
   if (!prompt) return { dispatched: false, ok: false, text: "", error: "Write a message first. Nothing was sent.", model: input.id };
@@ -243,6 +317,8 @@ export async function routeSelectedModel(input: {
       onDelta: input.onDelta,
       model,
       fetch: input.fetch, onDispatch: input.onDispatch,
+      circuits: input.circuits, circuitKey: input.circuitKey, backoffBaseMs: input.backoffBaseMs, backoffMaxMs: input.backoffMaxMs,
+      now: input.now, rng: input.rng,
     });
     return { ...called, model: reportedModel(called.model), requestedModel: model };
   }

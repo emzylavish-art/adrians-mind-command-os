@@ -280,6 +280,14 @@ export function httpStatusFromMessage(message: string): number | null {
  */
 export const sharedIntegrationCircuits = new CircuitRegistry();
 
+/**
+ * Shared process-local registry for model provider dispatches. Deliberately
+ * separate from public catalogue discovery so a catalog outage never pauses
+ * the owner's chosen model and vice versa. Callers pass this explicitly; a
+ * test never touches it unless it opts in.
+ */
+export const sharedProviderCircuits = new CircuitRegistry();
+
 /** Next explicit-retry timestamp for a provider restriction, reusing the bounded policy. */
 export function providerRetryAtForStatus(status: number, retryAfter: string | null | undefined, now = Date.now()): string | null {
   if (status !== 429 && status !== 503) return null;

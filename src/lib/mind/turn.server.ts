@@ -16,6 +16,7 @@ import { createAgentReadOnlyTools, selectRelevantConnectedTools, shouldUseConnec
 import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
 import { isOpenRouterFreeModel } from "./provider-catalog.ts";
+import { sharedProviderCircuits } from "./integration-resilience.ts";
 import { validatePrimaryConfiguration } from "./turn-primary-selection.ts";
 import { listEnvironmentModelCatalogs, validateEnvironmentModel } from "./environment-model-catalog.server.ts";
 import { catalogForProvider } from "./environment-model-catalog.ts";
@@ -1010,6 +1011,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
         const routed = await runSettledDispatch(userId, primaryReservationId, () => routeSelectedModel({
           id: requestedProvider, systemPrompt: context.systemPrompt, history: context.history,
           controls: controls.controls, prompt: text, env: process.env, signal, onDelta, onDispatch: markPrimaryDispatched, fetch: globalThis.fetch,
+          circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + requestedProvider,
         }));
         return { ...routed, provider: requestedProvider === "nemotron" ? "openrouter" : requestedProvider };
       }, result => ({ text: result.text, model: result.model, requestedModel: result.requestedModel, provider: result.provider,
@@ -1158,6 +1160,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
           onDispatch: markPrimaryDispatched,
           id: selectedProvider, model: selected.model, key, prompt: text, systemPrompt: context.systemPrompt,
           history: context.history, controls: controls.controls, signal, onDelta, fetch: globalThis.fetch,
+          circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + selectedProvider,
         }));
         return { ...called, provider: selected.id };
       }, result => ({ text: result.text, model: reportedModel(result.model), requestedModel: selected.model, provider: result.provider,
@@ -1448,7 +1451,7 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
     }
   }
   if (id === "nemotron" || id === "ollama" || id === "openrouter") {
-    const result = await routeSelectedModel({ id, prompt: requestText, env: process.env, signal, fetch: transport });
+    const result = await routeSelectedModel({ id, prompt: requestText, env: process.env, signal, fetch: transport, circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + id });
     return { ok: result.ok, text: result.text, error: result.error, model: result.model, provider: id, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency };
   }
   const selected = selectProvider(id, process.env);
@@ -1457,6 +1460,7 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
   const key = process.env[keyName] ?? "";
   if (!key) return { ok: false, text: "" };
   const called = await callConfiguredProvider({
+    circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + id,
     id: selected.id,
     model: selected.model,
     key,

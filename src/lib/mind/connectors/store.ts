@@ -375,10 +375,36 @@ export function newOAuthState(): { state: string; codeVerifier: string; codeChal
   return { state, codeVerifier, codeChallenge };
 }
 
+/** Split a stored space-delimited scope string into a bounded public list. */
+function publicScopes(raw: string | undefined): string[] | undefined {
+  if (typeof raw !== "string") return undefined;
+  const seen = new Set<string>();
+  for (const part of raw.split(/[\s,]+/)) {
+    const scope = part.trim();
+    if (!scope || scope.length > 200 || /\p{Cc}/u.test(scope)) continue;
+    seen.add(scope);
+    if (seen.size >= 64) break;
+  }
+  return seen.size ? [...seen] : undefined;
+}
+
+/**
+ * "saved" means a grant is stored. "expired" is a time-derived warning based on
+ * the stored expiry timestamp, not proof that the provider revoked the grant;
+ * the token refresh path remains the authority on whether renewal succeeded.
+ */
+function publicAuthorization(expiresAt: string | undefined, now: number): "saved" | "expired" {
+  if (!expiresAt) return "saved";
+  const at = Date.parse(expiresAt);
+  if (!Number.isFinite(at)) return "saved";
+  return at <= now ? "expired" : "saved";
+}
+
 export function toPublic(
   connector: ConnectorId,
   conn: StoredConnection | null,
   configured: boolean,
+  now: number = Date.now(),
 ): ConnectionPublic {
   const name = CONNECTOR_DISPLAY_NAMES[connector];
   if (!configured) {
@@ -396,13 +422,27 @@ export function toPublic(
     };
   }
   const label = conn.workspaceName || conn.accountLabel || name;
+  const scopes = publicScopes(conn.scopes);
+  const authorization = publicAuthorization(conn.expiresAt, now);
+  const scopeEvidence = conn.scopeEvidence === "provider" || conn.scopeEvidence === "requested" || conn.scopeEvidence === "unknown"
+    ? conn.scopeEvidence
+    : conn.scopes
+      ? "requested"
+      : "unknown";
+  const expiryNote = authorization === "expired"
+    ? " The stored access token has reached its recorded expiry and must be renewed before reuse."
+    : "";
   return {
     connector,
     state: "connected",
-    detail: `Connected to ${label}${conn.connectedAt ? ` · since ${conn.connectedAt}` : ""}. Tokens stay on the server.${["gmail", "google_calendar", "google_drive", "youtube"].includes(connector) && !conn.externalAccountId ? " Account identity is unavailable; a reconnect may be needed before reusing this grant’s refresh credential." : ""}`,
+    detail: `Connected to ${label}${conn.connectedAt ? ` · since ${conn.connectedAt}` : ""}. Tokens stay on the server.${expiryNote}${["gmail", "google_calendar", "google_drive", "youtube"].includes(connector) && !conn.externalAccountId ? " Account identity is unavailable; a reconnect may be needed before reusing this grant’s refresh credential." : ""}`,
     workspaceName: conn.workspaceName,
     accountLabel: conn.accountLabel,
     connectedAt: conn.connectedAt,
+    ...(scopes ? { scopes } : {}),
+    authorization,
+    ...(conn.expiresAt ? { expiresAt: conn.expiresAt } : {}),
+    scopeEvidence,
   };
 }
 

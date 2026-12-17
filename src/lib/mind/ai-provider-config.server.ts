@@ -15,6 +15,7 @@ import type { Sql } from "../db.ts";
 import { connectorTokenSecretStatus, encryptSecret, decryptSecret } from "./connectors/crypto.ts";
 import { isLocalHostname, isPrivateAddressLiteral, pinnedHttpFetch, resolveAndPinMcpHostname } from "./mcp/http-dns-pin.ts";
 import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, rankCatalogModels, normalizeCatalogModels, modelCompatibility, textModelBlockReason, type CatalogModelProfile, type ModelExecution, validCatalogModelId } from "./provider-catalog.ts";
+import { circuitDecision, type CircuitRegistry } from "./integration-resilience.ts";
 import { readAgentMessage, toProviderMessages, type AgentMessage, type AgentToolCall } from "./agent.ts";
 import { OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
 
@@ -66,6 +67,12 @@ export type AiProviderDependencies = {
   decrypt?: (ciphertext: string) => string | null;
   options?: ProviderChatOptions;
   onDelta?: (text: string) => void;
+  /** Optional per-owner circuit registry; a breaker pauses repeated failed dispatches. */
+  circuits?: CircuitRegistry;
+  /** Namespace for the circuit key (e.g. "owner:<id>:custom:<providerId>"). Defaults to "custom:<providerId>". */
+  circuitKey?: string;
+  /** Injectable clock for circuit decisions. */
+  now?: () => number;
 };
 async function providerSql(deps: AiProviderDependencies): Promise<Sql> {
   return deps.sql || (await import("../db.ts")).getSql();
@@ -596,6 +603,14 @@ export async function executeCustomChat(
   const key = row.key_ciphertext && (deps.decrypt || decryptSecret)(row.key_ciphertext);
   if (!key) return { ...execution(), ok: false, error: "The saved provider credential could not be decrypted." };
   if (!messages.length || !messages.some((m) => m.role === "user")) return { ...execution(), ok: false, error: "No user message was supplied." };
+  const circuitKey = deps.circuitKey ?? ("custom:" + row.id);
+  if (deps.circuits) {
+    const decision = circuitDecision(deps.circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+    if (!decision.allowed) {
+      return { ...execution(), ok: false, error: "The provider is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + decision.retryAt + "." };
+    }
+    deps.circuits.admit(circuitKey);
+  }
   try {
     const kind = providerWireProtocol(row.base_url);
     const freeOpenRouter = publicRow(row).host === "openrouter.ai";
@@ -622,6 +637,7 @@ export async function executeCustomChat(
       }).catch(() => undefined);
     };
     if (res.status < 200 || res.status >= 300) {
+      if (deps.circuits) deps.circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.retryAfter ?? null });
       const error = providerError(res.status);
       await record(res.status === 429 ? "rate_limited" : res.status === 403 ? "permission_denied" : "failed", error);
       const restriction = providerRestriction(res.status) || (res.status >= 500 ? "unavailable" : row.status);
@@ -631,6 +647,7 @@ export async function executeCustomChat(
     const parsed = res.answer || parseProviderText(kind, res.text);
     if (parsed.ok && !res.answer && deps.onDelta) deps.onDelta(parsed.text);
     if (!parsed.ok) { await record("failed", "Provider answer unavailable."); return { ...evidence, ...parsed }; }
+    if (deps.circuits) deps.circuits.success(circuitKey);
     await record("succeeded");
     // A completed paid answer is retained even if readiness bookkeeping is temporarily unavailable.
     try { await sql.query("update mind_ai_providers set status='catalogued',last_error='',inference_verified_at=now(),inference_model=$3,retry_after=null,rate_limit_model='',updated_at=now() where user_id=$1 and id=$2 and key_ciphertext=$4", [userId, row.id, parsed.model, row.key_ciphertext]); } catch { /* The response itself remains the inference evidence. */ }
@@ -639,6 +656,7 @@ export async function executeCustomChat(
       delivery: res.answer ? "streamed" : "buffered", requestId: res.requestId ?? receipt.requestId, usage: receipt.usage ?? parsed.usage,
     };
   } catch {
+    if (deps.circuits) deps.circuits.failure(circuitKey, { status: null });
     return { ...execution(), ok: false, error: "The provider could not be reached or returned an unreadable response." };
   }
 }

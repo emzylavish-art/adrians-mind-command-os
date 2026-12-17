@@ -201,3 +201,64 @@ describe("integration self-diagnostics", () => {
     assert.equal(Number.isFinite(Date.parse(built.generatedAt)), true);
   });
 });
+
+describe("collectSelfDiagnosticInput", () => {
+  it("assembles evidence from wired readers and tolerates failing or absent ones", async () => {
+    const { collectSelfDiagnosticInput } = await import("./integration-self-diag.ts");
+    const ok = await collectSelfDiagnosticInput("owner", {
+      connectorStatus: async (connector) => connector === "gmail"
+        ? { state: "connected", authorization: "expired" as const, recovery: { status: "reconnect_required", detail: "Reconnect.", at: "2026-12-17T11:00:00Z" } }
+        : { state: "not_configured" },
+      providers: async () => [{ id: "openai", label: "OpenAI", hasKey: true, retryAt: "2026-12-17T12:30:00Z", lastError: "" }],
+      mcpServers: async () => [{ id: "s1", label: "Saved server", kind: "http" as const, enabled: true }],
+      browser: () => ({ workerConfigured: true, allowedActions: ["https://example.test"] }),
+      openclaw: () => ({ configured: false }),
+      now: NOW,
+    });
+    assert.equal(ok.connectors?.length, CONNECTOR_IDS.length);
+    assert.equal(ok.connectors?.find((row) => row.connector === "gmail")?.status?.state, "connected");
+    assert.equal(ok.providers?.[0]?.configured, true);
+    assert.equal(ok.providers?.[0]?.retryAt, "2026-12-17T12:30:00Z");
+    assert.equal(ok.mcp?.[0]?.kind, "http");
+    assert.equal(ok.browser?.workerConfigured, true);
+    assert.equal(ok.openclaw?.configured, false);
+    assert.equal(ok.now, NOW);
+
+    const report = buildSelfDiagnosticReport(ok);
+    // A recorded reconnect requirement takes precedence over a time-derived expiry note.
+    assert.equal(report.capabilities.find((cap) => cap.id === "oauth:gmail")?.blockedReason, "reconnect_required");
+    assert.equal(report.capabilities.find((cap) => cap.id === "provider:openai")?.blockedReason, "rate_limited");
+    assert.equal(report.capabilities.find((cap) => cap.id === "mcp:s1")?.blockedReason, "unverified");
+
+    const failing = await collectSelfDiagnosticInput("owner", {
+      connectorStatus: async () => { throw new Error("storage offline"); },
+      providers: async () => { throw new Error("db offline"); },
+      mcpServers: async () => { throw new Error("db offline"); },
+      browser: () => { throw new Error("bad config"); },
+      openclaw: () => { throw new Error("bad config"); },
+      now: NOW,
+    });
+    assert.equal(failing.connectors?.every((row) => row.status === null), true);
+    assert.deepEqual(failing.providers, []);
+    assert.deepEqual(failing.mcp, []);
+    assert.equal(failing.browser, null);
+    assert.equal(failing.openclaw, null);
+
+    const empty = await collectSelfDiagnosticInput("owner", {});
+    assert.equal(empty.connectors?.length, CONNECTOR_IDS.length);
+    assert.deepEqual(empty.providers, []);
+    assert.equal(buildSelfDiagnosticReport(empty).anyOperational, false);
+  });
+
+  it("integration diagnostics server function is registered with an owner guard", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /createServerFn\(\{ method: "GET" \}\)/);
+    assert.match(source, /\.middleware\(\[authMiddleware\]\)/);
+    assert.match(source, /buildSelfDiagnosticReport/);
+    assert.match(source, /context\.userId === "dev-user"/);
+    for (const forbidden of ["executeCustomChat", "callConfiguredProvider", "routeSelectedModel", "discoverAiModels", "refreshEnvironmentModelCatalog"]) {
+      assert.equal(source.includes(forbidden), false, `diagnostics must not call ${forbidden}`);
+    }
+  });
+});
