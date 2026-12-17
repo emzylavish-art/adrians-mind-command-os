@@ -30,6 +30,7 @@ type Props = {
   drawerOpen: boolean;
   pickerOpen: boolean;
   onPicker: (open: boolean) => void;
+  activeWorld: string;
   toggles: Array<{ id: string; label: string; pressed: boolean; onToggle: () => void }>;
   onShape: (shape: SpatialShape) => void;
   onMorph: () => void;
@@ -63,7 +64,7 @@ function Slider({ label, value, onChange }: { label: string; value: number; onCh
  * bottom command bar. Pure presentation over real scene data: counts come
  * from the loaded directory, never invented. */
 export function SpatialGraphHud({
-  tree, shape, params, morphing, recording, clean, drawerOpen, pickerOpen, toggles,
+  tree, shape, params, morphing, recording, clean, drawerOpen, pickerOpen, activeWorld, toggles,
   onShape, onMorph, onRecord, onClean, onDrawer, onPicker, onEnter, onParam, onResetParams,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -111,6 +112,7 @@ export function SpatialGraphHud({
               key={w.id}
               type="button"
               role="treeitem"
+              aria-current={w.world === activeWorld ? "true" : undefined}
               className="sg-tree-world"
               onClick={() => onEnter(w.id)}
               title={"Open " + w.name}
@@ -120,7 +122,7 @@ export function SpatialGraphHud({
               <small>{w.count ?? 0}</small>
             </button>
           ))}
-          {tab === "notes" && notes.map((n) => (
+          {notes.map((n) => (
             <button key={n.id} type="button" role="treeitem" className="sg-tree-note" onClick={() => onEnter(n.id)}>
               <Folder size={12} aria-hidden="true" /><span>{n.name}</span>
             </button>
@@ -176,7 +178,8 @@ export function SpatialGraphHud({
                       <Slider label="Street width" value={params.streetWidth} onChange={(v) => onParam("streetWidth", v)} />
                       <Slider label="Colour" value={params.hue} onChange={(v) => onParam("hue", v)} />
                       <Slider label="Size" value={params.size} onChange={(v) => onParam("size", v)} />
-                      <button type="button" className="sg-reset" onClick={onResetParams}>Reset Planet</button>
+                      <Slider label="Stardust" value={params.stardust} onChange={(v) => onParam("stardust", v)} />
+                      <button type="button" className="sg-reset" onClick={onResetParams}>Reset Writing City</button>
                     </>
                   ) : (
                     <>

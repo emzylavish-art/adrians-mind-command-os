@@ -31,6 +31,16 @@ describe("Spatial Graph HUD", () => {
     assert.match(hud, /Street width/);
     assert.match(hud, /Colour/);
     assert.match(hud, /Reset Planet/);
+    // Reference frame t019: city mode shows Size + Stardust and its own reset.
+    assert.match(hud, /label="Colour"[\s\S]{0,500}label="Stardust"/);
+    assert.match(hud, /Reset Writing City/);
+  });
+
+  it("keeps notes always in the tree and marks the active world", () => {
+    assert.doesNotMatch(hud, /tab === "notes" && notes\.map/);
+    assert.match(hud, /aria-current=\{w\.world === activeWorld/);
+    assert.match(hud, /activeWorld: string/);
+    assert.match(canvas, /activeWorld=\{world\}/);
   });
 });
 

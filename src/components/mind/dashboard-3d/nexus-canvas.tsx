@@ -347,6 +347,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
       drawerOpen={drawerOpen}
       pickerOpen={pickerOpen}
       onPicker={setPickerOpen}
+      activeWorld={world}
       toggles={[
         {id:"orbit",label:"Camera orbit",pressed:orbit,onToggle:()=>{setOrbit(v=>!v);setAutoRotate(false);}},
         {id:"branches",label:"Linked branches",pressed:branches,onToggle:()=>setBranches(v=>!v)},
