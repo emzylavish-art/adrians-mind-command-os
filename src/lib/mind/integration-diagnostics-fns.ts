@@ -42,7 +42,7 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       },
     });
 
-    const { sharedProviderCircuits } = await import("./integration-resilience");
+    const { sharedProviderCircuits, sharedIntegrationCircuits } = await import("./integration-resilience");
     // Feed this owner's circuit snapshots into the report. Keys are namespaced
     // "owner:<id>:<provider>", so another owner's outage never appears here.
     const providerCircuits: Record<string, { state: string; openUntil: string | null }> = {};
@@ -50,7 +50,18 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       const snapshot = sharedProviderCircuits.snapshot("owner:" + context.userId + ":" + providerId);
       if (snapshot) providerCircuits[providerId] = { state: snapshot.state, openUntil: snapshot.openUntil };
     }
-    const report = buildSelfDiagnosticReport({ ...input, providerCircuits });
+    // OAuth renewal and MCP discovery/tool-call breakers use the shared
+    // integration registry, keyed by the same owner namespace.
+    const integrationCircuits: Record<string, { state: string; openUntil: string | null }> = {};
+    for (const connector of ["notion", "youtube", "gmail", "google_calendar", "google_drive", "slack", "github", "vercel"]) {
+      const snapshot = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":oauth:" + connector);
+      if (snapshot) integrationCircuits["oauth:" + connector] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
+    for (const server of input.mcp ?? []) {
+      const snapshot = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":mcp:" + server.id);
+      if (snapshot) integrationCircuits["mcp:" + server.id] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
+    const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
       provider,
       state: snapshot.state,
@@ -66,5 +77,10 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       anyOperational: report.anyOperational,
       counts: report.health.counts,
       providerCircuits: circuitDetails,
+      integrationCircuits: Object.entries(integrationCircuits).map(([id, snapshot]) => ({
+        id,
+        state: snapshot.state,
+        openUntil: snapshot.openUntil,
+      })),
     };
   });

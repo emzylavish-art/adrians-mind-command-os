@@ -100,6 +100,8 @@ export type SelfDiagnosticInput = {
   openclaw?: OpenClawSelfDiagnostic | null;
   /** Optional circuit snapshots keyed by provider id; an open circuit adds a paused note. */
   providerCircuits?: Readonly<Record<string, { state: string; openUntil?: string | null } | undefined>>;
+  /** Optional shared integration circuit snapshots keyed by capability row id (`oauth:<connector>`, `mcp:<serverId>`). */
+  integrationCircuits?: Readonly<Record<string, { state: string; openUntil?: string | null } | undefined>>;
   now?: number;
 };
 
@@ -113,8 +115,12 @@ export type SelfDiagnosticReport = {
   anyOperational: boolean;
 };
 
-function connectorBlockedReason(status: ConnectorSelfDiagnostic["status"], configured: boolean): string | null {
+function connectorBlockedReason(status: ConnectorSelfDiagnostic["status"], configured: boolean, circuit?: { state: string; openUntil?: string | null }, now = Date.now()): string | null {
   if (!configured || !status) return "not_configured";
+  if (circuit && circuit.state === "open") {
+    const until = circuit.openUntil ? Date.parse(circuit.openUntil) : NaN;
+    if (!Number.isFinite(until) || until > now) return "circuit_open";
+  }
   if (status.recovery?.status === "reconnect_required") return "reconnect_required";
   if (status.recovery?.status === "revocation_unknown") return "revocation_unknown";
   if (status.authorization === "expired") return "authorization_expired";
@@ -138,8 +144,12 @@ function providerBlockedReason(
   return null;
 }
 
-function mcpBlockedReason(server: McpSelfDiagnostic): string | null {
+function mcpBlockedReason(server: McpSelfDiagnostic, circuit?: { state: string; openUntil?: string | null }, now = Date.now()): string | null {
   if (!server.enabled) return "disabled";
+  if (circuit && circuit.state === "open") {
+    const until = circuit.openUntil ? Date.parse(circuit.openUntil) : NaN;
+    if (!Number.isFinite(until) || until > now) return "circuit_open";
+  }
   if (server.error) return "server_error";
   if (server.reachable === false) return "unreachable";
   if (server.reachable === null || server.reachable === undefined) {
@@ -233,12 +243,13 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     const { evidence: grantEvidence } = connectorEvidence(connector);
     evidence[rowId] = grantEvidence;
     const configured = connector.status ? connector.status.state !== "not_configured" : false;
+    const circuit = input.integrationCircuits?.[rowId];
     capabilities.push({
       id: rowId,
       label: connector.label,
       kind: "oauth-connector",
-      usable: configured && connectorBlockedReason(connector.status, configured) === null && connector.status?.state === "connected",
-      blockedReason: connectorBlockedReason(connector.status, configured),
+      usable: configured && connectorBlockedReason(connector.status, configured, circuit, now) === null && connector.status?.state === "connected",
+      blockedReason: connectorBlockedReason(connector.status, configured, circuit, now),
       health: null,
       nextEvidence: null,
     });
@@ -290,7 +301,7 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     evidence["mcp:connected"] = { implemented: true, configured: true, authenticated: null, tested: null };
   }
   for (const server of mcpServers) {
-    const blocked = mcpBlockedReason(server);
+    const blocked = mcpBlockedReason(server, input.integrationCircuits?.[`mcp:${server.id}`], now);
     capabilities.push({
       id: `mcp:${server.id}`,
       label: server.label,

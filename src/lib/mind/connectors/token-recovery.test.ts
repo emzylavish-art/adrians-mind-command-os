@@ -126,3 +126,69 @@ test("a fresh connection's successful refresh cannot erase older unresolved revo
   const status = connectionStatus(getProvider("gmail"), "owner", env);
   assert.equal(status.recovery?.status, "revocation_unknown");
 });
+
+test("a provider outage during renewal is transient: it does not mark reconnect_required and counts toward the circuit", async () => {
+  setup();
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString() });
+  let mode: "503" | "ok" = "503";
+  let calls = 0;
+  const fetch = async () => {
+    calls++;
+    return mode === "503" ? reply({}, 503) : reply({ access_token: "fresh", expires_in: 3600 });
+  };
+  let clock = 1_000_000;
+  const now = () => clock;
+  const circuits = new CircuitRegistry({ now });
+  const key = "owner:owner:oauth:gmail";
+  for (let i = 0; i < 3; i++) {
+    const failed = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", env, fetch, circuits, circuitKey: key, now: clock });
+    assert.equal(failed.ok, false);
+    if (!failed.ok) assert.equal(failed.reconnect, false);
+  }
+  assert.equal(calls, 3);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const paused = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", env, fetch, circuits, circuitKey: key, now: clock });
+  assert.equal(paused.ok, false);
+  if (!paused.ok) {
+    assert.equal(paused.reconnect, false);
+    assert.match(paused.error, /paused after repeated upstream failures/);
+  }
+  assert.equal(calls, 3);
+  assert.equal(connectionStatus(getProvider("gmail"), "owner", env).recovery, undefined);
+  // After the cooldown the trial is admitted and a good reply denies nothing.
+  clock += 31_000;
+  mode = "ok";
+  const renewed = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", env, fetch, circuits, circuitKey: key, now: clock });
+  assert.equal(renewed.ok, true, renewed.ok ? "" : renewed.error);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  assert.equal(getAccessToken("owner", "gmail"), "fresh");
+});
+
+test("a rejected grant still records reconnect_required and closes the circuit", async () => {
+  setup();
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString() });
+  const circuits = new CircuitRegistry();
+  const key = "owner:owner:oauth:gmail";
+  circuits.failure(key, { status: 503 });
+  assert.equal(circuits.snapshot(key)?.consecutiveFailures, 1);
+  const result = await resolveOAuthAccessToken({
+    ownerId: "owner", connector: "gmail", env, circuits, circuitKey: key,
+    fetch: async () => reply({ error: "invalid_grant" }, 400),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reconnect, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  const status = connectionStatus(getProvider("gmail"), "owner", env);
+  assert.equal(status.recovery?.status, "reconnect_required");
+});
+
+test("an injected fetch never uses the shared circuit unless one is passed", async () => {
+  setup();
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString() });
+  const result = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", env, fetch: async () => reply({}, 503) });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reconnect, false);
+  assert.equal(getAccessToken("owner", "gmail"), "old");
+});

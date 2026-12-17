@@ -290,3 +290,58 @@ describe("provider circuit evidence", () => {
     assert.equal(closed.capabilities.find((item) => item.id === "provider:openai")!.usable, true);
   });
 });
+
+describe("integration circuit evidence", () => {
+  it("marks OAuth renewal and MCP tool circuits as blocked reasons and lets elapsed cooldowns through", () => {
+    const input = {
+      now: NOW,
+      connectors: [{ connector: "gmail" as const, label: "Gmail", status: { state: "connected", recovery: null } }],
+      mcp: [{ id: "server-a", label: "Desk", kind: "http" as const, enabled: true, reachable: true, toolCount: 2 }],
+    };
+    const healthy = buildSelfDiagnosticReport(input);
+    assert.equal(healthy.capabilities.find((item) => item.id === "oauth:gmail")!.usable, true);
+    assert.equal(healthy.capabilities.find((item) => item.id === "mcp:server-a")!.usable, true);
+
+    const open = buildSelfDiagnosticReport({
+      ...input,
+      integrationCircuits: {
+        "oauth:gmail": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+        "mcp:server-a": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+      },
+    });
+    const gmail = open.capabilities.find((item) => item.id === "oauth:gmail")!;
+    const mcp = open.capabilities.find((item) => item.id === "mcp:server-a")!;
+    assert.equal(gmail.usable, false);
+    assert.equal(gmail.blockedReason, "circuit_open");
+    assert.equal(mcp.usable, false);
+    assert.equal(mcp.blockedReason, "circuit_open");
+    assert.ok((open.blockers.circuit_open ?? 0) >= 2);
+
+    const elapsed = buildSelfDiagnosticReport({
+      ...input,
+      integrationCircuits: {
+        "oauth:gmail": { state: "open", openUntil: "2026-12-17T11:55:00Z" },
+        "mcp:server-a": { state: "open", openUntil: "2026-12-17T11:55:00Z" },
+      },
+    });
+    assert.equal(elapsed.capabilities.find((item) => item.id === "oauth:gmail")!.usable, true);
+    assert.equal(elapsed.capabilities.find((item) => item.id === "mcp:server-a")!.usable, true);
+
+    // A disabled server still reports disabled rather than the circuit.
+    const disabled = buildSelfDiagnosticReport({
+      now: NOW,
+      mcp: [{ id: "server-b", label: "Off", kind: "http", enabled: false, reachable: true, toolCount: 1 }],
+      integrationCircuits: { "mcp:server-b": { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    assert.equal(disabled.capabilities.find((item) => item.id === "mcp:server-b")!.blockedReason, "disabled");
+  });
+
+  it("reads owner-scoped OAuth and MCP breakers into the server-function report", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /":oauth:" \+ connector/);
+    assert.match(source, /":mcp:" \+ server\.id/);
+    assert.match(source, /integrationCircuits: Object\.entries\(integrationCircuits\)/);
+    assert.match(source, /buildSelfDiagnosticReport\(\{ \.\.\.input, providerCircuits, integrationCircuits \}\)/);
+  });
+});
