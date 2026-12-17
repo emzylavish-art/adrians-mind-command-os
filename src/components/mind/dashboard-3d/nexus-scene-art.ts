@@ -259,8 +259,9 @@ export function createNexusArt(){
    const haloDisc=new T.Mesh(new T.RingGeometry(radius*.66,radius*1.44,72),new T.MeshBasicMaterial({color:0x4f46e5,transparent:true,opacity:.045*ringOpacityScale,side:T.DoubleSide,depthWrite:false}));haloDisc.scale.y=.82;haloDisc.position.z=-19;group.add(haloDisc);
    const horizonRim=new T.Mesh(new T.RingGeometry(radius*1.44,radius*1.58,96),new T.MeshBasicMaterial({color:0x67e8f9,transparent:true,opacity:.055*ringOpacityScale,blending:T.AdditiveBlending,side:T.DoubleSide,depthWrite:false}));horizonRim.scale.y=.82;horizonRim.position.z=-18;group.add(horizonRim);
    const nearPoints:number[]=[];const farPoints:number[]=[];const random=rand(913);
-   for(let i=0;i<300;i++){const a=random()*Math.PI*2,r=95+random()*175;nearPoints.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
-   for(let i=0;i<180;i++){const a=random()*Math.PI*2,r=140+random()*240;farPoints.push(Math.cos(a)*r,Math.sin(a)*r*.88,-105-random()*90);}
+   const nearCount=quietSpatial?180:300,farCount=quietSpatial?100:180;
+   for(let i=0;i<nearCount;i++){const a=random()*Math.PI*2,r=95+random()*175;nearPoints.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
+   for(let i=0;i<farCount;i++){const a=random()*Math.PI*2,r=140+random()*240;farPoints.push(Math.cos(a)*r,Math.sin(a)*r*.88,-105-random()*90);}
    const pointOpacityScale=quietSpatial?QUIET_COSMOS_STYLE.pointOpacityScale:1;
    const pointSizeScale=quietSpatial?QUIET_COSMOS_STYLE.pointSizeScale:1;
    const nearGeo=new T.BufferGeometry();nearGeo.setAttribute("position",new T.Float32BufferAttribute(nearPoints,3));group.add(new T.Points(nearGeo,new T.PointsMaterial({color:0x93c5fd,size:.72*pointSizeScale,transparent:true,opacity:.68*pointOpacityScale,depthWrite:false})));

@@ -132,6 +132,8 @@ describe("Canvas spatial wiring", () => {
     assert.match(sceneArt, /if\(overview&&quietSpatial\)/);
     assert.match(sceneArt, /QUIET_COSMOS_STYLE\.orbitOpacityScale/);
     assert.match(sceneArt, /QUIET_COSMOS_STYLE\.pointOpacityScale/);
+    assert.match(sceneArt, /quietSpatial\?180:300/);
+    assert.match(sceneArt, /quietSpatial\?100:180/);
     // Keep the pre-existing Graph-only planar-ring fade for all other worlds/shapes.
     assert.match(canvas, /m\.opacity=spatialOn\?m\.userData\.origOpacity\*\.45:m\.userData\.origOpacity/);
   });
