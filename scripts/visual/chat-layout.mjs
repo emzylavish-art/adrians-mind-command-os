@@ -168,7 +168,7 @@ for (const [width, height, rootPercent] of viewports) {
           await styleDialog.getByRole("button", { name: "Favourites", exact: true }).click();
           await styleDialog.getByRole("button", { name: "Fixture style", exact: true }).first().click();
           await styleDialog.waitFor({ state: "hidden" });
-          const customInstructions = settings.getByLabel("Persona instructions", { exact: true });
+          const customInstructions = settings.getByLabel("Personality and behaviour instructions", { exact: true });
           await customInstructions.waitFor();
           const appliedInstructions = await customInstructions.inputValue();
           assert(appliedInstructions.includes("testable explanations"), "Saved custom style was not applied to the active conversation.");

@@ -5,6 +5,7 @@ import { machineRequired } from "@/lib/mind/kimi/account-workspace";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { haltIsOn } from "@/lib/mind/halt.server";
+import { recordPermissionCenterEvent } from "@/lib/mind/permission-center.server";
 import { createPcApproval } from "@/lib/mind/pc-pairing/approvals";
 import { onlineAgents } from "@/lib/mind/pc-pairing/coordination.server";
 import { createHostedTerminalApproval, runHostedTerminal } from "@/lib/mind/kimi/hosted/shell.server.ts";
@@ -55,8 +56,28 @@ export const Route = createFileRoute("/api/mind/kimi/terminal")({
                 token: typeof body.token === "string" ? body.token : "",
                 command,
               });
+              await recordPermissionCenterEvent(ownerId, {
+                requester: "kimi-terminal",
+                action: "terminal",
+                target: command,
+                kind: result.ok ? "executed" : "refused",
+                actor: result.ok ? "owner" : "system",
+                status: result.ok ? "approved" : "denied",
+                emergencyStopOn: false,
+                detail: result.ok ? "Executed owner-approved hosted terminal command." : result.error || "Terminal command refused.",
+              });
               return json({ ok: result.ok, text: result.text, error: result.error, hosted: true }, result.ok ? 200 : 400);
             }
+            await recordPermissionCenterEvent(ownerId, {
+              requester: "kimi-terminal",
+              action: "terminal",
+              target: command,
+              kind: "requested",
+              actor: "agent",
+              status: "pending",
+              emergencyStopOn: false,
+              detail: "Awaiting exact owner approval for hosted terminal command.",
+            });
             return json({ ok: true, hosted: true, approval: createHostedTerminalApproval(command) }, 202);
           }
           const approval = createPcApproval({ ownerId, command, agentId: agent.id, agentLabel: agent.label });

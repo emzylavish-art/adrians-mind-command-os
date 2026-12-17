@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { codingFileRequest, type CodingToolReceipt, type CodingFileChange } from "./file-receipts.ts";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import { resolveXaiInferenceApiKey } from "../../media/xai-key.ts";
 import { installCodingExtensions } from "./coding-extensions.server.ts";
 import { codingSearchUrl } from "./coding-search-bridge.server.ts";
@@ -436,14 +436,26 @@ type HostedMcpServer =
   | { type: "http"; name: string; url: string };
 
 function mcpServersFor(cwd: string): HostedMcpServer[] {
-  const file = `${cwd}/.mcp.json`;
+  const file = resolve(cwd, ".mcp.json");
   if (!existsSync(file)) return [];
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as { mcpServers?: Record<string, { command?: string; args?: string[]; url?: string }> };
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) return [];
+    const rootReal = realpathSync(cwd);
+    const fileReal = realpathSync(file);
+    if (fileReal !== rootReal && !fileReal.startsWith(rootReal + sep)) return [];
+    const parsed = JSON.parse(readFileSync(fileReal, "utf8")) as { mcpServers?: Record<string, { command?: string; args?: string[]; url?: string }> };
     const servers: HostedMcpServer[] = [];
     for (const [name, server] of Object.entries(parsed.mcpServers || {})) {
-      if (server.command) servers.push({ name, command: server.command, args: server.args || [] });
-      else if (server.url?.startsWith("https://")) servers.push({ type: "http", name, url: server.url });
+      if (server.command) {
+        servers.push({ name, command: server.command, args: Array.isArray(server.args) ? server.args : [] });
+      } else if (typeof server.url === "string") {
+        let parsedUrl: URL;
+        try { parsedUrl = new URL(server.url); } catch { continue; }
+        if (parsedUrl.protocol === "https:" && !parsedUrl.username && !parsedUrl.password) {
+          servers.push({ type: "http", name, url: parsedUrl.toString() });
+        }
+      }
     }
     return servers;
   } catch {

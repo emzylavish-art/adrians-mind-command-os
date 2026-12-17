@@ -55,7 +55,8 @@ export function ConversationStyleSettings(props: {
     {active && personalityId === "custom" && customPersonality.length > 430 && !customPersonality.startsWith("[[ADRIAN_CUSTOM_STYLE_V1]]\n") && <div className="mt-3 max-w-2xl space-y-2 rounded-panel border border-line p-3" data-testid="legacy-custom-style">
       <h4 className="text-sm font-semibold">Existing custom instructions</h4>
       <p className="text-xs text-muted">This conversation has a legacy custom prompt longer than 430 characters. It is preserved as-is. Shorten it below 430 characters to unlock the structured Custom Style Builder; nothing is truncated automatically.</p>
-      <textarea value={customPersonality} onChange={event => onCustomPersonalityChange(event.target.value.slice(0, 800))} maxLength={800} rows={5} disabled={busy} className="w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm text-fg" />
+      <label htmlFor="thread-custom-personality" className="text-xs font-semibold text-muted">Persona instructions</label>
+      <textarea id="thread-custom-personality" value={customPersonality} onChange={event => onCustomPersonalityChange(event.target.value.slice(0, 800))} maxLength={800} rows={5} disabled={busy} className="w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm text-fg" />
       <p className="text-right text-[11px] tabular-nums text-muted">{customPersonality.length}/800</p>
     </div>}
     {active && personalityId === "custom" && (customPersonality.length <= 430 || customPersonality.startsWith("[[ADRIAN_CUSTOM_STYLE_V1]]\n")) && <div className="mt-3 max-w-2xl space-y-3 rounded-panel border border-line p-3" data-testid="custom-style-builder">

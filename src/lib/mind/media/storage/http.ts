@@ -1,5 +1,6 @@
 import { readBearerToken } from "@/lib/auth/bearer";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
+import { haltIsOn } from "@/lib/mind/halt.server";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { decideFetchSite } from "@/lib/mind/request-guard";
@@ -86,6 +87,14 @@ export async function handleStorageUpload(request: Request): Promise<Response> {
 
   if (rateLimited(userId)) {
     return json({ ok: false, error: "Too many storage uploads. Wait a minute and try again." }, 429);
+  }
+
+  try {
+    if (await haltIsOn(userId)) {
+      return json({ ok: false, error: "Emergency stop is on. Storage upload was blocked." }, 403);
+    }
+  } catch {
+    return json({ ok: false, error: "Emergency stop status is unavailable. Storage upload was blocked." }, 503);
   }
 
   const parsed = await readJsonObjectBody(request, MAX_UPLOAD_BYTES * 2 + 4096);

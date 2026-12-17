@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { encryptSecret } from "../connectors/crypto.ts";
 import { localDataPath } from "../../local-data.ts";
@@ -73,7 +73,15 @@ function readAll<T>(prefix: string): T[] {
 function writeNamed(prefix: string, id: string, value: unknown) {
   ensure();
   if (!/^[a-z0-9_-]{8,80}$/i.test(id)) throw new Error("Invalid record id.");
-  writeFileSync(join(directory, `${prefix}${id}.json`), JSON.stringify(value));
+  const target = join(directory, `${prefix}${id}.json`);
+  const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(value), { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, target);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
 }
 
 function id() {

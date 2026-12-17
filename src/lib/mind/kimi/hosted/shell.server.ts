@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { localDataPath } from "../../../local-data.ts";
 import { adrianHostedWorkspace } from "./acp-client.ts";
 
 type Pending = { id: string; token: string; command: string; expires: number };
@@ -114,24 +116,41 @@ export async function branchHostedGit(name: string) {
   return { ...report, ok: true, notice: `Local branch ${branch} is checked out. Nothing was pushed or deployed.` };
 }
 
+function checkpointsRoot(): string {
+  return process.env.ADRIAN_BUILD_CHECKPOINTS || localDataPath("adrian-build-checkpoints");
+}
+
 export function snapshotHostedWorkspace(): string {
   const id = new Date().toISOString().replace(/[:.]/g, "-");
-  const dest = `/tmp/adrian-build-checkpoints/${id}`;
-  mkdirSync(dest, { recursive: true });
+  const dest = join(checkpointsRoot(), id);
+  mkdirSync(dest, { recursive: true, mode: 0o700 });
   cpSync(adrianHostedWorkspace(), dest, { recursive: true });
   return id;
 }
 
 export function listHostedCheckpoints(): string[] {
-  const root = "/tmp/adrian-build-checkpoints";
+  const root = checkpointsRoot();
   if (!existsSync(root)) return [];
-  return readdirSync(root).filter((id) => existsSync(`${root}/${id}`)).sort().reverse().slice(0, 8);
+  return readdirSync(root)
+    .filter((id) => {
+      if (!/^[\dTZ-]+$/.test(id)) return false;
+      try { return lstatSync(join(root, id)).isDirectory(); } catch { return false; }
+    })
+    .sort()
+    .reverse()
+    .slice(0, 8);
 }
 
 export function restoreHostedCheckpoint(id: string): boolean {
   if (!/^[\dTZ-]+$/.test(id)) return false;
-  const source = `/tmp/adrian-build-checkpoints/${id}`;
+  const source = join(checkpointsRoot(), id);
   if (!existsSync(source)) return false;
+  try {
+    const stat = lstatSync(source);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+  } catch {
+    return false;
+  }
   const workspace = adrianHostedWorkspace();
   rmSync(workspace, { recursive: true, force: true });
   mkdirSync(workspace, { recursive: true });

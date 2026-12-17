@@ -280,6 +280,7 @@
       "src/lib/mind/owner-keys.server.ts",
       "src/lib/mind/pairing/pairing.server.ts",
       "src/lib/mind/pairing/store.ts",
+      "src/lib/mind/pairing/transport.ts",
       "src/lib/mind/palette-index.test.ts",
       "src/lib/mind/palette.ts",
       "src/lib/mind/paperclip-bridge.server.test.ts",
@@ -484,7 +485,8 @@
     "Waves 7-9 server audit + PowerShell injection hardening + sibling tests + 200% zoom CSS fix: all 16 sibling *.server.test.ts pass, adrian-pc 13/13, Wave 9 regression 128/128, ai-provider/usage/cycle3 23/23, scripts visual/security 26/26, eslint 0 errors, typecheck 0 errors, check:architecture ok, check:auth pass, build ✓.",
     "Wave 10 security & CI hardening: expanded-IPv6 SSRF fix in mcp/http-dns-pin.ts, PowerShell SendKeys single-quoting + localhost CSRF/JSON bounds in dictation-companion.cjs & adrian-pc.server.ts, pure-Node PATH/dev lookup & argv Python pass in github-tools.ts, updater path-traversal & cmd.exe metacharacter/mkdtemp fix in desktop/main.cjs, git leading-dash ref guards, auth/oauth/memory/voice/mcp blank-owner guards, popup/callback security headers + tests, and sharded browser-accessibility workflow. Verified: dictation 5/5, node suites 80/80, desktop agents 13/13, eslint 0 errors, typecheck 0 errors, check:architecture ok, check:auth pass, build 6.17s.",
     "Wave 11 verified: 37/37 Node tests (incl. os-cycle8-a11y-security, visual-polish-contract, build-store.storage, shell.server, hosted-files, file-receipts, web-browser, build-acceptance, pairing adversarial+handshake), 3/3 REA Python tests, 167/167 team Python tests, py_compile (app.py, rea.py, record.py), eslint 0 errors (1 pre-existing warning in fleet.ts), typecheck 0, check:architecture ok:true, check:auth pass, build client 6.24s + SSR 6.23s.",
-    "Wave 12 verified: 169/169 team Python tests (+redirect/issuer/NoRedirect tests), py_compile (qwen3_tts.py, pocket_tts.py, oauth.py, mcp_http.py, provider_router.py), 275/275 media+fleet Node tests, eslint 0 errors/0 warnings, typecheck 0."
+    "Wave 12 verified: 169/169 team Python tests (+redirect/issuer/NoRedirect tests), py_compile (qwen3_tts.py, pocket_tts.py, oauth.py, mcp_http.py, provider_router.py), 275/275 media+fleet Node tests, eslint 0 errors/0 warnings, typecheck 0.",
+    "Wave 13 verified: 177/177 Node tests + custom-style.test.ts, eslint 0 errors, typecheck 0, check:architecture ok, build green; fixed browser-zoom.mjs (headless:true channel:chromium), chat-layout.mjs stale label (Persona instructions -> Personality and behaviour instructions), legacy custom style textarea label, and SHA-pinned browser-accessibility actions in candidate-browser.yml."
   ],
   "risks": "Migrations 0038-0041 must be verified against the live production migration ledger and backed up before applying in production. .github/workflows/provider-brain-tests.yml triggers macOS/Android/Windows CI runners on PRs touching provider-brain/native paths. Unused pnpm-lock.yaml remains in the repo and may still trigger Dependabot alerts until owner authorizes removal or upgrade. Unrelated-history PRs (#66-#62, #50, #12, #9, #6, #2) remain held pending separate safety and owner-isolation review."
 }

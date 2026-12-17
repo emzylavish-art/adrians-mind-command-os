@@ -31,12 +31,11 @@ let context;
 let page;
 try {
   context = await chromium.launchPersistentContext(join(temporary, "profile"), {
-    executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
-    ignoreDefaultArgs: ["--disable-extensions"],
-    headless: false,
+    channel: "chromium",
+    headless: true,
     viewport: null,
     reducedMotion: "reduce",
-    args: ["--window-size=1024,768", "--enable-extensions", `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+    args: ["--window-size=1024,768", `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   });
   const name = "chat-interrupted";
   const count = 500;
