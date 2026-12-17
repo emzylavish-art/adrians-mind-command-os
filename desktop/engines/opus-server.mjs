@@ -32,13 +32,16 @@ function allowedOrigin(origin) {
 
 function send(response, status, body) {
   const origin = allowedOrigin(response.originHeader);
-  response.writeHead(status, {
+  const headers = {
     "content-type": "application/json",
-    "access-control-allow-origin": origin || "null",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type",
     vary: "Origin",
-  });
+  };
+  if (origin) headers["access-control-allow-origin"] = origin;
+  response.writeHead(status, headers);
   response.end(JSON.stringify(body));
 }
 
@@ -76,11 +79,17 @@ async function translatePair(model, text, pair) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+const MAX_OPUS_BODY_BYTES = 200_000;
 const ready = loadAll();
 const server = createServer(async (request, response) => {
   response.originHeader = request.headers.origin || "";
+  const originAllowed = !response.originHeader || Boolean(allowedOrigin(response.originHeader));
   if (request.method === "OPTIONS") {
-    send(response, 204, {});
+    send(response, originAllowed ? 204 : 403, originAllowed ? {} : { ok: false, weightsLoaded: false, error: "Forbidden cross-origin request." });
+    return;
+  }
+  if (!originAllowed) {
+    send(response, 403, { ok: false, weightsLoaded: false, error: "Forbidden cross-origin request." });
     return;
   }
   if (request.method === "GET" && request.url === "/health") {
@@ -100,12 +109,24 @@ const server = createServer(async (request, response) => {
     return;
   }
   const chunks = [];
-  for await (const chunk of request) chunks.push(chunk);
+  let total = 0;
+  for await (const chunk of request) {
+    total += chunk.length;
+    if (total > MAX_OPUS_BODY_BYTES) {
+      send(response, 413, { ok: false, weightsLoaded: loaded.size > 0, error: "Translation request exceeded the 200 KB limit." });
+      return;
+    }
+    chunks.push(chunk);
+  }
   let input;
   try {
     input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     send(response, 400, { ok: false, weightsLoaded: false, error: "The translator could not read that request." });
+    return;
+  }
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    send(response, 400, { ok: false, weightsLoaded: false, error: "Translation request must be a JSON object." });
     return;
   }
   const text = typeof input.text === "string" ? input.text.trim() : "";

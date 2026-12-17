@@ -118,30 +118,57 @@ function allowedOrigin(origin) {
 
 function send(res, status, body, originHeader = "") {
   const origin = allowedOrigin(originHeader);
-  res.writeHead(status, {
+  const headers = {
     "content-type": "application/json",
-    "access-control-allow-origin": origin || "null",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type",
     vary: "Origin",
-  });
+  };
+  if (origin) headers["access-control-allow-origin"] = origin;
+  res.writeHead(status, headers);
   res.end(JSON.stringify(body));
 }
+
+const MAX_REQUEST_BYTES = 1_000_000;
 
 function readBody(req) {
   return new Promise((resolveBody, reject) => {
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
+    let total = 0;
+    let settled = false;
+    req.on("data", (c) => {
+      if (settled) return;
+      total += c.length;
+      if (total > MAX_REQUEST_BYTES) {
+        settled = true;
+        req.destroy();
+        reject(new Error("Request body exceeds the 1 MB limit."));
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => {
+      if (settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString("utf8");
       if (!raw) return resolveBody({});
       try {
-        resolveBody(JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return reject(new Error("Request body must be a JSON object."));
+        }
+        resolveBody(parsed);
       } catch (e) {
         reject(e);
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -749,7 +776,9 @@ JOBS["daily-briefing"] = () => {
 
 const server = createServer(async (req, res) => {
   const originHeader = req.headers.origin || "";
-  if (req.method === "OPTIONS") return send(res, 204, {}, originHeader);
+  const originAllowed = !originHeader || Boolean(allowedOrigin(originHeader));
+  if (req.method === "OPTIONS") return send(res, originAllowed ? 204 : 403, originAllowed ? {} : { ok: false, error: "Forbidden cross-origin request." }, originHeader);
+  if (!originAllowed) return send(res, 403, { ok: false, error: "Forbidden cross-origin request." }, originHeader);
   const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
 
   if (req.method === "GET" && url.pathname === "/health") {
