@@ -138,7 +138,7 @@ export function KimiDeviceConnect() {
           return <article key={plugin.id} className="plugin-link">
             <div className="plugin-link__main">
               <PluginLogo image={plugin.image} source={plugin.href} label={plugin.name} />
-              <div className="min-w-0"><a className="inline-flex min-h-11 items-center font-semibold underline" href={plugin.href} target="_blank" rel="noreferrer">{plugin.name}</a><p className="text-sm text-muted">{plugin.description}</p><p className="mt-1 text-xs">{readiness.state.replaceAll("_", " ")} · {readiness.detail}</p>
+              <div className="min-w-0"><a className="inline-flex min-h-11 min-w-10 items-center font-semibold underline" href={plugin.href} target="_blank" rel="noreferrer">{plugin.name}</a><p className="text-sm text-muted">{plugin.description}</p><p className="mt-1 text-xs">{readiness.state.replaceAll("_", " ")} · {readiness.detail}</p>
                 {connection && <p className="mt-1 text-xs text-muted">Account connection: {connection.label} · {connection.host} · {connection.id}. Metadata loaded {loadedAt ? new Date(loadedAt).toLocaleString() : "not loaded"}.</p>}
                 {readiness.capabilities.length > 0 && <details className="mt-2 text-xs"><summary className="min-h-10 cursor-pointer">Capabilities and permissions</summary><ul>{readiness.capabilities.map(capability => <li key={capability.name}>{capability.name}: {capability.permission === "unknown" ? "permissions unclassified; explicit action review required" : capability.permission === "instructions" ? "instruction reference; no tool permission" : `${capability.permission} access; existing action review remains required`}</li>)}</ul></details>}
               </div>

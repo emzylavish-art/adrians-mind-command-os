@@ -133,8 +133,26 @@ async function layoutProblems(page) {
   });
 }
 
+/** Entrance fades (page-fade/fade-in) leave elements semi-transparent while
+ * they run, which makes axe blend foreground/background into false contrast
+ * failures (observed: accent button reported 4.16 mid-fade, 6.3 at rest).
+ * Wait for them to finish before measuring anything. */
+async function settleEntrance(page) {
+  await page
+    .waitForFunction(
+      () =>
+        !document
+          .getAnimations()
+          .some((animation) => animation.playState === "running" && ["page-fade", "fade-in"].includes(animation.animationName || "")),
+      undefined,
+      { timeout: 5_000 },
+    )
+    .catch(() => {});
+}
+
 async function auditState(page, viewportName, theme, label, report, fixtureName, destinationOverride) {
   const destination = destinationOverride ?? await verifyDestination(page, VISUAL_DESTINATIONS.find((item) => item.label === label));
+  await settleEntrance(page);
   const actualTheme = await page.evaluate(() => document.documentElement.dataset.theme);
   if (actualTheme !== theme) throw new Error(`Expected ${theme} theme, observed ${actualTheme || "unset"}.`);
   const layout = await layoutProblems(page);
