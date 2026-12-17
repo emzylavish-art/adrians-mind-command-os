@@ -11,6 +11,7 @@ import { bloomTier,createTunedBloomPass,type TunedBloomHandle } from "./postfx";
 import { createSpatialDust,type SpatialDustHandle } from "./spatial-graph/spatial-dust";
 import { createSpatialBrain,type SpatialBrainHandle } from "./spatial-graph/spatial-brain";
 import { createSpatialCity,type SpatialCityHandle } from "./spatial-graph/spatial-city";
+import { edgeIsEmphasized,QUIET_COSMOS_STYLE,quietCosmosActive } from "./spatial-graph/cosmos-reference-style";
 import type * as Three from "three";
 import type { OrbitControls as Orbit } from "three/examples/jsm/controls/OrbitControls.js";
 type Vector=NexusVector;
@@ -256,7 +257,8 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    removeListeners=()=>{gl.domElement.removeEventListener("pointerdown",pointerDown);gl.domElement.removeEventListener("pointerup",pointerUp);gl.domElement.removeEventListener("pointercancel",pointerCancel);gl.domElement.removeEventListener("pointermove",pointerMove);gl.domElement.removeEventListener("pointerleave",leave);gl.domElement.removeEventListener("wheel",onWheel);gl.domElement.removeEventListener("webglcontextlost",lost,false);document.removeEventListener("visibilitychange",visibility);media.removeEventListener?.("change",motionChange);orbitControl.removeEventListener("change",changed);orbitControl.removeEventListener("start",startOrbit);orbitControl.removeEventListener("end",endOrbit);};
    function rebuildEdges(v:View){
     const activeFocus=focusRef.current??"";
-    const signature=activeFocus+"~"+(hoverId||"-")+"~"+v.scene.links.map(l=>l.source+">"+l.target+":"+l.kind).join("|")+"#"+[...nodes].map(([id,n])=>id+":"+n.node.color+":"+n.mesh.position.toArray().map(x=>x.toFixed(3)).join(",")).join("|");
+    const quietCosmos=quietCosmosActive(v.world,spatialRef.current,shapeRef.current);
+    const signature=(quietCosmos?"quiet-cosmos":"full-art")+"#"+activeFocus+"~"+(hoverId||"-")+"~"+v.scene.links.map(l=>l.source+">"+l.target+":"+l.kind).join("|")+"#"+[...nodes].map(([id,n])=>id+":"+n.node.color+":"+n.mesh.position.toArray().map(x=>x.toFixed(3)).join(",")).join("|");
     if(signature===edgeSignature){for(const m of motions){m.source=nodes.get(m.source.id)?.node??m.source;m.target=nodes.get(m.target.id)?.node??m.target;}if(edges)edges.visible=!morph;return;}
     cleanEdges();edgeSignature=signature;const group=new T.Group();edges=group;worldScene.add(group);
     const lift=routeLiftFromParams(paramsRef.current);
@@ -269,15 +271,19 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
      const curve=new T.QuadraticBezierCurve3(from,middle,to);
      const focusHit=!activeFocus||link.source===activeFocus||link.target===activeFocus;
      const hoverHit=!hoverSet||hoverSet.has(link.source)||hoverSet.has(link.target);
-     const isFocused=focusHit&&hoverHit;
+     const filtered=Boolean(activeFocus||hoverSet);
+     const isFocused=edgeIsEmphasized(quietCosmos,filtered,focusHit,hoverHit);
      const tint=new T.Color(activeFocus&&isFocused?"#67e8f9":link.kind==="relationship"?"#b6a6ff":b.node.color),thin=b.node.preview;
      const baseOpacity=thin?.65:.95;
-     /* Resting arcs read as hairlines in the reference scene — halve their
-       weight only while the spatial layer is on (base view keeps the exact
-       pre-spatial opacities). */
+     /* Root cosmos links rest as true hairlines; selection/hover restores their
+       strength, while Graph-off keeps the prior bright dashboard treatment. */
      const restOn=spatialRef.current;
-     const tube=new T.Mesh(new T.TubeGeometry(curve,16,activeFocus&&isFocused?.92:thin?.30:link.kind==="relationship"?.67:.65,6,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?baseOpacity:restOn?.09:.14}));group.add(tube);
-     const outer=new T.Mesh(new T.TubeGeometry(curve,14,activeFocus&&isFocused?2.6:thin?.80:2.0,5,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?(thin?.12:.22):restOn?.015:.03,depthWrite:false}));group.add(outer);
+     const restingOpacity=quietCosmos?QUIET_COSMOS_STYLE.edgeOpacity:restOn?.09:.14;
+     const restingGlow=quietCosmos?QUIET_COSMOS_STYLE.edgeGlowOpacity:restOn?.015:.03;
+     const tubeRadius=activeFocus&&isFocused?.92:thin?.30:quietCosmos?QUIET_COSMOS_STYLE.edgeTubeRadius:link.kind==="relationship"?.67:.65;
+     const glowRadius=activeFocus&&isFocused?2.6:thin?.80:quietCosmos?QUIET_COSMOS_STYLE.edgeGlowRadius:2.0;
+     const tube=new T.Mesh(new T.TubeGeometry(curve,16,tubeRadius,6,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?baseOpacity:restingOpacity}));group.add(tube);
+     const outer=new T.Mesh(new T.TubeGeometry(curve,14,glowRadius,5,false),new T.MeshBasicMaterial({color:tint,transparent:true,opacity:isFocused?(thin?.12:.22):restingGlow,depthWrite:false}));group.add(outer);
      if(link.kind==="relationship"){const particles=[0,1].map(()=>{const p=new T.Mesh(new T.SphereGeometry(1.8,8,6),new T.MeshBasicMaterial({color:0xdff8ff}));p.visible=false;group.add(p);return p;});motions.push({curve,particles,source:a.node,target:b.node});}
     }
     if(edges)edges.visible=!morph;
@@ -287,6 +293,9 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     const changedWorld=previousKey!==v.key;if(changedWorld){clearEnter();if(previousKey&&preSavedKey!==previousKey)saveCamera(previousKey);preSavedKey="";}
     const aspect=mount.clientWidth/Math.max(1,mount.clientHeight);
     const spatialOn=spatialRef.current,paramsNow=paramsRef.current;
+    const quietCosmos=quietCosmosActive(v.world,spatialOn,shapeRef.current);
+    worldScene.backgroundIntensity=quietCosmos?QUIET_COSMOS_STYLE.backgroundIntensity:1;
+    mount.dataset.spatialStyle=spatialOn?(quietCosmos?"quiet-cosmos":shapeRef.current):"base";
     const layoutKey=spatialOn?("s:"+shapeRef.current+"#"+JSON.stringify(paramsNow)):"base";
     const identity=v.scene.nodes.map(n=>n.id).join("|")+"#"+Math.round(aspect*5)+"#"+layoutKey;
     let cached=layoutCache.current.get(v.key);
@@ -311,9 +320,9 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     mount.dataset.spatialMorphing=morph?"1":"0";
     gl.toneMappingExposure=1.05+paramsNow.atmosphere*0.43;
     for(const n of v.scene.nodes){
-     const signature=JSON.stringify([n.kind,n.world,n.name,n.color,n.state,n.preview,v.world==="nexus"]);
+     const signature=JSON.stringify([n.kind,n.world,n.name,n.color,n.state,n.preview,v.world==="nexus",quietCosmos]);
      let item=nodes.get(n.id);
-     if(!item||item.signature!==signature){if(item){worldScene.remove(item.mesh);item.dispose();}const built=art.node(n,v.world==="nexus");built.mesh.userData.nexusId=n.id;item={node:n,signature,...built};nodes.set(n.id,item);worldScene.add(item.mesh);}
+     if(!item||item.signature!==signature){if(item){worldScene.remove(item.mesh);item.dispose();}const built=art.node(n,v.world==="nexus",quietCosmos);built.mesh.userData.nexusId=n.id;item={node:n,signature,...built};nodes.set(n.id,item);worldScene.add(item.mesh);}
      item.node=n;
      if(!morph||!morph.from.has(n.id)){const p=cached.positions.get(n.id)??origin;item.mesh.position.set(p.x,p.y,p.z);}
      item.mesh.scale.setScalar(scaleFor(n.id));
@@ -325,12 +334,11 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     if(wantCity!==citySig){citySig=wantCity;if(city&&wantCity)city.rebuild(v.scene.nodes.map(n=>({id:n.id,color:n.color})));}
     mount.dataset.spatialArt=spatialOn?(shapeRef.current==="city"?"dust+city":shapeRef.current==="brain"?"dust+brain":"dust"):"off";
     const environmentRadius=Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,v.world==="nexus"?n.mesh.position.y:n.mesh.position.z)));
-    const envKey=v.key+"#"+Math.round(environmentRadius/5)+"#"+v.scene.nodes[0].color;
-    if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],environmentRadius);worldScene.add(environment.group);environmentKey=envKey;}
-    /* The teal horizon rim reads loud against the reference's black void —
-       soften the environment rings only while the spatial layer is on
-       (base view keeps their original opacities). */
-    if(environment){environment.group.traverse(o=>{const mesh=o as T.Mesh;if(!mesh.isMesh)return;const m=mesh.material as T.MeshBasicMaterial;if(mesh.geometry.type==="RingGeometry"){if(m.userData.origOpacity===undefined)m.userData.origOpacity=m.opacity;m.opacity=spatialOn?m.userData.origOpacity*0.45:m.userData.origOpacity;}});}
+    const envKey=v.key+"#"+Math.round(environmentRadius/5)+"#"+v.scene.nodes[0].color+"#"+spatialOn+"#"+quietCosmos;
+    if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],environmentRadius,quietCosmos);worldScene.add(environment.group);environmentKey=envKey;}
+    /* Preserve the existing spatial-only fade for planar environment rings in
+       every world. The root cosmos adds its extra calm factor inside art.ts. */
+    if(environment){environment.group.traverse(o=>{const mesh=o as T.Mesh;if(!mesh.isMesh)return;const m=mesh.material as T.MeshBasicMaterial;if(mesh.geometry.type==="RingGeometry"){if(m.userData.origOpacity===undefined)m.userData.origOpacity=m.opacity;m.opacity=spatialOn?m.userData.origOpacity*.45:m.userData.origOpacity;}});}
     rebuildEdges(v);
     if(changedWorld){const saved=viewPositions.current.get(v.key);if(saved)transition(saved.position,reduced()||!previousKey?0:380,saved.target);else fit(v,reduced()||!previousKey?0:380);previousKey=v.key;}
     dirty=true;startFrame();
