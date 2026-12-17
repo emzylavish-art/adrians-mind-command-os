@@ -96,6 +96,7 @@ function ResearchSectionPage() {
   const [newKind, setNewKind] = useState<ResearchSource["kind"]>("Tool Website");
   const [formError, setFormError] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -224,12 +225,15 @@ function ResearchSectionPage() {
 
   const copyCitation = async (source: ResearchSource) => {
     const text = `${source.title} — ${source.url ?? source.summary} (${source.evidenceBasis})`;
+    setCopyError(null);
     try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable in this browser.");
       await navigator.clipboard.writeText(text);
       setCopiedId(source.id);
       window.setTimeout(() => setCopiedId((cur) => (cur === source.id ? null : cur)), 1600);
     } catch {
-      // clipboard unavailable
+      setCopiedId(null);
+      setCopyError("Could not copy the citation. Allow clipboard access for this site, then try again.");
     }
   };
 
@@ -361,6 +365,12 @@ function ResearchSectionPage() {
             </div>
           )}
         </section>
+
+        {copyError ? (
+          <p role="alert" className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-fg">
+            {copyError}
+          </p>
+        ) : null}
 
         <section className="grid gap-3 md:grid-cols-2" aria-label="Verified research sources">
           {filtered.length === 0 ? (
