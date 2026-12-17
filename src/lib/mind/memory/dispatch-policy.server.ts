@@ -9,6 +9,7 @@ export async function assertCurrentMemoryContext(ownerId: string, body: MemoryDi
   // Requests carrying no account context remain available during a storage outage.
   if (!body.chatId && !Array.isArray(body.memoryContext) && !body.saveMemory && !body.projectContext && !body.botKnowledge) return { ok: true };
   if (!body.chatId && Array.isArray(body.memoryContext) && body.memoryContext.length === 0 && !body.saveMemory && !body.projectContext && !body.botKnowledge) return { ok: true };
+  if (!ownerId?.trim()) return { ok: false, code: "context_unavailable", error: "Current conversation privacy could not be verified. Your message was kept; no new model request was sent." };
   try {
     const database = sql ?? await (await import("../../db.ts")).getSql();
     return await validateMemoryDispatch(normalizeWorkspace(await readSnapshot(database, ownerId)), body);
@@ -23,6 +24,7 @@ export type AgentContextBody = MemoryDispatchBody & { projects?: unknown; chats?
  * manufacture globally scoped notes or synthetic project identities itself. */
 export async function readAuthorizedAgentContext(ownerId: string, body: AgentContextBody, sql?: Sql): Promise<{ ok: true; workspace: Workspace } | Exclude<MemoryPolicyResult, { ok: true }>> {
   const denied = (): Exclude<MemoryPolicyResult, { ok: true }> => ({ ok: false, code: "context_changed", error: "Planner context changed or is no longer permitted. Refresh the conversation before starting another step; no new model request was sent." });
+  if (!ownerId?.trim()) return { ok: false, code: "context_unavailable", error: "Current planner context could not be verified. No new model request was sent." };
   const requested = (value: unknown): string[] | null => value === undefined ? [] : Array.isArray(value) && value.every((item) => typeof item === "string") ? value : null;
   const projects = requested(body.projects), chats = requested(body.chats), notes = requested(body.notes);
   if (!projects || !chats || !notes) return denied();

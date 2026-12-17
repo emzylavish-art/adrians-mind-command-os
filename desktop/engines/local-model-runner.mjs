@@ -252,7 +252,7 @@ function jobBrokenExt(paths) {
 /** Job 4 — disk free under 10% */
 function jobDiskAlert(path = "/") {
   try {
-    const stdout = execFileSync("df", ["-P", path], { encoding: "utf8" });
+    const stdout = execFileSync("df", ["-P", "--", path], { encoding: "utf8" });
     const line = stdout.trim().split("\n").pop();
     const parts = line.split(/\s+/);
     const use = Number(String(parts[4] || "").replace("%", ""));

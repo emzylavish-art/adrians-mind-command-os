@@ -74,6 +74,14 @@ describe("MCP DNS rebinding guard (resolve + pin)", () => {
       "fe80::1",
       "::ffff:10.0.0.1",
       "::ffff:a9fe:a9fe",
+      "0:0:0:0:0:0:0:0",
+      "0:0:0:0:0:0:0:1",
+      "0:0:0:0:0:ffff:7f00:1",
+      "0:0:0:0:0:ffff:a9fe:a9fe",
+      "0:0:0:0:0:ffff:127.0.0.1",
+      "::127.0.0.1",
+      "2001:0db8::1",
+      "2001:0000::1",
     ]) {
       assert.equal(isPrivateAddressLiteral(address), true, address);
       const result = await resolveAndPinMcpHostname("x.example", async () => [address]);

@@ -138,6 +138,9 @@ async function readCloud() {
 }
 
 async function downloadVerified(url, sha256, size, destName = "AdriansMind-Setup.exe") {
+  if (typeof destName !== "string" || !destName || destName !== path.basename(destName) || destName === "." || destName === ".." || /[\\/]/.test(destName)) {
+    return null;
+  }
   let current = url;
   for (let hop = 0; hop < 4; hop += 1) {
     if (!isAllowedDownloadUrl(current, hop)) return null;
@@ -182,9 +185,12 @@ async function downloadVerified(url, sha256, size, destName = "AdriansMind-Setup
 
 function launchInstaller(file) {
   if (process.platform !== "win32") return false;
-  if (file.includes("\"") || file.includes("\n") || file.includes("\r")) return false;
-  const script = path.join(app.getPath("temp"), "adrian-update.cmd");
-  require("node:fs").writeFileSync(script, `@echo off\r\ntimeout /t 2 /nobreak >nul\r\nstart "" "${file}"\r\n`);
+  if (typeof file !== "string" || !path.isAbsolute(file) || !file.toLowerCase().endsWith(".exe")) return false;
+  if (/["\r\n\0%&|^<>!]/.test(file)) return false;
+  const fs = require("node:fs");
+  const dir = fs.mkdtempSync(path.join(app.getPath("temp"), "adrian-upd-"));
+  const script = path.join(dir, "adrian-update.cmd");
+  fs.writeFileSync(script, `@echo off\r\ntimeout /t 2 /nobreak >nul\r\nstart "" "${file}"\r\n`);
   spawn("cmd.exe", ["/d", "/c", script], { detached: true, stdio: "ignore", windowsHide: true }).unref();
   return true;
 }

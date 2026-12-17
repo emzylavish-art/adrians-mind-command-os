@@ -140,6 +140,7 @@ export function collectBranchCommits(
   const out: GitCommit[] = [];
   for (const branch of branches) {
     const short = branch.replace(/^origin\//, "");
+    if (!short || short.startsWith("-") || !/^[A-Za-z0-9._/-]+$/.test(short)) continue;
     const candidates = [short, `origin/${short}`];
     let log = "";
     for (const ref of candidates) {

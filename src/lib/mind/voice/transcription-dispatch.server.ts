@@ -28,6 +28,7 @@ export async function dispatchTranscription(owner: string, body: Record<string, 
   const refuse = (error: string, status = 200, code?: string, approvalId?: string) => ({
     status, result: { ok: false as const, error, code, approvalId, ...(!attempted ? { dispatched: false as const } : {}) },
   });
+  if (!owner?.trim()) return refuse("Sign in is required.", 401, "unauthenticated");
   const legacy = parseTranscriptionPolicy(body.transcriptionPolicy);
   if (!legacy) return refuse("Review the transcription preference before sending a recording.", 400);
   const primary = body.provider ?? (options.allowHandy && !body.transcriptionPolicy ? undefined : legacy.provider);

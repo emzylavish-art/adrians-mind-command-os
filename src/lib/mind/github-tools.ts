@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -24,12 +24,15 @@ export const GITHUB_TOOLS: readonly GitHubTool[] = [
 ];
 
 function which(name: string): boolean {
-  try {
-    execFileSync("bash", ["-lc", `command -v ${name}`], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) return false;
+  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    try {
+      accessSync(path.join(dir, name), constants.X_OK);
+      return true;
+    } catch { /* try next PATH entry */ }
   }
+  return false;
 }
 
 export function listGitHubTools(): string {
@@ -93,9 +96,9 @@ export function translateWithArgos(text: string, language: string): string {
   const code = LANGUAGE_CODES[language.toLowerCase()];
   if (!code) return `No installed language package was selected for ${language}. Nothing was translated.`;
   const python = existsSync("/tmp/argos-venv/bin/python") ? "/tmp/argos-venv/bin/python" : "python3";
-  const script = `import argostranslate.translate as t\nprint(t.translate(${JSON.stringify(text)}, "en", ${JSON.stringify(code)}))`;
+  const script = "import sys, argostranslate.translate as t\nprint(t.translate(sys.argv[1], 'en', sys.argv[2]))";
   try {
-    const output = execFileSync(python, ["-c", script], { encoding: "utf8", timeout: 30_000 }).trim();
+    const output = execFileSync(python, ["-c", script, text, code], { encoding: "utf8", timeout: 30_000 }).trim();
     return output ? `Translated to ${language}: ${output}` : "The translator returned nothing. Nothing was invented.";
   } catch {
     return "Argos Translate is not installed on this computer. No text was translated. https://github.com/LibreTranslate/LibreTranslate";
@@ -106,8 +109,12 @@ export function detectLocalDevices(): string {
   const found: string[] = [];
   if (process.platform === "linux") {
     try {
-      const listed = execFileSync("bash", ["-lc", "ls /dev/video* /dev/snd 2>/dev/null | head"], { encoding: "utf8" }).trim();
-      if (listed) found.push(listed.replace(/\s+/g, " "));
+      const entries = readdirSync("/dev")
+        .filter((entry) => entry.startsWith("video") || entry === "snd")
+        .sort()
+        .slice(0, 10)
+        .map((entry) => `/dev/${entry}`);
+      if (entries.length) found.push(entries.join(" "));
     } catch { /* no device node answered */ }
   }
   if (!found.length) return "No headset, room controller, sensor, wearable, or neural device answered. None was simulated.";

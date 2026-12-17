@@ -486,7 +486,7 @@ async function typeText(platform: NodeJS.Platform, text: string): Promise<string
   if (platform !== "win32") return "This computer is not Windows. Nothing was typed.";
   const safe = text.replace(/[+^%~(){}[\]]/g, "{$&}");
   try {
-    await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${safe.replace(/'/g, "''")}')`], { timeout: 8000, windowsHide: true });
+    await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(${psSingleQuote(safe)})`], { timeout: 8000, windowsHide: true });
     return "Adrian typed the requested text.";
   } catch {
     return "Windows did not type the text.";

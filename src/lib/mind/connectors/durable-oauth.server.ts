@@ -48,6 +48,7 @@ function restore(row: ConnRow): StoredConnection | null {
   };
 }
 export async function readDurableConnection(ownerId: string, connector: ConnectorId, tx?: Sql): Promise<StoredConnection | null> {
+  if (!ownerId?.trim()) return null;
   const sql = tx ?? await getSql();
   const rows = await sql.query<ConnRow>(
     "SELECT * FROM mind_oauth_connections WHERE owner_id = $1 AND connector = $2",
@@ -58,6 +59,7 @@ export async function readDurableConnection(ownerId: string, connector: Connecto
 
 /** All independent Gmail grants for one owner, newest first. */
 export async function listDurableGmailConnections(ownerId: string, tx?: Sql): Promise<StoredConnection[]> {
+  if (!ownerId?.trim()) return [];
   const sql = tx ?? await getSql();
   const rows = await sql.query<{ record: StoredConnection }>(
     "SELECT record FROM mind_oauth_gmail_accounts WHERE owner_id=$1 ORDER BY updated_at DESC",
@@ -78,7 +80,7 @@ export async function listDurableGmailConnections(ownerId: string, tx?: Sql): Pr
 
 /** Resolve one mailbox by stable Google subject (preferred), email label, or legacy timestamp. */
 export async function readDurableGmailConnection(ownerId: string, accountId: string, tx?: Sql): Promise<StoredConnection | null> {
-  if (!accountId) return null;
+  if (!ownerId?.trim() || !accountId) return null;
   return (await listDurableGmailConnections(ownerId, tx)).find(row =>
     row.externalAccountId === accountId || row.accountLabel?.toLowerCase() === accountId.toLowerCase() || row.connectedAt === accountId
   ) ?? null;
@@ -100,7 +102,7 @@ export async function saveDurableConnection(input: {
   accountLabel?: string; externalAccountId?: string; tokenType?: string; scopes?: string; clientId?: string;
   expiresAt?: string; scopeEvidence?: StoredConnection["scopeEvidence"];
 }, claim: string): Promise<StoredConnection> {
-  if (!input.ownerId || !isConnectorId(input.connector) || !input.accessToken) throw new Error("Invalid OAuth connection.");
+  if (!input.ownerId?.trim() || !isConnectorId(input.connector) || !input.accessToken) throw new Error("Invalid OAuth connection.");
   const accessTokenEnc = encryptSecret(input.accessToken).ciphertext;
   const database = await getSql();
   if (!database.transaction) throw new Error("OAuth transaction unavailable.");
@@ -148,6 +150,7 @@ async function archiveWorkspace(sql: Sql, conn: StoredConnection) {
     [conn.ownerId, conn.workspaceId, JSON.stringify(conn)]);
 }
 export async function listDurableNotionWorkspaces(owner: string, tx?: Sql): Promise<StoredConnection[]> {
+  if (!owner?.trim()) return [];
   const sql = tx ?? await getSql();
   const rows = await sql.query<{ record: StoredConnection }>("SELECT record FROM mind_notion_workspaces WHERE owner_id=$1", [owner]);
   const spaces = new Map(rows.map(({ record }) => [record.workspaceId, record]));
@@ -156,6 +159,7 @@ export async function listDurableNotionWorkspaces(owner: string, tx?: Sql): Prom
   return [...spaces.values()];
 }
 export async function selectDurableNotionWorkspace(owner: string, id: string) {
+  if (!owner?.trim()) throw new Error("Sign in is required.");
   const sql = await getSql();
   if (!sql.transaction) throw new Error("OAuth transaction unavailable.");
   await sql.transaction(async (tx) => {
@@ -193,6 +197,7 @@ async function lockConnection(sql: Sql, owner: string, connector: ConnectorId) {
   await sql.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [owner, connector]);
 }
 export async function clearDurableConnection(ownerId: string, connector: ConnectorId, expectedConnectedAt?: string, accountId?: string): Promise<StoredConnection | null> {
+  if (!ownerId?.trim()) throw new Error("Sign in is required.");
   const sql = await getSql();
   if (!sql.transaction) throw new Error("OAuth transaction unavailable.");
   return sql.transaction(async (tx) => {
@@ -230,6 +235,7 @@ export async function clearDurableConnection(ownerId: string, connector: Connect
   });
 }
 export async function getDurableAccessToken(ownerId: string, connector: ConnectorId): Promise<string | null> {
+  if (!ownerId?.trim()) return null;
   const row = await readDurableConnection(ownerId, connector);
   return row ? decryptSecret(row.accessTokenEnc) : null;
 }
@@ -251,7 +257,7 @@ export async function updateDurableAccountIdentity(snapshot: StoredConnection, i
   return rows.length === 1;
 }
 export async function saveDurablePendingOAuth(pending: PendingOAuth): Promise<void> {
-  if (!isValidOAuthState(pending.state) || !pending.ownerId || !isConnectorId(pending.connector)) {
+  if (!isValidOAuthState(pending.state) || !pending.ownerId?.trim() || !isConnectorId(pending.connector)) {
     throw new Error("Invalid pending OAuth state.");
   }
   const created = Date.parse(pending.createdAt);
@@ -313,6 +319,7 @@ export async function takeDurablePendingOAuth(state: string, claim: string): Pro
 
 /** Rotate only the exact grant that was refreshed; a disconnect/reconnect wins any race. */
 export async function replaceDurableGrant(expected: StoredConnection, next: StoredConnection): Promise<boolean> {
+  if (!expected.ownerId?.trim()) return false;
   const database = await getSql();
   if (!database.transaction) throw new Error("OAuth transaction unavailable.");
   return database.transaction(async (sql) => {

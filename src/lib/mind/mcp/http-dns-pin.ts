@@ -32,7 +32,7 @@ export function isLocalHostname(host: string): boolean {
  */
 function ipv6Words(host: string): number[] | null {
   let source = host.toLowerCase();
-  const dotted = /(\\d{1,3}(?:\\.\\d{1,3}){3})$/.exec(source);
+  const dotted = /(\d{1,3}(?:\.\d{1,3}){3})$/.exec(source);
   if (dotted) {
     const octets = dotted[1].split(".").map(Number);
     if (octets.some(value => !Number.isInteger(value) || value < 0 || value > 255)) return null;
@@ -90,17 +90,34 @@ export function isPrivateAddressLiteral(hostname: string): boolean {
   }
   const words = ipv6Words(host);
   if (!words) return true;
-  if (words[0] === 0x64 && words[1] === 0xff9b && words.slice(2, 6).every(word => word === 0)) {
+  // Unspecified (::) and loopback (::1) in any compressed or expanded form.
+  if (words.slice(0, 7).every(word => word === 0) && (words[7] === 0 || words[7] === 1)) return true;
+  // IPv4-mapped (::ffff:a.b.c.d / 0:0:0:0:0:ffff:xxxx:xxxx) and deprecated IPv4-compatible (::a.b.c.d).
+  if (words.slice(0, 5).every(word => word === 0) && (words[5] === 0xffff || words[5] === 0)) {
     const embeddedIPv4 = [
       words[6] >> 8, words[6] & 0xff, words[7] >> 8, words[7] & 0xff,
     ].join(".");
     return isPrivateAddressLiteral(embeddedIPv4);
   }
-  return /^(fc|fd|fe[89ab]|ff)/.test(host)
-    || /^2001:(?:0|2|10|20|db8):/.test(host)
-    || /^2002:/.test(host)
-    || /^64:ff9b:1:/.test(host)
-    || /^100:/.test(host);
+  // NAT64 well-known prefix (64:ff9b::/96) and local-use (64:ff9b:1::/48).
+  if (words[0] === 0x64 && words[1] === 0xff9b) {
+    if (words[2] === 1) return true;
+    if (words.slice(2, 6).every(word => word === 0)) {
+      const embeddedIPv4 = [
+        words[6] >> 8, words[6] & 0xff, words[7] >> 8, words[7] & 0xff,
+      ].join(".");
+      return isPrivateAddressLiteral(embeddedIPv4);
+    }
+  }
+  // ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8), discard (100::/64),
+  // 6to4 (2002::/16), Teredo/BMW/ORCHID/documentation (2001:0::, 2001:2::, 2001:10::, 2001:20::, 2001:db8::).
+  if ((words[0] & 0xfe00) === 0xfc00) return true;
+  if ((words[0] & 0xffc0) === 0xfe80) return true;
+  if ((words[0] & 0xff00) === 0xff00) return true;
+  if (words[0] === 0x0100 && words.slice(1, 4).every(word => word === 0)) return true;
+  if (words[0] === 0x2002) return true;
+  if (words[0] === 0x2001 && [0x0, 0x2, 0x10, 0x20, 0x0db8].includes(words[1]!)) return true;
+  return false;
 }
 
 

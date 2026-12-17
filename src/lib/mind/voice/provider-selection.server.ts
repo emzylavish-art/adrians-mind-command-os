@@ -13,6 +13,7 @@ export async function resolveSelectedSpeechCredential(userId: string, selected: 
   const choice = selected ?? "xai"; // Legacy clients retain their existing xAI route; no alternate key is tried.
   if (!isSpeechProviderChoice(choice)) return { ok: false, error: "The selected speech provider is not compatible with this server route. Nothing was substituted." };
   if (choice.startsWith("custom:")) {
+    if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
     const resolver = input.customCredential || (async (owner: string, id: string) => (await import("../ai-provider-config.server.ts")).aiProviderSpeechCredential(owner, id));
     return resolver(userId, choice.slice(7));
   }

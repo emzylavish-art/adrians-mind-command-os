@@ -17,12 +17,14 @@ function derive(pin: string, owner: string, secret: string, salt: string) {
 }
 
 export async function accountPinEnabled(sql: Sql, owner: string) {
+  if (!owner?.trim()) return false;
   const [row] = await sql.query<{ enabled: boolean }>("select pin_hash is not null as enabled from mind_account_pin where user_id=$1", [owner]);
   return row?.enabled === true;
 }
 
 /** Reserve an attempt before checking the account password, including concurrent attempts. */
 export async function reservePinManagement(sql: Sql, owner: string) {
+  if (!owner?.trim()) return undefined;
   const [row] = await sql.query<{ revision: string }>(`
     insert into mind_account_pin(user_id,management_attempts,management_window_until)
       values($1,1,now() + make_interval(secs => $3))
@@ -35,6 +37,7 @@ export async function reservePinManagement(sql: Sql, owner: string) {
 }
 
 export async function saveAccountPin(sql: Sql, owner: string, revision: string, pin: string | null, secret: string) {
+  if (!owner?.trim() || !revision?.trim()) return false;
   const salt = pin === null ? null : randomBytes(24).toString("hex");
   const hash = pin !== null && salt !== null ? `${salt}:${(await derive(pin, owner, secret, salt)).toString("hex")}` : null;
   const [row] = await sql.query(`update mind_account_pin set pin_hash=$3, revision=gen_random_uuid(),
@@ -46,6 +49,7 @@ export async function saveAccountPin(sql: Sql, owner: string, revision: string, 
 type PinResult = "allowed" | "required" | "incorrect" | "locked" | "unavailable";
 
 export async function authorizeAccountPin(sql: Sql, owner: string, value: unknown, secret: string | undefined): Promise<PinResult> {
+  if (!owner?.trim()) return "unavailable";
   if (!sql.transaction) throw Error("Account PIN storage is unavailable.");
   return sql.transaction(async tx => {
     const [row] = await tx.query<{ pin_hash: string | null; locked: boolean; pin_failures: number; elapsed: boolean }>(`
