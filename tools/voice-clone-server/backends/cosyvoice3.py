@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import tempfile
 import threading
 from pathlib import Path
 from typing import Literal
@@ -76,7 +77,7 @@ class CosyVoice3Backend(VoiceCloneBackend):
                 if filename != voice_id + ".wav":
                     continue
                 path = self._voice_dir / filename
-                if path.is_file():
+                if not path.is_symlink() and path.is_file():
                     self._voices[voice_id] = {
                         "name": str(row.get("name") or "voice")[:64],
                         "profile_id": row.get("profile_id") if isinstance(row.get("profile_id"), str) else None,
@@ -90,16 +91,23 @@ class CosyVoice3Backend(VoiceCloneBackend):
             )
 
     def _save_profiles(self) -> None:
+        if self._profile_file.is_symlink():
+            raise RuntimeError("Refusing to overwrite symlinked profile index.")
         payload = {voice_id: {"name": row["name"], "profile_id": row.get("profile_id"),
                               "filename": row["filename"]}
                    for voice_id, row in self._voices.items()}
-        temporary = self._profile_file.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False), "utf-8")
+        fd, tmp_name = tempfile.mkstemp(prefix=".cosyvoice3-voices.", suffix=".tmp", dir=str(self._data_dir))
         try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        os.replace(temporary, self._profile_file)
+            os.chmod(tmp_name, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False)
+            os.replace(tmp_name, self._profile_file)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
     def _ready(self) -> None:
         if self._model is None:

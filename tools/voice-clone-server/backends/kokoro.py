@@ -29,7 +29,7 @@ class KokoroBackend(VoiceCloneBackend):
         return {
             "ok": ready, "status": "ready" if ready else "weights_not_loaded",
             "backend": "kokoro", "repo": "hexgrad/Kokoro-82M", "license": "Apache-2.0",
-            "weights_loaded": False, "clone_ready": False, "speak_ready": ready, "voice": self._voice, "load_error": self._load_error,
+            "weights_loaded": ready, "clone_ready": False, "speak_ready": ready, "voice": self._voice, "load_error": self._load_error,
             "watermark": {"enabled": False, "name": None, "note": "Kokoro does not provide a built-in perceptual watermark."},
             "note": "Lightweight 82M fallback for general speech. It does not clone a reference voice.",
         }
@@ -59,7 +59,10 @@ class KokoroBackend(VoiceCloneBackend):
             raise RuntimeError("Kokoro output exceeded the 60-second limit.")
         output = io.BytesIO()
         sf.write(output, waveform, 24_000, format="WAV", subtype="PCM_16")
-        return output.getvalue(), "audio/wav"
+        encoded = output.getvalue()
+        if len(encoded) > 4_000_000:
+            raise RuntimeError("Kokoro output exceeded the 4 MB audio limit.")
+        return encoded, "audio/wav"
 
     def tts(self, *, voice_id: str, text: str, format: Literal["wav", "mp3"] = "wav") -> tuple[bytes, str]:
         if format != "wav":

@@ -210,6 +210,32 @@ class OrchestrationTests(unittest.TestCase):
             self.assertIn("not called", api["limitations"][0])
             self.assertIn("No webhook was sent", hook["limitations"][0])
 
+    def test_control_budget_and_project_bounds_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(control.budget_gate(float("nan"), 10)["action"], "pause")
+            self.assertEqual(control.budget_gate(1, float("inf"))["action"], "pause")
+            self.assertEqual(control.budget_gate(True, 10)["action"], "pause")
+            with self.assertRaises(ValueError):
+                control.project_folder(tmp, "---")
+            saved = control.save_project(tmp, "alpha", {"instructions": "ok"})
+            self.assertEqual(saved["instructions"], "ok")
+            ctx = control.project_folder(tmp, "alpha") / "context.json"
+            self.assertEqual(ctx.stat().st_mode & 0o777, 0o600)
+            link = Path(tmp) / "KILL"
+            link.symlink_to(ctx)
+            with self.assertRaises(ValueError):
+                control.set_kill(tmp, True)
+
+    def test_automations_reject_bool_and_non_integer_tier_and_blank_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "q.sqlite")
+            blank = automations.accept({"state_dir": "  ", "db": db, "trigger": {"type": "time", "name": "daily-research-summary"}})
+            self.assertEqual(blank["status"], "blocked")
+            bool_tier = automations.accept({"state_dir": tmp, "db": db, "tier": True, "trigger": {"type": "time", "name": "daily-research-summary"}})
+            self.assertEqual(bool_tier["status"], "blocked")
+            bad_tier = automations.accept({"state_dir": tmp, "db": db, "tier": "nope", "trigger": {"type": "time", "name": "daily-research-summary"}})
+            self.assertEqual(bad_tier["status"], "blocked")
+
 
 if __name__ == "__main__":
     unittest.main()

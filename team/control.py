@@ -5,6 +5,9 @@ Kill switch, budget, approval, project memory, one-line log, cost, and fleet
 wake records. This module never calls the network and never reads secrets.
 """
 import json
+import math
+import os
+import tempfile
 import time
 from pathlib import Path
 
@@ -26,10 +29,30 @@ def killed(folder):
     return kill_file(folder).is_file()
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    if path.is_symlink():
+        raise ValueError(f"Refusing to overwrite symlink: {path.name}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        os.chmod(tmp_name, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def set_kill(folder, on):
     path = kill_file(folder)
     if on:
-        path.write_text("stop\n", encoding="utf-8")
+        _atomic_write_text(path, "stop\n")
+    elif path.is_symlink():
+        raise ValueError("Refusing to unlink symlink kill file.")
     elif path.exists():
         path.unlink()
     return killed(folder)
@@ -74,12 +97,18 @@ def approval_ok(tier, approval):
 def budget_gate(spent, limit):
     if spent is None and limit is None:
         return {"action": "allow", "reason": "No budget was supplied for this task."}
+    if isinstance(spent, bool) or isinstance(limit, bool) or spent is None or limit is None:
+        return {"action": "pause", "state": "invalid", "reason": "Both spent and limit must be finite numbers."}
+    spent_f = float(spent)
+    limit_f = float(limit)
+    if not math.isfinite(spent_f) or not math.isfinite(limit_f):
+        return {"action": "pause", "state": "invalid", "reason": "Budget spent and limit must be finite numbers."}
     import sys
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from policies.budget import evaluate_budget
 
-    decision = evaluate_budget(float(spent), float(limit))
+    decision = evaluate_budget(spent_f, limit_f)
     return {
         "action": decision.action.value,
         "state": decision.state.value,
@@ -106,15 +135,22 @@ def gate(folder, tier=0, approval=None, spent=None, limit=None):
 def project_folder(folder, project_id):
     if not isinstance(project_id, str) or not project_id.strip():
         raise ValueError("project_id is required")
-    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in project_id.strip())
-    path = state_dir(folder) / "projects" / safe
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in project_id.strip()).strip("-")[:80]
+    if not safe:
+        raise ValueError("project_id must contain at least one alphanumeric character")
+    base = (state_dir(folder) / "projects").resolve()
+    path = (base / safe).resolve()
+    try:
+        path.relative_to(base)
+    except ValueError:
+        raise ValueError("project_id escapes state directory") from None
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def load_project(folder, project_id):
     path = project_folder(folder, project_id) / "context.json"
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         return {"project_id": project_id, "instructions": "", "files": []}
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -126,7 +162,7 @@ def save_project(folder, project_id, context):
     if not isinstance(context, dict):
         raise ValueError("context must be an object")
     path = project_folder(folder, project_id) / "context.json"
-    path.write_text(json.dumps(context, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_text(path, json.dumps(context, indent=2) + "\n")
     return context
 
 

@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import tempfile
 import threading
 from pathlib import Path
 from typing import Literal
@@ -51,7 +52,7 @@ class VoxCPM2Backend(VoiceCloneBackend):
                 if not isinstance(filename, str) or filename != voice_id + ".wav":
                     continue
                 path = self._voice_dir / filename
-                if path.is_file():
+                if not path.is_symlink() and path.is_file():
                     self._voices[voice_id] = {
                         "name": str(row.get("name") or "voice")[:64],
                         "profile_id": row.get("profile_id") if isinstance(row.get("profile_id"), str) else None,
@@ -64,17 +65,24 @@ class VoxCPM2Backend(VoiceCloneBackend):
             self._load_error = self._load_error or f"Voice profile index could not be read ({type(exc).__name__})."
 
     def _save_profiles(self) -> None:
+        if self._profile_file.is_symlink():
+            raise RuntimeError("Refusing to overwrite symlinked profile index.")
         payload = {
             voice_id: {"name": row["name"], "profile_id": row.get("profile_id"), "filename": row["filename"]}
             for voice_id, row in self._voices.items()
         }
-        temporary = self._profile_file.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False), "utf-8")
+        fd, tmp_name = tempfile.mkstemp(prefix=".voices.", suffix=".tmp", dir=str(self._data_dir))
         try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
-        os.replace(temporary, self._profile_file)
+            os.chmod(tmp_name, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False)
+            os.replace(tmp_name, self._profile_file)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
     def _ready(self) -> None:
         if self._model is None:
@@ -144,26 +152,43 @@ class VoxCPM2Backend(VoiceCloneBackend):
             raise ValueError("reference audio must be 1–60 seconds at 8–192 kHz")
         mono = np.mean(samples, axis=1)
         target = self._voice_dir / (voice_id + ".wav")
-        sf.write(str(target), mono, int(sample_rate), format="WAV", subtype="PCM_16")
+        if target.is_symlink():
+            raise ValueError("Refusing to overwrite symlinked voice file.")
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{voice_id}.", suffix=".wav.tmp", dir=str(self._voice_dir))
+        os.close(fd)
         try:
-            os.chmod(target, 0o600)
-        except OSError:
-            pass
+            sf.write(tmp_name, mono, int(sample_rate), format="WAV", subtype="PCM_16")
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, target)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
         self._voices[voice_id] = {
             "name": (name or "voice")[:64], "profile_id": profile_id,
             "path": str(target), "filename": target.name,
         }
-        self._save_profiles()
+        try:
+            self._save_profiles()
+        except Exception:
+            self._voices.pop(voice_id, None)
+            target.unlink(missing_ok=True)
+            raise
         return voice_id
 
     def delete_voice(self, voice_id: str) -> bool:
-        row = self._voices.pop(voice_id, None)
+        row = self._voices.get(voice_id)
         if row is None:
             return False
+        self._voices.pop(voice_id, None)
         try:
-            Path(row["path"]).unlink(missing_ok=True)
-        finally:
             self._save_profiles()
+        except Exception:
+            self._voices[voice_id] = row
+            raise
+        Path(row["path"]).unlink(missing_ok=True)
         return True
 
     def tts(self, *, voice_id: str, text: str, format: Literal["wav", "mp3"] = "wav") -> tuple[bytes, str]:
@@ -184,7 +209,8 @@ class VoxCPM2Backend(VoiceCloneBackend):
         if not text.strip() or len(text) > 500:
             raise ValueError("text must contain 1–500 characters")
         reference = os.environ.get("VOICE_CLONE_DEFAULT_REFERENCE_WAV", "").strip()
-        reference_path = reference if reference and Path(reference).is_file() else None
+        ref_path = Path(reference) if reference else None
+        reference_path = str(ref_path) if ref_path and not ref_path.is_symlink() and ref_path.is_file() else None
         description = os.environ.get("VOICE_CLONE_DEFAULT_VOICE_DESCRIPTION", "").strip()[:200]
         target_text = "(" + description + ")" + text if description else text
         waveform = self._generate(target_text, reference_path)

@@ -95,7 +95,8 @@ const LANGUAGE_CODES: Record<string, string> = { spanish: "es", french: "fr", ge
 export function translateWithArgos(text: string, language: string): string {
   const code = LANGUAGE_CODES[language.toLowerCase()];
   if (!code) return `No installed language package was selected for ${language}. Nothing was translated.`;
-  const python = existsSync("/tmp/argos-venv/bin/python") ? "/tmp/argos-venv/bin/python" : "python3";
+  const customPython = process.env.ARGOS_PYTHON?.trim();
+  const python = customPython && existsSync(customPython) ? customPython : "python3";
   const script = "import sys, argostranslate.translate as t\nprint(t.translate(sys.argv[1], 'en', sys.argv[2]))";
   try {
     const output = execFileSync(python, ["-c", script, text, code], { encoding: "utf8", timeout: 30_000 }).trim();

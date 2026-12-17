@@ -56,7 +56,7 @@ function normalizedMemoryText(text: string): string {
 }
 
 /** Separate byte budgets prevent always-apply preferences from starving relevant evidence. Input must already be owner/project/chat scoped. */
-export function selectMemoryContext<T extends RetrievalNote>(items: T[], query: string, options: { maxNotes?: number; maxChars?: number; preferenceChars?: number } = {}): { notes: T[]; receipt: MemorySelectionReceipt } {
+export function selectMemoryContext<T extends RetrievalNote>(items: T[], query: string, options: { maxNotes?: number; maxChars?: number; preferenceChars?: number; deduplicate?: boolean } = {}): { notes: T[]; receipt: MemorySelectionReceipt } {
   const maxNotes = Math.max(1, Math.min(64, options.maxNotes ?? 32));
   const maxChars = Math.max(256, Math.min(32000, options.maxChars ?? 12000));
   const requestedPreferenceBudget = Math.min(Math.max(128, options.preferenceChars ?? 4000), maxChars);
@@ -66,6 +66,7 @@ export function selectMemoryContext<T extends RetrievalNote>(items: T[], query: 
   const seenTexts = new Set<string>();
   const duplicateIds = new Set<string>();
   const dedupe = <U extends { item: T }>(entries: U[]): U[] => {
+    if (!options.deduplicate) return entries;
     const kept: U[] = [];
     for (const entry of entries) {
       const key = normalizedMemoryText(entry.item.text);

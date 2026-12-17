@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import type { Sql } from "../db.ts";
 import { resolveDatabaseUrl } from "../env.server.ts";
 import { connectorTokenSecretStatus, decryptSecret, encryptSecret } from "./connectors/crypto.ts";
@@ -17,7 +18,7 @@ import {
   type MintResult,
 } from "./nuance-live.ts";
 
-export const NUANCE_SECRETS_PATH = process.env.NUANCE_SECRETS_PATH || "/home/ubuntu/.secrets/nuance_live.env";
+export const NUANCE_SECRETS_PATH = process.env.NUANCE_SECRETS_PATH || join(homedir(), ".secrets", "nuance_live.env");
 const NUANCE_CONNECTOR = "nuance";
 
 const WORKTREE = "/tmp/adrian-visual-handoff";
@@ -33,6 +34,9 @@ export function readNuanceKey(path = NUANCE_SECRETS_PATH): string | null {
   if (!isSafeSecretsPath(path)) return null;
   let text = "";
   try {
+    if (!existsSync(path)) return null;
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
     text = readFileSync(path, "utf8");
   } catch {
     return null;
@@ -49,11 +53,18 @@ export function readNuanceKey(path = NUANCE_SECRETS_PATH): string | null {
 export function saveNuanceKey(key: string, path = NUANCE_SECRETS_PATH): { ok: true } | { ok: false; error: string } {
   if (!isNuanceKey(key)) return { ok: false, error: "That is not a Nuance key. Nothing was saved." };
   if (!isSafeSecretsPath(path)) return { ok: false, error: "This host cannot store the key." };
+  let tmp = "";
   try {
+    if (existsSync(path) && lstatSync(path).isSymbolicLink()) {
+      return { ok: false, error: "This host cannot store the key." };
+    }
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    writeFileSync(path, `NUANCE_API_KEY=${key}\n`, { mode: 0o600 });
-    chmodSync(path, 0o600);
+    tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+    writeFileSync(tmp, `NUANCE_API_KEY=${key}\n`, { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, path);
   } catch {
+    if (tmp) { try { unlinkSync(tmp); } catch { /* ignore */ } }
     return { ok: false, error: "This host cannot store the key." };
   }
   return { ok: true };

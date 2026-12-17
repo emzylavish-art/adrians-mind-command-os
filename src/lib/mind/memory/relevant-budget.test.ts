@@ -39,8 +39,11 @@ describe("selectMemoryContext evidence budget preservation", () => {
       { id: "ev-b", text: "deploy gate requires apex guard", authority: "unreviewed" as const },
       { id: "ev-c", text: "Unique note on apex-guard record coverage.", authority: "owner-approved" as const },
     ];
-    const selected = selectMemoryContext(items, "apex-guard deploy gate", { maxNotes: 2, maxChars: 1000 });
+    const selected = selectMemoryContext(items, "apex-guard deploy gate", { maxNotes: 2, maxChars: 1000, deduplicate: true });
     assert.deepEqual(selected.receipt.includedIds, ["ev-a", "ev-c"]);
     assert.deepEqual(selected.receipt.excluded, [{ id: "ev-b", reason: "duplicate" }]);
+    const preserved = selectMemoryContext(items, "apex-guard deploy gate", { maxNotes: 2, maxChars: 1000 });
+    assert.deepEqual(preserved.receipt.includedIds, ["ev-a", "ev-c"]);
+    assert.deepEqual(preserved.receipt.excluded, [{ id: "ev-b", reason: "evidence-budget" }]);
   });
 });

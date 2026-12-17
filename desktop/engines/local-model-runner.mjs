@@ -14,9 +14,8 @@ import {
   statSync,
   writeFileSync,
   appendFileSync,
-  watch,
 } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { homedir, freemem, totalmem } from "node:os";
 import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -436,19 +435,21 @@ function jobTodoBacklog(rootDirs) {
   return { ok: true, count: items.length, items: items.slice(0, 200) };
 }
 
+const WORKSPACE_ROOT = resolve(process.env.ADRIAN_WORKSPACE_ROOT || process.cwd());
+const TERMINAL_LOG_PATH = process.env.ADRIAN_TERMINAL_LOG?.trim() || "";
+
 const JOBS = {
   "file-classify": () =>
     jobClassifyWatch([
       join(homedir(), "Downloads"),
       join(homedir(), "Desktop"),
-      "/home/ubuntu/Downloads",
     ]),
-  "file-dedupe": () => jobDedupe(["/home/ubuntu/Downloads", join(homedir(), "Downloads")]),
-  "broken-extension": () => jobBrokenExt(["/home/ubuntu/Downloads"]),
+  "file-dedupe": () => jobDedupe([join(homedir(), "Downloads")]),
+  "broken-extension": () => jobBrokenExt([join(homedir(), "Downloads")]),
   "disk-alert": () => jobDiskAlert("/"),
-  "stale-files": () => jobStale(["/tmp/adrian-visual-handoff", "/home/ubuntu/adrians-mind-command-os"]),
-  "log-digest": () => jobLogDigest(["/home/ubuntu/terminal_full_output", PATHS.data]),
-  "deploy-flags": () => jobDeployFlags(["/home/ubuntu/terminal_full_output", PATHS.data]),
+  "stale-files": () => jobStale([WORKSPACE_ROOT]),
+  "log-digest": () => jobLogDigest([...(TERMINAL_LOG_PATH ? [TERMINAL_LOG_PATH] : []), PATHS.data]),
+  "deploy-flags": () => jobDeployFlags([...(TERMINAL_LOG_PATH ? [TERMINAL_LOG_PATH] : []), PATHS.data]),
   "cpu-hogs": () => jobCpuHogs(),
   "service-health": () =>
     jobServiceHealth([
@@ -457,9 +458,9 @@ const JOBS = {
       { name: "social", url: "http://127.0.0.1:8765/healthz" },
       { name: "research", url: "http://127.0.0.1:8766/mcp" },
     ]),
-  "night-check": () => jobNightCheck(["/home/ubuntu/adrians-mind-command-os/proof", PATHS.output]),
+  "night-check": () => jobNightCheck([join(WORKSPACE_ROOT, "proof"), PATHS.output]),
   "text-summary": (payload) => jobThreeBulletSummary(payload?.text || ""),
-  "todo-backlog": () => jobTodoBacklog(["/tmp/adrian-visual-handoff/src", "/home/ubuntu/adrians-mind-command-os/src"]),
+  "todo-backlog": () => jobTodoBacklog([join(WORKSPACE_ROOT, "src")]),
   "rate-limit-preempt": (payload) => {
     const headers = payload?.headers || {};
     const remaining = Number(headers["x-ratelimit-remaining"] ?? headers["ratelimit-remaining"] ?? NaN);
