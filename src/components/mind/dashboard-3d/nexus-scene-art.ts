@@ -2,7 +2,7 @@ import * as T from "three";
 import collarMesh from "./nexus-station-collar.json";
 import type { NexusNode } from "@/lib/mind/dashboard/nexus-data";
 import { NEXUS_STATE_COLORS,nexusNodeRadius } from "@/lib/mind/dashboard/nexus-visual-model";
-import { QUIET_COSMOS_STYLE } from "./spatial-graph/cosmos-reference-style";
+import { cosmosNearPointRadius,QUIET_COSMOS_STYLE } from "./spatial-graph/cosmos-reference-style";
 
 const icons:Record<string,string[]> = {
  nexus:["M12 3v18 M12 6c-3-5-8-2-8 1-3 2-2 6 0 7-1 4 4 7 8 4 M12 6c3-5 8-2 8 1 3 2 2 6 0 7 1 4-4 7-8 4 M6 8l3 2v4 M18 8l-3 2v4 M6 16l3-2 M18 16l-3-2"],
@@ -260,7 +260,7 @@ export function createNexusArt(){
    const horizonRim=new T.Mesh(new T.RingGeometry(radius*1.44,radius*1.58,96),new T.MeshBasicMaterial({color:0x67e8f9,transparent:true,opacity:.055*ringOpacityScale,blending:T.AdditiveBlending,side:T.DoubleSide,depthWrite:false}));horizonRim.scale.y=.82;horizonRim.position.z=-18;group.add(horizonRim);
    const nearPoints:number[]=[];const farPoints:number[]=[];const random=rand(913);
    const nearCount=quietSpatial?180:300,farCount=quietSpatial?100:180;
-   for(let i=0;i<nearCount;i++){const a=random()*Math.PI*2,r=95+random()*175;nearPoints.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
+   for(let i=0;i<nearCount;i++){const a=random()*Math.PI*2,r=cosmosNearPointRadius(random(),quietSpatial);nearPoints.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
    for(let i=0;i<farCount;i++){const a=random()*Math.PI*2,r=140+random()*240;farPoints.push(Math.cos(a)*r,Math.sin(a)*r*.88,-105-random()*90);}
    const pointOpacityScale=quietSpatial?QUIET_COSMOS_STYLE.pointOpacityScale:1;
    const pointSizeScale=quietSpatial?QUIET_COSMOS_STYLE.pointSizeScale:1;

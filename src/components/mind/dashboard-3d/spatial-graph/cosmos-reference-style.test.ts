@@ -1,7 +1,7 @@
 // Quiet-root-cosmos parity: behaviour is scoped to the initial Graph formation.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { edgeIsEmphasized, QUIET_COSMOS_STYLE, quietCosmosActive } from "./cosmos-reference-style.ts";
+import { cosmosNearPointRadius, edgeIsEmphasized, QUIET_COSMOS_STYLE, quietCosmosActive } from "./cosmos-reference-style.ts";
 
 describe("root cosmos reference styling", () => {
   it("activates only for the root world with Graph on and Cosmos selected", () => {
@@ -10,6 +10,14 @@ describe("root cosmos reference styling", () => {
     assert.equal(quietCosmosActive("agents", true, "cosmos"), false);
     assert.equal(quietCosmosActive("nexus", true, "tree"), false);
     assert.equal(quietCosmosActive("nexus", true, "city"), false);
+  });
+
+  it("fills the quiet field toward the core but preserves other views' star radii", () => {
+    assert.equal(cosmosNearPointRadius(0, true), 24);
+    assert.equal(cosmosNearPointRadius(0.5, true), 134);
+    assert.equal(cosmosNearPointRadius(0.999, true), 243.78);
+    assert.equal(cosmosNearPointRadius(0, false), 95);
+    assert.equal(cosmosNearPointRadius(0.5, false), 182.5);
   });
 
   it("keeps the core and graph accents bounded and subdued", () => {

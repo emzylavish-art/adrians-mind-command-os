@@ -29,6 +29,12 @@ export function quietCosmosActive(world: string, spatialLayer: boolean, shape: s
   return world === "nexus" && spatialLayer && shape === "cosmos";
 }
 
+/** Let the root-cosmos starfield reach the core without changing other views. */
+export function cosmosNearPointRadius(sample: number, quietCosmos: boolean): number {
+  const normalized = Math.max(0, Math.min(1, sample));
+  return quietCosmos ? 24 + normalized * 220 : 95 + normalized * 175;
+}
+
 /**
  * Quiet-cosmos links are hairlines at rest and re-emphasize only when they
  * pass an active focus/hover-neighbour filter. All other views keep their
