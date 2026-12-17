@@ -18,6 +18,7 @@ export function assertResearchRetry(currentRevision: string, originalRevision: s
 export async function executeResearch(owner: string, input: ResearchRequest): Promise<ResearchResult> {
   const { haltIsOn } = await import("./halt.server.ts");
   const fail = (error: string): ResearchResult => ({ ok: false, configured: false, citations: [], error });
+  if (!owner.trim()) return fail("Sign in is required.");
   if (!input.query || input.query.length > 300) return fail("Provide a research question of 1 to 300 characters.");
   if (input.freeOnly) return fail("Free-only mode is active. No verified free web search route is available.");
   const endpoint = process.env.MIND_SEARCH_ENDPOINT?.trim();
@@ -28,7 +29,13 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
   const provider = configured ? "configured-search" : "xai-web-search";
   const revision = researchConfigFingerprint({ provider, endpoint: configured ? endpoint! : "https://api.x.ai/v1/responses", key: configured ? key! : xaiKey!, model: configured ? "" : "grok-4.7" });
   let origin: string | null = null;
-  try { origin = new URL(configured ? endpoint! : "https://api.x.ai/v1/responses").origin; } catch { return fail("The configured search URL is invalid."); }
+  try {
+    const parsed = new URL(configured ? endpoint! : "https://api.x.ai/v1/responses");
+    const isLocalLoopback = parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]");
+    if (parsed.protocol !== "https:" && !isLocalLoopback) return fail("The configured search URL must use HTTPS (or loopback HTTP for local testing).");
+    if (parsed.username || parsed.password) return fail("The configured search URL must not embed credentials.");
+    origin = parsed.origin;
+  } catch { return fail("The configured search URL is invalid."); }
   let previous: Awaited<ReturnType<typeof readResearchReport>> = null;
   try {
     assertResearchRetry(revision, input.researchConfigRevision, input.retryQueries);

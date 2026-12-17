@@ -1,3 +1,5 @@
+import tempfile
+from pathlib import Path
 import json
 import subprocess
 import sys
@@ -133,6 +135,87 @@ class EvolutionCoordinatorTests(unittest.TestCase):
         out = json.loads(proc.stdout)
         self.assertEqual(out["status"], "ready")
         self.assertEqual(out["result"]["scheduled_count"], 1)
+
+    def test_execute_verification_check_refuses_non_allowlisted_binary_and_records_real_pass_and_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_file = Path(tmp) / "ledger.jsonl"
+            blocked = evolution.execute_verification_check(
+                "pkg-bad",
+                "backend-infrastructure",
+                "balanced",
+                ["/bin/sh", "-c", "echo hi"],
+                rollback_ref="70ac5394",
+                ledger_path=ledger_file,
+            )
+            self.assertEqual(blocked["status"], "blocked")
+            self.assertFalse(ledger_file.exists())
+
+            passed = evolution.execute_verification_check(
+                "pkg-ok",
+                "backend-infrastructure",
+                "balanced",
+                ["python3", "-c", "print('ok')"],
+                rollback_ref="70ac5394",
+                ledger_path=ledger_file,
+            )
+            self.assertEqual(passed["status"], "ready")
+            self.assertTrue(passed["result"]["verified_pass"])
+            self.assertEqual(passed["result"]["exit_code"], 0)
+            self.assertGreaterEqual(passed["result"]["latency_ms"], 0)
+            self.assertEqual(len(passed["result"]["output_sha256"]), 64)
+
+            failed = evolution.execute_verification_check(
+                "pkg-fail",
+                "backend-infrastructure",
+                "balanced",
+                ["python3", "-c", "import sys; sys.exit(2)"],
+                rollback_ref="70ac5394",
+                ledger_path=ledger_file,
+            )
+            self.assertEqual(failed["status"], "blocked")
+            self.assertFalse(failed["result"]["verified_pass"])
+            self.assertEqual(failed["result"]["regressions"], 1)
+
+            entries = evolution.load_ledger(ledger_file)
+            self.assertEqual(len(entries), 2)
+            metrics = evolution.compute_learning_metrics(entries)
+            self.assertEqual(metrics["result"]["total_runs"], 2)
+            self.assertEqual(metrics["result"]["total_verified_wins"], 1)
+
+    def test_cli_run_check_and_metrics_ledger_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_file = Path(tmp) / "cli-ledger.jsonl"
+            run_proc = subprocess.run(
+                [sys.executable, str(HERE / "evolution.py")],
+                input=json.dumps({
+                    "action": "run_check",
+                    "package_id": "pkg-cli",
+                    "team_id": "independent-testing-verification",
+                    "model_tier": "economical",
+                    "command": ["python3", "-c", "print('measured')"],
+                    "rollback_ref": "70ac5394",
+                    "ledger_path": str(ledger_file),
+                }),
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            run_out = json.loads(run_proc.stdout)
+            self.assertEqual(run_out["status"], "ready")
+
+            metrics_proc = subprocess.run(
+                [sys.executable, str(HERE / "evolution.py")],
+                input=json.dumps({
+                    "action": "metrics",
+                    "ledger_path": str(ledger_file),
+                }),
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            metrics_out = json.loads(metrics_proc.stdout)
+            self.assertEqual(metrics_out["result"]["total_runs"], 1)
+            self.assertEqual(metrics_out["result"]["total_verified_wins"], 1)
 
 
 if __name__ == "__main__":

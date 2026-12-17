@@ -212,6 +212,8 @@
       "src/lib/mind/notification-delivery.server.ts",
       "src/lib/mind/notification-delivery.test.ts",
       "src/lib/mind/notification-delivery.ts",
+      "src/lib/mind/notification-marks.server.test.ts",
+      "src/lib/mind/notification-transports.server.test.ts",
       "src/lib/mind/notifications.test.ts",
       "src/lib/mind/notifications.ts",
       "src/lib/mind/oauth-board-action.ts",
@@ -252,6 +254,9 @@
       "src/lib/mind/receipts.server.test.ts",
       "src/lib/mind/receipts.server.ts",
       "src/lib/mind/registry.ts",
+      "src/lib/mind/research-library.server.test.ts",
+      "src/lib/mind/research-library.server.ts",
+      "src/lib/mind/research-service.server.ts",
       "src/lib/mind/resource-governor.server.test.ts",
       "src/lib/mind/resource-governor.server.ts",
       "src/lib/mind/schedule-calendar.test.ts",
@@ -381,7 +386,8 @@
     "Hardening follow-up (2026-12-16): build-acceptance.ts surfaces exact missing XAI_API_KEY error before router wakeAll() (live HTTP POST /api/mind/build/acceptance {mode:'live'} returns 502 with missing-key message); team/evolution.py transitively defers children of budget-deferred parents without masking true dependency cycles (8/8 test_evolution.py OK, 3/3 build-acceptance.test.ts pass, eslint 0 errors, tsc --noEmit 0 errors).",
     "Wave 1+2 hardening & memory budget fix (2026-12-16): added fail-closed empty userId guards in halt.server.ts, inputTokens/outputTokens/inputChars/expectedRevision bounds checks in resource-governor.server.ts, idx_mind_receipt_user_created index + blank userId/action guards in receipts.server.ts, loopback port 1..65535 + env.VERCEL/VERCEL_ENV checks in owner-keys.server.ts, reservedEvidenceChars fix in memory/relevant.ts preventing always-apply preferences from starving task evidence when preferenceChars == maxChars; added 6 sibling test files. Verified: 22/22 Node tests pass, eslint 0 errors on all 11 files, tsc --noEmit 0 errors, check:architecture ok:true, check:auth pass, vite/nitro build succeeded in 6.36s.",
     "Wave 1+2 hardening & memory budget fix (2026-12-16): added fail-closed empty userId guards in halt.server.ts, inputTokens/outputTokens/inputChars/expectedRevision bounds checks in resource-governor.server.ts, idx_mind_receipt_user_created index + blank userId/action guards in receipts.server.ts, loopback port 1..65535 + env.VERCEL/VERCEL_ENV checks in owner-keys.server.ts, reservedEvidenceChars fix in memory/relevant.ts preventing always-apply preferences from starving task evidence when preferenceChars == maxChars; added 6 sibling test files. Verified: 22/22 Node tests pass, eslint 0 errors on all 11 files, tsc --noEmit 0 errors, check:architecture ok:true, check:auth pass, vite/nitro build succeeded in 6.36s.",
-    "Wave 1+2 hardening & memory budget fix (2026-12-16): added fail-closed empty userId guards in halt.server.ts, inputTokens/outputTokens/inputChars/expectedRevision bounds checks in resource-governor.server.ts, idx_mind_receipt_user_created index + blank userId/action guards in receipts.server.ts, loopback port 1..65535 + env.VERCEL/VERCEL_ENV checks in owner-keys.server.ts, reservedEvidenceChars fix in memory/relevant.ts preventing always-apply preferences from starving task evidence when preferenceChars == maxChars; added 6 sibling test files. Verified: 22/22 Node tests pass, eslint 0 errors on all 11 files, tsc --noEmit 0 errors, check:architecture ok:true, check:auth pass, vite/nitro build succeeded in 6.36s."
+    "Wave 1+2 hardening & memory budget fix (2026-12-16): added fail-closed empty userId guards in halt.server.ts, inputTokens/outputTokens/inputChars/expectedRevision bounds checks in resource-governor.server.ts, idx_mind_receipt_user_created index + blank userId/action guards in receipts.server.ts, loopback port 1..65535 + env.VERCEL/VERCEL_ENV checks in owner-keys.server.ts, reservedEvidenceChars fix in memory/relevant.ts preventing always-apply preferences from starving task evidence when preferenceChars == maxChars; added 6 sibling test files. Verified: 22/22 Node tests pass, eslint 0 errors on all 11 files, tsc --noEmit 0 errors, check:architecture ok:true, check:auth pass, vite/nitro build succeeded in 6.36s.",
+    "Wave 3 evolution telemetry runner & research/notification server hardening (2026-12-16): added allowlisted no-shell execute_verification_check + atomic JSONL ledger + CLI run_check/ledger_path support to team/evolution.py; validated expectedRevision and non-blank owner in research-library.server.ts; enforced HTTPS-or-loopback + no embedded credentials on MIND_SEARCH_ENDPOINT and non-blank owner in research-service.server.ts; added 3 sibling server test suites (research-library, notification-marks, notification-transports). Verified: 167/167 Python team tests OK (11.566s), 9/9 Node tests pass, live run_check -> metrics loop verified against ai-hub-live-adapter.test.ts, eslint 0 errors on all 5 TS files, tsc --noEmit 0 errors, check:architecture ok:true, check:auth pass, vite/nitro build succeeded in 7.65s."
   ],
   "risks": "Migrations 0038-0041 must be verified against the live production migration ledger and backed up before applying in production. .github/workflows/provider-brain-tests.yml triggers macOS/Android/Windows CI runners on PRs touching provider-brain/native paths. Unused pnpm-lock.yaml remains in the repo and may still trigger Dependabot alerts until owner authorizes removal or upgrade. Unrelated-history PRs (#66-#62, #50, #12, #9, #6, #2) remain held pending separate safety and owner-isolation review."
 }

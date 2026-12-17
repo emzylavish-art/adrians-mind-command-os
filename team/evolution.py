@@ -13,13 +13,21 @@ Contract (matches team/manifest.json):
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import subprocess
 import sys
+import tempfile
+import time
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
 TEAMS_PATH = HERE / "evolution_teams.json"
+REPO_ROOT = HERE.parent
+ALLOWED_CHECK_BINARIES = frozenset({"node", "npm", "npx", "python3", "git"})
 
 REQUIRED_STAGES = (
     "DISCOVER",
@@ -393,6 +401,148 @@ def compute_learning_metrics(ledger: list[dict[str, Any]], *, alpha: float = 0.4
     }
 
 
+def load_ledger(ledger_path: Path) -> list[dict[str, Any]]:
+    """Read newline-delimited JSON outcome records from disk (missing file returns empty list)."""
+    if not ledger_path.exists():
+        return []
+    entries: list[dict[str, Any]] = []
+    for line in ledger_path.read_text(encoding="utf-8").splitlines():
+        raw = line.strip()
+        if raw:
+            entries.append(json.loads(raw))
+    return entries
+
+
+def _append_ledger(ledger_path: Path, entry: dict[str, Any]) -> None:
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    existing = ledger_path.read_text(encoding="utf-8") if ledger_path.exists() else ""
+    line = json.dumps(entry, sort_keys=True) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=str(ledger_path.parent), prefix=".ledger-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(existing)
+            handle.write(line)
+        os.replace(tmp_name, ledger_path)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+def execute_verification_check(
+    package_id: str,
+    team_id: str,
+    model_tier: str,
+    command: list[str],
+    *,
+    cwd: Path = REPO_ROOT,
+    timeout_s: float = 60.0,
+    rollback_ref: str = "",
+    ledger_path: Path | None = None,
+    teams_data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run an allowlisted repo verification command (never shell=True) and record real telemetry."""
+    if not isinstance(package_id, str) or not package_id.strip():
+        return {
+            "status": "blocked",
+            "result": None,
+            "evidence": ["team/evolution.py"],
+            "limitations": ["package_id must be a non-empty string."],
+        }
+    data = teams_data or load_teams()
+    if team_id not in {t["id"] for t in data["teams"]}:
+        return {
+            "status": "blocked",
+            "result": None,
+            "evidence": ["team/evolution_teams.json"],
+            "limitations": [f"Unknown team_id: {team_id}"],
+        }
+    if model_tier not in MODEL_TIER_COST_PER_1K:
+        return {
+            "status": "blocked",
+            "result": None,
+            "evidence": ["team/evolution.py"],
+            "limitations": [f"Unknown model_tier: {model_tier}"],
+        }
+    if not isinstance(command, list) or not command or not all(isinstance(arg, str) and arg for arg in command):
+        return {
+            "status": "blocked",
+            "result": None,
+            "evidence": ["team/evolution.py"],
+            "limitations": ["command must be a non-empty argv list of strings."],
+        }
+    binary = Path(command[0]).name
+    if command[0] != binary or binary not in ALLOWED_CHECK_BINARIES:
+        return {
+            "status": "blocked",
+            "result": None,
+            "evidence": ["team/evolution.py"],
+            "limitations": [f"Binary '{command[0]}' is not in the evolution check allowlist."],
+        }
+    if not isinstance(rollback_ref, str) or not rollback_ref.strip():
+        return {
+            "status": "blocked",
+            "result": None,
+            "evidence": ["team/evolution.py"],
+            "limitations": ["rollback_ref is required before recording a verification check."],
+        }
+    resolved_cwd = cwd.resolve()
+    bounded_timeout = max(0.5, min(300.0, float(timeout_s)))
+
+    start = time.monotonic()
+    timed_out = False
+    try:
+        proc = subprocess.run(
+            command,
+            cwd=str(resolved_cwd),
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=bounded_timeout,
+            check=False,
+        )
+        exit_code = proc.returncode
+        combined_output = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        exit_code = -1
+        out_part = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err_part = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        combined_output = out_part + "\n" + err_part
+    latency_ms = int(round((time.monotonic() - start) * 1000))
+    output_sha256 = hashlib.sha256(combined_output.encode("utf-8")).hexdigest()
+    passed = (not timed_out) and exit_code == 0
+
+    entry = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "package_id": package_id.strip(),
+        "team_id": team_id,
+        "model_tier": model_tier,
+        "command": command,
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "latency_ms": latency_ms,
+        "output_sha256": output_sha256,
+        "tests_passed": passed,
+        "independent_verified": passed,
+        "verified_pass": passed,
+        "regressions": 0 if passed else 1,
+        "rollback_ref": rollback_ref.strip(),
+        "tokens_consumed": 0,
+        "cost_usd": 0.0,
+    }
+    if ledger_path is not None:
+        _append_ledger(ledger_path, entry)
+
+    return {
+        "status": "ready" if passed else "blocked",
+        "result": entry,
+        "evidence": [f"sha256:{output_sha256[:16]}", f"exit:{exit_code}"],
+        "limitations": [] if passed else [
+            "Verification command timed out." if timed_out else f"Verification command exited with code {exit_code}."
+        ],
+    }
+
+
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -407,16 +557,33 @@ def main() -> int:
 
     action = payload.get("action", "plan")
     if action == "plan":
+        ledger = payload.get("ledger")
+        if ledger is None and payload.get("ledger_path"):
+            ledger = load_ledger(Path(str(payload["ledger_path"])))
         out = plan_parallel_waves(
             payload.get("backlog", []),
             max_wave_agents=int(payload.get("max_wave_agents", 16)),
             token_budget=payload.get("token_budget"),
-            ledger=payload.get("ledger"),
+            ledger=ledger,
         )
     elif action == "verify":
         out = evaluate_completion(payload.get("outcome", {}))
     elif action == "metrics":
-        out = compute_learning_metrics(payload.get("ledger", []))
+        ledger = payload.get("ledger")
+        if ledger is None and payload.get("ledger_path"):
+            ledger = load_ledger(Path(str(payload["ledger_path"])))
+        out = compute_learning_metrics(ledger or [])
+    elif action == "run_check":
+        lp = Path(str(payload["ledger_path"])) if payload.get("ledger_path") else None
+        out = execute_verification_check(
+            str(payload.get("package_id", "")),
+            str(payload.get("team_id", "")),
+            str(payload.get("model_tier", "balanced")),
+            payload.get("command", []),
+            timeout_s=float(payload.get("timeout_s", 60.0)),
+            rollback_ref=str(payload.get("rollback_ref", "")),
+            ledger_path=lp,
+        )
     else:
         out = {
             "status": "blocked",
