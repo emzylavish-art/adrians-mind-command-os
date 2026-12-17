@@ -38,8 +38,23 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       },
       browser: () => {
         const config = managedBrowserConfig();
-        return { workerConfigured: Boolean(config.worker), allowedActions: [...config.origins] };
+        // The worker accepts the fixed managed-browser actions; origins are a
+        // separate allowlist and must not be reported as "allowed actions".
+        return {
+          workerConfigured: Boolean(config.worker),
+          allowedActions: ["start", "recover", "takeover", "handback", "follow", "scroll", "stop", "frame"],
+          allowedOrigins: [...config.origins],
+        };
       },
+      openclaw: () => ({
+        // The bridge and its gateway token live on the owner's own computer,
+        // never in this server process. The server therefore cannot claim the
+        // bridge is configured or reachable; the browser checks loopback.
+        configured: null,
+        gatewayReachable: null,
+        lastRunSucceededAt: null,
+        note: "The OpenClaw bridge runs on the owner's computer. Open Bots and Agents there to check the loopback bridge and gateway; this server report never claims it is reachable.",
+      }),
     });
 
     const { sharedProviderCircuits, sharedIntegrationCircuits } = await import("./integration-resilience");

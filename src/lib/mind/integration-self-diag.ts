@@ -78,13 +78,19 @@ export type BrowserSelfDiagnostic = {
   reachable?: boolean | null;
   /** True when a bounded read-only operation succeeded recently. */
   readOnlySucceeded?: { at?: string | null } | null;
-  /** Permissions currently allowed in this environment. */
+  /** Actions the managed worker accepts in this environment. */
   allowedActions: readonly string[];
+  /** Origins the managed worker is allowed to visit (separate from actions). */
+  allowedOrigins?: readonly string[];
 };
 
 export type OpenClawSelfDiagnostic = {
-  /** True when a local bridge URL and gateway token are configured server-side. */
-  configured: boolean;
+  /**
+   * True when a bridge URL and gateway token are configured, false when they are
+   * definitely absent, null when the server cannot know (the bridge lives on the
+   * owner's computer and is checked in the browser).
+   */
+  configured: boolean | null;
   /** True when a /health check succeeded. */
   gatewayReachable?: boolean | null;
   /** True when a research run succeeded recently. */
@@ -209,7 +215,9 @@ function browserEvidence(browser: BrowserSelfDiagnostic | null | undefined): Int
     tested: browser.reachable === true ? true : browser.reachable === false ? false : null,
     operational: browser.readOnlySucceeded ? true : null,
     lastSuccessAt: browser.readOnlySucceeded?.at ?? null,
-    note: browser.readOnlySucceeded ? `Allowed actions: ${browser.allowedActions.join(", ") || "none"}.` : null,
+    note: browser.readOnlySucceeded
+      ? `Allowed actions: ${browser.allowedActions.join(", ") || "none"}.${browser.allowedOrigins?.length ? ` Allowed origins: ${browser.allowedOrigins.join(", ")}.` : ""}`
+      : null,
   };
 }
 
@@ -319,7 +327,8 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     const blocked = !input.browser.workerConfigured ? "not_configured"
       : input.browser.reachable === false ? "unreachable"
         : input.browser.reachable !== true ? "unverified"
-          : input.browser.allowedActions.length ? null : "no_allowed_actions";
+          : !input.browser.allowedActions.length ? "no_allowed_actions"
+            : input.browser.allowedOrigins && !input.browser.allowedOrigins.length ? "no_allowed_origins" : null;
     capabilities.push({
       id: "browser:managed",
       label: "Managed local browser",
@@ -334,7 +343,8 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
   const openclaw = openClawEvidence(input.openclaw);
   if (openclaw) evidence["openclaw:local-bridge"] = openclaw;
   if (input.openclaw) {
-    const blocked = !input.openclaw.configured ? "not_configured"
+    const blocked = input.openclaw.configured === false ? "not_configured"
+      : input.openclaw.configured !== true ? "unverified"
       : input.openclaw.gatewayReachable === false ? "gateway_unreachable"
         : input.openclaw.gatewayReachable !== true ? "unverified" : null;
     capabilities.push({
@@ -383,7 +393,7 @@ export type DiagnosticDeps = {
   connectorStatus?: (connector: ConnectorId, ownerId: string) => Promise<{ state: string; detail?: string; authorization?: "saved" | "expired"; expiresAt?: string; scopes?: string[]; scopeEvidence?: string; workspaceId?: string; recovery?: { status: string; detail?: string; at?: string } | null }>;
   providers?: (ownerId: string) => Promise<readonly { id: string; label: string; hasKey?: boolean; configured?: boolean; retryAt?: string | null; inferenceVerifiedAt?: string | null; lastError?: string }[]>;
   mcpServers?: (ownerId: string) => Promise<readonly { id: string; label: string; kind: "http" | "command" | "builtin"; enabled: boolean }[]>;
-  browser?: () => { workerConfigured: boolean; allowedActions: readonly string[] };
+  browser?: () => { workerConfigured: boolean; allowedActions: readonly string[]; allowedOrigins?: readonly string[] };
   openclaw?: () => OpenClawSelfDiagnostic | null;
   /** Optional owner-scoped circuit snapshots keyed by provider id. */
   providerCircuits?: Readonly<Record<string, { state: string; openUntil?: string | null } | undefined>>;
@@ -449,7 +459,7 @@ export async function collectSelfDiagnosticInput(ownerId: string, deps: Diagnost
   let browser: BrowserSelfDiagnostic | null = null;
   try {
     const config = deps.browser?.() ?? null;
-    if (config) browser = { workerConfigured: config.workerConfigured, allowedActions: config.allowedActions };
+    if (config) browser = { workerConfigured: config.workerConfigured, allowedActions: config.allowedActions, ...(config.allowedOrigins ? { allowedOrigins: config.allowedOrigins } : {}) };
   } catch {
     browser = null;
   }

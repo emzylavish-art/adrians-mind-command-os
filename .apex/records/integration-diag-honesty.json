@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop the integration diagnostics from reporting fabricated or unknowable facts: stop labelling allowed browser origins as allowed actions, give browser actions and origins separate blocked reasons, and make the OpenClaw capability tri-state because the bridge token lives on the owner's computer, not the server.",
+  "constraints": "No new routes, no dashboard/component edits. Preserve existing diagnostics tests and the pre-existing behaviour when allowedOrigins is not supplied. The server must never claim the loopback bridge is reachable; reachability stays a browser-side check.",
+  "sourceOfTruth": "Current repository state on arena/a710c6f7-adrians-mind-command-os: src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-diagnostics-fns.ts, src/lib/mind/integration-self-diag.test.ts, src/lib/mind/managed-browser.ts, docs/integrations/health-register.md.",
+  "scope": "Browser action/origin honesty and OpenClaw tri-state configuration in integration self-diagnostics, tests and documentation.",
+  "acceptanceCriteria": [
+    "BrowserSelfDiagnostic carries allowedOrigins separately from allowedActions.",
+    "A configured reachable worker with no origins reports no_allowed_origins; with no actions reports no_allowed_actions; with neither list supplied keeps the previous behaviour.",
+    "The diagnostics server function reports the fixed managed-browser action names as allowedActions and config.origins as allowedOrigins, never origins as actions.",
+    "OpenClawSelfDiagnostic.configured accepts null (unknown); configured:null yields blockedReason unverified, false yields not_configured, true+reachable yields usable.",
+    "The diagnostics server function supplies an OpenClaw reader that reports configured:null with an honest note and does not read OPENCLAW_GATEWAY_TOKEN.",
+    "Targeted tests and typecheck pass."
+  ],
+  "implementation": {
+    "summary": "Added allowedOrigins to BrowserSelfDiagnostic and the diagnostics deps; split the browser blocked reason into no_allowed_actions and no_allowed_origins; changed integration-diagnostics-fns to report the real managed-browser actions and origins separately. Made OpenClawSelfDiagnostic.configured boolean|null and mapped null to unverified; integration-diagnostics-fns now supplies an OpenClaw reader that reports configured:null without probing the server env. Added tests and updated the health-register doc.",
+    "files": [
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts",
+      "src/lib/mind/integration-self-diag.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts -> 17 pass, 0 fail",
+    "node scripts/security/endpoint-inventory.test.mjs -> 4 pass, 0 fail",
+    "node scripts/run-tests.mjs -> 3869 tests / 3863 pass / 0 fail / 6 skipped",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "OpenClaw now reports unverified in server-side diagnostics rather than not_configured; that is intentional because the server cannot observe the owner's machine. Browser and origin blocker names are new strings; no UI reads them yet (no component edits were made)."
+}

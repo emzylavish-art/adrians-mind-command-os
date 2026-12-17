@@ -345,3 +345,60 @@ describe("integration circuit evidence", () => {
     assert.match(source, /buildSelfDiagnosticReport\(\{ \.\.\.input, providerCircuits, integrationCircuits \}\)/);
   });
 });
+
+describe("browser action and origin honesty", () => {
+  it("reports a missing origin allowlist separately from allowed actions", () => {
+    const noOrigins = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: ["follow"], allowedOrigins: [] },
+    });
+    const cap = noOrigins.capabilities.find((item) => item.id === "browser:managed")!;
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "no_allowed_origins");
+
+    const noActions = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: [], allowedOrigins: ["https://example.test"] },
+    });
+    assert.equal(noActions.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, "no_allowed_actions");
+
+    const healthy = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: ["follow"], allowedOrigins: ["https://example.test"] },
+    });
+    assert.equal(healthy.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, null);
+
+    // Without an origins list the pre-existing behaviour is unchanged.
+    const legacy = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: ["follow"] },
+    });
+    assert.equal(legacy.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, null);
+  });
+
+  it("diagnostics wire real browser actions, separate origins, and an OpenClaw reader", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /allowedOrigins: \[\.\.\.config\.origins\]/);
+    assert.match(source, /allowedActions: \[\s*"start",\s*"recover"/);
+    assert.match(source, /openclaw: \(\) => \(\{/);
+    assert.match(source, /configured: null/);
+    assert.doesNotMatch(source, /OPENCLAW_GATEWAY_TOKEN/);
+    assert.doesNotMatch(source, /allowedActions: \[\.\.\.config\.origins\]/);
+  });
+});
+
+describe("openclaw tri-state configuration", () => {
+  it("reports unverified rather than not_configured when the server cannot know", () => {
+    const unknown = buildSelfDiagnosticReport({ now: NOW, openclaw: { configured: null } });
+    const cap = unknown.capabilities.find((item) => item.id === "openclaw:local-bridge")!;
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "unverified");
+
+    const absent = buildSelfDiagnosticReport({ now: NOW, openclaw: { configured: false } });
+    assert.equal(absent.capabilities.find((item) => item.id === "openclaw:local-bridge")!.blockedReason, "not_configured");
+
+    const live = buildSelfDiagnosticReport({ now: NOW, openclaw: { configured: true, gatewayReachable: true } });
+    assert.equal(live.capabilities.find((item) => item.id === "openclaw:local-bridge")!.usable, true);
+  });
+});
