@@ -5,6 +5,11 @@ import { ChevronLeft,ChevronRight,Minus,Plus,RotateCcw,Move3D,GitBranch,Hand,Rot
 import { SpatialGraphHud } from "./spatial-graph/spatial-graph-hud";
 import { DEFAULT_SPATIAL_PARAMS,easeInOutCubic,nextShape,particleSpeedFromParams,prevShape,routeLiftFromParams,spatialLayout,type SpatialParams,type SpatialShape } from "./spatial-graph/layouts";
 import { applyPinchToSpread,pinchDistance,pinchScale,recognizeSwipe,spatialKeyAction,spatialKeyEligible } from "./spatial-graph/gestures";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { bloomTier,createTunedBloomPass,type TunedBloomHandle } from "./postfx";
+import { createSpatialDust,type SpatialDustHandle } from "./spatial-graph/spatial-dust";
+import { createSpatialCity,type SpatialCityHandle } from "./spatial-graph/spatial-city";
 import type * as Three from "three";
 import type { OrbitControls as Orbit } from "three/examples/jsm/controls/OrbitControls.js";
 type Vector=NexusVector;
@@ -46,6 +51,8 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
   let disposed=false,failed=false,renderer:Three.WebGLRenderer|null=null,controls:Orbit|null=null,scene3:Three.Scene|null=null,camera:Three.PerspectiveCamera|null=null;
   let observer:ResizeObserver|null=null,frame=0,enterTimer:ReturnType<typeof setTimeout>|null=null,previousKey="",preSavedKey="",dirty=true,lastDraw=0;
   let art:Art|null=null,environment:{group:Three.Group;dispose:()=>void}|null=null,environmentKey="";
+  let composer:EffectComposer|null=null,bloomPass:TunedBloomHandle|null=null,dust:SpatialDustHandle|null=null,city:SpatialCityHandle|null=null,dustSig="",citySig="";
+  const scratch=new Map<string,Vector>();
   const nodes=new Map<string,SceneNode>();let edges:Three.Group|null=null,motions:MotionLink[]=[];
   let edgeSignature="",hoverId="",tween:{from:Three.Vector3;to:Three.Vector3;fromTarget:Three.Vector3;toTarget:Three.Vector3;start:number;duration:number}|null=null,interacting=false,lastFrame=0;
   let morph:{from:Map<string,Vector>;to:Map<string,Vector>;start:number;duration:number}|null=null,lastApplied:string|null=null,neighborhood:Set<string>|null=null;
@@ -74,6 +81,8 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    observer?.disconnect();observer=null;clearEnter();cancelAnimationFrame(frame);frame=0;removeListeners?.();removeListeners=null;
    cleanEdges();for(const item of nodes.values()){scene3?.remove(item.mesh);item.dispose();}nodes.clear();
    if(environment){scene3?.remove(environment.group);environment.dispose();environment=null;}controls?.dispose();controls=null;art?.dispose();art=null;
+   bloomPass?.dispose();bloomPass=null;try{composer?.dispose?.();}catch{/* composer without dispose */}composer=null;
+   dust?.dispose();dust=null;city?.dispose();city=null;dustSig="";citySig="";
    try{renderer?.dispose();}catch{/* context lost */}renderer=null;scene3=null;camera=null;controller.current=null;rebuildNow=null;frameNow=null;mount.replaceChildren();
   };
   const lost=(event:Event)=>{event.preventDefault();if(disposed||failed)return;failed=true;cleanup();setStatus("unavailable");};
@@ -87,6 +96,26 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    gl.domElement.setAttribute("aria-hidden","true");gl.domElement.style.display="block";gl.domElement.style.width="100%";gl.domElement.style.height="100%";mount.replaceChildren(gl.domElement);
    const orbitControl=new OrbitControls(perspective,gl.domElement);controls=orbitControl;orbitControl.enablePan=true;orbitControl.enableRotate=!panRef.current;orbitControl.autoRotateSpeed=.45;orbitControl.mouseButtons.LEFT=panRef.current?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panRef.current?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.enableDamping=!reduced();orbitControl.dampingFactor=.10;orbitControl.enabled=orbitRef.current;orbitControl.minDistance=80;orbitControl.maxDistance=1500;orbitControl.rotateSpeed=.65;orbitControl.zoomSpeed=.85;
    orbitControl.target.set(0,0,0);perspective.position.set(0,0,350);orbitControl.update();
+   /* Reference-grade glow: tuned bloom when motion/health allows, plain
+    * render otherwise (reduced motion and weak tiers degrade gracefully). */
+   dust=createSpatialDust(worldScene);city=createSpatialCity(worldScene);
+   const rebuildPostfx=()=>{
+    bloomPass?.dispose();bloomPass=null;try{composer?.dispose?.();}catch{/* composer without dispose */}composer=null;
+    if(reduced())return;
+    const nav=navigator as Navigator & {deviceMemory?:number;connection?:{saveData?:boolean}};
+    const tier=bloomTier({narrow:typeof window.matchMedia==="function"&&window.matchMedia("(max-width: 720px)").matches,saveData:nav.connection?.saveData===true,hardwareConcurrency:nav.hardwareConcurrency,deviceMemoryGb:nav.deviceMemory});
+    if(tier==="off")return;
+    const w=Math.max(1,mount.clientWidth||700),h=Math.max(1,mount.clientHeight||430);
+    composer=new EffectComposer(gl);
+    composer.addPass(new RenderPass(worldScene,perspective));
+    bloomPass=createTunedBloomPass(new T.Vector2(w,h),"healthy",{tier});
+    composer.addPass(bloomPass.pass);
+    // Bloom buffers don't need display DPR — capping keeps software-GL and
+    // low-power devices at interactive frame rates without visible loss.
+    composer.setPixelRatio(Math.min(gl.getPixelRatio(),1.25));
+    composer.setSize(w,h);
+   };
+   rebuildPostfx();
    const changed=()=>{dirty=true;};const startOrbit=()=>{tween=null;orbitControl.enableDamping=!reduced();interacting=true;dirty=true;};const endOrbit=()=>{interacting=false;dirty=true;};orbitControl.addEventListener("change",changed);orbitControl.addEventListener("start",startOrbit);orbitControl.addEventListener("end",endOrbit);
    const projectVector=new T.Vector3(),raycaster=new T.Raycaster(),pointer=new T.Vector2();
    function projectLabels(){
@@ -143,13 +172,23 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     let movingLinks=false;
     const particlePeriod=particleSpeedFromParams(paramsRef.current);
     for(const link of motions){const enabled=!reduced()&&nexusLinkPulse("relationship",link.source,link.target,Date.now());for(let i=0;i<link.particles.length;i++){const p=link.particles[i];if(p.visible!==enabled){p.visible=enabled;dirty=true;}if(enabled){p.position.copy(link.curve.getPoint((now/particlePeriod+i*.5)%1));movingLinks=true;}}}
-    if((dirty||moving||movingLinks)&&now-lastDraw>=step){gl.render(worldScene,perspective);projectLabels();mount.dataset.geometryCount=String(nodes.size);mount.dataset.cameraTarget=orbitControl.target.toArray().map(v=>v.toFixed(3)).join(",");mount.dataset.cameraPosition=perspective.position.toArray().map(v=>v.toFixed(3)).join(",");dirty=false;lastDraw=now;}
+    /* Particle continents + city trails ride the live node positions (so they
+     * travel with the morph) and keep the field alive while the layer is on. */
+    if(dust&&city){
+     const tSecs=now/1000;scratch.clear();
+     for(const [id,item] of nodes)scratch.set(id,item.mesh.position);
+     const spatialOn=spatialRef.current;
+     dust.sync(scratch,tSecs,0.55+paramsRef.current.size*0.9,spatialOn);
+     city.sync(scratch,tSecs,1+paramsRef.current.stardust*2,spatialOn&&shapeRef.current==="city");
+     if(spatialOn&&!reduced())dirty=true;
+    }
+    if((dirty||moving||movingLinks)&&now-lastDraw>=step){if(composer)composer.render();else gl.render(worldScene,perspective);projectLabels();mount.dataset.geometryCount=String(nodes.size);mount.dataset.cameraTarget=orbitControl.target.toArray().map(v=>v.toFixed(3)).join(",");mount.dataset.cameraPosition=perspective.position.toArray().map(v=>v.toFixed(3)).join(",");dirty=false;lastDraw=now;}
     else if(dirty)projectLabels();
     frame=requestAnimationFrame(draw);
    }
    function startFrame(){if(!frame&&!document.hidden&&!disposed&&!failed){dirty=true;frame=requestAnimationFrame(draw);}}
    const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=0;lastFrame=0;}else startFrame();};
-   const motionChange=()=>{orbitControl.enableDamping=!tween&&!reduced();if(reduced())orbitControl.autoRotate=false;dirty=true;startFrame();};
+   const motionChange=()=>{orbitControl.enableDamping=!tween&&!reduced();if(reduced())orbitControl.autoRotate=false;rebuildPostfx();dirty=true;startFrame();};
    const pointerAt=(event:PointerEvent)=>{
     const rect=gl.domElement.getBoundingClientRect();if(!rect.width||!rect.height)return null;
     pointer.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(pointer,perspective);
@@ -171,9 +210,11 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     touches.delete(e.pointerId);touchPoints.delete(e.pointerId);if(touches.size<2)pinchPrev=null;
     const start=down;down=null;
     /* Fast horizontal flick on the canvas = morph to the next/previous shape. */
-    if(start&&start.id===e.pointerId&&e.pointerType==="touch"){
-     const dir=recognizeSwipe([{x:start.x,y:start.y,time:start.time},{x:e.clientX,y:e.clientY,time:performance.now()}]);
-     if(dir){setShape(s=>dir==="left"?nextShape(s):prevShape(s));return;}
+    if(e.pointerType==="touch"){
+     const ok=Boolean(start)&&start!.id===e.pointerId;
+     const dir=ok?recognizeSwipe([{x:start!.x,y:start!.y,time:start!.time},{x:e.clientX,y:e.clientY,time:performance.now()}]):null;
+     mount.dataset.lastSwipe=ok?(dir??"short"):"nostart";
+     if(ok&&dir){setShape(s=>dir==="left"?nextShape(s):prevShape(s));return;}
     }
     if(panRef.current||!start||start.id!==e.pointerId||Math.hypot(start.x-e.clientX,start.y-e.clientY)>8||performance.now()-start.time>700)return;const id=pointerAt(e);if(id)onNodeClick(id);
    };
@@ -259,6 +300,12 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
      if(!morph||!morph.from.has(n.id)){const p=cached.positions.get(n.id)??origin;item.mesh.position.set(p.x,p.y,p.z);}
      item.mesh.scale.setScalar(scaleFor(n.id));
     }
+    /* Rebuild particle art only when the node set/colors change. */
+    const nodesSig=v.scene.nodes.map(n=>n.id+":"+n.color).join("|");
+    const wantDust=spatialOn?nodesSig:"",wantCity=spatialOn&&shapeRef.current==="city"?nodesSig:"";
+    if(wantDust!==dustSig){dustSig=wantDust;if(dust&&wantDust)dust.rebuild(v.scene.nodes.map(n=>({id:n.id,color:n.color})));}
+    if(wantCity!==citySig){citySig=wantCity;if(city&&wantCity)city.rebuild(v.scene.nodes.map(n=>({id:n.id,color:n.color})));}
+    mount.dataset.spatialArt=spatialOn?(shapeRef.current==="city"?"dust+city":"dust"):"off";
     const environmentRadius=Math.max(76,...[...nodes.values()].map(n=>Math.hypot(n.mesh.position.x,v.world==="nexus"?n.mesh.position.y:n.mesh.position.z)));
     const envKey=v.key+"#"+Math.round(environmentRadius/5)+"#"+v.scene.nodes[0].color;
     if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],environmentRadius);worldScene.add(environment.group);environmentKey=envKey;}
@@ -268,7 +315,10 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
    }
    function resize(){
     if(disposed||failed)return;const width=Math.max(1,mount.clientWidth),height=Math.max(1,mount.clientHeight);
-    gl.setPixelRatio(Math.min(window.devicePixelRatio||1,width<570?1.35:1.7));gl.setSize(width,height,false);perspective.aspect=width/height;perspective.updateProjectionMatrix();
+    const pr=Math.min(window.devicePixelRatio||1,width<570?1.35:1.7);
+    gl.setPixelRatio(pr);gl.setSize(width,height,false);perspective.aspect=width/height;perspective.updateProjectionMatrix();
+    if(composer){composer.setPixelRatio(Math.min(pr,1.25));composer.setSize(width,height);}
+    bloomPass?.setSize(width,height);
     setSize(prev=>prev.width===width&&prev.height===height?prev:{width,height});dirty=true;startFrame();
    }
    controller.current={paint,reset:()=>{clearEnter();setPreset("overview");fit(latest.current,reduced()?0:230);},zoom:factor=>{const p=perspective.position,t=orbitControl.target,pose=nexusZoomPose({position:{x:p.x,y:p.y,z:p.z},target:{x:t.x,y:t.y,z:t.z}},factor);transition(pose.position,reduced()?0:180,pose.target);},enter:onNodeClick,setOrbit:(enabled,panning)=>{orbitControl.enabled=enabled;orbitControl.enableRotate=!panning;orbitControl.enablePan=true;orbitControl.mouseButtons.LEFT=panning?T.MOUSE.PAN:T.MOUSE.ROTATE;orbitControl.touches.ONE=panning?T.TOUCH.PAN:T.TOUCH.ROTATE;orbitControl.touches.TWO=T.TOUCH.DOLLY_PAN;gl.domElement.style.touchAction=enabled?"none":"pan-y";dirty=true;},setPreset:(next)=>{clearEnter();const coords=new Map([...nodes].map(([id,n])=>[id,{x:n.mesh.position.x,y:n.mesh.position.y,z:n.mesh.position.z}]));const v=latest.current;const d=v.world==="nexus"?nexusCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov):nexusRoomCameraDistance(v.scene.nodes,coords,mount.clientWidth,mount.clientHeight,perspective.fov);const ms=reduced()?0:340;if(next==="overview")transition(v.world==="nexus"?{x:0,y:0,z:d}:nexusRoomCamera(d),ms);else if(next==="elevated")transition({x:d*.32,y:d*.56,z:d*.76},ms);else if(next==="topdown")transition({x:0,y:v.world==="nexus"?d*.96:d*.98,z:v.world==="nexus"?d*.28:d*.18},ms);else transition({x:d*.82,y:d*.20,z:d*.54},ms);setPreset(next);},pose:()=>camera&&controls?{position:{x:camera.position.x,y:camera.position.y,z:camera.position.z},target:{x:controls.target.x,y:controls.target.y,z:controls.target.z}}:null,hover:setNeighborhood};
@@ -364,7 +414,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     />}
     <span className="nexus-reticle-bl" aria-hidden="true"/>
     <span className="nexus-reticle-br" aria-hidden="true"/>
-    {status==="ready"&&<div className="nexus-spatial-labels" aria-label="Spatial navigation">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={"Enter "+n.name+" · "+stateLabels[n.state]} onFocus={()=>{preview.current?.(n.id);controller.current?.hover(n.id);}} onBlur={()=>controller.current?.hover(null)} onPointerEnter={e=>{if(e.pointerType!=="touch"){preview.current?.(n.id);controller.current?.hover(n.id);}}} onPointerLeave={()=>controller.current?.hover(null)} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
+    {status==="ready"&&<div className="nexus-spatial-labels">{shownScene.nodes.map(n=>n.kind==="core"?<span key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} className="nexus-node-label nexus-core-label"><strong>{n.name}</strong><small>{world==="nexus"?"Command core":stateLabels[n.state]}</small></span>:<button key={n.id} ref={el=>{if(el)labels.current.set(n.id,el);else labels.current.delete(n.id);}} type="button" className={"nexus-node-label"+(n.preview?" nexus-satellite":"")} data-testid={"nexus-spatial-node-"+n.id} data-nexus-state={n.state} title={"Enter "+n.name+" · "+stateLabels[n.state]} onFocus={()=>{preview.current?.(n.id);controller.current?.hover(n.id);}} onBlur={()=>controller.current?.hover(null)} onPointerEnter={e=>{if(e.pointerType!=="touch"){preview.current?.(n.id);controller.current?.hover(n.id);}}} onPointerLeave={()=>controller.current?.hover(null)} onClick={()=>controller.current?.enter(n.id)}><strong>{n.name}</strong><small><i style={{background:NEXUS_STATE_COLORS[n.state]}}/>{n.count!==undefined?n.count+" records":stateLabels[n.state]}</small></button>)}</div>}
     {status!=="ready"&&<div className="nexus-scene-message" role="status">{status==="loading"?"Opening 3D space…":"3D graphics unavailable. All worlds and controls remain accessible below."}{status==="unavailable"&&<button type="button" onClick={()=>setRetry(n=>n+1)}>Retry 3D</button>}</div>}
    </div>
    <div className="nexus-scene-bottom">

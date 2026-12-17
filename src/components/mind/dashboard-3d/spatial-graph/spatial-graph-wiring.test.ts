@@ -95,6 +95,18 @@ describe("Canvas spatial wiring", () => {
     assert.match(canvas, /edges\.visible=!morph/);
   });
 
+  it("layers bloom, particle continents and city trails over the scene", () => {
+    assert.match(canvas, /createTunedBloomPass/);
+    assert.match(canvas, /bloomTier/);
+    assert.match(canvas, /if\(composer\)composer\.render\(\)/);
+    assert.match(canvas, /createSpatialDust/);
+    assert.match(canvas, /createSpatialCity/);
+    assert.match(canvas, /dust\.sync\(/);
+    assert.match(canvas, /city\.sync\(/);
+    assert.match(canvas, /dataset\.spatialArt/);
+    assert.match(canvas, /rebuildPostfx\(\)/);
+  });
+
   it("lifts the shape picker so the p key opens the same menu", () => {
     assert.match(canvas, /setPickerOpen\(v=>!v\)/);
     assert.match(canvas, /pickerOpen=\{pickerOpen\}/);
