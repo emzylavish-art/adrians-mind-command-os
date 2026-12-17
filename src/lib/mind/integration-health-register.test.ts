@@ -134,7 +134,7 @@ describe("integration health register", () => {
     assert.equal(serialized.includes(secret), false, "secret must never appear in register output");
     const gmail = register.rows.find((row) => row.id === "oauth:gmail");
     assert.ok(gmail?.note);
-    assert.equal(/[\u0000-\u001f]/.test(gmail!.note!), false, "notes must not keep control characters");
+    assert.equal([...gmail!.note!].some((ch) => ch.charCodeAt(0) <= 0x1f), false, "notes must not keep control characters");
     assert.equal(gmail!.note!.length <= 400, true);
   });
 
