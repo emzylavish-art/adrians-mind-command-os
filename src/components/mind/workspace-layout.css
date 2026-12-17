@@ -138,11 +138,19 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
   #mind-workspace #chat-thread .chat-route-indicator {
     position: relative !important;
     z-index: 0 !important;
+    margin-top: 2px !important;
+    margin-bottom: 2px !important;
+    padding-block: 2px !important;
+    padding-inline: 8px !important;
+    flex-wrap: nowrap !important;
+    overflow: hidden !important;
+    white-space: nowrap !important;
   }
   #mind-workspace #chat-thread form.thread-composer {
-    min-height: min(100%, 7rem) !important;
-    max-height: min(36vh, 7.5rem) !important;
-    overflow: auto !important;
+    min-height: min(100%, 6.75rem) !important;
+    max-height: min(42vh, 8rem) !important;
+    padding: 6px 8px !important;
+    overflow: hidden !important;
     z-index: 80 !important;
   }
   #mind-workspace #chat-thread form.thread-composer .composer-expand-toggle {
@@ -171,6 +179,9 @@ html[data-reading-spacing="comfortable"] .turn { line-height: 1.85; letter-spaci
   #mind-workspace #chat-thread form.thread-composer .composer-send {
     flex: 0 0 auto !important;
     margin-left: auto !important;
+    position: sticky !important;
+    right: 0 !important;
+    z-index: 2 !important;
   }
   #mind-workspace #chat-thread form.thread-composer .composer-mic-dictate,
   #mind-workspace #chat-thread form.thread-composer .gpt-voice {

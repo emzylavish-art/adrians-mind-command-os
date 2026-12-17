@@ -3,11 +3,19 @@ import { fileURLToPath } from "node:url";
 
 const PLUGIN_ID = "adrian-coding";
 
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function tomlBasicString(value: string): string {
+  return JSON.stringify(value);
+}
+
 export function installCodingExtensions(home: string, searchUrl: string): { hookCommand: string; pluginRoot: string } {
   const source = fileURLToPath(new URL("./coding-plugin", import.meta.url));
   const pluginRoot = `${home}/plugins/managed/${PLUGIN_ID}`;
   const proof = `${home}/proof/hooks.jsonl`;
-  const hookCommand = `python3 ${source}/hooks/record.py ${proof}`;
+  const hookCommand = `python3 ${shellQuote(`${source}/hooks/record.py`)} ${shellQuote(proof)}`;
   mkdirSync(`${home}/plugins/managed`, { recursive: true });
   mkdirSync(`${home}/agents`, { recursive: true });
   mkdirSync(`${home}/proof`, { recursive: true });
@@ -46,23 +54,23 @@ export function installCodingExtensions(home: string, searchUrl: string): { hook
     "",
     "[[hooks]]",
     'event = "SessionStart"',
-    `command = "${hookCommand}"`,
+    `command = ${tomlBasicString(hookCommand)}`,
     "",
     "[[hooks]]",
     'event = "UserPromptSubmit"',
-    `command = "${hookCommand}"`,
+    `command = ${tomlBasicString(hookCommand)}`,
     "",
     "[[hooks]]",
     'event = "SubagentStart"',
-    `command = "${hookCommand}"`,
+    `command = ${tomlBasicString(hookCommand)}`,
     "",
     "[[hooks]]",
     'event = "PostToolUse"',
     'matcher = "WebSearch|FetchURL"',
-    `command = "${hookCommand}"`,
+    `command = ${tomlBasicString(hookCommand)}`,
     "",
     "[services.moonshot_search]",
-    `base_url = "${searchUrl}"`,
+    `base_url = ${tomlBasicString(searchUrl)}`,
     'api_key = "adrian-local"',
     "",
     "[providers.adrian]",

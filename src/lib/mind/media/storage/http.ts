@@ -14,6 +14,13 @@ const MAX_HITS = 30;
 
 function rateLimited(userId: string): boolean {
   const now = Date.now();
+  if (hits.size > 512) {
+    for (const [key, timestamps] of hits) {
+      const active = timestamps.filter((t) => now - t < WINDOW_MS);
+      if (active.length) hits.set(key, active);
+      else hits.delete(key);
+    }
+  }
   const prev = (hits.get(userId) ?? []).filter((t) => now - t < WINDOW_MS);
   if (prev.length >= MAX_HITS) {
     hits.set(userId, prev);

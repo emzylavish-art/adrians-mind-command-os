@@ -42,7 +42,10 @@ export const Route = createFileRoute("/api/mind/kimi/terminal")({
           const agent = selected === "hosted" ? undefined : selected ? online.find((item) => item.id === selected) : online[0];
           if (selected && selected !== "hosted" && !agent) return json({ ok: false, error: "The selected computer is unavailable. No replacement target was chosen." }, 409);
           if (agent?.capabilities && (!agent.capabilities.shell || agent.capabilities.busy)) return json({ ok: false, error: "The selected computer is not ready for shell execution." }, 409);
-          const command = typeof body.command === "string" ? body.command.trim().slice(0, 500) : "";
+          if (typeof body.command === "string" && body.command.trim().length > 500) {
+            return json({ ok: false, error: "command exceeds 500 characters." }, 400);
+          }
+          const command = typeof body.command === "string" ? body.command.trim() : "";
           if (!command) return json({ ok: false, error: "command is required." }, 400);
           if (!agent) {
             if (ownerId !== "dev-user") return json({ ok: false, error: machineRequired }, 409);

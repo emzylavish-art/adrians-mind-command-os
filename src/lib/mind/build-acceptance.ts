@@ -357,9 +357,11 @@ export async function runBuildEngineAcceptanceSequence(options: {
     // 8. Launch preview
     const modUrl = `${pathToFileURL(join(root, "app.mjs")).href}?t=${Date.now()}`;
     const mod = (await import(/* @vite-ignore */ modUrl)) as { greeting: (name?: string) => string };
-    const html = `<!doctype html><html><body><main>${mod.greeting("Adrian")}</main></body></html>`;
+    const escapeHtml = (value: string) =>
+      value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    const html = `<!doctype html><html><body><main>${escapeHtml(String(mod.greeting("Adrian")))}</main></body></html>`;
     server = http.createServer((_req, res) => {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff" });
       res.end(html);
     });
     await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", () => resolve()));
@@ -369,7 +371,7 @@ export async function runBuildEngineAcceptanceSequence(options: {
     steps.push({ step: "launch_preview", ok: true, detail: `Preview launched at ${previewUrl}` });
 
     // 9. Verify the result
-    const response = await fetch(previewUrl);
+    const response = await fetch(previewUrl, { signal: AbortSignal.timeout(5_000) });
     previewStatus = response.status;
     const body = await response.text();
     if (previewStatus !== 200 || !body.includes("Hello, Adrian — Build Engine verified")) {

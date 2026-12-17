@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import re
 import uuid
 from typing import Literal
 
@@ -134,6 +135,8 @@ async def create_voice(
 
 @app.delete("/voices/{voice_id}")
 def delete_voice(voice_id: str, _: None = Depends(require_api_token)):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{2,128}", voice_id):
+        raise HTTPException(status_code=400, detail="invalid voice_id")
     ok = BACKEND.delete_voice(voice_id)
     if not ok:
         raise HTTPException(status_code=404, detail="voice not found")

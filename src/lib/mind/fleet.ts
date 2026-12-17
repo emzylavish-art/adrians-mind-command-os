@@ -397,8 +397,13 @@ function stamp(now?: string) {
 
 function nid(prefix: string) {
   const cryptoRef = globalThis.crypto;
-  const body = cryptoRef?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  return `${prefix}-${body}`;
+  if (typeof cryptoRef?.randomUUID === "function") return `${prefix}-${cryptoRef.randomUUID()}`;
+  const bytes = new Uint8Array(16);
+  if (typeof cryptoRef?.getRandomValues === "function") {
+    cryptoRef.getRandomValues(bytes);
+    return `${prefix}-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

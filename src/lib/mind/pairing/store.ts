@@ -92,10 +92,10 @@ export function readPairingStore(): PairingStore {
 }
 
 export function writePairingStore(store: PairingStore) {
-  mkdirSync(directory, { recursive: true });
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
   const target = storePath();
   const tmp = join(directory, `store.${randomBytes(6).toString("hex")}.tmp`);
-  writeFileSync(tmp, JSON.stringify(store, null, 2));
+  writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600 });
   renameSync(tmp, target);
 }
 

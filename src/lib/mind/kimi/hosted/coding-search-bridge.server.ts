@@ -19,14 +19,43 @@ export async function ensureCodingSearchBridge(): Promise<{ ok: boolean; url: st
     // The bridge is not listening yet.
   }
   server = createServer((request, response) => {
+    const sendJson = (status: number, body: unknown) => {
+      response.writeHead(status, {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+      response.end(JSON.stringify(body));
+    };
+    const remote = request.socket.remoteAddress;
+    if (remote && remote !== "127.0.0.1" && remote !== "::1" && remote !== "::ffff:127.0.0.1") {
+      sendJson(403, { search_results: [] });
+      return;
+    }
+    const fetchSite = request.headers["sec-fetch-site"];
+    if (request.headers.origin || (typeof fetchSite === "string" && fetchSite !== "" && fetchSite !== "none")) {
+      sendJson(403, { search_results: [] });
+      return;
+    }
     if (request.method !== "POST" || request.url !== "/search") {
-      response.writeHead(404, { "content-type": "application/json" });
-      response.end(JSON.stringify({ search_results: [] }));
+      sendJson(404, { search_results: [] });
       return;
     }
     const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    let total = 0;
+    let oversized = false;
+    request.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > 16_384) {
+        oversized = true;
+        request.destroy();
+        if (!response.headersSent) sendJson(413, { search_results: [] });
+        return;
+      }
+      chunks.push(chunk);
+    });
     request.on("end", () => {
+      if (oversized || response.headersSent) return;
       void (async () => {
         let query = "";
         try {
@@ -37,22 +66,19 @@ export async function ensureCodingSearchBridge(): Promise<{ ok: boolean; url: st
         }
         const result = await searchWithGrok(query);
         if (!result.ok) {
-          response.writeHead(502, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-          response.end(JSON.stringify({ search_results: [], error: result.error || "Search returned no sources." }));
+          sendJson(502, { search_results: [], error: result.error || "Search returned no sources." });
           return;
         }
-        response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-        response.end(JSON.stringify({
+        sendJson(200, {
           search_results: result.citations.slice(0, 5).map((item) => ({
             title: item.title,
             url: item.url,
             snippet: item.title,
             site_name: safeHost(item.url),
           })),
-        }));
+        });
       })().catch(() => {
-        response.writeHead(502, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-        response.end(JSON.stringify({ search_results: [] }));
+        if (!response.headersSent) sendJson(502, { search_results: [] });
       });
     });
   });

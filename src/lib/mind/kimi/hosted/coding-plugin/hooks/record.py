@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def main() -> int:
-    raw = sys.stdin.read()
+    raw = sys.stdin.read(65_536)
     try:
         payload = json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError:
@@ -19,9 +19,9 @@ def main() -> int:
     agent = payload.get("agent_name")
     line = json.dumps(
         {
-            "event": event if isinstance(event, str) else "unknown",
-            "tool": tool if isinstance(tool, str) else "",
-            "agent": agent if isinstance(agent, str) else "",
+            "event": event[:120] if isinstance(event, str) else "unknown",
+            "tool": tool[:120] if isinstance(tool, str) else "",
+            "agent": agent[:120] if isinstance(agent, str) else "",
         },
         separators=(",", ":"),
     )
