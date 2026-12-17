@@ -13,22 +13,7 @@
   ],
   "implementation": {
     "summary": "Resolved the 29 original hook diagnostics without suppressions, adding account/storage lifecycle dependencies, stabilizing provider loading, correcting skill-catalog refresh, extracting cleanup to a module-level helper, and consolidating session callbacks within the architecture ref ceiling. Updated source-coupled regression tests for the new cleanup helper and moved palette boundary; preserved scheduler identity dependency. Added direct @lezer/common dependency aligned across npm/pnpm lockfiles.",
-    "files": [
-      "package-lock.json",
-      "package.json",
-      "pnpm-lock.yaml",
-      "src/components/mind/ai-provider-connections.tsx",
-      "src/components/mind/chat-pane.tsx",
-      "src/components/mind/command-app.tsx",
-      "src/components/mind/connector-directory.tsx",
-      "src/lib/mind/connector-directory.test.ts",
-      "src/lib/mind/connector-directory.ts",
-      "src/lib/mind/connectors/providers-oauth.test.ts",
-      "src/lib/mind/palette-index.test.ts",
-      "src/lib/mind/provider-catalog.test.ts",
-      "src/lib/mind/provider-catalog.ts",
-      "src/lib/mind/voice-live/occupancy.test.ts"
-    ]
+    "files": ["scripts/visual/transition-fixtures.mjs"]
   },
   "verification": [
     "PASS: Focused ESLint on all changed implementation and regression-test TS/TSX files; no diagnostics.",
@@ -41,14 +26,16 @@
     "PASS: npm run apex:guard on final staged changes; 14 engineering files exactly covered by the task record, 5 acceptance criteria and 9 verification entries.",
     "PASS: reviewed staged scope and diff; committed as 27bd8c594023c1586015faeecf8b398ee0ccc4a7; pushed branch arena/plugin-connect-experience-2026-12-17 and verified origin ref equals local HEAD.",
     "PASS: opened PR #139 against main at 27bd8c594023c1586015faeecf8b398ee0ccc4a7: https://github.com/emzylavish-art/adrians-mind-command-os/pull/139.",
-    "DIAGNOSED: CI on prior PR head reported browser-transitions failures at connector-marketplace-1440 and connector-marketplace-390 because Supabase's tested 'Set up connection' label had changed; restored the label and focused connector tests pass 16/16.",
+    "DIAGNOSED: CI on PR head 6cdedbb reports browser-transitions failures at connector-marketplace-1440 and connector-marketplace-390. The fixture searched for the featured Supabase action inside the separate Component library region; the component package has a different Connect action, so the wrong card locator made the expected setup button absent. Corrected the locator to find Supabase in the Featured connections region without changing or weakening the assertion.",
     "DIAGNOSED/FIXED: dependency-audit-diagnostic found one critical direct Vite advisory GHSA-p4f5-76q4-ffq7 affecting 8.3.0–8.3.6; raised the minimum to ^8.3.7, npm audit now reports 0 vulnerabilities, and Vite/Nitro build succeeds.",
     "PASS: repeated final full suite after restoring dependencies and fixing CI issues — 3795 passed, 0 failed, 6 skipped (3801 total).",
     "PASS: focused ESLint, tsc --noEmit, architecture 6/6, APEX-relevant tests 16/16 and diff check after CI fixes.",
     "PASS: CI fix commit 420a7b5e restores tested setup label, sets Vite minimum to patched ^8.3.7 (npm lock resolves 8.4.4; pnpm lock resolves 8.3.7), and passes staged APEX gate for its 4 engineering files.",
-    "PENDING: push final commits and verify refreshed PR #139 checks against the exact final remote head."
+    "PASS: After the Supabase locator correction, FIXTURE_SCRIPT=scripts/visual/transition-fixtures.mjs VISUAL_ARTIFACT_DIR=/tmp/plugin-connect-transition-check node scripts/visual/run-c3-fixture.mjs passed all 42 isolated Chromium transition checks with 0 failures, including connector-marketplace-1440 and connector-marketplace-390.",
+    "PASS: Corrected fixture preserves the exact 'Set up connection' button assertion and verifies the read-only MCP endpoint https://mcp.supabase.com/mcp?read_only=true at both desktop and mobile viewports.",
+    "PENDING: Run staged APEX gate and final diff review, commit and push the fixture correction, then verify PR #139 checks against the exact final remote head."
   ],
   "risks": "Build emits existing dependency MODULE_LEVEL_DIRECTIVE notices for bundled use-client modules; build succeeds. Browser-accessibility was cancelled in the prior CI run, while other checks passed; check the new PR head's CI. No deployment or merge is authorized.",
   "state": "WAITING ON DEPENDENCY",
-  "nextAction": "Commit this record-only restoration of full PR scope, run APEX guard in base mode, push the final head, and wait for PR #139 checks; do not merge or deploy."
+  "nextAction": "Stage the two-file correction, run npm run apex:guard, review staged changes, commit and push, then check PR #139 at the new exact SHA."
 }

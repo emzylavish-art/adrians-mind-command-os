@@ -322,7 +322,8 @@ try {
       await cataloguePage.screenshot({path:resolve(output,`connector-catalogue-${viewport.width}.png`)});
       stage = "Supabase alias search";
       await search.fill("superbase");
-      const supabase=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"Supabase",exact:true})}).first();
+      const featured=directory.getByRole("region",{name:"Featured connections",exact:true});
+      const supabase=featured.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"Supabase",exact:true})}).first();
       stage = "Supabase setup action click";
       await supabase.getByRole("button",{name:"Set up connection",exact:true}).click();
       const endpoint=cataloguePage.getByRole("textbox",{name:"MCP server address",exact:true});
