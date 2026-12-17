@@ -11,6 +11,19 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<{
 
 const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
 
+/** Export targets for native Google editors: Docs → Markdown, Sheets → CSV, Slides → PDF. */
+const DRIVE_EXPORT_MIME: Record<string, string> = {
+  "application/vnd.google-apps.document": "text/markdown",
+  "application/vnd.google-apps.spreadsheet": "text/csv",
+  "application/vnd.google-apps.presentation": "application/pdf",
+};
+
+const DRIVE_EXPORT_SUFFIX: Record<string, string> = {
+  "text/markdown": ".md",
+  "text/csv": ".csv",
+  "application/pdf": ".pdf",
+};
+
 export function isDriveImageMime(mime: string): boolean {
   return /^(image\/(png|jpeg|jpg|gif|webp))$/i.test(mime);
 }
@@ -87,15 +100,19 @@ export async function fetchGoogleDriveFile(input: {
   const maxBytes = input.maxBytes ?? 1_800_000;
   const mime = input.mimeType || "application/octet-stream";
 
-  // Native Google Docs editors need export; treat as unsupported for attach chips.
-  if (mime.startsWith("application/vnd.google-apps.")) {
+  // Native Google editors have no binary body; export to an attachable format.
+  const exportMime = DRIVE_EXPORT_MIME[mime];
+  if (mime.startsWith("application/vnd.google-apps.") && !exportMime) {
     return {
       ok: false,
-      error: "Google Docs/Sheets/Slides export is not wired in this lane. Download as PDF/image/text first, or attach a binary file.",
+      error: "That Google Drive item is a folder or an unsupported Google type. Attach a document, sheet, slide deck or binary file.",
     };
   }
-
-  const url = `${DRIVE_FILES}/${encodeURIComponent(input.fileId)}?alt=media`;
+  const url = exportMime
+    ? `${DRIVE_FILES}/${encodeURIComponent(input.fileId)}/export?mimeType=${encodeURIComponent(exportMime)}`
+    : `${DRIVE_FILES}/${encodeURIComponent(input.fileId)}?alt=media`;
+  const effectiveMime = exportMime ?? mime;
+  const effectiveName = exportMime ? input.name + DRIVE_EXPORT_SUFFIX[exportMime] : input.name;
   let res: Awaited<ReturnType<FetchLike>>;
   try {
     res = await fetchImpl(url, { headers: { authorization: `Bearer ${input.token}` } });
@@ -113,26 +130,26 @@ export async function fetchGoogleDriveFile(input: {
     return { ok: false, error: `That Drive file is too large to attach (${buffer.byteLength} bytes).` };
   }
 
-  if (isDriveImageMime(mime) || /\.(png|jpe?g|gif|webp)$/i.test(input.name)) {
+  if (isDriveImageMime(effectiveMime) || /\.(png|jpe?g|gif|webp)$/i.test(effectiveName)) {
     return {
       ok: true,
-      name: input.name,
-      mimeType: isDriveImageMime(mime) ? mime : "image/jpeg",
+      name: effectiveName,
+      mimeType: isDriveImageMime(effectiveMime) ? effectiveMime : "image/jpeg",
       base64: bytesToBase64(buffer),
       bytes: buffer.byteLength,
       kind: "image",
     };
   }
 
-  if (isDriveTextMime(mime, input.name)) {
+  if (isDriveTextMime(effectiveMime, effectiveName)) {
     const text = new TextDecoder("utf-8", { fatal: false }).decode(buffer);
     if (text.includes("\u0000")) {
       return { ok: false, error: "That Drive file looks binary and is not a supported text or image attach." };
     }
     return {
       ok: true,
-      name: input.name,
-      mimeType: mime,
+      name: effectiveName,
+      mimeType: effectiveMime,
       base64: bytesToBase64(buffer),
       bytes: buffer.byteLength,
       kind: "text",
@@ -142,8 +159,8 @@ export async function fetchGoogleDriveFile(input: {
 
   return {
     ok: true,
-    name: input.name,
-    mimeType: mime,
+    name: effectiveName,
+    mimeType: effectiveMime,
     base64: bytesToBase64(buffer),
     bytes: buffer.byteLength,
     kind: "unsupported",

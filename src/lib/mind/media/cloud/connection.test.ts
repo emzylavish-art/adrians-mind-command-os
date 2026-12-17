@@ -237,3 +237,72 @@ describe("drive list/fetch helpers", () => {
     }
   });
 });
+
+describe("native Google Drive exports", () => {
+  it("exports Docs to markdown, Sheets to CSV and Slides to PDF and attaches them honestly", async () => {
+    const calls: string[] = [];
+    const reply = (body: string) => async (url: string) => {
+      calls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({}),
+        arrayBuffer: async () => new TextEncoder().encode(body).buffer,
+        text: async () => body,
+      };
+    };
+    const doc = await fetchGoogleDriveFile({
+      token: "t", fileId: "doc1", name: "Plan", mimeType: "application/vnd.google-apps.document",
+      fetchImpl: reply("# Plan\n\nhello"),
+    });
+    assert.equal(doc.ok, true);
+    assert.match(calls[0] ?? "", /\/doc1\/export\?mimeType=text%2Fmarkdown$/);
+    if (doc.ok) {
+      assert.equal(doc.kind, "text");
+      assert.equal(doc.name, "Plan.md");
+      assert.equal(doc.mimeType, "text/markdown");
+    }
+
+    const sheet = await fetchGoogleDriveFile({
+      token: "t", fileId: "sheet1", name: "Budget", mimeType: "application/vnd.google-apps.spreadsheet",
+      fetchImpl: reply("a,b\n1,2"),
+    });
+    assert.equal(sheet.ok, true);
+    assert.match(calls[1] ?? "", /\/sheet1\/export\?mimeType=text%2Fcsv$/);
+    if (sheet.ok) {
+      assert.equal(sheet.name, "Budget.csv");
+      assert.equal(sheet.kind, "text");
+    }
+
+    // Slides export to PDF, which is binary and therefore not an attachable image/text payload.
+    const pdf = Uint8Array.from([37, 80, 68, 70]);
+    const slides = await fetchGoogleDriveFile({
+      token: "t", fileId: "deck1", name: "Deck", mimeType: "application/vnd.google-apps.presentation",
+      fetchImpl: async (url: string) => {
+        calls.push(url);
+        return {
+          ok: true, status: 200, headers: { get: () => null }, json: async () => ({}),
+          arrayBuffer: async () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength), text: async () => "",
+        };
+      },
+    });
+    assert.match(calls[2] ?? "", /\/deck1\/export\?mimeType=application%2Fpdf$/);
+    assert.equal(slides.ok, true);
+    if (slides.ok) {
+      assert.equal(slides.kind, "unsupported");
+      assert.equal(slides.name, "Deck.pdf");
+      assert.equal(slides.mimeType, "application/pdf");
+      // The composer refuses an unsupported kind rather than pretending it can attach it.
+      assert.equal(packageCloudFetchForComposer(slides).ok, false);
+    }
+
+    const folder = await fetchGoogleDriveFile({
+      token: "t", fileId: "folder1", name: "Folder", mimeType: "application/vnd.google-apps.folder",
+      fetchImpl: reply("should not be fetched"),
+    });
+    assert.equal(folder.ok, false);
+    if (!folder.ok) assert.match(folder.error, /unsupported Google type|folder/i);
+    assert.equal(calls.length, 3, "a folder must not be fetched");
+  });
+});
