@@ -133,6 +133,9 @@ describe("Canvas spatial wiring", () => {
     assert.match(sceneArt, /QUIET_COSMOS_STYLE\.orbitOpacityScale/);
     assert.match(sceneArt, /QUIET_COSMOS_STYLE\.pointOpacityScale/);
     assert.match(sceneArt, /cosmosNearPointRadius\(random\(\),quietSpatial\)/);
+    assert.match(sceneArt, /if\(quietSpatial\)\{[\s\S]{0,600}new T\.Sprite\(new T\.SpriteMaterial\(\{map:glow,color:QUIET_COSMOS_STYLE\.centerGlowColor,transparent:true,opacity:QUIET_COSMOS_STYLE\.centerGlowOpacity,blending:T\.AdditiveBlending,depthWrite:false\}\)\)/);
+    assert.match(sceneArt, /centerGlow\.scale\.set\(QUIET_COSMOS_STYLE\.centerGlowScale,QUIET_COSMOS_STYLE\.centerGlowScale\*QUIET_COSMOS_STYLE\.centerGlowAspect,1\)/);
+    assert.match(sceneArt, /centerGlow\.position\.z=QUIET_COSMOS_STYLE\.centerGlowDepth/);
     assert.match(cosmosStyle, /24 \+ normalized \* 220/);
     assert.match(cosmosStyle, /95 \+ normalized \* 175/);
     assert.match(sceneArt, /quietSpatial\?180:300/);

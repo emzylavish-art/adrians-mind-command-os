@@ -28,6 +28,11 @@ describe("root cosmos reference styling", () => {
     assert.ok(QUIET_COSMOS_STYLE.nodeRadius > 0 && QUIET_COSMOS_STYLE.nodeRadius < QUIET_COSMOS_STYLE.coreRadius);
     assert.ok(QUIET_COSMOS_STYLE.nodeHaloOpacity > 0.15 && QUIET_COSMOS_STYLE.nodeHaloOpacity < 0.3, "named nodes need soft glows on the dark field");
     assert.ok(QUIET_COSMOS_STYLE.nodeHaloScale > 1 && QUIET_COSMOS_STYLE.nodeHaloScale < 2);
+    assert.ok(QUIET_COSMOS_STYLE.centerGlowScale > 200 && QUIET_COSMOS_STYLE.centerGlowScale < 400);
+    assert.ok(QUIET_COSMOS_STYLE.centerGlowAspect > 0.5 && QUIET_COSMOS_STYLE.centerGlowAspect < 1);
+    assert.ok(QUIET_COSMOS_STYLE.centerGlowDepth < -100 && QUIET_COSMOS_STYLE.centerGlowDepth > -300);
+    assert.ok(QUIET_COSMOS_STYLE.centerGlowOpacity > 0 && QUIET_COSMOS_STYLE.centerGlowOpacity < 0.15);
+    assert.equal(QUIET_COSMOS_STYLE.centerGlowColor, 0x4d9b76);
     for (const key of ["orbitOpacityScale", "calibrationOpacityScale", "backgroundRingOpacityScale", "pointOpacityScale", "edgeOpacity", "edgeGlowOpacity"] as const) {
       assert.ok(QUIET_COSMOS_STYLE[key] >= 0 && QUIET_COSMOS_STYLE[key] < 0.5, `${key} should remain subtle`);
     }
