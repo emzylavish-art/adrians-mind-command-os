@@ -87,6 +87,15 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       const openUntil = gmailOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
       integrationCircuits["gmail:fleet-adapter"] = { state: "open", openUntil };
     }
+    // Research search keeps one breaker per route; either being open pauses search.
+    const researchOpen = [
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":research:configured"),
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":research:xai"),
+    ].filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
+    if (researchOpen.length) {
+      const openUntil = researchOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+      integrationCircuits["research:search"] = { state: "open", openUntil };
+    }
 
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({

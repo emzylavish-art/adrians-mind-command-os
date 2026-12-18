@@ -466,3 +466,18 @@ describe("fleet Gmail and custom-connection circuit evidence", () => {
     assert.match(row.note ?? "", /paused after repeated upstream failures/);
   });
 });
+
+describe("research search circuit evidence", () => {
+  it("does not claim a research surface unless its breaker proves search is paused", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "research:search"), false);
+    const paused = report({ integrationCircuits: { "research:search": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "research:search")!;
+    assert.equal(cap.kind, "research-search");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "research:search")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "research:search": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "research:search"), false);
+  });
+});

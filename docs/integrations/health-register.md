@@ -37,7 +37,7 @@ Each row reports `reached` (highest sequentially proven state), `blockedAt` (fir
 
 ## Current catalogue coverage
 
-The catalogue is defined in code and includes every OAuth connector accepted by `connectors/store.ts` (notion, youtube, gmail, google_calendar, google_drive, slack, github, vercel), the Gmail fleet adapter, model providers (grok/xAI, gemini, openrouter, owner-saved custom providers, local Ollama runner), MCP surfaces (HTTP/command registry, built-in server, connected MCP), owner custom connections, the managed local browser worker and the OpenClaw loopback bridge.
+The catalogue is defined in code and includes every OAuth connector accepted by `connectors/store.ts` (notion, youtube, gmail, google_calendar, google_drive, slack, github, vercel), the Gmail fleet adapter, model providers (grok/xAI, gemini, openrouter, owner-saved custom providers, local Ollama runner), MCP surfaces (HTTP/command registry, built-in server, connected MCP), owner custom connections, the managed local browser worker, the OpenClaw loopback bridge, and the non-OAuth external surfaces that have their own adapters and breakers: research web search, media storage rotation (Drive/Dropbox/OneDrive), the GitHub repository watch (public API, rate-limit aware) and xAI voice/speech. Each of those rows still proves only **implemented** until runtime evidence supplies the higher levels.
 
 Model providers that exist only as out-of-repo consumers (for example the legacy Python `team/provider_router.py` routes) are intentionally **not** listed here; they are documented in `tools/integrations/catalog.json` and are not app-runtime integrations.
 

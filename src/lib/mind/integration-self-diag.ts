@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -353,6 +353,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "custom:connection",
         label: "Custom connection (registry/API)",
         kind: "custom-connection",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const researchCircuit = input.integrationCircuits?.["research:search"];
+    const researchPaused = Boolean(researchCircuit && researchCircuit.state === "open"
+      && (!researchCircuit.openUntil || !Number.isFinite(Date.parse(researchCircuit.openUntil)) || Date.parse(researchCircuit.openUntil) > now));
+    if (researchPaused) {
+      evidence["research:search"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Research web search is paused after repeated upstream failures; next explicit attempt after " + String(researchCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "research:search",
+        label: "Research web search",
+        kind: "research-search",
         usable: false,
         blockedReason: "circuit_open",
         health: null,
