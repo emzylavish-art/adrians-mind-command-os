@@ -78,6 +78,16 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
     }
     const browserCircuit = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":browser:worker");
     if (browserCircuit) integrationCircuits["browser:managed"] = { state: browserCircuit.state, openUntil: browserCircuit.openUntil };
+    // Fleet Gmail read/send and owner custom-connection calls keep their own
+    // breakers; an open one is reported as a paused capability or note.
+    const gmailSend = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":gmail:send");
+    const gmailRead = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":gmail:read");
+    const gmailOpen = [gmailSend, gmailRead].filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
+    if (gmailOpen.length) {
+      const openUntil = gmailOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+      integrationCircuits["gmail:fleet-adapter"] = { state: "open", openUntil };
+    }
+
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
       provider,

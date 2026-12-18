@@ -425,3 +425,44 @@ describe("browser worker circuit evidence", () => {
     assert.equal(unconfigured.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, "not_configured");
   });
 });
+
+describe("fleet Gmail and custom-connection circuit evidence", () => {
+  it("exposes the fleet Gmail adapter as a capability that pauses when its breaker is open", () => {
+    const connected = { connector: "gmail" as const, label: "Gmail", status: { state: "connected" as const } };
+    const usable = report({ connectors: [connected] });
+    const fleet = usable.capabilities.find((item) => item.id === "gmail:fleet-adapter")!;
+    assert.equal(fleet.kind, "gmail-adapter");
+    assert.equal(fleet.usable, true);
+    assert.equal(fleet.blockedReason, null);
+
+    const disconnected = report({ connectors: [{ connector: "gmail", label: "Gmail", status: { state: "not_connected" } }] });
+    assert.equal(disconnected.capabilities.find((item) => item.id === "gmail:fleet-adapter")!.blockedReason, "not_connected");
+
+    const paused = report({
+      connectors: [connected],
+      integrationCircuits: { "gmail:fleet-adapter": { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    const pausedCap = paused.capabilities.find((item) => item.id === "gmail:fleet-adapter")!;
+    assert.equal(pausedCap.usable, false);
+    assert.equal(pausedCap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "gmail:fleet-adapter")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+
+    const elapsed = report({
+      connectors: [connected],
+      integrationCircuits: { "gmail:fleet-adapter": { state: "open", openUntil: "2026-12-17T11:55:00Z" } },
+    });
+    assert.equal(elapsed.capabilities.find((item) => item.id === "gmail:fleet-adapter")!.usable, true);
+  });
+
+  it("does not claim a custom-connection surface unless its breaker proves calls are blocked", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "custom:connection"), false);
+    const paused = report({ integrationCircuits: { "custom:connection": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "custom:connection")!;
+    assert.equal(cap.kind, "custom-connection");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "custom:connection")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+  });
+});

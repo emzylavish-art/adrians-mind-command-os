@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -262,6 +262,9 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
       nextEvidence: null,
     });
     if (connector.connector === "gmail") {
+      const fleetCircuit = input.integrationCircuits?.["gmail:fleet-adapter"];
+      const fleetPaused = Boolean(fleetCircuit && fleetCircuit.state === "open"
+        && (!fleetCircuit.openUntil || !Number.isFinite(Date.parse(fleetCircuit.openUntil)) || Date.parse(fleetCircuit.openUntil) > now));
       evidence["gmail:fleet-adapter"] = {
         implemented: true,
         configured,
@@ -269,8 +272,23 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         tested: connector.tested ?? null,
         operational: connector.operational ? connector.operational.succeeded : null,
         lastSuccessAt: connector.operational?.succeeded ? (connector.operational.at ?? null) : null,
-        note: "Fleet Gmail read/send requires an owner-approved action and matching account grant.",
+        note: [
+          "Fleet Gmail read/send requires an owner-approved action and matching account grant.",
+          fleetPaused ? "Gmail read/send is paused after repeated upstream failures; next explicit attempt after " + String(fleetCircuit?.openUntil ?? "the cooldown") + "." : null,
+        ].filter(Boolean).join(" "),
       };
+      const fleetBlocked = !configured ? "not_configured"
+        : fleetPaused ? "circuit_open"
+          : connector.status?.state !== "connected" ? "not_connected" : null;
+      capabilities.push({
+        id: "gmail:fleet-adapter",
+        label: "Gmail fleet adapter",
+        kind: "gmail-adapter",
+        usable: fleetBlocked === null,
+        blockedReason: fleetBlocked,
+        health: null,
+        nextEvidence: null,
+      });
     }
   }
 
@@ -319,6 +337,28 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
       health: null,
       nextEvidence: null,
     });
+  }
+
+  {
+    const customCircuit = input.integrationCircuits?.["custom:connection"];
+    const customPaused = Boolean(customCircuit && customCircuit.state === "open"
+      && (!customCircuit.openUntil || !Number.isFinite(Date.parse(customCircuit.openUntil)) || Date.parse(customCircuit.openUntil) > now));
+    if (customPaused) {
+      evidence["custom:connection"] = { ...(evidence["custom:connection"] ?? { implemented: true, configured: null, authenticated: null, tested: null }), note: "Custom connection calls are paused after repeated upstream failures; next explicit attempt after " + String(customCircuit?.openUntil ?? "the cooldown") + "." };
+    }
+    // No custom-connection inventory is read here, so the surface is claimed only
+    // when a paused breaker proves calls are currently blocked.
+    if (customPaused) {
+      capabilities.push({
+        id: "custom:connection",
+        label: "Custom connection (registry/API)",
+        kind: "custom-connection",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
   }
 
   const browser = browserEvidence(input.browser);
