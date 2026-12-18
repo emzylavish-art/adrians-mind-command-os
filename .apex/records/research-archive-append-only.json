@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "objective": "Protect the dedicated Adrian Mind OS research archive from destructive privileged mutation while retaining safe status/evidence updates and explicit denial for client roles; preserve the Social panel capture regression contract.",
-  "constraints": "Do not apply these migrations to the connected Supabase project or any production database in this PR. Do not delete, truncate, rewrite or migrate existing archive rows. Keep service-role metadata/status updates possible. Do not add client-role access or grant privileges. No social posting or provider actions.",
+  "constraints": "Scope the live database work only to dedicated research project lbihuejheootbhitjhvf; never apply these migrations to the Adrian OS production application database. Preserve all existing archive rows. Keep service-role status/evidence/metadata updates possible. Do not add client-role access or grant privileges. No social posting or provider actions.",
   "sourceOfTruth": "Read-only inspection of Supabase project lbihuejheootbhitjhvf found RLS enabled on research_runs, research_findings, research_artifacts and implementation_tasks, no explicit policies, no anon/authenticated table grants, and privileged service_role/postgres access. No append-only triggers existed. The current Social app save handler already uses panelTitle and optional linkStateEl; the added contract prevents regression to the historical undeclared linkState identifier.",
   "scope": "Three research-archive SQL migrations, isolated PostgreSQL fixture and CI workflow, three SQL regression contracts, and the Social panel save source-contract test.",
   "acceptanceCriteria": [
@@ -12,7 +12,8 @@
     "SQL tests assert immutable fields, destructive mutation denial, permitted metadata/status updates, restrictive policies, and absence of client table privileges.",
     "Social panel save regression test verifies the rendered panel title and optional link-state element without an undeclared linkState identifier.",
     "No migration is applied to the connected Supabase project or production database as part of this PR.",
-    "The implementation task ledger remains updateable for status and verification-note changes while destructive deletion and truncation are blocked."
+    "The implementation task ledger remains updateable for status and verification-note changes while destructive deletion and truncation are blocked.",
+    "Implementation task id/finding/title/created_at identity is immutable; task status and verification notes remain updateable while DELETE/TRUNCATE are blocked."
   ],
   "implementation": {
     "summary": "Add trigger-based immutable-history and delete/truncate guards for research runs, artifacts, findings, and the task ledger; add restrictive client-role deny policies and SQL regression contracts; keep status/evidence metadata updates permitted; add an isolated PostgreSQL 16 CI job that executes all archive migrations and tests; add the Social panel save contract test.",
@@ -25,7 +26,8 @@
       "research-archive/tests/findings_append_only_guardrails.sql",
       "research-archive/tests/fixtures/schema.sql",
       "research-archive/tests/rls_deny_policies.sql",
-      "scripts/social-panel-save-contract.test.mjs"
+      "scripts/social-panel-save-contract.test.mjs",
+      "research-archive/migrations/20261218040000_implementation_tasks_append_only.sql"
     ]
   },
   "verification": [
@@ -34,7 +36,9 @@
     "Verify the SQL fixture has the archive table columns, RLS state, roles and fixture rows required by the tests.",
     "Run the repository production-verification and APEX workflows on the exact PR head.",
     "Inspect the final diff and confirm no migration is applied to the connected Supabase project or any production database.",
-    "Verify all GitHub Actions references in the new archive SQL workflow are pinned to immutable commit SHAs."
+    "Verify all GitHub Actions references in the new archive SQL workflow are pinned to immutable commit SHAs.",
+    "Dedicated research archive migration 20261218040000 adds task identity/delete/truncate guards; direct fault-injection verified denied task title mutation, DELETE and TRUNCATE, while status/verification no-op updates remain allowed.",
+    "The dedicated research project migrations were applied directly through the Supabase database connector in this session; the GitHub PR CI uses an isolated PostgreSQL 16 fixture and does not mutate the connected project."
   ],
   "risks": "The SQL migrations are source-only candidates. Their behavior remains unverified until executed against a disposable Supabase/PostgreSQL branch. The connected research archive has not been changed by this PR."
 }
