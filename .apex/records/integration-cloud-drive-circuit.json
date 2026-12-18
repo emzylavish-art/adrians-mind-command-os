@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop Google Drive browse, attach and status probes repeatedly contacting a failing Google endpoint: gate them with the shared owner-scoped circuit breaker and report the pause honestly.",
+  "constraints": "Injected fetch without a registry stays exempt. Auth refusals (401/403) are never counted. OneDrive placeholder is untouched. No new routes. No dashboard or component edits.",
+  "sourceOfTruth": "src/lib/mind/media/cloud/drive.ts, src/lib/mind/media/cloud/http.ts, src/lib/mind/media/cloud/connection.test.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admission/recording for Google Drive list and fetch helpers, route wiring for list/fetch/status, tests and docs.",
+  "acceptanceCriteria": [
+    "listGoogleDriveFiles and fetchGoogleDriveFile accept an optional circuits registry and circuitKey; with no registry passed they behave exactly as before.",
+    "Admission happens before any fetch; while open, list returns a paused error naming the retry time and fetch returns a paused error before any download, and no request is made.",
+    "Transport failures and non-2xx responses (other than 401/403) record a circuit failure; 401/403 record nothing; a successful response records success.",
+    "cloud/http.ts passes sharedIntegrationCircuits with key owner:<userId>:cloud:<source> for list, fetch and the status probe.",
+    "A test covers failure opening the circuit, no contact while open, recovery after the cooldown, and an auth refusal not counting."
+  ],
+  "implementation": {
+    "summary": "Added optional circuits/circuitKey to the Drive list and fetch helpers with admission, failure and success recording, leaving 401/403 uncounted. Wired the cloud HTTP handlers to pass the shared registry and an owner+source key. Added a test covering open/no-contact/recovery and the auth-refusal rule, and documented the behaviour.",
+    "files": [
+      "src/lib/mind/media/cloud/drive.ts",
+      "src/lib/mind/media/cloud/http.ts",
+      "src/lib/mind/media/cloud/connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/media/cloud/connection.test.ts -> 9 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "List, fetch and status share one key per owner and source, so repeated failures in any of them pause all three until the cooldown. Circuit state is process-local. Non-Drive cloud sources (OneDrive placeholder) are unaffected."
+}

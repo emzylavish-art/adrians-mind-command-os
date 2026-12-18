@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop research search paths repeatedly calling a failing search provider: gate configured search and xAI web search with the owner-scoped shared circuit breaker and fail honestly while open.",
+  "constraints": "Injected fetch without a registry behaves exactly as before. Owner-requested stops never count as outages. No new routes, no dashboard/component edits. Existing research evidence/citation behaviour is unchanged.",
+  "sourceOfTruth": "src/lib/mind/research.ts, src/lib/mind/xai-search.ts, src/lib/mind/research-service.server.ts, src/lib/mind/agent-research-tool.server.ts, src/lib/mind/research.test.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admission/recording for configured search and xAI web search, production wiring, tests and documentation.",
+  "acceptanceCriteria": [
+    "performSearch/performDeepResearch/performSingleSearch and searchWithGrok accept optional circuits and circuitKey; with no registry behaviour is unchanged.",
+    "Admission happens before any request; while open the search returns ok:false with a paused message naming the retry time and makes no request.",
+    "A 429/5xx, transport failure or provider timeout records a failure; a caller-requested stop does not; a completed search records success and closes the circuit.",
+    "research-service.server.ts and agent-research-tool.server.ts pass sharedIntegrationCircuits keyed owner:<id>:research:configured or owner:<id>:research:xai.",
+    "Tests cover repeated failures opening the circuit, no request while open and recovery after the cooldown for both routes."
+  ],
+  "implementation": {
+    "summary": "Added optional circuit support to the configured-search and xAI web-search functions, recording retryable HTTP/transport failures and success, wired the shared registry in both production callers with per-owner keys, added two tests and documented the behaviour.",
+    "files": [
+      "src/lib/mind/research.ts",
+      "src/lib/mind/xai-search.ts",
+      "src/lib/mind/research-service.server.ts",
+      "src/lib/mind/agent-research-tool.server.ts",
+      "src/lib/mind/research.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/research.test.ts src/lib/mind/xai-search.test.ts -> 18 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Deep research issues several queries under one circuit; after the breaker opens the remaining planned queries fail fast with the paused message rather than contacting the provider. Circuit state is process-local."
+}

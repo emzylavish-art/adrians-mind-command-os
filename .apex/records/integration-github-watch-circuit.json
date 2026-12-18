@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate GitHub repository watch so an outage or repeated rate limiting pauses watchers per owner instead of firing four public API calls per request.",
+  "constraints": "Caller-requested aborts must not count as upstream failures. Both routes the watch uses must share one breaker key per owner. Conditional capability only, never emitted by default.",
+  "sourceOfTruth": "src/lib/mind/github-repository-watch.server.ts, src/lib/mind/github-repository-watch.http.server.ts, src/lib/mind/github-repository-watch.server.test.ts, src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-diagnostics-fns.ts, src/lib/mind/integration-self-diag.test.ts, docs/integrations/resilience.md.",
+  "scope": "Optional circuits/circuitKey on inspectGithubRepository with admission, Retry-After-aware failure recording and success close; HTTP route wiring on owner:<id>:github:watch; conditional paused capability and diagnostics aggregation; regression test and docs.",
+  "acceptanceCriteria": [
+    "InspectGithubRepository admits before any API call when circuits/circuitKey are provided, and returns a paused error with retryAt without calling fetch while open.",
+    "A RateLimitError records 429, HTTP 5xx / malformed / oversize replies record a failure, a caller abort records nothing, and a successful snapshot records success.",
+    "The HTTP route passes the shared registry keyed owner:<id>:github:watch.",
+    "Self-diagnostics emit github:repository-watch with kind github-watch, usable false and blockedReason circuit_open only while open and unexpired.",
+    "The diagnostics mapper aggregates owner:<id>:github:watch into integrationCircuits[\"github:repository-watch\"].",
+    "A test covers repeated failures opening the circuit, no request while open and recovery after the cooldown."
+  ],
+  "implementation": {
+    "summary": "Added optional breaker wiring to the GitHub watch adapter, passed the shared registry from the HTTP handler, surfaced a conditional paused capability and diagnostics entry, and added tests and docs.",
+    "files": [
+      "src/lib/mind/github-repository-watch.server.ts",
+      "src/lib/mind/github-repository-watch.http.server.ts",
+      "src/lib/mind/github-repository-watch.server.test.ts",
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts",
+      "src/lib/mind/integration-self-diag.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/github-repository-watch.server.test.ts -> 6 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts -> 23 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The watch breaker is process-local and per owner; a GitHub outage pauses new repository watches for that owner until the cooldown, while the public GitHub API remains reachable for other features."
+}

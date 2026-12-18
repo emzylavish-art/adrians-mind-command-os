@@ -113,6 +113,8 @@ export type CircuitOptions = {
   now?: () => number;
   /** Injectable RNG for jittered cooldown; defaults to Math.random. */
   rng?: () => number;
+  /** How long a half-open trial may stay unrecorded before another trial is admitted. */
+  trialLeaseMs?: number;
 };
 
 export const DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 3;
@@ -144,18 +146,30 @@ export function circuitDecision(
   const base = options.cooldownMs ?? DEFAULT_CIRCUIT_COOLDOWN_MS;
   const current = snapshot ?? freshSnapshot(key, base);
   if (current.state === "closed") return { allowed: true, state: "closed", retryAt: null, snapshot: current };
+  const lease = Math.max(1, options.trialLeaseMs ?? Math.min(current.cooldownMs || base, DEFAULT_CIRCUIT_COOLDOWN_MS));
   if (current.state === "open") {
     const until = current.openUntil ? Date.parse(current.openUntil) : now;
     if (Number.isFinite(until) && now >= until) {
-      const halfOpen: CircuitSnapshot = { ...current, state: "half_open" };
+      const halfOpen: CircuitSnapshot = { ...current, state: "half_open", openUntil: iso(now + lease) };
       return { allowed: true, state: "half_open", retryAt: null, snapshot: halfOpen };
     }
     return { allowed: false, state: "open", retryAt: current.openUntil, snapshot: current };
   }
   // half_open: a trial is already in flight or just admitted; only one admission
   // per transition is allowed. Callers that reached this state without admitting
-  // the transition are blocked until a result is recorded.
-  return { allowed: false, state: "half_open", retryAt: current.openUntil, snapshot: current };
+  // the transition are blocked until a result is recorded or the trial lease
+  // expires, so a caller that dies before recording a result cannot wedge the
+  // circuit half-open forever.
+  if (current.openUntil) {
+    const leaseEnd = Date.parse(current.openUntil);
+    if (Number.isFinite(leaseEnd) && now >= leaseEnd) {
+      const retrial: CircuitSnapshot = { ...current, openUntil: iso(now + lease) };
+      return { allowed: true, state: "half_open", retryAt: null, snapshot: retrial };
+    }
+    return { allowed: false, state: "half_open", retryAt: current.openUntil, snapshot: current };
+  }
+  const retrial: CircuitSnapshot = { ...current, openUntil: iso(now + lease) };
+  return { allowed: true, state: "half_open", retryAt: null, snapshot: retrial };
 }
 
 /**
@@ -254,7 +268,7 @@ export class CircuitRegistry {
     const current = this.snapshots.get(key);
     if (!current) return null;
     if (current.state === "open") return `Circuit open after ${current.consecutiveFailures} failure(s). Next explicit attempt after ${current.openUntil}.`;
-    if (current.state === "half_open") return `Circuit half-open: one trial may run before returning to open or closed.`;
+    if (current.state === "half_open") return `Circuit half-open: one trial may run before returning to open or closed.${current.openUntil ? ` Next trial admitted after ${current.openUntil} if none is recorded.` : ""}`;
     return current.consecutiveFailures ? `${current.consecutiveFailures} recent failure(s); circuit remains closed.` : null;
   }
 

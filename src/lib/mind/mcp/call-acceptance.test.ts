@@ -3,7 +3,9 @@ import { describe, it } from "node:test";
 import {
   callProvenance,
   isKnownReadSafe,
+  mcpResultCode,
   missingConfigNotice,
+  reasonCode,
   safeReason,
   timeoutRetryDecision,
 } from "./call-contract.ts";
@@ -64,6 +66,18 @@ describe("five acceptance answers", () => {
     assert.equal(isKnownReadSafe({ kind: "mcp", tool: "tools/call" }), false);
     assert.deepEqual(timeoutRetryDecision({ code: "timeout", readSafe: isKnownReadSafe({ kind: "mcp", tool: "pglite_list_schema" }) }), denied);
     assert.deepEqual(timeoutRetryDecision({ code: "timeout", readSafe: isKnownReadSafe({ kind: "http", method: "POST", tool: "request" }) }), denied);
+  });
+
+  it("a paused server keeps its own reason code instead of collapsing to a generic failure", () => {
+    const paused = "This server is paused after repeated upstream failures. Nothing was called. Try again explicitly after 2026-12-17T12:00:00Z.";
+    assert.equal(mcpResultCode(paused, "error", false), "circuit_open");
+    assert.equal(mcpResultCode("", "circuit_open", false), "circuit_open");
+    assert.equal(reasonCode("circuit_open"), "circuit_open");
+    assert.equal(safeReason(reasonCode("circuit_open")), "The server is paused after repeated upstream failures. Nothing was called.");
+    const shown = acceptResult("click-paused", { localAttemptId: "click-paused", status: "error", text: paused });
+    assert.notEqual(shown, "stale");
+    if (shown === "stale") return;
+    assert.equal(shown.status, "error");
   });
 
   it("5 repeated click, dismiss, and a stale error do not replace a later success", () => {

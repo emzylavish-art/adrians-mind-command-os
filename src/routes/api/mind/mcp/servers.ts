@@ -37,6 +37,12 @@ export const Route = createFileRoute("/api/mind/mcp/servers")({
           const db = databaseConfigured() ? await getSql() : null;
           const view = new URL(request.url).searchParams.get("view") ?? "registry";
           if (view === "saved") {
+            // No durable database: nothing can be saved, so an empty list is
+            // the truthful read (the registry view already degrades this way;
+            // health still reports database_not_configured for diagnostics).
+            // Without this guard listConnectedMcp throws NO_DB and the
+            // first-run experience is a 500 instead of an empty board.
+            if (!db) return json({ ok: true, servers: [] });
             const { listConnectedMcp } = await import("@/lib/mind/connected-mcp.server");
             return json({ ok: true, servers: await listConnectedMcp(db, userId) });
           }

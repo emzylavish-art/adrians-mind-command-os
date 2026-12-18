@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Surface a paused xAI voice capability in self-diagnostics and the diagnostics mapper when any owner voice breaker is open.",
+  "constraints": "Never invent a usable or paused voice row by default; only emit while a voice breaker is open and unexpired, matching research:search.",
+  "sourceOfTruth": "src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-diagnostics-fns.ts, src/lib/mind/integration-self-diag.test.ts, docs/integrations/health-register.md.",
+  "scope": "Conditional voice capability row in buildSelfDiagnosticReport, mapper aggregation of voice:session/tts/stt into integrationCircuits[\"voice:xai\"], regression test and docs.",
+  "acceptanceCriteria": [
+    "No voice:xai capability or health note appears by default.",
+    "While integrationCircuits[\"voice:xai\"] is open and unexpired, self-diagnostics emits a voice capability with kind voice, usable false, blockedReason circuit_open and a paused note; once openUntil passes it emits nothing.",
+    "integrationDiagnostics aggregates owner:<id>:voice:session|tts|stt open snapshots into integrationCircuits[\"voice:xai\"] with the latest openUntil.",
+    "A test covers default, paused and expired states."
+  ],
+  "implementation": {
+    "summary": "Added the voice kind and conditional paused capability block to self-diagnostics, aggregated the three owner voice circuit snapshots in the diagnostics mapper, added a test and documented the behaviour.",
+    "files": [
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts",
+      "src/lib/mind/integration-self-diag.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts -> 22 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The voice capability row describes the aggregate breaker state across session, TTS and STT; it does not distinguish which stage is paused (the note names only the cooldown)."
+}

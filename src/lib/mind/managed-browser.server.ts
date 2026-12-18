@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
 import { readHaltState } from "./halt.server.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 import { decryptSecret } from "./connectors/crypto.ts";
 import { createHyperbrowserCloudWorker, readOwnerHyperbrowserApiKey } from "./hyperbrowser-cloud.server.ts";
 import {
@@ -10,7 +11,7 @@ import {
 
 type WorkerResult = { phase: "managed" | "manual" | "closed"; frame?: ManagedFrame; refusedLink?: boolean; liveUrl?: string };
 type Worker = (id: string, input: BrowserInput, target?: string, expires?: number, currentPhase?: BrowserPhase, approvedOrigin?: string) => Promise<WorkerResult>;
-type Options = { origins: Set<string>; worker?: Worker; localHalt?: typeof readHaltState; allowOwnerApprovedOrigins?: boolean; apiKey?: string };
+type Options = { origins: Set<string>; worker?: Worker; localHalt?: typeof readHaltState; allowOwnerApprovedOrigins?: boolean; apiKey?: string; circuits?: CircuitRegistry; circuitKey?: string; now?: () => number };
 type Row = {
   session_id: string; origin: string; phase: BrowserPhase; revision: number; pending: string | null;
   pending_at: string | null; expires_at: string; receipts: BrowserReceipt[];
@@ -80,8 +81,11 @@ function frameFor(origin: string, frame: ManagedFrame | undefined) {
   return { image: frame.image, path: page.pathname, links };
 }
 
-export async function managedBrowserRequest(sql: Sql, owner: string, body: Record<string, unknown>, options: Options = managedBrowserConfig()): Promise<Result> {
+export async function managedBrowserRequest(sql: Sql, owner: string, body: Record<string, unknown>, options?: Options): Promise<Result> {
   if (!owner?.trim()) return error(401, "Sign in is required.");
+  // The configured worker (local or cloud) shares the breaker; a caller-injected
+  // worker is exempt unless the caller passes its own registry.
+  if (!options) options = { ...managedBrowserConfig(), circuits: sharedIntegrationCircuits };
   if (body.action === "list") {
     if (!options.worker) return result(200, { configured: false, sessions: [] });
     const rows = await sql.query<Row>(`select ${columns} from mind_managed_browser_control where user_id=$1 order by expires_at desc limit 8`, [owner]);
@@ -92,6 +96,18 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
   if (!options.worker || !sql.transaction) return error(503, "The managed browser worker is unavailable.");
   const id = body.id;
   const worker = options.worker;
+  // The worker is one shared destination; an outage pause is recorded per owner.
+  // stop/recover stay allowed so an owner can always reconcile a stuck session.
+  const circuitKey = options.circuitKey ?? "owner:" + owner + ":browser:worker";
+  const circuitApplies = input.action !== "stop" && input.action !== "recover";
+  if (options.circuits && circuitApplies) {
+    const admitted = options.circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return error(503, "The browser worker is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
+    }
+  }
+  const recordWorkerFailure = () => { if (options.circuits && circuitApplies) options.circuits.failure(circuitKey, { status: null }); };
+  const recordWorkerSuccess = () => { if (options.circuits && circuitApplies) options.circuits.success(circuitKey); };
   const target = input.action === "start" ? managedBrowserUrl(body.target) : null;
   if (input.action === "start" && (body.approved !== true || !target || (!options.allowOwnerApprovedOrigins && !options.origins.has(target.origin)))) return error(400, "Review and approve a supported HTTPS website.");
   const canRunWhileHalted = input.action === "stop" || input.action === "recover";
@@ -156,12 +172,13 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
     if (halted && checked.action !== "stop") throw new Error("Emergency control stopped the action");
     const response = await worker(workerId(owner, id), checked, target?.href, Date.parse(row.expires_at), row.phase, row.origin);
     if (!["managed", "manual", "closed"].includes(response.phase) || (checked.action === "stop" && response.phase !== "closed")) throw new Error("Worker state unavailable");
+    recordWorkerSuccess();
     phase = response.phase;
     refusedLink = checked.action === "follow" && response.refusedLink === true;
     liveUrl = response.liveUrl;
     frame = phase !== "closed" && (options.allowOwnerApprovedOrigins || options.origins.has(row.origin)) && await (options.localHalt ?? readHaltState)(owner) === "off"
       ? frameFor(row.origin, response.frame) : undefined;
-  } catch { phase = "uncertain"; }
+  } catch { recordWorkerFailure(); phase = "uncertain"; }
   if (!claimToken) {
     const fresh = await selectSession(sql, owner, id);
     if (!fresh || fresh.revision !== row.revision || fresh.pending || phase !== fresh.phase || !frame) {

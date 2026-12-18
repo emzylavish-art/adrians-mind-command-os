@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop media storage rotation retrying a dead destination on every upload: gate each storage provider per owner with the shared circuit breaker and fail honestly when every destination is paused.",
+  "constraints": "No new routes. The storage_full and not_connected results keep their codes and copy. Bearer redaction in errors is preserved. Uses the shared registry in production and allows an injected registry for tests. No dashboard/component edits.",
+  "sourceOfTruth": "src/lib/mind/media/storage/rotation.ts, src/lib/mind/media/storage/rotation.test.ts, src/lib/mind/media/storage/http.ts, src/lib/mind/integration-resilience.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admission/recording for storage destination uploads, rotation fall-through behaviour, failure reporting, tests and docs.",
+  "acceptanceCriteria": [
+    "storeMedia admits each destination through sharedIntegrationCircuits keyed owner:<ownerId>:storage:<service> (injectable via deps.circuits).",
+    "A failed upload records a circuit failure and rotation continues to the next connected destination in the same attempt.",
+    "While a destination's circuit is open it is skipped without calling the provider.",
+    "A successful upload closes the destination's circuit.",
+    "If every connected destination fails the original failure text is returned with upload_failed; if the only remaining destination is paused the error says it is paused and names the retry time; storage_full is unchanged when accounts are near cap."
+  ],
+  "implementation": {
+    "summary": "Added optional circuits to RotationDeps, resolved sharedIntegrationCircuits in storeMedia, keyed per owner and service, admitted before upload, recorded success/failure (HTTP status parsed from provider errors), continued past a failed provider instead of returning immediately, and returned explicit paused/failed messages after the loop.",
+    "files": [
+      "src/lib/mind/media/storage/rotation.ts",
+      "src/lib/mind/media/storage/rotation.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/media/storage/rotation.test.ts -> 13 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/media/storage/status-placeholder.test.ts src/lib/mind/media/storage/spoof.test.ts -> 15 pass, 0 fail combined",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Rotation now tries the next provider after a failed upload, which adds one provider call in the failure case but never duplicates a successful upload. Circuit state is process-local and keyed per owner/service."
+}

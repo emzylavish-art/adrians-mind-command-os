@@ -290,3 +290,239 @@ describe("provider circuit evidence", () => {
     assert.equal(closed.capabilities.find((item) => item.id === "provider:openai")!.usable, true);
   });
 });
+
+describe("integration circuit evidence", () => {
+  it("marks OAuth renewal and MCP tool circuits as blocked reasons and lets elapsed cooldowns through", () => {
+    const input = {
+      now: NOW,
+      connectors: [{ connector: "gmail" as const, label: "Gmail", status: { state: "connected", recovery: null } }],
+      mcp: [{ id: "server-a", label: "Desk", kind: "http" as const, enabled: true, reachable: true, toolCount: 2 }],
+    };
+    const healthy = buildSelfDiagnosticReport(input);
+    assert.equal(healthy.capabilities.find((item) => item.id === "oauth:gmail")!.usable, true);
+    assert.equal(healthy.capabilities.find((item) => item.id === "mcp:server-a")!.usable, true);
+
+    const open = buildSelfDiagnosticReport({
+      ...input,
+      integrationCircuits: {
+        "oauth:gmail": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+        "mcp:server-a": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+      },
+    });
+    const gmail = open.capabilities.find((item) => item.id === "oauth:gmail")!;
+    const mcp = open.capabilities.find((item) => item.id === "mcp:server-a")!;
+    assert.equal(gmail.usable, false);
+    assert.equal(gmail.blockedReason, "circuit_open");
+    assert.equal(mcp.usable, false);
+    assert.equal(mcp.blockedReason, "circuit_open");
+    assert.ok((open.blockers.circuit_open ?? 0) >= 2);
+
+    const elapsed = buildSelfDiagnosticReport({
+      ...input,
+      integrationCircuits: {
+        "oauth:gmail": { state: "open", openUntil: "2026-12-17T11:55:00Z" },
+        "mcp:server-a": { state: "open", openUntil: "2026-12-17T11:55:00Z" },
+      },
+    });
+    assert.equal(elapsed.capabilities.find((item) => item.id === "oauth:gmail")!.usable, true);
+    assert.equal(elapsed.capabilities.find((item) => item.id === "mcp:server-a")!.usable, true);
+
+    // A disabled server still reports disabled rather than the circuit.
+    const disabled = buildSelfDiagnosticReport({
+      now: NOW,
+      mcp: [{ id: "server-b", label: "Off", kind: "http", enabled: false, reachable: true, toolCount: 1 }],
+      integrationCircuits: { "mcp:server-b": { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    assert.equal(disabled.capabilities.find((item) => item.id === "mcp:server-b")!.blockedReason, "disabled");
+  });
+
+  it("reads owner-scoped OAuth and MCP breakers into the server-function report", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /":oauth:" \+ connector/);
+    assert.match(source, /":mcp:" \+ server\.id/);
+    assert.match(source, /integrationCircuits: Object\.entries\(integrationCircuits\)/);
+    assert.match(source, /buildSelfDiagnosticReport\(\{ \.\.\.input, providerCircuits, integrationCircuits \}\)/);
+  });
+});
+
+describe("browser action and origin honesty", () => {
+  it("reports a missing origin allowlist separately from allowed actions", () => {
+    const noOrigins = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: ["follow"], allowedOrigins: [] },
+    });
+    const cap = noOrigins.capabilities.find((item) => item.id === "browser:managed")!;
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "no_allowed_origins");
+
+    const noActions = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: [], allowedOrigins: ["https://example.test"] },
+    });
+    assert.equal(noActions.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, "no_allowed_actions");
+
+    const healthy = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: ["follow"], allowedOrigins: ["https://example.test"] },
+    });
+    assert.equal(healthy.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, null);
+
+    // Without an origins list the pre-existing behaviour is unchanged.
+    const legacy = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: ["follow"] },
+    });
+    assert.equal(legacy.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, null);
+  });
+
+  it("diagnostics wire real browser actions, separate origins, and an OpenClaw reader", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /allowedOrigins: \[\.\.\.config\.origins\]/);
+    assert.match(source, /allowedActions: \[\s*"start",\s*"recover"/);
+    assert.match(source, /openclaw: \(\) => \(\{/);
+    assert.match(source, /configured: null/);
+    assert.doesNotMatch(source, /OPENCLAW_GATEWAY_TOKEN/);
+    assert.doesNotMatch(source, /allowedActions: \[\.\.\.config\.origins\]/);
+  });
+});
+
+describe("openclaw tri-state configuration", () => {
+  it("reports unverified rather than not_configured when the server cannot know", () => {
+    const unknown = buildSelfDiagnosticReport({ now: NOW, openclaw: { configured: null } });
+    const cap = unknown.capabilities.find((item) => item.id === "openclaw:local-bridge")!;
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "unverified");
+
+    const absent = buildSelfDiagnosticReport({ now: NOW, openclaw: { configured: false } });
+    assert.equal(absent.capabilities.find((item) => item.id === "openclaw:local-bridge")!.blockedReason, "not_configured");
+
+    const live = buildSelfDiagnosticReport({ now: NOW, openclaw: { configured: true, gatewayReachable: true } });
+    assert.equal(live.capabilities.find((item) => item.id === "openclaw:local-bridge")!.usable, true);
+  });
+});
+
+describe("browser worker circuit evidence", () => {
+  it("marks a paused browser worker as circuit_open and lets an elapsed cooldown through", () => {
+    const input = {
+      now: NOW,
+      browser: { workerConfigured: true, reachable: true, allowedActions: ["follow"], allowedOrigins: ["https://example.test"] },
+    };
+    const open = buildSelfDiagnosticReport({ ...input, integrationCircuits: { "browser:managed": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = open.capabilities.find((item) => item.id === "browser:managed")!;
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+
+    const elapsed = buildSelfDiagnosticReport({ ...input, integrationCircuits: { "browser:managed": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, null);
+
+    const unconfigured = buildSelfDiagnosticReport({
+      now: NOW,
+      browser: { workerConfigured: false, allowedActions: [], allowedOrigins: [] },
+      integrationCircuits: { "browser:managed": { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    assert.equal(unconfigured.capabilities.find((item) => item.id === "browser:managed")!.blockedReason, "not_configured");
+  });
+});
+
+describe("fleet Gmail and custom-connection circuit evidence", () => {
+  it("exposes the fleet Gmail adapter as a capability that pauses when its breaker is open", () => {
+    const connected = { connector: "gmail" as const, label: "Gmail", status: { state: "connected" as const } };
+    const usable = report({ connectors: [connected] });
+    const fleet = usable.capabilities.find((item) => item.id === "gmail:fleet-adapter")!;
+    assert.equal(fleet.kind, "gmail-adapter");
+    assert.equal(fleet.usable, true);
+    assert.equal(fleet.blockedReason, null);
+
+    const disconnected = report({ connectors: [{ connector: "gmail", label: "Gmail", status: { state: "not_connected" } }] });
+    assert.equal(disconnected.capabilities.find((item) => item.id === "gmail:fleet-adapter")!.blockedReason, "not_connected");
+
+    const paused = report({
+      connectors: [connected],
+      integrationCircuits: { "gmail:fleet-adapter": { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    const pausedCap = paused.capabilities.find((item) => item.id === "gmail:fleet-adapter")!;
+    assert.equal(pausedCap.usable, false);
+    assert.equal(pausedCap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "gmail:fleet-adapter")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+
+    const elapsed = report({
+      connectors: [connected],
+      integrationCircuits: { "gmail:fleet-adapter": { state: "open", openUntil: "2026-12-17T11:55:00Z" } },
+    });
+    assert.equal(elapsed.capabilities.find((item) => item.id === "gmail:fleet-adapter")!.usable, true);
+  });
+
+  it("does not claim a custom-connection surface unless its breaker proves calls are blocked", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "custom:connection"), false);
+    const paused = report({ integrationCircuits: { "custom:connection": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "custom:connection")!;
+    assert.equal(cap.kind, "custom-connection");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "custom:connection")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+  });
+});
+
+describe("research search circuit evidence", () => {
+  it("does not claim a research surface unless its breaker proves search is paused", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "research:search"), false);
+    const paused = report({ integrationCircuits: { "research:search": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "research:search")!;
+    assert.equal(cap.kind, "research-search");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "research:search")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "research:search": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "research:search"), false);
+  });
+});
+
+describe("voice circuit evidence", () => {
+  it("only claims a paused voice surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "voice:xai"), false);
+    const paused = report({ integrationCircuits: { "voice:xai": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "voice:xai")!;
+    assert.equal(cap.kind, "voice");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "voice:xai")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "voice:xai": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "voice:xai"), false);
+  });
+});
+
+describe("github repository watch circuit evidence", () => {
+  it("only claims a paused watch surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "github:repository-watch"), false);
+    const paused = report({ integrationCircuits: { "github:repository-watch": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "github:repository-watch")!;
+    assert.equal(cap.kind, "github-watch");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "github:repository-watch")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "github:repository-watch": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "github:repository-watch"), false);
+  });
+});
+
+describe("media storage circuit evidence", () => {
+  it("only claims a paused storage surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "media:storage"), false);
+    const paused = report({ integrationCircuits: { "media:storage": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "media:storage")!;
+    assert.equal(cap.kind, "media-storage");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "media:storage")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "media:storage": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "media:storage"), false);
+  });
+});

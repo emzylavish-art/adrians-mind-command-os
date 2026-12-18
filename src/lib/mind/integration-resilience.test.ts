@@ -105,6 +105,27 @@ describe("circuit breaker", () => {
     assert.equal(registry.admit("dest").allowed, false);
   });
 
+  it("re-admits a half-open trial after the lease expires when no result is recorded", () => {
+    let now = 0;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 120_000 });
+    registry.failure("dest", { status: 503 });
+    now += 5_000;
+    const first = registry.admit("dest");
+    assert.equal(first.allowed, true);
+    assert.equal(first.state, "half_open");
+    // The trial caller never records a result (crash / early return).
+    assert.equal(registry.admit("dest").allowed, false);
+    // The blocked caller is told when a fresh trial may start, never a past time.
+    const blocked = registry.admit("dest");
+    assert.equal(blocked.allowed, false);
+    assert.equal(Date.parse(blocked.retryAt ?? "") >= now, true);
+    now += 5_000;
+    const retry = registry.admit("dest");
+    assert.equal(retry.allowed, true, "a lease expiry must not wedge the circuit half-open forever");
+    assert.equal(retry.state, "half_open");
+    assert.equal(registry.success("dest").state, "closed");
+  });
+
   it("doubles the cooldown for repeated failed trials up to the cap and resets on success", () => {
     let now = 0;
     const registry = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 12_000 });

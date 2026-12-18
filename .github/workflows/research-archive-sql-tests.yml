@@ -1,0 +1,67 @@
+name: Research archive SQL guardrails
+on:
+  pull_request:
+    paths:
+      - "research-archive/**"
+      - ".github/workflows/research-archive-sql-tests.yml"
+  push:
+    branches:
+      - fix/research-archive-append-only-guardrails-20261218
+permissions:
+  contents: read
+jobs:
+  postgres-regression:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: research_archive_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d research_archive_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Create isolated archive fixture
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: research_archive_test
+        run: psql -v ON_ERROR_STOP=1 -f research-archive/tests/fixtures/schema.sql
+      - name: Apply archive guardrail migrations in order
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: research_archive_test
+        run: |
+          psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218010000_append_only_guardrails.sql
+          psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218015000_correct_append_only_trigger_function.sql
+          psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218020000_explicit_client_deny_policies.sql
+          psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218030000_findings_append_only_guardrails.sql
+          psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218040000_implementation_tasks_append_only.sql
+          psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218050000_original_run_timestamps_immutable.sql
+      - name: Run append-only and RLS regression contracts
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: research_archive_test
+        run: |
+          psql -v ON_ERROR_STOP=1 -f research-archive/tests/append_only_guardrails.sql
+          psql -v ON_ERROR_STOP=1 -f research-archive/tests/findings_append_only_guardrails.sql
+          psql -v ON_ERROR_STOP=1 -f research-archive/tests/rls_deny_policies.sql

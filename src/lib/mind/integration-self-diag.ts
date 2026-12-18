@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -78,13 +78,19 @@ export type BrowserSelfDiagnostic = {
   reachable?: boolean | null;
   /** True when a bounded read-only operation succeeded recently. */
   readOnlySucceeded?: { at?: string | null } | null;
-  /** Permissions currently allowed in this environment. */
+  /** Actions the managed worker accepts in this environment. */
   allowedActions: readonly string[];
+  /** Origins the managed worker is allowed to visit (separate from actions). */
+  allowedOrigins?: readonly string[];
 };
 
 export type OpenClawSelfDiagnostic = {
-  /** True when a local bridge URL and gateway token are configured server-side. */
-  configured: boolean;
+  /**
+   * True when a bridge URL and gateway token are configured, false when they are
+   * definitely absent, null when the server cannot know (the bridge lives on the
+   * owner's computer and is checked in the browser).
+   */
+  configured: boolean | null;
   /** True when a /health check succeeded. */
   gatewayReachable?: boolean | null;
   /** True when a research run succeeded recently. */
@@ -100,6 +106,8 @@ export type SelfDiagnosticInput = {
   openclaw?: OpenClawSelfDiagnostic | null;
   /** Optional circuit snapshots keyed by provider id; an open circuit adds a paused note. */
   providerCircuits?: Readonly<Record<string, { state: string; openUntil?: string | null } | undefined>>;
+  /** Optional shared integration circuit snapshots keyed by capability row id (`oauth:<connector>`, `mcp:<serverId>`). */
+  integrationCircuits?: Readonly<Record<string, { state: string; openUntil?: string | null } | undefined>>;
   now?: number;
 };
 
@@ -113,8 +121,12 @@ export type SelfDiagnosticReport = {
   anyOperational: boolean;
 };
 
-function connectorBlockedReason(status: ConnectorSelfDiagnostic["status"], configured: boolean): string | null {
+function connectorBlockedReason(status: ConnectorSelfDiagnostic["status"], configured: boolean, circuit?: { state: string; openUntil?: string | null }, now = Date.now()): string | null {
   if (!configured || !status) return "not_configured";
+  if (circuit && circuit.state === "open") {
+    const until = circuit.openUntil ? Date.parse(circuit.openUntil) : NaN;
+    if (!Number.isFinite(until) || until > now) return "circuit_open";
+  }
   if (status.recovery?.status === "reconnect_required") return "reconnect_required";
   if (status.recovery?.status === "revocation_unknown") return "revocation_unknown";
   if (status.authorization === "expired") return "authorization_expired";
@@ -138,8 +150,12 @@ function providerBlockedReason(
   return null;
 }
 
-function mcpBlockedReason(server: McpSelfDiagnostic): string | null {
+function mcpBlockedReason(server: McpSelfDiagnostic, circuit?: { state: string; openUntil?: string | null }, now = Date.now()): string | null {
   if (!server.enabled) return "disabled";
+  if (circuit && circuit.state === "open") {
+    const until = circuit.openUntil ? Date.parse(circuit.openUntil) : NaN;
+    if (!Number.isFinite(until) || until > now) return "circuit_open";
+  }
   if (server.error) return "server_error";
   if (server.reachable === false) return "unreachable";
   if (server.reachable === null || server.reachable === undefined) {
@@ -199,7 +215,9 @@ function browserEvidence(browser: BrowserSelfDiagnostic | null | undefined): Int
     tested: browser.reachable === true ? true : browser.reachable === false ? false : null,
     operational: browser.readOnlySucceeded ? true : null,
     lastSuccessAt: browser.readOnlySucceeded?.at ?? null,
-    note: browser.readOnlySucceeded ? `Allowed actions: ${browser.allowedActions.join(", ") || "none"}.` : null,
+    note: browser.readOnlySucceeded
+      ? `Allowed actions: ${browser.allowedActions.join(", ") || "none"}.${browser.allowedOrigins?.length ? ` Allowed origins: ${browser.allowedOrigins.join(", ")}.` : ""}`
+      : null,
   };
 }
 
@@ -233,16 +251,20 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     const { evidence: grantEvidence } = connectorEvidence(connector);
     evidence[rowId] = grantEvidence;
     const configured = connector.status ? connector.status.state !== "not_configured" : false;
+    const circuit = input.integrationCircuits?.[rowId];
     capabilities.push({
       id: rowId,
       label: connector.label,
       kind: "oauth-connector",
-      usable: configured && connectorBlockedReason(connector.status, configured) === null && connector.status?.state === "connected",
-      blockedReason: connectorBlockedReason(connector.status, configured),
+      usable: configured && connectorBlockedReason(connector.status, configured, circuit, now) === null && connector.status?.state === "connected",
+      blockedReason: connectorBlockedReason(connector.status, configured, circuit, now),
       health: null,
       nextEvidence: null,
     });
     if (connector.connector === "gmail") {
+      const fleetCircuit = input.integrationCircuits?.["gmail:fleet-adapter"];
+      const fleetPaused = Boolean(fleetCircuit && fleetCircuit.state === "open"
+        && (!fleetCircuit.openUntil || !Number.isFinite(Date.parse(fleetCircuit.openUntil)) || Date.parse(fleetCircuit.openUntil) > now));
       evidence["gmail:fleet-adapter"] = {
         implemented: true,
         configured,
@@ -250,8 +272,23 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         tested: connector.tested ?? null,
         operational: connector.operational ? connector.operational.succeeded : null,
         lastSuccessAt: connector.operational?.succeeded ? (connector.operational.at ?? null) : null,
-        note: "Fleet Gmail read/send requires an owner-approved action and matching account grant.",
+        note: [
+          "Fleet Gmail read/send requires an owner-approved action and matching account grant.",
+          fleetPaused ? "Gmail read/send is paused after repeated upstream failures; next explicit attempt after " + String(fleetCircuit?.openUntil ?? "the cooldown") + "." : null,
+        ].filter(Boolean).join(" "),
       };
+      const fleetBlocked = !configured ? "not_configured"
+        : fleetPaused ? "circuit_open"
+          : connector.status?.state !== "connected" ? "not_connected" : null;
+      capabilities.push({
+        id: "gmail:fleet-adapter",
+        label: "Gmail fleet adapter",
+        kind: "gmail-adapter",
+        usable: fleetBlocked === null,
+        blockedReason: fleetBlocked,
+        health: null,
+        nextEvidence: null,
+      });
     }
   }
 
@@ -290,7 +327,7 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     evidence["mcp:connected"] = { implemented: true, configured: true, authenticated: null, tested: null };
   }
   for (const server of mcpServers) {
-    const blocked = mcpBlockedReason(server);
+    const blocked = mcpBlockedReason(server, input.integrationCircuits?.[`mcp:${server.id}`], now);
     capabilities.push({
       id: `mcp:${server.id}`,
       label: server.label,
@@ -302,13 +339,124 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     });
   }
 
+  {
+    const customCircuit = input.integrationCircuits?.["custom:connection"];
+    const customPaused = Boolean(customCircuit && customCircuit.state === "open"
+      && (!customCircuit.openUntil || !Number.isFinite(Date.parse(customCircuit.openUntil)) || Date.parse(customCircuit.openUntil) > now));
+    if (customPaused) {
+      evidence["custom:connection"] = { ...(evidence["custom:connection"] ?? { implemented: true, configured: null, authenticated: null, tested: null }), note: "Custom connection calls are paused after repeated upstream failures; next explicit attempt after " + String(customCircuit?.openUntil ?? "the cooldown") + "." };
+    }
+    // No custom-connection inventory is read here, so the surface is claimed only
+    // when a paused breaker proves calls are currently blocked.
+    if (customPaused) {
+      capabilities.push({
+        id: "custom:connection",
+        label: "Custom connection (registry/API)",
+        kind: "custom-connection",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const researchCircuit = input.integrationCircuits?.["research:search"];
+    const researchPaused = Boolean(researchCircuit && researchCircuit.state === "open"
+      && (!researchCircuit.openUntil || !Number.isFinite(Date.parse(researchCircuit.openUntil)) || Date.parse(researchCircuit.openUntil) > now));
+    if (researchPaused) {
+      evidence["research:search"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Research web search is paused after repeated upstream failures; next explicit attempt after " + String(researchCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "research:search",
+        label: "Research web search",
+        kind: "research-search",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const voiceCircuit = input.integrationCircuits?.["voice:xai"];
+    const voicePaused = Boolean(voiceCircuit && voiceCircuit.state === "open"
+      && (!voiceCircuit.openUntil || !Number.isFinite(Date.parse(voiceCircuit.openUntil)) || Date.parse(voiceCircuit.openUntil) > now));
+    if (voicePaused) {
+      evidence["voice:xai"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "xAI voice and speech are paused after repeated upstream failures; next explicit attempt after " + String(voiceCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "voice:xai",
+        label: "xAI voice and speech",
+        kind: "voice",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const watchCircuit = input.integrationCircuits?.["github:repository-watch"];
+    const watchPaused = Boolean(watchCircuit && watchCircuit.state === "open"
+      && (!watchCircuit.openUntil || !Number.isFinite(Date.parse(watchCircuit.openUntil)) || Date.parse(watchCircuit.openUntil) > now));
+    if (watchPaused) {
+      evidence["github:repository-watch"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "GitHub repository watch is paused after repeated upstream failures; next explicit attempt after " + String(watchCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "github:repository-watch",
+        label: "GitHub repository watch",
+        kind: "github-watch",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const storageCircuit = input.integrationCircuits?.["media:storage"];
+    const storagePaused = Boolean(storageCircuit && storageCircuit.state === "open"
+      && (!storageCircuit.openUntil || !Number.isFinite(Date.parse(storageCircuit.openUntil)) || Date.parse(storageCircuit.openUntil) > now));
+    if (storagePaused) {
+      evidence["media:storage"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Media storage rotation is paused after repeated upstream failures; next explicit attempt after " + String(storageCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "media:storage",
+        label: "Media storage rotation",
+        kind: "media-storage",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
   const browser = browserEvidence(input.browser);
   if (browser) evidence["browser:managed"] = browser;
   if (input.browser) {
+    const browserCircuit = input.integrationCircuits?.["browser:managed"];
+    const browserPaused = Boolean(browserCircuit && browserCircuit.state === "open"
+      && (!browserCircuit.openUntil || !Number.isFinite(Date.parse(browserCircuit.openUntil)) || Date.parse(browserCircuit.openUntil) > now));
     const blocked = !input.browser.workerConfigured ? "not_configured"
-      : input.browser.reachable === false ? "unreachable"
-        : input.browser.reachable !== true ? "unverified"
-          : input.browser.allowedActions.length ? null : "no_allowed_actions";
+      : browserPaused ? "circuit_open"
+        : input.browser.reachable === false ? "unreachable"
+          : input.browser.reachable !== true ? "unverified"
+            : !input.browser.allowedActions.length ? "no_allowed_actions"
+              : input.browser.allowedOrigins && !input.browser.allowedOrigins.length ? "no_allowed_origins" : null;
     capabilities.push({
       id: "browser:managed",
       label: "Managed local browser",
@@ -323,7 +471,8 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
   const openclaw = openClawEvidence(input.openclaw);
   if (openclaw) evidence["openclaw:local-bridge"] = openclaw;
   if (input.openclaw) {
-    const blocked = !input.openclaw.configured ? "not_configured"
+    const blocked = input.openclaw.configured === false ? "not_configured"
+      : input.openclaw.configured !== true ? "unverified"
       : input.openclaw.gatewayReachable === false ? "gateway_unreachable"
         : input.openclaw.gatewayReachable !== true ? "unverified" : null;
     capabilities.push({
@@ -372,7 +521,7 @@ export type DiagnosticDeps = {
   connectorStatus?: (connector: ConnectorId, ownerId: string) => Promise<{ state: string; detail?: string; authorization?: "saved" | "expired"; expiresAt?: string; scopes?: string[]; scopeEvidence?: string; workspaceId?: string; recovery?: { status: string; detail?: string; at?: string } | null }>;
   providers?: (ownerId: string) => Promise<readonly { id: string; label: string; hasKey?: boolean; configured?: boolean; retryAt?: string | null; inferenceVerifiedAt?: string | null; lastError?: string }[]>;
   mcpServers?: (ownerId: string) => Promise<readonly { id: string; label: string; kind: "http" | "command" | "builtin"; enabled: boolean }[]>;
-  browser?: () => { workerConfigured: boolean; allowedActions: readonly string[] };
+  browser?: () => { workerConfigured: boolean; allowedActions: readonly string[]; allowedOrigins?: readonly string[] };
   openclaw?: () => OpenClawSelfDiagnostic | null;
   /** Optional owner-scoped circuit snapshots keyed by provider id. */
   providerCircuits?: Readonly<Record<string, { state: string; openUntil?: string | null } | undefined>>;
@@ -438,7 +587,7 @@ export async function collectSelfDiagnosticInput(ownerId: string, deps: Diagnost
   let browser: BrowserSelfDiagnostic | null = null;
   try {
     const config = deps.browser?.() ?? null;
-    if (config) browser = { workerConfigured: config.workerConfigured, allowedActions: config.allowedActions };
+    if (config) browser = { workerConfigured: config.workerConfigured, allowedActions: config.allowedActions, ...(config.allowedOrigins ? { allowedOrigins: config.allowedOrigins } : {}) };
   } catch {
     browser = null;
   }

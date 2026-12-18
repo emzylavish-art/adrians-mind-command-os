@@ -11,7 +11,7 @@ import { decryptSecret } from "./connectors/crypto.ts";
 import { resolveOAuthAccessToken } from "./connectors/token-refresh.ts";
 import type { ExternalFleetOutcome, ExternalFleetRequest } from "./fleet-external.ts";
 import { assertOwnerMemoryDispatch } from "./memory/policy.server.ts";
-import { sharedProviderCircuits } from "./integration-resilience.ts";
+import { sharedIntegrationCircuits, sharedProviderCircuits } from "./integration-resilience.ts";
 
 export async function executeConnectedFleetStep(owner: string, request: ExternalFleetRequest): Promise<ExternalFleetOutcome> {
   if (request.action === "model") {
@@ -19,7 +19,7 @@ export async function executeConnectedFleetStep(owner: string, request: External
     if (!memory.ok) return { ok: false, error: memory.error, outcome: "not_sent" };
   }
   if (request.action === "gmail_read" || request.action === "gmail_send") return executeFleetGmail(owner, request, {
-    fetch, env: process.env, decrypt: decryptSecret,
+    fetch, env: process.env, decrypt: decryptSecret, circuits: sharedIntegrationCircuits,
     connection: async (user, accountId) => accountId
       ? hasDurableOAuthStore() ? readDurableGmailConnection(user, accountId) : readGmailConnection(user, accountId)
       : hasDurableOAuthStore() ? readDurableConnection(user, "gmail") : readConnection(user, "gmail"),

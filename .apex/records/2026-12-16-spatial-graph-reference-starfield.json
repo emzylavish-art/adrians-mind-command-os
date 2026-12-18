@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "objective": "Bring the quiet root-Cosmos starfield closer to reference t001.5 by matching its dense green/teal upper cluster and restrained cyan, violet, and warm accents without changing other formations.",
+  "constraints": "Stay on dashboard/evolution-5h and within the Spatial Graph HUD/root-Cosmos assignment. Preserve the four-account architecture and existing integration authority. Do not touch other account work, merge, deploy, open a PR, checkout main, rewrite history, force-push, run typecheck, or claim agent activity or a five-hour run. Preserve Graph-off and non-quiet view behavior; commit and push only after targeted and browser verification.",
+  "sourceOfTruth": "Current dashboard/evolution-5h source and remote, /home/user/HANDOFF-SPATIAL-GRAPH.md, /home/user/reference/frames/t001.5.jpg, latest baseline /home/user/verify-shots/sg-ref-calming-cosmos-v8-stage.png, existing quiet-cosmos style/wiring tests, and built-preview browser evidence.",
+  "scope": "Tune only the quiet root Cosmos environment's faint backdrop intensity, near/far point density and sizing, angular near-star colors, sparse point halos, and center haze to better match the reference's bright, multicolor central cluster. Add deterministic style helpers and regression assertions. Keep all non-quiet counts, colors, radii, base scene styling, named-node layouts, HUD, city, brain, and other formations unchanged.",
+  "acceptanceCriteria": [
+    "Quiet root Cosmos renders a denser, visibly multicolor near-star cluster with a restrained green-teal center haze that better matches t001.5 at desktop and mobile sizes.",
+    "Color selection and radius/count/style values are deterministic, named, and bounded by unit/wiring tests.",
+    "Non-quiet environments retain their original point counts, uniform colors, sizes, opacity, and radius behavior exactly; Graph-off rendering remains untouched.",
+    "All targeted suites, lint, production build, HUD/dashboard browser regressions, and axe pass before push."
+  ],
+  "state": "PUSHED — V22 VERIFIED; PHYSICAL-GPU PERFORMANCE BASELINE PENDING",
+  "nextAction": "Run a matched render-budget comparison on a physical GPU or dedicated-GPU runner against baseline 2332; do not tune from SwiftShader data.",
+  "implementation": {
+    "summary": "Verified v22 iteration retains the v21 visual settings: quiet backdrop intensity 0.12; 620 near/140 far stars; deterministic 16-color palette; 14% upward bias; 60% upper-arc and 10% lower-right warm sampling (1.58π–1.80π); near/far size scales 5.5/2.2; point opacity 0.60; deterministic additive halos (3.8/0.35); and 600-unit center haze at opacity 0.17, y offset 130, depth −210. Added pure cosmosNearPointAngle(regionSample, angleSample, quietCosmos) to map seeded rolls into bounded upper, lower-right, and uniform bands, with boundary/clamp unit coverage. The scene calls the helper without changing PRNG consumption (two draws in quiet mode, one in non-quiet mode). Non-quiet counts (300/180), colors, sizes/opacities, radii, and placement remain unchanged. Overlay-free v21/v22 captures are visually stable.",
+    "files": [
+      "src/components/mind/dashboard-3d/nexus-scene-art.ts",
+      "src/components/mind/dashboard-3d/spatial-graph/cosmos-reference-style.ts",
+      "src/components/mind/dashboard-3d/spatial-graph/cosmos-reference-style.test.ts",
+      "src/components/mind/dashboard-3d/spatial-graph/spatial-graph-wiring.test.ts"
+    ]
+  },
+  "verification": [
+    "Current v22 source passed all eight targeted Jiti suites (65/65), ESLint on the four edited TypeScript files, git diff --check, and JSON parsing of this record.",
+    "Production build v22 passed. Build reported existing module-level 'use client' preservation warnings from Radix dependencies; no build errors.",
+    "Fresh v22 overlay-free captures: /home/user/verify-shots/sg-ref-calming-cosmos-v22-overlay-free-576.png, sg-ref-calming-cosmos-v22-overlay-free-desktop.png, and sg-ref-calming-cosmos-v22-overlay-free-mobile-390.png. At 576px, 1440x900, and 390x844 the graph dataset remained quiet-cosmos / s:cosmos / active=true, only the WebGL canvas was visible within the stage, and no page/console errors occurred.",
+    "Pixel comparison with v21 captures shows low mean absolute per-channel differences (0.177 at 576px, 0.200 desktop, 0.210 mobile), consistent with minor scene animation and the same star layout; no visual regression was observed.",
+    "Visual review against t001.5 and t000.2 confirms a dense green/teal upper cluster, restrained blue/violet flanks, and a localized warm lower-right accent. Diagnostic 576-crop metrics for v21 (nonblack>8 34903; bright>30 10952; saturated>30 & saturation>15 10717; strong>80 & saturation>25 1283; green 3781; blue 3983; warm 308) are not parity evidence because the reference crops contain text/UI overlays and unequal composition.",
+    "HUD browser suite against v22 passed 55/55, including zero axe violations with HUD, Graph-off base-label restoration, phone hit targets, picker fit, swipe morph, and no runtime errors.",
+    "Dashboard browser regression against v22 passed 21/21 across desktop/tablet/mobile; axe reported zero violations, no horizontal overflow, and no page/console errors.",
+    "The v22 staged APEX guard passed for the four declared engineering files plus this record; git diff --cached --check and final scoped staged-diff review were clean.",
+    "Code change commit 0e0f8b770723e48a7984784034c55c46c797f493 and checkpoint record commit 501d176bcfe5a355232ad817c03ad93c2a0c144e were pushed to origin/dashboard/evolution-5h; git ls-remote confirmed 501d176 matched the remote and the tree was clean before this follow-up note. No production deploy occurred.",
+    "Exploratory render-budget smoke: current v21 at 576x1024 in headless Chromium/SwiftShader yielded 13 requestAnimationFrame callbacks over about 1.0 second (~11.1 fps), which is not representative of physical GPU performance. A matched baseline profile did not complete: baseline canvas readiness timed out at 390px, and a later isolated build hung after Nitro; its child processes and temporary worktree were cleaned. No performance change is justified from this noisy, incomplete measurement.",
+    "The v22 helper/test refactor passed targeted, lint, build, HUD/dashboard, axe, and visual checks. Code commit dab0711d874d373afcf47470a7ac48b9b648ea7d was pushed to origin/dashboard/evolution-5h; git ls-remote matched that SHA and the worktree was clean. No merge, PR, or deployment occurred."
+  ],
+  "risks": "The reference frames include UI/text overlays, so pixel metrics are diagnostic and not exact parity proof. Render budget remains unverified on physical GPUs; the available SwiftShader smoke was noisy and a matched baseline comparison is pending. No model-selection or agent-launch control was exposed; no agents were launched, no model identity was disclosed, and no ten-hour execution is claimed. No merge, PR, or deployment is authorized."
+}

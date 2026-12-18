@@ -11,6 +11,7 @@ import {
 import { getDurableAccessToken, hasDurableOAuthStore, readDurableConnection } from "../../connectors/durable-oauth.server.ts";
 import { localDataPath } from "../../../local-data.ts";
 import { resolveOAuthAccessToken } from "../../connectors/token-refresh.ts";
+import { decryptSecret } from "../../connectors/crypto.ts";
 
 let directory = localDataPath("mind-connectors");
 
@@ -75,15 +76,18 @@ export async function resolveCloudAccessToken(
     return { ok: true, token: record.accessToken.trim() };
   }
 
-  // MCP Integration owns OAuth + encrypted token storage under src/lib/mind/connectors/.
-  // When a google_drive connector lands, prefer writing a decryptable token the media
-  // lane can resolve (or expose a server helper). Until then: plaintext test field,
-  // MIND_GOOGLE_DRIVE_TOKEN, or accessTokenEnc without local decrypt → honest error.
+  // OAuth connections save the grant encrypted with CONNECTOR_TOKEN_SECRET.
+  // Prefer the renewal path (it honours expiry and the circuit breaker); fall
+  // back to decrypting the saved grant, then to an honest secret-free reason.
   if (record.accessTokenEnc) {
+    const resolved = await resolveOAuthAccessToken({ ownerId, connector: "google_drive" });
+    if (resolved.ok) return { ok: true, token: resolved.token };
+    const decrypted = decryptSecret(record.accessTokenEnc);
+    if (decrypted && decrypted.trim()) return { ok: true, token: decrypted.trim() };
     return {
       ok: false,
       error:
-        "A Google Drive connection record exists, but the access token is encrypted. MCP Integration Bot owns connector crypto/OAuth — expose a Drive token helper or decryptable record for media browse.",
+        "A Google Drive connection record exists, but its encrypted token cannot be read. Set CONNECTOR_TOKEN_SECRET to the value used when the connection was saved, or reconnect Google Drive.",
     };
   }
   return {

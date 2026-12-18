@@ -468,8 +468,24 @@ export async function listRegistryTools(
     }
     if (server.kind === "command") {
       const { listStdioTools } = await import("./stdio.ts");
+      const stdioKey = "owner:" + userId + ":mcp:" + server.id;
+      const stdioInjected = fetchImpl !== globalThis.fetch || Boolean(deps.http);
+      const stdioCircuits = stdioInjected ? undefined : (await import("../integration-resilience.ts")).sharedIntegrationCircuits;
+      const stdioAdmitted = stdioCircuits?.admit(stdioKey);
+      if (stdioAdmitted && !stdioAdmitted.allowed) {
+        tools.push({
+          serverId: server.id,
+          serverLabel: server.label,
+          name: "(paused)",
+          description: "This command server is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (stdioAdmitted.retryAt ?? "the cooldown") + ".",
+          enabled: true,
+          status: "error",
+        });
+        continue;
+      }
       const listed = await listStdioTools(stdioConfig(server), deps.stdio);
       if (listed.status !== "ok") {
+        stdioCircuits?.failure(stdioKey, { status: null });
         tools.push({
           serverId: server.id,
           serverLabel: server.label,
@@ -480,6 +496,7 @@ export async function listRegistryTools(
         });
         continue;
       }
+      stdioCircuits?.success(stdioKey);
       if (listed.tools.length === 0) {
         tools.push({
           serverId: server.id,
@@ -591,11 +608,15 @@ export async function listRegistryTools(
 async function callBuiltin(
   name: string,
   args: Record<string, unknown>,
-  deps: { getSql: () => Promise<SqlLike>; ownerId?: string },
+  deps: { getSql: () => Promise<SqlLike>; ownerId?: string; circuits?: import("../integration-resilience.ts").CircuitRegistry; circuitKey?: string },
 ): Promise<ToolResult> {
   switch (name as BuiltinToolName) {
     case "notion_read_page":
-      return notionReadPage({ pageIdOrUrl: String(args.page_id ?? args.pageIdOrUrl ?? args.url ?? ""), ownerId: deps.ownerId });
+      return notionReadPage({
+        pageIdOrUrl: String(args.page_id ?? args.pageIdOrUrl ?? args.url ?? ""),
+        ownerId: deps.ownerId,
+        ...(deps.circuits ? { circuits: deps.circuits, circuitKey: deps.circuitKey } : {}),
+      });
     case "notion_append_section":
       return notionAppendSection({
         pageIdOrUrl: String(args.page_id ?? args.pageIdOrUrl ?? args.url ?? ""),
@@ -635,6 +656,8 @@ export async function callRegistryTool(input: {
   fetch?: FetchLike;
   http?: HttpRpcOptions;
   registryDb?: RegistryDb | null;
+  circuits?: import("../integration-resilience.ts").CircuitRegistry;
+  circuitKey?: string;
 } & StdioDeps): Promise<RegistryToolCallResult> {
   const started = Date.now();
   const servers = await readServers(input.userId, input.registryDb);
@@ -660,7 +683,14 @@ export async function callRegistryTool(input: {
     args = checked.args;
   }
   if (server.kind === "builtin") {
-    const result = await callBuiltin(input.tool, args, { getSql: input.getSql, ownerId: input.userId });
+    const injectedBuiltin = Boolean(input.fetch);
+    const builtinCircuits = input.circuits ?? (injectedBuiltin ? undefined : (await import("../integration-resilience.ts")).sharedIntegrationCircuits);
+    const builtinKey = input.circuitKey ?? "owner:" + input.userId + ":oauth:notion";
+    const result = await callBuiltin(input.tool, args, {
+      getSql: input.getSql,
+      ownerId: input.userId,
+      ...(builtinCircuits ? { circuits: builtinCircuits, circuitKey: builtinKey } : {}),
+    });
     return {
       status: result.status,
       ok: result.ok,
@@ -672,7 +702,30 @@ export async function callRegistryTool(input: {
   }
   if (server.kind === "command") {
     const { callStdioTool } = await import("./stdio.ts");
+    // Command servers are gated only for production (no injected stdio deps).
+    const injectedStdio = Boolean(input.stdio);
+    const stdioCircuits = input.circuits ?? (injectedStdio ? undefined : (await import("../integration-resilience.ts")).sharedIntegrationCircuits);
+    const stdioKey = input.circuitKey ?? "owner:" + input.userId + ":mcp:" + server.id;
+    if (stdioCircuits) {
+      const admitted = stdioCircuits.admit(stdioKey);
+      if (!admitted.allowed) {
+        return {
+          status: "error",
+          ok: false,
+          code: "circuit_open",
+          serverId: server.id,
+          tool: input.tool,
+          text: "This command server is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+          transport: null,
+          rpc: null,
+        };
+      }
+    }
     const result = await callStdioTool(stdioConfig(server), input.tool, args, input.stdio);
+    if (stdioCircuits) {
+      if (result.ok) stdioCircuits.success(stdioKey);
+      else stdioCircuits.failure(stdioKey, { status: null });
+    }
     return {
       status: result.status,
       ok: result.ok,
@@ -695,13 +748,34 @@ export async function callRegistryTool(input: {
       ? await (await import("../connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, server)
       : { ok: true as const, token: server.token ?? "" };
   if (!credential.ok) return { status: "error", ok: false, code: "missing_config", serverId: server.id, tool: input.tool, text: credential.error, transport: null, rpc: null };
+  const injected = fetchImpl !== globalThis.fetch;
+  const circuits = input.circuits ?? (injected ? undefined : (await import("../integration-resilience.ts")).sharedIntegrationCircuits);
+  const circuitKey = input.circuitKey ?? "owner:" + input.userId + ":mcp:" + server.id;
+  if (circuits) {
+    const decision = circuits.admit(circuitKey);
+    if (!decision.allowed) {
+      return {
+        status: "error",
+        ok: false,
+        code: "circuit_open",
+        serverId: server.id,
+        tool: input.tool,
+        text: "This server is paused after repeated upstream failures. Nothing was called. Try again explicitly after " + decision.retryAt + ".",
+        transport: null,
+        rpc: null,
+      };
+    }
+  }
   const opened = await registryRpc(fetchImpl, server.url, credential.token, null, {
     jsonrpc: "2.0",
     id: 1,
     method: "initialize",
     params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } },
   }, input.http);
-  if (!opened.ok) return rpcFailureResult(server.id, input.tool, opened, started);
+  if (!opened.ok) {
+    if (circuits) recordMcpFailure(circuits, circuitKey, opened);
+    return rpcFailureResult(server.id, input.tool, opened, started);
+  }
   let stopped = true;
   try { stopped = await (input.isHalted ?? haltIsOn)(input.userId); } catch { /* fail closed */ }
   if (stopped) return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "Emergency stop is on or unavailable. No MCP tool was called.", transport: null, rpc: null };
@@ -713,8 +787,17 @@ export async function callRegistryTool(input: {
     method: "tools/call",
     params: { name: input.tool, arguments: args },
   }, input.http);
-  if (!called.ok) return rpcFailureResult(server.id, input.tool, called, started);
+  if (!called.ok) {
+    if (circuits) recordMcpFailure(circuits, circuitKey, called);
+    return rpcFailureResult(server.id, input.tool, called, started);
+  }
+  if (circuits) circuits.success(circuitKey);
   return rpcSuccessResult(server.id, input.tool, called.rpc, called.httpStatus, started);
+}
+
+function recordMcpFailure(circuits: import("../integration-resilience.ts").CircuitRegistry, key: string, failure: RpcFailure): void {
+  if (failure.state === "unauthorized") return;
+  circuits.failure(key, { status: failure.state === "transport" ? null : failure.httpStatus });
 }
 
 function textFromRpc(rpc: McpCallRpc): string {

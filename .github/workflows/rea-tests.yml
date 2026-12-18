@@ -13,6 +13,8 @@ on:
       - "policies/**"
       - ".devcontainer/**"
       - "team/**"
+      - "workers/adrians-mind-mcp/**"
+      - "workers/adrians-mind-mcp-tools/**"
       - ".mcp.json"
       - "Dockerfile.mcp"
       - ".dockerignore"
@@ -30,6 +32,8 @@ on:
       - "policies/**"
       - ".devcontainer/**"
       - "team/**"
+      - "workers/adrians-mind-mcp/**"
+      - "workers/adrians-mind-mcp-tools/**"
       - ".github/workflows/rea-tests.yml"
   workflow_dispatch:
 
@@ -58,6 +62,13 @@ jobs:
         run: python tools/bootstrap/validate_bootstrap.py
       - name: Run budget policy unit tests
         run: python -m unittest discover -s policies -p 'test_*.py'
+
+      - name: Set up Node for MCP Worker regression tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Run MCP Worker source and production-bundle budget tests
+        run: node --test workers/adrians-mind-mcp-tools/src/index.test.js
       - name: Run Notion controller tests
         run: python -m unittest discover -s tools/notion -p 'test_*.py'
       - name: Run REA unit tests

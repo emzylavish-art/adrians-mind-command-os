@@ -209,3 +209,70 @@ describe("search timeouts", () => {
     assert.equal(deepSearchTimeoutMs({ MIND_SEARCH_DEEP_TIMEOUT_MS: "nope" }), DEFAULT_DEEP_SEARCH_TIMEOUT_MS);
   });
 });
+
+describe("research provider circuit breaker", () => {
+  it("pauses configured search after repeated upstream failures and recovers after the cooldown", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:owner-r:research:configured";
+    let calls = 0;
+    let fail = true;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (fail) return new Response("", { status: 503 });
+      return Response.json({ results: [{ title: "Source", url: "https://example.test/a" }] });
+    }) as unknown as typeof fetch;
+    const input = { query: "weather", endpoint: "https://search.example.test/query", key: "fixture-key", fetchImpl, circuits, circuitKey: key };
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failed = await performSearch(input);
+      assert.equal(failed.ok, false);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const callsBeforePause = calls;
+    const paused = await performSearch(input);
+    assert.equal(paused.ok, false);
+    assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, callsBeforePause, "an open circuit makes no request");
+
+    clock += 6_000;
+    fail = false;
+    const recovered = await performSearch(input);
+    assert.equal(recovered.ok, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+
+  it("pauses xAI web search after repeated upstream failures without contacting the provider", async () => {
+    const { searchWithGrok } = await import("./xai-search.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:owner-r:research:xai";
+    let calls = 0;
+    let fail = true;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (fail) return new Response(JSON.stringify({ error: { message: "upstream down" } }), { status: 503 });
+      return Response.json({ output: [{ content: [{ type: "output_text", text: "Annotated", annotations: [{ type: "url_citation", title: "Source", url: "https://example.test/b", start_index: 0, end_index: 9 }] }] }] });
+    }) as unknown as typeof fetch;
+    const options = { apiKey: "fixture-key", fetchImpl, circuits, circuitKey: key };
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failed = await searchWithGrok("fixture research", options);
+      assert.equal(failed.ok, false);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const callsBeforePause = calls;
+    const paused = await searchWithGrok("fixture research", options);
+    assert.equal(paused.ok, false);
+    assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, callsBeforePause, "an open circuit makes no request");
+
+    clock += 6_000;
+    fail = false;
+    const recovered = await searchWithGrok("fixture research", options);
+    assert.equal(recovered.ok, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});

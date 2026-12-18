@@ -49,3 +49,37 @@ describe("image analysis", () => {
     assert.match(failed.error, /Nothing was invented/);
   });
 });
+
+describe("image analysis circuit breaker", () => {
+  it("pauses vision after repeated upstream failures and makes no request while open", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:owner-v:vision:image";
+    let calls = 0;
+    let fail = true;
+    const fetchImpl = async () => {
+      calls += 1;
+      if (fail) return { ok: false, status: 503, text: async () => "" };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "A dock." } }] }) };
+    };
+    const input = { name: "dock.png", bytes: 100, imageBase64, visionKey: "vision-key", fetch: fetchImpl, circuits, circuitKey: key };
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failed = await analyzeImage(input);
+      assert.equal(failed.analyzed, false);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const callsBeforePause = calls;
+    const paused = await analyzeImage(input);
+    assert.equal(paused.analyzed, false);
+    assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, callsBeforePause, "an open circuit makes no request");
+
+    clock += 6_000;
+    fail = false;
+    const recovered = await analyzeImage(input);
+    assert.equal(recovered.analyzed, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});

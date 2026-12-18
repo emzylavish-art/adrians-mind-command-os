@@ -54,3 +54,49 @@ test("Notion search always uses the fixed read-only search endpoint; query text 
  stillAuthorized:async()=>true,onDispatch:()=>marks++,fetch:async(input,init)=>{sent++;const url=new URL(String(input));assert.equal(init?.method,"GET");if(url.hostname==="openidconnect.googleapis.com")return Response.json({sub:"subject-1"});assert.equal(url.origin,"https://www.googleapis.com");assert.equal(url.pathname,"/youtube/v3/channels");assert.equal(url.searchParams.get("mine"),"true");return Response.json({items:[{id:"UC123",snippet:{title:"Fixture channel"}}]});}});
  assert.equal(result.ok,true);assert.match(result.text,/Fixture channel/);assert.equal(sent,2);assert.equal(marks,2);
  });
+
+test("pauses native connector reads after repeated upstream failures and recovers after the cooldown", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:owner-a:oauth:google_drive";
+  let calls = 0;
+  let fail = true;
+  const fetcher = (async (input: RequestInfo | URL) => {
+    calls += 1;
+    const url = new URL(String(input));
+    if (fail) return new Response("", { status: 503 });
+    if (url.hostname === "openidconnect.googleapis.com") return Response.json({ sub: "subject-1" });
+    return Response.json({ files: [{ name: "Fixture file" }] });
+  }) as unknown as typeof fetch;
+  const deps = { stillAuthorized: async () => true, fetch: fetcher, circuits };
+  const grant = fixture("google_drive", "https://www.googleapis.com/auth/drive.readonly");
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const failed = await executeNativeRead(owner, { connector: "google_drive", query: "x" }, grant, "fixture-secret", deps);
+    assert.equal(failed.ok, false);
+  }
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const callsBeforePause = calls;
+  const paused = await executeNativeRead(owner, { connector: "google_drive", query: "x" }, grant, "fixture-secret", deps);
+  assert.equal(paused.ok, false);
+  assert.match(paused.text, /paused after repeated upstream failures/);
+  assert.match(paused.text, /Nothing was read/);
+  assert.equal(calls, callsBeforePause, "an open circuit makes no request");
+
+  clock += 6_000;
+  fail = false;
+  const recovered = await executeNativeRead(owner, { connector: "google_drive", query: "x" }, grant, "fixture-secret", deps);
+  assert.equal(recovered.ok, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+
+  // An account mismatch does not count as an upstream outage.
+  const fresh = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const mismatch = await executeNativeRead(owner, { connector: "google_drive", query: "x" }, grant, "fixture-secret", {
+    stillAuthorized: async () => true,
+    fetch: (async () => Response.json({ sub: "different-subject" })) as unknown as typeof fetch,
+    circuits: fresh,
+  });
+  assert.equal(mismatch.ok, false);
+  assert.equal(fresh.snapshot(key)?.consecutiveFailures, 0);
+});

@@ -64,7 +64,12 @@ export const callCustomConnectionFn = createServerFn({ method: "POST" })
     const db = databaseConfigured() ? await getSql() : null;
     if (!data.expectedRevision) return { ok: false as const, status: "incompatible" as const, text: "Reload the connection and review the call again. Nothing was called.", connection: null, transport: null, rpc: null };
     const { callCustomConnection } = await import("./custom-connection");
-    return callCustomConnection({ db, userId: context.userId, ...data, isHalted: haltIsOn });
+    const { sharedIntegrationCircuits } = await import("./integration-resilience");
+    return callCustomConnection({
+      db, userId: context.userId, ...data, isHalted: haltIsOn,
+      circuits: sharedIntegrationCircuits,
+      circuitKey: "owner:" + context.userId + ":mcp:" + data.id,
+    });
   });
 
 /** Refresh discovery without executing a tool. Existing approvals are invalidated by revision. */

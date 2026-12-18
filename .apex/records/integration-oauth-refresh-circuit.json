@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "objective": "Coach OAuth authorization renewal through the shared owner-scoped circuit breaker and stop misclassifying transient token-endpoint outages as a permanent reconnect requirement; surface OAuth-renewal and MCP breaker state in integration self-diagnostics.",
+  "constraints": "Injected fetch adapters stay exempt from the shared circuit unless a registry is passed. Definitive grant rejections (4xx invalid_grant) must still persist reconnect_required; transport errors, 429 and 5xx must not. No new routes, no dashboard/component edits, no secret material in errors or diagnostics. Existing token recovery tests must keep passing.",
+  "sourceOfTruth": "Current repository state on arena/a710c6f7-adrians-mind-command-os: src/lib/mind/connectors/token-refresh.ts, src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-diagnostics-fns.ts, src/lib/mind/connectors/token-recovery.test.ts, src/lib/mind/integration-self-diag.test.ts, docs/integrations/resilience.md.",
+  "scope": "OAuth renewal circuit admission and honest transient classification, integration-diagnostics circuit evidence for OAuth/MCP rows, tests and documentation.",
+  "acceptanceCriteria": [
+    "Repeated 429/5xx/transport failures on the OAuth token endpoint open owner:<id>:oauth:<connector> and return reconnect:false without writing reconnect_required.",
+    "While the circuit is open, renewal is not attempted and the error states the retry time.",
+    "A rejected grant still records reconnect_required and closes the circuit; a successful renewal closes it.",
+    "Integration self-diagnostics mark an open OAuth or MCP circuit as blockedReason circuit_open (usable:false), unless the row is disabled, and let an elapsed cooldown through.",
+    "Injected fetch adapters do not touch the shared circuit by default.",
+    "Targeted tests, endpoint inventory test and typecheck pass."
+  ],
+  "implementation": {
+    "summary": "resolveOAuthAccessToken now accepts optional circuits/circuitKey, defaults production renewals to sharedIntegrationCircuits with key owner:<id>:oauth:<connector>, admits before renewal, records transient failures (network/429/5xx) without persisting reconnect_required, records rejection/success as circuit success, and returns reconnect:false with the retry time while paused. buildSelfDiagnosticReport accepts integrationCircuits keyed by oauth:<connector> and mcp:<serverId>; integration-diagnostics-fns reads the owner-scoped OAuth and MCP snapshots from sharedIntegrationCircuits. Added tests and a resilience doc bullet.",
+    "files": [
+      "src/lib/mind/connectors/token-refresh.ts",
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts",
+      "src/lib/mind/connectors/token-recovery.test.ts",
+      "src/lib/mind/integration-self-diag.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/connectors/token-recovery.test.ts -> 12 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts -> 14 pass, 0 fail",
+    "node scripts/security/endpoint-inventory.test.mjs -> 0 fail",
+    "node --experimental-strip-types --test connectors oauth/recovery/status suites -> all pass",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A transient outage now leaves the connection in its previous state instead of forcing reconnect; if the provider keeps returning 5xx the breaker bounds retries and surfaces circuit_open in diagnostics. Circuit state is process-local and resets on restart."
+}

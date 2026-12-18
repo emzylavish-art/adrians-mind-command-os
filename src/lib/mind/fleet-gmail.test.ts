@@ -77,3 +77,49 @@ test("read extracts bounded previews and discloses further pages", async () => {
   }));
   assert.ok(result.ok); assert.match(result.text, /Fixture passage/); assert.match(result.text, /not complete messages/); assert.match(result.text, /More results/);
 });
+
+test("pauses Gmail after repeated upstream failures without reading or sending, and recovers after the cooldown", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  let calls = 0;
+  let failProfile = true;
+  const fetcher = (async (url: string) => {
+    calls += 1;
+    if (failProfile) return json({}, 503);
+    if (String(url).endsWith("/profile")) return json({ emailAddress: "owner@example.test" });
+    return json({ id: "provider-message-2" });
+  }) as unknown as typeof fetch;
+  const withCircuit: FleetAdapterDeps = { ...deps(fetcher), circuits };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const failed = await executeFleetGmail("owner", request, withCircuit);
+    assert.equal(failed.ok, false);
+    if (!failed.ok) assert.equal(failed.outcome, "not_sent");
+  }
+  assert.equal(circuits.snapshot("owner:owner:gmail:send")?.state, "open");
+  const callsBeforePause = calls;
+  const paused = await executeFleetGmail("owner", request, withCircuit);
+  assert.equal(paused.ok, false);
+  if (!paused.ok) {
+    assert.equal(paused.outcome, "not_sent");
+    assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.match(paused.error, /Nothing was read or sent/);
+  }
+  assert.equal(calls, callsBeforePause, "an open circuit makes no Gmail request");
+
+  clock += 6_000;
+  failProfile = false;
+  const recovered = await executeFleetGmail("owner", request, withCircuit);
+  assert.equal(recovered.ok, true);
+  assert.equal(circuits.snapshot("owner:owner:gmail:send")?.state, "closed");
+
+  // An account mismatch is not an upstream failure.
+  const fresh = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const mismatch = await executeFleetGmail("owner", request, {
+    ...deps((async () => json({ emailAddress: "other@example.test" })) as unknown as typeof fetch),
+    circuits: fresh,
+  });
+  assert.equal(mismatch.ok, false);
+  assert.equal(fresh.snapshot("owner:owner:gmail:send")?.consecutiveFailures, 0);
+});
