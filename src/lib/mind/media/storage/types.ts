@@ -107,3 +107,24 @@ export const DEFAULT_CAPS = {
 export const DEFAULT_SWITCH_THRESHOLD = 0.9;
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB per request (route cap)
 export const MEDIA_REMOTE_ROOT = "AdriansMind";
+
+/**
+ * HTTP failure raised by a storage provider. Carries the parsed status and, for
+ * 429 responses, the provider's Retry-After header so the rotation breaker can
+ * honour an explicit server wait instead of the default cooldown.
+ */
+export class StorageHttpError extends Error {
+  status: number;
+  retryAfterHeader: string | null;
+  constructor(message: string, status: number, retryAfterHeader: string | null = null) {
+    super(message);
+    this.name = "StorageHttpError";
+    this.status = status;
+    this.retryAfterHeader = status === 429 ? retryAfterHeader : null;
+  }
+}
+
+/** Build a StorageHttpError from a non-ok fetch Response, capturing Retry-After on 429. */
+export function storageHttpError(prefix: string, response: { status: number; headers?: { get(name: string): string | null } | null }): StorageHttpError {
+  return new StorageHttpError(`${prefix} returned ${response.status}`, response.status, response.headers?.get?.("retry-after") ?? null);
+}

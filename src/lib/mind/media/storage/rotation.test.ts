@@ -555,3 +555,44 @@ describe("encrypted OAuth connection records", () => {
     }
   });
 });
+
+describe("media storage rotation honours Retry-After", () => {
+  it("extends the open cooldown to a provider's 429 Retry-After", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "amcos-rotation-ra-"));
+    const audit = join(dir, "audit.md");
+    const ledger = join(dir, "ledger.json");
+    setStorageAuditPath(audit);
+    setStorageLedgerPath(ledger);
+    setStorageConnectorDirectory(join(dir, "connectors"));
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "ra@example.com", capBytes: 10_000, order: 1, enabled: true },
+    ]);
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+    const providers = mockProviders({ quotas: {} });
+    const drive = providers.google_drive;
+    providers.google_drive = {
+      ...drive,
+      async upload() {
+        const { StorageHttpError } = await import("./types.ts");
+        throw new StorageHttpError("Google Drive upload returned 429", 429, "120");
+      },
+    };
+    const result = await storeMedia(
+      { ownerId: "u-retry-after", bytes: new Uint8Array(50), fileName: "shot.png", mimeType: "image/png", folderSegments: ["media-test"] },
+      {
+        providers,
+        env: { MIND_GOOGLE_DRIVE_TOKEN: "tok-drive" },
+        auditPath: audit,
+        ledgerPath: ledger,
+        configPath: join(dir, "accounts.json"),
+        circuits,
+      },
+    );
+    assert.equal(result.ok, false);
+    const snapshot = circuits.snapshot("owner:u-retry-after:storage:google_drive");
+    assert.equal(snapshot?.state, "open");
+    assert.equal(snapshot?.openUntil, new Date(clock + 120_000).toISOString());
+  });
+});

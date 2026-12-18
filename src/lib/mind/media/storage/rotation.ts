@@ -6,6 +6,7 @@ import { createDefaultProviders } from "./providers/index.ts";
 import { rejectDisguisedExecutable, sanitizeFolderSegments, sanitizeStorageFileName, sniffMime } from "./safe-name.ts";
 import {
   MAX_UPLOAD_BYTES,
+  StorageHttpError,
   type AccountPublicStatus,
   type StorageAccountConfig,
   type StorageProvider,
@@ -170,7 +171,9 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
       // Do not leak tokens if an error message somehow included one.
       const safe = message.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
       const statusMatch = /returned (\d{3})/.exec(message);
-      circuits?.failure(circuitKey, { status: statusMatch ? Number(statusMatch[1]) : null });
+      const failureStatus = err instanceof StorageHttpError ? err.status : statusMatch ? Number(statusMatch[1]) : null;
+      const retryAfterHeader = err instanceof StorageHttpError ? err.retryAfterHeader : null;
+      circuits?.failure(circuitKey, { status: failureStatus, retryAfterHeader });
       lastFailure = { service: account.service, error: safe };
       continue;
     }
