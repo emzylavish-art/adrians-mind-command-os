@@ -124,3 +124,38 @@ describe("Adrian PC", () => {
     assert.equal(escaped, "'$(calc)''`n  ''test'''");
   });
 });
+
+it("vision screenshot reading pauses after repeated upstream failures", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { readScreenshotWithGrok } = await import("./adrian-pc.server.ts");
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:owner-p:vision:screenshot";
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let fail = true;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    if (fail) return new Response("", { status: 503 });
+    return new Response(JSON.stringify({ output: [{ content: [{ text: "A desktop." }] }] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  try {
+    const png = Buffer.alloc(64);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failed = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+      assert.match(failed, /returned 503/);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+    assert.match(paused, /Vision is paused after repeated upstream failures/);
+    assert.equal(calls, before, "an open circuit makes no request");
+    clock += 6_000;
+    fail = false;
+    const recovered = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+    assert.match(recovered, /A desktop\./);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -38,7 +38,11 @@ export type IntegrationKind =
   | "gmail-adapter"
   | "browser"
   | "openclaw-bridge"
-  | "custom-connection";
+  | "custom-connection"
+  | "research-search"
+  | "media-storage"
+  | "github-watch"
+  | "voice";
 
 export type IntegrationCatalogueEntry = {
   id: string;
@@ -81,6 +85,10 @@ export const INTEGRATION_CATALOGUE: readonly IntegrationCatalogueEntry[] = [
   { id: "custom:connection", label: "Custom connection (registry/API)", kind: "custom-connection", surface: "Owner custom connection · reviewed origin", evidence: ["src/lib/mind/custom-connection.ts", "src/lib/mind/connector-catalog.server.ts"] },
   { id: "browser:managed", label: "Managed local browser", kind: "browser", surface: "Browser worker · read-only by default", evidence: ["src/lib/mind/managed-browser.server.ts", "src/lib/mind/browser-permissions.ts", "scripts/managed-browser/server.mjs"] },
   { id: "openclaw:local-bridge", label: "OpenClaw local bridge", kind: "openclaw-bridge", surface: "Loopback bridge · local gateway", docs: "docs/integrations/openclaw-local.md", evidence: ["scripts/openclaw-local-bridge.mjs", "src/lib/mind/github-repository-watch.server.ts"] },
+  { id: "research:search", label: "Research web search", kind: "research-search", surface: "Configured search or xAI web search · owner approved", evidence: ["src/lib/mind/research-service.server.ts", "src/lib/mind/research.ts", "src/lib/mind/xai-search.ts"] },
+  { id: "media:storage", label: "Media storage rotation", kind: "media-storage", surface: "Google Drive · Dropbox · OneDrive (never deletes)", evidence: ["src/lib/mind/media/storage/rotation.ts", "src/lib/mind/media/storage/credentials.ts", "src/lib/mind/media/storage/providers/google-drive.ts", "src/lib/mind/media/storage/providers/dropbox.ts", "src/lib/mind/media/storage/providers/onedrive.ts"] },
+  { id: "github:repository-watch", label: "GitHub repository watch", kind: "github-watch", surface: "Public GitHub API · rate-limit aware", evidence: ["src/lib/mind/github-repository-watch.server.ts"] },
+  { id: "voice:xai", label: "xAI voice and speech", kind: "voice", surface: "Server-side speech · realtime client secret", evidence: ["src/lib/mind/speech.ts", "src/lib/mind/voice/realtime.ts", "src/lib/mind/voice/http.server.ts"] },
 ];
 
 export type IntegrationEvidenceInput = {

@@ -91,3 +91,41 @@ test("model-less xAI TTS and realtime contracts remain unknown to monetary prici
   assert.equal((await handleVoiceSession(request({}), deps)).status, 402);
   assert.equal(sends, 0);
 });
+
+test("pauses voice speech after repeated upstream failures and makes no request while open", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  resetMindRateLimitsForTests();
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:voice-circuit:voice:tts";
+  let sends = 0;
+  let fail = true;
+  const deps: VoiceHttpDeps = {
+    recordUsage: async () => {}, authorize: async () => async () => {}, requireUser: async () => "voice-circuit", halted: async () => false,
+    env: { OPENAI_API_KEY: "synthetic-key" }, reserve: async () => ({ ok: true }), circuits,
+    fetchImpl: (async () => {
+      sends++;
+      if (fail) return Response.json({ error: { message: "synthetic outage" } }, { status: 503 });
+      return new Response(new Uint8Array(64), { headers: { "content-type": "audio/mpeg" } });
+    }) as typeof fetch,
+  };
+  const body = { provider: "openai", text: "Fixture reply" };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const failed = await (await handleVoiceTts(request(body), deps)).json();
+    assert.equal(failed.ok, false);
+  }
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const sendsBeforePause = sends;
+  const paused = await (await handleVoiceTts(request(body), deps)).json();
+  assert.equal(paused.ok, false);
+  assert.equal(paused.dispatched, false);
+  assert.match(paused.error, /paused after repeated upstream failures/);
+  assert.equal(sends, sendsBeforePause, "an open circuit sends no request");
+
+  clock += 6_000;
+  fail = false;
+  const recovered = await (await handleVoiceTts(request(body), deps)).json();
+  assert.equal(recovered.ok, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+});

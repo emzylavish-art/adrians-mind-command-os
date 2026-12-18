@@ -211,4 +211,35 @@ describe("pc_run_shell allowlist cannot be smuggled past with shell metacharacte
     assert.deepEqual(ran, ["echo hello"]);
     assert.equal(result.ok, true);
   });
+
+  it("pauses built-in Notion reads after repeated upstream failures", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:owner-m:oauth:notion";
+    let calls = 0;
+    let fail = true;
+    const fetchImpl = async () => {
+      calls += 1;
+      if (fail) return { ok: false, status: 503, json: async () => null };
+      return { ok: true, status: 200, json: async () => ({ results: [{ type: "paragraph", paragraph: { rich_text: [{ plain_text: "Known text" }] } }] }) };
+    };
+    const input = { pageIdOrUrl: "40b1aa27632381768d58cde0731f142a", token: "synthetic-token", ownerId: "owner-m", fetch: fetchImpl, circuits, circuitKey: key };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failed = await notionReadPage(input);
+      assert.equal(failed.ok, false);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await notionReadPage(input);
+    assert.equal(paused.ok, false);
+    assert.match(paused.text, /paused after repeated upstream failures/);
+    assert.equal((paused.data as { dispatched?: boolean }).dispatched, false);
+    assert.equal(calls, before, "an open circuit makes no request");
+    clock += 6_000;
+    fail = false;
+    const recovered = await notionReadPage(input);
+    assert.equal(recovered.ok, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
 });

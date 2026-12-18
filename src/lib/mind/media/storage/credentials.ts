@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StorageService } from "./types.ts";
 import { localDataPath } from "../../../local-data.ts";
+import { decryptSecret } from "../../connectors/crypto.ts";
 
 /**
  * Credential resolver for storage rotation.
@@ -93,10 +94,21 @@ export function resolveStorageAccessToken(
     };
   }
   if (record.accessTokenEnc) {
+    // OAuth connections save the token encrypted with CONNECTOR_TOKEN_SECRET.
+    // Decrypt only for this call; the plaintext is never persisted or logged.
+    const decrypted = decryptSecret(record.accessTokenEnc);
+    if (decrypted && decrypted.trim()) {
+      return {
+        ok: true,
+        token: decrypted.trim(),
+        accountLabel: record.accountLabel,
+        source: "record",
+      };
+    }
     return {
       ok: false,
       reason: "encrypted_only",
-      detail: `${service} connection record exists but the token is encrypted. MCP Integration Bot must expose a decryptable token helper.`,
+      detail: `${service} connection record exists but the encrypted token cannot be read. Set CONNECTOR_TOKEN_SECRET to the value used when the connection was saved, or reconnect ${service}.`,
     };
   }
   return {
@@ -104,6 +116,34 @@ export function resolveStorageAccessToken(
     reason: "incomplete",
     detail: `${service} connection record is incomplete (no usable token).`,
   };
+}
+
+/**
+ * Async token resolution for the rotation/status paths. When the saved record
+ * holds an encrypted OAuth grant, the connector refresh path is tried first so
+ * an expired access token is renewed normally; any failure falls back to the
+ * sync record/env resolution and never escalates.
+ */
+export async function resolveStorageToken(
+  ownerId: string,
+  service: StorageService,
+  env: Record<string, string | undefined> = process.env,
+): Promise<ResolveTokenResult> {
+  const fromEnv = env[ENV_KEYS[service]]?.trim();
+  if (fromEnv) return { ok: true, token: fromEnv, accountLabel: "env-token", source: "env" };
+  const record = readStorageConnectionRecord(ownerId, service);
+  if (record?.accessTokenEnc && service === "google_drive") {
+    try {
+      const { resolveOAuthAccessToken } = await import("../../connectors/token-refresh.ts");
+      const refreshed = await resolveOAuthAccessToken({ ownerId, connector: "google_drive" });
+      if (refreshed.ok && refreshed.token.trim()) {
+        return { ok: true, token: refreshed.token.trim(), accountLabel: refreshed.grant.accountLabel, source: "record" };
+      }
+    } catch {
+      /* fall through to the sync record/env resolution */
+    }
+  }
+  return resolveStorageAccessToken(ownerId, service, env);
 }
 
 export function isStorageAccountConnected(

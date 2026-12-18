@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make Google Drive native editor files attachable: export Docs to Markdown and Sheets to CSV as text, and Slides to PDF honestly reported as an unsupported binary rather than refusing all Google types.",
+  "constraints": "Keep the bounded max-byte check, the binary-text rejection and the existing image/text classification. Folders and unknown Google types must be refused before any download. No new routes, no dashboard/component edits, no token logging. Existing tests keep passing.",
+  "sourceOfTruth": "Current repository state on arena/a710c6f7-adrians-mind-command-os: src/lib/mind/media/cloud/drive.ts, src/lib/mind/media/cloud/connection.test.ts, src/lib/mind/media/cloud/attach.ts, docs/integrations/health-register.md.",
+  "scope": "Google Drive native export mapping and honest effective name/mime for exported payloads, tests and documentation.",
+  "acceptanceCriteria": [
+    "A Google Docs file is fetched from the Drive export endpoint as text/markdown and attaches as text named <name>.md.",
+    "A Google Sheets file is exported as text/csv and attaches as text named <name>.csv.",
+    "A Google Slides file is exported as application/pdf and reported as kind unsupported with name <name>.pdf; the composer rejects it.",
+    "A Google folder or unknown Google type is refused without any network call.",
+    "Images, plain text/CSV/JSON files and the size limit behave as before."
+  ],
+  "implementation": {
+    "summary": "fetchGoogleDriveFile maps application/vnd.google-apps.document/spreadsheet/presentation to export MIME types, builds the /export URL with the encoded mimeType, and uses the effective export name and mime for classification and the returned payload. Folders and other Google types return an honest error before fetching. Added an export test and documented the behaviour.",
+    "files": [
+      "src/lib/mind/media/cloud/drive.ts",
+      "src/lib/mind/media/cloud/connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/media/cloud/connection.test.ts -> 8 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/media/cloud/*.test.ts -> 8 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Exports run through the same Downloads-less read path as binary files and count against the existing max-byte limit. Very large Docs/Sheets may exceed the limit and return the existing too-large error. Slides remain non-attachable because PDF is binary; that is stated honestly rather than silently truncated."
+}

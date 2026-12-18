@@ -134,6 +134,93 @@ describe("storage rotation policy", () => {
     assert.doesNotMatch(log, /tok-drive|tok-dropbox/);
   });
 
+  it("pauses a failing destination after repeated failures and keeps using the next healthy one", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-rot-circuit-"));
+    const audit = join(dir, "audit.md");
+    const ledger = join(dir, "ledger.json");
+    setStorageAuditPath(audit);
+    setStorageLedgerPath(ledger);
+    setStorageConnectorDirectory(join(dir, "connectors"));
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "d@example.com", capBytes: 10_000, order: 1, enabled: true },
+      { service: "dropbox", accountEmail: "x@example.com", capBytes: 10_000, order: 2, enabled: true },
+    ]);
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    let driveUploads = 0;
+    let dropboxUploads = 0;
+    const providers = mockProviders({ quotas: {} });
+    const drive = providers.google_drive;
+    providers.google_drive = {
+      ...drive,
+      async upload(input) {
+        driveUploads += 1;
+        throw new Error("Google Drive upload returned 503");
+      },
+    };
+    providers.dropbox = {
+      ...providers.dropbox,
+      async upload(input) {
+        dropboxUploads += 1;
+        return { remoteId: "dbx-1", remotePath: "/Media/x/shot.png", bytes: input.bytes.byteLength, service: "dropbox", accountEmail: "" };
+      },
+    };
+    const deps = {
+      providers,
+      env: { MIND_GOOGLE_DRIVE_TOKEN: "tok-drive", MIND_DROPBOX_TOKEN: "tok-dropbox" },
+      auditPath: audit,
+      ledgerPath: ledger,
+      configPath: join(dir, "accounts.json"),
+      circuits,
+    };
+    const input = { ownerId: "u-circuit", bytes: new Uint8Array(50), fileName: "shot.png", mimeType: "image/png", folderSegments: ["media-test"] };
+
+    // First upload: drive fails (recorded), rotation falls through to dropbox.
+    const first = await storeMedia(input, deps);
+    assert.equal(first.ok, true);
+    if (first.ok) assert.equal(first.service, "dropbox");
+    assert.equal(circuits.snapshot("owner:u-circuit:storage:google_drive")?.consecutiveFailures, 1);
+
+    // Second upload: drive fails again and opens the circuit.
+    const second = await storeMedia(input, deps);
+    assert.equal(second.ok, true);
+    assert.equal(circuits.snapshot("owner:u-circuit:storage:google_drive")?.state, "open");
+    assert.equal(driveUploads, 2);
+
+    // While open, drive is not contacted at all; dropbox still serves.
+    const third = await storeMedia(input, deps);
+    assert.equal(third.ok, true);
+    assert.equal(driveUploads, 2, "an open circuit skips the provider");
+    assert.equal(dropboxUploads, 3);
+
+    // If the only remaining destination is paused, the refusal is explicit and names the retry time.
+    const onlyPaused = {
+      ...deps,
+      providers: { ...providers, dropbox: undefined as unknown as StorageProvider },
+    };
+    const blocked = await storeMedia(input, onlyPaused);
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) {
+      assert.equal(blocked.code, "upload_failed");
+      assert.match(blocked.error, /paused after repeated upstream failures/);
+    }
+
+    // After the cooldown drive is admitted again and a healthy reply closes the circuit.
+    clock += 6_000;
+    providers.google_drive = {
+      ...drive,
+      async upload(input2) {
+        driveUploads += 1;
+        return { remoteId: "gd-1", remotePath: "/Media/x/shot.png", bytes: input2.bytes.byteLength, service: "google_drive", accountEmail: "" };
+      },
+    };
+    const recovered = await storeMedia(input, deps);
+    assert.equal(recovered.ok, true);
+    if (recovered.ok) assert.equal(recovered.service, "google_drive");
+    assert.equal(circuits.snapshot("owner:u-circuit:storage:google_drive")?.state, "closed");
+  });
+
   it("fails honestly with storage_full when every connected account is near cap", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mind-full-"));
     const audit = join(dir, "audit.md");
@@ -394,5 +481,77 @@ describe("connection record resolution", () => {
     );
     assert.equal(result.ok, true);
     if (result.ok) assert.equal(result.service, "google_drive");
+  });
+});
+
+describe("encrypted OAuth connection records", () => {
+  it("decrypts an encrypted google_drive grant saved by the OAuth store and uploads with it", async () => {
+    const { encryptSecret } = await import("../../connectors/crypto.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-conn-enc-"));
+    const connectors = join(dir, "connectors");
+    setStorageConnectorDirectory(connectors);
+    process.env.CONNECTOR_TOKEN_SECRET = "fixture-only-secret-value";
+    const owner = "owner-enc";
+    const hashDir = join(connectors, createHash("sha256").update(owner).digest("hex"));
+    mkdirSync(hashDir, { recursive: true });
+    writeFileSync(
+      join(hashDir, "google_drive.json"),
+      JSON.stringify({
+        connector: "google_drive",
+        ownerId: owner,
+        accessTokenEnc: encryptSecret("oauth-drive-token").ciphertext,
+        accountLabel: "drive@example.com",
+        connectedAt: "2026-12-01T12:00:00+01:00",
+      }),
+    );
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "drive@example.com", capBytes: 10_000, order: 1, enabled: true },
+    ]);
+    const uploads: { service: StorageService; id: string }[] = [];
+    const providers = mockProviders({ quotas: { google_drive: { used: 0, total: 10_000 } }, uploads });
+    const result = await storeMedia(
+      { ownerId: owner, bytes: tinyPng(), fileName: "enc.png" },
+      {
+        providers,
+        env: {},
+        auditPath: join(dir, "a.md"),
+        ledgerPath: join(dir, "l.json"),
+        configPath: join(dir, "accounts.json"),
+      },
+    );
+    assert.equal(result.ok, true, result.ok ? "" : result.error);
+    if (result.ok) assert.equal(result.service, "google_drive");
+    assert.equal(uploads.length, 1);
+    assert.doesNotMatch(readFileSync(join(dir, "a.md"), "utf8"), /oauth-drive-token/);
+  });
+
+  it("reports an honest reason when the encrypted grant cannot be decrypted", async () => {
+    const { encryptSecret } = await import("../../connectors/crypto.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-conn-enc2-"));
+    const connectors = join(dir, "connectors");
+    setStorageConnectorDirectory(connectors);
+    process.env.CONNECTOR_TOKEN_SECRET = "fixture-only-secret-value";
+    const owner = "owner-enc2";
+    const hashDir = join(connectors, createHash("sha256").update(owner).digest("hex"));
+    mkdirSync(hashDir, { recursive: true });
+    writeFileSync(
+      join(hashDir, "google_drive.json"),
+      JSON.stringify({
+        connector: "google_drive",
+        ownerId: owner,
+        accessTokenEnc: encryptSecret("oauth-drive-token").ciphertext,
+        accountLabel: "drive@example.com",
+      }),
+    );
+    // A different secret cannot decrypt the saved grant.
+    process.env.CONNECTOR_TOKEN_SECRET = "a-completely-different-secret";
+    const { resolveStorageAccessToken } = await import("./credentials.ts");
+    const resolved = resolveStorageAccessToken(owner, "google_drive", {});
+    assert.equal(resolved.ok, false);
+    if (!resolved.ok) {
+      assert.equal(resolved.reason, "encrypted_only");
+      assert.match(resolved.detail, /CONNECTOR_TOKEN_SECRET/);
+      assert.doesNotMatch(resolved.detail, /oauth-drive-token/);
+    }
   });
 });

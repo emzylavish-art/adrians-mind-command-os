@@ -120,3 +120,89 @@ test("local OpenClaw synthesis is saved separately from inspected GitHub facts a
   assert.deepEqual(f.saved[0].input.tags, ["github-watch", "source-audit", "awaiting-execute", "openclaw-analysis"]);
   assert.equal(f.saved[0].owner, "mind-account-1");
 });
+
+test("GitHub rate-limit errors carry the exact reset time when GitHub supplies one", async () => {
+  const f = fixtures();
+  const now = () => new Date("2026-12-17T10:00:00Z");
+  const resetAt = new Date("2026-12-17T10:30:00Z");
+  const limited = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
+    now,
+    fetchImpl: async () => Response.json({ message: "API rate limit exceeded" }, {
+      status: 403,
+      headers: { "x-ratelimit-reset": String(Math.floor(resetAt.getTime() / 1000)), "x-ratelimit-remaining": "0" },
+    }),
+    save: f.save as never, list: f.list as never,
+  });
+  assert.equal(limited.ok, false);
+  assert.equal(limited.retryAt, resetAt.toISOString());
+  assert.match(limited.error ?? "", /Retry after 2026-12-17T10:30:00\.000Z/);
+
+  // Retry-After seconds are converted to an absolute time too.
+  const retryAfter = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
+    now,
+    fetchImpl: async () => Response.json({ message: "rate limited" }, { status: 429, headers: { "retry-after": "120" } }),
+    save: f.save as never, list: f.list as never,
+  });
+  assert.equal(retryAfter.ok, false);
+  assert.equal(retryAfter.retryAt, "2026-12-17T10:02:00.000Z");
+  assert.match(retryAfter.error ?? "", /Retry after 2026-12-17T10:02:00\.000Z/);
+
+  // Without a reset hint the message stays honest and no retryAt is invented.
+  const bare = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
+    now,
+    fetchImpl: async () => fakeResponse({ message: "forbidden" }, 403),
+    save: f.save as never, list: f.list as never,
+  });
+  assert.equal(bare.ok, false);
+  assert.equal(bare.retryAt, undefined);
+  assert.match(bare.error ?? "", /reset window/);
+});
+
+test("a repeatedly failing GitHub watch pauses per owner and recovers after the cooldown", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:owner-g:github:watch";
+  let calls = 0;
+  let fail = true;
+  const fetchImpl = async (url: string) => {
+    calls += 1;
+    if (fail) return fakeResponse({ message: "rate limited" }, 429);
+    if (url.endsWith("/commits?per_page=8")) return fakeResponse([{ sha: "a".repeat(40), html_url: "https://github.com/acme/repo/commit/" + "a".repeat(40), commit: { message: "m", author: { date: "2026-12-01T12:00:00Z" } } }]);
+    if (url.endsWith("/pulls?state=open&per_page=8")) return fakeResponse([]);
+    if (url.endsWith("/issues?state=open&per_page=8")) return fakeResponse([]);
+    return fakeResponse({ full_name: "acme/repo", html_url: "https://github.com/acme/repo", description: "", default_branch: "main" });
+  };
+  const deps = { fetchImpl, now: () => new Date(clock), save: async () => ({ reportId: "r", revision: 1 }), list: async () => ({ items: [], nextCursor: null }), circuits, circuitKey: key };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const failed = await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-g" }, deps);
+    assert.equal(failed.ok, false);
+  }
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const before = calls;
+  const paused = await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-g" }, deps);
+  assert.equal(paused.ok, false);
+  assert.match(paused.error ?? "", /paused after repeated upstream failures/);
+  assert.equal(calls, before, "an open circuit makes no request");
+  clock += 6_000;
+  fail = false;
+  const recovered = await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-g" }, deps);
+  assert.equal(recovered.ok, true, recovered.error ?? "recovery should succeed");
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+});
+
+test("a rate-limit reset time extends the breaker cooldown beyond the default", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const clock = Date.parse("2026-12-17T12:00:00.000Z");
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const key = "owner:owner-rl:github:watch";
+  const deps = {
+    fetchImpl: async () => Response.json({ message: "rate limited" }, { status: 429, headers: { "retry-after": "120" } }),
+    now: () => new Date(clock), circuits, circuitKey: key,
+  };
+  const result = await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-rl" }, deps);
+  assert.equal(result.ok, false);
+  const snapshot = circuits.snapshot(key)!;
+  assert.equal(snapshot.state, "open");
+  assert.equal(Date.parse(snapshot.openUntil ?? "") > clock + 5_000, true, "reset window extends the cooldown");
+});

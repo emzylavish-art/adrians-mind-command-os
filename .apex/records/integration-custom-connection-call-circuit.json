@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "objective": "Extend the shared owner-scoped circuit breaker from MCP discovery to owner custom-connection execution (callCustomConnection) so repeated upstream failures stop contacting a broken server and return an explicit paused reason until the cooldown.",
+  "constraints": "Injected fetch transports stay exempt from the shared circuit unless a registry is passed. Auth refusals (unauthorized) and schema problems (incompatible) must not count toward the breaker. Successful GET/POST/MCP calls close it. No new routes, no dashboard or component edits, existing custom-connection and MCP entrypoint tests keep passing.",
+  "sourceOfTruth": "Current repository state on arena/a710c6f7-adrians-mind-command-os: src/lib/mind/custom-connection.ts, src/lib/mind/custom-connection-fns.ts, src/lib/mind/custom-connection.test.ts, src/lib/mind/integration-resilience.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admission, failure/success recording and a paused refusal on owner custom-connection calls; production server-function wiring; tests and documentation.",
+  "acceptanceCriteria": [
+    "callCustomConnection admits through sharedIntegrationCircuits (key owner:<id>:mcp:<connectionId>, overridable via circuits/circuitKey) when no fetch is injected.",
+    "While the circuit is open the call returns ok:false with a paused message mentioning the retry time and does not contact the server.",
+    "Transport/server failures (5xx/429/network) count toward the breaker; unauthorized and incompatible responses do not.",
+    "A successful call after the cooldown closes the circuit and recovers.",
+    "custom-connection-fns passes the owner-scoped circuit key on the production call path.",
+    "Targeted tests and typecheck pass."
+  ],
+  "implementation": {
+    "summary": "callCustomConnection now accepts circuits/circuitKey, defaults production calls to sharedIntegrationCircuits keyed owner:<id>:mcp:<rowId>, admits before any send, records transport/server failures in reportTransportFailure (excluding unauthorized and incompatible), and closes the circuit on successful GET, POST and MCP tool calls. callCustomConnectionFn wires the shared registry with the owner-scoped key. Added a test and a resilience doc bullet.",
+    "files": [
+      "src/lib/mind/custom-connection.ts",
+      "src/lib/mind/custom-connection-fns.ts",
+      "src/lib/mind/custom-connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/custom-connection.test.ts -> 17 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/mcp-entrypoints.test.ts -> 5 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Discovery and execution share one breaker per connection, so a server failing at either stage pauses both; that is intended. Circuit state is process-local and resets on restart."
+}

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "objective": "Extend the shared owner-scoped circuit breaker to the managed browser worker so a dead or timing-out worker stops costing an 11-second timeout per action and is reported honestly instead of driving sessions uncertain silently.",
+  "constraints": "stop and recover remain exempt so an owner can always close or reconcile a stuck session. Caller-injected workers stay exempt unless a registry is passed. Only the env-configured worker in production uses the shared registry. No new routes, no dashboard or component edits, existing managed-browser tests keep passing.",
+  "sourceOfTruth": "Current repository state on arena/a710c6f7-adrians-mind-command-os: src/lib/mind/managed-browser.server.ts, src/lib/mind/managed-browser.test.ts, src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-diagnostics-fns.ts, docs/integrations/resilience.md.",
+  "scope": "Managed browser worker circuit admission/recording, diagnostics evidence for the browser capability, tests and documentation.",
+  "acceptanceCriteria": [
+    "managedBrowserRequest admits through sharedIntegrationCircuits keyed owner:<id>:browser:worker when no options are passed (env worker), and skips the gate for a caller-injected worker without circuits.",
+    "A worker throw/timeout or unconfirmed reply records a circuit failure and leaves the session uncertain; a confirmed reply records success and closes the circuit.",
+    "While the circuit is open, actions other than stop/recover return 503 with a paused message and do not call the worker.",
+    "recover and stop work while the circuit is open and do not reset or count toward it.",
+    "After the cooldown one trial is admitted and success closes the circuit.",
+    "Integration self-diagnostics show circuit_open on browser:managed for an open browser circuit (unless unconfigured) and let an elapsed cooldown through; diagnostics-fns reads owner:<id>:browser:worker."
+  ],
+  "implementation": {
+    "summary": "Added optional circuits/circuitKey/now to managed-browser options; production default resolves sharedIntegrationCircuits. Admitted actions are gated (except stop/recover), failures recorded on worker exceptions, success on valid replies. Diagnostics read the browser circuit into integrationCircuits; buildSelfDiagnosticReport maps an open unexpired browser circuit to blockedReason circuit_open. Added managed-browser and self-diag tests and documented the behaviour.",
+    "files": [
+      "src/lib/mind/managed-browser.server.ts",
+      "src/lib/mind/managed-browser.test.ts",
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-self-diag.test.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/managed-browser.test.ts -> 5 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts -> 18 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The gate runs after the body validation but before the claim transaction, so a paused worker never leaves a pending claim. Up to three failed actions (threshold) still cost worker time before the pause engages. Circuit state is process-local."
+}

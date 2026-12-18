@@ -67,7 +67,7 @@ There is no `requestId`, `correlationId`, or trace field on `McpCallContract`. `
 
 Backend contract version `MCP_BACKEND_CONTRACT_VERSION` is a candidate only. It is not frozen. Mounted failure-banner tests do not exist on this branch.
 
-1. `safeReason(code)` returns one fixed line and ignores the upstream body. Native JSON-RPC stays on `rpc` for a successful data result.
+1. `safeReason(code)` returns one fixed line and ignores the upstream body. Native JSON-RPC stays on `rpc` for a successful data result. `circuit_open` is a distinct code (not folded into `error`): `reasonCode` and `mcpResultCode` both preserve it, and its fixed line is "The server is paused after repeated upstream failures. Nothing was called."
 2. `localAttemptId` is local. `upstreamRequestId` is null. No `x-request-id` header is read.
 3. `missingConfigNotice` returns `Not configured. Nothing was retried.` and `retryable: false` when the database URL or token secret is missing.
 4. Custom HTTP aborts once at 15 seconds and drops an oversized body. It does not send the request again. `READ_SAFE_ALLOWLIST` is `pglite_list_schema`. Custom HTTP GET `request` is the other read. `timeoutRetryDecision` returns `bannerRetry: false` for a timeout or transport failure even when the tool is on that allowlist. A candidate consumer banner would offer one manual Retry for safe reads. This version does not. Consumers have not agreed, and the envelope is not frozen.

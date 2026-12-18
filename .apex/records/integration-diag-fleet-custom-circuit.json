@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make the fleet Gmail and custom-connection breakers visible in owner self-diagnostics: expose the Gmail fleet adapter as its own capability row that pauses on an open breaker, and report a paused custom connection honestly without claiming a surface that was never read.",
+  "constraints": "No false green: a capability row is only emitted with evidence, and a paused custom-connection row appears only when an open breaker proves calls are blocked. No secret fields in the report. No new routes; endpoint inventory unchanged because no route/export surface changed. No dashboard/component edits.",
+  "sourceOfTruth": "src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-self-diag.test.ts, src/lib/mind/integration-diagnostics-fns.ts, docs/integrations/resilience.md.",
+  "scope": "Self-diagnostics capability composition, the diagnostics server-function circuit readers, tests and docs.",
+  "acceptanceCriteria": [
+    "gmail:fleet-adapter is emitted as a gmail-adapter capability: usable only when the Gmail connector is connected and its breaker is not open; blockedReason is not_configured / circuit_open / not_connected as applicable.",
+    "An open gmail:fleet-adapter breaker appends a paused note to the health register row; an elapsed cooldown lets the surface become usable.",
+    "custom:connection is emitted only when an open custom circuit proves calls are blocked, and is never reported usable in that case.",
+    "integrationDiagnostics maps owner:<id>:gmail:send|read to gmail:fleet-adapter with the latest openUntil, in addition to existing oauth/mcp/browser keys.",
+    "Existing self-diag behaviour and report secret-free guarantees are unchanged."
+  ],
+  "implementation": {
+    "summary": "Added a fleet Gmail capability in buildSelfDiagnosticReport with breaker-aware blocking and a paused note, plus a custom-connection capability that is only emitted for an open breaker. Extended integrationDiagnostics to derive the gmail:fleet-adapter circuit from the send/read keys. Added two tests and documented the diagnostics coverage.",
+    "files": [
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-self-diag.test.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts -> 20 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The gmail:fleet-adapter capability is only emitted when the gmail connector appears in the connector list (always defaulted). A paused custom connection also appears on its mcp:<id> row; the custom:connection row is an aggregate indicator."
+}

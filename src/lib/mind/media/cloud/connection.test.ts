@@ -82,6 +82,56 @@ describe("cloud connection records", () => {
   });
 });
 
+describe("encrypted Drive connection records", () => {
+  it("decrypts an OAuth-saved grant for media browse instead of refusing it", async () => {
+    const { encryptSecret } = await import("../../connectors/crypto.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-cloud-enc-"));
+    setCloudConnectorDirectory(dir);
+    process.env.CONNECTOR_TOKEN_SECRET = "fixture-only-secret-value";
+    const owner = "owner-enc";
+    const hashDir = join(dir, createHash("sha256").update(owner).digest("hex"));
+    mkdirSync(hashDir, { recursive: true });
+    writeFileSync(
+      join(hashDir, "google_drive.json"),
+      JSON.stringify({
+        connector: "google_drive",
+        ownerId: owner,
+        accessTokenEnc: encryptSecret("ya29.encrypted-token").ciphertext,
+        accountLabel: "drive@example.com",
+      }),
+    );
+    const tok = await resolveCloudAccessToken(owner, "google_drive", {});
+    assert.equal(tok.ok, true, tok.ok ? "" : tok.error);
+    if (tok.ok) assert.equal(tok.token, "ya29.encrypted-token");
+  });
+
+  it("reports an honest, secret-free reason when the encrypted grant cannot be decrypted", async () => {
+    const { encryptSecret } = await import("../../connectors/crypto.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-cloud-enc2-"));
+    setCloudConnectorDirectory(dir);
+    process.env.CONNECTOR_TOKEN_SECRET = "fixture-only-secret-value";
+    const owner = "owner-enc2";
+    const hashDir = join(dir, createHash("sha256").update(owner).digest("hex"));
+    mkdirSync(hashDir, { recursive: true });
+    writeFileSync(
+      join(hashDir, "google_drive.json"),
+      JSON.stringify({
+        connector: "google_drive",
+        ownerId: owner,
+        accessTokenEnc: encryptSecret("ya29.encrypted-token").ciphertext,
+        accountLabel: "drive@example.com",
+      }),
+    );
+    process.env.CONNECTOR_TOKEN_SECRET = "a-completely-different-secret";
+    const tok = await resolveCloudAccessToken(owner, "google_drive", {});
+    assert.equal(tok.ok, false);
+    if (!tok.ok) {
+      assert.match(tok.error, /CONNECTOR_TOKEN_SECRET/);
+      assert.doesNotMatch(tok.error, /ya29|MCP Integration/);
+    }
+  });
+});
+
 describe("drive list/fetch helpers", () => {
   it("classifies mime helpers and packages attaches", () => {
     assert.equal(isDriveImageMime("image/png"), true);
@@ -128,6 +178,59 @@ describe("drive list/fetch helpers", () => {
       kind: "unsupported",
     });
     assert.equal(bad.ok, false);
+  });
+
+  it("pauses Google Drive list and fetch after repeated upstream failures without contacting Google", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:u1:cloud:google_drive";
+    let calls = 0;
+    let fail = true;
+    const fetchImpl = async () => {
+      calls += 1;
+      if (fail) return { ok: false, status: 503, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" };
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ files: [] }), arrayBuffer: async () => new ArrayBuffer(1), text: async () => "hello" };
+    };
+
+    const first = await listGoogleDriveFiles({ token: "t", fetchImpl, circuits, circuitKey: key });
+    assert.equal(first.ok, false);
+    const second = await listGoogleDriveFiles({ token: "t", fetchImpl, circuits, circuitKey: key });
+    assert.equal(second.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+
+    const paused = await listGoogleDriveFiles({ token: "t", fetchImpl, circuits, circuitKey: key });
+    assert.equal(paused.ok, false);
+    if (!paused.ok) {
+      assert.match(paused.error, /paused after repeated upstream failures/);
+      assert.match(paused.error, /Nothing was listed/);
+    }
+    const pausedFetch = await fetchGoogleDriveFile({ token: "t", fileId: "abc", name: "x.txt", mimeType: "text/plain", fetchImpl, circuits, circuitKey: key });
+    assert.equal(pausedFetch.ok, false);
+    if (!pausedFetch.ok) {
+      assert.match(pausedFetch.error, /paused after repeated upstream failures/);
+      assert.match(pausedFetch.error, /Nothing was downloaded/);
+    }
+    assert.equal(calls, 2, "an open circuit never contacts Google");
+
+    clock += 6_000;
+    fail = false;
+    const recovered = await listGoogleDriveFiles({ token: "t", fetchImpl, circuits, circuitKey: key });
+    assert.equal(recovered.ok, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+    assert.equal(calls, 3);
+
+    // An auth refusal is not counted as an upstream failure.
+    const fresh = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const refused = await listGoogleDriveFiles({
+      token: "t",
+      fetchImpl: async () => ({ ok: false, status: 401, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" }),
+      circuits: fresh,
+      circuitKey: key,
+    });
+    assert.equal(refused.ok, false);
+    assert.equal(fresh.snapshot(key)?.consecutiveFailures, 0);
+    assert.equal(fresh.snapshot(key)?.state, "closed");
   });
 
   it("lists and fetches via injected fetch", async () => {
@@ -185,5 +288,74 @@ describe("drive list/fetch helpers", () => {
       assert.match(listed.error, /Nothing was listed/);
       assert.doesNotMatch(listed.error, /ServiceBoard|MCP Integration/);
     }
+  });
+});
+
+describe("native Google Drive exports", () => {
+  it("exports Docs to markdown, Sheets to CSV and Slides to PDF and attaches them honestly", async () => {
+    const calls: string[] = [];
+    const reply = (body: string) => async (url: string) => {
+      calls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({}),
+        arrayBuffer: async () => new TextEncoder().encode(body).buffer,
+        text: async () => body,
+      };
+    };
+    const doc = await fetchGoogleDriveFile({
+      token: "t", fileId: "doc1", name: "Plan", mimeType: "application/vnd.google-apps.document",
+      fetchImpl: reply("# Plan\n\nhello"),
+    });
+    assert.equal(doc.ok, true);
+    assert.match(calls[0] ?? "", /\/doc1\/export\?mimeType=text%2Fmarkdown$/);
+    if (doc.ok) {
+      assert.equal(doc.kind, "text");
+      assert.equal(doc.name, "Plan.md");
+      assert.equal(doc.mimeType, "text/markdown");
+    }
+
+    const sheet = await fetchGoogleDriveFile({
+      token: "t", fileId: "sheet1", name: "Budget", mimeType: "application/vnd.google-apps.spreadsheet",
+      fetchImpl: reply("a,b\n1,2"),
+    });
+    assert.equal(sheet.ok, true);
+    assert.match(calls[1] ?? "", /\/sheet1\/export\?mimeType=text%2Fcsv$/);
+    if (sheet.ok) {
+      assert.equal(sheet.name, "Budget.csv");
+      assert.equal(sheet.kind, "text");
+    }
+
+    // Slides export to PDF, which is binary and therefore not an attachable image/text payload.
+    const pdf = Uint8Array.from([37, 80, 68, 70]);
+    const slides = await fetchGoogleDriveFile({
+      token: "t", fileId: "deck1", name: "Deck", mimeType: "application/vnd.google-apps.presentation",
+      fetchImpl: async (url: string) => {
+        calls.push(url);
+        return {
+          ok: true, status: 200, headers: { get: () => null }, json: async () => ({}),
+          arrayBuffer: async () => pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength), text: async () => "",
+        };
+      },
+    });
+    assert.match(calls[2] ?? "", /\/deck1\/export\?mimeType=application%2Fpdf$/);
+    assert.equal(slides.ok, true);
+    if (slides.ok) {
+      assert.equal(slides.kind, "unsupported");
+      assert.equal(slides.name, "Deck.pdf");
+      assert.equal(slides.mimeType, "application/pdf");
+      // The composer refuses an unsupported kind rather than pretending it can attach it.
+      assert.equal(packageCloudFetchForComposer(slides).ok, false);
+    }
+
+    const folder = await fetchGoogleDriveFile({
+      token: "t", fileId: "folder1", name: "Folder", mimeType: "application/vnd.google-apps.folder",
+      fetchImpl: reply("should not be fetched"),
+    });
+    assert.equal(folder.ok, false);
+    if (!folder.ok) assert.match(folder.error, /unsupported Google type|folder/i);
+    assert.equal(calls.length, 3, "a folder must not be fetched");
   });
 });
