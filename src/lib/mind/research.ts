@@ -1,4 +1,5 @@
 import { boundAbortSignal, isTimeoutAbort } from "./turn-timeouts.ts";
+import type { CircuitRegistry } from "./integration-resilience.ts";
 
 export type ResearchCitation = { title: string; url: string; retrievedAt?: string; query?: string; publishedAt?: string; excerpt?: string; verification?: "search-result-only" | "provider_returned" };
 export type ResearchProviderIdentity = {
@@ -263,6 +264,8 @@ export async function performSearch(input: {
   deepTimeoutMs?: number;
   retryQueries?: string[];
   beforeDispatch?: () => Promise<string | null>;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<ResearchResult> {
   const text = queryText(input.query);
   if (!text) return { ok: false, configured: false, citations: [], error: "Write what you want researched." };
@@ -292,11 +295,25 @@ async function performSingleSearch(input: {
   signal?: AbortSignal;
   timeoutMs?: number;
   beforeDispatch?: () => Promise<string | null>;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<ResearchResult> {
   const text = queryText(input.query);
   if (input.beforeDispatch) {
     const blocked = await input.beforeDispatch();
     if (blocked) return { ok: false, configured: true, citations: [], error: blocked };
+  }
+  // An open breaker makes no request and names the retry time.
+  const circuits = input.circuits && input.circuitKey ? input.circuits : null;
+  const circuitKey = input.circuitKey ?? "";
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false, configured: true, citations: [],
+        error: "The search provider is paused after repeated upstream failures. Nothing was searched. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+      };
+    }
   }
   const budget = input.timeoutMs ?? searchTimeoutMs();
   const bound = combineSignals(input.signal, budget);
@@ -310,6 +327,7 @@ async function performSingleSearch(input: {
     });
   } catch (caught) {
     if (caught instanceof Error && caught.name === "ResearchDispatchBlocked") { bound.cleanup(); return { ok: false, configured: true, citations: [], error: caught.message }; }
+    if (!input.signal?.aborted) circuits?.failure(circuitKey, { status: null });
     if (isTimeoutAbort(bound.signal, caught) || isTimeoutAbort(bound.signal, bound.signal.reason)) {
       bound.cleanup();
       return { ok: false, configured: true, citations: [], error: SEARCH_TIMEOUT_REPLY };
@@ -319,6 +337,7 @@ async function performSingleSearch(input: {
   }
   try {
     if (!response.ok) {
+      if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
       return { ok: false, configured: true, citations: [], error: `The search provider returned ${response.status}. No citations were created.` };
     }
     let raw: string;
@@ -348,6 +367,7 @@ async function performSingleSearch(input: {
       return { ok: false, configured: true, citations: [], error: "The search returned no usable sources. No citations were created." };
     }
     const record = payload as Record<string, unknown>;
+    circuits?.success(circuitKey);
     return { ok: true, configured: true, citations, error: "", evidence: researchSnippets(hits, text, citations),
       ...(typeof record.answer === "string" ? { providerAnswer: record.answer.slice(0, 16_000) } : {}),
       requestId: response.headers.get("x-request-id"), reportedModel: typeof record.model === "string" ? record.model.slice(0, 160) : null,
@@ -368,6 +388,8 @@ export async function performDeepResearch(input: {
   deepTimeoutMs?: number;
   retryQueries?: string[];
   beforeDispatch?: () => Promise<string | null>;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<ResearchResult> {
   const text = queryText(input.query);
   if (!text) return { ok: false, configured: false, citations: [], error: "Write what you want researched." };

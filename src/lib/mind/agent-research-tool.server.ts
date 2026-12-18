@@ -123,6 +123,10 @@ export function createAgentResearchTools(
 
       try {
         let result: ResearchResult;
+        // Search serves the same provider for the whole install, so the pause is
+        // per owner. Configured search and xAI web search keep separate keys.
+        const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+        const circuitKey = "owner:" + ownerId + (configuredSearch ? ":research:configured" : ":research:xai");
         if (deps.search) {
           result = await deps.search({ query, signal, beforeDispatch });
         } else if (configuredSearch) {
@@ -135,7 +139,7 @@ export function createAgentResearchTools(
             strategy: "single_query",
           });
           result = withResearchProvenance(await performSearch({
-            query, endpoint, key, deep: false, signal, beforeDispatch,
+            query, endpoint, key, deep: false, signal, beforeDispatch, circuits: sharedIntegrationCircuits, circuitKey,
           }), route, query);
         } else {
           const { searchWithGrok, SEARCH_MODEL } = await import("./xai-search.ts");
@@ -151,7 +155,7 @@ export function createAgentResearchTools(
             strategy: "single_query",
           });
           const { withResearchProvenance } = await import("./research.ts");
-          result = withResearchProvenance(await searchWithGrok(query, { apiKey, signal, beforeDispatch }), route, query);
+          result = withResearchProvenance(await searchWithGrok(query, { apiKey, signal, beforeDispatch, circuits: sharedIntegrationCircuits, circuitKey }), route, query);
         }
         if (signal.aborted) return { ok: false, text: "Research was interrupted. The provider result was not presented as complete." };
         if (await isHalted(ownerId)) return { ok: false, text: "Emergency stop was enabled while Research was running. The provider result was withheld." };

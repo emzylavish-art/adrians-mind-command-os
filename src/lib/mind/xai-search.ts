@@ -1,6 +1,7 @@
 import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 import { isTimeoutAbort } from "./turn-timeouts.ts";
 import { normalizeCitations, researchSnippets, type ResearchCitation, type ResearchResult, type ResearchAnswer } from "./research.ts";
+import type { CircuitRegistry } from "./integration-resilience.ts";
 
 const RESPONSES_URL = "https://api.x.ai/v1/responses";
 export const SEARCH_MODEL = "grok-4.7";
@@ -177,7 +178,7 @@ async function readBoundedResponseText(response: Response): Promise<string | nul
 
 export async function searchWithGrok(
   query: string,
-  options: { fetchImpl?: typeof fetch; apiKey?: string; signal?: AbortSignal; beforeDispatch?: () => Promise<string | null> } = {},
+  options: { fetchImpl?: typeof fetch; apiKey?: string; signal?: AbortSignal; beforeDispatch?: () => Promise<string | null>; circuits?: CircuitRegistry; circuitKey?: string } = {},
 ): Promise<ResearchResult> {
   const text = query.trim();
   if (!text) return { ok: false, configured: false, citations: [], error: "Write what you want researched." };
@@ -193,6 +194,19 @@ export async function searchWithGrok(
   const fetchImpl = options.fetchImpl ?? fetch;
   const blocked = await options.beforeDispatch?.();
   if (blocked) return { ok: false, configured: true, citations: [], error: blocked };
+  // A search provider that keeps failing is paused until its cooldown; an open
+  // circuit makes no request.
+  const circuits = options.circuits && options.circuitKey ? options.circuits : null;
+  const circuitKey = options.circuitKey ?? "";
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false, configured: true, citations: [],
+        error: "The search provider is paused after repeated upstream failures. Nothing was searched. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+      };
+    }
+  }
   const requestSignal = options.signal
     ? AbortSignal.any([options.signal, AbortSignal.timeout(25_000)])
     : AbortSignal.timeout(25_000);
@@ -212,6 +226,8 @@ export async function searchWithGrok(
       signal: requestSignal,
     });
   } catch (caught) {
+    // A stop requested by the owner is not an outage; a transport failure is.
+    if (!options.signal?.aborted) circuits?.failure(circuitKey, { status: null });
     const error = options.signal?.aborted
       ? (isTimeoutAbort(options.signal, options.signal.reason) ? "Search timed out. No citations were created." : "Research stopped. No citations were created.")
       : isTimeoutAbort(requestSignal, caught) ? "Search timed out. No citations were created." : "The search provider did not answer. No citations were created.";
@@ -232,6 +248,7 @@ export async function searchWithGrok(
     return { ok: false, configured: true, citations: [], error };
   }
   if (!response.ok) {
+    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
     const record = body && typeof body === "object" ? (body as { error?: { message?: unknown } | string }) : {};
     const raw = typeof record.error === "string" ? record.error : typeof record.error?.message === "string" ? record.error.message : "";
     return {
@@ -251,6 +268,7 @@ export async function searchWithGrok(
   const rawUsage = record.usage && typeof record.usage === "object" ? record.usage as Record<string, unknown> : {};
   const token = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
   const usage = { prompt_tokens: token(rawUsage.input_tokens ?? rawUsage.prompt_tokens), completion_tokens: token(rawUsage.output_tokens ?? rawUsage.completion_tokens) };
+  circuits?.success(circuitKey);
   return { ok: true, configured: true, citations, ...evidence, evidence: researchSnippets([], text, citations),
     steps: [{ query: text, ok: true, count: citations.length, status: "succeeded" }],
     reportedModel: typeof record.model === "string" ? record.model.slice(0, 160) : null,

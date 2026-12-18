@@ -63,8 +63,12 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
       throw error;
     }
   };
+  // A search provider that keeps failing is paused per owner until its cooldown;
+  // configured search and xAI web search keep separate keys.
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const circuitKey = "owner:" + owner + (configured ? ":research:configured" : ":research:xai");
   let result: ResearchResult;
-  if (configured) result = await performSearch({ query: input.query, endpoint, key, deep: depth === "deep", retryQueries: input.retryQueries, fetchImpl: governedFetch });
+  if (configured) result = await performSearch({ query: input.query, endpoint, key, deep: depth === "deep", retryQueries: input.retryQueries, fetchImpl: governedFetch, circuits: sharedIntegrationCircuits, circuitKey });
   else if (input.depth === "deep" || (previous?.result.providerIdentity?.strategy === "multi_query" && input.retryQueries)) {
     const queries = planDeepQueries(input.query).filter((query) => !input.retryQueries || input.retryQueries.includes(query));
     const overall = AbortSignal.timeout(45_000);
@@ -72,7 +76,7 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
     const steps: NonNullable<ResearchResult["steps"]> = [];
     for (const query of queries) {
       if (overall.aborted || await haltIsOn(owner)) { steps.push({ query, ok: false, count: 0, status: "unattempted" }); continue; }
-      const one = await searchWithGrok(query, { apiKey: xaiKey!, fetchImpl: governedFetch, signal: overall });
+      const one = await searchWithGrok(query, { apiKey: xaiKey!, fetchImpl: governedFetch, signal: overall, circuits: sharedIntegrationCircuits, circuitKey });
       attempts.push(one); steps.push({ query, ok: one.ok, count: one.citations.length, status: one.ok ? "succeeded" : "failed", ...(one.error ? { error: one.error } : {}) });
     }
     const citations = fairResearchCitations(attempts.map((one) => one.citations));
@@ -82,7 +86,7 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
       providerAnswer: attempts.map((one, index) => one.providerAnswer ? `Search ${index + 1}:\n${one.providerAnswer}` : "").filter(Boolean).join("\n\n").slice(0, 16_000),
       reportedModel: attempts.find((one) => one.reportedModel)?.reportedModel ?? null, requestId: attempts.at(-1)?.requestId ?? null,
     };
-  } else result = await searchWithGrok(input.query, { apiKey: xaiKey!, fetchImpl: governedFetch });
+  } else result = await searchWithGrok(input.query, { apiKey: xaiKey!, fetchImpl: governedFetch, circuits: sharedIntegrationCircuits, circuitKey });
   const route: ResearchRoute = { provider, configurationRevision: revision, endpointOrigin: origin, reportedModel: result.reportedModel ?? null, requestId: result.requestId ?? null };
   result = withResearchProvenance({ ...result, route }, {
     id: provider, label: configured ? "Configured search" : "xAI web search", routeFingerprint: revision,
