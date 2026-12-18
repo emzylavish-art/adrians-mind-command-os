@@ -5,6 +5,10 @@ import {
   type JWTVerifyGetKey,
 } from "jose";
 import { env, isWorkspacePreview } from "../env.server.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../mind/integration-resilience.ts";
+
+/** Process-wide key: the gate JWKS endpoint is shared by every request on the origin. */
+export const GATE_JWKS_CIRCUIT_KEY = "gate-identity:jwks";
 
 export const GATE_IDENTITY_HEADER = "x-grok-identity";
 export const GATE_JWKS_PATH = "/__gate/identity-key";
@@ -35,17 +39,37 @@ export function gateTokenAudience(): string {
   return `app:${env("GROK_PROJECT_ID")}`;
 }
 
-async function defaultJwksFetch(url: string): Promise<GateJwks | null> {
+export async function defaultJwksFetch(
+  url: string,
+  circuits: CircuitRegistry | null = sharedIntegrationCircuits,
+): Promise<GateJwks | null> {
+  // When the breaker is open, fail closed immediately instead of stalling the
+  // request for the full 5 s timeout; cached keys (see below) still verify.
+  if (circuits) {
+    const admitted = circuits.admit(GATE_JWKS_CIRCUIT_KEY);
+    if (!admitted.allowed) return null;
+  }
   try {
     const res = await fetch(url, {
       headers: { accept: "application/json" },
       redirect: "manual",
       signal: AbortSignal.timeout(5_000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) {
+        circuits.failure(GATE_JWKS_CIRCUIT_KEY, { status: res.status });
+      }
+      return null;
+    }
     const body = (await res.json()) as GateJwks;
-    return Array.isArray(body?.keys) ? body : null;
+    if (!Array.isArray(body?.keys)) {
+      circuits?.failure(GATE_JWKS_CIRCUIT_KEY, { status: null });
+      return null;
+    }
+    circuits?.success(GATE_JWKS_CIRCUIT_KEY);
+    return body;
   } catch {
+    circuits?.failure(GATE_JWKS_CIRCUIT_KEY, { status: null });
     return null;
   }
 }

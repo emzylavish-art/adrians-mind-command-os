@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { SignJWT, exportJWK, type JWK } from "jose";
 import {
+  defaultJwksFetch,
+  GATE_JWKS_CIRCUIT_KEY,
   gateIdentityEnabled,
   gateIdentityFromHeaders,
   gateIdentityUserInfo,
@@ -521,5 +523,58 @@ describe("sessionBoundToGateIdentity", () => {
       false,
     );
     assert.equal(sessionBoundToGateIdentity([], "user-1", provider), false);
+  });
+});
+
+describe("gate JWKS circuit breaker", () => {
+  it("fails fast without fetching while the breaker is open, and cached keys still verify", async () => {
+    const { CircuitRegistry } = await import("../mind/integration-resilience.ts");
+    let clock = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const originalFetch = globalThis.fetch;
+    const key = await makeKey("k-cached");
+    const cachedUrl = uniqueUrl();
+    const failingUrl = uniqueUrl();
+    let cachedCalls = 0;
+    let failingCalls = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input) === cachedUrl) {
+        cachedCalls += 1;
+        return new Response(JSON.stringify({ keys: [key.jwk] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      failingCalls += 1;
+      return new Response("down", { status: 503 });
+    }) as typeof fetch;
+    try {
+      // Closed breaker: one healthy fetch primes the module cache for cachedUrl.
+      const getKey = gateKeyResolver(cachedUrl, (url) => defaultJwksFetch(url, circuits));
+      const first = await verifyGateIdentityToken(await signToken(key, { sub: "user-2" }), { issuer: ISSUER, audience: AUDIENCE, getKey });
+      assert.equal(first?.sub, "user-2");
+      assert.equal(cachedCalls, 1);
+      // Two upstream 503s on the other URL open the shared breaker.
+      for (let i = 0; i < 2; i += 1) {
+        assert.equal(await defaultJwksFetch(failingUrl, circuits), null);
+      }
+      assert.equal(circuits.snapshot(GATE_JWKS_CIRCUIT_KEY)?.state, "open");
+      assert.equal(failingCalls, 2);
+      // Open breaker: a request needing the uncached URL fails fast with no fetch at all.
+      assert.equal(await defaultJwksFetch(failingUrl, circuits), null);
+      assert.equal(failingCalls, 2, "no fetch while the breaker is open");
+      // A fresh token for the cached URL still verifies from cache while the breaker is open.
+      const second = await verifyGateIdentityToken(await signToken(key, { sub: "user-3" }), { issuer: ISSUER, audience: AUDIENCE, getKey });
+      assert.equal(second?.sub, "user-3");
+      assert.equal(cachedCalls, 1, "cached key used without a fetch");
+      // After the cooldown one successful fetch closes the breaker again.
+      clock += 6_000;
+      globalThis.fetch = (async () => {
+        failingCalls += 1;
+        return new Response(JSON.stringify({ keys: [key.jwk] }), { status: 200, headers: { "content-type": "application/json" } });
+      }) as typeof fetch;
+      const recovered = await defaultJwksFetch(failingUrl, circuits);
+      assert.ok(recovered && recovered.keys.length === 1);
+      assert.equal(circuits.snapshot(GATE_JWKS_CIRCUIT_KEY)?.state, "closed");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
