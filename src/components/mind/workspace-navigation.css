@@ -130,3 +130,9 @@
 .workspace-shortcuts-inline{flex:0 0 auto;max-height:32vh;overflow-y:auto;scrollbar-width:thin}
 .workspace-shortcuts-inline button{display:flex;width:100%;height:auto;min-height:40px}
 #workspace-sidebar[data-collapsed=true] .workspace-shortcuts-inline button{display:grid;width:44px;height:44px;min-height:44px}
+
+
+/* The primary sidebar already contains the full scrollable route list.
+   Hide the duplicate pinned-shortcut block so it cannot consume the footer,
+   cover the real navigation, or push Settings out of view. */
+#workspace-sidebar .workspace-shortcuts-inline { display: none !important; }
