@@ -1,4 +1,5 @@
 import { parseProviderText } from "./provider-call.ts";
+import type { CircuitRegistry } from "./integration-resilience.ts";
 
 export type ImageAnalysis = { ok: boolean; analyzed: boolean; provider: "openai" | null; text: string; error: string };
 
@@ -27,10 +28,21 @@ export function validateImageAnalysis(input: ImageAnalysisInput): { ok: true; mi
   return { ok: true, mime };
 }
 
-export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLike }): Promise<ImageAnalysis> {
+export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLike; circuits?: CircuitRegistry; circuitKey?: string }): Promise<ImageAnalysis> {
   const prepared = validateImageAnalysis(input);
   if (!prepared.ok) return prepared;
   const { mime } = prepared;
+  const circuits = input.circuits && input.circuitKey ? input.circuits : null;
+  const circuitKey = input.circuitKey ?? "";
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false, analyzed: false, provider: "openai", text: "",
+        error: "Vision is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+      };
+    }
+  }
   let response: Awaited<ReturnType<FetchLike>>;
   try {
     response = await input.fetch("https://api.openai.com/v1/chat/completions", {
@@ -42,10 +54,15 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
       }),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return { ok: false, analyzed: false, provider: "openai", text: "", error: "The vision provider could not be reached. Nothing was invented." };
   }
-  if (!response.ok) return { ok: false, analyzed: false, provider: "openai", text: "", error: `Vision returned ${response.status}. Nothing was invented.` };
+  if (!response.ok) {
+    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+    return { ok: false, analyzed: false, provider: "openai", text: "", error: `Vision returned ${response.status}. Nothing was invented.` };
+  }
   const text = parseProviderText("openai", await response.text()).slice(0, 2000);
   if (!text.trim()) return { ok: false, analyzed: false, provider: "openai", text: "", error: "Vision returned an empty reply. Nothing was invented." };
+  circuits?.success(circuitKey);
   return { ok: true, analyzed: true, provider: "openai", text, error: "" };
 }

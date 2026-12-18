@@ -14,9 +14,12 @@ export async function runOwnerImageAnalysis(ownerId: string, request: ImageReque
   const prepared = validateImageAnalysis(input);
   if (!prepared.ok) return { ...prepared, operationId, dispatched: false as const };
   const dispatch = rpcDispatchContext({ operationId, taskId: request.taskId || operationId, projectId: request.projectId, provider: "openai", model: IMAGE_ANALYSIS_MODEL, textOnly: false }, { name: request.name, bytes: request.bytes, imageBase64: request.imageBase64 });
+  // Vision is stateless per call; a failing OpenAI vision endpoint is paused per owner.
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const circuitKey = "owner:" + ownerId + ":vision:image";
   const result = await runOwnerProviderRequest(ownerId, dispatch, async () => {
     if (await deps.isHalted(ownerId)) return { ...notSent("Emergency stop changed before image dispatch. No image was sent."), retryable: false as const };
-    return analyzeImage({ ...input, fetch: deps.fetch });
+    return analyzeImage({ ...input, fetch: deps.fetch, circuits: sharedIntegrationCircuits, circuitKey });
   }, deps.dispatch);
   return { analyzed: false, provider: null, text: "", ...result };
 }
