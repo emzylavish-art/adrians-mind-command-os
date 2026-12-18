@@ -10,8 +10,8 @@
     "Non-quiet environments retain their original point counts, uniform colors, sizes, opacity, and radius behavior exactly; Graph-off rendering remains untouched.",
     "All targeted suites, lint, production build, HUD/dashboard browser regressions, and axe pass before push."
   ],
-  "state": "VERIFIED — READY TO COMMIT/PUSH",
-  "nextAction": "Commit the verified v22 helper/test refactor on dashboard/evolution-5h, push to origin, confirm the remote SHA, then resume hardware render-budget benchmarking without tuning from SwiftShader data.",
+  "state": "PUSHED — V22 VERIFIED; PHYSICAL-GPU PERFORMANCE BASELINE PENDING",
+  "nextAction": "Run a matched render-budget comparison on a physical GPU or dedicated-GPU runner against baseline 2332; do not tune from SwiftShader data.",
   "implementation": {
     "summary": "Verified v22 iteration retains the v21 visual settings: quiet backdrop intensity 0.12; 620 near/140 far stars; deterministic 16-color palette; 14% upward bias; 60% upper-arc and 10% lower-right warm sampling (1.58π–1.80π); near/far size scales 5.5/2.2; point opacity 0.60; deterministic additive halos (3.8/0.35); and 600-unit center haze at opacity 0.17, y offset 130, depth −210. Added pure cosmosNearPointAngle(regionSample, angleSample, quietCosmos) to map seeded rolls into bounded upper, lower-right, and uniform bands, with boundary/clamp unit coverage. The scene calls the helper without changing PRNG consumption (two draws in quiet mode, one in non-quiet mode). Non-quiet counts (300/180), colors, sizes/opacities, radii, and placement remain unchanged. Overlay-free v21/v22 captures are visually stable.",
     "files": [
@@ -32,7 +32,7 @@
     "The v22 staged APEX guard passed for the four declared engineering files plus this record; git diff --cached --check and final scoped staged-diff review were clean.",
     "Code change commit 0e0f8b770723e48a7984784034c55c46c797f493 and checkpoint record commit 501d176bcfe5a355232ad817c03ad93c2a0c144e were pushed to origin/dashboard/evolution-5h; git ls-remote confirmed 501d176 matched the remote and the tree was clean before this follow-up note. No production deploy occurred.",
     "Exploratory render-budget smoke: current v21 at 576x1024 in headless Chromium/SwiftShader yielded 13 requestAnimationFrame callbacks over about 1.0 second (~11.1 fps), which is not representative of physical GPU performance. A matched baseline profile did not complete: baseline canvas readiness timed out at 390px, and a later isolated build hung after Nitro; its child processes and temporary worktree were cleaned. No performance change is justified from this noisy, incomplete measurement.",
-    "The v22 helper/test refactor passed targeted, lint, build, HUD/dashboard, axe, and visual checks. The four scoped TypeScript changes and this record are staged; no merge, PR, or deployment is part of this task."
+    "The v22 helper/test refactor passed targeted, lint, build, HUD/dashboard, axe, and visual checks. Code commit dab0711d874d373afcf47470a7ac48b9b648ea7d was pushed to origin/dashboard/evolution-5h; git ls-remote matched that SHA and the worktree was clean. No merge, PR, or deployment occurred."
   ],
   "risks": "The reference frames include UI/text overlays, so pixel metrics are diagnostic and not exact parity proof. Render budget remains unverified on physical GPUs; the available SwiftShader smoke was noisy and a matched baseline comparison is pending. No model-selection or agent-launch control was exposed; no agents were launched, no model identity was disclosed, and no ten-hour execution is claimed. No merge, PR, or deployment is authorized."
 }
