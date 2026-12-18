@@ -569,3 +569,18 @@ describe("github skill source circuit evidence", () => {
     assert.equal(elapsed.capabilities.some((item) => item.id === "github:skill-source"), false);
   });
 });
+
+describe("paperclip bridge circuit evidence", () => {
+  it("only claims a paused paperclip surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "paperclip:snapshot"), false);
+    const paused = report({ integrationCircuits: { "paperclip:snapshot": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "paperclip:snapshot")!;
+    assert.equal(cap.kind, "paperclip-bridge");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "paperclip:snapshot")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "paperclip:snapshot": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "paperclip:snapshot"), false);
+  });
+});

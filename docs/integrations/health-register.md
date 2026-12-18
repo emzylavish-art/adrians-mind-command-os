@@ -88,3 +88,4 @@ The GitHub repository watch (`github-repository-watch.server.ts`) reads the `x-r
 - `vision:analysis` and `nuance:live` are surfaced as paused capabilities (`blockedReason: "circuit_open"`, kinds `vision` and `nuance`) only while their owner-scoped breakers are open and unexpired. Vision aggregates `vision:image` and `vision:screenshot`; nuance reads `nuance:session`. By default the register reports neither row.
 
 - `github:skill-source` is surfaced as a paused capability (`blockedReason: "circuit_open"`, kind `github-watch`) only while the process-wide GitHub skill-source breaker (`github:skill-source`) is open and unexpired; no row is reported by default.
+- `paperclip:snapshot` (kind `paperclip-bridge`) is catalogued as the owner-bound Paperclip read-only bridge; it is surfaced as a paused capability (`blockedReason: "circuit_open"`) only while its breaker is open and unexpired.

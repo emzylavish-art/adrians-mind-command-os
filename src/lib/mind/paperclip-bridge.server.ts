@@ -14,6 +14,9 @@ import {
   resolveAndPinMcpHostname,
   type ResolvePinResult,
 } from "./mcp/http-dns-pin.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+
+export const PAPERCLIP_CIRCUIT_KEY = "paperclip:snapshot";
 
 export type PaperclipAgentPublic = {
   id: string; name: string; role: string; status: string;
@@ -86,10 +89,18 @@ async function getJson(
 
 export async function getPaperclipSnapshot(
   env: Record<string, string | undefined> = process.env,
-  deps: { pin?: PinFn; request?: RequestFn } = {},
+  deps: { pin?: PinFn; request?: RequestFn; circuits?: CircuitRegistry | null } = {},
 ): Promise<PaperclipSnapshot> {
   const config = paperclipConfig(env);
   if (!config) return fail("not_configured", NO_AGENT_RUNTIME);
+  // Injected request without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = deps.circuits === undefined
+    ? (deps.request ? null : sharedIntegrationCircuits)
+    : deps.circuits;
+  const admitted = circuits ? circuits.admit(PAPERCLIP_CIRCUIT_KEY) : null;
+  if (admitted && !admitted.allowed) {
+    return fail("unavailable", "Paperclip status checks are paused after repeated upstream failures. No agents were queried. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
+  }
   const pinFn = deps.pin ?? resolveAndPinMcpHostname;
   const requestFn: RequestFn = deps.request ?? ((url, ip, host, init) => pinnedHttpFetch(url, ip, host, init));
   const pinned = await pinFn(config.base.hostname);
@@ -99,6 +110,10 @@ export async function getPaperclipSnapshot(
   const health = await getJson(new URL("/api/health", root), config, pinned.pinnedAddress, pinned.hostname, requestFn);
   if (!health.ok || !health.value || typeof health.value !== "object" ||
       (health.value as { status?: unknown }).status !== "ok") {
+    const upstream = !health.ok ? health.status : 0;
+    if (circuits && (upstream === 0 || upstream === 429 || upstream >= 500 || upstream === 408)) {
+      circuits.failure(PAPERCLIP_CIRCUIT_KEY, { status: upstream || null });
+    }
     return fail("unavailable", "Paperclip health check failed. No agents were marked as live.");
   }
   const company = encodeURIComponent(config.companyId);
@@ -106,6 +121,10 @@ export async function getPaperclipSnapshot(
   const runsResult = await getJson(new URL("/api/companies/" + company + "/heartbeat-runs?summary=true&limit=25", root), config, pinned.pinnedAddress, pinned.hostname, requestFn);
   if (!agentsResult.ok || !runsResult.ok ||
       !Array.isArray(agentsResult.value) || !Array.isArray(runsResult.value)) {
+    const bad = !agentsResult.ok ? agentsResult.status : (!runsResult.ok ? runsResult.status : 0);
+    if (circuits && (bad === 0 || bad === 429 || bad >= 500 || bad === 408)) {
+      circuits.failure(PAPERCLIP_CIRCUIT_KEY, { status: bad || null });
+    }
     return fail("unavailable", "Paperclip agent or heartbeat access was refused or returned invalid data.");
   }
   const agents: PaperclipAgentPublic[] = agentsResult.value
@@ -129,6 +148,7 @@ export async function getPaperclipSnapshot(
       startedAt: typeof raw.startedAt === "string" ? raw.startedAt.slice(0, 40) : null,
       finishedAt: typeof raw.finishedAt === "string" ? raw.finishedAt.slice(0, 40) : null,
     }));
+  circuits?.success(PAPERCLIP_CIRCUIT_KEY);
   return {
     state: "connected",
     message: "Paperclip API verified. Agent and heartbeat records were retrieved from the configured company.",

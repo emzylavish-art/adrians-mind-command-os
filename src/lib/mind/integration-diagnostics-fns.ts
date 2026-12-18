@@ -113,6 +113,12 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["github:repository-watch"] = { state: "open", openUntil: watchCircuit.openUntil };
     }
 
+    // Paperclip status uses a single owner-bound bridge with one process-wide breaker.
+    const paperclipCircuit = sharedIntegrationCircuits.snapshot("paperclip:snapshot");
+    if (paperclipCircuit && paperclipCircuit.state === "open") {
+      integrationCircuits["paperclip:snapshot"] = { state: "open", openUntil: paperclipCircuit.openUntil };
+    }
+
     // GitHub skill-source checks use one process-wide breaker (no owner namespace).
     const skillCircuit = sharedIntegrationCircuits.snapshot("github:skill-source");
     if (skillCircuit && skillCircuit.state === "open") {

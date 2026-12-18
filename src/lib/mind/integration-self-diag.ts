@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -416,6 +416,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "github:repository-watch",
         label: "GitHub repository watch",
         kind: "github-watch",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const paperclipCircuit = input.integrationCircuits?.["paperclip:snapshot"];
+    const paperclipPaused = Boolean(paperclipCircuit && paperclipCircuit.state === "open"
+      && (!paperclipCircuit.openUntil || !Number.isFinite(Date.parse(paperclipCircuit.openUntil)) || Date.parse(paperclipCircuit.openUntil) > now));
+    if (paperclipPaused) {
+      evidence["paperclip:snapshot"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Paperclip status checks are paused after repeated upstream failures; next explicit attempt after " + String(paperclipCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "paperclip:snapshot",
+        label: "Paperclip bridge",
+        kind: "paperclip-bridge",
         usable: false,
         blockedReason: "circuit_open",
         health: null,
