@@ -22,11 +22,12 @@
     ]
   },
   "verification": [
-    "Initial GitHub Agent team and REA workflow ran 175 team tests and found one error in the new private-DNS test fixture: the test accidentally mocked the transport it intended to exercise.",
-    "Corrected the fixture so the real pinned transport performs mocked DNS resolution and verifies that socket connection is never attempted for a loopback answer.",
-    "GitHub Actions APEX engineering gate initially blocked because the task record was not in the changed-path set; this record is now refreshed in the current head commit and declares the exact three engineering files in the PR diff.",
-    "Focused team Python suite must be rerun against the corrected head; no green result is claimed yet.",
-    "Analysis-only Python AST and IP-address policy probes passed; they are not substitutes for the repository test suite."
+    "GitHub Actions Agent team and REA workflow on commit 20a90610f79073395462976595031c0add251d9f: python -m unittest discover -s team -p 'test_*.py' -> 175 tests, OK.",
+    "The same workflow passed manifest/config JSON validation, Windows bootstrap metadata validation, policy tests (6), Notion controller tests (6), REA tests (3), security review tests (3), and offline knowledge tests (3).",
+    "The same workflow passed registry/team manifest validation, REA CLI smoke test, router CLI smoke test, shared JSON runner REA and security-review smoke tests, MCP initialize/tools-list smoke test, health-tool smoke test, and hosted MCP Docker image build.",
+    "GitHub Actions APEX engineering gate on commit 20a90610f79073395462976595031c0add251d9f -> task record exact-scope validation passed; APEX skill check passed; APEX gate tests passed.",
+    "An earlier test run identified a faulty mock in the private-DNS regression; the fixture was corrected and the subsequent 175-test team suite passed.",
+    "No local live endpoint test was performed; no remote MCP endpoint is enabled in the committed starter configuration. No merge, deployment, or production change was performed."
   ],
-  "risks": "PR #141 is draft and unmerged. No PR-triggered CI result has yet been confirmed for the final head. Private/internal MCP endpoints are deliberately blocked; supporting them would require a separate explicit gateway trust boundary. GitHub OAuth compromise recommendations remain operational hygiene, not evidence that this repository or the user's account was compromised."
+  "risks": "PR #141 remains draft and unmerged. Private/internal MCP endpoints are deliberately blocked; supporting them requires a separately reviewed gateway trust boundary. The GitHub OAuth supply-chain incident is operational threat intelligence, not evidence of compromise of this repository. Live remote endpoint behavior remains untested because no endpoint is configured."
 }
