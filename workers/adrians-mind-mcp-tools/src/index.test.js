@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { budgetDecision, handleRequest, pkceChallenge, publicStatus } from "./index.js";
+import { budgetDecision as productionBudgetDecision } from "../../adrians-mind-mcp/bundle/index.js";
 
 const ORIGIN = "https://adrians-mind-mcp-test.operation-beat-magnus.workers.dev";
 const TEAM = "adriansmind.cloudflareaccess.com";
@@ -493,6 +494,18 @@ describe("adrians-mind-mcp-test oauth edge", () => {
     assert.equal(decision.app_cap, "bounded");
     assert.equal(decision.owner_override, true);
     assert.equal(decision.limit_usd, 500);
+  });
+
+
+  it("production Worker bundle cannot bypass the app cap with owner override", () => {
+    const decision = productionBudgetDecision({
+      MIND_COMMAND_BUDGET_LIMIT_USD: "500",
+      MIND_COMMAND_BUDGET_SPENT_USD: "500",
+      MIND_COMMAND_BUDGET_OWNER_OVERRIDE: "1",
+    });
+    assert.equal(decision.paused, true);
+    assert.equal(decision.cap_enforced, true);
+    assert.equal(decision.app_cap, "bounded");
   });
 
   it("refuses a non-OpenAI base URL and leaves missing usage unknown", async () => {
