@@ -5,12 +5,15 @@ Only named HTTPS endpoints from team/remote_mcp.json may be contacted.
 Bearer tokens are read from environment variables and never returned or logged.
 """
 import hashlib
+import http.client
+import ssl
 import json
 import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from pinned_https import PinnedRequestError, pinned_https_post
 from pathlib import Path
 
 from json_bounds import validate_json_depth
@@ -167,21 +170,17 @@ def _post(url, token, payload, timeout=30, expected_id=None):
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        # Redirects are rejected: even HTTPS-to-HTTPS redirects can move a bearer
-        # credential to a different authority. Configure the final MCP URL instead.
-        opener = urllib.request.build_opener(_NoRedirect())
-        with opener.open(request, timeout=timeout) as response:
-            raw = response.read(MAX_RESPONSE + 1)
-            if len(raw) > MAX_RESPONSE:
-                raise RemoteMCPError("Remote MCP response exceeded the 2 MB limit.")
-            if response.status not in (200, 202):
-                raise RemoteMCPError(f"Remote MCP returned HTTP {response.status}.")
-    except urllib.error.HTTPError as exc:
-        # Never include request headers or response bodies that could contain secrets.
-        raise RemoteMCPError(f"Remote MCP returned HTTP {exc.code}.") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        # Resolve once, reject every non-public DNS answer, and pin the TCP
+        # socket while retaining hostname TLS verification. Redirects are not followed.
+        status, raw = pinned_https_post(url, headers, body, timeout)
+        if len(raw) > MAX_RESPONSE:
+            raise RemoteMCPError("Remote MCP response exceeded the 2 MB limit.")
+        if status not in (200, 202):
+            raise RemoteMCPError(f"Remote MCP returned HTTP {status}.")
+    except PinnedRequestError as exc:
+        raise RemoteMCPError(f"Remote MCP request blocked: {exc}.") from None
+    except (OSError, TimeoutError, ssl.SSLError, http.client.HTTPException) as exc:
         raise RemoteMCPError(f"Remote MCP request failed: {type(exc).__name__}.") from None
     if not raw:
         return None
@@ -204,7 +203,6 @@ def _post(url, token, payload, timeout=30, expected_id=None):
             raise RemoteMCPError("Remote MCP returned a malformed JSON-RPC error.")
         raise RemoteMCPError(f"Remote MCP JSON-RPC error: {err['code']} {err['message'][:300]}")
     return message.get("result")
-
 
 def _rpc(url, token, method, params=None, request_id=1, timeout=30):
     return _post(url, token, {
