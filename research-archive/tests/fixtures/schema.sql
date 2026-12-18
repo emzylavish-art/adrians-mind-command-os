@@ -8,6 +8,8 @@ create table public.research_runs (
   report_title text not null,
   full_report text not null,
   source_system text not null,
+  run_started_at timestamptz,
+  run_completed_at timestamptz,
   created_at timestamptz not null default now(),
   metadata jsonb not null default '{}'::jsonb
 );
@@ -63,8 +65,8 @@ alter table public.research_findings enable row level security;
 alter table public.research_artifacts enable row level security;
 alter table public.implementation_tasks enable row level security;
 
-insert into public.research_runs (lane, report_title, full_report, source_system)
-values ('fixture', 'Append-only test fixture', 'fixture report', 'github-actions');
+insert into public.research_runs (lane, report_title, full_report, source_system, run_started_at, run_completed_at)
+values ('fixture', 'Append-only test fixture', 'fixture report', 'github-actions', now(), now());
 insert into public.research_findings (stable_key, lane, title, description)
 values ('FIXTURE-001', 'fixture', 'Append-only test fixture', 'fixture finding');
 insert into public.research_artifacts (artifact_type, title, content, source_uri)
