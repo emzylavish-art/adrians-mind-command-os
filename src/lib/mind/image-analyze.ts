@@ -60,7 +60,7 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
     return { ok: false, analyzed: false, provider: "openai", text: "", error: "The vision provider could not be reached. Nothing was invented." };
   }
   if (!response.ok) {
-    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
     return { ok: false, analyzed: false, provider: "openai", text: "", error: `Vision returned ${response.status}. Nothing was invented.` };
   }
   const text = parseProviderText("openai", await response.text()).slice(0, 2000);

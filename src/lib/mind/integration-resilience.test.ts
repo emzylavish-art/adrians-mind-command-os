@@ -309,3 +309,22 @@ describe("429 Retry-After reaches the breaker from every gated adapter", () => {
     assert.deepEqual(missing, [], "adapters that dropped Retry-After on 429: " + missing.join(", "));
   });
 });
+
+describe("408 Request Timeout counts toward every gated breaker", () => {
+  const files = [
+    "adrian-pc.server.ts", "connectors/token-refresh.ts", "fleet-gmail.ts", "mcp/tools.ts",
+    "media/video-poll.ts", "image-analyze.ts", "nuance-live.ts", "native-connector-read.server.ts",
+    "research.ts", "voice/client-secret.ts", "nuance-live.server.ts", "pc-vision.server.ts",
+    "xai-search.ts",
+  ];
+  it("each adapter treats 408 like an upstream timeout rather than a client error", async () => {
+    const { readFileSync } = await import("node:fs");
+    const missing: string[] = [];
+    for (const file of files) {
+      const source = readFileSync(new URL("./" + file, import.meta.url), "utf8");
+      const statusCheck = /(?:===|==) 429 [^;\n]*(?:===|==) 408/;
+      if (!statusCheck.test(source)) missing.push(file);
+    }
+    assert.deepEqual(missing, [], "adapters that do not count 408: " + missing.join(", "));
+  });
+});

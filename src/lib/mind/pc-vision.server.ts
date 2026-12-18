@@ -19,7 +19,7 @@ export function ownerScreenshotReader(owner: string) {
     const result = await externalResourceCall({ owner, provider: "xai-vision", unknownTokens: true, model }, async () => {
       const response = await fetch("https://api.x.ai/v1/responses", { method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000), headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ model, max_output_tokens: 1024, input: [{ role: "user", content: [{ type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}` }, { type: "input_text", text: "Describe only what is visible in this screenshot. Do not guess hidden content." }] }] }) });
       if (!response.ok) {
-        if (response.status === 429 || response.status >= 500) sharedIntegrationCircuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+        if (response.status === 429 || response.status >= 500 || response.status === 408) sharedIntegrationCircuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
         return { ok: false, error: `The selected vision model returned HTTP ${response.status}. No fallback model was called.` };
       }
       const payload = await response.json() as { model?: string; output?: { content?: { text?: string }[] }[] };

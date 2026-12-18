@@ -68,7 +68,7 @@ export async function mintRealtimeClientSecret(input: {
     return { ok: false, error: "Voice secret service did not answer in time." };
   }
   if (!response.ok) {
-    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+    if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
     return { ok: false, error: formatClientSecretHttpError(response.status) };
   }
   let payload: { value?: string; expires_at?: number };

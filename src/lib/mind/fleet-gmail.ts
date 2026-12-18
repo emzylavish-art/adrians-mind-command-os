@@ -45,7 +45,7 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
   try {
     const profileResponse = await get("profile");
     if (!profileResponse.ok) {
-      if (profileResponse.status === 429 || profileResponse.status >= 500) circuits?.failure(circuitKey, { status: profileResponse.status, retryAfterHeader: profileResponse.status === 429 ? profileResponse.headers?.get("retry-after") ?? null : null });
+      if (profileResponse.status === 429 || profileResponse.status >= 500 || profileResponse.status === 408) circuits?.failure(circuitKey, { status: profileResponse.status, retryAfterHeader: profileResponse.status === 429 ? profileResponse.headers?.get("retry-after") ?? null : null });
       return { ok: false, error: "Gmail could not verify this account. Check its connection and permissions; nothing was sent.", outcome: "not_sent" };
     }
     const profile = await boundedJson(profileResponse);
@@ -55,7 +55,7 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     try {
       const response = await get(`messages?maxResults=10&q=${encodeURIComponent(request.goal)}`);
       if (!response.ok) {
-        if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+        if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
         return { ok: false, error: `Gmail rejected the read (HTTP ${response.status}). Check this account's permissions.`, outcome: "rejected" };
       }
       const listing = await boundedJson(response);
@@ -84,7 +84,7 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     if (!response.ok) {
       // A 429 means nothing was accepted, so it counts; a 5xx after send has an
       // unknown outcome and must not be treated as proof the endpoint is down.
-      if (response.status === 429) circuits?.failure(circuitKey, { status: response.status });
+      if (response.status === 429) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.headers?.get("retry-after") ?? null });
       return { ok: false, error: response.status >= 500 ? "Gmail returned a server error after send. The outcome is unknown; check Sent before any replacement." : `Gmail rejected the send (HTTP ${response.status}). Nothing was reported as sent.`, outcome: response.status >= 500 ? "unknown" : "rejected" };
     }
     const receipt = await boundedJson(response);
