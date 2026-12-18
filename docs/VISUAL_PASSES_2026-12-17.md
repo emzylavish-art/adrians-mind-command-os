@@ -65,3 +65,15 @@ The 11 Nov claims below were re-probed on 17 Dec and no longer reproduce;
 do not re-open them: sidebar label truncation, short-viewport account
 collision, duplicate nav icons, empty-state illustration ratio, auth frost
 ghosts, light-theme contrast on Explore/Research/Personas/Memory.
+
+## Audit #5 (2026-12-17, run visual-audit-5-c52caea4) — triaged
+
+- 240 states, 0 failures, 32 blocking, releaseEligible false — all 32 are Account 2 (smallTargets 122 = dashboard/nexus/3d, aria-prohibited 16, color-contrast 4, label-content-name-mismatch 8). Trail: 224 → 86 → 35 → 32 → 32.
+- blockedRequests 328 all cross-origin sandbox blocks (fonts.googleapis.com, fleet-control.workers.dev) — environment, not product.
+
+## Cycle log (post-audit-5, commits b8e685f + c4dc2a1)
+
+- **MCP saved-list 500** (bug hunt): GET /api/mind/mcp/servers?view=saved threw NO_DB → mcpPublicException → 500 on every install without DATABASE_URL. Fixed: honest empty list when db is null; health keeps 503, writes keep throwing. Test mcp-saved-no-db.test.ts (3 cases, vm-transpile harness). Verified: curl 500→200, browser Plugins 0 bad responses.
+- **Surface-switch mid-glyph cut at ≤430px**: 84px cap + mark + ▾ clipped 'Connected'. Mark/caret now drop inside the cap; title span ellipsizes. Verified live 375px.
+- **ModelTierChip**: truncating span carries title={label} (label like 'Auto→Fast · grok-4.20-0309-non-reasoning' exceeds 14rem); button keeps title={reasonText}. Source-contract test added.
+- **Cleared as non-defects**: 'Build model' input 'collapse' = closed-<details> measurement artifact (row wraps fine at 320px, input 160px); min-w-40 emits no min-width in this Tailwind (both provider inputs compute 0px); mobile nav 'not-in-aside' = hidden a11y tree (drawer flow required); tablet 768px overflow sweep clean.
