@@ -32,6 +32,10 @@ begin
   exception when sqlstate '55000' then hit := true; end;
   if not hit then raise exception 'artifact truncation was not blocked'; end if;
   hit := false;
+  begin update public.implementation_tasks set title = title || ' mutation-probe' where id = tid;
+  exception when sqlstate '55000' then hit := true; end;
+  if not hit then raise exception 'task title mutation was not blocked'; end if;
+  hit := false;
   begin delete from public.implementation_tasks where id = tid;
   exception when sqlstate '55000' then hit := true; end;
   if not hit then raise exception 'implementation task deletion was not blocked'; end if;
