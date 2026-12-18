@@ -27,7 +27,8 @@
       "research-archive/tests/findings_append_only_guardrails.sql",
       "research-archive/tests/fixtures/schema.sql",
       "research-archive/tests/rls_deny_policies.sql",
-      "scripts/social-panel-save-contract.test.mjs"
+      "scripts/social-panel-save-contract.test.mjs",
+      "research-archive/migrations/20261218015000_correct_append_only_trigger_function.sql"
     ]
   },
   "verification": [
@@ -39,7 +40,8 @@
     "Verify all GitHub Actions references in the new archive SQL workflow are pinned to immutable commit SHAs.",
     "Dedicated research archive migration 20261218040000 adds task identity/delete/truncate guards; direct fault-injection verified denied task title mutation, DELETE and TRUNCATE, while status/verification no-op updates remain allowed.",
     "The dedicated research project migrations were applied directly through the Supabase database connector in this session; the GitHub PR CI uses an isolated PostgreSQL 16 fixture and does not mutate the connected project.",
-    "Apply the dedicated 20261218040000_implementation_tasks_append_only.sql migration after findings guardrails and rerun all SQL regression contracts."
+    "Apply the dedicated 20261218040000_implementation_tasks_append_only.sql migration after findings guardrails and rerun all SQL regression contracts.",
+    "The initial append-only migration and its corrective function migration are both represented in source and replayed in the isolated PostgreSQL workflow, matching the connected archive migration history."
   ],
   "risks": "The SQL migrations are source-only candidates. Their behavior remains unverified until executed against a disposable Supabase/PostgreSQL branch. The connected research archive has not been changed by this PR."
 }
