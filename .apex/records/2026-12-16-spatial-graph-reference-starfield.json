@@ -10,8 +10,8 @@
     "Non-quiet environments retain their original point counts, uniform colors, sizes, opacity, and radius behavior exactly; Graph-off rendering remains untouched.",
     "All targeted suites, lint, production build, HUD/dashboard browser regressions, and axe pass before push."
   ],
-  "state": "VERIFIED — READY TO COMMIT/PUSH",
-  "nextAction": "Commit the verified staged change set on dashboard/evolution-5h, push to origin, and verify the remote SHA; then identify the next scoped Spatial Cosmos improvement.",
+  "state": "PUSHED — VERIFIED; NEXT SCOPED INVESTIGATION READY",
+  "nextAction": "Investigate a reproducible browser-side render-budget check for quiet Cosmos at mobile and desktop sizes; compare against the prior baseline and change rendering only if measurements show a real regression.",
   "implementation": {
     "summary": "Verified v21 iteration: quiet backdrop intensity 0.12; 620 near/140 far stars; a deterministic 16-color angular palette (mint/green above, cyan/blue left, amber/orange/pink in a restrained lower-right band, violet/pink right); 14% near-star upward bias; 60% upper-arc sampling plus 10% lower-right warm sampling (angle 1.58π through 1.80π; remainder uniform); base near size scale 5.5 with far-size scale 2.2; additive radial halos on a deterministic subset, selected more often in both the upper green and lower-right warm arcs, size scale 3.8 and opacity scale 0.35; near-point opacity 0.60; a 600-unit center haze at opacity 0.17 shifted upward 130 units; and a 1.65 inward radius exponent. Non-quiet counts (300/180), uniform colors, sizes/opacities, linear radii, and unbiased position path remain unchanged. Style and wiring assertions cover palette, angular bias, halos, sizing, and quiet-only behavior. The fresh overlay-free comparison confirms a dominant mint/green upper cluster, blue/violet flank, and restrained warm lower-right accents rather than a broad amber lower bowl.",
     "files": [
@@ -28,7 +28,8 @@
     "Visual review against t001.5 and t000.2 confirms a dense green/teal upper cluster, restrained blue/violet flanks, and a localized warm lower-right accent. Diagnostic 576-crop metrics for v21 (nonblack>8 34903; bright>30 10952; saturated>30 & saturation>15 10717; strong>80 & saturation>25 1283; green 3781; blue 3983; warm 308) are not parity evidence because the reference crops contain text/UI overlays and unequal composition.",
     "HUD browser suite passed 55/55, including zero axe violations with HUD, Graph-off base-label restoration, phone hit targets, picker fit, swipe morph, and no runtime errors.",
     "Dashboard browser regression passed 21/21 across desktop/tablet/mobile; axe reported zero violations, no horizontal overflow, and no page/console errors.",
-    "Staged APEX guard passed for the four declared engineering files; staged diff reviewed and git diff --cached --check is clean. No commit or push had been made at the time of verification."
+    "Staged APEX guard passed for the four declared engineering files; staged diff reviewed and git diff --cached --check was clean.",
+    "Code change commit 0e0f8b770723e48a7984784034c55c46c797f493 was pushed to origin/dashboard/evolution-5h; git ls-remote confirmed the remote SHA matches, and the working tree was clean. A follow-up render-budget investigation is queued; no production deploy occurred."
   ],
   "risks": "The reference frames include UI/text overlays, so pixel metrics are diagnostic and not exact parity proof. Point rendering has not been checked on physical devices or production. No model-selection or agent-launch control was exposed; no agents were launched, no model identity was disclosed, and no ten-hour execution is claimed. No merge, PR, or deployment is authorized."
 }
