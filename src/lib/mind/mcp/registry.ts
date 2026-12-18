@@ -596,11 +596,15 @@ export async function listRegistryTools(
 async function callBuiltin(
   name: string,
   args: Record<string, unknown>,
-  deps: { getSql: () => Promise<SqlLike>; ownerId?: string },
+  deps: { getSql: () => Promise<SqlLike>; ownerId?: string; circuits?: import("../integration-resilience.ts").CircuitRegistry; circuitKey?: string },
 ): Promise<ToolResult> {
   switch (name as BuiltinToolName) {
     case "notion_read_page":
-      return notionReadPage({ pageIdOrUrl: String(args.page_id ?? args.pageIdOrUrl ?? args.url ?? ""), ownerId: deps.ownerId });
+      return notionReadPage({
+        pageIdOrUrl: String(args.page_id ?? args.pageIdOrUrl ?? args.url ?? ""),
+        ownerId: deps.ownerId,
+        ...(deps.circuits ? { circuits: deps.circuits, circuitKey: deps.circuitKey } : {}),
+      });
     case "notion_append_section":
       return notionAppendSection({
         pageIdOrUrl: String(args.page_id ?? args.pageIdOrUrl ?? args.url ?? ""),
@@ -660,7 +664,14 @@ export async function callRegistryTool(input: {
   }
   const args = input.args && typeof input.args === "object" ? input.args : {};
   if (server.kind === "builtin") {
-    const result = await callBuiltin(input.tool, args, { getSql: input.getSql, ownerId: input.userId });
+    const injectedBuiltin = Boolean(input.fetch);
+    const builtinCircuits = input.circuits ?? (injectedBuiltin ? undefined : (await import("../integration-resilience.ts")).sharedIntegrationCircuits);
+    const builtinKey = input.circuitKey ?? "owner:" + input.userId + ":oauth:notion";
+    const result = await callBuiltin(input.tool, args, {
+      getSql: input.getSql,
+      ownerId: input.userId,
+      ...(builtinCircuits ? { circuits: builtinCircuits, circuitKey: builtinKey } : {}),
+    });
     return {
       status: result.status,
       ok: result.ok,
