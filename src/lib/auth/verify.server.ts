@@ -1,8 +1,8 @@
-import { reconcileSessionReads, classifySessionError, type SessionRead } from "./session-resolution.ts";
+import { reconcileSessionReads, classifySessionError, unconfiguredSessionRead, type SessionRead } from "./session-resolution.ts";
 import { getRequest } from "@tanstack/react-start/server";
 import { localPreviewIdentityAllowed, type SessionIdentity } from "./session-user.ts";
 import { gateIdentityEnabled } from "./gate-identity.server";
-import { auth, authConfigured } from "./server";
+import { auth, authConfigured, authStorageReady } from "./server";
 
 /**
  * Server-side session resolution (server-only).
@@ -56,10 +56,12 @@ async function readSupabaseSessionUser(): Promise<SessionRead> {
   } catch (error) { return classifySessionError(error, hasCredential); }
 }
 async function readBetterAuthSessionUser(bearerToken?: string): Promise<SessionRead> {
-  if (!authConfigured && !gateIdentityEnabled()) return { state: "absent" };
   const request = getRequest(); if (!request) return { state: "absent" };
   const headers = new Headers(request.headers); if (bearerToken) headers.set("Authorization", `Bearer ${bearerToken}`);
   const credentialPresent = !!bearerToken || /(?:^|;\s*)(?:__Host-)?(?:grok-auth|better-auth)\./i.test(headers.get("cookie") ?? "");
+  const unconfigured = unconfiguredSessionRead(authStorageReady, credentialPresent);
+  if (unconfigured) return unconfigured;
+  if (!authConfigured && !gateIdentityEnabled()) return { state: "absent" };
   try {
     const session = await auth.api.getSession({ headers, query: { disableCookieCache: true } });
     return session?.user?.id ? { state: "verified", user: { id: session.user.id, email: session.user.email ?? null } } : { state: credentialPresent ? "rejected" : "absent" };
