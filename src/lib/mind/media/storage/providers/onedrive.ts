@@ -30,7 +30,7 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
           headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
         });
         if (res.status === 401 || res.status === 403) {
-          return { ok: true, connected: false, detail: "OneDrive refused the token. Reconnect on ServiceBoard." };
+          return { ok: true, connected: false, detail: "OneDrive refused the token. Reconnect OneDrive in Plugins & Connections." };
         }
         if (!res.ok) {
           return { ok: false, connected: false, detail: `OneDrive health check returned ${res.status}.` };

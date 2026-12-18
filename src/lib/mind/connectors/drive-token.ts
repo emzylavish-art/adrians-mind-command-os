@@ -15,7 +15,7 @@ export function resolveGoogleDriveAccessToken(ownerId: string): { ok: true; toke
   if (!record) {
     return {
       ok: false,
-      error: "Google Drive is not connected. Open ServiceBoard and connect Google Drive.",
+      error: "Google Drive is not connected. Open Plugins & Connections and connect Google Drive.",
     };
   }
   return {
