@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -416,6 +416,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "github:repository-watch",
         label: "GitHub repository watch",
         kind: "github-watch",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const storageCircuit = input.integrationCircuits?.["media:storage"];
+    const storagePaused = Boolean(storageCircuit && storageCircuit.state === "open"
+      && (!storageCircuit.openUntil || !Number.isFinite(Date.parse(storageCircuit.openUntil)) || Date.parse(storageCircuit.openUntil) > now));
+    if (storagePaused) {
+      evidence["media:storage"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Media storage rotation is paused after repeated upstream failures; next explicit attempt after " + String(storageCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "media:storage",
+        label: "Media storage rotation",
+        kind: "media-storage",
         usable: false,
         blockedReason: "circuit_open",
         health: null,

@@ -113,6 +113,15 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["github:repository-watch"] = { state: "open", openUntil: watchCircuit.openUntil };
     }
 
+    // Media storage keeps one breaker per destination service; any open one pauses rotation.
+    const storageOpen = ["google_drive", "dropbox", "onedrive"]
+      .map((service) => sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":storage:" + service))
+      .filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
+    if (storageOpen.length) {
+      const openUntil = storageOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+      integrationCircuits["media:storage"] = { state: "open", openUntil };
+    }
+
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
       provider,

@@ -511,3 +511,18 @@ describe("github repository watch circuit evidence", () => {
     assert.equal(elapsed.capabilities.some((item) => item.id === "github:repository-watch"), false);
   });
 });
+
+describe("media storage circuit evidence", () => {
+  it("only claims a paused storage surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "media:storage"), false);
+    const paused = report({ integrationCircuits: { "media:storage": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "media:storage")!;
+    assert.equal(cap.kind, "media-storage");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "media:storage")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "media:storage": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "media:storage"), false);
+  });
+});
