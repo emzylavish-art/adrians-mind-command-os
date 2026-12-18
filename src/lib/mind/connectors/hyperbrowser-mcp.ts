@@ -50,7 +50,7 @@ export async function registerHyperbrowserOAuthClient(
     throw error;
   }
   if (!metadataResponse.ok) {
-    if (metadataResponse.status === 429 || metadataResponse.status >= 500 || metadataResponse.status === 408) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: metadataResponse.status });
+    if (metadataResponse.status === 429 || metadataResponse.status >= 500 || metadataResponse.status === 408) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: metadataResponse.status, retryAfterHeader: metadataResponse.status === 429 ? metadataResponse.headers?.get("retry-after") ?? null : null });
     throw new Error("Hyperbrowser OAuth metadata is unavailable.");
   }
   const metadata = await metadataResponse.json() as OAuthMetadata;
@@ -85,7 +85,7 @@ export async function registerHyperbrowserOAuthClient(
   if (!registered.ok || !response || typeof response.client_id !== "string" ||
       !response.client_id.trim() || response.client_id.length > 512 ||
       (response.token_endpoint_auth_method && response.token_endpoint_auth_method !== "none")) {
-    if (registered.status === 429 || registered.status >= 500 || registered.status === 408) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: registered.status });
+    if (registered.status === 429 || registered.status >= 500 || registered.status === 408) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: registered.status, retryAfterHeader: registered.status === 429 ? registered.headers?.get("retry-after") ?? null : null });
     throw new Error("Hyperbrowser did not register a public OAuth client. Nothing was connected.");
   }
   registry?.success(hyperbrowserRegistrationCircuitKey);

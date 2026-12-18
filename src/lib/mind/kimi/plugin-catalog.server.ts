@@ -28,7 +28,7 @@ export async function listKimiPlugins(ownerId: string, fetchImpl: typeof fetch =
   fetching = true;
   const response = await fetchImpl(MARKETPLACE,{headers:{authorization:"Bearer "+token,accept:"application/json","user-agent":"kimi-code-cli/2.5.3"},redirect:"error",signal:AbortSignal.timeout(12000),cache:"no-store"});
   if(!response.ok||!response.body){
-   if (registry && (response.status === 429 || response.status >= 500 || response.status === 408)) registry.failure(circuitKey, { status: response.status });
+   if (registry && (response.status === 429 || response.status >= 500 || response.status === 408)) registry.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? (response.headers?.get?.("retry-after") ?? null) : null });
    return {ok:false,error:"Kimi's plugin catalog did not load. The login is saved, but the catalog was refused."};
   }
   const reader=response.body.getReader(),decoder=new TextDecoder();let bytes=0,body="";

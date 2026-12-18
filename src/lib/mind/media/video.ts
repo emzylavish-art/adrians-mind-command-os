@@ -92,7 +92,7 @@ export async function startOwnerVideo(
     return { ok: false, error: "Video generation returned a response that could not be read.", status: response.status || 502 };
   }
   if (!response.ok) {
-    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
     return { ok: false, error: errorMessage(body, response.status, "Video generation did not start."), status: response.status };
   }
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
@@ -144,7 +144,7 @@ export async function readOwnerVideo(
     return { ok: false, error: "Video status could not be read.", status: response.status || 502 };
   }
   if (!response.ok) {
-    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
     return { ok: false, error: errorMessage(body, response.status, "Video status could not be read."), status: response.status };
   }
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};

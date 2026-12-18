@@ -81,7 +81,7 @@ export async function completeLegacyModelReply(prepared: LegacyPreparedTurn, dep
       return { ok: false as const, error: CHAT_TIMEOUT_REPLY };
     }
     if (!response.ok) {
-      if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
+      if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
       return { ok: false as const, error: `Grok returned ${response.status}. Nothing was saved as a success.` };
     }
     const parsed = readModelPayload(await response.text());

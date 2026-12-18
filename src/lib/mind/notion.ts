@@ -223,7 +223,7 @@ async function callNotion(fetchImpl: FetchLike, token: string, path: string, ini
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     const status = response.status;
-    if (circuits && isUpstreamNotionStatus(status)) circuits.failure(circuitKey, { status });
+    if (circuits && isUpstreamNotionStatus(status)) circuits.failure(circuitKey, { status, retryAfterHeader: status === 429 ? response.headers?.get("retry-after") ?? null : null });
     const errorCode = status === 401 ? "reconnect_required" : status === 403 ? "permission_required" : status === 404 ? "not_found" : status === 429 ? "rate_limited" : "unavailable";
     // Retry-After is advisory, never permission to automatically repeat a write.
     const rawRetry = status === 429 ? response.headers?.get("retry-after") : null;

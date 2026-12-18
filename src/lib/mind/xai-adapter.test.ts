@@ -170,3 +170,18 @@ describe("xai adapter circuit breaker", () => {
     assert.equal(circuits.snapshot("owner:fleet-owner:grok")?.state, "closed");
   });
 });
+
+describe("xai adapter forwards Retry-After to the breaker", () => {
+  it("extends the open cooldown to the server Retry-After on a 429", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 20_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE };
+    const limited = (async () => new Response(JSON.stringify({ error: "rate limited" }), { status: 429, headers: { "retry-after": "120" } })) as typeof fetch;
+    const result = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: limited, circuits, circuitKey: "xai:chat", maxRetries: 0 });
+    assert.equal(result.ok, false);
+    const snapshot = circuits.snapshot("xai:chat");
+    assert.equal(snapshot?.state, "open");
+    assert.equal(snapshot?.openUntil, new Date(clock + 120_000).toISOString());
+  });
+});

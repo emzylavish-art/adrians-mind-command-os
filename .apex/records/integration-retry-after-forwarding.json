@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "objective": "Forward the provider's Retry-After header to the circuit breaker on 429 responses across every gated adapter, so an explicit server wait extends the cooldown instead of the breaker reopening after the 30s default.",
+  "constraints": "Only 429 carries Retry-After; 5xx/408/transport keep the adaptive default cooldown; existing breaker semantics unchanged (relay.ts already forwarded it). No component edits.",
+  "sourceOfTruth": "src/lib/mind/xai-adapter.ts, media/imagine.ts, media/video.ts, kimi/plugin-catalog.server.ts, notion.ts, voice-cloning/provider.ts, connectors/hyperbrowser-mcp.ts, whisper-flow/llm-refine.ts, legacy-turn.server.ts, docs/integrations/resilience.md.",
+  "scope": "Pass retryAfterHeader: response.headers.get(\"retry-after\") when the failure status is 429 in each gated adapter, including the xAI 429-exhausted branch; add a test asserting the 120s Retry-After extends the openUntil.",
+  "acceptanceCriteria": [
+    "A 429 with Retry-After: 120 opens a threshold-1 breaker with openUntil = now + 120s (capped by maxCooldownMs).",
+    "All other failure statuses (5xx/408/transport) behave exactly as before with no retryAfterHeader.",
+    "Impacted adapter suites (100 tests) and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Added retryAfterHeader on 429 failure records in xai-adapter (chat retry-exhausted branch, model list), media imagine/video, Kimi catalogue, notion, voice-cloning probe, hyperbrowser registration, dictation polish and legacy turn; added a Retry-After test to xai-adapter.test.ts and documented it.",
+    "files": [
+      "src/lib/mind/xai-adapter.ts",
+      "src/lib/mind/xai-adapter.test.ts",
+      "src/lib/mind/media/imagine.ts",
+      "src/lib/mind/media/video.ts",
+      "src/lib/mind/kimi/plugin-catalog.server.ts",
+      "src/lib/mind/notion.ts",
+      "src/lib/mind/voice-cloning/provider.ts",
+      "src/lib/mind/connectors/hyperbrowser-mcp.ts",
+      "src/lib/mind/whisper-flow/llm-refine.ts",
+      "src/lib/mind/legacy-turn.server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (11 impacted adapter suites) -> 100 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A provider's long Retry-After now pauses its breaker for up to maxCooldownMs (10 min); parsed by retryAfterDelayMs with garbage values ignored, so an unparseable header keeps the default cooldown."
+}

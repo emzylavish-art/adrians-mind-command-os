@@ -315,7 +315,7 @@ export async function listXaiModels(input: {
         latencyMs: Date.now() - started,
       });
     }
-    if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) circuits.failure(circuitKey, { status: res.status });
+    if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.status === 429 ? res.headers.get("retry-after") : null });
     return unavailable("api_error", redactSecretsFromText(`xAI models returned ${res.status}.`, [keyed.key, env.XAI_MANAGEMENT_KEY]), {
       status: res.status,
       requestId: res.headers.get("x-request-id"),
@@ -405,7 +405,7 @@ export async function callXaiChat(input: {
         await sleepFn(delay);
         continue;
       }
-      circuits?.failure(circuitKey, { status: 429 });
+      circuits?.failure(circuitKey, { status: 429, retryAfterHeader: res.headers.get("retry-after") });
       return unavailable("rate_limited", "xAI rate limited the request. Nothing was persisted as a model reply.", {
         status: 429,
         requestId,
@@ -426,7 +426,7 @@ export async function callXaiChat(input: {
           model,
         });
       }
-      if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) circuits.failure(circuitKey, { status: res.status });
+      if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.status === 429 ? res.headers.get("retry-after") : null });
       return unavailable("api_error", `xAI returned ${res.status}. Nothing was persisted as a model reply.`, {
         status: res.status,
         requestId,

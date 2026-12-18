@@ -102,7 +102,7 @@ export async function polishDictationWithXai(input: {
     };
   }
   if (!response.ok) {
-    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
     return {
       ok: false,
       error: `Optional LLM refinement returned ${response.status}. Local refinement was kept.`,
