@@ -1,36 +1,34 @@
 {
   "schemaVersion": 1,
-  "objective": "Close Skill Forge execution-safety and model-routing gaps discovered during owner review of draft PR #153.",
-  "constraints": "Work only on the active Arena branch. Do not deploy or merge. Keep the model route owner-scoped, free-only, and subordinate to existing server-side controls. Do not spend paid model credits or execute external skills as part of this routing change.",
-  "sourceOfTruth": "The existing Skill Forge registry/broker, owner-scoped provider catalog, provider lifecycle recovery, authenticated agent-run endpoint, and draft PR #153.",
-  "scope": "Ensure unavailable MCP/browser adapters do not consume one-use approvals; add explicit owner Skill Forge model routing using current provider catalogue evidence and free-model recovery; expose an owner-initiated model-only prompt in the Skills panel; test and document the behavior.",
+  "objective": "Harden Skill Forge model-only routing and add direct tests for bounded harvesting and tool-free model dispatch.",
+  "constraints": "Work only on the active Arena branch. Do not deploy or merge. Skill model route remains owner-scoped and free-only with no tools exposed or executed. Harvest remains metadata-only with no paid calls or live directory requests in implementation tests.",
+  "sourceOfTruth": "Skill Forge harvesting tests, the owner-scoped Skill Forge model route, and the existing bounded agent dispatch/tool policy.",
+  "scope": "Test independent harvest-source failures, response byte caps, stale metadata; ensure model-only calls require no tool capability and send tool_choice none with an empty tool list.",
   "acceptanceCriteria": [
-    "Broker validates executable adapter availability before consuming high-risk one-use approval, including exact enabled MCP binding availability.",
-    "Skill model route requires an authenticated owner, enabled and accepted owner skill, fresh owner-scoped OpenRouter catalogue, and listed free model.",
-    "A disappeared preferred free model may recover only to a currently listed free model; paid, unavailable, stale-catalogue, and cross-provider routes fail before dispatch.",
-    "The Skill Forge UI can ask the model with the selected skill route and truthfully displays reported model/fallback state without invoking the external skill integration.",
-    "Typecheck, focused route/broker tests, full test suite, build, ESLint, and APEX staged guard pass; no merge or production deployment."
+    "Directory failure tests prove other fixed sources continue and successful listings remain disabled, unverified link-only proposals.",
+    "Streamed directory response overflow is rejected at the 1 MB limit and old verification dates are marked stale.",
+    "When no tools are exposed, agent request body contains an empty tool list and tool_choice none.",
+    "The model capability preflight requires tool support only when tool definitions are actually sent.",
+    "Typecheck, focused tests, full suite, build, scoped lint, and APEX gate pass; no merge or production deployment."
   ],
   "implementation": {
-    "summary": "Moved approval consumption after adapter availability checks, added honest unavailable outcomes for missing MCP tools, and integrated the owner's skill preferred model with the existing free-only agent route while disabling all built-in and connected tools for that route. Model recovery uses existing provider lifecycle behavior and fresh owner catalogue evidence; model routing does not execute the skill adapter or other tools.",
+    "summary": "Added failure-continuation, response-cap, and stale-health harvester coverage. Hardened the Skill Forge model-only route to send no tool definitions, set tool_choice to none, and avoid demanding tool capability when tools are absent.",
     "files": [
-      "src/components/mind/skill-forge-panel.tsx",
-      "src/lib/mind/agent-run.server.test.ts",
-      "src/lib/mind/agent-run.server.ts",
-      "src/lib/mind/skills/broker.ts",
-      "src/lib/mind/skills/model-routing.server.ts",
-      "src/lib/mind/skills/model-routing.ts",
+      "src/lib/mind/agent-model-dispatch.server.ts",
+      "src/lib/mind/agent-model-dispatch.test.ts",
+      "src/lib/mind/agent.test.ts",
+      "src/lib/mind/agent.ts",
       "src/lib/mind/skills/skills-forge.test.ts"
     ]
   },
   "verification": [
     "npx tsc --noEmit: passed.",
-    "Scoped ESLint on changed TypeScript/TSX files: 0 errors.",
-    "Skill Forge and agent-run tests: 13 passed, 0 failed.",
-    "Full suite: 4,434 passed, 0 failed, 6 skipped (4,440 tests).",
+    "Scoped ESLint on changed files: 0 errors.",
+    "Focused agent/model/Skill Forge tests: 64 passed, 0 failed.",
+    "Full suite: 4,439 passed, 0 failed, 6 skipped (4,445 tests).",
     "npm run build: passed with existing bundler warnings.",
     "git diff --check: passed."
   ],
-  "risks": "Model route requires a current owner provider catalogue and free-only OpenRouter route; all tool definitions are disabled, so it does not execute the linked skill or other tools. Directory harvest has not been run because the sandbox network allowlist excludes source hosts. No merge or production deployment.",
-  "nextAction": "Add the verified follow-up to draft PR #153 for owner review; validate with non-production credentials after migration 0044 is applied."
+  "risks": "The model route is text-only/free-only and disables all tools. Directory sources remain unverified live; implementation tests use injected fixtures only. No paid calls, live harvest, merge, or production deployment.",
+  "nextAction": "Complete final lint/full-test/build checks, then add the safety follow-up to draft PR #153 and keep it owner-review-only."
 }

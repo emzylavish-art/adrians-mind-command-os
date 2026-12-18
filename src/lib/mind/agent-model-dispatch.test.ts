@@ -69,6 +69,27 @@ async function run(controller: ReturnType<typeof adapter>, goal = "List the curr
   return controller.finish(await runBoundedAgent({ ws, goal, model: controller.model, signal: signal(), autonomy: "ask", halted: false, approved: true, execute }));
 }
 function reply(text = "Fixture answer") { return Response.json({ model: "grok-fixture-reported", choices: [{ message: { content: text } }], usage: { prompt_tokens: 20, completion_tokens: 4, cost: 0.001 } }, { headers: { "x-request-id": "provider-fixture-receipt" } }); }
+
+test("text-only model routes do not require tool support or send any tool definitions", async () => {
+  const id = await owner();
+  let requirements: { images: number; outputTokens: number; tools: boolean } | null = null;
+  const sentBodies: Record<string, unknown>[] = [];
+  const controller = createBudgetedAgentModel({ ownerId: id, apiKey: key, signal: signal(), options, includeBuiltinTools: false }, {
+    halt: async () => "off", memory: async () => ({ ok: true }),
+    catalogue: async (_ownerId, _model, received) => { requirements = received; return { ok: true }; },
+    resolveKey: () => ({ ok: true, key }),
+    reserve: (ownerId, context) => reserveOwnerDispatch(ownerId, sql, NOW, context),
+    settle: (ownerId, reservationId, receipt) => settleOwnerDispatch(ownerId, reservationId, receipt, sql),
+    fetchImpl: async (_url, init) => { sentBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>); return reply(); },
+  });
+  const result = await controller.model({ messages: [{ role: "user", content: "Give a concise explanation." }], signal: signal() });
+  assert.equal(result.text, "Fixture answer");
+  assert.deepEqual(requirements, { images: 0, outputTokens: options.max_tokens, tools: false });
+  assert.equal(sentBodies.length, 1);
+  assert.deepEqual(sentBodies[0]?.tools, []);
+  assert.equal(sentBodies[0]?.tool_choice, "none");
+});
+
 function toolReply() { return Response.json({ model: options.model, choices: [{ message: { content: "", tool_calls: [{ id: "call-projects", function: { name: "list_projects", arguments: "{}" } }] } }] }); }
 
 test("initial monetary denial makes zero calls and preserves exact operation identity for review", async () => {

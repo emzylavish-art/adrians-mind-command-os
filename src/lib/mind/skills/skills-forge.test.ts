@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { dedupeSkillRecords, parseSkillCatalog, skillCategoryForText, SKILL_CATEGORIES } from "./registry.ts";
-import { catalogChanges, normalizeDirectoryListing } from "./harvester.ts";
+import { catalogChanges, HARVEST_SOURCES, harvestSkillDirectories, normalizeDirectoryListing } from "./harvester.ts";
 import { invokeSkillThroughBroker, type SkillBrokerDependencies } from "./broker.ts";
 import { resolveSkillModelRoute } from "./model-routing.ts";
 import { NEMOTRON_FREE_MODEL } from "../provider-catalog.ts";
@@ -35,6 +35,44 @@ describe("Skill Forge catalog", () => {
       assert.equal(row.health, "unverified");
       assert.equal(row.lastVerifiedAt, null);
     }
+  });
+
+  it("continues harvesting independent directories after a failure and keeps every listing unverified", async () => {
+    const calls: string[] = [];
+    const result = await harvestSkillDirectories({ current: seed, now: "2026-12-15T00:00:00.000Z", fetch: async (url) => {
+      calls.push(String(url));
+      if (url === HARVEST_SOURCES[0]!.url) throw new Error("test source unavailable");
+      const index = calls.length;
+      return new Response(JSON.stringify([{ name: `Directory Tool ${index}`, description: "Research metadata", url: `https://tool-${index}.example/` }]), { headers: { "content-type": "application/json" } });
+    } });
+    assert.equal(calls.length, 7);
+    assert.equal(result.sources.length, 7);
+    assert.equal(result.sources[0]?.ok, false);
+    assert.equal(result.sources.filter((source) => source.ok).length, 6);
+    assert.equal(result.newSkillIds.length, 6);
+    assert.ok(result.catalog.skills.filter((skill) => result.newSkillIds.includes(skill.id)).every((skill) => skill.endpoint.kind === "link" && skill.health === "unverified" && !skill.enabled));
+  });
+
+  it("caps streamed directory bodies at one megabyte", async () => {
+    const result = await harvestSkillDirectories({ current: seed, now: "2026-12-15T00:00:00.000Z", fetch: async (url) => {
+      if (url === HARVEST_SOURCES[0]!.url) {
+        const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(1_000_001)); controller.close(); } });
+        return new Response(body, { headers: { "content-type": "text/html" } });
+      }
+      return new Response("[]", { headers: { "content-type": "application/json" } });
+    } });
+    assert.equal(result.sources[0]?.ok, false);
+    assert.match(result.sources[0]?.error ?? "", /1 MB/i);
+    assert.equal(result.sources.slice(1).filter((source) => source.ok).length, 6);
+  });
+
+  it("marks old verified entries stale after bounded harvest failures without claiming source health", async () => {
+    const old = { ...seed.skills[0]!, health: "healthy" as const, lastVerifiedAt: "2026-08-01T00:00:00.000Z" };
+    const result = await harvestSkillDirectories({ current: { ...seed, skills: [old] }, now: "2026-12-15T00:00:00.000Z", fetch: async () => { throw new Error("offline fixture"); } });
+    assert.equal(result.sources.length, 7);
+    assert.ok(result.sources.every((source) => !source.ok));
+    assert.deepEqual(result.staleSkillIds, [old.id]);
+    assert.equal(result.catalog.skills[0]?.health, "stale");
   });
 
   it("assigns the twenty representative tools to Adrian's ten-category taxonomy", () => {
