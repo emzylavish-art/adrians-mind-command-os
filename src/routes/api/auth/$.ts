@@ -5,6 +5,7 @@ import { freshPasskeySession, passkeyAccess, passkeyConfiguration } from "@/lib/
 import { SessionResolutionError } from "@/lib/auth/session-resolution";
 import { accountMailConfiguration } from "@/lib/auth/account-mail";
 import { decidePublicEmailSignup, requestHostname } from "@/lib/auth/owner-signup";
+import { safeAuthErrorDetails } from "@/lib/auth/safe-error-log";
 
 const denied = (error: string, status: number) =>
   Response.json({ error, message: error }, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
@@ -76,13 +77,6 @@ async function guardPublicEmailSignup(request: Request, pathname: string): Promi
   return decision.action === "reject" ? denied(decision.message, decision.status) : null;
 }
 
-function safeErrorCode(error: unknown): string {
-  if (error && typeof error === "object" && "code" in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code)) return code;
-  }
-  return "AUTH_HANDLER_FAILURE";
-}
 
 async function handle(request: Request): Promise<Response> {
   try {
@@ -158,7 +152,7 @@ async function handle(request: Request): Promise<Response> {
   } catch (error) {
     if (error instanceof SessionResolutionError) return denied(error.message, error.status);
     if (error instanceof Error && error.name === "SessionConflictError") return Response.json({ user: null, error: error.message, code: "ACCOUNT_CONFLICT" }, { status: 409, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
-    console.error("Authentication handler failed", { code: safeErrorCode(error) });
+    console.error("Authentication handler failed", safeAuthErrorDetails(error, request.headers.get("x-vercel-id") ?? request.headers.get("x-request-id")));
     return new Response("Unable to process authentication request.", {
       status: 500,
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
