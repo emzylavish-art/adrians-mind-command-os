@@ -4,8 +4,9 @@ import type { Sql } from "../db.ts";
 import { catalogChanges, harvestSkillDirectories } from "./skills/harvester.ts";
 import { skillActionHash } from "./skills/broker.ts";
 import { dedupeSkillRecords, parseSkillCatalog, type SkillCatalog, type SkillRecord } from "./skills/registry.ts";
+import { parseSkillCatalogText } from "./skills/catalog-text.ts";
 
-const SEED = parseSkillCatalog(JSON.parse(readFileSync(new URL("./skills/catalog.json", import.meta.url), "utf8")));
+const SEED = parseSkillCatalogText(readFileSync(new URL("./skills/catalog.json", import.meta.url), "utf8"));
 const DAILY_HARVEST_MS = 24 * 60 * 60 * 1000;
 
 export type SkillForgeEventStatus = "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "unavailable" | "cancelled";

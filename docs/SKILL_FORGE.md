@@ -4,7 +4,7 @@ Skill Forge is an additive, owner-scoped capability catalog. It does not replace
 
 ## Registry format
 
-The seed catalog is [`src/lib/mind/skills/catalog.json`](../src/lib/mind/skills/catalog.json); its type and validation rules are in `src/lib/mind/skills/registry.ts`. Each record contains:
+The seed catalog is [`src/lib/mind/skills/catalog.json`](../src/lib/mind/skills/catalog.json); its type and validation rules are in `src/lib/mind/skills/registry.ts`. The server-only `src/lib/mind/skills/catalog-text.ts` loader accepts JSON or safe, size-bounded YAML (duplicate keys rejected, aliases capped), then applies the same typed validation. Keeping the YAML parser out of the shared registry avoids adding parser code to browser bundles. Owner runtime edits are persisted as validated catalog records. Each record contains:
 
 - stable `id`, `name`, primary `category`, optional `secondaryCategories`, `subcategory`, and an owner-facing description;
 - `platform`, `sourceUrls`, and a typed `endpoint` (`link`, `mcp`, `http`, or an allowlisted native adapter);

@@ -1,34 +1,33 @@
 {
   "schemaVersion": 1,
-  "objective": "Harden Skill Forge model-only routing and add direct tests for bounded harvesting and tool-free model dispatch.",
-  "constraints": "Work only on the active Arena branch. Do not deploy or merge. Skill model route remains owner-scoped and free-only with no tools exposed or executed. Harvest remains metadata-only with no paid calls or live directory requests in implementation tests.",
-  "sourceOfTruth": "Skill Forge harvesting tests, the owner-scoped Skill Forge model route, and the existing bounded agent dispatch/tool policy.",
-  "scope": "Test independent harvest-source failures, response byte caps, stale metadata; ensure model-only calls require no tool capability and send tool_choice none with an empty tool list.",
+  "objective": "Complete Skill Forge catalog format support with a validated JSON/YAML text loader.",
+  "constraints": "Work only on the active Arena branch. Do not deploy or merge. YAML parsing must remain bounded and safe; runtime catalog state still passes the same schema validation. Do not contact external directories or paid APIs.",
+  "sourceOfTruth": "Skill Forge typed registry, JSON seed catalog, owner-scoped persistence service, and docs/SKILL_FORGE.md.",
+  "scope": "Declare YAML parser as a direct dependency, add a bounded JSON/YAML catalog text loader with duplicate-key and alias limits, use it for seed loading, add JSON/YAML parser coverage, and document the format contract.",
   "acceptanceCriteria": [
-    "Directory failure tests prove other fixed sources continue and successful listings remain disabled, unverified link-only proposals.",
-    "Streamed directory response overflow is rejected at the 1 MB limit and old verification dates are marked stale.",
-    "When no tools are exposed, agent request body contains an empty tool list and tool_choice none.",
-    "The model capability preflight requires tool support only when tool definitions are actually sent.",
+    "JSON and YAML catalog text parse to the same validated SkillCatalog contract.",
+    "YAML duplicate keys and excessive aliases are rejected; parsed records still pass all category, URL, risk, permission, and size validation.",
+    "The checked-in JSON seed is loaded through the shared text parser without changing catalog semantics.",
     "Typecheck, focused tests, full suite, build, scoped lint, and APEX gate pass; no merge or production deployment."
   ],
   "implementation": {
-    "summary": "Added failure-continuation, response-cap, and stale-health harvester coverage. Hardened the Skill Forge model-only route to send no tool definitions, set tool_choice to none, and avoid demanding tool capability when tools are absent.",
+    "summary": "Added yaml as a direct dependency and an isolated server-side parseSkillCatalogText module for bounded JSON/safe YAML, applying shared typed validation. Server seed loading now goes through the text parser, while the client-shared registry remains free of YAML parser imports. Tests cover YAML semantics, duplicate-key rejection, alias limits, and byte bounds.",
     "files": [
-      "src/lib/mind/agent-model-dispatch.server.ts",
-      "src/lib/mind/agent-model-dispatch.test.ts",
-      "src/lib/mind/agent.test.ts",
-      "src/lib/mind/agent.ts",
+      "package-lock.json",
+      "package.json",
+      "src/lib/mind/skill-forge.server.ts",
+      "src/lib/mind/skills/catalog-text.ts",
       "src/lib/mind/skills/skills-forge.test.ts"
     ]
   },
   "verification": [
     "npx tsc --noEmit: passed.",
-    "Scoped ESLint on changed files: 0 errors.",
-    "Focused agent/model/Skill Forge tests: 64 passed, 0 failed.",
-    "Full suite: 4,439 passed, 0 failed, 6 skipped (4,445 tests).",
-    "npm run build: passed with existing bundler warnings.",
-    "git diff --check: passed."
+    "Scoped ESLint for registry, catalog-text loader, server loader, and Skill Forge tests: passed.",
+    "Focused Skill Forge suite: 16 passed, 0 failed.",
+    "Full suite: 4,440 passed, 0 failed, 6 skipped (2,578 test files/suites in runner output).",
+    "npm run build: passed; existing bundler warnings remain. YAML parser is in server output and absent from client static assets.",
+    "git diff --check: passed. Staged APEX gate: pending."
   ],
-  "risks": "The model route is text-only/free-only and disables all tools. Directory sources remain unverified live; implementation tests use injected fixtures only. No paid calls, live harvest, merge, or production deployment.",
-  "nextAction": "Complete final lint/full-test/build checks, then add the safety follow-up to draft PR #153 and keep it owner-review-only."
+  "risks": "YAML parsing is limited to a 4 MB input, uses the core schema, rejects duplicate keys, and caps aliases. External sources remain unverified due to sandbox network restrictions. No live harvest, paid API call, merge, or production deployment.",
+  "nextAction": "Finish final validation and push this parser enhancement to draft PR #153 for owner review."
 }

@@ -1,16 +1,71 @@
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { dedupeSkillRecords, parseSkillCatalog, skillCategoryForText, SKILL_CATEGORIES } from "./registry.ts";
+import { dedupeSkillRecords, skillCategoryForText, SKILL_CATEGORIES } from "./registry.ts";
+import { parseSkillCatalogText } from "./catalog-text.ts";
 import { catalogChanges, HARVEST_SOURCES, harvestSkillDirectories, normalizeDirectoryListing } from "./harvester.ts";
 import { invokeSkillThroughBroker, type SkillBrokerDependencies } from "./broker.ts";
 import { resolveSkillModelRoute } from "./model-routing.ts";
 import { NEMOTRON_FREE_MODEL } from "../provider-catalog.ts";
 import { resolveOwnerSkillModelRoute } from "./model-routing.server.ts";
 
-const seed = parseSkillCatalog(JSON.parse(readFileSync(new URL("./catalog.json", import.meta.url), "utf8")));
+const seedText = readFileSync(new URL("./catalog.json", import.meta.url), "utf8");
+const seed = parseSkillCatalogText(seedText);
 
 describe("Skill Forge catalog", () => {
+  it("loads both bounded JSON and YAML catalog text through the same typed validator", () => {
+    assert.equal(parseSkillCatalogText(seedText).skills.length, 20);
+    const yamlCatalog = `version: 1
+updatedAt: "2026-12-15T00:00:00.000Z"
+skills:
+  - id: yaml-reader
+    name: YAML Reader
+    category: research
+    secondaryCategories: []
+    subcategory: source review
+    description: Review a public source listing.
+    platform: Example
+    sourceUrls:
+      - https://example.test/catalog
+    endpoint:
+      kind: link
+      url: https://example.test/catalog
+    requiredCredentials: []
+    permissionScope: []
+    risk: moderate
+    costPerCall:
+      currency: USD
+      amount: null
+      basis: Unknown.
+    rateLimit:
+      requestsPerMinute: null
+      notes: Not verified.
+    health: unverified
+    reviewStatus: pending
+    lastVerifiedAt: null
+    fallbackChain: []
+    enabled: false
+    modelRoute:
+      preferredModel: null
+      useRecoveredFreeModelFallback: true
+`;
+    const loaded = parseSkillCatalogText(yamlCatalog);
+    assert.equal(loaded.skills[0]?.id, "yaml-reader");
+    assert.equal(loaded.skills[0]?.endpoint.kind, "link");
+    assert.equal(loaded.skills[0]?.enabled, false);
+    assert.throws(() => parseSkillCatalogText(`version: 1
+version: 2
+updatedAt: "2026-12-15T00:00:00.000Z"
+skills: []
+`), /valid JSON or safe YAML/i);
+    const excessiveAliases = `base: &base
+  item: value
+${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
+`;
+    assert.throws(() => parseSkillCatalogText(excessiveAliases), /valid JSON or safe YAML/i);
+    assert.throws(() => parseSkillCatalogText(" ".repeat(4 * 1024 * 1024 + 1)), /exceeds the 4 MB/i);
+  });
+
   it("loads the typed seed catalog and deduplicates canonical names across directories", () => {
     assert.equal(seed.skills.length, 20);
     const duplicate = { ...seed.skills[0]!, id: "owasp-zap-copy", name: "OWASP-ZAP", sourceUrls: ["https://example.org/zap"] };
