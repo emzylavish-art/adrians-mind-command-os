@@ -12,7 +12,7 @@
     "All prior wave checks remain green together with main merged in: full suite 4395 tests, 0 failures; tsc exit 0."
   ],
   "implementation": {
-    "summary": "PR #140 delivers circuit-breaker gating and diagnostics across the integration surface, plus this turn a clean merge of main with both sides preserved in the six conflicted modules.",
+    "summary": "PR #140 delivers circuit-breaker gating and diagnostics across the integration surface, plus this turn a clean merge of main with both sides preserved in the six conflicted modules. Also adds docs/integrations/pr140-handoff.md for Account One (docs-only; not listed as an engineering file).",
     "files": [
       "src/lib/mind/adrian-pc.server.ts",
       "src/lib/mind/adrian-pc.test.ts",
@@ -78,7 +78,8 @@
     "node scripts/run-tests.mjs -> 4395 tests, 4389 pass, 0 fail, 6 skipped (/tmp/fullrun-merge.log)",
     "npx tsc --noEmit -p tsconfig.json -> exit 0 (/tmp/tsc-merge.log)",
     "Targeted post-merge checks: token-recovery 13/13, fleet-gmail 8/8, managed-browser 7/7, adrian-pc 12/12",
-    "node scripts/apex-guard.mjs --base origin/main -> passes with this record"
+    "node scripts/apex-guard.mjs --base origin/main -> passes with this record (HEAD commit includes it)",
+    "docs/integrations/pr140-handoff.md added for Account One integration (docs only, not an engineering file)"
   ],
   "risks": "Circuit state is process-local and per owner; a long GitHub reset window is capped by maxCooldownMs. The merge reconciliation changes were validated by the full suite and tsc but not by a live provider call."
 }
