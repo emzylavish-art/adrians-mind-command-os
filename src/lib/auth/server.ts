@@ -89,6 +89,8 @@ const passkeys = passkeyConfiguration(process.env);
 /** True when at least one Better Auth method has valid storage for this mode. */
 export const authConfigured = authDeployment.enabled && authDeployment.storageReady
   && (emailAndPasswordEnabled || Boolean(passkeys) || authDeployment.federatedConfigured);
+/** Whether a Better Auth cookie can be verified against durable, correctly signed storage. */
+export const authStorageReady = authDeployment.enabled && authDeployment.storageReady;
 
 // This app's own Better Auth origin. When deployed the deployer injects the
 // public URL. In the sandbox live preview there's no fixed URL (each preview gets
