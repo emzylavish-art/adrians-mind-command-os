@@ -57,7 +57,7 @@ export async function defaultJwksFetch(
     });
     if (!res.ok) {
       if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) {
-        circuits.failure(GATE_JWKS_CIRCUIT_KEY, { status: res.status });
+        circuits.failure(GATE_JWKS_CIRCUIT_KEY, { status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get("retry-after") ?? null : null });
       }
       return null;
     }

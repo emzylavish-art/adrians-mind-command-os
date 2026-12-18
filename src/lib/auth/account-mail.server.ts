@@ -37,8 +37,8 @@ export async function sendAccountMail(
           + "\n\n" + link.href + "\n\nIf you did not request this, you can ignore this email.",
       }),
     });
-    if (response.status === 429 || response.status >= 500) {
-      circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: response.status });
+    if (response.status === 429 || response.status >= 500 || response.status === 408) {
+      circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
     } else if (response.ok) {
       circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
     }

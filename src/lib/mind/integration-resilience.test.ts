@@ -345,3 +345,14 @@ describe("CircuitRegistry.openKeys", () => {
     assert.deepEqual(registry.openKeys(clock + 5_001), []);
   });
 });
+
+describe("auth-side gated 429/408 paths", () => {
+  it("account mail and gate JWKS record Retry-After and count 408", async () => {
+    const { readFileSync } = await import("node:fs");
+    const mail = readFileSync(new URL("../auth/account-mail.server.ts", import.meta.url), "utf8");
+    assert.match(mail, /=== 408/);
+    assert.match(mail, /retryAfterHeader: response\.status === 429/);
+    const jwks = readFileSync(new URL("../auth/gate-identity.server.ts", import.meta.url), "utf8");
+    assert.match(jwks, /retryAfterHeader: res\.status === 429/);
+  });
+});
