@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "objective": "Repair APEX multi-record coverage and ensure task records committed anywhere in a PR diff are recognized; align chat-layout browser fixture with the current Style Library UI.",
+  "constraints": "Do not weaken the APEX contract, permit undeclared engineering files, permit stale records, merge, deploy, promote, modify production data/configuration, change credentials, or invoke external providers. Each record must remain current in the change set and exactly cover its own declared engineering-file subset.",
+  "sourceOfTruth": "Production commit a1eeb659e9aae2cf9b6eac52dd07af91ee32a658 failed the protected-branch APEX gate. The merged Wave 2 PR #137 changed multiple independent workstreams and included multiple current .apex/records/*.json records, but loadRecord required one record to declare the entire combined engineering change set. The current validateRecord already enforces exact file coverage per record.",
+  "scope": "scripts/apex-guard.mjs, scripts/apex-guard.test.mjs, and scripts/visual/chat-layout.mjs.",
+  "acceptanceCriteria": [
+    "One current task record continues to pass when it exactly covers all changed engineering files.",
+    "Multiple current task records may collectively cover a multi-scope change set.",
+    "Every changed engineering file must be covered by at least one valid current task record.",
+    "Each task record must declare only engineering files in the current change set.",
+    "Malformed, stale, out-of-scope, or absent task records continue to fail the gate.",
+    "The gate reports all accepted record paths and aggregate acceptance/verification counts.",
+    "The chat-layout browser fixture verifies saved custom style application through the current Style Library Selected state rather than a removed textarea label.",
+    "A task record included in any commit within the full base...HEAD PR diff is considered current, even when the record is not in the final commit."
+  ],
+  "implementation": {
+    "summary": "Allow multiple current task records to collectively cover multi-scope changes, recognize task records anywhere in the complete PR diff instead of only the final commit, and update the chat-layout fixture to verify custom style selection through the current Style Library state.",
+    "files": [
+      "scripts/apex-guard.mjs",
+      "scripts/apex-guard.test.mjs",
+      "scripts/visual/chat-layout.mjs"
+    ]
+  },
+  "verification": [
+    "Run node --test scripts/apex-guard.test.mjs.",
+    "Run the repository APEX guard in staged and base modes.",
+    "Run npm run typecheck, npm test and npm run build.",
+    "Inspect the exact final diff and confirm no APEX security/coverage criteria were relaxed.",
+    "Run desktop, tablet, mobile and narrow-mobile Chromium fixtures; verify saved style selection via the current Style Library Selected state.",
+    "Run the APEX gate in base mode with a task record committed before the final code commit; verify the full PR change set supplies current records."
+  ],
+  "risks": "The previous failed protected-branch check remains a historical failure on its original commit. This patch improves future multi-record changes; it does not retroactively rewrite or certify the already-merged PR #137."
+}
