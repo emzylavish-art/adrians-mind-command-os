@@ -496,3 +496,18 @@ describe("voice circuit evidence", () => {
     assert.equal(elapsed.capabilities.some((item) => item.id === "voice:xai"), false);
   });
 });
+
+describe("github repository watch circuit evidence", () => {
+  it("only claims a paused watch surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "github:repository-watch"), false);
+    const paused = report({ integrationCircuits: { "github:repository-watch": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "github:repository-watch")!;
+    assert.equal(cap.kind, "github-watch");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "github:repository-watch")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "github:repository-watch": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "github:repository-watch"), false);
+  });
+});

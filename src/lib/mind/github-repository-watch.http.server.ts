@@ -52,6 +52,11 @@ export async function handleGithubRepositoryWatch(request: Request): Promise<Res
   }
   const limit = await consumeSharedMindRateLimit("github-research-watch", owner, 4);
   if (!limit.ok) return json({ ok: false, error: "Repository research is rate limited or shared storage is unavailable. No request was sent.", retryAfterSec: limit.retryAfterSec }, 429);
-  const result = await inspectGithubRepository({ repository, accountOwnerId: owner, projectId, analysis, analysisModel, analysisRequestId, analysisSources, signal: request.signal });
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const circuitKey = "owner:" + owner + ":github:watch";
+  const result = await inspectGithubRepository(
+    { repository, accountOwnerId: owner, projectId, analysis, analysisModel, analysisRequestId, analysisSources, signal: request.signal },
+    { circuits: sharedIntegrationCircuits, circuitKey },
+  );
   return json(result, result.ok ? 200 : 502);
 }

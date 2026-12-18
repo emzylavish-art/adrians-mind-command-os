@@ -108,6 +108,11 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["voice:xai"] = { state: "open", openUntil };
     }
 
+    const watchCircuit = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":github:watch");
+    if (watchCircuit && watchCircuit.state === "open") {
+      integrationCircuits["github:repository-watch"] = { state: "open", openUntil: watchCircuit.openUntil };
+    }
+
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
       provider,

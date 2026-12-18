@@ -22,6 +22,8 @@ type WatchDependencies = {
   save?: typeof saveResearchReport;
   list?: typeof listResearchReports;
   now?: () => Date;
+  circuits?: import("./integration-resilience.ts").CircuitRegistry;
+  circuitKey?: string;
 };
 class RateLimitError extends Error {
   retryAt: string | undefined;
@@ -165,6 +167,22 @@ export async function inspectGithubRepository(
   const signal = input.signal ?? AbortSignal.timeout(25_000);
   const fetchImpl = deps.fetchImpl ?? fetch;
   const apiRoot = `${API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  // A GitHub API outage or repeated rate limiting pauses repository watches
+  // per owner; a caller-requested abort is not an upstream failure.
+  const circuits = deps.circuits && deps.circuitKey ? deps.circuits : null;
+  const circuitKey = deps.circuitKey ?? "";
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false,
+        owner,
+        repo,
+        error: "GitHub repository watch is paused after repeated upstream failures. Nothing was read. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+        ...(admitted.retryAt ? { retryAt: admitted.retryAt } : {}),
+      };
+    }
+  }
   try {
     const [metadata, commits, pulls, issues] = await Promise.all([
       readApi<RepoMeta>(apiRoot, signal, fetchImpl, nowMs),
@@ -316,11 +334,23 @@ export async function inspectGithubRepository(
     } catch {
       result.persistence = { saved: false, error: "GitHub was inspected, but the account Research Library could not save this snapshot. Export or retry it before leaving." };
     }
+    circuits?.success(circuitKey);
     return { ok: true, owner, repo, report: result };
   } catch (error) {
     if (error instanceof RateLimitError) {
+      circuits?.failure(circuitKey, { status: 429 });
       return { ok: false, owner, repo, error: error.message, ...(error.retryAt ? { retryAt: error.retryAt } : {}) };
+    }
+    if (!(input.signal?.aborted)) {
+      const status = httpStatusFromError(error);
+      circuits?.failure(circuitKey, { status });
     }
     return { ok: false, owner, repo, error: error instanceof Error ? error.message : "GitHub repository research failed." };
   }
+}
+
+function httpStatusFromError(error: unknown): number | null {
+  const message = error instanceof Error ? error.message : "";
+  if (/HTTP 5\d\d/.test(message) || /returned invalid JSON|larger than the research limit|unexpected repository listing/i.test(message)) return 500;
+  return null;
 }

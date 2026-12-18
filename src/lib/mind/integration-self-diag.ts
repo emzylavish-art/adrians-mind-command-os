@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -395,6 +395,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "voice:xai",
         label: "xAI voice and speech",
         kind: "voice",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const watchCircuit = input.integrationCircuits?.["github:repository-watch"];
+    const watchPaused = Boolean(watchCircuit && watchCircuit.state === "open"
+      && (!watchCircuit.openUntil || !Number.isFinite(Date.parse(watchCircuit.openUntil)) || Date.parse(watchCircuit.openUntil) > now));
+    if (watchPaused) {
+      evidence["github:repository-watch"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "GitHub repository watch is paused after repeated upstream failures; next explicit attempt after " + String(watchCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "github:repository-watch",
+        label: "GitHub repository watch",
+        kind: "github-watch",
         usable: false,
         blockedReason: "circuit_open",
         health: null,
