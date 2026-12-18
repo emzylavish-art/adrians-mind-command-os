@@ -32,7 +32,7 @@ export type PaperclipSnapshot = {
   runs: PaperclipRunPublic[];
 };
 
-type SafeResponse = { ok: boolean; status: number; text: () => Promise<string> };
+type SafeResponse = { ok: boolean; status: number; text: () => Promise<string>; headers?: { get(name: string): string | null } };
 type RequestFn = (url: URL, ip: string, host: string, init: RequestInit & { signal?: AbortSignal }) => Promise<SafeResponse>;
 type PinFn = (host: string) => Promise<ResolvePinResult>;
 
@@ -70,14 +70,14 @@ async function getJson(
   ip: string,
   hostname: string,
   request: RequestFn,
-): Promise<{ ok: true; value: unknown } | { ok: false; status: number }> {
+): Promise<{ ok: true; value: unknown } | { ok: false; status: number; retryAfterHeader?: string | null }> {
   try {
     const result = await request(url, ip, hostname, {
       method: "GET", redirect: "error",
       headers: { accept: "application/json", authorization: "Bearer " + config.key },
       signal: AbortSignal.timeout(10_000),
     });
-    if (!result.ok) return { ok: false, status: result.status };
+    if (!result.ok) return { ok: false, status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null };
     const raw = await result.text();
     if (raw.length > 600_000) return { ok: false, status: 502 };
     try { return { ok: true, value: JSON.parse(raw) as unknown }; }
@@ -112,7 +112,7 @@ export async function getPaperclipSnapshot(
       (health.value as { status?: unknown }).status !== "ok") {
     const upstream = !health.ok ? health.status : 0;
     if (circuits && (upstream === 0 || upstream === 429 || upstream >= 500 || upstream === 408)) {
-      circuits.failure(PAPERCLIP_CIRCUIT_KEY, { status: upstream || null });
+      circuits.failure(PAPERCLIP_CIRCUIT_KEY, { status: upstream || null, retryAfterHeader: !health.ok ? health.retryAfterHeader ?? null : null });
     }
     return fail("unavailable", "Paperclip health check failed. No agents were marked as live.");
   }
@@ -123,7 +123,8 @@ export async function getPaperclipSnapshot(
       !Array.isArray(agentsResult.value) || !Array.isArray(runsResult.value)) {
     const bad = !agentsResult.ok ? agentsResult.status : (!runsResult.ok ? runsResult.status : 0);
     if (circuits && (bad === 0 || bad === 429 || bad >= 500 || bad === 408)) {
-      circuits.failure(PAPERCLIP_CIRCUIT_KEY, { status: bad || null });
+      const badHeader = !agentsResult.ok ? agentsResult.retryAfterHeader ?? null : (!runsResult.ok ? runsResult.retryAfterHeader ?? null : null);
+      circuits.failure(PAPERCLIP_CIRCUIT_KEY, { status: bad || null, retryAfterHeader: badHeader });
     }
     return fail("unavailable", "Paperclip agent or heartbeat access was refused or returned invalid data.");
   }
