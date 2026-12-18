@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { acceptPolishedText, polishDictationWithXai, WHISPER_FLOW_LLM_REFINE_SYSTEM } from "./llm-refine.ts";
+import { acceptPolishedText, dictationRefineCircuitKey, polishDictationWithXai, WHISPER_FLOW_LLM_REFINE_SYSTEM } from "./llm-refine.ts";
+import { CircuitRegistry } from "../integration-resilience.ts";
 
 describe("whisper-flow llm refine", () => {
   it("accepts modest polish and rejects empty or huge expansions", () => {
@@ -37,5 +38,35 @@ describe("whisper-flow llm refine", () => {
     const result = await polishDictationWithXai({ text: "hello", apiKey: "" });
     assert.equal(result.ok, false);
     if (!result.ok) assert.match(result.error, /Local refinement was kept/);
+  });
+});
+
+describe("dictation refinement circuit breaker", () => {
+  it("refuses while open with no request, counts 5xx only, and closes on an accepted polish", async () => {
+    let clock = 12_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    let calls = 0;
+    const fetchImpl = (status: number, content?: string) => (async () => {
+      calls += 1;
+      return new Response(JSON.stringify(status === 200 ? { choices: [{ message: { content } }] } : {}), { status });
+    }) as typeof fetch;
+    const run = (status: number, content?: string, key = dictationRefineCircuitKey) =>
+      polishDictationWithXai({ text: "hello there", apiKey: "synthetic-key", fetchImpl: fetchImpl(status, content), circuits, circuitKey: key });
+    // An unreadable 200 body is not an upstream failure.
+    const unreadable = await polishDictationWithXai({ text: "hello there", apiKey: "synthetic-key", fetchImpl: (async () => { calls += 1; return new Response("not json", { status: 200 }); }) as typeof fetch, circuits });
+    assert.equal(unreadable.ok, false);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.consecutiveFailures ?? 0, 0);
+    assert.equal((await run(503)).ok, false);
+    assert.equal((await run(503)).ok, false);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open");
+    const before = calls;
+    const paused = await run(200, "Hello there.");
+    assert.equal(paused.ok, false);
+    if (!paused.ok) assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "no xAI request while the breaker is open");
+    clock += 6_000;
+    const recovered = await run(200, "Hello there.");
+    assert.equal(recovered.ok, true);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "closed");
   });
 });

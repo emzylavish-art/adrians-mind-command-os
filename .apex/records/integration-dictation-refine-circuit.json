@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate optional xAI dictation polish (polishDictationWithXai), the last ungated live xAI chat path, so it pauses with chat during an xAI outage and keeps local text.",
+  "constraints": "Default key xai:dictation-refine, overridden by the stt_refine route to sharedProviderCircuits on owner:<id>:grok. 429/408/5xx, transport/timeout and unreadable-200 count; missing key and rejected polish outputs do not; accepted polish closes. Paused result keeps skipped:true and local text. Do not gate speakSelected/transcribeSelected. Injected fetch without a registry (tests) stays exempt.",
+  "sourceOfTruth": "src/lib/mind/whisper-flow/llm-refine.ts, src/lib/mind/whisper-flow/llm-refine.test.ts, src/lib/mind/server.ts, docs/integrations/resilience.md.",
+  "scope": "Add optional circuits/circuitKey and dictationRefineCircuitKey to polishDictationWithXai, admit before the request, record upstream failures only, close on accepted polish; pass sharedProviderCircuits with owner:<id>:grok from server.ts; add a behavioural test and doc entry.",
+  "acceptanceCriteria": [
+    "While the breaker is open, polishDictationWithXai returns ok:false skipped:true naming retryAt and makes no request.",
+    "Two 503 replies open a threshold-2 registry; an accepted polish after the cooldown closes it.",
+    "Unreadable 200 bodies and rejected polish outputs do not count as upstream failures.",
+    "tsc exit 0 and existing refine tests stay green."
+  ],
+  "implementation": {
+    "summary": "polishDictationWithXai now resolves circuits (explicit, else sharedProviderCircuits for production fetch), admits on circuitKey (default xai:dictation-refine), records 429/408/5xx and transport failures, closes on accepted polish; server.ts passes sharedProviderCircuits with owner:<id>:grok; added a breaker test and resilience docs.",
+    "files": [
+      "src/lib/mind/whisper-flow/llm-refine.ts",
+      "src/lib/mind/whisper-flow/llm-refine.test.ts",
+      "src/lib/mind/server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/whisper-flow/llm-refine.test.ts src/lib/mind/whisper-flow/refine.test.ts -> 9 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Sharing owner:<id>:grok means an xAI chat outage also skips optional polish — intended, since both use the same upstream; local refinement still runs so dictation is never blocked."
+}

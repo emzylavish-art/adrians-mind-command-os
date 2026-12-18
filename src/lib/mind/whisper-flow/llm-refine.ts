@@ -5,6 +5,9 @@
  */
 
 import { XAI_CHAT_URL, DEFAULT_XAI_MODEL } from "../xai-adapter.ts";
+import { sharedProviderCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+
+export const dictationRefineCircuitKey = "xai:dictation-refine";
 
 export const WHISPER_FLOW_LLM_REFINE_SYSTEM =
   "You polish short dictation transcripts for Adrian's Mind. " +
@@ -46,6 +49,8 @@ export async function polishDictationWithXai(input: {
   model?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  circuits?: CircuitRegistry | null;
+  circuitKey?: string;
 }): Promise<LlmRefineResult> {
   const text = input.text.trim().slice(0, 2000);
   if (!text) return { ok: false, error: "Nothing to refine.", skipped: true };
@@ -57,6 +62,16 @@ export async function polishDictationWithXai(input: {
     };
   }
   const fetchImpl = input.fetchImpl ?? fetch;
+  const circuits = input.circuits === undefined ? (input.fetchImpl ? null : sharedProviderCircuits) : input.circuits;
+  const circuitKey = input.circuitKey ?? dictationRefineCircuitKey;
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return {
+      ok: false,
+      skipped: true,
+      error: "Optional LLM refinement is paused after repeated upstream failures. Nothing was sent. Local refinement was kept. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+    };
+  }
   const model = input.model || DEFAULT_XAI_MODEL;
   let response: Response;
   try {
@@ -79,6 +94,7 @@ export async function polishDictationWithXai(input: {
       }),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return {
       ok: false,
       error: "Optional LLM refinement timed out. Local refinement was kept.",
@@ -86,6 +102,7 @@ export async function polishDictationWithXai(input: {
     };
   }
   if (!response.ok) {
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
     return {
       ok: false,
       error: `Optional LLM refinement returned ${response.status}. Local refinement was kept.`,
@@ -103,5 +120,7 @@ export async function polishDictationWithXai(input: {
     };
   }
   const content = payload.choices?.[0]?.message?.content ?? "";
-  return acceptPolishedText(text, String(content));
+  const accepted = acceptPolishedText(text, String(content));
+  if (accepted.ok) circuits?.success(circuitKey);
+  return accepted;
 }

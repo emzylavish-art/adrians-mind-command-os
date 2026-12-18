@@ -762,7 +762,8 @@ export const refineDictationOptional = createServerFn({ method: "POST" })
     const { DEFAULT_XAI_MODEL } = await import("./xai-adapter");
     const { rpcOperationId, rpcDispatchContext, runOwnerProviderRequest } = await import("./rpc-provider-request.server");
     const dispatch = rpcDispatchContext({ operationId: rpcOperationId(data.operationId, "dictation-refine"), provider: "xai", model: DEFAULT_XAI_MODEL, textOnly: true }, { text });
-    const polished = await runOwnerProviderRequest(context.userId, dispatch, () => polishDictationWithXai({ text, apiKey: key.key }));
+    const { sharedProviderCircuits } = await import("./integration-resilience");
+    const polished = await runOwnerProviderRequest(context.userId, dispatch, () => polishDictationWithXai({ text, apiKey: key.key, circuits: sharedProviderCircuits, circuitKey: "owner:" + context.userId + ":grok" }));
     if (!polished.ok) return { ...polished, skipped: true as const };
     return { ...polished, skipped: false as const };
   });
