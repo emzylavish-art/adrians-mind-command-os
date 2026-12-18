@@ -18,14 +18,16 @@
       "workers/adrians-mind-mcp-tools/bundle/index.js",
       "workers/adrians-mind-mcp-tools/src/index.js",
       "workers/adrians-mind-mcp-tools/src/index.test.js",
-      "workers/adrians-mind-mcp/bundle/index.js"
+      "workers/adrians-mind-mcp/bundle/index.js",
+      ".github/workflows/rea-tests.yml"
     ]
   },
   "verification": [
     "Run the worker's Node test suite including owner-override and upstream-not-called regression cases.",
     "Verify both source and production bundle report paused=true, cap_enforced=true, and app_cap=bounded when spent reaches the limit with owner override enabled.",
     "Run the repository production-verification workflow and inspect exact-head results.",
-    "Inspect final diff to confirm no production environment variables, secrets, deployments, or provider calls changed."
+    "Inspect final diff to confirm no production environment variables, secrets, deployments, or provider calls changed.",
+    "Verify the Agent team and REA workflow includes the MCP Worker source and production-bundle test suite."
   ],
   "risks": "Cloudflare production Worker version and runtime behavior remain unverified because Cloudflare deployment/log access is not connected. The code repair is a candidate only until owner-approved deployment and read-only runtime verification."
 }
