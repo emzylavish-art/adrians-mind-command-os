@@ -17,10 +17,11 @@
     "Dedicated research archive database has eight append-only triggers covering runs, artifacts, findings and implementation_tasks; four restrictive client-role deny policies are active; no existing archive rows are deleted or rewritten."
   ],
   "implementation": {
-    "summary": "Add ordered trigger migrations for research runs, artifacts, findings and the task ledger; add restrictive client-role deny policies and SQL regression contracts; retain permitted status/evidence updates; run all migrations and tests in an isolated PostgreSQL 16 GitHub Actions service; add the Social panel save contract.",
+    "summary": "Preserve all five applied migration steps, including the corrective trigger-function migration, for research runs, artifacts, findings and task ledger; add restrictive client-role deny policies and SQL regression contracts; retain controlled status/evidence/metadata updates; run all migrations and tests in isolated PostgreSQL 16 CI; add Social panel save contract.",
     "files": [
       ".github/workflows/research-archive-sql-tests.yml",
       "research-archive/migrations/20261218010000_append_only_guardrails.sql",
+      "research-archive/migrations/20261218015000_correct_append_only_trigger_function.sql",
       "research-archive/migrations/20261218020000_explicit_client_deny_policies.sql",
       "research-archive/migrations/20261218030000_findings_append_only_guardrails.sql",
       "research-archive/migrations/20261218040000_implementation_tasks_append_only.sql",
@@ -28,8 +29,7 @@
       "research-archive/tests/findings_append_only_guardrails.sql",
       "research-archive/tests/fixtures/schema.sql",
       "research-archive/tests/rls_deny_policies.sql",
-      "scripts/social-panel-save-contract.test.mjs",
-      "research-archive/migrations/20261218015000_correct_append_only_trigger_function.sql"
+      "scripts/social-panel-save-contract.test.mjs"
     ]
   },
   "verification": [
@@ -38,7 +38,8 @@
     "Direct read-only pg_policies query confirms four RESTRICTIVE FOR ALL policies with USING(false) and WITH CHECK(false), one per archive table.",
     "has_table_privilege confirms anon and authenticated have no SELECT/INSERT/UPDATE/DELETE/TRUNCATE privileges on any archive table.",
     "Service-role fault-injection recorded in the task register passed for immutable-field updates, DELETE, TRUNCATE and TRUNCATE CASCADE; permitted metadata/status/evidence/verification updates remain allowed.",
-    "Confirm production app Supabase project ref xarxhdsnprpnosimehon remains untouched; the Supabase connector currently denies get_project/list_tables access to it."
+    "Confirm production app Supabase project ref xarxhdsnprpnosimehon remains untouched; the Supabase connector currently denies get_project/list_tables access to it.",
+    "Apply all five migration files in the same order recorded in Supabase schema_migrations, including the corrective 20261218015000 migration, and rerun all SQL regression contracts."
   ],
   "risks": "The dedicated research archive has been hardened in place without changing existing rows. PR #142 remains open to preserve ordered source migrations, tests and reproducible CI. The production Adrian OS database is a different Supabase project and was not modified; direct audit of that project is blocked by connector permissions."
 }
