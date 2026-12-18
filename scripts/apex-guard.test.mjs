@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isEngineeringFile, isRecordCurrent, validateRecord } from "./apex-guard.mjs";
+import { isEngineeringFile, isRecordCurrent, validateRecord, validateRecordSet } from "./apex-guard.mjs";
 
 test("source, configuration, workflow, instruction and hook paths are gated", () => {
   for (const path of ["src/main.tsx", "team/runner.py", ".github/workflows/ci.yml", ".github/copilot-instructions.md", ".cursor/rules/apex.mdc", ".githooks/pre-commit", "migrations/001.sql", "package.json", ".devcontainer/devcontainer.json", "AGENTS.md", "APEX_ENGINEERING.md", "APEX_AUTONOMOUS_EXECUTION_V3.md", "team/agents/engineering.md", "docs/AI_TEAM_OPERATOR_GUIDE.md", "Cargo.toml", "Dockerfile", ".agents/skills/apex/SKILL.md", ".claude/skills/apex/SKILL.md", ".gemini/skills/apex/SKILL.md", ".windsurf/rules/apex.md", ".clinerules/01-apex.md"]) assert.equal(isEngineeringFile(path), true, path);
@@ -32,3 +32,30 @@ test("record cannot claim unrelated or stale changed files", () => {
   assert.ok(validateRecord(validRecord(["scripts/apex-guard.mjs", "old/file.ts"]), ["scripts/apex-guard.mjs"]).some((item) => item.includes("outside this change set")));
 });
 test("deleted engineering paths remain classified and must be recorded", () => assert.equal(isEngineeringFile("src/removed-feature.ts"), true));
+
+test("multiple current task records collectively cover one change set", () => {
+  const records = [
+    { path: ".apex/records/one.json", record: validRecord(["scripts/one.mjs"]) },
+    { path: ".apex/records/two.json", record: validRecord(["src/two.ts"]) },
+  ];
+  assert.deepEqual(validateRecordSet(records, ["scripts/one.mjs", "src/two.ts"]), []);
+});
+
+test("multiple task records fail when any engineering file is uncovered", () => {
+  const records = [
+    { path: ".apex/records/one.json", record: validRecord(["scripts/one.mjs"]) },
+  ];
+  assert.ok(validateRecordSet(records, ["scripts/one.mjs", "src/uncovered.ts"]).some((item) => item.includes("src/uncovered.ts")));
+});
+
+test("each task record must declare only its own changed engineering files", () => {
+  const records = [
+    { path: ".apex/records/one.json", record: validRecord(["scripts/one.mjs", "src/stale.ts"]) },
+    { path: ".apex/records/two.json", record: validRecord(["src/two.ts"]) },
+  ];
+  assert.ok(validateRecordSet(records, ["scripts/one.mjs", "src/two.ts"]).some((item) => item.includes("outside this change set")));
+});
+
+test("a change set with no current task records is rejected", () => {
+  assert.ok(validateRecordSet([], ["src/feature.ts"]).some((item) => item.includes("no current APEX task records")));
+});
