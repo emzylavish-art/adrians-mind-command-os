@@ -11,6 +11,9 @@ function redactMessage(value: string): string {
     .replace(/\b((?:access|refresh|id|session|client|api|auth|csrf)[_-]?(?:token|secret|password|key|cookie)|password|token|secret|api[_-]?key)\s*[:=]\s*("[^"]*"|'[^']*'|[^,\s;]+)/gi, '$1=[redacted]')
     .replace(/\b(set-cookie|cookie|authorization)\s*[:=]\s*[^\r\n]*/gi, '$1=[redacted]')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|ya29\.[0-9A-Za-z_-]{20,})\b/g, '[redacted-secret]')
+    // Strip control characters before they reach a log sink: they are never
+    // part of an honest error message and can corrupt terminal/log output.
+    // eslint-disable-next-line no-control-regex -- deliberate control-char strip
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
