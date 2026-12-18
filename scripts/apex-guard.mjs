@@ -50,6 +50,32 @@ export function validateRecord(record, changedFiles) {
   return errors;
 }
 
+export function validateRecordSet(entries, changedFiles) {
+  const errors = [];
+  const covered = new Set();
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return ["no current APEX task records are included in this change set"];
+  }
+  for (const entry of entries) {
+    const recordPath = typeof entry?.path === "string" ? entry.path : "<unknown record>";
+    const record = entry?.record;
+    const declared = Array.isArray(record?.implementation?.files)
+      ? new Set(record.implementation.files.filter((file) => typeof file === "string").map((file) => file.replaceAll("\\\\", "/")))
+      : new Set();
+    const scopedFiles = changedFiles.filter((file) => declared.has(file));
+    const recordErrors = validateRecord(record, scopedFiles);
+    if (recordErrors.length) {
+      errors.push(...recordErrors.map((error) => `${recordPath}: ${error}`));
+      continue;
+    }
+    for (const file of scopedFiles) covered.add(file);
+  }
+  for (const file of changedFiles) {
+    if (!covered.has(file)) errors.push(`no valid task record declares changed engineering file: ${file}`);
+  }
+  return errors;
+}
+
 function git(args) {
   const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8", shell: false });
   if (result.error) throw result.error;
@@ -66,10 +92,11 @@ function validateCanonicalContract() {
   if (!agents.includes("APEX_ENGINEERING.md") || !agents.includes("Mandatory APEX engineering gate")) throw new Error("AGENTS.md must explicitly require the canonical APEX contract and executable gate");
 }
 
-function loadRecord(changedFiles, changedPaths) {
+function loadRecords(changedFiles, changedPaths) {
   const directory = join(ROOT, RECORD_DIR);
   let entries = [];
   try { entries = readdirSync(directory).filter((name) => name.endsWith(".json")).sort(); } catch { /* no records */ }
+  const records = [];
   const failures = [];
   for (const name of entries) {
     const recordPath = `${RECORD_DIR}/${name}`;
@@ -77,15 +104,17 @@ function loadRecord(changedFiles, changedPaths) {
     let record;
     try { record = JSON.parse(readFileSync(join(directory, name), "utf8")); }
     catch (error) { failures.push(`${recordPath}: invalid JSON (${error.message})`); continue; }
-    const errors = validateRecord(record, changedFiles);
-    if (errors.length === 0) return { path: recordPath, record };
-    failures.push(...errors.map((error) => `${recordPath}: ${error}`));
+    records.push({ path: recordPath, record });
   }
-  throw new Error([
-    "APEX ENGINEERING GATE BLOCKED: engineering changes require a valid task record included in this change set.",
-    "Create .apex/records/<task>.json with schemaVersion 1, objective, constraints, sourceOfTruth, scope, acceptanceCriteria, implementation.summary, exact implementation.files, verification, and risks.",
-    ...failures,
-  ].join("\n"));
+  failures.push(...validateRecordSet(records, changedFiles));
+  if (failures.length) {
+    throw new Error([
+      "APEX ENGINEERING GATE BLOCKED: current task records must collectively cover every changed engineering file in this change set.",
+      "Create .apex/records/<task>.json with schemaVersion 1, objective, constraints, sourceOfTruth, scope, acceptanceCriteria, implementation.summary, exact implementation.files, verification, and risks.",
+      ...failures,
+    ].join("\n"));
+  }
+  return records;
 }
 
 export function runGuard({ mode = "staged", base } = {}) {
@@ -100,8 +129,16 @@ export function runGuard({ mode = "staged", base } = {}) {
   const recordPaths = mode === "base"
     ? git(["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "HEAD"]).split(String.fromCharCode(0)).filter(Boolean)
     : paths;
-  const { path, record } = loadRecord(engineeringFiles, recordPaths);
-  return { status: "pass", mode, engineeringFiles, record: path, message: `APEX gate passed: ${engineeringFiles.length} engineering file(s) exactly covered by ${path}. Acceptance criteria: ${record.acceptanceCriteria.length}; verification entries: ${record.verification.length}.` };
+  const records = loadRecords(engineeringFiles, recordPaths);
+  const acceptanceCriteria = records.reduce((total, entry) => total + entry.record.acceptanceCriteria.length, 0);
+  const verificationEntries = records.reduce((total, entry) => total + entry.record.verification.length, 0);
+  return {
+    status: "pass",
+    mode,
+    engineeringFiles,
+    records: records.map((entry) => entry.path),
+    message: `APEX gate passed: ${engineeringFiles.length} engineering file(s) collectively covered by ${records.length} current task record(s). Acceptance criteria: ${acceptanceCriteria}; verification entries: ${verificationEntries}.`,
+  };
 }
 
 function main(args) {
@@ -112,7 +149,7 @@ function main(args) {
     else throw new Error("Usage: node scripts/apex-guard.mjs [--staged | --base <git-ref>]");
     const result = runGuard(options);
     console.log(`[APEX] ${result.message}`);
-    if (result.record) console.log(`[APEX] Record: ${result.record}`);
+    for (const record of result.records ?? []) console.log(`[APEX] Record: ${record}`);
     for (const file of result.engineeringFiles) console.log(`[APEX] Scoped: ${file}`);
     return 0;
   } catch (error) {
