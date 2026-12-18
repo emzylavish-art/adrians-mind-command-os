@@ -4,6 +4,7 @@ import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { SKILL_CATEGORIES, type SkillCatalog, type SkillRecord, type SkillCategoryId } from "@/lib/mind/skills/registry";
 
 type Approval = { approvalId: string; skillId: string; actionSummary: unknown; createdAt: string; expiresAt: string };
+type SkillModelAnswer = { text: string; model: string; recovered: boolean; source: string };
 type ForgeState = { revision: number; catalog: SkillCatalog; harvest: { version: number; lastRunAt: string | null; nextRunAt: string | null; sources: Array<{ sourceId: string; ok: boolean; count: number; error?: string }> }; pendingApprovals: Approval[]; grantedScopes: Record<string, string[]> };
 const field = "min-h-11 rounded-panel border border-line bg-bg px-3 text-sm";
 function apiPrefix() { return typeof location === "undefined" ? "" : (previewPathPrefix(location.hostname, location.pathname) ?? ""); }
@@ -60,6 +61,18 @@ export function SkillForgePanel({ ownerId }: { ownerId: string | null }) {
     finally { setBusy(false); }
   }
 
+  async function askSkillModel(skillId: string, goal: string): Promise<SkillModelAnswer> {
+    if (!ownerId || !goal.trim()) throw new Error("Sign in and enter a task prompt before using this model route.");
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const response = await fetch(apiPrefix() + "/api/mind/agent", { method: "POST", credentials: "same-origin", headers: apiHeaders(), body: JSON.stringify({ skillId, goal: goal.trim(), expectedOwnerId: ownerId, freeOnly: true }) });
+      const data = await response.json() as { ok?: boolean; text?: unknown; error?: string; model?: string; skillModelRoute?: { recovered?: boolean; source?: string } };
+      if (!response.ok || data.ok !== true || typeof data.text !== "string") throw new Error(data.error || "The Skill Forge model route did not return a confirmed response.");
+      return { text: data.text, model: typeof data.model === "string" ? data.model : "Model was not reported", recovered: data.skillModelRoute?.recovered === true, source: data.skillModelRoute?.source ?? "unknown" };
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "The Skill Forge model route failed."); throw cause; }
+    finally { setBusy(false); }
+  }
+
   const filtered = useMemo(() => (state?.catalog.skills ?? []).filter((skill) =>
     (!category || skill.category === category || skill.secondaryCategories.includes(category)) &&
     (!query.trim() || `${skill.name} ${skill.description} ${skill.platform} ${skill.subcategory} ${skill.category}`.toLowerCase().includes(query.trim().toLowerCase())),
@@ -103,7 +116,7 @@ export function SkillForgePanel({ ownerId }: { ownerId: string | null }) {
     </section>
 
     <section className="space-y-3" aria-label="Skill catalog rows"><h3 className="font-semibold">Catalog · {filtered.length} shown of {state?.catalog.skills.length ?? 0}</h3>
-      {filtered.map((skill) => <SkillRow key={`${skill.id}-${state?.revision}`} skill={skill} granted={state?.grantedScopes[skill.id] ?? []} busy={busy} onSave={(patch) => void persistCatalog((state?.catalog.skills ?? []).map((row) => row.id === skill.id ? { ...row, ...patch } : row), `${skill.name} catalog data saved.`)} onGrant={(scope, granted) => void post("set_forge_scope", { skillId: skill.id, scope, granted }, `${skill.name}: ${scope} ${granted ? "granted" : "revoked"}.`)} onBindMcp={(serverId, toolName) => void post("bind_forge_mcp", { skillId: skill.id, serverId, toolName }, `${skill.name} now points at the validated owner MCP tool; no permission scope was granted.`)}/>) }
+      {filtered.map((skill) => <SkillRow key={`${skill.id}-${state?.revision}`} skill={skill} granted={state?.grantedScopes[skill.id] ?? []} busy={busy} onSave={(patch) => void persistCatalog((state?.catalog.skills ?? []).map((row) => row.id === skill.id ? { ...row, ...patch } : row), `${skill.name} catalog data saved.`)} onGrant={(scope, granted) => void post("set_forge_scope", { skillId: skill.id, scope, granted }, `${skill.name}: ${scope} ${granted ? "granted" : "revoked"}.`)} onBindMcp={(serverId, toolName) => void post("bind_forge_mcp", { skillId: skill.id, serverId, toolName }, `${skill.name} now points at the validated owner MCP tool; no permission scope was granted.`)} onAskModel={(goal) => askSkillModel(skill.id, goal)}/>) }
       {filtered.length === 0 && <p className="rounded-panel border border-line p-3 text-sm text-muted">No tools match the current search.</p>}
     </section>
 
@@ -113,19 +126,28 @@ export function SkillForgePanel({ ownerId }: { ownerId: string | null }) {
   </section>;
 }
 
-function SkillRow({ skill, granted, busy, onSave, onGrant, onBindMcp }: { skill: SkillRecord; granted: string[]; busy: boolean; onSave: (patch: Partial<SkillRecord>) => void; onGrant: (scope: string, granted: boolean) => void; onBindMcp: (serverId: string, toolName: string) => void }) {
+function SkillRow({ skill, granted, busy, onSave, onGrant, onBindMcp, onAskModel }: { skill: SkillRecord; granted: string[]; busy: boolean; onSave: (patch: Partial<SkillRecord>) => void; onGrant: (scope: string, granted: boolean) => void; onBindMcp: (serverId: string, toolName: string) => void; onAskModel: (goal: string) => Promise<SkillModelAnswer> }) {
   const category = SKILL_CATEGORIES.find((item) => item.id === skill.category)?.name ?? skill.category;
   const [preferredModel, setPreferredModel] = useState(skill.modelRoute.preferredModel ?? "");
   const [mcpServerId, setMcpServerId] = useState(skill.endpoint.kind === "mcp" ? skill.endpoint.serverId ?? "" : "");
   const [mcpToolName, setMcpToolName] = useState(skill.endpoint.kind === "mcp" ? skill.endpoint.toolName ?? "" : "");
+  const [modelPrompt, setModelPrompt] = useState("");
+  const [modelAnswer, setModelAnswer] = useState<SkillModelAnswer | null>(null);
+  const [modelBusy, setModelBusy] = useState(false);
   useEffect(() => setPreferredModel(skill.modelRoute.preferredModel ?? ""), [skill.modelRoute.preferredModel]);
   useEffect(() => { if (skill.endpoint.kind === "mcp") { setMcpServerId(skill.endpoint.serverId ?? ""); setMcpToolName(skill.endpoint.toolName ?? ""); } }, [skill.endpoint]);
+  async function submitModelRoute() {
+    setModelBusy(true); setModelAnswer(null);
+    try { setModelAnswer(await onAskModel(modelPrompt)); } catch { /* Parent renders the actual route error. */ }
+    finally { setModelBusy(false); }
+  }
   return <article className="rounded-panel border border-line p-3" data-skill-id={skill.id}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h4 className="font-semibold">{skill.name}</h4><span className="rounded-full border border-line px-2 py-0.5 text-xs">{skill.health.replaceAll("_", " ")}</span><span className="rounded-full border border-line px-2 py-0.5 text-xs text-muted">{skill.risk}</span>{skill.reviewStatus !== "accepted" && <span className="text-xs text-amber-200">{skill.reviewStatus}</span>}</div><p className="mt-1 text-sm">{skill.description}</p><p className="mt-1 text-xs text-muted">{skill.platform} · {category} · {skill.subcategory} · {skill.endpoint.kind === "link" ? "link only" : skill.endpoint.kind === "native" ? `native: ${skill.endpoint.adapterId}` : skill.endpoint.kind === "mcp" ? `MCP: ${skill.endpoint.serverId ?? "not bound"} / ${skill.endpoint.toolName ?? "not bound"}` : "HTTP adapter not registered"}</p><p className="mt-1 text-xs text-muted">Cost: {skill.costPerCall.amount === null ? "unknown" : `$${skill.costPerCall.amount} ${skill.costPerCall.basis}`} · rate limit: {skill.rateLimit.requestsPerMinute === null ? "unknown" : `${skill.rateLimit.requestsPerMinute}/min`} · verified: {skill.lastVerifiedAt ? new Date(skill.lastVerifiedAt).toLocaleString() : "not verified"}</p></div>
       <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={skill.enabled} disabled={busy || skill.reviewStatus !== "accepted"} onChange={(event) => onSave({ enabled: event.target.checked })} />Enabled</label>
     </div>
     <div className="mt-3 grid gap-2 md:grid-cols-2"><label className="grid gap-1 text-xs text-muted">Primary category<select aria-label={`Category for ${skill.name}`} className={field} value={skill.category} disabled={busy} onChange={(event) => onSave({ category: event.target.value as SkillCategoryId, secondaryCategories: skill.secondaryCategories.filter((id) => id !== event.target.value) })}>{SKILL_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label className="grid gap-1 text-xs text-muted">Secondary categories<select multiple aria-label={`Secondary categories for ${skill.name}`} className={`${field} min-h-28`} value={skill.secondaryCategories} disabled={busy} onChange={(event) => onSave({ secondaryCategories: Array.from(event.currentTarget.selectedOptions, (option) => option.value as SkillCategoryId).filter((id) => id !== skill.category) })}>{SKILL_CATEGORIES.filter((item) => item.id !== skill.category).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><span>Select with Ctrl or Command to choose more than one.</span></label><div className="grid gap-1 text-xs text-muted">Preferred model (stored only; category routing is not active yet)<div className="flex gap-2"><input className={`${field} min-w-0 flex-1`} value={preferredModel} onChange={(event) => setPreferredModel(event.target.value)} maxLength={120} aria-label={`Preferred model for ${skill.name}`} placeholder="Auto" /><button type="button" disabled={busy} className={field} onClick={() => onSave({ modelRoute: { preferredModel: preferredModel.trim() || null, useRecoveredFreeModelFallback: true } })}>Save</button></div><span className="text-xs">Fallback remains the recovered free model; a stored name does not authorize a provider call.</span></div>{skill.endpoint.kind !== "native" && <div className="grid gap-1 text-xs text-muted">Bind an existing owner MCP tool<input aria-label={`MCP server ID for ${skill.name}`} className={field} value={mcpServerId} onChange={(event) => setMcpServerId(event.target.value)} placeholder="Exact owner MCP server ID" maxLength={100} /><input className={field} aria-label={`MCP tool name for ${skill.name}`} value={mcpToolName} onChange={(event) => setMcpToolName(event.target.value)} placeholder="Exact MCP tool name" maxLength={100} /><p>Use an existing owner registry ID and exact tool name; the server verifies the live registry listing.</p><button type="button" className={field} disabled={busy || !mcpServerId.trim() || !mcpToolName.trim() || skill.reviewStatus !== "accepted"} onClick={() => onBindMcp(mcpServerId.trim(), mcpToolName.trim())}>Bind validated tool</button></div>}<div className="grid gap-1 text-xs text-muted">Permission scopes (not implied by enable){skill.permissionScope.length ? skill.permissionScope.map((scope) => <button key={scope} type="button" disabled={busy} className="min-h-11 rounded-panel border border-line px-3 text-left text-sm text-text" onClick={() => onGrant(scope, !granted.includes(scope))}>{granted.includes(scope) ? `Revoke ${scope}` : `Grant ${scope}`}</button>) : <span className="py-2 text-sm">None declared</span>}</div></div>
+    <div className="mt-3 rounded-panel border border-line p-3"><label className="grid gap-1 text-sm font-medium">Ask this skill's free model route<textarea className={`${field} min-h-24 resize-y`} value={modelPrompt} onChange={(event) => setModelPrompt(event.target.value)} maxLength={4000} placeholder={`What should the ${skill.name} model help you reason about?`} /></label><p className="mt-2 text-xs text-muted">Uses this owner's listed OpenRouter free model preference or a listed free fallback. Tool definitions are disabled for this response: no MCP, research, local tool, linked API, or browser action is offered.</p><button type="button" disabled={busy || modelBusy || !modelPrompt.trim() || !skill.enabled || skill.reviewStatus !== "accepted"} className={`${field} mt-2`} onClick={() => void submitModelRoute()}>{modelBusy ? "Waiting for confirmed response…" : "Ask model"}</button>{modelAnswer && <div className="mt-3 rounded-panel border border-line p-3" role="status"><p className="text-xs text-muted">Reported route: {modelAnswer.model} · {modelAnswer.recovered ? "recovered free fallback" : modelAnswer.source}</p><p className="mt-2 whitespace-pre-wrap text-sm">{modelAnswer.text}</p></div>}</div>
     <div className="mt-2 flex flex-wrap gap-3">{skill.sourceUrls.slice(0, 3).map((url) => <a key={url} className="break-all text-xs text-accent underline" href={url} target="_blank" rel="noreferrer">Source</a>)}{skill.requiredCredentials.length > 0 && <span className="text-xs text-muted">Credential names: {skill.requiredCredentials.join(", ")} (values never shown)</span>}</div>
   </article>;
 }

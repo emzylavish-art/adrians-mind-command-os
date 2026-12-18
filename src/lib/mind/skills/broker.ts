@@ -68,10 +68,6 @@ export async function invokeSkillThroughBroker(input: { ownerId: string; skillId
     return { status: "denied", ok: false, taskId, eventIds, text: "Owner permission is missing for this skill scope. Nothing ran." };
   }
   const actionHash = skillActionHash(skill.id, args);
-  if ((skill.risk === "high" || skill.risk === "critical") && !await deps.hasApproval({ ownerId: input.ownerId, skillId: skill.id, approvalId: input.approvalId, actionHash })) {
-    await emit(skill.id, "skill-broker", "awaiting_approval", { risk: skill.risk, actionHash });
-    return { status: "awaiting_approval", ok: false, taskId, eventIds, text: "This exact skill action requires a current owner approval. Nothing ran." };
-  }
   if (skill.endpoint.kind === "link") {
     await emit(skill.id, "skill-broker", "unavailable", { reason: "link_only", sourceUrl: skill.endpoint.url });
     return { status: "unavailable", ok: false, taskId, eventIds, text: "This catalog entry is link-only; no executable adapter is registered. Nothing ran." };
@@ -88,9 +84,14 @@ export async function invokeSkillThroughBroker(input: { ownerId: string; skillId
     await emit(skill.id, "skill-broker", "unavailable", { reason: "native_adapter_missing" });
     return { status: "unavailable", ok: false, taskId, eventIds, text: "No trusted native adapter is registered for this skill. Nothing ran." };
   }
-  if ((skill.category === "browser" || skill.endpoint.kind === "native") && !await deps.workerAvailable(skill)) {
-    await emit(skill.id, "browser-worker", "unavailable", { reason: "worker_unavailable" });
-    return { status: "unavailable", ok: false, taskId, eventIds, text: "The browser worker is not provisioned or reachable. No browser action was simulated." };
+  if (!await deps.workerAvailable(skill)) {
+    const browser = skill.category === "browser" || skill.endpoint.kind === "native";
+    await emit(skill.id, browser ? "browser-worker" : "mcp-broker", "unavailable", { reason: browser ? "worker_unavailable" : "registered_tool_unavailable" });
+    return { status: "unavailable", ok: false, taskId, eventIds, text: browser ? "The browser worker is not provisioned or reachable. No browser action was simulated." : "The exact enabled owner MCP tool is not currently available. Nothing ran." };
+  }
+  if ((skill.risk === "high" || skill.risk === "critical") && !await deps.hasApproval({ ownerId: input.ownerId, skillId: skill.id, approvalId: input.approvalId, actionHash })) {
+    await emit(skill.id, "skill-broker", "awaiting_approval", { risk: skill.risk, actionHash });
+    return { status: "awaiting_approval", ok: false, taskId, eventIds, text: "This exact skill action requires a current owner approval. Nothing ran." };
   }
   const source = skill.category === "browser" || skill.endpoint.kind === "native" ? "browser-worker" : "mcp-broker";
   await emit(skill.id, source, "running", { action: "dispatch" });

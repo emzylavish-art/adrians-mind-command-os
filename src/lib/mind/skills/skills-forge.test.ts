@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { dedupeSkillRecords, parseSkillCatalog, skillCategoryForText, SKILL_CATEGORIES } from "./registry.ts";
 import { catalogChanges, normalizeDirectoryListing } from "./harvester.ts";
 import { invokeSkillThroughBroker, type SkillBrokerDependencies } from "./broker.ts";
+import { resolveSkillModelRoute } from "./model-routing.ts";
+import { NEMOTRON_FREE_MODEL } from "../provider-catalog.ts";
+import { resolveOwnerSkillModelRoute } from "./model-routing.server.ts";
 
 const seed = parseSkillCatalog(JSON.parse(readFileSync(new URL("./catalog.json", import.meta.url), "utf8")));
 
@@ -52,6 +55,44 @@ describe("Skill Forge catalog", () => {
     }
   });
 
+  it("resolves preferred free models and auto-recovers a dead preference only to a listed free model", () => {
+    assert.deepEqual(resolveSkillModelRoute({ preferredModel: NEMOTRON_FREE_MODEL, useRecoveredFreeModelFallback: true }, [NEMOTRON_FREE_MODEL]), {
+      ok: true, provider: "openrouter", model: NEMOTRON_FREE_MODEL, recovered: false, source: "preferred",
+    });
+    assert.deepEqual(resolveSkillModelRoute({ preferredModel: "old/vendor:free", useRecoveredFreeModelFallback: true }, [NEMOTRON_FREE_MODEL, "other/vendor:free"]), {
+      ok: true, provider: "openrouter", model: NEMOTRON_FREE_MODEL, recovered: true, source: "free_fallback",
+    });
+    assert.deepEqual(resolveSkillModelRoute({ preferredModel: null, useRecoveredFreeModelFallback: true }, ["other/vendor:free"]), {
+      ok: true, provider: "openrouter", model: "other/vendor:free", recovered: false, source: "free_fallback",
+    });
+  });
+
+  it("never substitutes a paid or unlisted model when a skill free-model route cannot be resolved", () => {
+    assert.equal(resolveSkillModelRoute({ preferredModel: "provider/paid-model", useRecoveredFreeModelFallback: true }, [NEMOTRON_FREE_MODEL]).ok, false);
+    assert.equal(resolveSkillModelRoute({ preferredModel: "old/vendor:free", useRecoveredFreeModelFallback: true }, []).ok, false);
+    assert.equal(resolveSkillModelRoute({ preferredModel: null, useRecoveredFreeModelFallback: false }, [NEMOTRON_FREE_MODEL]).ok, false);
+  });
+
+  it("resolves an owner skill route only when the skill is enabled, reviewed, and the free-model catalogue is current", async () => {
+    const routedSkill = { ...seed.skills.find((entry) => entry.id === "tavily-search")!, enabled: true, reviewStatus: "accepted" as const, modelRoute: { preferredModel: "retired/vendor:free", useRecoveredFreeModelFallback: true } };
+    const ownerCatalog = { ...seed, skills: seed.skills.map((entry) => entry.id === routedSkill.id ? routedSkill : entry) };
+    const models = [NEMOTRON_FREE_MODEL, "other/vendor:free"];
+    const fakeSql = {} as never;
+    const freeModelCatalog = { provider: "openrouter" as const, configured: true, discoverySupported: true, state: "catalogued" as const, models, capabilities: {}, checkedAt: "2026-12-15T00:00:00.000Z", expiresAt: "2026-12-16T00:00:00.000Z", error: null, inferenceVerified: false as const };
+    const routeDeps = {
+      readCatalog: async (ownerId: string) => ({ revision: 1, catalog: ownerId === "owner-a" ? ownerCatalog : { ...seed, skills: [] } }),
+      listModelCatalogs: async () => [freeModelCatalog],
+    };
+    const routed = await resolveOwnerSkillModelRoute("owner-a", routedSkill.id, fakeSql, routeDeps);
+    assert.deepEqual(routed, { ok: true, route: { skillId: routedSkill.id, model: NEMOTRON_FREE_MODEL, recovered: true, source: "free_fallback" } });
+    const foreign = await resolveOwnerSkillModelRoute("owner-b", routedSkill.id, fakeSql, routeDeps);
+    assert.equal(foreign.ok, false);
+    if (!foreign.ok) assert.equal(foreign.status, 403);
+    const stale = await resolveOwnerSkillModelRoute("owner-a", routedSkill.id, fakeSql, { ...routeDeps, listModelCatalogs: async () => [{ ...freeModelCatalog, state: "stale" }] });
+    assert.equal(stale.ok, false);
+    if (!stale.ok) assert.equal(stale.status, 503);
+  });
+
   it("reports additions/removals/metadata changes as catalog diffs", () => {
     const next = { ...seed, version: 2, updatedAt: "2026-12-16T00:00:00.000Z", skills: seed.skills.slice(1).map((skill) => skill.id === "virustotal" ? { ...skill, health: "stale" as const, costPerCall: { ...skill.costPerCall, basis: "Pricing/free tier changed; owner review required." } } : skill) };
     assert.deepEqual(catalogChanges(seed, next), { added: [], removed: ["owasp-zap"], changed: ["virustotal"], flags: { virustotal: ["pricing_or_free_tier"] } });
@@ -71,19 +112,54 @@ describe("Skill Forge catalog", () => {
     assert.match(result.text, /permission is missing/i);
   });
 
-  it("returns an honest unavailable state when the browser worker is down", async () => {
+  it("returns an honest unavailable state when the browser worker is down without consuming approval", async () => {
     let executed = false;
+    let approvalChecked = false;
     const skill = { ...seed.skills.find((entry) => entry.id === "hyperbrowser")!, endpoint: { kind: "mcp" as const, serverId: "browser", toolName: "click" }, enabled: true, reviewStatus: "accepted" as const };
     const deps: SkillBrokerDependencies = {
       loadSkill: async () => skill, grantedScopes: async () => new Set(skill.permissionScope), isHalted: async () => false,
-      hasApproval: async () => true, workerAvailable: async () => false,
+      hasApproval: async () => { approvalChecked = true; return true; }, workerAvailable: async () => false,
       execute: async () => { executed = true; return { ok: true, text: "unexpected" }; }, emitEvent: async () => {}, taskId: "task-worker-down",
     };
     const result = await invokeSkillThroughBroker({ ownerId: "owner", skillId: skill.id, args: { action: "click" }, approvalId: "owner-approved" }, deps);
     assert.equal(result.status, "unavailable");
     assert.equal(result.ok, false);
+    assert.equal(approvalChecked, false);
     assert.equal(executed, false);
     assert.match(result.text, /not provisioned or reachable/i);
+  });
+
+  it("reports a missing registered MCP tool as unavailable before consuming approval", async () => {
+    let executed = false;
+    let approvalChecked = false;
+    const skill = { ...seed.skills.find((entry) => entry.id === "tavily-search")!, endpoint: { kind: "mcp" as const, serverId: "research", toolName: "search" }, enabled: true, reviewStatus: "accepted" as const, risk: "high" as const };
+    const deps: SkillBrokerDependencies = {
+      loadSkill: async () => skill, grantedScopes: async () => new Set(skill.permissionScope), isHalted: async () => false,
+      hasApproval: async () => { approvalChecked = true; return true; }, workerAvailable: async () => false,
+      execute: async () => { executed = true; return { ok: true, text: "unexpected" }; }, emitEvent: async () => {}, taskId: "task-mcp-down",
+    };
+    const result = await invokeSkillThroughBroker({ ownerId: "owner", skillId: skill.id, args: { query: "safe" }, approvalId: "unused" }, deps);
+    assert.equal(result.status, "unavailable");
+    assert.match(result.text, /exact enabled owner MCP tool/i);
+    assert.equal(approvalChecked, false);
+    assert.equal(executed, false);
+  });
+
+  it("requires a live exact-action approval after confirming the adapter is available", async () => {
+    let executed = false;
+    let workerChecked = false;
+    let approvalChecked = false;
+    const skill = { ...seed.skills.find((entry) => entry.id === "tavily-search")!, endpoint: { kind: "mcp" as const, serverId: "research", toolName: "search" }, enabled: true, reviewStatus: "accepted" as const, risk: "high" as const };
+    const deps: SkillBrokerDependencies = {
+      loadSkill: async () => skill, grantedScopes: async () => new Set(skill.permissionScope), isHalted: async () => false,
+      hasApproval: async () => { approvalChecked = true; return false; }, workerAvailable: async () => { workerChecked = true; return true; },
+      execute: async () => { executed = true; return { ok: true, text: "unexpected" }; }, emitEvent: async () => {}, taskId: "task-approval-needed",
+    };
+    const result = await invokeSkillThroughBroker({ ownerId: "owner", skillId: skill.id, args: { query: "safe" } }, deps);
+    assert.equal(result.status, "awaiting_approval");
+    assert.equal(workerChecked, true);
+    assert.equal(approvalChecked, true);
+    assert.equal(executed, false);
   });
 
   it("emits real lifecycle events around a browser adapter result without inventing evidence", async () => {
