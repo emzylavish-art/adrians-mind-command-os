@@ -239,3 +239,53 @@ describe("notion turn circuit breaker", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed");
   });
 });
+
+describe("notion turn default breaker resolution", () => {
+  it("uses the shared registry on the owner key for the production fetch and stays exempt for an injected fetch", async () => {
+    const { readFileSync: readSource } = await import("node:fs");
+    const source = readSource(new URL("./notion.ts", import.meta.url), "utf8");
+    // Default breaker resolves production fetch to the shared registry; injected fetch stays exempt.
+    assert.match(source, /fetchImpl !== \(fetch as unknown as FetchLike\)/);
+    assert.match(source, /return \{ circuits: sharedIntegrationCircuits, key: notionTurnCircuitKey\(ownerId\) \};/);
+    assert.match(source, /return \{ circuits: null, key: notionTurnCircuitKey\(ownerId\) \};/);
+    // Every verifyAppend call passes the resolved breaker (not the raw optional input) so post-append
+    // verification reads are gated in production too.
+    assert.doesNotMatch(source, /breaker: input\.breaker/);
+    const verifyLines = source.split("\n").filter((line) => line.includes("return verifyAppend({"));
+    assert.equal(verifyLines.length, 3);
+    for (const line of verifyLines) assert.match(line, /breaker,/, "verifyAppend must receive the resolved breaker");
+  });
+});
+
+describe("notion append verification breaker", () => {
+  it("post-append verification read is refused without contacting Notion while the breaker is open", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { memoryStore } = await import("./notion-test-fixture.ts");
+    let clock = 18_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:owner-a:notion";
+    const { store } = memoryStore();
+    const { createHash } = await import("node:crypto");
+    const note = "new note";
+    const fingerprint = createHash("sha256").update(JSON.stringify(["ws-1", note, "p1"])).digest("hex");
+    await store.prepare({
+      id: "op-verify-1", workspaceId: "ws-1", fingerprint, state: "accepted",
+      page: { id: "p1", title: "Roadmap", url: "https://www.notion.so/p1", kind: "page" }, blockIds: ["blk-1"],
+    });
+    let calls = 0;
+    const fetchStub = (async () => { calls += 1; return { ok: false, status: 503, json: async () => ({}) }; }) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const run = () => runNotionTurn({
+      token: "fixture", disabled: false, text: "Append " + note + " to the Notion page about roadmap",
+      confirmed: false, pageId: "p1", fetch: fetchStub, operationStore: store,
+      operationId: "op-verify-1", workspaceId: "ws-1", ownerId: "owner-a", breaker: { circuits, key },
+    });
+    assert.equal((await run()).verified, false);
+    assert.equal((await run()).verified, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await run();
+    assert.equal(paused.verified, false);
+    assert.match(paused.error, /paused after repeated upstream failures|did not return a write result|not found during the bounded check/i);
+    assert.equal(calls, before, "no verification read while the breaker is open");
+  });
+});

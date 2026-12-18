@@ -328,7 +328,7 @@ export async function runNotionTurn(input: {
     const expected = createHash("sha256").update(JSON.stringify([input.workspaceId ?? "", intent.note, existing.page.id])).digest("hex");
     if (existing.fingerprint.split(":")[0] !== expected) return { ...empty("connected", "append", "The write text or destination changed. Start a fresh confirmation."), errorCode: "selection_changed" };
     if (["dispatched", "accepted", "verified", "uncertain"].includes(existing.state)) {
-      return verifyAppend({ fetch: input.fetch, token: input.token, breaker: input.breaker, page: existing.page, note: intent.note, operation: existing, store: input.operationStore });
+      return verifyAppend({ fetch: input.fetch, token: input.token, breaker, page: existing.page, note: intent.note, operation: existing, store: input.operationStore });
     }
     if (input.recoverOnly) return { ...empty("connected", "append", "The saved operation has no dispatch record. Review its approval in the original conversation."), pages: [existing.page], operationId: existing.id, outcome: "not_dispatched" };
   }
@@ -396,7 +396,7 @@ export async function runNotionTurn(input: {
     catch { return { ...empty("connected", "append", "Write recovery storage is unavailable. Nothing new was sent."), errorCode: "storage_unavailable", operationId: operation.id }; }
     if (!claimed) {
       const current = await input.operationStore.read(operation.id);
-      return verifyAppend({ fetch: input.fetch, token: input.token, breaker: input.breaker, page: picked, note, operation: current ?? { ...operation, state: "uncertain" }, store: input.operationStore });
+      return verifyAppend({ fetch: input.fetch, token: input.token, breaker, page: picked, note, operation: current ?? { ...operation, state: "uncertain" }, store: input.operationStore });
     }
   }
   if (input.mayDispatch && !await input.mayDispatch()) {
@@ -420,5 +420,5 @@ export async function runNotionTurn(input: {
       return { ...empty("connected", "append", "Notion accepted the write, but its receipt could not be saved. Check this existing operation; do not append it again."), pages: [picked], wrote: true, operationId: operation.id, outcome: "accepted", recovery: "verify_existing", errorCode: "storage_unavailable" };
     }
   }
-  return verifyAppend({ fetch: input.fetch, token: input.token, breaker: input.breaker, page: picked, note, operation: accepted, store: input.operationStore });
+  return verifyAppend({ fetch: input.fetch, token: input.token, breaker, page: picked, note, operation: accepted, store: input.operationStore });
 }
