@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop fleet Gmail read/send repeatedly calling a failing Gmail API: gate the adapter with the shared owner-scoped circuit breaker and report the pause honestly without ever claiming an unverified send.",
+  "constraints": "A 5xx after send has an unknown outcome and must not be counted as an upstream outage; an account mismatch or auth refusal is never counted. Injected deps without a registry behave exactly as before. No new routes, no dashboard/component edits.",
+  "sourceOfTruth": "src/lib/mind/fleet-gmail.ts, src/lib/mind/fleet-gmail.test.ts, src/lib/mind/fleet-connected-adapters.server.ts, src/lib/mind/integration-resilience.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admission/recording for the fleet Gmail adapter, production wiring, tests and documentation.",
+  "acceptanceCriteria": [
+    "FleetAdapterDeps accepts an optional circuits registry; fleet-connected-adapters.server.ts passes sharedIntegrationCircuits.",
+    "executeFleetGmail admits on owner:<owner>:gmail:send or owner:<owner>:gmail:read before any Gmail request; while open it returns ok:false, outcome:\"not_sent\" with a message naming the retry time, and makes no request.",
+    "Profile/read 429 or 5xx and transport errors record a failure; a send 429 records a failure; a send 5xx does not (unknown outcome).",
+    "An account mismatch or auth refusal records nothing.",
+    "A successful read or send records success and closes the circuit.",
+    "A test covers repeated failures opening the circuit, no request while open, recovery after the cooldown, and an account mismatch not counting."
+  ],
+  "implementation": {
+    "summary": "Added optional circuits to FleetAdapterDeps and keyed admission/recording in executeFleetGmail. Wired the production adapter to sharedIntegrationCircuits. Added a test covering pause/no-request/recovery and the mismatch rule; documented the behaviour and corrected the sharedIntegrationCircuits description in the resilience guide.",
+    "files": [
+      "src/lib/mind/fleet-gmail.ts",
+      "src/lib/mind/fleet-gmail.test.ts",
+      "src/lib/mind/fleet-connected-adapters.server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/fleet-gmail.test.ts -> 8 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Read and send use separate breaker keys per owner, so a read outage does not pause sending and vice versa. Circuit state is process-local. A 5xx after send is deliberately not counted."
+}
