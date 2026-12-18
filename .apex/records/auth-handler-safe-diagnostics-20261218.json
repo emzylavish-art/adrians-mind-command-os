@@ -10,10 +10,11 @@
     "Email addresses, bearer credentials, JWTs, password/token/secret/API-key/cookie values and URL query strings are redacted before logging.",
     "Diagnostic messages are limited to 240 characters and request IDs to 128 safe characters.",
     "Unit tests cover secret/PII redaction, message length, safe code preservation and unknown thrown values.",
-    "No authentication decisions, cookie/session behavior, database writes or production configuration are changed."
+    "No authentication decisions, cookie/session behavior, database writes or production configuration are changed.",
+    "Camel-case credential keys, complete cookie headers, recognizable provider tokens and private-key blocks are redacted."
   ],
   "implementation": {
-    "summary": "Added safeAuthErrorDetails to normalize auth failures, redact common secrets and PII, cap messages, validate request IDs, and preserve safe error codes. Updated the auth catch handler to log the sanitized object with x-vercel-id or x-request-id correlation. Client responses remain generic. Added three regression tests.",
+    "summary": "Add bounded safeAuthErrorDetails logging with robust redaction for bearer/JWT/email/URL-query/camel-case credentials/cookie headers/recognizable provider keys/private-key blocks, safe code/name, and validated correlation IDs. Keep client response generic and authentication behavior unchanged. Add five regression tests.",
     "files": [
       "src/routes/api/auth/$.ts",
       "src/lib/auth/safe-error-log.ts",
@@ -24,7 +25,8 @@
     "Ran the exact helper and test logic under Node v22.16.0 with --experimental-strip-types: 3 tests passed, 0 failed.",
     "Read back the route, helper and test from the isolated feature branch.",
     "Vercel production runtime error aggregation identified eight AUTH_HANDLER_FAILURE events on deployment dpl_4FS8MWrH5YDfP2VHZ1o4fc5GbLZi; raw diagnostic logs were not retained in the available one-hour window, so the underlying root cause remains unknown.",
-    "Exact-head GitHub typecheck, lint and test workflows are pending."
+    "Exact-head GitHub typecheck, lint and test workflows are pending.",
+    "Run five redaction/diagnostic unit tests, including camel-case secrets, cookie headers, provider tokens and private-key blocks."
   ],
   "risks": "This change improves future diagnosis but does not identify or repair the historical underlying auth failure. The fix requires review, merge and deployment before new sanitized diagnostics appear in production. No production deployment was performed."
 }
