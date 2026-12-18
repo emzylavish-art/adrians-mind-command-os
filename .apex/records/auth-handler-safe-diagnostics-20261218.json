@@ -28,7 +28,8 @@
     "Vercel production runtime error aggregation identified eight AUTH_HANDLER_FAILURE events on deployment dpl_4FS8MWrH5YDfP2VHZ1o4fc5GbLZi; raw diagnostic logs were not retained in the available one-hour window, so the underlying root cause remains unknown.",
     "Exact-head GitHub typecheck, lint and test workflows are pending.",
     "Run five redaction/diagnostic unit tests, including camel-case secrets, cookie headers, provider tokens and private-key blocks.",
-    "Run six redaction/diagnostic unit tests, including database URL userinfo and auth/CSRF token fields."
+    "Run six redaction/diagnostic unit tests, including database URL userinfo and auth/CSRF token fields.",
+    "Test imports use explicit .ts extensions to match the repository's Node --experimental-strip-types test runner."
   ],
   "risks": "This change improves future diagnosis but does not identify or repair the historical underlying auth failure. The fix requires review, merge and deployment before new sanitized diagnostics appear in production. No production deployment was performed."
 }
