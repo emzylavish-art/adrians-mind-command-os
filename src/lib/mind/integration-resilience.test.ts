@@ -297,7 +297,7 @@ describe("429 Retry-After reaches the breaker from every gated adapter", () => {
     "research.ts", "xai-search.ts", "pc-vision.server.ts", "voice/client-secret.ts",
     "media/cloud/drive.ts", "notification-transports.server.ts",
     "connectors/oauth-provider.ts", "connectors/google-account.server.ts",
-    "image-analyze.ts", "mcp/tools.ts",
+    "image-analyze.ts", "mcp/tools.ts", "connectors/token-refresh.ts", "nuance-live.server.ts",
   ];
   it("each adapter forwards the Retry-After header on its 429 failure record", async () => {
     const { readFileSync } = await import("node:fs");

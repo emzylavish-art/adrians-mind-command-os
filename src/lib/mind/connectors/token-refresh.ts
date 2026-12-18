@@ -97,8 +97,8 @@ export async function resolveOAuthAccessToken(input: {
     };
     // A transport failure or 429/5xx is an outage, not a revoked grant. It must
     // not mark the connection reconnect_required; the next attempt may renew.
-    const transient = async (status: number | null): Promise<TokenResult> => {
-      if (circuits) circuits.failure(circuitKey, { status });
+    const transient = async (status: number | null, retryAfterHeader: string | null = null): Promise<TokenResult> => {
+      if (circuits) circuits.failure(circuitKey, { status, retryAfterHeader });
       const retry = circuits?.snapshot(circuitKey);
       const until = retry?.state === "open" && retry.openUntil ? ` Try again explicitly after ${retry.openUntil}.` : "";
       return { ok: false, error: `${provider.displayName} authorization renewal could not reach the provider. The saved connection is unchanged.${until}`, reconnect: false };
@@ -106,7 +106,7 @@ export async function resolveOAuthAccessToken(input: {
     let response: Awaited<ReturnType<FetchLike>>;
     try { response = await (input.fetch ?? globalThis.fetch)(env.tokenUrl, { method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(15_000) }); }
     catch { return transient(null); }
-    if (response.status === 429 || response.status >= 500) return transient(response.status);
+    if (response.status === 429 || response.status >= 500) return transient(response.status, response.status === 429 ? response.headers?.get("retry-after") ?? null : null);
     let json = await response.json().catch(() => null) as Record<string, unknown> | null;
     if (json && provider.normalizeTokenJson) json = provider.normalizeTokenJson(json);
     if (!response.ok || !json || typeof json.access_token !== "string" || !json.access_token || json.error || json.ok === false) return reject();
