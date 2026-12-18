@@ -1,4 +1,5 @@
 import { resolveVoiceApiKey } from "./keys.ts";
+import type { CircuitRegistry } from "../integration-resilience.ts";
 
 export const CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
 
@@ -29,6 +30,8 @@ export async function mintRealtimeClientSecret(input: {
   fetchImpl?: typeof fetch;
   expiresSeconds?: number;
   secretsPath?: string;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<ClientSecretResult> {
   const apiKey = resolveVoiceApiKey(input.env ?? process.env, input.secretsPath);
   if (!apiKey) {
@@ -36,6 +39,14 @@ export async function mintRealtimeClientSecret(input: {
       ok: false,
       error: "No speech key is configured. Nothing was started.",
     };
+  }
+  const circuits = input.circuits && input.circuitKey ? input.circuits : null;
+  const circuitKey = input.circuitKey ?? "";
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return { ok: false, error: "Voice realtime session is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + "." };
+    }
   }
   const fetchImpl = input.fetchImpl ?? fetch;
   let response: Response;
@@ -52,9 +63,11 @@ export async function mintRealtimeClientSecret(input: {
       }),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return { ok: false, error: "Voice secret service did not answer in time." };
   }
   if (!response.ok) {
+    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
     return { ok: false, error: formatClientSecretHttpError(response.status) };
   }
   let payload: { value?: string; expires_at?: number };
@@ -64,5 +77,6 @@ export async function mintRealtimeClientSecret(input: {
     return { ok: false, error: "Voice secret service returned a response that could not be read." };
   }
   if (!payload.value) return { ok: false, error: "Voice secret service returned no token." };
+  circuits?.success(circuitKey);
   return { ok: true, value: payload.value, expiresAt: payload.expires_at ?? 0 };
 }

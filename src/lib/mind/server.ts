@@ -693,7 +693,11 @@ export const createVoiceClientSecret = createServerFn({ method: "POST" })
     if (!resolveVoiceApiKey(process.env)) return { ok: false as const, error: "No speech key is configured. Nothing was started." };
     const { rpcOperationId, rpcDispatchContext, runOwnerProviderRequest } = await import("./rpc-provider-request.server");
     const dispatch = rpcDispatchContext({ operationId: rpcOperationId(data.operationId, "realtime-voice"), provider: "xai", model: "", textOnly: false }, { expiresSeconds: 300 });
-    return runOwnerProviderRequest(context.userId, dispatch, () => mintRealtimeClientSecret({}));
+    const { sharedIntegrationCircuits } = await import("./integration-resilience");
+    return runOwnerProviderRequest(context.userId, dispatch, () => mintRealtimeClientSecret({
+      circuits: sharedIntegrationCircuits,
+      circuitKey: "owner:" + context.userId + ":voice:session",
+    }));
   });
 
 /** Whisper Flow STT. The key stays on the server. Browser speech is not this path. */
