@@ -65,6 +65,16 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       const snapshot = sharedProviderCircuits.snapshot("owner:" + context.userId + ":" + providerId);
       if (snapshot) providerCircuits[providerId] = { state: snapshot.state, openUntil: snapshot.openUntil };
     }
+    // Per-connection provider breakers (custom:<rowId>) use the same owner
+    // namespace but were never in the fixed list above; sweep them too.
+    const providerOwnerPrefix = "owner:" + context.userId + ":";
+    for (const key of sharedProviderCircuits.openKeys()) {
+      if (!key.startsWith(providerOwnerPrefix)) continue;
+      const providerId = key.slice(providerOwnerPrefix.length);
+      if (providerId === "custom" || providerCircuits[providerId]) continue;
+      const snapshot = sharedProviderCircuits.snapshot(key);
+      if (snapshot) providerCircuits[providerId] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
     // OAuth renewal and MCP discovery/tool-call breakers use the shared
     // integration registry, keyed by the same owner namespace.
     const integrationCircuits: Record<string, { state: string; openUntil: string | null }> = {};

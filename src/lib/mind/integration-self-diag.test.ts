@@ -717,3 +717,12 @@ describe("diagnostics reports unnamed owner-scoped breakers", () => {
     assert.match(source, /namedPrefixes\.some/);
   });
 });
+
+describe("diagnostics sweeps open owner-scoped provider breakers", () => {
+  it("reads open provider keys so per-connection custom:<id> breakers surface", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /sharedProviderCircuits\.openKeys\(\)/);
+    assert.match(source, /providerOwnerPrefix/);
+  });
+});
