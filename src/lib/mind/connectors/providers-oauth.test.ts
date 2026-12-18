@@ -173,3 +173,53 @@ describe("Vercel OAuth client metadata defaults",()=>{
     assert.ok(url.searchParams.get("code_challenge"));
   });
 });
+
+describe("oauth token exchange circuit breaker", () => {
+  it("pauses exchanges for a connector after repeated 5xx and recovers after cooldown", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    const { exchangeAuthorizationCode, buildAuthorizeUrl, oauthExchangeCircuitKey } = await import("./oauth-provider.ts");
+    setConnectorDirectory(mkdtempSync(join(tmpdir(), "mind-oauth-breaker-")));
+    process.env.CONNECTOR_TOKEN_SECRET = "test-secret-for-unit";
+    const provider = getProvider("github");
+    const env = {
+      clientId: "client-id", clientSecret: "client-secret",
+      redirectUri: "http://127.0.0.1:8099/api/mind/oauth/github/callback",
+      authorizeUrl: provider.defaults.authorizeUrl, tokenUrl: "http://mock/token",
+      revokeUrl: provider.defaults.revokeUrl || "http://mock/revoke",
+    };
+    let clock = 2_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = oauthExchangeCircuitKey("github");
+    let calls = 0;
+    const failFetch = async () => { calls += 1; return { ok: false, status: 503, json: async () => ({}), text: async () => "" }; };
+    const started = buildAuthorizeUrl(provider, { ownerId: "breaker-owner", env });
+    assert.equal(started.ok, true);
+    if (!started.ok) return;
+    const first = await exchangeAuthorizationCode(provider, { code: "c", state: started.state, env, fetch: failFetch as never, circuits });
+    assert.equal(first.ok, false);
+    const restarted = buildAuthorizeUrl(provider, { ownerId: "breaker-owner", env });
+    assert.equal(restarted.ok, true);
+    if (!restarted.ok) return;
+    const second = await exchangeAuthorizationCode(provider, { code: "c", state: restarted.state, env, fetch: failFetch as never, circuits });
+    assert.equal(second.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const third = buildAuthorizeUrl(provider, { ownerId: "breaker-owner", env });
+    assert.equal(third.ok, true);
+    if (!third.ok) return;
+    const before = calls;
+    const paused = await exchangeAuthorizationCode(provider, { code: "c", state: third.state, env, fetch: failFetch as never, circuits });
+    assert.equal(paused.ok, false);
+    if (!paused.ok) assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "no token endpoint request while the breaker is open");
+    clock += 6_000;
+    const recovered = buildAuthorizeUrl(provider, { ownerId: "breaker-owner", env });
+    assert.equal(recovered.ok, true);
+    if (!recovered.ok) return;
+    const healthy = await exchangeAuthorizationCode(provider, {
+      code: "c", state: recovered.state, env, circuits,
+      fetch: (async () => ({ ok: true, status: 200, json: async () => ({ access_token: "gho_fixture_token", token_type: "bearer", scope: provider.scopes.join(" ") }), text: async () => "" })) as never,
+    });
+    assert.equal(healthy.ok, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});
