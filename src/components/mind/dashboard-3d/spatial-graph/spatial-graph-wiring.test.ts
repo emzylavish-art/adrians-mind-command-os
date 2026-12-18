@@ -134,10 +134,10 @@ describe("Canvas spatial wiring", () => {
     assert.match(sceneArt, /QUIET_COSMOS_STYLE\.pointOpacityScale/);
     assert.match(sceneArt, /const farPointSizeScale=quietSpatial\?QUIET_COSMOS_STYLE\.farPointSizeScale:1/);
     assert.match(sceneArt, /size:1\.1\*farPointSizeScale/);
-    assert.match(sceneArt, /const upperRoll=random\(\)/);
-    assert.match(sceneArt, /upperRoll<QUIET_COSMOS_STYLE\.nearPointUpperArcBias/);
-    assert.match(sceneArt, /upperRoll<QUIET_COSMOS_STYLE\.nearPointUpperArcBias\+QUIET_COSMOS_STYLE\.nearPointLowerWarmBias\)a=Math\.PI\*QUIET_COSMOS_STYLE\.nearPointLowerWarmArcStart\+random\(\)\*Math\.PI\*QUIET_COSMOS_STYLE\.nearPointLowerWarmArcSpan/);
-    assert.match(sceneArt, /else a=random\(\)\*Math\.PI\*2/);
+    assert.match(cosmosStyle, /export function cosmosNearPointAngle\(/);
+    assert.match(sceneArt, /const regionRoll=random\(\)/);
+    assert.match(sceneArt, /cosmosNearPointAngle\(regionRoll,random\(\),true\)/);
+    assert.match(sceneArt, /else a=cosmosNearPointAngle\(0,random\(\),false\)/);
     assert.match(sceneArt, /cosmosNearPointRadius\(sample,quietSpatial\)/);
     assert.match(sceneArt, /Math\.sin\(a\)\*r\*\.84\+\(quietSpatial\?r\*QUIET_COSMOS_STYLE\.nearPointVerticalBias:0\)/);
     assert.match(sceneArt, /if\(i%7===0\|\|\(Math\.sin\(a\)>\.35&&i%3===0\)\|\|\(Math\.sin\(a\)<-\.65&&i%2===0\)\)/);

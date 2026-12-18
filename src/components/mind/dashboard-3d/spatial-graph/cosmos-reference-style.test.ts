@@ -1,7 +1,7 @@
 // Quiet-root-cosmos parity: behaviour is scoped to the initial Graph formation.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cosmosNearPointColor, cosmosNearPointRadius, edgeIsEmphasized, QUIET_COSMOS_STYLE, quietCosmosActive } from "./cosmos-reference-style.ts";
+import { cosmosNearPointAngle, cosmosNearPointColor, cosmosNearPointRadius, edgeIsEmphasized, QUIET_COSMOS_STYLE, quietCosmosActive } from "./cosmos-reference-style.ts";
 
 describe("root cosmos reference styling", () => {
   it("activates only for the root world with Graph on and Cosmos selected", () => {
@@ -22,6 +22,18 @@ describe("root cosmos reference styling", () => {
     assert.equal(cosmosNearPointRadius(0, false), 95);
     assert.equal(cosmosNearPointRadius(0.5, false), 182.5);
     assert.equal(cosmosNearPointRadius(1, false), 270);
+  });
+
+  it("maps seeded rolls to bounded upper, lower-right, and uniform angular bands", () => {
+    const closeTo = (actual: number, expected: number, message = "") => assert.ok(Math.abs(actual - expected) < 1e-12, message || `${actual} should be near ${expected}`);
+    closeTo(cosmosNearPointAngle(0, 0, true), Math.PI * 0.25);
+    closeTo(cosmosNearPointAngle(0.599, 1, true), Math.PI * 0.75);
+    closeTo(cosmosNearPointAngle(0.6, 0, true), Math.PI * QUIET_COSMOS_STYLE.nearPointLowerWarmArcStart);
+    closeTo(cosmosNearPointAngle(0.6, 1, true), Math.PI * (QUIET_COSMOS_STYLE.nearPointLowerWarmArcStart + QUIET_COSMOS_STYLE.nearPointLowerWarmArcSpan));
+    closeTo(cosmosNearPointAngle(0.701, 0, true), 0);
+    closeTo(cosmosNearPointAngle(-1, -1, true), Math.PI * 0.25);
+    closeTo(cosmosNearPointAngle(2, 2, true), Math.PI * 2);
+    closeTo(cosmosNearPointAngle(0.95, 0.25, false), Math.PI * 0.5, "non-quiet views keep uniform angle sampling");
   });
 
   it("uses deterministic green-forward color variation only for quiet near stars", () => {
