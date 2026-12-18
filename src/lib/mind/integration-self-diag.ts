@@ -111,6 +111,15 @@ export type SelfDiagnosticInput = {
   now?: number;
 };
 
+/** Honest cross-provider failover read: which chat providers are usable right now, and whether an outage leaves a survivor. Nothing here reroutes a request on its own. */
+export type FailoverReadiness = {
+  usableProviders: string[];
+  pausedProviders: string[];
+  /** true only when at least one chat provider is usable while another is paused. */
+  survivesOutage: boolean;
+  note: string;
+};
+
 export type SelfDiagnosticReport = {
   generatedAt: string;
   health: IntegrationHealthRegister;
@@ -119,6 +128,8 @@ export type SelfDiagnosticReport = {
   blockers: Record<string, number>;
   /** True only when a bounded operation succeeded within the freshness window. */
   anyOperational: boolean;
+  /** Cross-provider failover readiness derived from provider capabilities; never triggers a reroute. */
+  failover: FailoverReadiness;
 };
 
 function connectorBlockedReason(status: ConnectorSelfDiagnostic["status"], configured: boolean, circuit?: { state: string; openUntil?: string | null }, now = Date.now()): string | null {
@@ -646,12 +657,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     if (capability.blockedReason) blockers[capability.blockedReason] = (blockers[capability.blockedReason] ?? 0) + 1;
   }
 
+  const providerCaps = capabilities.filter((capability) => capability.kind === "model-provider");
+  const usableProviders = providerCaps.filter((capability) => capability.usable).map((capability) => capability.id.replace(/^provider:/, ""));
+  const pausedProviders = providerCaps.filter((capability) => !capability.usable && capability.blockedReason === "circuit_open").map((capability) => capability.id.replace(/^provider:/, ""));
+  const failover: FailoverReadiness = {
+    usableProviders,
+    pausedProviders,
+    survivesOutage: pausedProviders.length > 0 && usableProviders.length > 0,
+    note: pausedProviders.length === 0
+      ? "No chat provider is paused; failover was not needed."
+      : usableProviders.length > 0
+        ? "Paused: " + pausedProviders.join(", ") + ". Usable now: " + usableProviders.join(", ") + ". The owner still chooses the provider; nothing is rerouted automatically."
+        : "Every chat provider is paused right now. No automatic switch happens; wait for the named retry time or configure another provider key.",
+  };
+
   return {
     generatedAt: health.generatedAt,
     health,
     capabilities,
     blockers,
     anyOperational: health.counts.operational > 0,
+    failover,
   };
 }
 
@@ -660,7 +686,8 @@ export function selfDiagnosticSummary(report: SelfDiagnosticReport): string {
   const usable = report.capabilities.filter((capability) => capability.usable).length;
   const total = report.capabilities.length;
   const blockerText = Object.entries(report.blockers).sort((a, b) => b[1] - a[1]).map(([reason, count]) => `${reason}=${count}`).join(", ") || "none";
-  return `${usable}/${total} integration capability surface(s) usable right now. Blockers: ${blockerText}. Operational evidence: ${report.anyOperational ? "present" : "none"}.`;
+  const failoverText = report.failover.pausedProviders.length > 0 ? ` ${report.failover.note}` : "";
+  return `${usable}/${total} integration capability surface(s) usable right now. Blockers: ${blockerText}. Operational evidence: ${report.anyOperational ? "present" : "none"}.${failoverText}`;
 }
 
 

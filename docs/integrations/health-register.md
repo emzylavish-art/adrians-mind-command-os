@@ -95,3 +95,7 @@ The GitHub repository watch (`github-repository-watch.server.ts`) reads the `x-r
 ## Notion turn breaker
 
 `notion:turn` is a catalogue row backed by the built-in Notion read/search/append breaker (`owner:<id>:notion`, or `notion:api` when a turn has no owner). `integration-diagnostics-fns.ts` feeds that owner snapshot into `integrationCircuits["notion:turn"]` and `integration-self-diag.ts` emits a paused capability (`blockedReason: "circuit_open"`) only while it is open and unexpired, with the retry time in the note.
+
+## Cross-provider failover readiness
+
+`buildSelfDiagnosticReport` returns a `failover` block (`pausedProviders`, `usableProviders`, `survivesOutage`, `note`) derived from the model-provider capabilities. It reports whether an outage leaves another chat provider usable; it never reroutes a request and never claims an automatic switch.

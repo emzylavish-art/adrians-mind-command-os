@@ -191,6 +191,7 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       blockers: report.blockers,
       anyOperational: report.anyOperational,
       counts: report.health.counts,
+      failover: report.failover,
       providerCircuits: circuitDetails,
       integrationCircuits: Object.entries(integrationCircuits).map(([id, snapshot]) => ({
         id,

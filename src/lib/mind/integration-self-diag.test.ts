@@ -641,3 +641,36 @@ describe("notion turn circuit evidence", () => {
     assert.equal(closed.capabilities.some((entry) => entry.id === "notion:turn"), false);
   });
 });
+
+describe("cross-provider failover readiness", () => {
+  it("reports paused and usable chat providers honestly and never claims an automatic reroute", () => {
+    const grok = { id: "grok", label: "xAI", configured: true, inferenceVerified: false } as const;
+    const paused = report({
+      providers: [{ ...grok }],
+      providerCircuits: { grok: { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    assert.deepEqual(paused.failover.pausedProviders, ["grok"]);
+    assert.deepEqual(paused.failover.usableProviders, []);
+    assert.equal(paused.failover.survivesOutage, false);
+    assert.match(paused.failover.note, /Every chat provider is paused/);
+    assert.match(paused.failover.note, /No automatic switch/);
+
+    const survived = report({
+      providers: [
+        { ...grok },
+        { id: "openrouter", label: "OpenRouter", configured: true, inferenceVerified: false } as const,
+      ],
+      providerCircuits: { grok: { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    assert.deepEqual(survived.failover.pausedProviders, ["grok"]);
+    assert.equal(survived.failover.usableProviders.includes("openrouter"), true);
+    assert.equal(survived.failover.survivesOutage, true);
+    assert.match(survived.failover.note, /nothing is rerouted automatically/);
+
+    const calm = report({ providers: [{ ...grok }] });
+    assert.equal(calm.failover.survivesOutage, false);
+    assert.match(calm.failover.note, /failover was not needed/);
+    assert.doesNotMatch(selfDiagnosticSummary(calm), /paused/);
+    assert.match(selfDiagnosticSummary(survived), /Paused: grok/);
+  });
+});
