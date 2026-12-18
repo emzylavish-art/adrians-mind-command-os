@@ -53,6 +53,13 @@ type Failure = { ok: false; error: string };
 
 const cache = new Map<string, CacheEntry<unknown>>();
 
+/** Read the Retry-After header attached to a thrown catalog error, if any. */
+function catalogRetryAfter(error: unknown): string | null {
+  return error instanceof Error && "retryAfterHeader" in error
+    ? (error as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null
+    : null;
+}
+
 async function readJson(url: string, maxBytes: number, request: typeof fetch = fetch): Promise<unknown> {
   const response = await request(url, {
     method: "GET",
@@ -65,7 +72,11 @@ async function readJson(url: string, maxBytes: number, request: typeof fetch = f
     credentials: "omit",
     signal: AbortSignal.timeout(60_000),
   });
-  if (!response.ok || !response.body) throw new Error("Catalog source returned HTTP " + response.status + ".");
+  if (!response.ok || !response.body) {
+    const failure = new Error("Catalog source returned HTTP " + response.status + ".") as Error & { retryAfterHeader?: string | null };
+    failure.retryAfterHeader = response.status === 429 ? response.headers?.get("retry-after") ?? null : null;
+    throw failure;
+  }
   const declared = Number(response.headers.get("content-length") || 0);
   if (declared > maxBytes) throw new Error("Catalog source exceeded its response-size limit.");
   const reader = response.body.getReader();
@@ -201,7 +212,7 @@ export async function readLiveComponentCatalog(options: { refresh?: boolean; fet
     return { ok: true, catalog, source: "Pipedream GitHub public catalog", status: entry.status, checkedAt: entry.checkedAt };
   } catch (error) {
     const warning = error instanceof Error ? error.message : "The live component catalog is unavailable.";
-    circuits?.failure(key, { status: httpStatusFromMessage(warning) });
+    circuits?.failure(key, { status: httpStatusFromMessage(warning), retryAfterHeader: catalogRetryAfter(error) });
     return componentFallback(warning, options.fetchImpl);
   }
 }
@@ -238,7 +249,7 @@ export async function readLiveApiDirectory(options: { refresh?: boolean; fetchIm
     return { ok: true, catalog, source: "APIs.guru public catalog", status: entry.status, checkedAt: entry.checkedAt };
   } catch (error) {
     const warning = error instanceof Error ? error.message : "The API specification directory is unavailable.";
-    circuits?.failure(key, { status: httpStatusFromMessage(warning) });
+    circuits?.failure(key, { status: httpStatusFromMessage(warning), retryAfterHeader: catalogRetryAfter(error) });
     return apiFallback(warning, options.fetchImpl);
   }
 }
@@ -310,7 +321,7 @@ export async function searchPublicNpmIntegrations(
     const entry = options.fetchImpl ? { checkedAt:new Date().toISOString() } : store(key, value, "live");
     return { ok:true, query:needle, ...value, status:"live", checkedAt:entry.checkedAt };
   } catch (error) {
-    circuits?.failure(circuitKey, { status: httpStatusFromMessage(error instanceof Error ? error.message : "") });
+    circuits?.failure(circuitKey, { status: httpStatusFromMessage(error instanceof Error ? error.message : ""), retryAfterHeader: catalogRetryAfter(error) });
     const previous = options.fetchImpl ? null : cache.get(key) as CacheEntry<{items:NpmIntegrationPackage[];total:number;offset:number;hasMore:boolean}> | undefined;
     if (previous) return { ok:true, query:needle, ...previous.value, status:"cached", checkedAt:previous.checkedAt, warning:error instanceof Error?error.message:"NPM search is unavailable." };
     return { ok:false, error:error instanceof Error?error.message:"The public NPM package search is unavailable." };

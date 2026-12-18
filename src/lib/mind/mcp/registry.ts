@@ -313,6 +313,7 @@ type RpcFailure = {
   state: "unauthorized" | "transport" | "rpc";
   httpStatus: number;
   rpc: McpCallRpc;
+  retryAfterHeader?: string | null;
 };
 
 export async function registryRpc(
@@ -400,7 +401,7 @@ export async function registryRpc(
     if (response.status === 401 || response.status === 403) {
       return { ok: false, state: "unauthorized", httpStatus: response.status, rpc: null, error: `The MCP server returned ${response.status}. Nothing was called.`, session: nextSession };
     }
-    if (!response.ok) return { ok: false, state: "transport", httpStatus: response.status, rpc: null, error: `The MCP server returned ${response.status}. Nothing was called.`, session: nextSession };
+    if (!response.ok) return { ok: false, state: "transport", httpStatus: response.status, rpc: null, error: `The MCP server returned ${response.status}. Nothing was called.`, session: nextSession, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null };
     let body: Awaited<ReturnType<typeof readCappedBody>>;
     try {
       body = await Promise.race([readCappedBody(response, maxBytes), deadline]);
@@ -797,7 +798,7 @@ export async function callRegistryTool(input: {
 
 function recordMcpFailure(circuits: import("../integration-resilience.ts").CircuitRegistry, key: string, failure: RpcFailure): void {
   if (failure.state === "unauthorized") return;
-  circuits.failure(key, { status: failure.state === "transport" ? null : failure.httpStatus });
+  circuits.failure(key, { status: failure.state === "transport" ? null : failure.httpStatus, retryAfterHeader: failure.retryAfterHeader ?? null });
 }
 
 function textFromRpc(rpc: McpCallRpc): string {

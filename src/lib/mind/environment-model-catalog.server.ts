@@ -88,6 +88,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
   }
   let state = "catalogued", error = "", entries: Record<string, unknown>[] = [];
   let discoveryStatus: number | null = null;
+  let discoveryRetryAfter: string | null = null;
   try {
     const url = new URL(provider === "ollama" ? target.base + "/api/tags" : target.base + (provider === "grok" ? "/language-models" : "/models"));
     if (provider === "gemini") url.searchParams.set("pageSize", "1000");
@@ -96,7 +97,11 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
     for (let page = 0; page < 8; page++) {
       if (seenPages.has(url.href)) throw new Error("pagination"); seenPages.add(url.href);
       const response = await (deps.fetchImpl ?? fetch)(url.href, { method: "GET", headers: provider === "ollama" ? {} : modelDiscoveryHeaders(providerWireProtocol(target.base), target.key), redirect: "manual", signal: AbortSignal.timeout(15_000) });
-      if (!response.ok) throw new Error(`http:${response.status}`);
+      if (!response.ok) {
+        const failure = new Error(`http:${response.status}`) as Error & { retryAfterHeader?: string | null };
+        failure.retryAfterHeader = response.status === 429 ? response.headers?.get("retry-after") ?? null : null;
+        throw failure;
+      }
       const payload = await readBoundedJson(response);
       const listed = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.models) ? payload.models : null;
       if (!listed) throw new Error("shape");
@@ -123,11 +128,12 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
     state = "unavailable"; entries = [];
     const status = caught instanceof Error && /^http:\d{3}$/.test(caught.message) ? Number(caught.message.slice(5)) : null;
     discoveryStatus = status;
+    discoveryRetryAfter = caught instanceof Error && "retryAfterHeader" in caught ? (caught as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
     error = status === 401 || status === 403 ? "The provider rejected model discovery credentials or permissions. Review the connection and refresh explicitly." : status === 429 ? "Model discovery is rate limited. Retry the refresh explicitly later; no inference was sent." : "Model discovery did not return a complete usable catalogue. Refresh explicitly; no inference or substitute model was sent.";
   }
   if (deps.circuits) {
     if (state === "catalogued") deps.circuits.success(circuitKey);
-    else deps.circuits.failure(circuitKey, { status: discoveryStatus });
+    else deps.circuits.failure(circuitKey, { status: discoveryStatus, retryAfterHeader: discoveryRetryAfter });
   }
   const models = [...new Set(entries.map(row => String(row.id)))];
   const capabilities = catalogCapabilities(new URL(target.base).hostname, entries, models);

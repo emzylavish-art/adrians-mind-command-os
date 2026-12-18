@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Forward the upstream Retry-After header on 429 responses into the discovery, public-catalogue and MCP tool-call breakers so those outages honour the server's stated wait.",
+  "constraints": "Optional fields and defensive reads keep header-less stubs unchanged; only 429 reads the header; discovery/RPC status classification and auth-refusal exclusions are untouched.",
+  "sourceOfTruth": "src/lib/mind/environment-model-catalog.server.ts, src/lib/mind/connector-catalog.server.ts, src/lib/mind/mcp/registry.ts, docs/integrations/resilience.md.",
+  "scope": "Attach the Retry-After header to thrown discovery/catalog HTTP errors and to RpcFailure, and pass retryAfterHeader into the three circuits.failure calls; add a docs bullet.",
+  "acceptanceCriteria": [
+    "Environment model discovery records the Retry-After of a 429 on its discovery breaker.",
+    "Pipedream, APIs.guru and npm registry search breakers record it when the catalog source answers 429.",
+    "MCP tool-call breaker records it from a 429 RPC failure; tsc and suites pass."
+  ],
+  "implementation": {
+    "summary": "Added retryAfterHeader propagation to env model discovery, the shared catalog readJson error and its three failure sites, and the MCP RpcFailure/recordMcpFailure path; documented the change.",
+    "files": [
+      "src/lib/mind/environment-model-catalog.server.ts",
+      "src/lib/mind/connector-catalog.server.ts",
+      "src/lib/mind/mcp/registry.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (environment-model-catalog, connector-catalog.server, mcp-registry, integration-resilience) -> 51 pass, 0 fail",
+    "node --experimental-strip-types --test (mcp-registry, mcp, connected-mcp) -> 36 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Retry-After values still bounded by the breaker maxCooldownMs cap; a header absent on a 429 yields null and the adaptive default."
+}
